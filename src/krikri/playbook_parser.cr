@@ -4895,10 +4895,15 @@ module Krikri
       # with_-prefixed key as a loop, so without this check the import ran
       # silently (live-verified vs 2.21.6: `with_foo: [1]` ->
       # "'with_foo' is not a valid attribute for a TaskInclude", rc=4).
-      if (with_keyword = import_with_keyword(hash)) && !registered_loop_lookup?(with_keyword[0])
+      # Every with_ key is checked, not just the first: real's preprocess
+      # rewrites the resolvable ones into loop: and leaves the rest for
+      # attribute validation, so a valid with_items: beside an invalid
+      # with_groups: is the invalid attribute error, not the import-loop
+      # refusal (issue #2800).
+      if with_keyword = first_unregistered_loop_keyword(hash)
         kind = handler ? "HandlerTaskInclude" : "TaskInclude"
-        raise InvalidIncludeAttributeError.new(with_keyword[0], kind,
-          include_attribute_render(with_keyword[0], kind, source_file, source_map, task_source_prefix(source_prefix, source_index)))
+        raise InvalidIncludeAttributeError.new(with_keyword, kind,
+          include_attribute_render(with_keyword, kind, source_file, source_map, task_source_prefix(source_prefix, source_index)))
       end
 
       # Ansible's TaskInclude.check_options runs at PLAYBOOK-LOAD
@@ -7893,7 +7898,28 @@ module Krikri
       end
     end
 
+    # Base._validate_attributes' refusal for a `with_<name>:` key naming no
+    # lookup real's loader can resolve: Task.preprocess_data leaves the key
+    # in the task data, so the playbook dies at LOAD time (rc=4, Origin at
+    # the key, plus the invalid_task_attribute_failed hint) instead of the
+    # key reaching the executor as a lookup loop (issue #2800: with_groups:
+    # and with_hostvars: are variables, never plugins, and real fails them
+    # here before any play banner).
+    private def self.validate_loop_keywords(task_hash : Hash(YAML::Any, YAML::Any), kind : String, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
+      task_hash.each_key do |key|
+        name = key.as_s?
+        next unless name && name.starts_with?("with_")
+        next if registered_loop_lookup?(name)
+        message = "'#{name}' is not a valid attribute for a #{kind}\n" \
+                  "This error can be suppressed as a warning using the \"invalid_task_attribute_failed\" configuration"
+        render = include_attribute_render(name, kind, source_file, source_map, task_source_prefix(source_prefix, source_index)) ||
+                 origin_error_render_at(message, nil, nil, nil)
+        raise InvalidTaskAttributeError.new(message, render)
+      end
+    end
+
     private def self.parse_common_task_attributes(task : Task, task_hash : Hash(YAML::Any, YAML::Any), play : Play? = nil, vars_kind : String = "Task", source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0) : Nil
+      validate_loop_keywords(task_hash, vars_kind, source_file, source_map, source_prefix, source_index)
       task.when_condition = task_hash["when"]?.try { |v| optional_condition_to_string(v) }
       task.when_condition_list = task_hash["when"]?.try { |v| condition_to_list(v) }
       # A templated ignore_errors: keeps its parse-time guess in
@@ -8504,6 +8530,12 @@ module Krikri
           source_file, source_map, task_source_prefix(source_prefix, index)))
       end
 
+      # This branch never goes through parse_common_task_attributes, so the
+      # `with_<name>:` attribute validation has to run here too - real builds
+      # a meta: task as an ordinary Task, and a with_ name that is no lookup
+      # is refused at load time like any other task's (issue #2800).
+      validate_loop_keywords(task_hash, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
+
       if action = meta_yaml.as_s?
         task.meta_action = meta_raw_params(action)
       end
@@ -8676,22 +8708,6 @@ module Krikri
       end
     end
 
-    # The task `with_*:` lookup-loop keys ansible's preprocess rewrites
-    # to loop:/loop_with: (Task._preprocess_with_loop gated on the name
-    # being a known lookup plugin) - the builtin lookups plus the
-    # collection-qualified spellings this engine resolves. A `with_`
-    # key outside this set is not a loop keyword at all (real refuses
-    # it as an invalid attribute), so it never feeds the dup/null
-    # checks or the import-loop refusal.
-    LOOP_WITH_KEYS = %w[
-      with_items with_list with_dict with_nested with_together
-      with_indexed_items with_flattened with_sequence with_file
-      with_fileglob with_lines with_first_found with_subelements
-      with_random_choice with_filetree with_url with_csv with_ini
-      with_tar with_password with_pipe with_env with_template
-      with_community.general.flattened with_community.general.filetree
-    ]
-
     # Ansible's Task.preprocess_data loop rewrite runs BEFORE any
     # attribute validation or directive load - a second loop source
     # (a literal `loop:` plus any `with_<lookup>:`) refuses with
@@ -8708,14 +8724,23 @@ module Krikri
     # `with_<lookup>:` key, valueless or not - the dup/null refusals
     # already fired by the time this runs).
     private def self.task_hash_has_loop?(task_hash : Hash(YAML::Any, YAML::Any)) : Bool
-      (v = task_hash["loop"]?) && !v.raw.nil? ? true : task_hash.keys.any? { |k| LOOP_WITH_KEYS.includes?(k.to_s) }
+      (v = task_hash["loop"]?) && !v.raw.nil? ? true : task_hash.any? { |key, _| loop_keyword_name?(key) }
+    end
+
+    # Real's preprocess rewrites a `with_<name>:` key only when <name> is
+    # a lookup its loader can resolve (Task.preprocess_data's
+    # `k.removeprefix("with_") in lookup_loader`); every other
+    # with_-prefixed key is not a loop keyword at all.
+    private def self.loop_keyword_name?(key : YAML::Any) : Bool
+      name = key.as_s?
+      !name.nil? && name.starts_with?("with_") && registered_loop_lookup?(name)
     end
 
     private def self.raise_loop_preprocess_error(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, task_prefix : String) : Nil
       loop_present = (v = task_hash["loop"]?) && !v.raw.nil?
       task_hash.each do |key, value|
         key_str = key.to_s
-        next unless LOOP_WITH_KEYS.includes?(key_str)
+        next unless loop_keyword_name?(key)
         if loop_present
           render = origin_error_render_at("duplicate loop in task: #{key_str.sub(/^with_/, "")}", source_file, source_map, source_map.try(&.at?(task_prefix)))
           raise LoopPreprocessError.new(render)
@@ -8809,22 +8834,33 @@ module Krikri
       nil
     end
 
-    # The legacy with_-lookup spellings ansible-core's own lookup loader
-    # always registers, whether or not the generated builtin-name table
-    # happens to list every alias.
-    LEGACY_LOOP_LOOKUPS = Set{
-      "items", "list", "dict", "fileglob", "file", "first_found", "nested",
-      "together", "sequence", "flattened", "subelements", "indexed_items",
-      "filetree", "lines", "url", "env", "pipe", "csvfile", "ini", "password",
-      "template", "dig", "vars", "random_choice", "cartesian", "inventory_hostnames",
-      "groups", "hostvars",
-    }
+    # The first `with_<name>:` key naming a lookup real cannot resolve, in
+    # playbook key order - the order Base._validate_attributes walks.
+    private def self.first_unregistered_loop_keyword(hash : Hash(YAML::Any, YAML::Any)) : String?
+      hash.each_key do |key|
+        name = key.as_s?
+        next unless name && name.starts_with?("with_")
+        return name unless registered_loop_lookup?(name)
+      end
+      nil
+    end
 
+    # Whether real treats a `with_<name>:` key as a loop keyword at all:
+    # Task.preprocess_data rewrites it only when <name> is in its lookup
+    # loader, i.e. ansible.builtin's own lookup plugins plus the builtin
+    # runtime's lookup redirect table onto installed collections (bare
+    # `flattened`/`filetree`/`dig`/`cartesian`). Any other name (`groups`,
+    # `hostvars`, `csv`, `tar`, a typo) is left in the task data and
+    # Base._validate_attributes refuses the playbook at load time - real
+    # has never had groups/hostvars lookups, those are variables (issue
+    # #2800: krikri used to run them and fail at run time with "The lookup
+    # plugin 'groups' was not found.").
     private def self.registered_loop_lookup?(with_keyword : String) : Bool
       leaf = with_keyword[5..]
       # A collection-qualified lookup (with_community.general.filetree) is
       # a plugin real's loader can find; no local short-name table knows it.
-      leaf.includes?('.') || LEGACY_LOOP_LOOKUPS.includes?(leaf) || Krikri.builtin_lookup_names.includes?(leaf)
+      return true if leaf.includes?('.')
+      CollectionIndex.bare_lookup_resolves?(leaf) == true
     end
 
     # Task._preprocess_with_loop's two load errors, reproduced in
@@ -10187,11 +10223,14 @@ module Krikri
       # allowlist anyway but the same skip-by-exception would
       # land here; the allowlist check below covers it.
       return true if key_str == directive_key
-      # Any with_-prefixed key is a legacy loop keyword in
-      # Ansible (with_url:, with_lines:, ...) - accepted on an
-      # include the same way loop: is, and converted to a lookup
-      # loop at execution time.
-      return true if key_str.starts_with?("with_")
+      # A `with_<lookup>:` key that real's lookup loader can resolve is a
+      # legacy loop keyword (with_url:, with_lines:, ...) - accepted on an
+      # include the same way loop: is, and converted to a lookup loop at
+      # execution time. A name the loader cannot resolve is not a loop and
+      # stays an ordinary key, so the include-family attribute validation
+      # refuses it (issue #2800: "'with_groups' is not a valid attribute
+      # for a TaskInclude").
+      return true if key_str.starts_with?("with_") && registered_loop_lookup?(key_str)
       TASK_INCLUDE_VALID_KEYWORDS.includes?(key_str)
     end
 
@@ -10253,7 +10292,11 @@ module Krikri
     end
 
     private def self.parse_include_tasks(name : String, task_hash : Hash(YAML::Any, YAML::Any), file_rel : String, play : Play, file_dir : String, include_file_native : JSON::Any? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false) : Task
-      validate_include_keys(task_hash, "TaskInclude", "include_tasks", source_file, source_map, task_source_prefix(source_prefix, source_index))
+      # A handler's include_tasks: is real's HandlerTaskInclude, so its
+      # attribute refusals name that class (live-verified vs 2.21.6:
+      # `static:` on a handler include_tasks: prints
+      # "'static' is not a valid attribute for a HandlerTaskInclude").
+      validate_include_keys(task_hash, handler ? "HandlerTaskInclude" : "TaskInclude", "include_tasks", source_file, source_map, task_source_prefix(source_prefix, source_index))
 
       task = Task.new(name, "_include_tasks")
       task.include_file = file_rel
