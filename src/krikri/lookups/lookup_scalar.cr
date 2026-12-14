@@ -2,6 +2,7 @@ require "json"
 require "http/client"
 require "uri"
 require "./inventory_pattern"
+require "./file_url"
 
 module Krikri
   module VariableSubstitutor
@@ -302,20 +303,19 @@ module Krikri
       private def fetch_url_lines(url : String, redirects_left : Int32 = 5, split_lines : Bool = true) : String
         return "undefined" if redirects_left < 0
 
-        # file:// URLs read a controller-local file - Ansible's own
-        # url lookup plugin supports the scheme through its shared
-        # fetch_url helper, and it's the offline-testable form of the
-        # with_url:/lookup('url', ...) checksum idiom. A missing file
-        # fails the task like the HTTP-error branch below, matching the
-        # file lookup's own hard-fail behavior.
-        if url.downcase.starts_with?("file://")
-          path = url["file://".size..]
+        # urllib's file: handler, shared with the engine-side arm: only an
+        # empty or localhost host yields a path, so file://body.txt fails
+        # with urlopen's own ENOENT for '' exactly as real does. The
+        # failure text is the chained cause real appends to
+        # "Failed lookup url for <url>".
+        if Krikri::Lookups::FileUrl.file_url?(url)
           begin
-            body = File.read(path)
-            return split_lines ? body.lines.map(&.strip).reject(&.empty?).to_json : [body].to_json
-          rescue e : File::Error
-            raise LookupPluginError.new("The lookup plugin 'url' failed: Unable to access the file '#{path}': #{e.message}")
+            body = Krikri::Lookups::FileUrl.read(url)
+          rescue ex : Krikri::Lookups::FileUrl::Error
+            raise LookupPluginError.new(
+              "The lookup plugin 'url' failed: Failed lookup url for #{url}: #{ex.message}")
           end
+          return split_lines ? body.lines.map(&.strip).reject(&.empty?).to_json : [body].to_json
         end
 
         response = HTTP::Client.get(url)

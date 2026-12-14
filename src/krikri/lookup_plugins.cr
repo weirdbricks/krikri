@@ -3,6 +3,7 @@ require "uri"
 require "./ansible_config"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
+require "./lookups/file_url"
 require "./lookups/file_parse_lookups"
 require "./python_lookup_runner"
 
@@ -186,12 +187,18 @@ module Krikri
     def self.fetch_url_lines(url : String, redirects_left : Int32 = 5, split_lines : Bool = true) : Array(String)?
       return nil if redirects_left < 0
 
-      # file:// reads a controller-local file, like Ansible's url
-      # lookup (open_url handles the scheme) - same line handling as the
-      # HTTP body below, and the offline-testable form of the
-      # with_url:/lookup('url', ...) checksum idiom.
-      if url.downcase.starts_with?("file://")
-        body = File.read(url["file://".size..])
+      # urllib's file: handler decides this, not a scheme prefix strip:
+      # file://<word> names a HOST, so only file:///abs (empty host) and
+      # file://localhost/abs read anything; a relative file://body.txt
+      # asks urlopen for '' and fails. A failed read raises the plugin's
+      # chained error, which ansible's lookup fails the task on.
+      if Lookups::FileUrl.file_url?(url)
+        begin
+          body = Lookups::FileUrl.read(url)
+        rescue ex : Lookups::FileUrl::Error
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'url' failed: Failed lookup url for #{url}: #{ex.message}")
+        end
         return split_lines ? body.lines.map(&.strip).reject(&.empty?) : [body]
       end
 

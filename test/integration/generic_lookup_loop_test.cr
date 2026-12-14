@@ -10,10 +10,12 @@ require "../minitest_helper"
 # variable unbound ("'sha_url_item' is undefined" - round 981054,
 # lean_delivery.solr_standalone's sha512-checksum fetch).
 #
-# with_url is exercised through file:// URLs (controller-local reads,
-# the same scheme Ansible's url lookup accepts) so the spec needs no
-# network. Every expected value matches an ansible-core 2.19 run of the
-# same playbook.
+# with_url is exercised through absolute file:// URLs (controller-local
+# reads, the same form Ansible's url lookup accepts) so the spec needs no
+# network. A relative file://word names a HOST to urlopen and fails, so
+# the playbook text's __SCRATCH__ placeholder is replaced with the run's
+# own absolute directory. Every expected value matches an ansible-core
+# run of the same playbook.
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 
@@ -21,7 +23,7 @@ private def run_play(playbook : String, extra_files : Hash(String, String) = {} 
   dir = File.tempname("generic-with-lookup")
   Dir.mkdir_p(dir)
   File.write(File.join(dir, "inv.ini"), "localhost ansible_connection=local\n")
-  File.write(File.join(dir, "pb.yml"), playbook)
+  File.write(File.join(dir, "pb.yml"), playbook.gsub("__SCRATCH__", dir))
   extra_files.each { |name, content| File.write(File.join(dir, name), content) }
 
   stdout_io = IO::Memory.new
@@ -39,7 +41,7 @@ describe "generic with_<lookup> loop sources" do
         tasks:
           - set_fact:
               sha_value: '{{ sha_url_item }}'
-            with_url: 'file://notes.txt'
+            with_url: 'file://__SCRATCH__/notes.txt'
             loop_control:
               loop_var: sha_url_item
           - debug: var=sha_value
@@ -57,7 +59,7 @@ describe "generic with_<lookup> loop sources" do
         tasks:
           - set_fact:
               fetched: '{{ item }}'
-            with_url: 'file://notes.txt'
+            with_url: 'file://__SCRATCH__/notes.txt'
           - debug: var=fetched
       YAML
 
@@ -72,7 +74,7 @@ describe "generic with_<lookup> loop sources" do
         tasks:
           - debug:
               msg: "got {{ wu }}"
-            with_url: 'file://notes.txt'
+            with_url: 'file://__SCRATCH__/notes.txt'
             loop_control:
               loop_var: wu
       YAML
@@ -128,7 +130,7 @@ describe "generic with_<lookup> loop sources" do
         gather_facts: false
         tasks:
           - include_tasks: inc_target.yml
-            with_url: 'file://notes.txt'
+            with_url: 'file://__SCRATCH__/notes.txt'
             loop_control:
               loop_var: inc_item
       YAML
