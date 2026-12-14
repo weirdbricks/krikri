@@ -1,0 +1,55 @@
+
+PLAY [scenario] ****************************************************************
+
+TASK [debug] *******************************************************************
+ok: [scenario] => {
+    "msg": "hi"
+}
+
+TASK [read what debug left] ****************************************************
+ok: [scenario]
+
+TASK [reset for include_vars] **************************************************
+changed: [scenario]
+
+TASK [include_vars] ************************************************************
+ok: [scenario]
+
+TASK [read what include_vars left] *********************************************
+ok: [scenario]
+
+TASK [reset for set_fact] ******************************************************
+changed: [scenario]
+
+TASK [set_fact (not cacheable)] ************************************************
+ok: [scenario]
+
+TASK [read what set_fact left] *************************************************
+ok: [scenario]
+
+TASK [reset for a skipped debug] ***********************************************
+changed: [scenario]
+
+TASK [debug skipped by its own when] *******************************************
+skipping: [scenario]
+
+TASK [read what the skipped debug left] ****************************************
+ok: [scenario]
+
+TASK [reset for a command] *****************************************************
+ok: [scenario]
+
+TASK [command] *****************************************************************
+changed: [scenario]
+
+TASK [read what the command left] **********************************************
+ok: [scenario]
+
+TASK [end states] **************************************************************
+ok: [scenario] => {
+    "msg": "debug=[{\"__payload__\": \"{}\"}] include_vars=[{\"__payload__\": \"{}\"}] set_fact=[{\"__payload__\": \"{}\"}] skipped=[NO-FILE] command=[NO-FILE]"
+}
+
+PLAY RECAP *********************************************************************
+scenario                   : ok=14   changed=4    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

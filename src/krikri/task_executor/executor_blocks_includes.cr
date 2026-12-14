@@ -1480,6 +1480,12 @@ module Krikri
             book_failure_halt(host)
           end
         elsif executed
+          # Real applies the empty cacheable-fact layer each successful
+          # item registers, and none at all when the loop's aggregate
+          # failed - its strategy walks the layers only on a success
+          # verdict, `ignore_errors:` included (live-verified vs 2.21.6,
+          # issue #2840). This branch is the success verdict.
+          write_empty_cacheable_fact_layer(host)
           @results[host.name]["ok"] += 1
         else
           # Every item was skipped by its own when: - real prints the
@@ -1742,6 +1748,11 @@ module Krikri
       end
 
       ok_suffix = first_found_item_label ? " => (item=#{first_found_item_label})" : ""
+      # include_vars books its result itself (never through
+      # merge_ansible_facts), so its empty cacheable-fact layer - real's
+      # action plugin always registers one - is applied here, at the
+      # success verdict (issue #2840).
+      write_empty_cacheable_fact_layer(host)
       # A delegated include_vars: still prints the `-> delegate` label on
       # its ok line (CallbackBase.host_label reads the task keyword even
       # though the action itself ran controller-side).
@@ -1881,6 +1892,11 @@ module Krikri
         end
       end
 
+      # include_vars books its result itself (never through
+      # merge_ansible_facts), so its empty cacheable-fact layer - real's
+      # action plugin always registers one - is applied here, at the
+      # success verdict (issue #2840).
+      write_empty_cacheable_fact_layer(host)
       # A delegated include_vars: dir: load prints the `-> delegate`
       # label on its ok line, same as the file: form (CallbackBase.
       # host_label reads the task keyword even though the action itself

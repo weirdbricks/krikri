@@ -1,0 +1,88 @@
+# Issue #2840: an action whose plugin registers an EMPTY cacheable-fact
+# layer (`debug`, `include_vars`, and a non-cacheable `set_fact`) still has
+# that layer applied, and real's set_host_facts re-writes the host's
+# jsonfile entry for it - `{"__payload__": "{}"}` when the host had none.
+# Each scenario deletes the entry first, so the read that follows shows
+# exactly what that action left. A task that returns no facts at all
+# (`command`, a skipped `debug`) registers no layer and must leave the
+# directory empty.
+- hosts: scenario
+  gather_facts: false
+  tasks:
+    - name: debug
+      ansible.builtin.debug:
+        msg: hi
+
+    - name: read what debug left
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_debug
+      changed_when: false
+
+    - name: reset for include_vars
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/cache/s1_scenario"
+        state: absent
+
+    - name: include_vars
+      ansible.builtin.include_vars: vars.yml
+
+    - name: read what include_vars left
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_include
+      changed_when: false
+
+    - name: reset for set_fact
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/cache/s1_scenario"
+        state: absent
+
+    - name: set_fact (not cacheable)
+      ansible.builtin.set_fact:
+        plain: 1
+
+    - name: read what set_fact left
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_setfact
+      changed_when: false
+
+    - name: reset for a skipped debug
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/cache/s1_scenario"
+        state: absent
+
+    - name: debug skipped by its own when
+      ansible.builtin.debug:
+        msg: never
+      when: false
+
+    - name: read what the skipped debug left
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_skipped
+      changed_when: false
+
+    - name: reset for a command
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/cache/s1_scenario"
+        state: absent
+
+    - name: command
+      ansible.builtin.command: /bin/true
+
+    - name: read what the command left
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_command
+      changed_when: false
+
+    - name: end states
+      ansible.builtin.debug:
+        msg: "debug=[{{ read_debug.stdout }}] include_vars=[{{ read_include.stdout }}] set_fact=[{{ read_setfact.stdout }}] skipped=[{{ read_skipped.stdout }}] command=[{{ read_command.stdout }}]"
