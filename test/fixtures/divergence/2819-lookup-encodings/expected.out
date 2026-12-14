@@ -1,0 +1,190 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "csv-u16: réd"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "csv-u16le: réd"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "csv-u16be: réd"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "csv-cp1252: r€d"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "csv-latin15: r€d"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ini-u16: réd"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ini-u16nobom: réd"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ini-cp1252: r€d"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ini-latin15: r€d"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ini-jp: 日本"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ini-bad: r?d"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ini-cp1252undef: r?d"
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: unknown encoding: nope-codec
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26     - debug:
+27         msg: "ini-cp1252undef: {{ lookup('ini', 'k section=s file=cp1252undef.ini encoding=cp1252') }}"
+28     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: unknown encoding: nope-codec
+Origin: <WORK>/playbook.yml:29:14
+
+27         msg: "ini-cp1252undef: {{ lookup('ini', 'k section=s file=cp1252undef.ini encoding=cp1252') }}"
+28     - debug:
+29         msg: "csv-unknown: {{ lookup('csvfile', 'a file=cp1252.csv delimiter=, encoding=nope-codec col=1') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: unknown encoding: nope-codec"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: unknown encoding: nope-codec
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29         msg: "csv-unknown: {{ lookup('csvfile', 'a file=cp1252.csv delimiter=, encoding=nope-codec col=1') }}"
+30       ignore_errors: true
+31     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'ini' failed: unknown encoding: nope-codec
+Origin: <WORK>/playbook.yml:32:14
+
+30       ignore_errors: true
+31     - debug:
+32         msg: "ini-unknown: {{ lookup('ini', 'k section=s file=cp1252.ini encoding=nope-codec') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: unknown encoding: nope-codec"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'utf-8' codec can't decode byte 0xff in position 14: invalid start byte
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32         msg: "ini-unknown: {{ lookup('ini', 'k section=s file=cp1252.ini encoding=nope-codec') }}"
+33       ignore_errors: true
+34     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'utf-8' codec can't decode byte 0xff in position 14: invalid start byte
+Origin: <WORK>/playbook.yml:35:14
+
+33       ignore_errors: true
+34     - debug:
+35         msg: "csv-bad: {{ lookup('csvfile', 'a file=bad.csv delimiter=, encoding=utf-8 col=1') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'utf-8' codec can't decode byte 0xff in position 14: invalid start byte"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'charmap' codec can't decode byte 0x81 in position 14: character maps to <undefined>
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35         msg: "csv-bad: {{ lookup('csvfile', 'a file=bad.csv delimiter=, encoding=utf-8 col=1') }}"
+36       ignore_errors: true
+37     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'charmap' codec can't decode byte 0x81 in position 14: character maps to <undefined>
+Origin: <WORK>/playbook.yml:38:14
+
+36       ignore_errors: true
+37     - debug:
+38         msg: "csv-cp1252undef: {{ lookup('csvfile', 'a file=cp1252undef.csv delimiter=, encoding=cp1252 col=1') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'charmap' codec can't decode byte 0x81 in position 14: character maps to <undefined>"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'utf-16' codec can't decode bytes in position 0-1: Stream does not start with BOM
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38         msg: "csv-cp1252undef: {{ lookup('csvfile', 'a file=cp1252undef.csv delimiter=, encoding=cp1252 col=1') }}"
+39       ignore_errors: true
+40     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'utf-16' codec can't decode bytes in position 0-1: Stream does not start with BOM
+Origin: <WORK>/playbook.yml:41:14
+
+39       ignore_errors: true
+40     - debug:
+41         msg: "csv-u16nobom: {{ lookup('csvfile', 'a file=u16nobom.csv delimiter=, encoding=utf-16 col=1') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'csvfile' failed: 'utf-16' codec can't decode bytes in position 0-1: Stream does not start with BOM"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: File '<WORK>/bad.ini' could not be decoded as 'utf-8'. Invalid content has been escaped. This feature will be removed from ansible-core version 2.23. Ensure the correct encoding was specified.
+[WARNING]: Non UTF-8 encoded data replaced with "?" while displaying text to stdout/stderr.
+[DEPRECATION WARNING]: File '<WORK>/cp1252undef.ini' could not be decoded as 'cp1252'. Invalid content has been escaped. This feature will be removed from ansible-core version 2.23. Ensure the correct encoding was specified.

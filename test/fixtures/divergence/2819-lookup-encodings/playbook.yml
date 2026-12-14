@@ -1,0 +1,42 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "csv-u16: {{ lookup('csvfile', 'a file=u16.csv delimiter=, encoding=utf-16 col=1') }}"
+    - debug:
+        msg: "csv-u16le: {{ lookup('csvfile', 'a file=u16.csv delimiter=, encoding=utf-16le col=1') }}"
+    - debug:
+        msg: "csv-u16be: {{ lookup('csvfile', 'a file=u16be.csv delimiter=, encoding=utf-16be col=1') }}"
+    - debug:
+        msg: "csv-cp1252: {{ lookup('csvfile', 'a file=cp1252.csv delimiter=, encoding=cp1252 col=1') }}"
+    - debug:
+        msg: "csv-latin15: {{ lookup('csvfile', 'a file=latin15.csv delimiter=, encoding=iso-8859-15 col=1') }}"
+    - debug:
+        msg: "ini-u16: {{ lookup('ini', 'k section=s file=u16.ini encoding=utf-16') }}"
+    - debug:
+        msg: "ini-u16nobom: {{ lookup('ini', 'k section=s file=u16nobom.ini encoding=utf-16') }}"
+    - debug:
+        msg: "ini-cp1252: {{ lookup('ini', 'k section=s file=cp1252.ini encoding=cp1252') }}"
+    - debug:
+        msg: "ini-latin15: {{ lookup('ini', 'k section=s file=latin15.ini encoding=iso-8859-15') }}"
+    - debug:
+        msg: "ini-jp: {{ lookup('ini', 'k section=s file=jp.ini encoding=iso-2022-jp') }}"
+    - debug:
+        msg: "ini-bad: {{ lookup('ini', 'k section=s file=bad.ini encoding=utf-8') }}"
+    - debug:
+        msg: "ini-cp1252undef: {{ lookup('ini', 'k section=s file=cp1252undef.ini encoding=cp1252') }}"
+    - debug:
+        msg: "csv-unknown: {{ lookup('csvfile', 'a file=cp1252.csv delimiter=, encoding=nope-codec col=1') }}"
+      ignore_errors: true
+    - debug:
+        msg: "ini-unknown: {{ lookup('ini', 'k section=s file=cp1252.ini encoding=nope-codec') }}"
+      ignore_errors: true
+    - debug:
+        msg: "csv-bad: {{ lookup('csvfile', 'a file=bad.csv delimiter=, encoding=utf-8 col=1') }}"
+      ignore_errors: true
+    - debug:
+        msg: "csv-cp1252undef: {{ lookup('csvfile', 'a file=cp1252undef.csv delimiter=, encoding=cp1252 col=1') }}"
+      ignore_errors: true
+    - debug:
+        msg: "csv-u16nobom: {{ lookup('csvfile', 'a file=u16nobom.csv delimiter=, encoding=utf-16 col=1') }}"
+      ignore_errors: true
