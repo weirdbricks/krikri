@@ -1,0 +1,4 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - template: {src: tb.j2, dest: out.txt}
