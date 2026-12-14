@@ -918,6 +918,42 @@ module Krikri
       raw.is_a?(Array) || raw.is_a?(Hash)
     end
 
+    # do_sort's positional boolean slots go through Python truthiness, so
+    # `sort(1)` reverses just like `sort(true)`.
+    private def self.sort_flag(positional : KrikriJinja::AnyValue?, keyword : KrikriJinja::AnyValue?) : Bool
+      value = positional || keyword
+      value ? KrikriJinja.truthy?(value) : false
+    end
+
+    # Python's comparison inside sorted(): an ordering failure names the
+    # two operand types in comparison order, where the engine reports its
+    # Crystal class names ("cannot compare String and Int64").
+    private def self.sort_key_comparison(left : KrikriJinja::AnyValue, right : KrikriJinja::AnyValue) : Int32
+      KrikriJinja.compare_values(left, right)
+    rescue ex : KrikriJinja::TemplateError
+      detail = ex.raw_message.sub(/\Aline \d+: /, "")
+      if match = detail.match(/\Acannot compare ([\w:]+) and ([\w:]+)\z/)
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", "ansible.builtin.sort",
+            "'<' not supported between instances of '#{sort_comparison_type_name(match[1])}' and '#{sort_comparison_type_name(match[2])}'"), 0)
+      end
+      raise ex
+    end
+
+    private def self.sort_comparison_type_name(crystal_class : String) : String
+      case name = crystal_class.split("::").last
+      when "String", "Markup"              then "str"
+      when "Int64", "Int32", "BigIntValue" then "int"
+      when "Float64"                       then "float"
+      when "Bool"                          then "bool"
+      when "Array"                         then "list"
+      when "TupleValue"                    then "tuple"
+      when "Hash"                          then "dict"
+      when "Nil"                           then "NoneType"
+      else                                      name
+      end
+    end
+
     def self.register : Nil
       KrikriJinja.default_engine.finalize = ->(value : KrikriJinja::AnyValue) { ansible_finalize(value) }
       # ansible-core exposes `omit` as a Jinja GLOBAL in every templating
@@ -1550,6 +1586,47 @@ module Krikri
             builtin.call(value, args, kwargs, ctx)
           end
         end
+      end
+
+      # Jinja2's sort is do_sort(value, reverse=False, case_sensitive=False,
+      # attribute=None), and ansible.builtin.sort exposes that signature
+      # verbatim: the positional slots are real, and an unknown keyword is
+      # refused by CPython before do_sort's body runs (issue #2729,
+      # live-verified vs 2.21.6: `sort(by='value')` fails "do_sort() got an
+      # unexpected keyword argument 'by'"). The engine builtin reads only the
+      # keyword forms. The ordering is Python's sorted() too: equal keys keep
+      # their original order even when reversed, and a mixed-type list is
+      # refused with Python's TypeError instead of being ordered by Crystal's
+      # class names (issue #2729: `[3,'a',1,'B'] | sort` fails "'<' not
+      # supported between instances of 'str' and 'int'").
+      KrikriJinja.register_default_filter("sort") do |value, args, kwargs, ctx|
+        if unknown = kwargs.keys.find { |key| !{"reverse", "case_sensitive", "attribute"}.includes?(key) }
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.sort",
+              "do_sort() got an unexpected keyword argument '#{unknown}'"), 0)
+        end
+        reverse = sort_flag(args[0]?, kwargs["reverse"]?)
+        case_sensitive = sort_flag(args[1]?, kwargs["case_sensitive"]?)
+        attribute = (args[2]? || kwargs["attribute"]?).try(&.raw.as?(String))
+        items = KrikriJinja.to_iterable(value)
+        keys = items.map do |item|
+          key = attribute ? (KrikriJinja.get_attr(item, attribute) || KrikriJinja::AnyValue.new(ctx.undefined)) : item
+          if !case_sensitive && (text = key.raw.as?(String))
+            KrikriJinja::AnyValue.new(text.downcase)
+          else
+            key
+          end
+        end
+        decorated = items.map_with_index { |item, index| {keys[index], item, index} }
+        # Python's sort probes `items[1] < items[0]` first, the comparison
+        # whose operand types its TypeError names.
+        sort_key_comparison(keys[1], keys[0]) if keys.size >= 2
+        decorated.sort! do |left, right|
+          comparison = sort_key_comparison(left[0], right[0])
+          comparison = -comparison if reverse
+          comparison == 0 ? left[2] <=> right[2] : comparison
+        end
+        KrikriJinja::AnyValue.new(decorated.map(&.[1]))
       end
 
       # `subelements(obj, 'key', skip_missing=false)`: [element, subelement]
