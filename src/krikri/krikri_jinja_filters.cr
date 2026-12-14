@@ -27,6 +27,58 @@ module Krikri
   # #2730, live-verified against ansible-core 2.21.6).
   class GroupTupleValue < KrikriJinja::TupleValue
   end
+
+  # Real's getattr on a lazy container hands back a genuine Python bound
+  # method. ansible refuses to store one: rendering or storing it fails the
+  # task with "Type 'method' is unsupported for variable storage." and the
+  # chain's innermost record prints the method's repr, while `| string`
+  # prints that same repr. The repr is stable only for the methods the lazy
+  # subclass defines in Python (`items`, `values`, `get`, `pop`, `popitem`,
+  # `setdefault`); the inherited C methods report an address instead, so
+  # only the Python ones become this type (live-verified vs 2.21.6, issue
+  # #2806).
+  class BoundMethodValue < KrikriJinja::Callable
+    getter name : String
+    getter owner_repr : String
+
+    def initialize(@owner_class : String, @owner_repr : String, @name : String,
+                   @target : KrikriJinja::Callable)
+    end
+
+    def call(args : Array(KrikriJinja::AnyValue), kwargs : Hash(String, KrikriJinja::AnyValue),
+             ctx : KrikriJinja::Context) : KrikriJinja::AnyValue
+      @target.call(args, kwargs, ctx)
+    end
+
+    # Python's bound-method repr: `<bound method OWNER.name of RECEIVER>`,
+    # with the receiver printed the way Python reprs it.
+    def repr : String
+      "<bound method #{@owner_class}.#{@name} of #{@owner_repr}>"
+    end
+
+    def to_s(io : IO) : Nil
+      io << repr
+    end
+  end
+
+  # ansible-core refuses to put a Python method into variable storage. The
+  # repr rides along because real's chain prints it as the innermost
+  # record's value (issue #2806, live-verified vs 2.21.6).
+  class MethodStorageError < KrikriJinja::TemplateError
+    getter repr : String
+
+    def initialize(@repr : String)
+      super("Type 'method' is unsupported for variable storage.", 0)
+    end
+  end
+
+  # ansible's to_json filter serializes through a profile no Python method
+  # can satisfy (issue #2806, live-verified vs 2.21.6).
+  class MethodJsonError < KrikriJinja::TemplateError
+    def initialize
+      super("Object of type 'method' is not JSON serializable by the 'tagless' profile.", 0)
+    end
+  end
 end
 
 module KrikriJinja
@@ -1830,6 +1882,15 @@ module Krikri
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
           host = ctx.host_context
           vars = host.is_a?(Krikri::JinjaHostContext) ? host.vars : {} of String => JSON::Any
+          # ansible's to_json wraps the serializer's rejection in its own
+          # filter-plugin wording, not the generic "not JSON compatible"
+          # wording every other JSON-level filter failure keeps (issue
+          # #2806, live-verified vs 2.21.6).
+          if filter_name == "to_json" && value.raw.is_a?(Krikri::BoundMethodValue)
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("filter", "ansible.builtin.to_json",
+                "Object of type 'method' is not JSON serializable by the 'tagless' profile."), 0)
+          end
           json_value = KrikriJinja.to_json_any(value)
           json_args = args.map { |arg| KrikriJinja.to_json_any(arg) }
           json_kwargs = kwargs.transform_values { |arg| KrikriJinja.to_json_any(arg) }
@@ -2645,6 +2706,13 @@ module Krikri
     # miss.
     ATTR_DICT_ATTRIBUTES = %w[clear copy fromkeys get items keys pop popitem setdefault update values]
     ATTR_LIST_ATTRIBUTES = %w[append clear copy count extend index insert pop remove reverse sort]
+    # The attributes the lazy containers define as PYTHON functions, so real
+    # hands back a bound method whose repr is stable. An inherited C method
+    # (dict's `keys`/`update`, list's `append`) reprs with an address that
+    # changes per run, so it keeps the engine's plain callable (issue
+    # #2806, live-verified vs 2.21.6).
+    ATTR_DICT_BOUND_METHODS = %w[get items pop popitem setdefault values]
+    ATTR_LIST_BOUND_METHODS = %w[pop]
     # Attribute names jinja invents for its own dot lookup (groupby's
     # namedtuple fields, `first`/`last`); plain str/list have none of them,
     # so attr must not resolve them.
@@ -2702,10 +2770,14 @@ module Krikri
       case raw = value.raw
       when Hash
         return nil unless ATTR_DICT_ATTRIBUTES.includes?(name)
-        attr_dict_method(raw, name) || KrikriJinja.get_attr(value, name)
+        found = attr_dict_method(raw, name) || KrikriJinja.get_attr(value, name)
+        return nil unless found
+        ATTR_DICT_BOUND_METHODS.includes?(name) ? attr_bound_method(value, found, name) : found
       when Array
         return nil unless ATTR_LIST_ATTRIBUTES.includes?(name)
-        attr_list_method(raw, name) || KrikriJinja.get_attr(value, name)
+        found = attr_list_method(raw, name) || KrikriJinja.get_attr(value, name)
+        return nil unless found
+        ATTR_LIST_BOUND_METHODS.includes?(name) ? attr_bound_method(value, found, name) : found
       when String
         return nil if ATTR_NON_PYTHON_ATTRIBUTES.includes?(name)
         KrikriJinja.get_attr(value, name)
@@ -2733,6 +2805,20 @@ module Krikri
       else
         KrikriJinja.get_attr(value, name)
       end
+    end
+
+    # A Python-defined method of a lazy container is getattr's bound method;
+    # wrapping it gives the stable repr (and the storage refusal) real
+    # reports, while the call itself still forwards to the engine's own
+    # implementation (issue #2806).
+    private def self.attr_bound_method(value : KrikriJinja::AnyValue, found : KrikriJinja::AnyValue,
+                                       name : String) : KrikriJinja::AnyValue
+      target = found.raw
+      return found unless target.is_a?(KrikriJinja::Callable)
+      owner = value.raw.is_a?(Hash) ? "_AnsibleLazyTemplateDict" : "_AnsibleLazyTemplateList"
+      KrikriJinja::AnyValue.new(
+        BoundMethodValue.new(owner, KrikriJinja.stringify(value), name, target)
+      )
     end
 
     # The dict methods the engine's attribute lookup does not implement;
@@ -2801,6 +2887,29 @@ module Krikri
         KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("conjugate") { |_a, _k, _c| value })
       end
     end
+  end
+end
+
+module KrikriJinja
+  # Real prints a bound method's repr wherever the value is stringified -
+  # `| string` and the storage-failure chain's innermost record alike. The
+  # engine's own stringify only knows its own callable marker (<callable>),
+  # so the bound-method type answers before it (issue #2806).
+  def self.stringify(value : AnyValue, escape : Bool = false) : String
+    if (raw = value.raw).is_a?(::Krikri::BoundMethodValue)
+      return escape ? escape_html(raw.repr) : raw.repr
+    end
+    previous_def
+  end
+
+  # A Python method never crosses into JSON: ansible's to_json filter and
+  # every storage conversion report it with the profile's own wording
+  # (issue #2806, live-verified vs 2.21.6).
+  def self.to_json_any(value : AnyValue) : JSON::Any
+    if value.raw.is_a?(::Krikri::BoundMethodValue)
+      raise ::Krikri::MethodJsonError.new
+    end
+    previous_def
   end
 end
 
