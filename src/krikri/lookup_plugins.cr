@@ -1,5 +1,6 @@
 require "http/client"
 require "uri"
+require "base64"
 require "./ansible_config"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
@@ -356,6 +357,112 @@ module Krikri
       total = sequence_total(start, stride, count, finish) || return [] of String
       values = (0...total).map { |i| start + i * stride }
       format ? values.map { |v| (format % v) rescue v.to_s } : values.map(&.to_s)
+    end
+
+    # Raised with the real plugin's own wording when no character class is
+    # left to draw from; each engine wraps it as
+    # "The lookup plugin 'community.general.random_string' failed: ...".
+    class RandomStringError < Exception
+    end
+
+    # community.general's random_string lookup (pinned release 12.5.0),
+    # shared by every template engine because the plugin runs on the
+    # CONTROLLER. *opts* carries the call's keyword arguments already
+    # evaluated to text. Reproduces the plugin's generation pipeline: build
+    # the character pool from the upper/lower/numbers/special flags, draw
+    # the guaranteed-minimum characters FIRST (min_numeric/min_lower/
+    # min_upper/min_special, in that fixed order), fill the rest from the
+    # full pool, shuffle (only when unseeded - the real plugin skips the
+    # shuffle when seed= is given, leaving min_* characters clustered at the
+    # front, a documented quirk this replicates), then optional base64.
+    def self.random_string_generate(opts : Hash(String, String)) : String
+      length = opts["length"]?.try(&.to_i?) || 8
+      seed = opts["seed"]?
+      rng = seed ? Random.new(seed.hash) : nil
+      pick = ->(n : Int32) {
+        r = rng
+        r ? r.rand(n) : Random::Secure.rand(n)
+      }
+
+      char_classes = random_string_char_classes(opts)
+      available_chars_set, values = random_string_pool_and_minimums(opts, char_classes, pick)
+
+      values += draw_random_chars(pick, available_chars_set, length - values.size)
+      # Only reached when seed is nil (the `unless seed` guard) - rng is
+      # always nil there too, so this always shuffles with a fresh RNG.
+      values = values.chars.shuffle!(Random.new).join unless seed
+      random_string_flag(opts, "base64", false) ? Base64.strict_encode(values) : values
+    end
+
+    # The four base character-class pools for #random_string_generate, with
+    # ignore_similar_chars: filtering already applied (matching the real
+    # plugin's ordering - this filtering happens BEFORE
+    # override_special/override_all are ever considered, so an override
+    # bypasses it entirely, same as the real plugin's own
+    # `special_chars = override_special` REPLACING the filtered value).
+    private def self.random_string_char_classes(opts : Hash(String, String)) : Tuple(String, String, String, String)
+      number_chars = "0123456789"
+      lower_chars = "abcdefghijklmnopqrstuvwxyz"
+      upper_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      special_chars = "!\\\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+      return {number_chars, lower_chars, upper_chars, special_chars} unless random_string_flag(opts, "ignore_similar_chars", false)
+
+      similar = opts["similar_chars"]? || "il1LoO0"
+      {number_chars.delete(similar), lower_chars.delete(similar), upper_chars.delete(similar), special_chars.delete(similar)}
+    end
+
+    # override_all: bypasses everything below it (upper:/lower:/
+    # numbers:/special:/override_special:/min_*) entirely, matching the real
+    # plugin's own `if override_all: ... else: ...` shape - nothing in this
+    # branch runs at all when it's set, min_* draws included. Returns
+    # {available_chars_set, values-drawn-so-far}.
+    private def self.random_string_pool_and_minimums(opts : Hash(String, String), char_classes : Tuple(String, String, String, String), pick : Proc(Int32, Int32)) : Tuple(String, String)
+      if override_all = opts["override_all"]?.presence
+        return {override_all, ""}
+      end
+
+      number_chars, lower_chars, upper_chars, special_chars = char_classes
+      special_chars = opts["override_special"]?.presence || special_chars
+
+      available_chars_set = String.build do |io|
+        io << upper_chars if random_string_flag(opts, "upper", true)
+        io << lower_chars if random_string_flag(opts, "lower", true)
+        io << number_chars if random_string_flag(opts, "numbers", true)
+        io << special_chars if random_string_flag(opts, "special", true)
+      end
+
+      minimums = {
+        {number_chars, "min_numeric"}, {lower_chars, "min_lower"},
+        {upper_chars, "min_upper"}, {special_chars, "min_special"},
+      }
+      values = String.build do |io|
+        minimums.each do |(pool, key)|
+          io << draw_random_chars(pick, pool, opts[key]?.try(&.to_i?) || 0)
+        end
+      end
+
+      {available_chars_set, values}
+    end
+
+    # One guaranteed-minimum/remainder draw for #random_string_generate.
+    # Mirrors the real plugin's get_random(): an empty pool raises
+    # ("Available characters cannot be None, please change constraints")
+    # BEFORE the count check, so a negative/zero count still raises when the
+    # pool itself is empty (all four class flags false with nothing to draw
+    # from), while a zero count against a live pool draws nothing.
+    private def self.draw_random_chars(pick : Proc(Int32, Int32), pool : String, count : Int32) : String
+      raise RandomStringError.new("Available characters cannot be None, please change constraints") if pool.empty?
+      return "" if count <= 0
+      String.build(count) { |io| count.times { io << pool[pick.call(pool.size)] } }
+    end
+
+    # Ansible-style boolean coercion for a random_string keyword's evaluated
+    # text (a bare `true` variable renders "True"/"False" via format_value,
+    # so both cases must be accepted).
+    private def self.random_string_flag(opts : Hash(String, String), key : String, default : Bool) : Bool
+      raw = opts[key]?
+      return default unless raw
+      raw.downcase.in?("true", "1", "yes", "on")
     end
 
     # lookup('csvfile', 'key file=data.csv delimiter=, col=1') - same

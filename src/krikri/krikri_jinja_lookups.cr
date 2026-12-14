@@ -676,6 +676,21 @@ module Krikri
         # sequence, which a plain lookup() renders as [] (verified vs
         # 2.21.6).
         terms.empty? ? AnyValue.new([] of AnyValue) : lookup_sequence([terms.sample], query_mode, kwargs)
+      when "community.general.random_string"
+        # Only the FQCN spelling resolves community.general's random_string
+        # in real - a bare `random_string` is "The lookup plugin
+        # 'random_string' was not found." (issue #2762), so the bare name
+        # must fall through to python_lookup's not-found failure. The pinned
+        # release (12.5.0) ignores positional terms and generates from the
+        # keyword options alone.
+        opts = kwargs.compact_map { |key, value| {key, text(value)} }.to_h
+        begin
+          AnyValue.new(Krikri::LookupPlugins.random_string_generate(opts))
+        rescue ex : Krikri::LookupPlugins::RandomStringError
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'community.general.random_string' failed: #{ex.message}"
+          )
+        end
       when "subelements"
         # The term shapes, error wording and the pop-the-subkey-out rows all
         # come from Krikri::SubelementsLookup, shared with the hand-rolled

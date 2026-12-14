@@ -1445,6 +1445,23 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render(%({{ query('varnames', '^nginx_') }})).must_equal("['nginx_port']")
   end
 
+  it "renders community.general's random_string by FQCN only" do
+    # Issue #2762: the engine had no arm, so the FQCN failed as an unknown
+    # plugin. The bare spelling does not resolve in real (ansible's lookup
+    # loader only searches ansible.builtin plus its redirect table), so it
+    # must keep failing as not-found.
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+
+    # override_all pins the generated string to one character so the
+    # comparison stays deterministic.
+    renderer.render(%({{ query('community.general.random_string', length=4, override_all='x') }})).must_equal("['xxxx']")
+
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'random_string' was not found.") do
+      renderer.render(%({{ query('random_string') }}))
+    end
+  end
+
   it "renders lookup('subelements'/'csvfile'/'ini'/'unvault', ...)" do
     v = Hash(String, JSON::Any).new
     v["users"] = JSON.parse(%([{"name": "alice", "groups": ["a"]}]))

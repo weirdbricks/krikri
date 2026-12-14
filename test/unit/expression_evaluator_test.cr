@@ -1358,31 +1358,38 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     decoded.each_char.all? { |chr| chr.ascii_alphanumeric? || ('!'..'~').covers?(chr) }.must_equal(true)
   end
 
-  it "evaluates lookup('random_string', ...) with default length 8" do
+  it "evaluates lookup('community.general.random_string', ...) with default length 8" do
+    # The bare spelling is NOT resolvable in real (issue #2762): ansible's
+    # lookup loader only searches ansible.builtin plus the builtin runtime's
+    # redirect table, which has no entry for random_string.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    evaluator.evaluate("lookup('random_string')").size.must_equal(8)
+    evaluator.evaluate("lookup('community.general.random_string')").size.must_equal(8)
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'random_string' was not found.") do
+      evaluator.evaluate("lookup('random_string')")
+    end
   end
 
-  it "evaluates lookup('random_string', seed=...) reproducibly" do
+  it "evaluates lookup('community.general.random_string', seed=...) reproducibly" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    first = evaluator.evaluate(%(lookup('random_string', length=16, seed='abc')))
-    second = evaluator.evaluate(%(lookup('random_string', length=16, seed='abc')))
+    first = evaluator.evaluate(%(lookup('community.general.random_string', length=16, seed='abc')))
+    second = evaluator.evaluate(%(lookup('community.general.random_string', length=16, seed='abc')))
     first.size.must_equal(16)
     first.must_equal(second)
   end
 
-  it "evaluates lookup('random_string', ...) honoring min_* guarantees against a restricted pool" do
+  it "evaluates lookup('community.general.random_string', ...) honoring min_* guarantees against a restricted pool" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    result = evaluator.evaluate(%(lookup('random_string', length=5, min_upper=2, min_numeric=1, lower=false, numbers=false, special=false)))
+    result = evaluator.evaluate(%(lookup('community.general.random_string', length=5, min_upper=2, min_numeric=1, lower=false, numbers=false, special=false)))
     result.size.must_equal(5)
     result.count(&.ascii_uppercase?).must_equal(4)
     result.count(&.ascii_number?).must_equal(1)
   end
 
-  it "raises lookup('random_string', ...) on an empty character pool like Ansible" do
+  it "raises lookup('community.general.random_string', ...) on an empty character pool like Ansible" do
     # The real plugin's get_random() is called unconditionally with the
     # built pool and raises even when the remaining count is zero, so
     # disabling every class flag fails the task there too - this mirrors
@@ -1390,11 +1397,11 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     assert_raises_message(Exception, "Available characters cannot be None, please change constraints") do
-      evaluator.evaluate(%(lookup('random_string', length=3, upper=false, lower=false, numbers=false, special=false)))
+      evaluator.evaluate(%(lookup('community.general.random_string', length=3, upper=false, lower=false, numbers=false, special=false)))
     end
   end
 
-  it "evaluates lookup('merge_variables', ...) returning initial_value when no variable matches" do
+  it "evaluates lookup('community.general.merge_variables', ...) returning initial_value when no variable matches" do
     # thulium_drake.sshd (round 813042): the role defines
     # sshd_configs: "{{ lookup('community.general.merge_variables',
     # '_sshd_configs__to_merge', pattern_type='suffix',

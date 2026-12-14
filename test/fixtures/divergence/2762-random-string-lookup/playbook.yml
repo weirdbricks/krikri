@@ -1,0 +1,25 @@
+# issue #2762: community.general's random_string runs for its FQCN, while the
+# BARE name is not resolvable at all (ansible's lookup loader searches only
+# ansible.builtin plus the builtin runtime's lookup redirect table, which has
+# no entry for random_string). krikri rendered null for the FQCN and resolved
+# the bare name.
+#
+# override_all pins the generated string to one character so the transcript
+# compares exactly; the pinned release (12.5.0) has no positional-term check,
+# so the second task's term is ignored and the default length of 8 is used.
+- name: random_string lookup resolution
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: FQCN with keyword options
+      debug:
+        msg: "{{ query('community.general.random_string', length=4, override_all='x') }}"
+
+    - name: FQCN with a positional term the pinned release ignores
+      debug:
+        msg: "{{ query('community.general.random_string', 'length=4', override_all='x') }}"
+
+    - name: bare name does not resolve
+      debug:
+        msg: "{{ query('random_string', length=4) }}"
+      ignore_errors: true
