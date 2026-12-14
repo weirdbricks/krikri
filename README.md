@@ -234,7 +234,10 @@ divergence:
   short form `profile_tasks`, comma-separated list like Ansible's) prints
   a wall-clock timestamp line under every TASK/RUNNING HANDLER banner and
   a TASKS RECAP block after PLAY RECAP ranking tasks by duration.
-  `--krikri-profile-tasks` is the same switch as a flag.
+  `--krikri-profile-tasks` is the same switch as a flag. The env-var
+  spelling needs ansible.posix installed, like real: without it the
+  callback cannot load and real's `Skipping callback plugin ..., unable to
+  load` warning is what prints instead.
 - `ANSIBLE_STDOUT_CALLBACK=oneline` (or `ansible.builtin.oneline`) replaces
   the whole default output surface with one line per host result
   (`localhost | CHANGED | rc=0 | (stdout) hi` for command-family results,

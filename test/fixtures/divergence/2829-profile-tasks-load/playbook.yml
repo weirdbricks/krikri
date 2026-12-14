@@ -1,0 +1,15 @@
+---
+# The issue's own demo: ANSIBLE_CALLBACKS_ENABLED names the callback, but a
+# controller without ansible.posix cannot load it. The tasks exist only so a
+# wrongly emulated timing display (a timestamp line under each banner, the
+# TASKS RECAP block) would show up in the transcript.
+- name: profile_tasks load
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: a debug task
+      ansible.builtin.debug:
+        msg: done
+    - name: a second debug task
+      ansible.builtin.debug:
+        msg: still done

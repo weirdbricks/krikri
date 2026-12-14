@@ -149,6 +149,30 @@ rescue
   nil
 end
 
+# The ANSIBLE_CALLBACKS_ENABLED spellings real ansible-core 2.21 resolves to
+# ansible.posix.profile_tasks: the FQCN, the legacy short name, and the
+# ansible.builtin./ansible.legacy. prefixed forms, the last three through
+# ansible_builtin_runtime.yml's redirect entry for `profile_tasks`.
+# Live-verified vs 2.21.6: with the collection present every spelling loads
+# it, and with it absent every spelling prints the same skip warning and no
+# timings.
+def profile_tasks_spelling?(name : String) : Bool
+  {"profile_tasks", "ansible.posix.profile_tasks", "ansible.builtin.profile_tasks", "ansible.legacy.profile_tasks"}.includes?(name)
+end
+
+# Whether real's loader would find the plugin behind this spelling. The
+# FQCN and ansible.builtin. resolve only through the collection; the two
+# legacy spellings search the legacy callback paths first (a local
+# callback_plugins/profile_tasks.py wins over the collection, live-verified)
+# and then fall back to the same redirect.
+def profile_tasks_loadable?(name : String, playbook_dir : String) : Bool
+  legacy_spelling = name == "profile_tasks" || name.starts_with?("ansible.legacy.")
+  if legacy_spelling && Krikri::CallbackPluginLoader.find_source(name, playbook_dir)
+    return true
+  end
+  !Krikri::CallbackPluginLoader.find_source("ansible.posix.profile_tasks", playbook_dir).nil?
+end
+
 # One-shot probe of the system Python for the -vv banner's version lines
 # (python version, jinja version, pyyaml/libyaml). ansible-playbook
 # derives all of these from its own interpreter; the probe reproduces the
@@ -413,22 +437,17 @@ gathering = {"implicit", "explicit", "smart"}.includes?(ENV["ANSIBLE_GATHERING"]
 # src/krikri/oneline_output.cr for the display halves).
 #
 # ANSIBLE_CALLBACKS_ENABLED is a comma-separated list like Ansible's
-# (split on commas, whitespace stripped). Only ansible.posix.profile_tasks
-# and its legacy short form are implemented; every other entry is
-# warn-and-skipped, exactly as real ansible treats a callback it cannot
-# load - the entry is collected here and reported once the playbook
-# directory (a loader root) is known, just before the first PLAY banner.
+# (split on commas, whitespace stripped). Only the profile_tasks spellings
+# are emulated; every other entry is warn-and-skipped, exactly as real
+# ansible treats a callback it cannot load. The entries are resolved once
+# the playbook directory (a loader root) is known, just before the first
+# PLAY banner: that is where real's TaskQueueManager loads them, and it is
+# also where whether ansible.posix is installed can be answered, which
+# decides between the timing display and the skip warning (issue #2829).
 # Failing the whole run over a reporting plugin is worse than the missing
 # lines: the play itself is unaffected (issue #1473).
 profile_tasks_enabled = false
-skipped_callback_plugins = [] of String
-Krikri::AnsibleConfig.callbacks_enabled.each do |callback|
-  if {"ansible.posix.profile_tasks", "profile_tasks"}.includes?(callback)
-    profile_tasks_enabled = true
-  else
-    skipped_callback_plugins << callback
-  end
-end
+callback_plugins_enabled = Krikri::AnsibleConfig.callbacks_enabled
 
 # ANSIBLE_STDOUT_CALLBACK / [defaults] stdout_callback: only oneline (and a
 # no-op default) is implemented. Any other value - including other valid
@@ -1353,8 +1372,19 @@ if bad_cb = unsupported_stdout_callback
   exit 1
 end
 
-skipped_callback_plugins.each do |callback|
-  if Krikri::CallbackPluginLoader.find_source(callback, File.dirname(playbook_file))
+playbook_dir = File.dirname(playbook_file)
+callback_plugins_enabled.each do |callback|
+  if profile_tasks_spelling?(callback)
+    # ansible.posix ships the callback, so a controller without the
+    # collection cannot load it at all: real prints the skip line and no
+    # timing blocks, and emulating it there would invent output real never
+    # prints (issue #2829).
+    if profile_tasks_loadable?(callback, playbook_dir)
+      Krikri::ProfileTasks.enable unless Krikri::ProfileTasks.enabled?
+    else
+      STDERR.puts "[WARNING]: Skipping callback plugin '#{callback}', unable to load"
+    end
+  elsif Krikri::CallbackPluginLoader.find_source(callback, playbook_dir)
     STDERR.puts "[WARNING]: Callback plugin '#{callback}' cannot be executed by krikri-playbook and is ignored."
   else
     STDERR.puts "[WARNING]: Skipping callback plugin '#{callback}', unable to load"

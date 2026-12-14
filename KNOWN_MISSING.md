@@ -390,7 +390,11 @@ Decided 2026-10-08: lenient direction, not worth emulating.
 ### Callback-plugin emulation covers exactly two shapes; everything else is skipped with a warning
 
 There is no generic callback-plugin architecture. `ANSIBLE_CALLBACKS_ENABLED` implements exactly
-`ansible.posix.profile_tasks` (plus the legacy short form `profile_tasks`);
+the spellings ansible-core 2.21 resolves to `ansible.posix.profile_tasks` - the FQCN, the legacy
+short form `profile_tasks`, and the `ansible.builtin.`/`ansible.legacy.` prefixed forms - and only
+when a loader path really carries that plugin (the ansible.posix collection, or a local legacy
+`profile_tasks.py`). Without it real cannot load the callback at all, so it prints its skip warning
+and there is no timing display to emulate (issue #2829);
 `ANSIBLE_STDOUT_CALLBACK` recognizes exactly `oneline` (plus a no-op `default`, which is what
 krikri's hardcoded display already is) and every other value there is a hard startup error. Every
 other `ANSIBLE_CALLBACKS_ENABLED` entry is warn-and-skipped instead, like upstream: a name no

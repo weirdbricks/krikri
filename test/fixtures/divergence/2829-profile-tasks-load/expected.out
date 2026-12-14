@@ -1,0 +1,21 @@
+
+PLAY [profile_tasks load] ******************************************************
+
+TASK [a debug task] ************************************************************
+ok: [localhost] => {
+    "msg": "done"
+}
+
+TASK [a second debug task] *****************************************************
+ok: [localhost] => {
+    "msg": "still done"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Skipping callback plugin 'profile_tasks', unable to load
+[WARNING]: Skipping callback plugin 'ansible.posix.profile_tasks', unable to load
+[WARNING]: Skipping callback plugin 'ansible.builtin.profile_tasks', unable to load
+[WARNING]: Skipping callback plugin 'ansible.legacy.profile_tasks', unable to load
+[WARNING]: Skipping callback plugin 'other_callback', unable to load
