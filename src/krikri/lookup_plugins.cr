@@ -279,11 +279,16 @@ module Krikri
     # lookup('sequence', 'start=1 end=5 stride=1 format=web%02d') - same
     # logic as ExpressionEvaluator's own #evaluate_sequence_lookup,
     # returning a real Array(String) here instead of JSON array text.
+    # The first token may also be the plugin's own shortcut form
+    # (`[start-]end[/stride][:format]`: '5', '2-10/2', '4:host%02d'), which
+    # the sanity check needs parsed to tell a real range from an invalid one.
     private def self.sequence_options(tokens : Array(String)) : Hash(String, String)
       opts = Hash(String, String).new
-      if tokens[0]? && !tokens[0].includes?('=') && (range_match = tokens[0].match(/^(\d+)-(\d+)$/))
-        opts["start"] = range_match[1]
-        opts["end"] = range_match[2]
+      if tokens[0]? && !tokens[0].includes?('=') && (shortcut = tokens[0].match(/^(?:(\d+)-)?(\d+)(?:\/(\d+))?(?::(.+))?$/))
+        opts["start"] = shortcut[1] if shortcut[1]?
+        opts["end"] = shortcut[2]
+        opts["stride"] = shortcut[3] if shortcut[3]?
+        opts["format"] = shortcut[4] if shortcut[4]?
         tokens = tokens[1..]
       end
       tokens.each do |token|
@@ -291,6 +296,47 @@ module Krikri
         opts[key] = val unless sep.empty?
       end
       opts
+    end
+
+    # ansible-core's sequence plugin sanity_check(): the same checks in the
+    # same order, so both engines fail an impossible range with the plugin's
+    # own wording. Returns the message to fail with, or nil when the
+    # expression is valid - a caller then treats count=0/stride=0 as an
+    # empty sequence, which real does not consider an error.
+    def self.sequence_sanity_error(start : Int32, stride : Int32, count : Int32?, finish : Int32?, format : String?) : String?
+      if count.nil? && finish.nil?
+        return "must specify count or end in with_sequence"
+      elsif !count.nil? && !finish.nil?
+        return "can't specify both count and end in with_sequence"
+      end
+      return nil if count == 0 || stride == 0
+
+      effective_end = if (cnt = count)
+                        start + cnt * stride - 1
+                      elsif (fin = finish)
+                        fin
+                      else
+                        return nil
+                      end
+      if stride > 0 && effective_end < start
+        return "to count backwards make stride negative"
+      end
+      if stride < 0 && effective_end > start
+        return "to count forward don't make stride negative"
+      end
+      if (fmt = format) && fmt.count('%') != 1
+        return "bad formatting string: #{fmt}"
+      end
+      nil
+    end
+
+    # The plugin's range length after sanity_check: count when given, else
+    # the closed range start..end stepped by stride (nil only when neither
+    # was given, which sanity_check already rejected).
+    def self.sequence_total(start : Int32, stride : Int32, count : Int32?, finish : Int32?) : Int32?
+      return count if count
+      return nil unless finish
+      ((finish - start) // stride) + 1
     end
 
     def self.sequence_lookup(raw_arg : String) : Array(String)
@@ -302,9 +348,12 @@ module Krikri
       finish = opts["end"]?.try(&.to_i)
       format = opts["format"]?
 
-      total = count || (finish ? ((finish - start) // stride) + 1 : 1)
-      return [] of String if total < 0
+      if message = sequence_sanity_error(start, stride, count, finish, format)
+        raise PythonLookupRunner::LookupError.new("The lookup plugin 'sequence' failed: #{message}")
+      end
+      return [] of String if count == 0 || stride == 0
 
+      total = sequence_total(start, stride, count, finish) || return [] of String
       values = (0...total).map { |i| start + i * stride }
       format ? values.map { |v| (format % v) rescue v.to_s } : values.map(&.to_s)
     end

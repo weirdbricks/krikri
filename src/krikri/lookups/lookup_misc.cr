@@ -370,9 +370,15 @@ module Krikri
         finish = opts["end"]?.try(&.to_i)
         format = opts["format"]?
 
-        total = count || (finish ? ((finish - start) // stride) + 1 : 1)
-        return "undefined" if total < 0
+        # The plugin's own sanity_check: without it a backwards range whose
+        # stride is not negative silently became an empty list where real
+        # fails the task (issue #2756).
+        if message = LookupPlugins.sequence_sanity_error(start, stride, count, finish, format)
+          raise LookupPluginError.new("The lookup plugin 'sequence' failed: #{message}")
+        end
+        return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) if count == 0 || stride == 0
 
+        total = LookupPlugins.sequence_total(start, stride, count, finish) || return lookup_scalar_result([] of JSON::Any, kwargs, query_mode)
         values = (0...total).map { |i| start + i * stride }
         # The plugin returns a list of strings: a plain lookup() comma-joins
         # them, query()/wantlist=True keep the list.
@@ -381,17 +387,19 @@ module Krikri
       end
 
       # Splits the sequence lookup's raw argument into its remaining
-      # tokens and an opts hash, handling the shorthand positional
-      # "start-end" form (`lookup('sequence', '1-5')`), Ansible's
-      # own alternate spelling - only when the whole first token has no
-      # "=" at all, so it doesn't collide with the key=value form's own
-      # values (a format= string could itself contain a literal "-").
+      # tokens and an opts hash, handling the plugin's shortcut positional
+      # form (`[start-]end[/stride][:format]`: '1-5', '5', '2-10/2',
+      # '4:host%02d') - only when the whole first token has no "=" at all,
+      # so it doesn't collide with the key=value form's own values (a
+      # format= string could itself contain a literal "-").
       private def parse_sequence_opts(raw_arg : String) : {Array(String), Hash(String, String)}
         tokens = raw_arg.strip.split(/\s+/)
         opts = Hash(String, String).new
-        if tokens[0]? && !tokens[0].includes?('=') && (range_match = tokens[0].match(/^(\d+)-(\d+)$/))
-          opts["start"] = range_match[1]
-          opts["end"] = range_match[2]
+        if tokens[0]? && !tokens[0].includes?('=') && (shortcut = tokens[0].match(/^(?:(\d+)-)?(\d+)(?:\/(\d+))?(?::(.+))?$/))
+          opts["start"] = shortcut[1] if shortcut[1]?
+          opts["end"] = shortcut[2]
+          opts["stride"] = shortcut[3] if shortcut[3]?
+          opts["format"] = shortcut[4] if shortcut[4]?
           tokens = tokens[1..]
         end
         {tokens, opts}

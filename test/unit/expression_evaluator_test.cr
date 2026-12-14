@@ -1295,6 +1295,34 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     JSON.parse(evaluator.evaluate(%(query('sequence', '1-3 format=web%02d')))).as_a.map(&.as_s).must_equal(["web01", "web02", "web03"])
   end
 
+  it "evaluates query('sequence', ...) honoring the bare-count and /stride/:format shortcuts" do
+    # The plugin's own shortcut grammar: [start-]end[/stride][:format]
+    # (live-verified vs ansible-core 2.21.6).
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    JSON.parse(evaluator.evaluate(%(query('sequence', '5')))).as_a.map(&.as_s).must_equal(["1", "2", "3", "4", "5"])
+    JSON.parse(evaluator.evaluate(%(query('sequence', '2-10/2')))).as_a.map(&.as_s).must_equal(["2", "4", "6", "8", "10"])
+    JSON.parse(evaluator.evaluate(%(query('sequence', '4:host%02d')))).as_a.map(&.as_s).must_equal(["host01", "host02", "host03", "host04"])
+  end
+
+  it "fails query('sequence', ...) on a backwards range without a negative stride" do
+    # ansible-core's sequence plugin sanity_check passes neither range: a
+    # positive stride with end < start (issue #2756) and a negative stride
+    # with end > start are both task-fatal, where krikri used to return [].
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'sequence' failed: to count backwards make stride negative") do
+      evaluator.evaluate(%(query('sequence', 'start=1 end=0')))
+    end
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'sequence' failed: to count forward don't make stride negative") do
+      evaluator.evaluate(%(query('sequence', 'start=1 end=3 stride=-1')))
+    end
+  end
+
   it "evaluates lookup('indexed_items', ...) as [index, item] pairs" do
     v = Hash(String, JSON::Any).new
     v["l"] = JSON.parse(%(["a", "b"]))
