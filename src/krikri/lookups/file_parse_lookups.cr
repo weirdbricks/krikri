@@ -1,4 +1,5 @@
 require "./config_parser"
+require "./text_decoding"
 
 module Krikri
   module Lookups
@@ -200,7 +201,7 @@ module Krikri
             raise CsvMissingFileError.new(file) unless File.exists?(path)
 
             default = options["default"]?
-            content = FileParseLookups.decode(File.read(path), options["encoding"]?)
+            content = FileParseLookups.decode_csv_text(File.read(path), options["encoding"]?)
             if value = read_csv(content, key, delimiter, col, keycol)
               values << value
             elsif !default.nil?
@@ -404,7 +405,11 @@ module Krikri
             path = resolve.call(file)
             raise IniMissingFileError.new(file) unless File.exists?(path)
 
-            content = prefix + FileParseLookups.decode(File.read(path), options["encoding"]?)
+            # Real's loader is handed find_file_in_search_path's DWIM
+            # result, which is absolute even for a playbook-level bare
+            # filename, and its decode deprecation prints that path.
+            content = prefix + FileParseLookups.decode_ini_text(
+              File.read(path), options["encoding"]?, File.expand_path(path))
             begin
               parser.read(content)
             rescue ex : ConfigParser::DuplicateOptionError
@@ -485,18 +490,22 @@ module Krikri
         "[" + values.map { |value| ConfigParser.python_repr(value) }.join(", ") + "]"
       end
 
-      # open(filename, encoding=...) / DataLoader.get_text_file_contents:
-      # the default is UTF-8; latin-1 family names decode byte-per-char.
-      def self.decode(bytes : String, encoding : String?) : String
-        normalized = (encoding || "utf-8").downcase.gsub('-', "").gsub('_', "")
-        case normalized
-        when "latin1", "iso88591", "latin", "l1"
-          String.build do |io|
-            bytes.to_slice.each { |byte| io << byte.to_u8.chr }
-          end
-        else
-          bytes
-        end
+      # csvfile's `open(file, encoding=..., errors='strict')`: one
+      # undecodable byte fails the task with CPython's own message.
+      def self.decode_csv_text(bytes : String, encoding : String?) : String
+        TextDecoding.decode_open_text(bytes.to_slice, encoding || "utf-8")
+      rescue ex : TextDecoding::Error
+        raise Error.new(ex.message.to_s)
+      end
+
+      # ini's DataLoader.get_text_file_contents: undecodable content is
+      # escaped behind a deprecation instead of failing the task, and
+      # utf-16 without a BOM falls back to the native byte order. The
+      # deprecation names the RESOLVED path, as real's loader does.
+      def self.decode_ini_text(bytes : String, encoding : String?, path : String) : String
+        TextDecoding.decode_loader_text(bytes.to_slice, encoding || "utf-8", path)
+      rescue ex : TextDecoding::Error
+        raise Error.new(ex.message.to_s)
       end
     end
   end
