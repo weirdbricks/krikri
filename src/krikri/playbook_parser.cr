@@ -2844,11 +2844,24 @@ module Krikri
     # neither the console warning nor the result's `deprecations` entry
     # for it (webplates.xtrabackup's own library/mysql_user.py, issue
     # #2329, live-verified vs ansible-core 2.21.6 - the identical task
-    # without the file does warn). Only bare spellings are shadowed: an
-    # as-written FQCN bypasses the legacy path and still warns.
+    # without the file does warn). A bare spelling and its
+    # `ansible.legacy.`-qualified form are shadowed alike, because
+    # `ansible.legacy.<leaf>` IS the pre-collections lookup: real's loader
+    # strips the prefix and searches the legacy paths, library dirs first
+    # (live-verified vs 2.21.6: `ansible.legacy.ping:` runs a local
+    # library/ping.py). An as-written collection FQCN bypasses the legacy
+    # path and still warns.
+    #
+    # A name ansible-core ships an ACTION plugin for is exempt: the action
+    # loader runs before the module loader, so `ansible.legacy.debug:`
+    # beside a library/debug.py still runs builtin debug (live-verified vs
+    # 2.21.6), and the action plugins krikri implements as regular plugins
+    # (copy/template/...) would otherwise be replaced by a bare module run.
     def self.bare_name_with_library_source?(module_name : String, role_path : String?, playbook_dir : String?) : Bool
-      !module_name.includes?('.') &&
-        CollectionIndex.library_module?(module_name, role_path, playbook_dir)
+      name = legacy_namespace_leaf(module_name) || module_name
+      !name.includes?('.') &&
+        !CollectionIndex.builtin_action_plugin?(name) &&
+        CollectionIndex.library_module?(name, role_path, playbook_dir)
     end
 
     # Ansible validates `register:`'s value as a variable-name
@@ -3014,6 +3027,23 @@ module Krikri
       # set and the task is dispatched rather than skipped.
       return raw if RuntimePluginRegistry.registered?(raw)
 
+      # `ansible.legacy.<leaf>` is real's pre-collections lookup, not an
+      # unknown collection FQCN: the loader strips the prefix and searches
+      # the legacy paths (library dirs, then ansible-core's own plugin
+      # package) before falling back to the ansible.builtin redirect
+      # chain - never a third-party collection's search path. The library
+      # half needs no name mapping here: an unresolved leaf already takes
+      # the unavailable-module flow, whose run-time PythonModuleRunner
+      # lookup finds `library/<leaf>` by its short name. Without this
+      # branch the namespace matched nothing at all, so every
+      # `ansible.legacy.<builtin>:` task was skipped as unimplemented and
+      # exited 4 (issue #2791).
+      if leaf = legacy_namespace_leaf(raw)
+        if target = legacy_builtin_target(leaf)
+          return target
+        end
+      end
+
       # A spelling ansible-core's own ansible_builtin_runtime.yml redirects
       # onto a module that moved out of ansible-core: real's loader chases
       # that hop and RUNS the target module, so the task must not be dropped
@@ -3074,6 +3104,33 @@ module Krikri
       return nil unless parts[1] == "builtin" || parts[1] == "legacy"
       target = CollectionIndex.module_redirect_chain(raw)
       target == raw ? nil : target
+    end
+
+    # The single leaf of an `ansible.legacy.<leaf>` spelling, nil for every
+    # other shape. Real's loader only strips this exact three-part prefix
+    # and then looks for a plugin named `<leaf>`; anything longer is just
+    # an unresolvable dotted name there too.
+    private def self.legacy_namespace_leaf(raw : String) : String?
+      parts = raw.split('.')
+      return nil unless parts.size == 3 && parts[0] == "ansible" && parts[1] == "legacy"
+      parts[2]
+    end
+
+    # The ansible-core plugin a legacy-namespace leaf names: its builtin
+    # module/action spelling first (real's legacy path ends at the builtin
+    # package), then the ansible_builtin_runtime.yml redirect chain real
+    # tries last-ditch as `ansible.builtin.<leaf>` (`ansible.legacy.gem:`
+    # reaches community.general.gem that way, live-verified vs 2.21.6).
+    # Third-party collection search paths are deliberately absent: real's
+    # legacy lookup never scans them (`ansible.legacy.docker_compose_v2:`
+    # is a couldn't-resolve refusal there).
+    private def self.legacy_builtin_target(leaf : String) : String?
+      qualified = "ansible.builtin.#{leaf}"
+      return qualified if AVAILABLE_PLUGINS.includes?(qualified)
+      if target = builtin_runtime_redirect_target(qualified)
+        return target if AVAILABLE_PLUGINS.includes?(target) || RuntimePluginRegistry.registered?(target)
+      end
+      nil
     end
 
     # Whether *name* is one of the spellings of ansible's raw: action. Raw's
