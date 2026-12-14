@@ -202,6 +202,19 @@ module Krikri
           undefined_passthrough?(value) ? value : JSON::Any.new(FilterCore.dirname(as_string(value)))
         when "basename"
           undefined_passthrough?(value) ? value : JSON::Any.new(FilterCore.basename(as_string(value)))
+        when "win_basename"
+          undefined_passthrough?(value) ? value : JSON::Any.new(FilterCore.win_basename(as_string(value)))
+        when "win_dirname"
+          undefined_passthrough?(value) ? value : JSON::Any.new(FilterCore.win_dirname(as_string(value)))
+        when "win_splitdrive"
+          # ntpath.splitdrive's 2-tuple, rendered as the [drive, tail] list
+          # real ansible returns from `{{ path | win_splitdrive }}`.
+          if undefined_passthrough?(value)
+            value
+          else
+            drive, tail = FilterCore.win_splitdrive(as_string(value))
+            JSON::Any.new([JSON::Any.new(drive), JSON::Any.new(tail)])
+          end
         when "length", "count"
           # Python's len() on a None/float/int/bool input raises
           # TypeError, which Ansible wraps as "The filter plugin

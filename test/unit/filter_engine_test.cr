@@ -723,6 +723,19 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(s("//a"), "dirname").as_s.must_equal("//")
   end
 
+  it "reads a win_* path with ntpath rules" do
+    # ansible's win_basename/win_dirname/win_splitdrive call Python's
+    # ntpath (issue #2769), so a Windows path must not be split the
+    # posixpath way the bare basename/dirname filters use.
+    engine.apply(s("C:\\x\\y.txt"), "win_basename").as_s.must_equal("y.txt")
+    engine.apply(s("C:\\x\\y.txt"), "win_dirname").as_s.must_equal("C:\\x")
+    engine.apply(s("C:\\x\\y.txt"), "win_splitdrive").as_a.map(&.as_s)
+      .must_equal(["C:", "\\x\\y.txt"])
+    engine.apply(s("C:/x/y"), "win_dirname").as_s.must_equal("C:/x")
+    engine.apply(s("\\\\server\\share\\d\\f"), "win_splitdrive").as_a.map(&.as_s)
+      .must_equal(["\\\\server\\share", "\\d\\f"])
+  end
+
   it "re-templates a selectattr()-compared attribute that's itself an unrendered template string" do
     # Real bug found benchmarking openstack.ansible-hardening's own
     # package install/removal: `stig_packages_rhel7 | selectattr(

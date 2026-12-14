@@ -115,7 +115,8 @@ module Krikri
       # disagree with the dispatch.
       KNOWN_FILTER_NAMES = Set.new(%w[
         fileglob realpath default d upper lower capitalize title trim
-        strip dirname basename length count replace split sort unique
+        strip dirname basename win_dirname win_basename win_splitdrive
+        length count replace split sort unique
         flatten reverse join list first last min max int float string
         bool abs map select reject selectattr rejectattr to_datetime sum combine
         dict2items items2dict regex_search regex_findall regex_replace

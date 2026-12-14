@@ -303,6 +303,64 @@ module Krikri
         stripped.empty? ? head : stripped
       end
 
+      # ntpath.splitdrive - ansible's win_splitdrive/win_basename/
+      # win_dirname run Python's ntpath on the CONTROL node, so their
+      # answer must not depend on the OS krikri itself runs on (issue
+      # #2769).
+      def self.win_splitdrive(path : String) : {String, String}
+        drive, root, tail = win_splitroot(path)
+        {drive, root + tail}
+      end
+
+      def self.win_basename(path : String) : String
+        win_split(path)[1]
+      end
+
+      def self.win_dirname(path : String) : String
+        win_split(path)[0]
+      end
+
+      # ntpath.splitroot: a drive letter, a UNC drive (\server\share or
+      # \?\UNC\server\share) or a bare rooted path, plus the root
+      # separator and the tail. Python 3.13's ntpath applies the UNC rule
+      # on every OS, which is the grammar a Windows path is meant to be
+      # parsed with here.
+      private def self.win_splitroot(path : String) : {String, String, String}
+        normp = path.tr("/", "\\")
+        if normp.starts_with?('\\')
+          if normp.size >= 2 && normp[1] == '\\'
+            start = normp.size >= 8 && normp[0, 8].upcase == "\\\\?\\UNC\\" ? 8 : 2
+            index = normp.index('\\', start)
+            return {path, "", ""} unless index
+            index2 = normp.index('\\', index + 1)
+            return {path, "", ""} unless index2
+            return {path[0, index2], path[index2, 1], path[(index2 + 1)..]}
+          end
+          return {"", path[0, 1], path[1..]}
+        end
+        if normp.size >= 2 && normp[1] == ':'
+          if normp.size >= 3 && normp[2] == '\\'
+            return {path[0, 2], path[2, 1], path[3..]}
+          end
+          return {path[0, 2], "", path[2..]}
+        end
+        {"", "", path}
+      end
+
+      # ntpath.split: the head keeps everything up to and including the
+      # last separator of the tail, with trailing separators stripped
+      # unless the head is nothing but separators; the tail is what
+      # follows and never contains one.
+      private def self.win_split(path : String) : {String, String}
+        drive, root, tail = win_splitroot(path)
+        i = tail.size
+        while i > 0 && tail[i - 1] != '\\' && tail[i - 1] != '/'
+          i -= 1
+        end
+        head = tail[0, i]
+        {drive + root + head.rstrip("\\/"), tail[i..]}
+      end
+
       # splitext() - mirrors Python's os.path.splitext: {root, ext} with
       # ext including the leading '.' (empty string if no extension).
       def self.splitext(s : String) : {String, String}

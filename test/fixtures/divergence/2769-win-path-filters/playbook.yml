@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ 'C:\\x\\y.txt' | win_basename }}"
+    - debug:
+        msg: "{{ 'C:\\x\\y.txt' | win_dirname }}"
+    - debug:
+        msg: "{{ 'C:\\x\\y.txt' | win_splitdrive }}"

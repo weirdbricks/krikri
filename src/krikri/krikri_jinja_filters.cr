@@ -1197,6 +1197,8 @@ module Krikri
         "normpath"        => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
         "basename"        => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
         "dirname"         => ->(s : String) { VariableSubstitutor::FilterCore.dirname(s) },
+        "win_basename"    => ->(s : String) { VariableSubstitutor::FilterCore.win_basename(s) },
+        "win_dirname"     => ->(s : String) { VariableSubstitutor::FilterCore.win_dirname(s) },
         "to_uuid"         => ->(s : String) { VariableSubstitutor::FilterCore.to_uuid(s) },
         "checksum"        => ->(s : String) { VariableSubstitutor::FilterCore.checksum(s) },
         "md5"             => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
@@ -1217,6 +1219,13 @@ module Krikri
             JSON::Any.new(handler.call(value.to_s))
           end
         end
+      end
+
+      # ntpath.splitdrive returns a 2-tuple, which the String handler map
+      # cannot express (issue #2769).
+      KrikriJinja.register_default_json_filter("win_splitdrive") do |value, _args, _kwargs|
+        drive, tail = VariableSubstitutor::FilterCore.win_splitdrive(py_str(value))
+        JSON::Any.new([JSON::Any.new(drive), JSON::Any.new(tail)])
       end
 
       # b64decode's binascii failures are the whole plugin stanza real

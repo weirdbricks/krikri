@@ -70,6 +70,24 @@ describe Krikri::VariableSubstitutor::FilterCore do
     core.splitext("/etc/nginx/nginx").must_equal({"/etc/nginx/nginx", ""})
   end
 
+  # ansible's win_* filters run Python's ntpath on the control node, so the
+  # drive colon, both separators and the UNC grammar apply regardless of the
+  # OS krikri runs on. Values live-verified against Python 3.13's ntpath.
+  it "win_basename/win_dirname/win_splitdrive follow ntpath, not posixpath" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    core.win_basename("C:\\x\\y.txt").must_equal("y.txt")
+    core.win_dirname("C:\\x\\y.txt").must_equal("C:\\x")
+    core.win_splitdrive("C:\\x\\y.txt").must_equal({"C:", "\\x\\y.txt"})
+    core.win_dirname("C:/x/y").must_equal("C:/x")
+    core.win_splitdrive("C:x").must_equal({"C:", "x"})
+    core.win_basename("\\\\server\\share\\d\\f").must_equal("f")
+    core.win_dirname("\\\\server\\share\\d\\f").must_equal("\\\\server\\share\\d")
+    core.win_splitdrive("\\\\server\\share\\d\\f").must_equal({"\\\\server\\share", "\\d\\f"})
+    core.win_dirname("\\").must_equal("\\")
+    core.win_basename("x\\y\\").must_equal("")
+    core.win_dirname("x\\y\\").must_equal("x\\y")
+  end
+
   it "commonpath finds the longest shared SEGMENT prefix" do
     core = Krikri::VariableSubstitutor::FilterCore
     core.commonpath(["/var/log/nginx", "/var/log/redis"]).must_equal("/var/log")
