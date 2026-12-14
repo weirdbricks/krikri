@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: report the YAML inventory shorthands
+      ansible.builtin.debug:
+        msg: >-
+          web={{ groups['web'] | sort | join(',') }}
+          who={{ hostvars['web1'].who }}
+          emptygroup={{ 'emptygroup' in groups }}

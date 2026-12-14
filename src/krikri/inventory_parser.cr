@@ -6,6 +6,7 @@ require "./var_origin"
 require "./inventory_plugins"
 require "./controller_python"
 require "./python_vars_runner"
+require "./toml_parser"
 
 module Krikri
   # Inventory - represents the complete inventory
@@ -528,8 +529,13 @@ module Krikri
         return parse_dynamic(path, playbook_dir, defer_vars)
       end
 
-      # Detect format by extension or content
-      if yaml_inventory_source?(path)
+      # Detect format by extension or content. `.toml` belongs to the
+      # dedicated toml inventory plugin (ansible-core's INVENTORY_ENABLED
+      # includes it); it is not a YAML subset and must never reach the INI
+      # parser (issue #2736).
+      if path.ends_with?(".toml")
+        parse_toml(path, playbook_dir, defer_vars)
+      elsif yaml_inventory_source?(path)
         parse_yaml(path, playbook_dir: playbook_dir, defer_vars: defer_vars)
       else
         # Default to INI format
@@ -650,9 +656,15 @@ module Krikri
     end
 
     # `-i "alpha,beta,"` - a literal list of hosts rather than a file.
-    # Range syntax works here exactly as it does in an INI file
-    # (`-i "web[01:03],"`), since Ansible runs the same expansion
-    # over host_list entries.
+    #
+    # Unlike an INI host line, a host_list entry is never range-expanded:
+    # real's host_list plugin calls parse_address(entry, allow_ranges=False)
+    # and adds the entry VERBATIM when that fails, so `-i 'web[01:03],'` is
+    # ONE host literally named `web[01:03]`, not web01..web03
+    # (live-verified vs 2.21.6). A range-looking entry also keeps any
+    # `:port` suffix rather than splitting it: real extracts the port first,
+    # rejects the range afterwards, then falls back to the untouched
+    # original, so `web[01:03]:2222` stays one whole literal host.
     def self.parse_host_list(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       inventory = Inventory.new
 
@@ -660,27 +672,27 @@ module Krikri
         entry = entry.strip
         next if entry.empty?
 
-        # Same `host:port` split as the file-based sources - ansible's
-        # host_list plugin feeds each entry through the identical
-        # _expand_hostpattern (verified with `ansible-inventory -i
-        # '127.0.0.1:2202,' --list`).
-        host_pattern, entry_port = split_host_port(entry)
-
-        expand_host_range(host_pattern).each do |hostname|
-          host = Host.new(hostname)
-          # Real's host_list source has no path, so InventoryData records
-          # the CLI string itself as inventory_file and basedir() finds no
-          # file or directory to derive inventory_dir from, leaving it
-          # None (live-verified vs 2.21.6) - issue #2792.
-          host.inventory_source = path
-          if entry_port
-            host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
-            host.port = entry_port
-          end
-          inventory.add_host(host)
-          inventory.get_or_create_group("ungrouped").add_host(host)
-          inventory.get_or_create_group("all").add_host(host)
+        # Same `host:port` split as the file-based sources (verified with
+        # `ansible-inventory -i '127.0.0.1:2202,' --list`).
+        hostname, entry_port = split_host_port(entry)
+        if hostname.includes?('[')
+          hostname = entry
+          entry_port = nil
         end
+
+        host = Host.new(hostname)
+        # Real's host_list source has no path, so InventoryData records
+        # the CLI string itself as inventory_file and basedir() finds no
+        # file or directory to derive inventory_dir from, leaving it
+        # None (live-verified vs 2.21.6) - issue #2792.
+        host.inventory_source = path
+        if entry_port
+          host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
+          host.port = entry_port
+        end
+        inventory.add_host(host)
+        inventory.get_or_create_group("ungrouped").add_host(host)
+        inventory.get_or_create_group("all").add_host(host)
       end
 
       # Ansible's host_list source has no inventory directory, but
@@ -932,16 +944,22 @@ module Krikri
         return InventoryPlugins.parse_plugin(path, yaml, name, playbook_dir: playbook_dir)
       end
 
-      # YAML inventory structure: every top-level key is a group (Ansible's yaml inventory plugin iterates them all) - not just
-      # `all:`, which silently produced an empty inventory for the legal
-      # top-level `webservers:` group-file shape. Skip non-mapping values
-      # (`plugin: yaml` markers and the like) and the plugin key itself.
+      # YAML inventory structure: every top-level key is a group (Ansible's
+      # yaml inventory plugin iterates them all) - not just `all:`, which
+      # silently produced an empty inventory for the legal top-level
+      # `webservers:` group-file shape. A null definition is still a group
+      # (`emptygroup:` is a declared empty group), and a non-mapping one is
+      # warned about and skipped; both are handled by parse_yaml_group
+      # (issue #2717).
       if root = yaml.as_h?
         root.each do |group_name, group_def|
           next if group_name == "plugin"
-          next unless group_def.as_h?
           parse_yaml_group(group_name.to_s, group_def, inventory, path, source_map, group_name.to_s)
         end
+      elsif yaml.raw.nil?
+        raise "Parsed empty YAML file"
+      else
+        raise "Invalid data from file, expected dictionary and got:\n\n#{python_native_str(yaml)}"
       end
 
       # The whole precedence pass - inline vars: blocks, group_vars/
@@ -952,6 +970,136 @@ module Krikri
       end
 
       inventory
+    end
+
+    # Parse TOML inventory - the `toml` plugin ansible-core's default
+    # INVENTORY_ENABLED ends with, and the one that claims every `.toml`
+    # source. Its shape differs from the YAML plugin's: `hosts` and `vars`
+    # must be tables and `children` a list of group names, so it gets its
+    # own group walker (issue #2736).
+    def self.parse_toml(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
+      inventory = Inventory.new
+
+      # Real's plugin error wraps the decoder failure without its detail,
+      # and its `repr` of the path is the single-quoted form.
+      data = begin
+        TomlParser.parse(File.read(path))
+      rescue TomlParser::Error
+        raise "TOML file '#{path}' is invalid."
+      end
+
+      root = data.as_h?
+      raise "Parsed empty TOML file" if root.nil? || root.empty?
+      # A file claiming to be plugin configuration is refused rather than
+      # read as inventory, same as the YAML plugin's own check.
+      raise "Plugin configuration TOML file, not TOML inventory" if root.has_key?(YAML::Any.new("plugin"))
+
+      root.each do |group_name, group_def|
+        parse_toml_group(group_name.as_s? || group_name.to_s, group_def, inventory, path)
+      end
+
+      unless defer_vars
+        load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
+      end
+
+      inventory
+    end
+
+    private def self.parse_toml_group(group_name : String, yaml : YAML::Any, inventory : Inventory, origin_path : String) : Nil
+      group_data = yaml.as_h?
+      # A group name that maps to a plain value is not a group definition
+      # at all; real warns and moves on.
+      unless group_data || yaml.raw.nil?
+        STDERR.puts "[WARNING]: Skipping '#{group_name}' as this is not a valid group definition"
+        return
+      end
+
+      group = inventory.get_or_create_group(group_name)
+      return if group_data.nil?
+
+      group_data.each do |key_any, value|
+        key = key_any.as_s? || key_any.to_s
+
+        case key
+        when "vars"
+          vars_data = value.as_h?
+          unless vars_data
+            raise "Invalid \"vars\" entry for \"#{group_name}\" group, requires a dict, found \"#{python_plain_type(value.raw)}\" instead."
+          end
+          vars_data.each do |var_key, var_value|
+            group.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value))
+          end
+        when "children"
+          children_data = value.as_a?
+          unless children_data
+            raise "Invalid \"children\" entry for \"#{group_name}\" group, requires a list, found \"#{python_plain_type(value.raw)}\" instead."
+          end
+          children_data.each do |child|
+            child_name = child.as_s? || child.to_s
+            inventory.get_or_create_group(child_name)
+            group.add_child(child_name)
+          end
+        when "hosts"
+          hosts_data = value.as_h?
+          unless hosts_data
+            raise "Invalid \"hosts\" entry for \"#{group_name}\" group, requires a dict, found \"#{python_plain_type(value.raw)}\" instead."
+          end
+          hosts_data.each do |host_key, host_vars|
+            host_pattern = host_key.as_s? || host_key.to_s
+            vars_data = host_vars.as_h?
+            unless vars_data
+              raise "Invalid data from file, expected dictionary and got:\n\n#{python_native_str(host_vars)}"
+            end
+
+            # Same `host:port` split and range expansion as the other file
+            # sources - real's toml plugin feeds host keys through the
+            # same _expand_hostpattern.
+            hostname_pattern, entry_port = split_host_port(host_pattern)
+            expand_host_range(hostname_pattern).each do |hostname|
+              host = inventory.hosts[hostname]?
+              unless host
+                host = Host.new(hostname)
+                host.inventory_source = File.expand_path(origin_path)
+                inventory.add_host(host)
+              end
+              if entry_port
+                host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
+                host.port = entry_port
+              end
+              vars_data.each do |var_key, var_value|
+                host.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value))
+              end
+              group.add_host(host)
+            end
+          end
+        else
+          STDERR.puts "[WARNING]: Skipping unexpected key \"#{key}\" in group \"#{group_name}\", only \"vars\", \"children\" and \"hosts\" are valid"
+        end
+      end
+    end
+
+    # The plain python type name the TOML inventory plugin's own messages
+    # use. Its values come straight from tomllib (no ansible datatags), so
+    # these are the builtin class names.
+    private def self.python_plain_type(value : YAML::Any::Type) : String
+      case value
+      when Nil
+        "<class 'NoneType'>"
+      when Bool
+        "<class 'bool'>"
+      when Int64
+        "<class 'int'>"
+      when Float64
+        "<class 'float'>"
+      when String
+        "<class 'str'>"
+      when Array(YAML::Any)
+        "<class 'list'>"
+      when Hash(YAML::Any, YAML::Any)
+        "<class 'dict'>"
+      else
+        "<class 'object'>"
+      end
     end
 
     # Expands one inventory host entry into every hostname it names, the
@@ -1199,12 +1347,63 @@ module Krikri
     # Parse YAML group. *origin_path*/*source_map*/*prefix* label the
     # group's own vars and host vars with their defining positions
     # (HostGroup#var_origins / Host#var_origins).
+    #
+    # Mirrors ansible's yaml inventory plugin (plugins/inventory/yaml.py,
+    # _parse_group): a null definition is an empty but DECLARED group, a
+    # section given as a bare string is the one-entry shorthand
+    # (`hosts: web1` is `{web1: null}`), and anything that is still not a
+    # mapping afterwards is a parse error rather than a silent skip
+    # (issue #2717).
     private def self.parse_yaml_group(group_name : String, yaml : YAML::Any, inventory : Inventory, origin_path : String? = nil, source_map : YamlSourceMap? = nil, prefix : String = group_name) : Nil
+      group_data = yaml.as_h?
+      # Real warns and skips a group definition that is neither a mapping
+      # nor null; it is not a group at all, so nothing is declared.
+      unless group_data || yaml.raw.nil?
+        STDERR.puts "[WARNING]: Skipping '#{group_name}' as this is not a valid group definition"
+        return
+      end
+
       group = inventory.get_or_create_group(group_name)
+      return if group_data.nil?
+
+      # Normalise the string shorthands BEFORE validating the sections -
+      # real rewrites them first, so a string is never a type error.
+      {"vars", "children", "hosts"}.each do |section|
+        if value = group_data[YAML::Any.new(section)]?
+          if entry = value.as_s?
+            group_data[YAML::Any.new(section)] = YAML::Any.new({YAML::Any.new(entry) => YAML::Any.new(nil)})
+          end
+        end
+      end
+
+      {"vars", "children", "hosts"}.each do |section|
+        if value = group_data[YAML::Any.new(section)]?
+          raw = value.raw
+          unless raw.nil? || raw.is_a?(Hash)
+            raise "Invalid \"#{section}\" entry for \"#{group_name}\" group, requires a dictionary, found \"#{python_tagged_type(raw)}\" instead."
+          end
+        end
+      end
 
       # Parse hosts
-      if hosts_yaml = yaml["hosts"]?.try(&.as_h?)
+      if hosts_yaml = group_data[YAML::Any.new("hosts")]?.try(&.as_h?)
         hosts_yaml.each do |host_key, host_vars|
+          # A non-string key (an unquoted `123:` or `true:`) is refused
+          # rather than stringified - real's f-string names it the way
+          # Python prints it (issue #2717).
+          unless host_pattern = host_key.as_s?
+            raise "Host pattern #{python_native_str(host_key)} must be a string. Enclose integers/floats in quotation marks."
+          end
+
+          # Real applies the host's own value as `value or {}`: a falsy
+          # value (null, false, 0, empty string/list/mapping) means "no
+          # vars", and anything else must be a mapping. A non-empty list
+          # or a string is refused (issue #2717).
+          vars_data = host_vars.raw
+          unless vars_data.is_a?(Hash) || vars_data.nil? || python_falsy?(host_vars)
+            raise "Invalid data from file, expected dictionary and got:\n\n#{python_native_str(host_vars)}"
+          end
+
           # Same `host:port` split and range expansion as the INI layer -
           # ansible's yaml inventory plugin feeds every host key through
           # the identical _expand_hostpattern (verified with
@@ -1212,8 +1411,8 @@ module Krikri
           # key and on `"db[01:02]node[1:2]":`). The port is seeded
           # before the key's own vars, which overwrite it - the same
           # last-word rule as the INI form.
-          host_pattern, entry_port = split_host_port(host_key.to_s)
-          expand_host_range(host_pattern).each do |hostname|
+          hostname_pattern, entry_port = split_host_port(host_pattern)
+          expand_host_range(hostname_pattern).each do |hostname|
             host = inventory.hosts[hostname]?
             unless host
               host = Host.new(hostname)
@@ -1227,8 +1426,8 @@ module Krikri
             end
 
             # Parse host vars
-            if host_vars.as_h?
-              host_vars.as_h.each do |key, value|
+            if host_vars_hash = host_vars.as_h?
+              host_vars_hash.each do |key, value|
                 host.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
                 if origin_path && source_map && (pos = source_map.at?("#{prefix}/hosts/#{host_key}/#{key}"))
                   host.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
@@ -1250,7 +1449,7 @@ module Krikri
       end
 
       # Parse group vars
-      if vars_yaml = yaml["vars"]?.try(&.as_h?)
+      if vars_yaml = group_data[YAML::Any.new("vars")]?.try(&.as_h?)
         vars_yaml.each do |key, value|
           group.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
           if origin_path && source_map && (pos = source_map.at?("#{prefix}/vars/#{key}"))
@@ -1260,11 +1459,87 @@ module Krikri
       end
 
       # Parse children
-      if children_yaml = yaml["children"]?.try(&.as_h?)
+      if children_yaml = group_data[YAML::Any.new("children")]?.try(&.as_h?)
         children_yaml.each do |child_name, child_yaml|
-          group.add_child(child_name.to_s)
           parse_yaml_group(child_name.to_s, child_yaml, inventory, origin_path, source_map, "#{prefix}/children/#{child_name}")
+          group.add_child(child_name.to_s)
         end
+      end
+    end
+
+    # The python type name real's yaml inventory plugin interpolates into
+    # `Invalid "<section>" entry for "<group>" group, requires a dictionary,
+    # found "<type>" instead.`. Ansible's YAML loader hands the plugin
+    # tagged subclasses, so an int/float/list prints as its datatag class
+    # while a bool stays the plain builtin (live-verified on 2.21.6).
+    private def self.python_tagged_type(value : YAML::Any::Type) : String
+      case value
+      when Bool
+        "<class 'bool'>"
+      when Int64
+        "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'>"
+      when Float64
+        "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedFloat'>"
+      when Array(YAML::Any)
+        "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'>"
+      when Hash(YAML::Any, YAML::Any)
+        "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedDict'>"
+      when String
+        "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedStr'>"
+      when Time
+        "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedDate'>"
+      else
+        "<class 'object'>"
+      end
+    end
+
+    # True for the values Python treats as false: null, false, 0, 0.0 and
+    # empty string/list/mapping. Real's `value or {}` on a host's vars
+    # relies on exactly this set (live-verified on 2.21.6).
+    private def self.python_falsy?(value : YAML::Any) : Bool
+      case raw = value.raw
+      when Nil, Bool
+        raw == false
+      when Int64
+        raw == 0
+      when Float64
+        raw == 0.0
+      when String
+        raw.empty?
+      when Array(YAML::Any)
+        raw.empty?
+      when Hash(YAML::Any, YAML::Any)
+        raw.empty?
+      else
+        false
+      end
+    end
+
+    # str() of a YAML value the way Python prints it, for the error texts
+    # real builds with an f-string or to_native().
+    private def self.python_native_str(value : YAML::Any) : String
+      case raw = value.raw
+      when Nil
+        "None"
+      when Bool
+        raw ? "True" : "False"
+      when String
+        raw
+      when Array(YAML::Any)
+        "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
+      when Hash(YAML::Any, YAML::Any)
+        "{" + raw.map { |key, item| "#{python_repr(key)}: #{python_repr(item)}" }.join(", ") + "}"
+      else
+        raw.to_s
+      end
+    end
+
+    private def self.python_repr(value : YAML::Any) : String
+      case raw = value.raw
+      when String
+        "'#{raw}'"
+      else
+        python_native_str(value)
       end
     end
 

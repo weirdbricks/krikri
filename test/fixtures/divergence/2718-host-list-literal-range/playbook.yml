@@ -1,0 +1,8 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: report the host-list inventory
+      ansible.builtin.debug:
+        msg: >-
+          ungrouped={{ groups['ungrouped'] | sort | join(',') }}
+          all={{ groups['all'] | sort | join(',') }}

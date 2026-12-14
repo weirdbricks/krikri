@@ -105,10 +105,10 @@ describe Krikri::InventoryPlugins do
   end
 
   describe "host_list plugin" do
-    it "parses a comma-separated hosts string with range expansion" do
+    it "keeps a bracketed entry literal, without range expansion" do
       doc = yaml_doc("plugin: host_list\nhosts: web1,web[01:03]\n")
       inventory = Krikri::InventoryPlugins.parse_plugin("fake.yml", doc, "host_list")
-      inventory.hosts.keys.sort!.must_equal(%w[web01 web02 web03 web1])
+      inventory.hosts.keys.sort!.must_equal(["web1", "web[01:03]"])
     end
 
     it "parses a YAML list of hosts" do

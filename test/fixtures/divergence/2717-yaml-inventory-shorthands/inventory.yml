@@ -1,0 +1,6 @@
+all:
+  children:
+    web:
+      hosts: web1
+      vars: {who: web}
+emptygroup:
