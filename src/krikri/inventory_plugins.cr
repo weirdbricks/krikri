@@ -81,8 +81,9 @@ module Krikri
     end
 
     # `plugin: host_list` - a literal list of hosts, comma-separated string
-    # or YAML array, each entry going through the same range expansion as
-    # an INI host line (`web[01:03]` -> web01 web02 web03).
+    # or YAML array. No entry is range-expanded: real's host_list plugin
+    # parses each one with allow_ranges=False and keeps a bracketed entry
+    # as a literal host name (issue #2718).
     private def self.parse_host_list_plugin(doc : YAML::Any, path : String) : Inventory
       inventory = Inventory.new
 
@@ -102,16 +103,14 @@ module Krikri
         entry = entry.strip
         next if entry.empty?
 
-        InventoryParser.expand_host_range(entry).each do |hostname|
-          host = Host.new(hostname)
-          # The hosts came from the YAML source file, not from a host-list
-          # string, so real stamps that file as their inventory_file
-          # (issue #2792).
-          host.inventory_source = File.expand_path(path)
-          inventory.add_host(host)
-          inventory.get_or_create_group("all").add_host(host)
-          inventory.get_or_create_group("ungrouped").add_host(host)
-        end
+        host = Host.new(entry)
+        # The hosts came from the YAML source file, not from a host-list
+        # string, so real stamps that file as their inventory_file
+        # (issue #2792).
+        host.inventory_source = File.expand_path(path)
+        inventory.add_host(host)
+        inventory.get_or_create_group("all").add_host(host)
+        inventory.get_or_create_group("ungrouped").add_host(host)
       end
 
       inventory

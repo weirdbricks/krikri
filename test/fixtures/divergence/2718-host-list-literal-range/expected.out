@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [report the host-list inventory] ******************************************
+ok: [localhost] => {
+    "msg": "ungrouped=localhost,web[01:03] all=localhost,web[01:03]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

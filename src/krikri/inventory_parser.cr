@@ -650,9 +650,15 @@ module Krikri
     end
 
     # `-i "alpha,beta,"` - a literal list of hosts rather than a file.
-    # Range syntax works here exactly as it does in an INI file
-    # (`-i "web[01:03],"`), since Ansible runs the same expansion
-    # over host_list entries.
+    #
+    # Unlike an INI host line, a host_list entry is never range-expanded:
+    # real's host_list plugin calls parse_address(entry, allow_ranges=False)
+    # and adds the entry VERBATIM when that fails, so `-i 'web[01:03],'` is
+    # ONE host literally named `web[01:03]`, not web01..web03
+    # (live-verified vs 2.21.6). A range-looking entry also keeps any
+    # `:port` suffix rather than splitting it: real extracts the port first,
+    # rejects the range afterwards, then falls back to the untouched
+    # original, so `web[01:03]:2222` stays one whole literal host.
     def self.parse_host_list(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       inventory = Inventory.new
 
@@ -660,27 +666,27 @@ module Krikri
         entry = entry.strip
         next if entry.empty?
 
-        # Same `host:port` split as the file-based sources - ansible's
-        # host_list plugin feeds each entry through the identical
-        # _expand_hostpattern (verified with `ansible-inventory -i
-        # '127.0.0.1:2202,' --list`).
-        host_pattern, entry_port = split_host_port(entry)
-
-        expand_host_range(host_pattern).each do |hostname|
-          host = Host.new(hostname)
-          # Real's host_list source has no path, so InventoryData records
-          # the CLI string itself as inventory_file and basedir() finds no
-          # file or directory to derive inventory_dir from, leaving it
-          # None (live-verified vs 2.21.6) - issue #2792.
-          host.inventory_source = path
-          if entry_port
-            host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
-            host.port = entry_port
-          end
-          inventory.add_host(host)
-          inventory.get_or_create_group("ungrouped").add_host(host)
-          inventory.get_or_create_group("all").add_host(host)
+        # Same `host:port` split as the file-based sources (verified with
+        # `ansible-inventory -i '127.0.0.1:2202,' --list`).
+        hostname, entry_port = split_host_port(entry)
+        if hostname.includes?('[')
+          hostname = entry
+          entry_port = nil
         end
+
+        host = Host.new(hostname)
+        # Real's host_list source has no path, so InventoryData records
+        # the CLI string itself as inventory_file and basedir() finds no
+        # file or directory to derive inventory_dir from, leaving it
+        # None (live-verified vs 2.21.6) - issue #2792.
+        host.inventory_source = path
+        if entry_port
+          host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
+          host.port = entry_port
+        end
+        inventory.add_host(host)
+        inventory.get_or_create_group("ungrouped").add_host(host)
+        inventory.get_or_create_group("all").add_host(host)
       end
 
       # Ansible's host_list source has no inventory directory, but

@@ -115,12 +115,13 @@ describe "inventory sources" do
     output.must_include("HOST=[beta]")
   end
 
-  it "expands ranges inside a host list" do
+  # Real's host_list plugin parses each entry with allow_ranges=False and
+  # adds a bracketed one verbatim, so it is ONE literal host (issue #2718).
+  it "keeps a bracketed host-list entry as one literal host" do
     _, output = run_playbook(REPORT, ["-i", "web[01:03],"])
 
-    output.must_include("HOST=[web01]")
-    output.must_include("HOST=[web02]")
-    output.must_include("HOST=[web03]")
+    output.must_include("HOST=[web[01:03]]")
+    output.wont_include("HOST=[web01]")
   end
 
   # Ansible does not abort for an unusable inventory
