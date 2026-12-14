@@ -15,11 +15,11 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-private def run(playbook : String, extra_args : Array(String), cache_dir : String, prefix : String? = nil) : {Process::Status, String}
+private def run(playbook : String, extra_args : Array(String), cache_dir : String, prefix : String? = nil, inventory : String = INVENTORY) : {Process::Status, String}
   output = IO::Memory.new
   status = Process.run(
     BINARY,
-    ["-i", INVENTORY] + extra_args + [playbook],
+    ["-i", inventory] + extra_args + [playbook],
     output: output,
     error: output,
     env: {
@@ -30,6 +30,15 @@ private def run(playbook : String, extra_args : Array(String), cache_dir : Strin
     }
   )
   {status, output.to_s}
+end
+
+# A cache entry shaped exactly as ansible-core 2.21's jsonfile interposer
+# writes one (the payload is a JSON STRING under __payload__), so the
+# engine under test reads the seed the same way it reads real's own entry.
+private def seed_cache_entry(cache_dir : String, host : String) : Nil
+  Dir.mkdir_p(cache_dir)
+  payload = %({"ansible_system": "SeedOS"})
+  File.write(File.join(cache_dir, "s1_#{host}"), %({"__payload__": #{payload.to_json}}))
 end
 
 describe "ANSIBLE_CACHE_PLUGIN=jsonfile fact caching" do
@@ -244,6 +253,43 @@ describe "ANSIBLE_CACHE_PLUGIN=jsonfile fact caching" do
   ensure
     File.delete(gathering_playbook) if gathering_playbook && File.exists?(gathering_playbook)
     File.delete(idle_playbook) if idle_playbook && File.exists?(idle_playbook)
+    FileUtils.rm_rf(cache_dir) if cache_dir
+  end
+
+  # Issue #2838: real's CLI._flush_cache deletes the IMPLICIT localhost
+  # entry explicitly (inventory.list_hosts() never returns it) and then
+  # every inventory host's, targeted or not. The test above only covers a
+  # NAMED localhost inventory entry, which is already an inventory host;
+  # this one seeds an implicit-localhost entry plus two inventory hosts
+  # and targets neither of the latter.
+  it "deletes the implicit localhost and every inventory host entry under --flush-cache" do
+    cache_dir = File.tempname("fact-cache")
+    inventory = File.tempname("fact-cache-flush-inv", ".ini")
+    playbook = File.tempname("fact-cache-flush-implicit", ".yml")
+    File.write(inventory, <<-INI)
+      [web]
+      web1 ansible_connection=local ansible_python_interpreter=/usr/bin/python3
+      web2 ansible_connection=local ansible_python_interpreter=/usr/bin/python3
+      INI
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: nothing
+            ansible.builtin.command: /bin/true
+      YAML
+    seed_cache_entry(cache_dir, "localhost")
+    seed_cache_entry(cache_dir, "web1")
+    seed_cache_entry(cache_dir, "web2")
+    Dir.children(cache_dir).sort.must_equal(["s1_localhost", "s1_web1", "s1_web2"])
+
+    status, _ = run(playbook, ["--flush-cache"], cache_dir, inventory: inventory)
+    status.success?.must_equal(true)
+    Dir.children(cache_dir).must_be_empty
+  ensure
+    File.delete(inventory) if inventory && File.exists?(inventory)
+    File.delete(playbook) if playbook && File.exists?(playbook)
     FileUtils.rm_rf(cache_dir) if cache_dir
   end
 

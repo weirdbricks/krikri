@@ -1618,10 +1618,10 @@ because anyone intends to fix them.
     alongside `--ssh-common-args` (which real applies to scp as well - only `--ssh-extra-args` is
     ssh-only). `PluginManager` also falls back to scp for the plugin-binary push when rsync is missing.
   * `--sftp-extra-args` is accepted and inert (nothing here ever invokes `sftp`). `--flush-cache` is
-    behavioral: before the first play it deletes each inventory host's persisted fact-cache entry,
-    mirroring real's `PlaybookCLI._flush_cache` (real also clears the implicit `localhost` entry;
-    that name is not in this engine's inventory host map, so its entry is left alone). The ad-hoc
-    `krikri` CLI accepts the flag but does not act on it.
+    behavioral in both CLIs: it deletes the implicit `localhost` entry explicitly (that name is not
+    in the inventory host map) and then every inventory host's persisted fact-cache entry, before the
+    playbook is loaded (so `--list-hosts`/`--syntax-check` flush too) or the ad-hoc pattern is
+    matched, mirroring real's `CLI._flush_cache`.
   * Short forms match Ansible: `-C` is `--check`, `-D` is `--diff`, `-c` is `--connection`.
     **`-c` previously meant `--check` in this engine and no longer does**, a deliberate breaking change
     so a copied command line behaves the same here. `-d` is kept as an extra alias for `--diff`.

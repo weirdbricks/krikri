@@ -8,6 +8,7 @@ require "./inventory_parser"
 require "./host_pattern_match"
 require "./cli_options"
 require "./extra_vars_parser"
+require "./fact_cache"
 require "./vault"
 require "./vault_cli"
 require "./task_executor"
@@ -330,6 +331,17 @@ module Krikri::AdhocCli
     end
     inventory = inventory || raise "BUG: inventory not set"
 
+    # --flush-cache drops every persisted fact cache entry before anything
+    # runs. Real's ad-hoc CLI builds its inventory through the same
+    # CLI._play_prereqs as ansible-playbook, so the flag flushes there too:
+    # the implicit localhost entry explicitly (it is not an inventory
+    # host) and then every inventory host's, regardless of the pattern or
+    # --limit this run targets (live-verified vs 2.21.6, issue #2838).
+    if flush_cache
+      Krikri::FactCache.delete("localhost")
+      inventory.hosts.each_key { |name| Krikri::FactCache.delete(name) }
+    end
+
     hosts = inventory.get_hosts(pattern)
 
     unless limit_hosts.empty?
@@ -428,12 +440,6 @@ module Krikri::AdhocCli
       end
     end
 
-    # --flush-cache clears any persisted fact cache before the run. This
-    # engine keeps facts only in memory (the ad-hoc path never gathers any -
-    # see gather_facts: false below), so there is nothing persisted to
-    # discard; the flag is accepted and correct, it simply has nothing older
-    # to clear. Same reasoning as krikri-playbook.cr's own --flush-cache.
-    _ = flush_cache
     # --task-timeout: Ansible enforces a per-task wall-clock timeout.
     # This engine has no task-level enforcement point yet, so the flag is
     # accepted (and parses/validates as an integer) but not enforced.

@@ -227,6 +227,38 @@ describe "krikri ad-hoc CLI" do
     status.exit_code.must_equal(0)
   end
 
+  # Issue #2838: the flag used to be accepted and then ignored outright.
+  # Real's ad-hoc CLI builds its inventory through the same
+  # CLI._play_prereqs as ansible-playbook, so it flushes the implicit
+  # localhost entry (explicitly) and every inventory host's before the
+  # pattern is even matched - targeting localhost still drops web1's
+  # entry.
+  it "flushes the persisted fact cache under --flush-cache" do
+    cache_dir = File.tempname("adhoc-fact-cache")
+    inventory = File.tempname("adhoc-fact-cache-inv", ".ini")
+    File.write(inventory, <<-INI)
+      [web]
+      web1 ansible_connection=local ansible_python_interpreter=/usr/bin/python3
+      INI
+    Dir.mkdir_p(cache_dir)
+    payload = %({"ansible_system": "SeedOS"})
+    {"localhost", "web1"}.each do |host|
+      File.write(File.join(cache_dir, "s1_#{host}"), %({"__payload__": #{payload.to_json}}))
+    end
+
+    status, _ = run_adhoc(["localhost", "-i", inventory, "-m", "ping", "--flush-cache"],
+      env: {
+        "ANSIBLE_CACHE_PLUGIN"            => "jsonfile",
+        "ANSIBLE_CACHE_PLUGIN_CONNECTION" => cache_dir,
+      })
+
+    status.success?.must_equal(true)
+    Dir.children(cache_dir).must_be_empty
+  ensure
+    File.delete(inventory) if inventory && File.exists?(inventory)
+    FileUtils.rm_rf(cache_dir) if cache_dir
+  end
+
   it "stacks -v/-vv/-vvv like Ansible and krikri-playbook" do
     status, _ = run_adhoc(["localhost", "-i", INVENTORY, "-vv", "-m", "ping"])
 
