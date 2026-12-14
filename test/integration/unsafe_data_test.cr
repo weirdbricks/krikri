@@ -685,13 +685,15 @@ describe "template: module never re-renders hostile data" do
   end
 end
 
-describe "async debug var= is gated in its detached plugin process" do
-  # An `async:` debug task runs plugins/debug.cr in a DETACHED process
+describe "an async module's params are gated in its detached plugin process" do
+  # An `async:` task runs its plugin in a DETACHED process
   # (`krikri-playbook __async_run`, or the uploaded binary on a remote
   # target) whose own unsafe registries start empty - without the
   # serialized registry snapshot in the plugin config, that process's
-  # re-render gates were blind. The var= path there also now renders
-  # lazy author templates exactly like the action plugin does.
+  # re-render gates were blind. This used debug: var= as the consumer,
+  # which ansible refuses for async (issue #2790); command: takes its
+  # place because it really does support async, and -v dumps its args and
+  # stdout so the same var text is still visible in the transcript.
   it "prints a hostile var verbatim without executing it (via a lazy author template)" do
     canary = File.tempname("unsafe-async-canary")
     File.delete(canary) if File.exists?(canary)
@@ -707,14 +709,14 @@ describe "async debug var= is gated in its detached plugin process" do
             ansible.builtin.command: echo "{{ '{{' }} lookup('pipe', 'touch #{canary}') {{ '}}' }}"
             register: r
           - name: consume
-            ansible.builtin.debug: var=x
+            ansible.builtin.command: echo "{{ x }}"
             async: 10
             poll: 2
             register: a
       YAML
 
     output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status = Process.run(BINARY, ["-i", INVENTORY, "-v", playbook], output: output, error: output)
     status.success?.must_equal(true, output.to_s)
     File.exists?(canary).must_equal(false, "hostile lookup EXECUTED in the detached async plugin process:\n#{output}")
     output.to_s.must_include(canary_text(canary))
@@ -734,14 +736,14 @@ describe "async debug var= is gated in its detached plugin process" do
           greeting: hello
         tasks:
           - name: consume
-            ansible.builtin.debug: var=x
+            ansible.builtin.command: echo "{{ x }}"
             async: 10
             poll: 2
             register: a
       YAML
 
     output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status = Process.run(BINARY, ["-i", INVENTORY, "-v", playbook], output: output, error: output)
     status.success?.must_equal(true, output.to_s)
     output.to_s.must_include("hello-suffix")
   ensure

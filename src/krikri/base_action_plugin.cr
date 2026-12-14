@@ -136,6 +136,19 @@ module Krikri
     def should_run? : Bool
       true
     end
+
+    # ansible-core's ActionBase.run refuses `async:` for any action plugin
+    # that never set _supports_async ("This action (%s) does not support
+    # async.", action/__init__.py) - the flag defaults to False and only
+    # command/uri/service/package/dnf/normal opt in. Every controller-side
+    # action this engine dispatches through ActionPluginManager leaves it
+    # unset in ansible-core 2.21.6 and ansible.posix 2.2.2 (debug, assert,
+    # fail, set_fact, pause, add_host, template, synchronize), so the
+    # default here is false; an action that genuinely supports async
+    # overrides it (issue #2790).
+    def self.supports_async? : Bool
+      false
+    end
   end
 
   # Result from action plugin execution

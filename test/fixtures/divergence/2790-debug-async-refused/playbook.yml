@@ -1,0 +1,9 @@
+- name: debug async
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: async debug
+      debug:
+        msg: async-hello
+      async: 5
+      poll: 1

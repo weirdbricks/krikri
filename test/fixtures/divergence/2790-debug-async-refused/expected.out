@@ -1,0 +1,17 @@
+
+PLAY [debug async] *************************************************************
+
+TASK [async debug] *************************************************************
+[ERROR]: Task failed: This action (debug) does not support async.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: async debug
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "This action (debug) does not support async."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
