@@ -1,0 +1,193 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [dict key is not an attribute] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 'a'
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: dict key is not an attribute
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: dict key is not an attribute
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'dict' has no attribute 'a'
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: dict key is not an attribute
+10       debug:
+11         msg: "{{ {'a': {'b': 1}} | attr('a') | attr('b') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 'a'"}
+...ignoring
+
+TASK [list attribute miss names the list] **************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'list' has no attribute 'a'
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       ignore_errors: true
+13
+14     - name: list attribute miss names the list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13
+14     - name: list attribute miss names the list
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'list' has no attribute 'a'
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: list attribute miss names the list
+15       debug:
+16         msg: "{{ [1, 2] | attr('a') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'list' has no attribute 'a'"}
+...ignoring
+
+TASK [str miss is not a jinja lookup name] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'str' has no attribute 'first'
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18
+19     - name: str miss is not a jinja lookup name
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18
+19     - name: str miss is not a jinja lookup name
+20       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'str' has no attribute 'first'
+Origin: <WORK>/playbook.yml:21:14
+
+19     - name: str miss is not a jinja lookup name
+20       debug:
+21         msg: "{{ 'abc' | attr('first') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'str' has no attribute 'first'"}
+...ignoring
+
+TASK [int attribute miss names an int] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'int' has no attribute 'a'
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23
+24     - name: int attribute miss names an int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23
+24     - name: int attribute miss names an int
+25       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'int' has no attribute 'a'
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: int attribute miss names an int
+25       debug:
+26         msg: "{{ 5 | attr('a') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'int' has no attribute 'a'"}
+...ignoring
+
+TASK [a dict method attribute is callable] *************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "a",
+            1
+        ]
+    ]
+}
+
+TASK [a dict method attribute can copy the dict] *******************************
+ok: [localhost] => {
+    "msg": {
+        "a": 1
+    }
+}
+
+TASK [int data attributes are values] ******************************************
+ok: [localhost] => {
+    "msg": "5 0 5"
+}
+
+TASK [a miss stays catchable] **************************************************
+ok: [localhost] => {
+    "msg": "fallback False"
+}
+
+TASK [an undefined operand and name stay tolerant] *****************************
+ok: [localhost] => {
+    "msg": "fallback False fallback"
+}
+
+TASK [a miss through a template file] ******************************************
+[ERROR]: Task failed: object of type 'dict' has no attribute 'a'
+
+Task failed.
+Origin: <WORK>/playbook.yml:54:7
+
+52       ignore_errors: true
+53
+54     - name: a miss through a template file
+         ^ column 7
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'a'
+Origin: <WORK>/attr-miss.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: object of type 'dict' has no attribute 'a'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

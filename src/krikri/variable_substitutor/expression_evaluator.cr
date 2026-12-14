@@ -3292,6 +3292,25 @@ module Krikri
             end
           end
         end
+        # A read of an UNDEFINED value (the engine's own
+        # ErrorKind::Undefined) is real ansible's hard task failure, not an
+        # engine-capability gap. The hand-rolled fallback knows none of the
+        # filters only this engine implements, so letting it retry a
+        # consumed miss surfaced "No filter named 'attr'." instead of
+        # getattr's message - the same masking #evaluate_mult_div already
+        # guards against (issue #2768: `{{ 5 | attr('zz') }}` reported the
+        # unknown filter where real fails "object of type 'int' has no
+        # attribute 'zz'"). The engine already carries the wording (the
+        # undefined's own hint), so it only needs the shared rewordings a
+        # nested templated value and jinja's attribute-miss spelling use;
+        # a chain whose consumer TOLERATES the miss never reaches
+        # this rescue, because the filter consumes it and the render
+        # succeeds.
+        if ex.kind == KrikriJinja::ErrorKind::Undefined
+          cause = ex.raw_message
+          msg = Krikri.chain_failure_message(cause, @vars) || Krikri.jinja_attribute_miss_wording(cause)
+          raise UndefinedVariableError.new(msg)
+        end
         # A filter's OWN runtime TypeError (Python's len(None) ->
         # "object of type ... has no length") is the CORRECT semantic
         # failure, not a Crinja capability gap - falling back to the
