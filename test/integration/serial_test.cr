@@ -32,7 +32,14 @@ private def run_serial(serial : String?) : Array(String)
     YAML
 
   stdout_io = IO::Memory.new
-  Process.run(BINARY, ["-i", "inv.ini", "pb.yml"], output: stdout_io, error: stdout_io, chdir: dir)
+  # -f 1 keeps each batch's per-task host order deterministic: with the
+  # default forks the buffered blocks print as each host FINISHES, which
+  # is completion order - matching ansible-playbook, live-verified against
+  # 2.21.6 on a two-host play whose h1 template ran a slow lookup: real
+  # printed A-h2 before A-h1. Under a loaded suite that order can
+  # legitimately flip, so every ordering assertion below pins one fork,
+  # where both engines emit inventory order (issue #2851).
+  Process.run(BINARY, ["-i", "inv.ini", "-f", "1", "pb.yml"], output: stdout_io, error: stdout_io, chdir: dir)
   stdout_io.to_s.scan(/^\s{4}"msg": "([AB]-h\d)"$/m).map { |mat| mat[1] }
 ensure
   FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
