@@ -3596,7 +3596,7 @@ module Krikri
         return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
       end
 
-      if ActionPluginManager.has_action_plugin?(task.module_name)
+      if ActionPluginManager.has_action_plugin?(task.module_name) && !python_action_plugin_task?(task)
         # task_host is the TASK's own host, passed only when delegate_to: is
         # in play - synchronize's dest_is_local branch (delegate_to naming
         # the task's own host) must not fire for a plain remote task, or the
@@ -4636,7 +4636,7 @@ module Krikri
         return apply_changed_failed_when(task, violation, vars_context, host)
       end
 
-      if ActionPluginManager.has_action_plugin?(task.module_name)
+      if ActionPluginManager.has_action_plugin?(task.module_name) && !python_action_plugin_task?(task)
         # task_host is the TASK's own host, passed only when delegate_to: is
         # in play (exec_host above is the delegate-resolved endpoint) - see
         # prepare_batch_step's identical call for why. A plain remote task
@@ -5967,8 +5967,17 @@ module Krikri
     # loaded role's action_plugins/ on the search path in load order);
     # then the playbook's own action_plugins/ dir, and finally Ansible's
     # configured action dirs (search-order-last there, issue #793).
+    #
+    # A playbook-adjacent collection's `plugins/action/<name>.py` comes
+    # last, after every loader PATH ansible's action loader searches, and is
+    # looked up by collection: an FQCN names exactly one collection, a bare
+    # name is walked through the task's `collections:` scope in order. That
+    # is the collection playbook case of issue #2821 - real's action loader
+    # finds the collection's plugin for the bare name before its module
+    # loader ever runs, and the plugin's own returned dict is the result.
     private def action_plugin_source_for(task : Task) : String?
-      module_name = PythonModuleRunner.short_name(task.unavailable_module || task.module_name)
+      written_name = task.unavailable_module || task.module_name
+      module_name = PythonModuleRunner.short_name(written_name)
       if (rp = task.role_path) && !rp.empty?
         own = File.join(rp, "action_plugins", "#{module_name}.py")
         return own if File.file?(own)
@@ -5985,7 +5994,20 @@ module Krikri
         configured = File.join(root, "#{module_name}.py")
         return configured if File.file?(configured)
       end
-      nil
+      PythonModuleRunner.collection_action_source(written_name, task.collection_scope, @playbook_dir)
+    end
+
+    # Whether a Python ACTION plugin answers this task's name instead of the
+    # ActionPluginManager class of the same leaf. Real's action loader
+    # searches the role/playbook paths and the task's collection scope
+    # BEFORE ansible-core's own action plugins, so a scoped collection's
+    # `plugins/action/debug.py` runs for a bare `debug:` (issue #2821) where
+    # that registry would dispatch DebugActionPlugin. Such a task is
+    # unresolved at parse time (its unavailable_module is the as-written
+    # name) with a python action source; every ActionPluginManager dispatch
+    # site must leave it to the unavailable-module python path instead.
+    private def python_action_plugin_task?(task : Task) : Bool
+      task.unavailable_module.nil? ? false : !action_plugin_source_for(task).nil?
     end
 
     # async:/poll: - runs the module as a detached background OS process

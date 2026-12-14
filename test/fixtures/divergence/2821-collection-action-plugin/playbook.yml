@@ -1,0 +1,21 @@
+- name: top-level play with an explicit built-in scope before the import
+  hosts: localhost
+  gather_facts: false
+  collections:
+    - ansible.builtin
+  tasks:
+    - debug:
+        msg: explicit-scope-keeps-core-debug
+    - ping:
+      register: explicit_ping
+    - debug:
+        var: explicit_ping
+- import_playbook: ns.col.thing
+- name: top-level play after the collection import
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - shout:
+      register: top_shout
+    - ansible.builtin.debug:
+        var: top_shout

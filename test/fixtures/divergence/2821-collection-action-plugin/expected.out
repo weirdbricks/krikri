@@ -1,0 +1,92 @@
+
+PLAY [top-level play with an explicit built-in scope before the import] ********
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "explicit-scope-keeps-core-debug"
+}
+
+TASK [ping] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "explicit_ping": {
+        "changed": false,
+        "failed": false,
+        "ping": "pong"
+    }
+}
+
+PLAY [play loaded from the collection playbook] ********************************
+
+TASK [shout] *******************************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "shout": {
+        "changed": false,
+        "failed": false,
+        "msg": "collection-action-shout-ran"
+    }
+}
+
+TASK [pair] ********************************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "pair": {
+        "changed": false,
+        "failed": false,
+        "msg": "collection-action-pair-ran"
+    }
+}
+
+TASK [ping] ********************************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "pinged": {
+        "changed": false,
+        "failed": false,
+        "msg": "collection-action-ping-ran"
+    }
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "collection-action-debug-ran"
+}
+
+TASK [ns.other.away] ***********************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "away": {
+        "changed": false,
+        "failed": false,
+        "msg": "other-collection-action-away-ran"
+    }
+}
+
+PLAY [top-level play after the collection import] ******************************
+
+TASK [shout] *******************************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "top_shout": {
+        "changed": false,
+        "failed": false,
+        "msg": "collection-action-shout-ran"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

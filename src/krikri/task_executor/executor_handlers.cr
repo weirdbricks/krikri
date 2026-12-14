@@ -1522,7 +1522,7 @@ module Krikri
         return result
       end
 
-      if ActionPluginManager.has_action_plugin?(handler.module_name)
+      if ActionPluginManager.has_action_plugin?(handler.module_name) && !python_action_plugin_task?(handler)
         # real's action plugin reads play_context.become (synchronize
         # derives its remote rsync's --rsync-path from it), and real
         # resolves/validates the become: keyword before handler.run, so the

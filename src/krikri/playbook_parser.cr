@@ -3115,10 +3115,13 @@ module Krikri
     # collection's hello module - for krikri, the external
     # `acme.tools.hello` plugin (issue #1757) or the collection's own module
     # FILE in the playbook-adjacent tree (issue #2816, see
-    # scoped_collection_module_name). Checked AHEAD of
-    # MODULE_SEARCH_COLLECTIONS for the same reason real searches the task
-    # scope first, and it can never shadow a native module because every
-    # namespace those fallbacks use is reserved from external plugin names
+    # scoped_collection_module_name) - and a collection's own ACTION plugin
+    # (`plugins/action/<name>.py`) answers the name ahead of both core's
+    # action plugins and every module, as real's action loader does (issue
+    # #2821). Checked AHEAD of MODULE_SEARCH_COLLECTIONS for the same reason
+    # real searches the task scope first; it can only be shadowed by a
+    # plugin the collection itself ships, because every namespace an
+    # external registration may use is reserved from native plugin names
     # (RuntimePluginRegistry::STRIPPED_NAMESPACE/AVAILABLE_PLUGINS).
     #
     # *collection_root* is the entry playbook's directory, where the
@@ -3127,13 +3130,18 @@ module Krikri
     def self.resolve_module_name(raw : String, collections : Array(String)? = nil,
                                  collection_root : String? = nil) : String?
       if collections && !raw.includes?('.')
-        # Real resolves the ACTION plugin first (task_executor's
-        # _get_action_handler), and ansible-core's own action plugins are
-        # part of the ansible.legacy path the scope falls back to: a bare
-        # `debug:`/`copy:`/`command:` runs core's action plugin even when
-        # the scoped collection ships a module of that name (live-verified
-        # against 2.21.6), while a module-only core name like `ping:` loses
-        # to the collection's module.
+        # Real resolves the ACTION handler first (task_executor's
+        # _get_action_handler) by walking the task's collection scope and
+        # then ansible-core's own action plugins. So a scoped collection's
+        # `plugins/action/<name>.py` runs for a bare name even when core
+        # ships an action plugin of that name (live-verified vs 2.21.6: a
+        # collection's own debug action ran for bare `debug:`), and core's
+        # action plugin runs instead of the collection's MODULE file of that
+        # name (issue #2816's debug.py never ran). A name with no action
+        # plugin anywhere falls through to module resolution, where the
+        # scoped collection's module file beats a builtin module (`ping:` ->
+        # the collection's module).
+        return nil if scoped_collection_action_plugin?(raw, collections, collection_root)
         unless CollectionIndex.builtin_action_plugin?(raw)
           claimed, target = scoped_collection_module_name(raw, collections, collection_root)
           return target if claimed
@@ -3231,6 +3239,23 @@ module Krikri
       {false, nil}
     end
 
+    # Does one of the task's scoped collections ship
+    # `plugins/action/<raw>.py`? Such a name is resolved by real's ACTION
+    # loader, so the task must stay unresolved here and take the
+    # unavailable-module path, whose action-plugin lookup runs that file on
+    # the controller. It outranks both core's action plugins and every
+    # module, and the first collection in scope that ships one answers the
+    # name (issue #2821).
+    private def self.scoped_collection_action_plugin?(raw : String, collections : Array(String),
+                                                      collection_root : String?) : Bool
+      collections.any? do |collection|
+        parts = collection.split('.')
+        next false if parts.size < 2
+        next false if parts[0] == "ansible" && {"builtin", "legacy"}.includes?(parts[1])
+        collection_ships_plugin?(collection, raw, collection_root, "action")
+      end
+    end
+
     # Does the playbook-adjacent tree ship `plugins/modules/<leaf>.py` for
     # *collection*? That tree is the only collection input this engine reads
     # (see CollectionIndex's header and KNOWN_MISSING.md): installed
@@ -3238,8 +3263,13 @@ module Krikri
     # cannot make a name resolve here.
     private def self.collection_ships_module?(collection : String, leaf : String,
                                               collection_root : String?) : Bool
+      collection_ships_plugin?(collection, leaf, collection_root, "modules")
+    end
+
+    private def self.collection_ships_plugin?(collection : String, leaf : String,
+                                              collection_root : String?, kind : String) : Bool
       dir = collection_tree_dir(collection, collection_root) || return false
-      File.file?(File.join(dir, "plugins", "modules", "#{leaf}.py"))
+      File.file?(File.join(dir, "plugins", kind, "#{leaf}.py"))
     end
 
     # `<root>/collections/ansible_collections/<ns>/<coll>` for a two-part
@@ -6772,6 +6802,13 @@ module Krikri
         # becomes a per-host task FAILURE if the task is ever reached
         # ("Cannot resolve '...' to an action or module.", issue #666) and
         # an ordinary skip behind `when: false`.
+        # The playbook-adjacent `collections/` tree real's loader may read is
+        # rooted at the ENTRY playbook's directory: a play loaded from a
+        # collection playbook sits several levels below it, and its own dir
+        # has no `collections/` (see Play#collection_root_dir, issue #2816).
+        # The escapes below that ask "is this an adjacent collection" use it,
+        # not the file-local dir.
+        adjacent_root = play.collection_root_dir || playbook_dir
         resolution = CollectionIndex.reference_resolves?(module_name, task_collections, role_path, playbook_dir)
         mapping_module_unresolvable =
           action_mapping && resolution[:resolves] == false && resolved_module_name.nil?
@@ -6848,7 +6885,7 @@ module Krikri
               # conjures a collection real's loader cannot import.
               if fqcn_ns != "ansible" &&
                  !CollectionIndex.known_collection?(fqcn_ns, fqcn_coll) &&
-                 !CollectionIndex.playbook_collection?(fqcn_ns, fqcn_coll, playbook_dir)
+                 !CollectionIndex.playbook_collection?(fqcn_ns, fqcn_coll, adjacent_root)
                 raise_unresolved_module_refusal(module_name, source_file, source_map,
                   task_source_prefix(source_prefix, index))
               end
@@ -6873,7 +6910,7 @@ module Krikri
           if resolution[:resolves] == false && !action_mapping
             fqcr_parts = module_name.split('.')
             if fqcr_parts.size >= 4 &&
-               !CollectionIndex.playbook_collection?(fqcr_parts[0], fqcr_parts[1], playbook_dir)
+               !CollectionIndex.playbook_collection?(fqcr_parts[0], fqcr_parts[1], adjacent_root)
               raise_unresolved_module_refusal(module_name, source_file, source_map,
                 task_source_prefix(source_prefix, index))
             end
@@ -6897,7 +6934,7 @@ module Krikri
           if !action_mapping && CollectionIndex.pinned_release_ships_nothing?(module_name)
             absent_parts = module_name.split('.')
             if absent_parts.size >= 3 &&
-               !CollectionIndex.playbook_collection?(absent_parts[0], absent_parts[1], playbook_dir)
+               !CollectionIndex.playbook_collection?(absent_parts[0], absent_parts[1], adjacent_root)
               raise_unresolved_module_refusal(module_name, source_file, source_map,
                 task_source_prefix(source_prefix, index))
             end
@@ -6907,7 +6944,7 @@ module Krikri
             target_parts = redirect_target.split('.')
             scoped = target_parts.size >= 3 &&
                      (task_collections || [] of String).includes?("#{target_parts[0]}.#{target_parts[1]}")
-            unless scoped || CollectionIndex.playbook_collection_provides?(redirect_target, playbook_dir)
+            unless scoped || CollectionIndex.playbook_collection_provides?(redirect_target, adjacent_root)
               raise_unresolved_module_refusal(module_name, source_file, source_map,
                 task_source_prefix(source_prefix, index))
             end
