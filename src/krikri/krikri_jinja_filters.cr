@@ -897,6 +897,9 @@ module Krikri
     # or a `{% set %}` target that holds it) is refused the same way real's
     # finalization refuses it, rather than being stringified (issue #2815).
     def self.ansible_finalize(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
+      # A mapping's iteration hands its marked keys out as VALUES, where real
+      # ansible's finalization sees the Python scalar (issue #2824).
+      value = Krikri::VariableSubstitutor::JinjaRenderer.decode_marked_value(value)
       case raw = value.raw
       when UndefFunction           then raise FunctionStorageError.new(raw.repr)
       when Nil                     then KrikriJinja::AnyValue.new("")

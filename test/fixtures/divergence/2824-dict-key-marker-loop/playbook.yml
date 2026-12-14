@@ -1,0 +1,54 @@
+- name: iterating a mapping with non-string YAML keys
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ints: {1: a, 2: b}
+    bools: {true: t, false: f}
+    floats: {1.5: x, 2.5: y}
+    none_key: {null: z}
+    nested:
+      outer:
+        5: five
+  tasks:
+    - name: list yields the Python keys
+      debug:
+        msg: "{{ ints | list }}"
+    - name: for loop yields the Python keys
+      debug:
+        msg: "{% for k in ints %}{{ k }},{% endfor %}"
+    - name: join yields the Python keys
+      debug:
+        msg: "{{ ints | list | join('-') }}"
+    - name: keys first yields the Python key
+      debug:
+        msg: "{{ ints.keys() | first }}"
+    - name: dictsort yields typed pairs
+      debug:
+        msg: "{{ ints | dictsort }}"
+    - name: dictsort first yields a typed pair
+      debug:
+        msg: "{{ ints | dictsort | first }}"
+    - name: boolean keys keep their type
+      debug:
+        msg: "{{ bools | list }}"
+    - name: boolean keys in a for loop spell True and False
+      debug:
+        msg: "{% for k in bools %}{{ k }},{% endfor %}"
+    - name: float keys keep their type
+      debug:
+        msg: "{{ floats | list }}"
+    - name: float keys in a for loop
+      debug:
+        msg: "{% for k in floats %}{{ k }},{% endfor %}"
+    - name: a None key iterates as None
+      debug:
+        msg: "{{ none_key | list }}"
+    - name: a None key in a for loop
+      debug:
+        msg: "{% for k in none_key %}{{ k }},{% endfor %}"
+    - name: a nested integer key
+      debug:
+        msg: "{% for k in nested.outer %}{{ k }},{% endfor %}"
+    - name: dict2items reports the Python key
+      debug:
+        msg: "{{ ints | dict2items | map(attribute='key') | list }}"

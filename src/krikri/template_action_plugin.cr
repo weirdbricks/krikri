@@ -689,6 +689,9 @@ module Krikri
       previous_finalize = engine.finalize
       engine.finalize = ->(value : KrikriJinja::AnyValue) do
         output_count += 1
+        # A mapping's iteration yields its marked keys as VALUES; real
+        # writes the Python scalar into the file (issue #2824).
+        value = VariableSubstitutor::JinjaRenderer.decode_marked_value(value)
         # The None->"" mapping in the shared ansible_finalize belongs to
         # Ansible's template ACTION (it does `if resultant is None:
         # resultant = ''`), not to real's own _ansible_finalize, which only
@@ -704,6 +707,10 @@ module Krikri
           content,
           template_vars.transform_values { |value| engine_scope_value(value) }
         )
+        # A marker embedded in the rendered TEXT (`d | list | join`, a
+        # `{% for %}` body concatenating keys) never reached an output node
+        # as a value, so decode it here (issue #2824).
+        rendered = VariableSubstitutor::JinjaRenderer.decode_marked_text(rendered)
       ensure
         engine.finalize = previous_finalize
       end
