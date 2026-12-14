@@ -1,0 +1,16 @@
+# ansible.builtin.fileglob must resolve in task arguments (the hand-rolled
+# evaluator) and inside a .j2 template (the krikri-jinja engine),
+# issue #2749.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: fileglob in a task argument
+      ansible.builtin.debug:
+        msg: "lookup={{ lookup('ansible.builtin.fileglob', '*.conf') }} query={{ query('ansible.builtin.fileglob', '*.conf') }}"
+    - name: render fileglob through a template
+      ansible.builtin.template:
+        src: glob.j2
+        dest: "{{ playbook_dir }}/rendered.txt"
+    - name: show the rendered file
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/rendered.txt') }}"

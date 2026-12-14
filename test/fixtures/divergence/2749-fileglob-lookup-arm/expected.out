@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [fileglob in a task argument] *********************************************
+ok: [localhost] => {
+    "msg": "lookup=<WORK>/only.conf query=['<WORK>/only.conf']"
+}
+
+TASK [render fileglob through a template] **************************************
+changed: [localhost]
+
+TASK [show the rendered file] **************************************************
+ok: [localhost] => {
+    "msg": "lookup=[<WORK>/only.conf]\nquery=[['<WORK>/only.conf']]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
