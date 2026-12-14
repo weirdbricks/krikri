@@ -3584,3 +3584,20 @@ describe "krikri-playbook --help connection documentation" do
     text.must_include("ansible_aws_ssm_timeout")
   end
 end
+
+describe "krikri-playbook --help scp/sftp argument documentation" do
+  # Issue #2832: --scp-extra-args' help text claimed this engine does not
+  # shell out to scp, while SSHManager#upload_file/#download_file and
+  # PluginManager's rsync-missing fallback all build real `scp` command
+  # lines that the flag extends. --sftp-extra-args stays inert because
+  # nothing here invokes sftp.
+  it "describes --scp-extra-args as reaching the real scp invocations" do
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["--help"], output: output, error: output)
+    text = output.to_s
+
+    status.success?.must_equal(true)
+    text.must_include("Extra arguments appended to every scp invocation")
+    text.wont_include("does not shell out to scp")
+  end
+end

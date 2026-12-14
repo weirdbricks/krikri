@@ -130,15 +130,15 @@ module Krikri::AdhocCli
           Krikri::CliOptions.timeout = tval.to_i? || 10
         end
 
-        parser.on("--ssh-common-args=ARGS", "Extra arguments appended to every ssh invocation") do |aval|
+        parser.on("--ssh-common-args=ARGS", "Extra arguments appended to every ssh and scp invocation") do |aval|
           Krikri::CliOptions.ssh_common_args = aval
         end
 
-        parser.on("--ssh-extra-args=ARGS", "Extra arguments appended to every ssh invocation") do |aval|
+        parser.on("--ssh-extra-args=ARGS", "Extra arguments appended to every ssh invocation only") do |aval|
           Krikri::CliOptions.ssh_extra_args = aval
         end
 
-        parser.on("--scp-extra-args=ARGS", "Extra arguments appended to every scp invocation") do |aval|
+        parser.on("--scp-extra-args=ARGS", "Extra arguments appended to every scp invocation, on top of --ssh-common-args") do |aval|
           Krikri::CliOptions.scp_extra_args = aval
         end
 
