@@ -72,33 +72,12 @@ module Krikri
     # reference, so templating can't happen at parse time the way the
     # others above do).
     #
-    # with_subelements(list, subelement_key) - for each dict in *list*,
-    # yield [parent_dict, subelement] pairs for every element of that
-    # dict's subelement_key list. Access in a task via item[0] (the parent
-    # dict) and item[1] (the subelement). dev-sec os_hardening uses it to
-    # iterate the stdout_lines each of several shell/find results.
-    # The parent handed to the task is a COPY with the subelement_key
-    # REMOVED, matching ansible-core's subelements lookup
-    # (live-verified against 2.19.11: `msg="{{ item.0 | to_json }}"` over
-    # {"name": "s1", "kids": [...]} prints {"name": "s1"} - keeping the
-    # key exposed the whole raw list through item.0 where Ansible
-    # never shows it).
-    def self.with_subelements(list : Array(JSON::Any), subelement : String) : Array(JSON::Any)
-      result = [] of JSON::Any
-      list.each do |entry|
-        unless entry.raw.is_a?(Hash)
-          result << entry
-          next
-        end
-        parent = entry.as_h.dup
-        parent.delete(subelement)
-        sub_list = entry.as_h[subelement]?.try(&.as_a?) || [] of JSON::Any
-        sub_list.each do |sub|
-          result << JSON::Any.new([JSON::Any.new(parent), sub])
-        end
-      end
-      result
-    end
+    # with_subelements went the same way: TaskExecutor#resolve_loop_
+    # subelements hands the keyword's terms to Krikri::SubelementsLookup,
+    # the shared implementation of ansible's own plugin, so its arity and
+    # type refusals and the skip_missing flag all reach the task (issue
+    # #2830). Its old copy here silently dropped a missing subkey and
+    # passed non-dict elements through as loop items.
 
     # with_indexed_items: [x, y] -> [[0, x], [1, y]] - Python's
     # enumerate(), so the index is an INT, not a string (live-verified

@@ -1,5 +1,6 @@
 require "./executor"
 require "../filetree_lookup"
+require "../lookups/subelements_lookup"
 require "../template_syntax_error_text"
 
 module Krikri
@@ -962,103 +963,60 @@ module Krikri
       FiletreeLookup.resolve(resolved, role_path).map { |props| JSON.parse(props.to_json) }
     end
 
-    # A shared ExpressionEvaluator for a given vars context (used to resolve
-    # a loop template that carries a filter chain).
+    # with_subelements: is the subelements LOOKUP applied to the keyword's
+    # terms, so the plugin's own refusals are what a failing task reports: a
+    # source that supplies too few terms ("expects a list of two or three
+    # items,"), a first term that is not a dict or a list (a bare `my_list`
+    # stays literal text - issue #1957), a missing subkey, a non-dict element
+    # and the skip_missing flag all come from subelements.py. Reconstructing
+    # them here instead made a source that omits the subkey fall out of the
+    # loop machinery entirely, running the task once with `item` unbound
+    # where real fails the lookup (issue #2830).
+    #
+    # Real's Task._get_loop_items builds those terms: a YAML sequence supplies
+    # one term per element, while any OTHER value is ONE term resolved as a
+    # whole template expression first - so `"{{ [parents, 'key'] }}"` is the
+    # plugin's two terms, but `"{{ parents }}"` is one list term and is
+    # refused, even though both resolve to a list.
     private def resolve_loop_subelements(task : Task, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
-      key = task.loop_subelements_key
-      list_template = task.loop_subelements_list
-      return nil unless key && list_template
+      raw_terms = task.loop_subelements_terms
+      return nil unless raw_terms
 
-      # An untemplated first term written as a list/dict literal reaches the
-      # lookup as that container, never through the templar.
-      if (literal = task.loop_subelements_literal) &&
-         (list = literal.as_a? || literal.as_h?.try(&.values))
-        return LoopResolver.with_subelements(list, key)
+      terms = if task.loop_subelements_scalar?
+                value = subelements_term_value(raw_terms[0], vars_context)
+                value.as_a? || [value]
+              else
+                raw_terms.map { |term| subelements_term_value(term, vars_context) }
+              end
+
+      begin
+        SubelementsLookup.evaluate(terms)
+      rescue ex : SubelementsLookup::Error
+        raise LoopLookupError.new("The lookup plugin 'subelements' failed: #{ex.message}")
       end
-
-      # Ansible templates every lookup term, but only one that carries
-      # template syntax: a bare `my_list` stays the literal string "my_list"
-      # into the subelements lookup, which refuses it as "first a dict or a
-      # list" (issue #1957). Evaluating it against the variable context
-      # instead iterated the list the name refers to, accepting a playbook
-      # real ansible fails.
-      unless templated_term?(list_template)
-        raise subelements_terms_error
-      end
-
-      value = resolve_template_value(list_template, vars_context)
-
-      # resolve_template_value only understands a bare/dotted variable
-      # reference - a filter chain (`with_subelements: - "{{
-      # authorized_key_list_all | selectattr('authorized_keys',
-      # 'defined') | list }}"`, GROG.authorized-key's own idiom, and
-      # any other selectattr/map/etc-filtered with_subelements: source)
-      # doesn't match its regex at all and returned nil immediately -
-      # not because the list was empty, but because it was never
-      # evaluated. That nil then fell all the way out of the `||` loop-
-      # resolver chain (nothing else recognizes with_subelements:
-      # either), so the task wasn't treated as a loop at all and ran
-      # ONCE with `item` unbound ("'item' is undefined") instead of
-      # correctly iterating (possibly zero times, correctly `skipped:`)
-      # over the real filtered list. Same class of gap
-      # resolve_loop_template already closed for plain loop:/with_items:
-      # filter chains - mirrored here via the same
-      # expression_evaluator_for/parse_list_result path.
-      unless value
-        bare = list_template.strip
-        if bare.starts_with?("{{") && bare.ends_with?("}}")
-          bare = bare[2..-3].strip
-        end
-        result = expression_evaluator_for(vars_context).evaluate(bare)
-        parsed = parse_list_result(result, vars_context)
-        # A dict source is legal subelements input too - real's subelements
-        # lookup accepts "a dict or a list" and iterates the dict's VALUES -
-        # and an empty dict means zero iterations (correctly `skipped:`),
-        # not a run-once with `item` unbound ("'item' is undefined"). Found
-        # via veselahouba.ufw's `with_subelements: ["{{ vars[_ufw_multi_
-        # rule] }}", "from_ips"]` over its empty-dict default
-        # `ufw_multi_ip_rules: {}` (round 5250000); parse_list_result only
-        # sees lists, so the dict shape fell all the way out of the loop-
-        # resolver chain.
-        if parsed.nil?
-          if (dict = (JSON.parse(result.strip) rescue nil)) && (h = dict.as_h?)
-            return LoopResolver.with_subelements(h.values, key)
-          end
-          return nil
-        end
-        return LoopResolver.with_subelements(parsed, key)
-      end
-
-      # A dict source is legal subelements input here too: real's lookup
-      # accepts "a dict or a list" and converts a dict to the list of its
-      # VALUES (subelements.py iterates `for key in terms[0]` and appends
-      # `terms[0][key]`). Reading only the array shape made a plain
-      # `with_subelements: - "{{ zones }}"` over a name -> config mapping
-      # resolve to zero items, so Turgon37.bind's "Assert zones entries
-      # configuration" loop was skipped whole where Ansible asserted once
-      # per DNS entry (issue #1018). The filter-chain fallback below
-      # already handled the dict shape - this is the bare-variable path.
-      #
-      # Any other resolved shape is the lookup's own type refusal, not an
-      # empty iteration: `"{{ some_string }}"` fails the task, it does not
-      # resolve to zero items.
-      list = value.as_a? || value.as_h?.try(&.values)
-      raise subelements_terms_error unless list
-
-      LoopResolver.with_subelements(list, key)
     end
 
-    # The subelements lookup's first-term refusal, verbatim from
-    # lookup/subelements.py plus the lookup-failure prefix ansible's
-    # _invoke_lookup adds around it.
-    private def subelements_terms_error : LoopLookupError
-      LoopLookupError.new(
-        "The lookup plugin 'subelements' failed: subelements lookup expects a list of " \
-        "two or three items, first a dict or a list, second a string pointing to the subkey")
+    # One lookup term as real templates it (templar.template, one term at a
+    # time): a string carrying no template syntax stays the literal text, a
+    # whole-expression string renders to its NATIVE value (so a term can be a
+    # list or dict the plugin then walks), and any other string renders as
+    # text. YAML containers and numbers pass through as parsed. Strict, so an
+    # undefined reference keeps the loop-source error shape real reports.
+    private def subelements_term_value(term : JSON::Any, vars_context : Hash(String, JSON::Any)) : JSON::Any
+      str = term.as_s?
+      return term unless str && str.includes?("{{")
+      stripped = str.strip
+      if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+        bare = stripped.size > 4 ? stripped[2..-3].strip : ""
+        if value = structured_loop_source_value(bare, vars_context)
+          return value
+        end
+      end
+      JSON::Any.new(VarSubstitutor.new(vars: vars_context).substitute(str, strict: true))
     end
 
-    # Whether a with_subelements: term carries its own template syntax - the
-    # only form ansible evaluates before handing the term to the lookup.
+    # Whether a loop term carries its own template syntax - the only form
+    # ansible evaluates before handing the term to a lookup.
     private def templated_term?(term : String) : Bool
       stripped = term.strip
       stripped.includes?("{{") || stripped.includes?("{%") || stripped.includes?("{#")
