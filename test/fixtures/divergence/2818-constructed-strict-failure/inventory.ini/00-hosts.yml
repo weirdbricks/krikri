@@ -1,0 +1,4 @@
+all:
+  hosts:
+    app1:
+      ansible_connection: local

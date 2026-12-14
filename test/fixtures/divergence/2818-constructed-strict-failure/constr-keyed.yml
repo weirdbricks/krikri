@@ -1,0 +1,5 @@
+plugin: constructed
+strict: true
+keyed_groups:
+  - key: missing
+    prefix: k

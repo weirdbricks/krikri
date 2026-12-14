@@ -1,0 +1,4 @@
+plugin: constructed
+strict: true
+groups:
+  grp: missing == 1

@@ -1,0 +1,248 @@
+ansible-playbook [core 2.21.6]
+  config file = None
+  configured module search path = ['<WORK>/home/.ansible/plugins/modules', '/usr/share/ansible/plugins/modules']
+  ansible python module location = <ANSIBLE_ENV>
+  ansible collection location = <WORK>/home/.ansible/collections:/usr/share/ansible/collections
+  executable location = <ANSIBLE_ENV>
+  python version = 3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0] (/usr/bin/python3)
+  jinja version = 3.1.6
+  pyyaml version = <ANSIBLE_ENV>
+No config file found; using defaults
+host_list declined parsing <WORK>/inventory.ini/00-hosts.yml as it did not pass its verify_file() method
+script declined parsing <WORK>/inventory.ini/00-hosts.yml as it did not pass its verify_file() method
+Parsed <WORK>/inventory.ini/00-hosts.yml inventory source with yaml plugin
+host_list declined parsing <WORK>/inventory.ini/01-constructed-compose.yml as it did not pass its verify_file() method
+script declined parsing <WORK>/inventory.ini/01-constructed-compose.yml as it did not pass its verify_file() method
+Using inventory plugin 'constructed' to process inventory source '<WORK>/inventory.ini/01-constructed-compose.yml'
+toml declined parsing <WORK>/inventory.ini/01-constructed-compose.yml as it did not pass its verify_file() method
+host_list declined parsing <WORK>/inventory.ini/02-constructed-groups.yml as it did not pass its verify_file() method
+script declined parsing <WORK>/inventory.ini/02-constructed-groups.yml as it did not pass its verify_file() method
+Using inventory plugin 'constructed' to process inventory source '<WORK>/inventory.ini/02-constructed-groups.yml'
+toml declined parsing <WORK>/inventory.ini/02-constructed-groups.yml as it did not pass its verify_file() method
+host_list declined parsing <WORK>/inventory.ini/03-constructed-keyed.yml as it did not pass its verify_file() method
+script declined parsing <WORK>/inventory.ini/03-constructed-keyed.yml as it did not pass its verify_file() method
+Using inventory plugin 'constructed' to process inventory source '<WORK>/inventory.ini/03-constructed-keyed.yml'
+toml declined parsing <WORK>/inventory.ini/03-constructed-keyed.yml as it did not pass its verify_file() method
+host_list declined parsing <WORK>/constr-compose.yml as it did not pass its verify_file() method
+script declined parsing <WORK>/constr-compose.yml as it did not pass its verify_file() method
+Using inventory plugin 'constructed' to process inventory source '<WORK>/constr-compose.yml'
+toml declined parsing <WORK>/constr-compose.yml as it did not pass its verify_file() method
+host_list declined parsing <WORK>/constr-groups.yml as it did not pass its verify_file() method
+script declined parsing <WORK>/constr-groups.yml as it did not pass its verify_file() method
+Using inventory plugin 'constructed' to process inventory source '<WORK>/constr-groups.yml'
+toml declined parsing <WORK>/constr-groups.yml as it did not pass its verify_file() method
+host_list declined parsing <WORK>/constr-keyed.yml as it did not pass its verify_file() method
+script declined parsing <WORK>/constr-keyed.yml as it did not pass its verify_file() method
+Using inventory plugin 'constructed' to process inventory source '<WORK>/constr-keyed.yml'
+toml declined parsing <WORK>/constr-keyed.yml as it did not pass its verify_file() method
+Skipping callback 'minimal', as we already have a stdout callback.
+Skipping callback 'oneline', as we already have a stdout callback.
+
+PLAYBOOK: playbook.yml *********************************************************
+1 plays in playbook.yml
+
+PLAY [all] *********************************************************************
+
+TASK [report group membership] *************************************************
+task path: <WORK>/playbook.yml:4
+ok: [app1] => {
+    "group_names": [
+        "ungrouped"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+app1                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to parse inventory with 'auto' plugin: Failed to parse '<WORK>/inventory.ini/01-constructed-compose.yml': Could not set made for host app1: 'missing' is undefined
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Failed to parse '<WORK>/inventory.ini/01-constructed-compose.yml'.
+Origin: <inventory plugin 'auto' with source '<WORK>/inventory.ini/01-constructed-compose.yml'>
+
+<<< caused by >>>
+
+Could not set made for host app1: 'missing' is undefined
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/inventory.ini/01-constructed-compose.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/inventory.ini/01-constructed-compose.yml
+
+[WARNING]: Unable to parse <WORK>/inventory.ini/01-constructed-compose.yml as an inventory source
+[WARNING]: Failed to parse inventory with 'auto' plugin: Failed to parse '<WORK>/inventory.ini/02-constructed-groups.yml': Could not add host app1 to group grp: Error while evaluating conditional: 'missing' is undefined
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Failed to parse '<WORK>/inventory.ini/02-constructed-groups.yml'.
+Origin: <inventory plugin 'auto' with source '<WORK>/inventory.ini/02-constructed-groups.yml'>
+
+<<< caused by >>>
+
+Could not add host app1 to group grp: Error while evaluating conditional: 'missing' is undefined
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/inventory.ini/02-constructed-groups.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/inventory.ini/02-constructed-groups.yml
+
+[WARNING]: Unable to parse <WORK>/inventory.ini/02-constructed-groups.yml as an inventory source
+[WARNING]: Failed to parse inventory with 'auto' plugin: Failed to parse '<WORK>/inventory.ini/03-constructed-keyed.yml': Could not generate group for host app1 from missing entry: 'missing' is undefined
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Failed to parse '<WORK>/inventory.ini/03-constructed-keyed.yml'.
+Origin: <inventory plugin 'auto' with source '<WORK>/inventory.ini/03-constructed-keyed.yml'>
+
+<<< caused by >>>
+
+Could not generate group for host app1 from missing entry: 'missing' is undefined
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/inventory.ini/03-constructed-keyed.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/inventory.ini/03-constructed-keyed.yml
+
+[WARNING]: Unable to parse <WORK>/inventory.ini/03-constructed-keyed.yml as an inventory source
+[WARNING]: Failed to parse inventory with 'auto' plugin: Failed to parse '<WORK>/constr-compose.yml': Could not set made for host app1: 'missing' is undefined
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Failed to parse '<WORK>/constr-compose.yml'.
+Origin: <inventory plugin 'auto' with source '<WORK>/constr-compose.yml'>
+
+<<< caused by >>>
+
+Could not set made for host app1: 'missing' is undefined
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/constr-compose.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/constr-compose.yml
+
+[WARNING]: Unable to parse <WORK>/constr-compose.yml as an inventory source
+[WARNING]: Failed to parse inventory with 'auto' plugin: Failed to parse '<WORK>/constr-groups.yml': Could not add host app1 to group grp: Error while evaluating conditional: 'missing' is undefined
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Failed to parse '<WORK>/constr-groups.yml'.
+Origin: <inventory plugin 'auto' with source '<WORK>/constr-groups.yml'>
+
+<<< caused by >>>
+
+Could not add host app1 to group grp: Error while evaluating conditional: 'missing' is undefined
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/constr-groups.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/constr-groups.yml
+
+[WARNING]: Unable to parse <WORK>/constr-groups.yml as an inventory source
+[WARNING]: Failed to parse inventory with 'auto' plugin: Failed to parse '<WORK>/constr-keyed.yml': Could not generate group for host app1 from missing entry: 'missing' is undefined
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Failed to parse '<WORK>/constr-keyed.yml'.
+Origin: <inventory plugin 'auto' with source '<WORK>/constr-keyed.yml'>
+
+<<< caused by >>>
+
+Could not generate group for host app1 from missing entry: 'missing' is undefined
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/constr-keyed.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/constr-keyed.yml
+
+[WARNING]: Unable to parse <WORK>/constr-keyed.yml as an inventory source

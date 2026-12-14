@@ -915,15 +915,25 @@ begin
       failure.attempts.each do |attempt|
         next if attempt.plugin.empty?
 
-        STDERR.puts "[WARNING]: Failed to parse inventory with '#{attempt.plugin}' plugin: #{attempt.message}"
+        STDERR.puts "[WARNING]: Failed to parse inventory with '#{attempt.plugin}' plugin: #{attempt.full_message}"
         STDERR.puts ""
         STDERR.puts "Failed to parse inventory with '#{attempt.plugin}' plugin."
         STDERR.puts ""
-        STDERR.puts "<<< caused by >>>"
-        STDERR.puts ""
-        STDERR.puts attempt.message
-        STDERR.puts "Origin: #{attempt.origin}"
-        STDERR.puts ""
+        # real's error_as_warning renders every exception in the cause
+        # chain as its own "<<< caused by >>>" block; only the wrapper
+        # carries an Origin, since that is the only exception manager tags
+        # (the constructed plugin's own cause never had one).
+        rendered : Krikri::InventoryParser::InventoryPluginFailure? = attempt
+        while rendered
+          STDERR.puts "<<< caused by >>>"
+          STDERR.puts ""
+          STDERR.puts rendered.message
+          if origin = rendered.origin
+            STDERR.puts "Origin: #{origin}"
+          end
+          STDERR.puts ""
+          rendered = rendered.cause
+        end
       end
       STDERR.puts "[WARNING]: Unable to parse #{failure.path} as an inventory source"
     end
