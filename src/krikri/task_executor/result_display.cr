@@ -3857,6 +3857,16 @@ module Krikri
         return module_failure_chain(root, detail_node)
       end
 
+      # ActionBase.run's async refusal is an UNCAUGHT AnsibleActionFail and
+      # its shape does not depend on the action: real's block is the
+      # collapsed "Task failed: <msg>" line at the task's Origin, with no
+      # middle segment. Keyed on the message alone, so raw: (whose
+      # action_name is raw while module_name resolved to the shell alias)
+      # renders it like wait_for_connection: does (issue #2795).
+      if msg.starts_with?("This action (") && msg.ends_with?(") does not support async.")
+        return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg))
+      end
+
       short = module_name.try { |name| name.split(".").last }
       case short
       when "template"

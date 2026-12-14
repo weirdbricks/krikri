@@ -44,10 +44,10 @@ module Krikri
 
       # Whether the module capture gets the command module's trailing
       # \r/\n strip. Real's raw ACTION returns the pty capture untouched
-      # (no command-module strip; the script action behaves the same),
-      # so a pty-merged capture must keep its final "\r\n" for the
-      # executor's raw_remote_pty_shape to match ansible's stdout -
-      # only plain-pipe captures follow strip_empty_ends.
+      # (no command-module strip; the script action behaves the same), so
+      # a pty-merged capture must keep its final "\r\n" - only plain-pipe
+      # captures follow strip_empty_ends. (raw: no longer routes through
+      # this at all; it takes ssh's own -tt capture directly, issue #2795.)
       def self.strip_trailing_newlines?(requested : Bool, pty_merge : Bool) : Bool
         requested && !pty_merge
       end

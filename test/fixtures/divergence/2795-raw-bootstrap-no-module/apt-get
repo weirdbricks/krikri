@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for the real package manager so this corpus case can replay the
+# issue's bootstrap command without mutating the test host. It is only on
+# PATH because env.txt puts the case's own scratch directory first; it
+# reports the same shape a failing apt-get would (output on both streams,
+# non-zero rc) and refuses to continue the `&&` chain.
+echo "stub apt-get: $*"
+echo "E: krikri raw bootstrap probe refuses to install anything" >&2
+exit 100

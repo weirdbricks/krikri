@@ -4722,10 +4722,18 @@ module Krikri
         return keyword_failure_json(ex, task)
       end
 
-      # raw: with no `_raw_params` never reaches the aliased shell plugin's
-      # argument spec at all - real's raw action crashes/skips before any
-      # module-side validation would run (see the helper's own comment).
+      # raw: with no `_raw_params` never reaches any argument spec at all -
+      # real's raw action crashes/skips before any module-side validation
+      # would run (see the helper's own comment). ActionBase.run also
+      # refuses async for raw (it never sets _supports_async), and that
+      # refusal fires BEFORE raw's own check-mode skip.
       substituted_params = raw_missing_command_params(task, substituted_params)
+      if RAW_MODULES.includes?(task.action_name || task.module_name) &&
+         (async_error = raw_async_error(task, vars_context, task.action_name || "raw"))
+        # The refusal is an uncaught AnsibleActionFail inside ActionBase.run,
+        # so changed_when:/failed_when: never see it.
+        return action_failure_result(async_error)
+      end
       if raw_skip = raw_check_mode_skip(task, resolve_task_check_mode(task, vars_context))
         return apply_changed_failed_when(task, raw_skip, vars_context, host)
       end
@@ -4735,29 +4743,6 @@ module Krikri
         # runs in real, so it must bypass it here too.
         return apply_changed_failed_when(task, raw_failure, vars_context, host) if raw_failure["skipped"]?
         return raw_failure
-      end
-
-      # Real's raw action hands the command straight to the CONNECTION
-      # (_low_level_execute_command), never to the command module, so the
-      # module's strip_empty_ends trailing-\r\n rstrip never applies: raw's
-      # registered stdout/stderr keep their trailing newline (`raw: echo hi`
-      # registers stdout "hi\n"; a failed spawn keeps dash's "...not
-      # found\n" - live-verified vs 2.19.11, issue #896). The shell plugin
-      # raw is aliased onto defaults that strip to true, so raw's dispatch
-      # forces it off for every raw run; the remote pty-merged capture
-      # below bypasses that strip on its own either way.
-      if RAW_MODULES.includes?(task.action_name || task.module_name)
-        substituted_params = substituted_params.dup
-        substituted_params["strip_empty_ends"] = "false"
-        # Marks the raw dispatch for the shell plugin, whose result builder
-        # serves command/shell/raw with one code path: raw.py kept the
-        # 2.19 non-zero-rc msg where 2.21's command.py reworded it, and
-        # MODULE_ALIASES has already rewritten task.module_name to the
-        # shell target by the time the config is built, so the plugin
-        # cannot recover the invoked spelling from _module_name. The
-        # _ansible_ prefix keeps it out of every validation and register
-        # shape the way the other internal args are.
-        substituted_params["_ansible_raw_dispatch"] = "1"
       end
 
       # Data-driven module argument validation against Ansible's own
@@ -4817,41 +4802,11 @@ module Krikri
 
       # Remote raw must look like real's `ssh -tt` capture: ONE stream
       # carrying the command's stdout and stderr interleaved in execution
-      # order (issue #490). raw_remote_pty_shape cannot recover that
-      # order from the shell plugin's two separately captured pipes, so
-      # the merge has to happen at the source: this internal param makes
-      # plugins/shell.cr wrap the invocation in `{ ...; } 2>&1` (the same
-      # group the remote script run uses), leaving the plugin's stderr
-      # empty. Local raw keeps the captured streams - no pty exists
-      # there. When the plugin could allocate a real target-side pty
-      # (PtyCommandRunner) the capture is already the sshd-shaped pty
-      # stream - isatty-sensitive programs like apt behave differently on
-      # a pty than on a pipe (issue #775) - and the plugin's
-      # _krikri_real_pty result marker tells raw_remote_pty_shape to keep
-      # that stdout verbatim.
+      # order, with ONLCR having turned every \n into \r\n (issue #490).
+      # execute_raw_direct gets that from ssh itself; it runs the
+      # command over the connection with -tt instead of staging a plugin
+      # that fakes the pty (issue #2795).
       #
-      # __raw_pty_term rides along with the merge marker: real's raw
-      # command always sees a TERM (the ssh session's - the client's
-      # effective TERM, which sshd installs for the pty session), and
-      # terminfo-driven programs colour and size their output from it:
-      # dnf emits its \e[1m\e[32m package highlights and abbreviates its
-      # table headers ("Arch"/"Repo") only when terminfo resolves, so a
-      # TERM-less pty child renders the same run plain-text and
-      # wide-columned (issue #820, abn.managed-node-bootstrap's
-      # bootstrap raw task). The controller's own TERM is the value real
-      # ends up with (the ssh client takes it from there), the same
-      # source the become-daemon TERM forwarder (issue #606) already
-      # uses; the target's plugin process env carries no usable TERM at
-      # all, which is not what real's pty session has.
-      if RAW_MODULES.includes?(task.action_name || task.module_name) &&
-         PluginManager.remote_execution?("shell", exec_host, dispatch_vars, context_first: exec_host == host)
-        substituted_params = substituted_params.dup
-        substituted_params["__raw_pty_merge"] = "1"
-        if (term = ENV["TERM"]?) && !term.empty?
-          substituted_params["__raw_pty_term"] = term
-        end
-      end
-
       # Real's controlling terminal comes from the ssh transport's -tt, so
       # a LOCAL connection has none of its own: its module process carries
       # exactly the terminal ansible-playbook itself inherited, usually
@@ -4960,6 +4915,23 @@ module Krikri
         return apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, async_result, async_wrapped), vars_context, host)
       end
 
+      # raw: is an ACTION plugin in real Ansible: it hands the command
+      # text to the CONNECTION (Ansible's _low_level_execute_command) and
+      # returns that capture - no module to locate, transfer or run. That
+      # is its entire reason to exist: `raw: apt-get install -y python3`
+      # must work on a host where no module can run yet (issue #2795).
+      # So it goes over the transport here, directly, never through a
+      # staged plugin binary.
+      if RAW_MODULES.includes?(task.action_name || task.module_name)
+        result = execute_raw_direct(exec_host, dispatch_vars, substituted_params,
+          become, become_user, substituted_become_flags, substituted_become_method,
+          goes_remote, dispatch_timeout, task_timeout)
+        if period = marker_task_timeout(result)
+          return task_timeout_result(period)
+        end
+        return apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, result), vars_context, host)
+      end
+
       # The arbitrary-Python-module runner: an unavailable module with a
       # role-private `library/<name>.py` source dispatches to the
       # py_module plugin with the source embedded (base64), running it
@@ -5036,9 +5008,6 @@ module Krikri
       if period = marker_task_timeout(result)
         return task_timeout_result(period)
       end
-      result = shape_raw_result(task, result, substituted_params,
-        PluginManager.remote_execution?("shell", exec_host, dispatch_vars, context_first: exec_host == host),
-        exec_host.connection_host)
       result = shape_script_result(task, result)
       result = attach_invocation(task, substituted_params, result, InvocationInjection.enabled?(vars_context))
       apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, result), vars_context, host)
@@ -5048,6 +5017,156 @@ module Krikri
     # (TaskBatcher::raw_task?) - raw also aliases to shell, so a second
     # hand-maintained copy here would drift silently.
     RAW_MODULES = TaskBatcher::RAW_MODULES
+
+    # Real's raw action (ansible/plugins/action/raw.py) passes
+    # `_raw_params` to ActionBase._low_level_execute_command, which builds
+    # the connection's command line exactly like this: the become wrapper
+    # first, then - only when the task's `executable:` is truthy - the
+    # `executable -c '<whole command>'` shell wrap. The connection then
+    # runs it: `ssh -tt user@host <command>` (raw sends no stdin, so the
+    # ssh plugin forces a pty - issue #490) or `sh -c <command>` for a
+    # local connection (no pty there). Nothing is staged: that is what
+    # makes raw able to bootstrap a host that cannot run modules yet
+    # (issue #2795). No `environment:` handling here, deliberately: real
+    # warns that raw does not support the keyword and ignores it.
+    private def execute_raw_direct(
+      exec_host : Host,
+      vars : Hash(String, JSON::Any),
+      params : Hash(String, String),
+      become : Bool,
+      become_user : String?,
+      become_flags : String?,
+      become_method : String?,
+      remote : Bool,
+      timeout : Int64?,
+      task_timeout : Int64?,
+    ) : JSON::Any
+      # A bare-string raw's command lives under `cmd` (the parser's
+      # RAW_COMMAND_MODULES shape); the mapping form's real argument is
+      # `_raw_params`. Anything else was already dropped by the parser or
+      # refused by raw_missing_raw_params_failure above.
+      command = params["_raw_params"]? || params["cmd"]? || ""
+      conn = ConnectionSettings.resolve(exec_host, vars)
+      become_password = Passwords.become(vars, exec_host)
+      baseline_user = remote ? conn.become_baseline_user : PluginManager.local_username
+      wrapper = PluginManager.become_shell_wrapper(command, become, become_user, baseline_user,
+        become_password, become_flags, become_method)
+      full_command = wrapper[:command]
+      if (executable = params["executable"]?) && !executable.empty?
+        full_command = "#{executable} -c #{Shell.quote_arg(full_command)}"
+      end
+
+      if remote
+        execute_raw_remote(exec_host, conn, full_command, wrapper[:via_stdin], timeout, task_timeout)
+      else
+        seconds = timeout.try { |value| value < 1 ? 1_i32 : value.to_i32 }
+        result = if wrapper[:via_stdin]
+                   RawCommandRunner.exec_script(full_command, timeout: seconds)
+                 else
+                   RawCommandRunner.exec(full_command, timeout: seconds)
+                 end
+        return PluginManager.task_timeout_marker(task_timeout) if result[:timed_out] && task_timeout
+        raw_result(result[:exit_code], result[:stdout], result[:stderr])
+      end
+    end
+
+    # `ssh -tt` gives the command the pty whose two streams arrive merged
+    # with ONLCR, and leaves only the mux client's close notice on ssh's
+    # own stderr - both come straight from openssh here, rather than
+    # being synthesized over a plugin's pipe capture. The become-password
+    # wrapper has to travel on the SSH process's stdin (the password text
+    # never belongs in argv), and `bash -s` has no pty to merge through,
+    # so that path takes the pipe merge plus this engine's close notice.
+    private def execute_raw_remote(exec_host : Host, conn : ConnectionSettings, command : String,
+                                   via_stdin : Bool, timeout : Int64?, task_timeout : Int64?) : JSON::Any
+      seconds = timeout.try { |value| value < 1 ? 1_i32 : value.to_i32 } || SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS
+      result = if via_stdin
+                 script = PluginHelpers::ScriptPtyCapture.pty_merged_command(command, true)
+                 SSHManager.exec_script(
+                   conn.conn_host, conn.user, script, conn.port,
+                   timeout: seconds,
+                   identity_file: conn.identity_file,
+                   extra_args: conn.ssh_extra_options,
+                   ssh_executable: conn.ssh_executable,
+                   connection: conn
+                 )
+               else
+                 SSHManager.exec(
+                   conn.conn_host, conn.user, command, conn.port,
+                   timeout: seconds,
+                   identity_file: conn.identity_file,
+                   extra_args: ["-tt"] + conn.ssh_extra_options,
+                   ssh_executable: conn.ssh_executable,
+                   connection: conn
+                 )
+               end
+
+      if timeout && (result[:exit_code] == 137 ||
+         (result[:exit_code] == 255 && result[:stderr].includes?("timed out after")))
+        return PluginManager.task_timeout_marker(task_timeout)
+      end
+
+      if SSHManager.connection_level_failure?(result[:exit_code], result[:stderr], result[:stdout])
+        detail = result[:stderr].strip
+        return JSON.parse({
+          "changed"     => false,
+          "msg"         => SSHUnreachableMsg.unreachable_msg(detail, nil, exec_host),
+          "stderr"      => detail,
+          "unreachable" => true,
+        }.to_json)
+      end
+
+      if via_stdin
+        merged = result[:stdout] + result[:stderr]
+        closed = PluginHelpers::ScriptPtyCapture.connection_closed_stderr(exec_host.connection_host)
+        return raw_result(result[:exit_code],
+          PluginHelpers::ScriptPtyCapture.pty_stdout(merged), closed)
+      end
+      raw_result(result[:exit_code], result[:stdout], result[:stderr])
+    end
+
+    # Ansible's raw result is the connection's own capture - rc, both
+    # streams and their splitlines() - with `changed` always true and a
+    # non-zero rc adding failed/msg. It is an ACTION-level failure, so the
+    # [ERROR] chain reads "Action failed: non-zero return code" (issue
+    # #960); the registered `exception` marker is added at register:.
+    # The capture is returned untouched: command's strip_empty_ends (a
+    # module-side default) never applies to raw, so trailing newlines stay
+    # (`raw: echo hi` registers stdout "hi\n", issue #896).
+    private def raw_result(rc : Int32, stdout : String, stderr : String) : JSON::Any
+      hash = {} of String => JSON::Any
+      hash["changed"] = JSON::Any.new(true)
+      hash["failed"] = JSON::Any.new(rc != 0)
+      hash["rc"] = JSON::Any.new(rc)
+      hash["stdout"] = JSON::Any.new(stdout)
+      hash["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(stdout).to_json)
+      hash["stderr"] = JSON::Any.new(stderr)
+      hash["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(stderr).to_json)
+      if rc != 0
+        hash["msg"] = JSON::Any.new("non-zero return code")
+        hash["_ansible_action_level"] = JSON::Any.new(true)
+        hash["_ansible_error_detail"] = JSON::Any.new("Action failed: non-zero return code")
+      end
+      JSON::Any.new(hash)
+    end
+
+    # ActionBase.run refuses async for an action that never sets
+    # _supports_async, and raw is one: `raw:` + `async:` fails with this
+    # exact message rather than launching a job (live-verified vs 2.21.6).
+    # The keyword can still be raw text here, so resolve it exactly like
+    # the async dispatch does.
+    private def raw_async_error(task : Task, vars_context : Hash(String, JSON::Any), action_name : String) : String?
+      seconds = task.async_seconds
+      if seconds.nil? && (raw = task.async_raw)
+        begin
+          seconds = substitute_async_value(VarSubstitutor.new(vars: vars_context).substitute(raw))
+        rescue
+          return nil
+        end
+      end
+      return nil unless seconds && seconds != 0
+      "This action (#{action_name}) does not support async."
+    end
 
     # The executable-present half of raw:'s missing-`_raw_params` behavior:
     # real's raw action reads ONLY `_raw_params` and `executable` off the
@@ -5130,158 +5249,6 @@ module Krikri
       return nil unless check_mode
       return nil unless RAW_MODULES.includes?(task.action_name || task.module_name)
       JSON.parse({"skipped" => true, "failed" => false, "changed" => false}.to_json)
-    end
-
-    # raw: is aliased to the shell plugin binary, whose result carries
-    # command-style keys (cmd/start/end/delta, an empty msg) Ansible's raw
-    # action never returns. Ansible's raw result is
-    # {rc, stdout, stdout_lines, stderr, stderr_lines, changed, failed}
-    # plus msg/exception on a non-zero rc (live-verified 2.19.11).
-    # Internal `_ansible_*` keys the failure renderer needs are kept,
-    # after the real keys.
-    # executable the task names: raw's spawn failure is a LOGIN-SHELL
-    # report, not a spawn report (see raw_spawn_failure_shape below).
-    private def shape_raw_result(task : Task, result : JSON::Any, substituted_params : Hash(String, String), remote : Bool, addr : String) : JSON::Any
-      return result unless RAW_MODULES.includes?(task.action_name || task.module_name)
-      hash = result.as_h? || return result
-      failed = hash["failed"]?.try(&.as_bool?) || false
-      # raw: does not support check mode: Ansible's executor skips it with the
-      # bare {skipped, failed, changed} shape.
-      if hash["skipped"]?.try(&.as_bool?)
-        return JSON.parse({"skipped" => true, "failed" => false, "changed" => false}.to_json)
-      end
-      # A shell-plugin spawn failure means the task's own `executable:` was
-      # missing/inexecutable - real's raw action hands it to the connection's
-      # login shell instead and reports what THAT shell printed (the rewrite
-      # below). Everything else keeps the aliased-plugin shape untouched.
-      if failed && (exe = substituted_params["executable"]?) &&
-         (spawn_failure = TaskExecutor.raw_spawn_failure_shape(hash, exe, remote, addr))
-        return spawn_failure
-      end
-      shaped = {} of String => JSON::Any
-      %w[rc stdout stdout_lines stderr stderr_lines changed failed].each do |key|
-        shaped[key] = hash[key] if hash.has_key?(key)
-      end
-      shaped["changed"] = JSON::Any.new(true) unless hash.has_key?("changed") && failed
-      shaped["failed"] = JSON::Any.new(failed)
-      if failed
-        %w[msg exception].each { |key| shaped[key] = hash[key] if hash.has_key?(key) }
-        # raw is an ACTION plugin in real: its failure renders as
-        # "Task failed: Action failed: <msg>", not "Module failed:".
-        if msg = hash["msg"]?.try(&.as_s?)
-          shaped["_ansible_action_level"] = JSON::Any.new(true)
-          shaped["_ansible_error_detail"] = JSON::Any.new("Action failed: #{msg}")
-        end
-      end
-      dropped = %w[cmd start end delta msg exception]
-      hash.each do |key, value|
-        shaped[key] = value unless shaped.has_key?(key) || dropped.includes?(key)
-      end
-      # Real's remote raw result is what came off the ssh pty, not the
-      # pipes the shell plugin captured (see raw_remote_pty_shape).
-      #
-      # An UNREACHABLE result never came off a pty: the ssh transport
-      # failed before the command ran, so its stderr is ssh's own error -
-      # the detail ansible's unreachable msg embeds ("Failed to connect
-      # to the host via ssh: <stderr>"). Synthesizing the pty close
-      # notice over it would report "Shared connection ... closed."
-      # instead of the real "Connection refused" (issue #1697).
-      return JSON::Any.new(shaped) if shaped["unreachable"]?.try(&.as_bool?)
-      TaskExecutor.raw_remote_pty_shape(shaped, remote, addr)
-      JSON::Any.new(shaped)
-    end
-
-    # Real ansible runs raw over the connection with a pty (ssh -tt,
-    # because raw sends no stdin - issue #490's eendroroy.pyenv capture):
-    # the target's stdout and stderr arrive on the SAME pty, merged in
-    # execution order with ONLCR having turned every \n into \r\n, and
-    # the ssh client's own stderr holds only its mux close notice. Two
-    # capture shapes reach this:
-    #
-    # - The plugin captured the command on a REAL target-side pty
-    #   (PtyCommandRunner - needed because a pty changes how
-    #   isatty-sensitive programs like apt behave, issue #775). Its
-    #   _krikri_real_pty marker says the stdout already IS that pty
-    #   stream: nothing to merge or re-translate, and the marker comes
-    #   back off the result here. The ssh client's close notice is
-    #   synthesized the same way as for the emulated capture.
-    # - The pipe emulation (`{ ...; } 2>&1`, ScriptPtyCapture's
-    #   pty_merged_command - the fallback for pty-less targets): the
-    #   plugin's stdout carries both streams in order but still plain
-    #   \n, and ONLCR gets re-applied here. (The stream merge happens at
-    #   the source so the plugin's stderr is empty; appending the
-    #   (empty) stderr stays harmless and keeps results that reached
-    #   this path without the marker shaped.)
-    #
-    # Local raw has no pty, so it keeps the captured streams untouched.
-    # Rewrites the hash in place to keep the shaped result's key order
-    # intact.
-    def self.raw_remote_pty_shape(hash : Hash(String, JSON::Any), remote : Bool, addr : String) : Nil
-      return unless remote
-      if hash.delete("_krikri_real_pty").try(&.as_bool?)
-        closed = PluginHelpers::ScriptPtyCapture.connection_closed_stderr(addr)
-        hash["stderr"] = JSON::Any.new(closed)
-        hash["stderr_lines"] = JSON.parse([closed.rstrip("\r\n")].to_json)
-        return
-      end
-      merged = (hash["stdout"]?.try(&.as_s?) || "") + (hash["stderr"]?.try(&.as_s?) || "")
-      hash["stdout"] = JSON::Any.new(PluginHelpers::ScriptPtyCapture.pty_stdout(merged))
-      hash["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(merged).to_json)
-      closed = PluginHelpers::ScriptPtyCapture.connection_closed_stderr(addr)
-      hash["stderr"] = JSON::Any.new(closed)
-      hash["stderr_lines"] = JSON.parse([closed.rstrip("\r\n")].to_json)
-    end
-
-    # The shell plugin pre-checks the task's `executable:` locally and
-    # reports the raw errno as rc (2 ENOENT, 13 EACCES) with msg "Error
-    # executing command." - but real's raw action never spawns the
-    # executable itself. It passes it to _low_level_execute_command, which
-    # sends `<executable> -c '<cmd>'` through the CONNECTION's own login
-    # shell; the missing/inexecutable binary is then reported BY that shell
-    # as an ordinary non-zero exit - 127 for ENOENT, 126 for EACCES - which
-    # the raw action wraps in the plain failed dict: changed: true, msg
-    # "non-zero return code", and none of the spawn report's cmd/exception
-    # keys. The wording differs by branch because the shells differ: local
-    # runs through /bin/sh (dash: "not found"), remote through the
-    # pty-attached ssh login shell - issue #631's capture shows bash's "No
-    # such file or directory" there (dash login shells would word it
-    # differently; not verified). Returns nil when the hash is not a raw
-    # spawn failure, so every other raw path keeps its shape.
-    def self.raw_spawn_failure_shape(hash : Hash(String, JSON::Any), executable : String, remote : Bool, addr : String) : JSON::Any?
-      return nil unless hash["failed"]?.try(&.as_bool?) &&
-                        hash["msg"]?.try(&.as_s?) == "Error executing command."
-      local_reason, remote_reason, rc = case hash["rc"]?.try(&.as_i?)
-                                        when  2 then {"not found", "No such file or directory", 127}
-                                        when 13 then {"Permission denied", "Permission denied", 126}
-                                        else         return nil
-                                        end
-      if remote
-        # The remote side's output rides the pty into stdout (ONLCR turns
-        # every \n into \r\n), leaving only openssh's own close notice on
-        # the ssh client's stderr - the same shapes the script action's
-        # pty-attached run produces.
-        raw_stdout = "bash: line 1: #{executable}: #{remote_reason}\n"
-        stdout = PluginHelpers::ScriptPtyCapture.pty_stdout(raw_stdout)
-        stderr = PluginHelpers::ScriptPtyCapture.connection_closed_stderr(addr)
-        stderr_lines = [stderr.rstrip("\r\n")]
-      else
-        raw_stdout = ""
-        stdout = ""
-        stderr = "/bin/sh: 1: #{executable}: #{local_reason}\n"
-        stderr_lines = PluginHelpers::AnsibleSplitlines.split(stderr)
-      end
-      JSON.parse({
-        "rc"                    => rc,
-        "stdout"                => stdout,
-        "stdout_lines"          => PluginHelpers::AnsibleSplitlines.split(raw_stdout),
-        "stderr"                => stderr,
-        "stderr_lines"          => stderr_lines,
-        "changed"               => true,
-        "failed"                => true,
-        "msg"                   => "non-zero return code",
-        "_ansible_action_level" => true,
-        "_ansible_error_detail" => "Action failed: non-zero return code",
-      }.to_json)
     end
 
     SCRIPT_MODULES = {"script", "ansible.builtin.script", "ansible.legacy.script"}
