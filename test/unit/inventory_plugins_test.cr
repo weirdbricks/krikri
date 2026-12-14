@@ -422,6 +422,26 @@ describe Krikri::InventoryPlugins do
       inventory.hosts_in_group("host_1_2_3_4").map(&.name).must_equal(["web1"])
     end
 
+    it "applies a constructed source only in its sorted filename position" do
+      write("#{root}/00-constructed.yml", "plugin: constructed\nstrict: false\ngroups:\n  early: \"true\"\n")
+      write("#{root}/01-hosts.ini", "[app]\napp1 ansible_host=1.2.3.4\n")
+      write("#{root}/02-constructed.yml", "plugin: constructed\nstrict: false\ngroups:\n  late: \"true\"\n")
+
+      inventory = Krikri::InventoryParser.parse(root)
+      # real processes a directory's sources in filename order, so the
+      # 00- source ran before any host existed and grouped nobody.
+      inventory.groups.keys.wont_include("early")
+      inventory.groups.keys.must_include("late")
+    end
+
+    it "sees inline group vars of sources sorted before a constructed one" do
+      write("#{root}/00-hosts.ini", "[app]\napp1 ansible_host=1.2.3.4\n\n[app:vars]\nmyvar=fromgroup\n")
+      write("#{root}/01-constructed.yml", "plugin: constructed\nstrict: false\ngroups:\n  hasvar: myvar == 'fromgroup'\n")
+
+      inventory = Krikri::InventoryParser.parse(root)
+      inventory.hosts_in_group("hasvar").map(&.name).must_equal(["app1"])
+    end
+
     it "does not treat normal YAML inventories as constructed sources" do
       write("#{root}/plain.yml", "all:\n  hosts:\n    web2: {}\n")
       inventory = Krikri::InventoryParser.parse(root)
