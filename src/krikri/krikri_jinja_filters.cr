@@ -1057,7 +1057,15 @@ module Krikri
           current = found
         end
         if owner = missing_on
-          context.missing_attribute(owner, missing_part)
+          # Jinja2's make_attrgetter turns an all-digit segment into an
+          # INTEGER index, so ansible's marker hint names that miss
+          # unquoted ("object of type 'list' has no attribute 1") while
+          # an attribute name keeps its quotes (live-verified vs 2.21.6).
+          if missing_part.matches?(/\A\d+\z/)
+            context.undefined_named(missing_part, "'#{KrikriJinja.type_label(owner)} object' has no attribute #{missing_part}")
+          else
+            context.missing_attribute(owner, missing_part)
+          end
         else
           current
         end
@@ -1135,6 +1143,55 @@ module Krikri
       end
       KrikriJinja.default_engine.register_filter("rejectattr") do |value, args, kwargs, context|
         KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, false)))
+      end
+
+      # sum(attribute=) resolves each item's attribute through Jinja2's
+      # make_attrgetter and CONSUMES it in the reduction, so a miss fails
+      # with ansible-core's marker hint rather than an operand error: real
+      # 2.21.6 reports "object of type 'dict' has no attribute 'n'" for
+      # `[{'n': 1}, {'m': 2}] | sum(attribute='n')` where the engine
+      # reduced a bare undefined and answered "unsupported operand
+      # type(s) for +" (issue #2772). The engine's builtin owns every
+      # other sum shape, start= included.
+      builtin_sum = KrikriJinja.default_engine.filters["sum"]
+      KrikriJinja.register_default_filter("sum") do |value, args, kwargs, context|
+        if attr = kwargs["attribute"]?
+          attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
+          resolved = KrikriJinja.to_iterable(value).map do |item|
+            found = attr_path_lookup.call(item, attr_s, context)
+            if (undefined = found.raw.as?(KrikriJinja::Undefined)) && (hint = undefined.hint)
+              raise KrikriJinja::TemplateError.new(hint, 0, kind: KrikriJinja::ErrorKind::Undefined)
+            end
+            found
+          end
+          builtin_sum.call(
+            KrikriJinja::AnyValue.new(resolved), args,
+            kwargs.reject { |key, _| key == "attribute" }, context
+          )
+        else
+          builtin_sum.call(value, args, kwargs, context)
+        end
+      end
+
+      # Jinja2's do_join is `sep.join(map(str, value))`, so a non-iterable
+      # operand raises Python's TypeError, which ansible reports as the
+      # filter plugin's own failure: real 2.21.6 fails `{{ 5 | join(',') }}`
+      # with "The filter plugin 'ansible.builtin.join' failed: 'int' object
+      # is not iterable". The engine words it with Crystal's class name and
+      # no wrapper, so a template FILE render reported "Failed to render
+      # template: line 0: Int64 object is not iterable" instead (issue
+      # #2772). Iterables keep the engine's own implementation.
+      builtin_join = KrikriJinja.default_engine.filters["join"]
+      KrikriJinja.register_default_filter("join") do |value, args, kwargs, context|
+        case value.raw
+        when Array, KrikriJinja::GeneratorValue, String, KrikriJinja::Markup,
+             KrikriJinja::TupleValue, Hash, KrikriJinja::Undefined
+          builtin_join.call(value, args, kwargs, context)
+        else
+          raise KrikriJinja::TemplateError.new(
+            "The filter plugin 'ansible.builtin.join' failed: " \
+            "'#{KrikriJinja.type_label(value)}' object is not iterable", 0)
+        end
       end
 
       KrikriJinja.register_default_json_filter("bool") do |value, _args, _kwargs|
