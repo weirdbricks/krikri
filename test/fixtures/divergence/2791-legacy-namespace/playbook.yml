@@ -1,0 +1,7 @@
+- name: legacy spelling
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: legacy debug
+      ansible.legacy.debug:
+        msg: legacy-debug
