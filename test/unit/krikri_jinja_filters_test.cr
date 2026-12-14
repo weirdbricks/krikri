@@ -66,10 +66,21 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ 'hello' | md5 }}").must_equal("5d41402abc4b2a76b9719d911017c592")
     render("{{ 'hello' | sha1 }}").must_equal("aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d")
     render("{{ 'hello' | checksum }}").must_equal("aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d")
-    render("{{ '255.255.255.0' | netmask_to_cidr }}").must_equal("24")
     render("{{ 'a.txt' | splitext | join('.') }}").must_equal("a..txt")
     render("{{ ['/a/b', '/a/c'] | commonpath }}").must_equal("/a")
     render("{{ '1.00 KB' | human_to_bytes }}").must_equal("1024")
+  end
+
+  # Jinja2 has no `strip` filter (only `trim`) and the community.general
+  # release krikri pins ships no netmask_to_cidr, so real ansible-core 2.21.6
+  # refuses all three spellings at template compile time (issue #2737).
+  it "does not resolve filters real ansible-core lacks" do
+    KrikriJinja.default_known_filter?("strip").must_equal(false)
+    KrikriJinja.default_known_filter?("netmask_to_cidr").must_equal(false)
+    KrikriJinja.default_known_filter?("community.general.netmask_to_cidr").must_equal(false)
+    assert_raises(KrikriJinja::TemplateError) do
+      render("{{ ' x ' | strip }}")
+    end
   end
 
   it "registers dirname with Python os.path.dirname empty-string semantics" do

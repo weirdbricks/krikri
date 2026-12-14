@@ -956,6 +956,16 @@ module Krikri
 
     def self.register : Nil
       KrikriJinja.default_engine.finalize = ->(value : KrikriJinja::AnyValue) { ansible_finalize(value) }
+      # Jinja2 has no `strip` filter (only `trim`), but the engine also
+      # exposes the Python string-method names as filters, so a `| strip`
+      # resolved here while real ansible-core 2.21.6 refuses the template at
+      # compile time with "Syntax error in template: No filter named
+      # 'strip'." (issue #2737, live-verified). Dropped from the shared
+      # engine so no render path (task params, `when:`, `.j2` files) can
+      # resolve it; the hand-rolled FilterEngine has no branch for it either.
+      KrikriJinja.default_engine.rwlock.write do
+        KrikriJinja.default_engine.filters.delete("strip")
+      end
       # ansible-core exposes `omit` as a Jinja GLOBAL in every templating
       # context (_jinja_bits.py passes `omit=Omit` into the Jinja globals),
       # so a `.j2` template file's `val != omit` / `x | default(omit)`
@@ -1283,18 +1293,17 @@ module Krikri
         "b64encode", "basename", "dirname", "md5", "normpath", "quote",
       }
       {
-        "b64encode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64encode(s) },
-        "urldecode"       => ->(s : String) { VariableSubstitutor::FilterCore.urldecode(s) },
-        "normpath"        => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
-        "basename"        => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
-        "dirname"         => ->(s : String) { VariableSubstitutor::FilterCore.dirname(s) },
-        "win_basename"    => ->(s : String) { VariableSubstitutor::FilterCore.win_basename(s) },
-        "win_dirname"     => ->(s : String) { VariableSubstitutor::FilterCore.win_dirname(s) },
-        "to_uuid"         => ->(s : String) { VariableSubstitutor::FilterCore.to_uuid(s) },
-        "md5"             => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
-        "sha1"            => ->(s : String) { VariableSubstitutor::FilterCore.sha1(s) },
-        "netmask_to_cidr" => ->(s : String) { VariableSubstitutor::FilterCore.netmask_to_cidr(s).to_s },
-        "quote"           => ->(s : String) { Process.quote(s) },
+        "b64encode"    => ->(s : String) { VariableSubstitutor::FilterCore.b64encode(s) },
+        "urldecode"    => ->(s : String) { VariableSubstitutor::FilterCore.urldecode(s) },
+        "normpath"     => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
+        "basename"     => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
+        "dirname"      => ->(s : String) { VariableSubstitutor::FilterCore.dirname(s) },
+        "win_basename" => ->(s : String) { VariableSubstitutor::FilterCore.win_basename(s) },
+        "win_dirname"  => ->(s : String) { VariableSubstitutor::FilterCore.win_dirname(s) },
+        "to_uuid"      => ->(s : String) { VariableSubstitutor::FilterCore.to_uuid(s) },
+        "md5"          => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
+        "sha1"         => ->(s : String) { VariableSubstitutor::FilterCore.sha1(s) },
+        "quote"        => ->(s : String) { Process.quote(s) },
       }.each do |name, handler|
         if undefined_passthrough_string_filters.includes?(name)
           KrikriJinja.default_engine.register_filter(name) do |value, _args, _kwargs, _ctx|

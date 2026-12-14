@@ -186,7 +186,7 @@ module Krikri
           transform_string(value, &.capitalize)
         when "title"
           transform_string(value) { |text| text.split.map(&.capitalize).join(" ") }
-        when "trim", "strip"
+        when "trim"
           undefined_passthrough?(value) ? value : transform_string(value, &.strip)
         when "dirname"
           # Ansible/Jinja2 filter (Python's os.path.dirname) -
@@ -1431,11 +1431,6 @@ module Krikri
           rescue ex : ArgumentError
             raise "human_to_bytes() can't interpret the input: #{ex.message}"
           end
-        when "netmask_to_cidr"
-          # community.general filter: dotted-decimal subnet mask ->
-          # CIDR prefix length int (e.g. "255.255.255.0" -> 24). Found
-          # via kyl191.openvpn's own openvpn_server_netmask_cidr default.
-          JSON::Any.new(FilterCore.netmask_to_cidr(as_string(value)).to_i64)
         when "md5"
           undefined_passthrough?(value) ? value : JSON::Any.new(FilterCore.md5(as_string(value)))
         when "sha1"

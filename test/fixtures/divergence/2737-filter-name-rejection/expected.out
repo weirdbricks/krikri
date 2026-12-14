@@ -1,0 +1,78 @@
+
+PLAY [local] *******************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No filter named 'netmask_to_cidr'.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - debug: msg="{{ '255.255.255.0' | netmask_to_cidr }}"
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Syntax error in template: No filter named 'netmask_to_cidr'.
+Origin: <WORK>/playbook.yml:8:14
+
+6   gather_facts: false
+7   tasks:
+8     - debug: msg="{{ '255.255.255.0' | netmask_to_cidr }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No filter named 'netmask_to_cidr'."}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No filter named 'strip'.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     - debug: msg="{{ '255.255.255.0' | netmask_to_cidr }}"
+ 9       ignore_errors: true
+10     - debug: msg="{{ ' x ' | strip }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Syntax error in template: No filter named 'strip'.
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - debug: msg="{{ '255.255.255.0' | netmask_to_cidr }}"
+ 9       ignore_errors: true
+10     - debug: msg="{{ ' x ' | strip }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No filter named 'strip'."}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No filter named 'community.general.netmask_to_cidr'.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     - debug: msg="{{ ' x ' | strip }}"
+11       ignore_errors: true
+12     - debug: msg="{{ '255.255.255.0' | community.general.netmask_to_cidr }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Syntax error in template: No filter named 'community.general.netmask_to_cidr'.
+Origin: <WORK>/playbook.yml:12:14
+
+10     - debug: msg="{{ ' x ' | strip }}"
+11       ignore_errors: true
+12     - debug: msg="{{ '255.255.255.0' | community.general.netmask_to_cidr }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No filter named 'community.general.netmask_to_cidr'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

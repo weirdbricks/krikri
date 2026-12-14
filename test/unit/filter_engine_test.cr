@@ -368,6 +368,24 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     end
   end
 
+  it "rejects the filters real ansible-core 2.21.6 does not have" do
+    # Jinja2 has only `trim` for whitespace stripping, and the installed
+    # community.general release ships no netmask_to_cidr; real fails every
+    # spelling at template compile time (issue #2737).
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
+      "No filter named 'strip'.") do
+      engine.apply(s(" x "), "strip")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
+      "No filter named 'netmask_to_cidr'.") do
+      engine.apply(s("255.255.255.0"), "netmask_to_cidr")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
+      "No filter named 'community.general.netmask_to_cidr'.") do
+      engine.apply(s("255.255.255.0"), "community.general.netmask_to_cidr")
+    end
+  end
+
   it "raises for an unimplemented third-party collection filter" do
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
       "No filter named 'bodsch.core.type'.") do
