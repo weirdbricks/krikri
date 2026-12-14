@@ -1,0 +1,5 @@
+[web.hosts]
+w1 = { ansible_connection = "local" }
+
+[web.vars]
+color = "blue"

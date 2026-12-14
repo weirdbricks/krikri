@@ -6,6 +6,7 @@ require "./var_origin"
 require "./inventory_plugins"
 require "./controller_python"
 require "./python_vars_runner"
+require "./toml_parser"
 
 module Krikri
   # Inventory - represents the complete inventory
@@ -528,8 +529,13 @@ module Krikri
         return parse_dynamic(path, playbook_dir, defer_vars)
       end
 
-      # Detect format by extension or content
-      if yaml_inventory_source?(path)
+      # Detect format by extension or content. `.toml` belongs to the
+      # dedicated toml inventory plugin (ansible-core's INVENTORY_ENABLED
+      # includes it); it is not a YAML subset and must never reach the INI
+      # parser (issue #2736).
+      if path.ends_with?(".toml")
+        parse_toml(path, playbook_dir, defer_vars)
+      elsif yaml_inventory_source?(path)
         parse_yaml(path, playbook_dir: playbook_dir, defer_vars: defer_vars)
       else
         # Default to INI format
@@ -964,6 +970,136 @@ module Krikri
       end
 
       inventory
+    end
+
+    # Parse TOML inventory - the `toml` plugin ansible-core's default
+    # INVENTORY_ENABLED ends with, and the one that claims every `.toml`
+    # source. Its shape differs from the YAML plugin's: `hosts` and `vars`
+    # must be tables and `children` a list of group names, so it gets its
+    # own group walker (issue #2736).
+    def self.parse_toml(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
+      inventory = Inventory.new
+
+      # Real's plugin error wraps the decoder failure without its detail,
+      # and its `repr` of the path is the single-quoted form.
+      data = begin
+        TomlParser.parse(File.read(path))
+      rescue TomlParser::Error
+        raise "TOML file '#{path}' is invalid."
+      end
+
+      root = data.as_h?
+      raise "Parsed empty TOML file" if root.nil? || root.empty?
+      # A file claiming to be plugin configuration is refused rather than
+      # read as inventory, same as the YAML plugin's own check.
+      raise "Plugin configuration TOML file, not TOML inventory" if root.has_key?(YAML::Any.new("plugin"))
+
+      root.each do |group_name, group_def|
+        parse_toml_group(group_name.as_s? || group_name.to_s, group_def, inventory, path)
+      end
+
+      unless defer_vars
+        load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
+      end
+
+      inventory
+    end
+
+    private def self.parse_toml_group(group_name : String, yaml : YAML::Any, inventory : Inventory, origin_path : String) : Nil
+      group_data = yaml.as_h?
+      # A group name that maps to a plain value is not a group definition
+      # at all; real warns and moves on.
+      unless group_data || yaml.raw.nil?
+        STDERR.puts "[WARNING]: Skipping '#{group_name}' as this is not a valid group definition"
+        return
+      end
+
+      group = inventory.get_or_create_group(group_name)
+      return if group_data.nil?
+
+      group_data.each do |key_any, value|
+        key = key_any.as_s? || key_any.to_s
+
+        case key
+        when "vars"
+          vars_data = value.as_h?
+          unless vars_data
+            raise "Invalid \"vars\" entry for \"#{group_name}\" group, requires a dict, found \"#{python_plain_type(value.raw)}\" instead."
+          end
+          vars_data.each do |var_key, var_value|
+            group.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value))
+          end
+        when "children"
+          children_data = value.as_a?
+          unless children_data
+            raise "Invalid \"children\" entry for \"#{group_name}\" group, requires a list, found \"#{python_plain_type(value.raw)}\" instead."
+          end
+          children_data.each do |child|
+            child_name = child.as_s? || child.to_s
+            inventory.get_or_create_group(child_name)
+            group.add_child(child_name)
+          end
+        when "hosts"
+          hosts_data = value.as_h?
+          unless hosts_data
+            raise "Invalid \"hosts\" entry for \"#{group_name}\" group, requires a dict, found \"#{python_plain_type(value.raw)}\" instead."
+          end
+          hosts_data.each do |host_key, host_vars|
+            host_pattern = host_key.as_s? || host_key.to_s
+            vars_data = host_vars.as_h?
+            unless vars_data
+              raise "Invalid data from file, expected dictionary and got:\n\n#{python_native_str(host_vars)}"
+            end
+
+            # Same `host:port` split and range expansion as the other file
+            # sources - real's toml plugin feeds host keys through the
+            # same _expand_hostpattern.
+            hostname_pattern, entry_port = split_host_port(host_pattern)
+            expand_host_range(hostname_pattern).each do |hostname|
+              host = inventory.hosts[hostname]?
+              unless host
+                host = Host.new(hostname)
+                host.inventory_source = File.expand_path(origin_path)
+                inventory.add_host(host)
+              end
+              if entry_port
+                host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
+                host.port = entry_port
+              end
+              vars_data.each do |var_key, var_value|
+                host.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value))
+              end
+              group.add_host(host)
+            end
+          end
+        else
+          STDERR.puts "[WARNING]: Skipping unexpected key \"#{key}\" in group \"#{group_name}\", only \"vars\", \"children\" and \"hosts\" are valid"
+        end
+      end
+    end
+
+    # The plain python type name the TOML inventory plugin's own messages
+    # use. Its values come straight from tomllib (no ansible datatags), so
+    # these are the builtin class names.
+    private def self.python_plain_type(value : YAML::Any::Type) : String
+      case value
+      when Nil
+        "<class 'NoneType'>"
+      when Bool
+        "<class 'bool'>"
+      when Int64
+        "<class 'int'>"
+      when Float64
+        "<class 'float'>"
+      when String
+        "<class 'str'>"
+      when Array(YAML::Any)
+        "<class 'list'>"
+      when Hash(YAML::Any, YAML::Any)
+        "<class 'dict'>"
+      else
+        "<class 'object'>"
+      end
     end
 
     # Expands one inventory host entry into every hostname it names, the

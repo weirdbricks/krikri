@@ -30,7 +30,7 @@ module Krikri
   # that the aws_ec2 plugin is itself built on in Ansible - which is
   # also what the standalone `constructed` plugin uses.
   class InventoryPlugins
-    SUPPORTED_PLUGINS = %w[host_list ini yaml constructed aws_ec2]
+    SUPPORTED_PLUGINS = %w[host_list ini yaml toml constructed aws_ec2]
 
     # The plugin name a YAML inventory document dispatches on, with any
     # collection prefix stripped; nil when the document is not a plugin

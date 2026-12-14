@@ -428,6 +428,89 @@ describe Krikri::InventoryParser do
     end
   end
 
+  # The `toml` inventory plugin (in ansible-core's default
+  # INVENTORY_ENABLED) claims every `.toml` source and has its own group
+  # shape: `hosts`/`vars` tables and a `children` list (issue #2736).
+  describe "TOML inventory (issue #2736)" do
+    it "reads tables, arrays of tables and inline host var tables" do
+      write(File.join(root, "inventory.toml"), <<-TOML)
+        [all.vars]
+        has_java = false
+
+        [web]
+        children = ["apache", "nginx"]
+
+        [web.hosts]
+        host1 = {}
+        host2 = { ansible_port = 222 }
+
+        [nginx.hosts]
+        jenkins1 = {}
+
+        [nginx.vars]
+        has_java = true
+        TOML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+
+      inventory.hosts.keys.sort!.must_equal(%w[host1 host2 jenkins1])
+      # jenkins1 comes in through the `nginx` child group.
+      inventory.get_hosts("web").map(&.name).sort!.must_equal(%w[host1 host2 jenkins1])
+      inventory.hosts["host2"].port.must_equal(222)
+      inventory.groups["all"].vars["has_java"].as_bool.must_equal(false)
+      inventory.groups["nginx"].vars["has_java"].as_bool.must_equal(true)
+      inventory.groups["web"].children.sort!.must_equal(%w[apache nginx])
+      inventory.groups.has_key?("apache").must_equal(true)
+    end
+
+    it "does not misread a .toml source as INI" do
+      write(File.join(root, "inventory.toml"), <<-TOML)
+        [web.hosts]
+        w1 = { ansible_connection = "local" }
+
+        [web.vars]
+        color = "blue"
+        TOML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+
+      inventory.groups.has_key?("web.hosts").must_equal(false)
+      inventory.get_hosts("web").map(&.name).must_equal(["w1"])
+      inventory.groups["web"].vars["color"].as_s.must_equal("blue")
+      inventory.hosts["w1"].vars["ansible_connection"].as_s.must_equal("local")
+    end
+
+    it "expands a host key range and keeps datetimes and wide integers" do
+      write(File.join(root, "inventory.toml"), <<-TOML)
+        [db.hosts]
+        "db[01:02]" = {}
+
+        [app.hosts]
+        app = { started = 1979-05-27T07:32:00Z, id = 123456789012345678901234567890 }
+        TOML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+
+      inventory.get_hosts("db").map(&.name).sort!.must_equal(%w[db01 db02])
+      app = inventory.hosts["app"].vars
+      app["started"].as_s.must_equal("1979-05-27T07:32:00+00:00")
+      app["id"].as_s.must_equal(Krikri.bigint_sentinel("123456789012345678901234567890"))
+    end
+
+    it "refuses an invalid TOML file" do
+      write(File.join(root, "inventory.toml"), "[web.hosts\n")
+
+      assert_raises_message(Exception, /TOML file '.*' is invalid\./) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+      end
+    end
+
+    it "refuses a non-table hosts entry" do
+      write(File.join(root, "inventory.toml"), "[g]\nhosts = 5\n")
+
+      assert_raises_message(Exception, /Invalid "hosts" entry for "g" group, requires a dict/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+      end
     end
   end
 
