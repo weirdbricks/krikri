@@ -2275,8 +2275,12 @@ module Krikri
       # A raising changed_when:/failed_when: already printed its
       # clause-labelled chain (emit_conditional_clause_error_block).
       return if result["_ansible_conditional_clause_emitted"]?.try(&.as_bool?) == true
+      # A debug `var:` EXPRESSION compile failure also says "Syntax error
+      # in expression" but is not a when: failure: it keeps the two-segment
+      # action chain its own branch below builds (live-verified vs 2.21.6).
       return if msg.includes?("Conditional result") ||
-                msg.includes?("Syntax error in expression")
+                (msg.includes?("Syntax error in expression") &&
+                !msg.includes?(DEBUG_VAR_EXPRESSION_PREFIX))
 
       origin = error_origin_context(source_task)
       return unless origin
@@ -3574,9 +3578,13 @@ module Krikri
         # A QUOTED key's own opening quote is the only thing before it
         # (`"{{ item }}":` - see #mapping_key_positions; the old
         # Char-vs-String set test never matched it, issue #1825).
+        # A FLOW-mapping argument (`- debug: {var: 1/0}`) puts the key
+        # inside the brace, so its prefix ends with `{` (first entry) or a
+        # comma separating entries; real still tags the value token there.
         next unless stripped.empty? || stripped == "\"" || stripped == "'" ||
                     stripped == "-" ||
-                    stripped.matches?(/\A(?:-\s+)?(?:[A-Za-z0-9_]+\.)+\z/)
+                    stripped.matches?(/\A(?:-\s+)?(?:[A-Za-z0-9_]+\.)+\z/) ||
+                    (stripped.ends_with?('{') || stripped.ends_with?(','))
         # The rendered-text match wins when several `key:` lines qualify:
         # a task's own `name:` opens the mapping while a module's `name:`
         # param sits deeper in it, and each read belongs to the one whose

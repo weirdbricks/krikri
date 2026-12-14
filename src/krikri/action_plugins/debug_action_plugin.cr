@@ -7,6 +7,7 @@ require "../task_executor/result_display"
 require "../variable_substitutor/variable_lookup"
 require "../template_syntax_error_text"
 require "../conditional_evaluator"
+require "../jinja_syntax_text"
 
 module Krikri
   # debug: (ansible.builtin.debug) as a controller-side action plugin -
@@ -277,7 +278,7 @@ module Krikri
           # exception out of the action plugin, so real's fatal msg carries
           # its "Task failed: " wrapper and the [ERROR] block is the
           # action-level two-segment chain.
-          return ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{ex.message}")
+          return expression_failure_result(ex, var_name)
         end
       end
       unless var_value
@@ -354,6 +355,52 @@ module Krikri
         end)
       end
       ActionResult.final(result_json(false, false, "", extra, key_order: [var_name, "failed", "changed"]))
+    end
+
+    # A `var:` expression that raises fails the task with real's framing.
+    # See #expression_failure_detail for the three wrapper classes.
+    private def expression_failure_result(ex : Exception, var_name : String) : ActionResult
+      ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{expression_failure_detail(ex, var_name)}")
+    end
+
+    # ansible's `var:` evaluation failure classes (live-verified vs
+    # 2.21.6): a lookup/filter plugin that RAN and failed keeps its bare
+    # "The <kind> plugin 'x' failed: ..." wording; a Jinja compile failure
+    # is "Syntax error in expression: <detail>"; every other rendering
+    # failure is "Error rendering expression: <detail>". The engine's own
+    # "line N: " prefix is not part of ansible's framing.
+    private def expression_failure_detail(ex : Exception, var_name : String) : String
+      detail = (ex.message || "expression evaluation failed").sub(/\Aline \d+: /, "")
+      return detail if detail.starts_with?("The lookup plugin '") ||
+                       detail.starts_with?("The filter plugin '")
+      if ex.is_a?(KrikriJinja::TemplateError)
+        if (name = KrikriJinjaFilters.unknown_filter_name(ex))
+          return "#{Krikri::EXPRESSION_SYNTAX_PREFIX}No filter named '#{name}'."
+        end
+        if (name = KrikriJinjaFilters.unknown_test_name(ex))
+          return "#{Krikri::EXPRESSION_SYNTAX_PREFIX}No test named '#{name}'."
+        end
+      end
+      # ansible compiles the whole expression before evaluating any
+      # operand, so a shape the parser rejected is always the syntax-error
+      # class (the engine's TemplateError carries no distinct kind for a
+      # parse failure). The DETAIL is the original failure's own text: a
+      # second parse of the same source can name a different token.
+      if ex.is_a?(KrikriJinja::TemplateError) && expression_parse_failed?(var_name)
+        return "#{Krikri::EXPRESSION_SYNTAX_PREFIX}#{Krikri::JinjaSyntaxText.detail(ex.raw_message, var_name)}"
+      end
+      "#{Krikri::EXPRESSION_RENDER_PREFIX}#{detail}"
+    end
+
+    # Whether the engine's parser refuses *var_name* (see
+    # #expression_failure_detail).
+    private def expression_parse_failed?(var_name : String) : Bool
+      KrikriJinja.parse_expression(
+        var_name, KrikriJinja::LexerOptions.new(verbatim_expression_strings: true)
+      )
+      false
+    rescue KrikriJinja::TemplateError
+      true
     end
 
     # An unresolvable `var:` still SUCCEEDS, carrying 2.19.11's inline error
