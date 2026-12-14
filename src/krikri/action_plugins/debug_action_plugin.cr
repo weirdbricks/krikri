@@ -254,9 +254,14 @@ module Krikri
           # expression resolves to nothing (`nosuch`, `nosuch|upper`, a
           # `d.nope` miss); a container that still has a shape keeps its
           # structure and every leaf's own marker instead (live-verified vs
-          # 2.21.6: `var: "[a]"` is a one-element list holding the marker).
+          # 2.21.6: `var: "[a]"` is a one-element list holding the marker),
+          # and a dict literal's undefined KEY beats both because keys
+          # evaluate before values (`{a: zzz}` reports 'a', not 'zzz').
           if undefined_msg
             if marked.raw.is_a?(Array) || marked.raw.is_a?(Hash)
+              var_value = marked
+            elsif renderer.undefined_dict_literal_key?(var_name) &&
+                  (marked_text = marked.as_s?) && marked_text.starts_with?("<< error ")
               var_value = marked
             else
               @leaf_errors.pop(@leaf_errors.size - errors_before)
