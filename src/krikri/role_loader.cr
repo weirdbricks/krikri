@@ -120,8 +120,14 @@ module Krikri
       @@role_occurrence_seq.add(1)
     end
 
-    def self.role_exists?(name : String, playbook_dir : String) : Bool
-      !resolve_role_dir(name, playbook_dir).nil?
+    # *collections*/*default_collection* are the loading play's collection
+    # scope (see Play#collections/#default_collection): a bare name one of
+    # them ships resolves inside that collection, exactly as it does for
+    # the real role load this check mirrors.
+    def self.role_exists?(name : String, playbook_dir : String,
+                          collections : Array(String) = [] of String,
+                          default_collection : String? = nil) : Bool
+      !scoped_role(name, playbook_dir, collections, default_collection)[1].nil?
     end
 
     # Real's Role._load_role_yaml refusal message for a *_from: name that
@@ -131,8 +137,10 @@ module Krikri
     # handlers_from: points nowhere (see RoleTasksFromFileError's own
     # comment). *playbook_dir* is one of the roots the role itself is
     # resolved from, so a caller with two candidate roots asks twice.
-    def self.role_from_file_missing_message(name : String, playbook_dir : String, subdir : String, from : String) : String?
-      role_dir = resolve_role_dir(name, playbook_dir)
+    def self.role_from_file_missing_message(name : String, playbook_dir : String, subdir : String, from : String,
+                                            collections : Array(String) = [] of String,
+                                            default_collection : String? = nil) : String?
+      role_dir = scoped_role(name, playbook_dir, collections, default_collection)[1]
       return nil unless role_dir
       role_from_missing_reason(role_dir, subdir, from)
     end
@@ -151,7 +159,7 @@ module Krikri
     # unchanged. A role not found on disk pre-loads nothing - the runtime
     # load reports that failure exactly as before.
     def self.preload_static_import_role(name : String, play : Play, playbook_dir : String, tasks_from : String?, vars_from : String? = nil, defaults_from : String? = nil, public : Bool? = nil) : Nil
-      role_dir = resolve_role_dir(name, playbook_dir)
+      name, role_dir = scoped_role(name, playbook_dir, play.collections, play.default_collection)
       return unless role_dir
       # import_role: is static for Ansible too (its callback_plugins
       # warning fires at playbook load, issue #596), but this engine
@@ -304,15 +312,18 @@ module Krikri
     # the collection-aware loader instead. `effective_roles_paths` lets a
     # caller whose run has a different roles_path (krikri-lint under
     # ansible-lint's own environment) report the list ansible would.
+    # `default_collection` is AnsibleCollectionConfig.default_collection -
+    # real heads the reported list with it (see the Play property).
     def self.role_not_found_message(
       name : String,
       playbook_dir : String,
       collections : Array(String) = [] of String,
       dependency_declaring_dir : String? = nil,
+      default_collection : String? = nil,
       effective_roles_paths : Array(String)? = nil,
     ) : String
       RoleNotFoundMessage.text(name, playbook_dir, effective_roles_paths || roles_paths,
-        collections, dependency_declaring_dir)
+        collections, dependency_declaring_dir, default_collection)
     end
 
     # Loads every entry in a play's `roles:` list (plus their meta/main.yml
@@ -634,9 +645,15 @@ module Krikri
       # laniakea.galaxy). The render (Origin at the dependency entry inside
       # the declaring role's meta/main.yml) is attached by
       # #load_meta_dependencies, which owns that file's source map.
-      role_dir = resolve_role_dir(name, playbook_dir)
+      #
+      # The name is resolved through the play's collection scope FIRST: a
+      # bare role a scoped collection ships loads from it under its
+      # qualified name (real's _load_role_path), so `name` is what every
+      # banner, the ansible_role_name magic var and the dedup identity
+      # downstream report.
+      name, role_dir = scoped_role(name, playbook_dir, play.collections, play.default_collection)
       unless role_dir
-        raise RoleNotFoundError.new(role_not_found_message(name, playbook_dir, play.collections, dependency_declaring_dir),
+        raise RoleNotFoundError.new(role_not_found_message(name, playbook_dir, play.collections, dependency_declaring_dir, play.default_collection),
           dependency_declaring_dir: dependency_declaring_dir)
       end
 
@@ -1574,6 +1591,54 @@ module Krikri
       end
     end
 
+    # The role name real records for *name* and the dir it resolves to.
+    # real's _load_role_path resolves a bare name through the loading
+    # play's collection list BEFORE any roles/ root and records the
+    # collection on the role, so a role a scoped collection ships loads -
+    # and banners, and reports ansible_role_name - as "ns.col.<name>". The
+    # two are resolved together because the qualified name must be in
+    # place before anything derived from it is built.
+    private def self.scoped_role(name : String, playbook_dir : String,
+                                 collections : Array(String),
+                                 default_collection : String?) : {String, String?}
+      scoped = scoped_role_name(name, playbook_dir, collections, default_collection)
+      return {scoped, resolve_role_dir(scoped, playbook_dir)} if scoped
+      {name, resolve_role_dir(name, playbook_dir)}
+    end
+
+    # The name real records for *name* when one of the play's scoped
+    # collections ships it. RoleDefinition._load_role_path tries the
+    # collection list BEFORE any roles/ root, and _ensure_default_collection
+    # heads that list with AnsibleCollectionConfig.default_collection - so a
+    # bare role name on a play loaded from a collection playbook resolves
+    # inside that collection, and the role it loads is NAMED
+    # "ns.col.<name>" (Role#get_name, the ansible_role_name magic var and
+    # every task banner say so). nil when no scoped collection ships a
+    # roles/<name> dir, leaving the plain search below untouched.
+    private def self.scoped_role_name(name : String, playbook_dir : String,
+                                      collections : Array(String),
+                                      default_collection : String?) : String?
+      return nil if name.includes?('/')
+      # A FQCR-shaped name is resolved as written by resolve_role_dir's own
+      # collection lookup; real's _get_collection_resource_path skips the
+      # collection list for one too.
+      return nil if name.count('.') >= 2
+      list = collections
+      if default_collection && !collections.includes?(default_collection)
+        list = [default_collection] + collections
+      end
+      list.each do |collection|
+        parts = collection.split('.')
+        next unless parts.size == 2
+        # ansible.builtin/ansible.legacy ARE the plain search below - no
+        # playbook-adjacent tree sits under those names.
+        next if parts[0] == "ansible" && {"builtin", "legacy"}.includes?(parts[1])
+        qualified = "#{collection}.#{name}"
+        return qualified if resolve_collection_role_dir(qualified, playbook_dir)
+      end
+      nil
+    end
+
     private def self.resolve_role_dir(name : String, playbook_dir : String) : String?
       # A role name containing a path separator: an absolute path (or a
       # relative path like "../common_roles/foo") is used directly, but
@@ -1602,9 +1667,24 @@ module Krikri
         return collection_dir
       end
 
-      search_dirs = [File.join(playbook_dir, "roles", name), File.join("roles", name)]
+      # _load_role_path's plain roots, in its order: the loading playbook's
+      # own roles/ subtree, the configured roles_path, then that playbook's
+      # directory itself. The basedir is the directory of the playbook file
+      # the role belongs to - for a play loaded from an IMPORTED playbook
+      # that is the imported file's dir, never the entry playbook's, so an
+      # entry playbook's own roles/ is invisible here (issue #2820).
+      basedir = File.expand_path(playbook_dir)
+      search_dirs = [File.join(basedir, "roles", name)]
       search_dirs.concat(roles_paths.map { |base| File.join(base, name) })
-      search_dirs.find { |dir| Dir.exists?(dir) }
+      search_dirs << File.join(basedir, name)
+      if found = search_dirs.find { |dir| Dir.exists?(dir) }
+        return found
+      end
+
+      # Real's final fallback is unfrackpath(role_name), which resolves
+      # against the process's working directory (ansible-playbook's is
+      # wherever it was invoked; krikri chdirs to the entry playbook's dir).
+      Dir.exists?(name) ? name : nil
     end
 
     # Resolves a slash-containing role name whose literal path exists under
@@ -1624,7 +1704,7 @@ module Krikri
     # collections path, not under roles/.
     private def self.resolve_subdir_role_name(name : String, playbook_dir : String) : String?
       segments = name.split('/')
-      roots = [File.join(playbook_dir, "roles"), "roles"]
+      roots = [File.join(File.expand_path(playbook_dir), "roles")]
       roots.concat(roles_paths)
       roots << playbook_dir
 

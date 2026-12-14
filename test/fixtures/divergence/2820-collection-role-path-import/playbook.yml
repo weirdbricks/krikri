@@ -1,0 +1,1 @@
+- import_playbook: collections/ansible_collections/ns/col/playbooks/roleimp.yml

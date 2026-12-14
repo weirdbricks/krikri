@@ -7022,6 +7022,13 @@ module Krikri
       # banner - so the statement's effective value has to reach the loaded
       # tasks instead of leaving them with none (issue #2663).
       inherited.throttle_value = task.throttle_value
+      # A role statement this play loads at RUN time resolves its bare name
+      # against the collection scope the statement was parsed under - real's
+      # IncludeRole hands RoleInclude its own collections list, and
+      # _ensure_default_collection heads it with the default collection
+      # (issue #2820). The executor only has the task, so the statement
+      # carries that value.
+      inherited.default_collection = task.include_role_default_collection
       inherited
     end
 
