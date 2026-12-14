@@ -265,7 +265,23 @@ module Krikri
                  raise "descriptor 'split' for 'str' objects doesn't apply to a '#{lazy_python_type_name(value)}' object"
           JSON::Any.new(FilterCore.split_string(text, separator, maxsplit).map { |part| JSON::Any.new(part) })
         when "sort"
-          JSON::Any.new(sort_json(as_array(value)))
+          # Jinja2's do_sort(value, reverse=False, case_sensitive=False,
+          # attribute=None), which ansible.builtin.sort exposes: the
+          # positional slots are real, an unknown keyword is refused by
+          # CPython before do_sort's body runs, and Python's sorted()
+          # refuses a mixed-type list instead of imposing an order
+          # (issue #2729, live-verified vs 2.21.6).
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          if unknown = kwargs.keys.find { |key| !{"reverse", "case_sensitive", "attribute"}.includes?(key) }
+            raise "do_sort() got an unexpected keyword argument '#{unknown}'"
+          end
+          reverse = truthy?(positional[0]? || kwargs["reverse"]? || JSON::Any.new(false))
+          case_sensitive = truthy?(positional[1]? || kwargs["case_sensitive"]? || JSON::Any.new(false))
+          attribute = (positional[2]? || kwargs["attribute"]?).try do |arg|
+            arg.raw.as?(String) || raise "attribute name must be string, not '#{python_arg_type_name(arg)}'"
+          end
+          JSON::Any.new(sort_json(as_array(value), reverse: reverse,
+            case_sensitive: case_sensitive, attribute: attribute))
         when "unique"
           seen = Set(String).new
           JSON::Any.new(as_array(value).select { |item| seen.add?(item.to_json) })

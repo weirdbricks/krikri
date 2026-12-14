@@ -380,29 +380,80 @@ module Krikri
         end
       end
 
-      # Decorate-sort-undecorate. This replaced a `sort { compare_json(l,
-      # r) }` whose comparator stringified *and* attempted a Float64 parse
-      # of both operands on every comparison, so an n-element list did
-      # O(n log n) of both over the same values; computing each element's
-      # key once makes that O(n).
-      #
-      # The numeric-vs-lexicographic decision is now made once for the
-      # whole list rather than per pair. For a homogeneous list - every
-      # element numeric, or none - that is exactly the old ordering. It
-      # differs only for a *mixed* list, where the old per-pair rule
-      # compared some pairs numerically and others lexicographically:
-      # an intransitive comparator whose result was already arbitrary.
-      private def sort_json(items : Array(JSON::Any)) : Array(JSON::Any)
-        keys = items.map { |item| as_string(item) }
+      # Jinja2's do_sort / ansible.builtin.sort is Python's sorted() over
+      # the list with an optional key: case folding unless case_sensitive
+      # is true, an attribute to sort dicts by, and a REVERSE sort that
+      # keeps equal keys in their original order (live-verified vs
+      # 2.21.6: `['b','A','a'] | sort(true)` is ['b','A','a'], not the
+      # ['b','a','A'] a sort-then-reverse gives). Python's ordering also
+      # REFUSES a mixed-type list - `[3,'a',1,'B'] | sort` raises "'<'
+      # not supported between instances of 'str' and 'int'" - where
+      # krikri's old stringify-and-sort silently imposed an order (issue
+      # #2729).
+      private def sort_json(items : Array(JSON::Any), reverse : Bool = false,
+                            case_sensitive : Bool = false,
+                            attribute : String? = nil) : Array(JSON::Any)
+        keys = items.map do |item|
+          key = attribute ? sort_attribute_value(item, attribute) : item
+          if !case_sensitive && (text = key.as_s?) && Krikri.bigint_digits(text).nil?
+            JSON::Any.new(text.downcase)
+          else
+            key
+          end
+        end
+        # Python's sort makes its first comparison as `items[1] < items[0]`
+        # (Timsort's ascending-run probe), so that is the pair whose
+        # operand types its TypeError names.
+        compare_sort_keys(keys[1], keys[0]) if keys.size >= 2
+        decorated = items.map_with_index { |item, index| {keys[index], item, index} }
+        # The index tiebreak keeps equal keys in their original order, and
+        # is left ascending even when reversed, which is what makes the
+        # reverse sort stable (Python's own reverse=True behavior).
+        decorated.sort! do |left, right|
+          comparison = compare_sort_keys(left[0], right[0])
+          comparison = -comparison if reverse
+          comparison == 0 ? left[2] <=> right[2] : comparison
+        end
+        decorated.map { |pair| pair[1] }
+      end
 
-        if keys.all?(&.to_f64?)
-          items.map_with_index { |item, index| {keys[index].to_f64, item} }
-            .sort! { |left, right| left[0] <=> right[0] }
-            .map { |pair| pair[1] }
+      private def sort_attribute_value(item : JSON::Any, attribute : String) : JSON::Any
+        current = item
+        attribute.split('.').each do |part|
+          hash = current.as_h?
+          return JSON::Any.new(nil) unless hash
+          current = hash[part]? || JSON::Any.new(nil)
+        end
+        current
+      end
+
+      # Python's `<` for the shapes sort compares, raising its own TypeError
+      # with the operand types in comparison order when the two elements
+      # cannot be ordered against each other.
+      private def compare_sort_keys(left : JSON::Any, right : JSON::Any) : Int32
+        if (left_num = sort_numeric(left)) && (right_num = sort_numeric(right))
+          return (left_num <=> right_num) || 0
+        end
+        if (left_text = left.as_s?) && (right_text = right.as_s?)
+          return (left_text <=> right_text) || 0
+        end
+        raise "'<' not supported between instances of '#{sort_type_name(left)}' and '#{sort_type_name(right)}'"
+      end
+
+      private def sort_type_name(value : JSON::Any) : String
+        if (text = value.as_s?) && Krikri.bigint_digits(text)
+          "int"
         else
-          items.map_with_index { |item, index| {keys[index], item} }
-            .sort! { |left, right| left[0] <=> right[0] }
-            .map { |pair| pair[1] }
+          python_arg_type_name(value)
+        end
+      end
+
+      private def sort_numeric(value : JSON::Any) : Float64?
+        case raw = value.raw
+        when Bool    then raw ? 1.0 : 0.0
+        when Int64   then raw.to_f
+        when Float64 then raw
+        when String  then Krikri.bigint_digits(raw).try(&.to_f)
         end
       end
     end

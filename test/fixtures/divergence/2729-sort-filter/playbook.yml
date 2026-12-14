@@ -1,0 +1,41 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: positional reverse
+      debug:
+        msg: "{{ ['b', 'A', 'a'] | sort(true) }}"
+
+    - name: positional reverse and case_sensitive
+      debug:
+        msg: "{{ ['b', 'A', 'a'] | sort(true, true) }}"
+
+    - name: positional false
+      debug:
+        msg: "{{ ['b', 'A', 'a'] | sort(false) }}"
+
+    - name: unknown keyword
+      debug:
+        msg: "{{ {'b': 2, 'a': 1} | sort(by='value') }}"
+      ignore_errors: true
+
+    - name: mixed types
+      debug:
+        msg: "{{ [3, 'a', 1, 'B'] | sort }}"
+      ignore_errors: true
+
+    - name: template positions
+      template:
+        src: "{{ playbook_dir }}/templates/sort_positions.j2"
+        dest: "{{ playbook_dir }}/sort_positions.out"
+
+    - name: template unknown keyword
+      template:
+        src: "{{ playbook_dir }}/templates/sort_unknown_keyword.j2"
+        dest: "{{ playbook_dir }}/sort_unknown_keyword.out"
+      ignore_errors: true
+
+    - name: template mixed types
+      template:
+        src: "{{ playbook_dir }}/templates/sort_mixed.j2"
+        dest: "{{ playbook_dir }}/sort_mixed.out"
+      ignore_errors: true
