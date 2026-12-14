@@ -1,0 +1,23 @@
+# One play per bad `roles:` entry shape from issue #2839. Real loads every
+# play before running any, and RoleInclude.load refuses the first bad entry
+# it meets, so the recorded transcript names play 1's numeric entry (the
+# issue's own repro); the later shapes are pinned by
+# test/integration/roles_entry_invalid_test.cr instead.
+- hosts: localhost
+  gather_facts: false
+  roles: [123]
+- hosts: localhost
+  gather_facts: false
+  roles: [true]
+- hosts: localhost
+  gather_facts: false
+  roles: [[a, b]]
+- hosts: localhost
+  gather_facts: false
+  roles: [~]
+- hosts: localhost
+  gather_facts: false
+  roles: [{foo: bar}]
+- hosts: localhost
+  gather_facts: false
+  roles: [ok]

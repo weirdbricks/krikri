@@ -852,6 +852,17 @@ if playbook_file.empty?
   exit 1
 end
 
+# ansible-playbook prints its -v config-file line and -vv/-vvv startup
+# banner before it validates or loads anything, so a missing playbook or
+# a load refusal is preceded by them (live-verified vs 2.21.6).
+cfg_path = Krikri::AnsibleConfig.path
+if verbosity_level >= 2
+  print_startup_banner(cfg_path)
+end
+if verbose
+  puts cfg_path ? "Using #{cfg_path} as config file" : "No config file found; using defaults"
+end
+
 unless File.exists?(playbook_file)
   # Ansible's own text and stream for a missing playbook (live-verified vs
   # 2.19.11): `[ERROR]: the playbook: <path> could not be found` on
@@ -1005,6 +1016,17 @@ rescue ex
   STDERR.puts "[WARNING]: Unable to parse #{inventory_file} as an inventory source: #{ex.message}" if inventory_explicit
   STDERR.puts "[WARNING]: No inventory was parsed, only implicit localhost is available"
   STDERR.puts "[WARNING]: provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'"
+end
+
+# Real -vvv prints, per inventory source, one "declined parsing" line for
+# every enabled plugin whose verify_file rejected it and then "Parsed
+# <source> inventory source with <plugin> plugin" for the one that took
+# it. The parser recorded those while it ran, so the plugin names are the
+# real dispatch result rather than a guess from the path (issue #2722).
+# Drained in every mode so no stale lines can reach a later parse.
+source_notices = Krikri::InventoryParser.drain_source_notices
+if verbosity_level >= 3
+  source_notices.each { |notice| puts notice }
 end
 
 # --flush-cache clears any persisted fact cache before the run, so a warm
@@ -1270,8 +1292,18 @@ rescue ex : Krikri::PlaybookNotListError
   STDERR.print ex.render
   exit 4
 rescue ex : Krikri::DictRoleDefinitionError
+  # RoleDefinition._load_role_name's mapping-without-a-name refusal is an
+  # AnsibleError (rc=1) with the entry's Origin, not a parser error
+  # (issue #2839).
   STDERR.print ex.render
   exit 1
+rescue ex : Krikri::InvalidRoleDefinitionError
+  # A `roles:` entry that is neither a string nor a mapping is
+  # RoleInclude.load's AnsibleParserError (rc=4) - the [ERROR] block plus
+  # the offending VALUE's Origin, or the bare line alone for a null entry
+  # (issue #2839).
+  STDERR.print ex.render
+  exit 4
 rescue ex : Krikri::LoopPreprocessError
   STDERR.print ex.render
   exit 1
@@ -1512,26 +1544,8 @@ end
 # Set verbose mode for plugin manager
 Krikri::PluginManager.verbose = verbose && verbose_extras
 Krikri::RunOptions.verbosity = verbosity_level
-# ansible-playbook -v opens with its config-file line; -vv and above
-# additionally print the startup banner block (before it) and the two
-# "Skipping callback" lines (after it).
-cfg_path = Krikri::AnsibleConfig.path
-if verbosity_level >= 2
-  print_startup_banner(cfg_path)
-end
-if verbose
-  puts cfg_path ? "Using #{cfg_path} as config file" : "No config file found; using defaults"
-end
-# Real -vvv prints, per inventory source, one "declined parsing" line for
-# every enabled plugin whose verify_file rejected it and then "Parsed
-# <source> inventory source with <plugin> plugin" for the one that took
-# it. The parser recorded those while it ran, so the plugin names are the
-# real dispatch result rather than a guess from the path (issue #2722).
-# Drained in every mode so no stale lines can reach a later parse.
-source_notices = Krikri::InventoryParser.drain_source_notices
-if verbosity_level >= 3
-  source_notices.each { |notice| puts notice }
-end
+# The startup banner and config-file line already printed before the
+# playbook load; only the lines that describe the load itself remain.
 if verbosity_level >= 2
   # Real -vv prints one "statically imported: <path>" line per
   # import_tasks: file, in load order, after the config-file (and, at

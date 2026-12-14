@@ -379,7 +379,14 @@ module Krikri
 
       origins = Hash(String, VarOrigin).new
 
-      hash = entry.as_h
+      # RoleInclude.load refuses anything that is neither a string nor a
+      # mapping with "Invalid role definition." before the play loads
+      # (rc=4, issue #2839). The old `entry.as_h` let Crystal's own cast
+      # exception escape into the per-play "Failed to parse play"
+      # degradation, which printed this engine's generic parser-error
+      # block instead of real's specific refusal.
+      hash = entry.as_h? || raise InvalidRoleDefinitionError.new(
+        PlaybookParser.role_definition_error_render(entry, origin_file, source_map, path_prefix))
       # `src:` is Ansible's own `RoleRequirement` key - the SAME
       # class ansible-core uses both for a `requirements.yml` entry AND
       # for a role's `meta/main.yml` dependency, so a dependency written
@@ -392,8 +399,7 @@ module Krikri
       # andrewrothstein.github-release's own `meta/main.yml`
       # (`dependencies: [{src: andrewrothstein.unarchive-deps, version:
       # v1.0.9}]`), which Ansible resolves and installs fine.
-      name = (hash["role"]? || hash["name"]? || hash["src"]?).try(&.as_s)
-      raise "Role entry missing 'role' or 'name'" unless name
+      name = role_entry_name(hash, origin_file, source_map, path_prefix)
 
       vars = Hash(String, JSON::Any).new
       # A non-mapping `vars:` on a roles: entry (or a meta/main.yml
@@ -482,6 +488,23 @@ module Krikri
       role_timeout = PlaybookParser.parse_timeout_value(hash["timeout"]?)
 
       {name, version, vars, tags, role_when, origins, role_timeout, role_when_pos, source_identity}
+    end
+
+    # RoleDefinition._load_role_name's rule for a roles:/dependency mapping:
+    # role: wins over name: (and krikri also resolves the galaxy src: form a
+    # meta/main.yml dependency may use), while a missing, empty or
+    # non-string value is real's AnsibleError "role definitions must contain
+    # a role name" (rc=1, before any play banner) with the entry's own
+    # Origin - not the parser-error 4 a non-mapping entry gets
+    # (live-verified vs 2.21.6, issue #2839). Extracted from
+    # parse_role_entry to keep that method's cyclomatic complexity within
+    # ameba's limit.
+    private def self.role_entry_name(hash : Hash(YAML::Any, YAML::Any), origin_file : String?, source_map : YamlSourceMap?, path_prefix : String?) : String
+      name = (hash["role"]? || hash["name"]? || hash["src"]?).try(&.as_s)
+      return name unless name.nil? || name.empty?
+      pos = path_prefix.try { |prefix| source_map.try(&.at?(prefix)) }
+      raise DictRoleDefinitionError.new(PlaybookParser.origin_error_render_at(
+        "role definitions must contain a role name", origin_file, source_map, pos))
     end
 
     # The `src:`/`scm:` identity of a roles:/dependency entry, nil when it
