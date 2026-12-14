@@ -1500,7 +1500,12 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # are honoured, and every term contributes a value.
     evaluator.evaluate(%(lookup('csvfile', 'bob file=#{path} col=0'))).must_equal("[]")
     evaluator.evaluate(%(lookup('csvfile', 'zz file=#{path} delimiter=, default=none'))).must_equal("none")
-    evaluator.evaluate(%(lookup('csvfile', 'designer file=#{path} delimiter=, keycol=1 col=0'))).must_equal("bob")
+    # keycol names the column COMPARED against the key (0-based); it does
+    # not search every column, so "designer" is never compared to column 1
+    # while the numeric key that column holds does match (live-verified vs
+    # ansible-core 2.21.6).
+    evaluator.evaluate(%(lookup('csvfile', 'designer file=#{path} delimiter=, keycol=1 col=0'))).must_equal("[]")
+    evaluator.evaluate(%(lookup('csvfile', '25 file=#{path} delimiter=, keycol=1 col=0'))).must_equal("bob")
     evaluator.evaluate(%(query('csvfile', 'bob file=#{path} delimiter=, col=2', 'alice file=#{path} delimiter=, col=2'))).must_equal(%(["designer","engineer"]))
     File.delete(path)
   end
