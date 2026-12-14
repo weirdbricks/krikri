@@ -61,13 +61,13 @@ module Krikri
     # 2.21.6, issue #1365). nil for a cause the plugin raised directly.
     @render_error_plugin_cause : String? = nil
 
-    # Set alongside @render_error when the render produced a Python bound
-    # method, which ansible's variable-storage conversion refuses: the
-    # crash shape chains "Error rendering template." at the template file
-    # and then the storage message with the method's repr under
-    # `Origin: <unknown>` (issue #2806, live-verified vs 2.21.6). Holds the
-    # repr.
-    @render_error_method_storage : String? = nil
+    # Set alongside @render_error when the render produced a Python object
+    # ansible's variable-storage conversion refuses (a bound method, or the
+    # `undef` function): the crash shape chains "Error rendering template."
+    # at the template file and then the storage message with the object's
+    # repr under `Origin: <unknown>` (issues #2806 and #2815, live-verified
+    # vs 2.21.6). Holds {type name, repr}.
+    @render_error_storage : {String, String}? = nil
 
     # Set alongside @render_error when the render died with the engine's
     # unknown-FILTER error ("unknown filter \"x\""): real 2.19.11 fails
@@ -304,7 +304,7 @@ module Krikri
           type_error: @render_error_type_error,
           plugin_failure: @render_error_plugin_failure,
           plugin_cause: @render_error_plugin_cause,
-          method_storage: @render_error_method_storage,
+          storage: @render_error_storage,
           directive_error: @directive_error,
           unknown_filter: @render_error_unknown_filter,
           unknown_filter_line: @render_error_unknown_filter_line,
@@ -625,12 +625,12 @@ module Krikri
       end
       nil
     rescue ex : KrikriJinja::TemplateError
-      # A bound method as the template's whole output is ansible's variable
-      # storage refusal, which real chains one level deeper than the other
-      # crash shapes (see @render_error_method_storage).
-      if ex.is_a?(Krikri::MethodStorageError)
+      # A bound method or function as the template's whole output is
+      # ansible's variable-storage refusal, which real chains one level
+      # deeper than the other crash shapes (see @render_error_storage).
+      if ex.is_a?(Krikri::VariableStorageError)
         @render_error = "Error rendering template: #{ex.raw_message}"
-        @render_error_method_storage = ex.repr
+        @render_error_storage = {ex.type_name, ex.repr}
         emit_template_deprecation_probes(parsed_template, template_vars, template_path, failed: true) if @template_render_attempted
         return nil
       end
@@ -733,11 +733,17 @@ module Krikri
         return "" if native_none && rendered.empty?
         # Markup is a Python str subclass, so real's concat sees a str result
         # and restores the newline for it just like a plain string.
-        if (value = native_value) && value.raw.is_a?(Krikri::BoundMethodValue)
-          # A single-output template whose value is a Python bound method
-          # never reaches the file: ansible's variable-storage conversion
-          # refuses it (issue #2806, live-verified vs 2.21.6).
-          raise Krikri::MethodStorageError.new(value.raw.as(Krikri::BoundMethodValue).repr)
+        if value = native_value
+          # A single-output template whose value is a Python bound method or
+          # function never reaches the file: ansible's variable-storage
+          # conversion refuses it (issues #2806 and #2815, live-verified vs
+          # 2.21.6).
+          case raw = value.raw
+          when Krikri::BoundMethodValue
+            raise Krikri::MethodStorageError.new(raw.repr)
+          when Krikri::UndefFunction
+            raise Krikri::FunctionStorageError.new(raw.repr)
+          end
         end
         if (value = native_value) && !value.raw.is_a?(String) && !value.raw.is_a?(KrikriJinja::Markup)
           native = VariableSubstitutor::JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value))

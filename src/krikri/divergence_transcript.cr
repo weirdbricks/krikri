@@ -167,6 +167,15 @@ module Krikri
     # and every surrounding word still have to match.
     HOST = "<HOST>"
 
+    # A Python function's repr carries the object's heap address
+    # (`<function _undef at 0x7f43b4940680>`), which ASLR redraws on every
+    # run of the SAME engine - two consecutive real ansible runs already
+    # disagree on it, exactly like the timing fields above (issue #2815's
+    # bare `undef`). Only the address is noise: the function's name and the
+    # rest of the repr still have to match.
+    FUNCTION_REPR = /(<function [A-Za-z_][A-Za-z0-9_]* at )0x[0-9a-f]+(>)/
+    FUNCTION_ADDR = "<ADDR>"
+
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
     # boolean enumeration and the available-algorithms list, blank the
     # command timing values, mask npm's
@@ -198,6 +207,9 @@ module Krikri
         "#{captures[1]}#{NPM_LOG_TIME}"
       end
       text = text.gsub(APT_CACHE_TIME, APT_CACHE_STAMP)
+      text = text.gsub(FUNCTION_REPR) do |_match, captures|
+        "#{captures[1]}#{FUNCTION_ADDR}#{captures[2]}"
+      end
       text = text.gsub(STAGED_CONTENT_TEMPFILE, STAGED_CONTENT_RND)
       text = text.gsub(STAGED_VALIDATE_ANSIBLE, STAGED_VALIDATE_PATH)
       text = text.gsub(STAGED_VALIDATE_KRIKRI, STAGED_VALIDATE_PATH)

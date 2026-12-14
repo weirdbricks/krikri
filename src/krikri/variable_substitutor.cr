@@ -86,10 +86,11 @@ module Krikri
     # historic split (see Executor#resolving_value_error).
     property lookup_load_chained : Bool?
 
-    # The bound method's Python repr for the storage refusal ansible raises
-    # when a `{{ }}` result is a method (issue #2806): real's chain prints
-    # it as the innermost record's value, after `Origin: <unknown>`.
-    property method_storage_repr : String?
+    # The refused object's Python repr for the storage refusal ansible
+    # raises when a `{{ }}` result is a method or a function (issues #2806
+    # and #2815): real's chain prints it as the innermost record's value,
+    # after `Origin: <unknown>`.
+    property storage_refusal_repr : String?
   end
 
   # A `lookup('template', ...)` file that READS a variable nothing
@@ -467,6 +468,12 @@ module Krikri
     "eq", "ne", "lt", "le", "gt", "ge",
     "failed", "changed", "succeeded", "success", "skipped", "reachable",
     "omit",
+    # `undef` is a Jinja GLOBAL (registered on the shared engine, see
+    # krikri_jinja_filters.cr), never a variable: `{% set x = undef %}`
+    # binds the function object itself, which real keeps until the render
+    # finalizes it (issue #2815). Scanning it as a missing name failed
+    # such a tag with "'undef' is undefined" before the render even ran.
+    "undef",
   }
 
   # Jinja2/Ansible built-in filter names - a filter invocation never
@@ -6738,7 +6745,12 @@ module Krikri
       end
       @@block_tag_escalation_depth += 1
       begin
-        if capture_chunks
+        if capture_chunks && strict
+          # A FINAL value that also needs its output nodes' native type (a
+          # task argument's block tag, issue #2815): keep #render_strict!'s
+          # real-ansible failure wording while recording the chunks.
+          renderer.render_strict_capturing_chunks!(text)
+        elsif capture_chunks
           renderer.render_capturing_chunks!(text)
         elsif strict
           # Strict templating renders a FINAL value (a task argument), so a
@@ -6877,9 +6889,10 @@ module Krikri
         UnsafeValues.mark_unsafe(rendered_block) if expression_uses_unsafe_root?(text)
         UnsafeValues.mark_derived(rendered_block)
         # ansible-core 2.19+ types a block-tag value by its RUNTIME output
-        # chunks (issue #1686) - see #native_typed_block_tag_value. Only the
-        # native_containers callers (set_fact) pass native: true; every other
-        # module param keeps the plain rendered text.
+        # chunks (issue #1686) - see #native_typed_block_tag_value. The
+        # native_containers callers (set_fact) and a task argument carrying
+        # block tags pass native: true (issue #2815); the finalization that
+        # asks for it decides how the marker reaches the plugin.
         return native ? (native_typed_block_tag_value(text, rendered_block, renderer) || rendered_block) : rendered_block
       end
 
@@ -8149,6 +8162,18 @@ module Krikri
       # dropped parameter when it is the whole value). Verified against
       # ansible-core 2.19.4: `msg: "[{{ omit }}]"` prints "[]".
       return if inner == "omit"
+      # `undef` is a Jinja GLOBAL FUNCTION (see NON_VAR_ROOT_NAMES and
+      # krikri_jinja_filters.cr's registration), so a bare `{{ undef }}` is
+      # not an undefined name: real hands the function object to the
+      # render's finalization, which refuses to store it (issue #2815,
+      # live-verified vs 2.21.6). Only the BARE name is this shape -
+      # `undef(hint=...)` calls it (the hint's own failure owns that one)
+      # and `undef | string` prints its repr, both left to the evaluator.
+      if inner == "undef"
+        error = UndefinedVariableError.new("Error rendering template: Type 'function' is unsupported for variable storage.")
+        error.storage_refusal_repr = Krikri::UndefFunction::REPR
+        raise error
+      end
       # Same carve-out class for the Jinja2 boolean/null literals: a
       # bare `{{ none }}` is a real value (Python None), not an
       # undefined variable name - see JINJA_LITERAL_BAREWORDS
