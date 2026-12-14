@@ -358,11 +358,123 @@ describe Krikri::InventoryPlugins do
       inventory.groups.keys.must_include("ip_10_0_0_2")
     end
 
-    it "creates one group per key for a dict key (tags)" do
+    it "names a dict key's groups after both the key and its value" do
       doc = yaml_doc("plugin: constructed\nkeyed_groups:\n  - key: tags\n    prefix: tag\n")
       inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
-      inventory.groups.keys.must_include("tag_Environment")
-      inventory.groups.keys.must_include("tag_Role")
+      # real builds '%s%s%s' % (gname, sep, gval): the key alone would
+      # merge two different values of the same key into one group.
+      inventory.groups.keys.must_include("tag_Environment_prod")
+      inventory.groups.keys.must_include("tag_Role_web")
+      inventory.groups.keys.wont_include("tag_Environment")
+    end
+
+    it "uses default_value when a key evaluates to None or an empty string" do
+      inventory = inventory_with_host
+      host = inventory.hosts["web1"]
+      host.vars["emptyvar"] = JSON::Any.new("")
+      host.vars["nullvar"] = JSON::Any.new(nil)
+      doc = yaml_doc(<<-YAML)
+        plugin: constructed
+        keyed_groups:
+          - key: emptyvar
+            prefix: e
+            default_value: fallback
+          - key: nullvar
+            prefix: n
+            default_value: fallback
+        YAML
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+      inventory.groups.keys.must_include("e_fallback")
+      inventory.groups.keys.must_include("n_fallback")
+    end
+
+    it "uses default_value for an empty list element or dict value" do
+      inventory = inventory_with_host
+      host = inventory.hosts["web1"]
+      host.vars["items"] = JSON.parse(["", "a"].to_json)
+      host.vars["mapping"] = JSON.parse({"k" => ""}.to_json)
+      doc = yaml_doc(<<-YAML)
+        plugin: constructed
+        keyed_groups:
+          - key: items
+            prefix: i
+            default_value: fallback
+          - key: mapping
+            prefix: m
+            default_value: fallback
+        YAML
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+      inventory.groups.keys.must_include("i_fallback")
+      inventory.groups.keys.must_include("i_a")
+      inventory.groups.keys.must_include("m_k_fallback")
+    end
+
+    it "drops the separator for an empty dict value with trailing_separator false" do
+      inventory = inventory_with_host
+      inventory.hosts["web1"].vars["mapping"] = JSON.parse({"k" => ""}.to_json)
+      doc = yaml_doc("plugin: constructed\nkeyed_groups:\n  - key: mapping\n    prefix: m\n    trailing_separator: false\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+      inventory.groups.keys.must_include("m_k")
+      inventory.groups.keys.wont_include("m_k_")
+    end
+
+    it "refuses default_value with trailing_separator" do
+      doc = yaml_doc(<<-YAML)
+        plugin: constructed
+        keyed_groups:
+          - key: instance_type
+            prefix: aws
+            default_value: fallback
+            trailing_separator: false
+        YAML
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError, "parameters are mutually exclusive for keyed groups") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "makes parent_group the parent of every generated group" do
+      inventory = inventory_with_host
+      inventory.hosts["web1"].vars["tags"] = JSON.parse({"zone" => "us1"}.to_json)
+      doc = yaml_doc("plugin: constructed\nkeyed_groups:\n  - key: tags\n    prefix: t\n    parent_group: allzones\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+      inventory.groups.keys.must_include("allzones")
+      inventory.groups["allzones"].children.must_equal(["t_zone_us1"])
+    end
+
+    it "skips a failed keyed_group key under the default strict: false" do
+      doc = yaml_doc("plugin: constructed\nkeyed_groups:\n  - key: missing\n    prefix: d\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      inventory.groups.keys.wont_include("d_undefined")
+    end
+
+    it "fails a keyed_group entry under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\nkeyed_groups:\n  - key: missing\n    prefix: d\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError, "Could not generate group for host web1 from missing entry") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "fails a compose entry under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ncompose:\n  boom: missing + 1\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError, "Could not set boom for host web1") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "fails a groups condition under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: missing == 1\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError, "Could not add host web1 to group g1") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "refuses a non-string scalar key the way real does" do
+      inventory = inventory_with_host
+      inventory.hosts["web1"].vars["num"] = JSON::Any.new(5_i64)
+      doc = yaml_doc("plugin: constructed\nkeyed_groups:\n  - key: num\n    prefix: n\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError, "Invalid group name format") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+      end
     end
 
     it "supports a custom separator, sanitizing group names" do
@@ -420,6 +532,26 @@ describe Krikri::InventoryPlugins do
       inventory.hosts.keys.must_equal(["web1"])
       inventory.groups.keys.must_include("host_1_2_3_4")
       inventory.hosts_in_group("host_1_2_3_4").map(&.name).must_equal(["web1"])
+    end
+
+    it "applies a constructed source only in its sorted filename position" do
+      write("#{root}/00-constructed.yml", "plugin: constructed\nstrict: false\ngroups:\n  early: \"true\"\n")
+      write("#{root}/01-hosts.ini", "[app]\napp1 ansible_host=1.2.3.4\n")
+      write("#{root}/02-constructed.yml", "plugin: constructed\nstrict: false\ngroups:\n  late: \"true\"\n")
+
+      inventory = Krikri::InventoryParser.parse(root)
+      # real processes a directory's sources in filename order, so the
+      # 00- source ran before any host existed and grouped nobody.
+      inventory.groups.keys.wont_include("early")
+      inventory.groups.keys.must_include("late")
+    end
+
+    it "sees inline group vars of sources sorted before a constructed one" do
+      write("#{root}/00-hosts.ini", "[app]\napp1 ansible_host=1.2.3.4\n\n[app:vars]\nmyvar=fromgroup\n")
+      write("#{root}/01-constructed.yml", "plugin: constructed\nstrict: false\ngroups:\n  hasvar: myvar == 'fromgroup'\n")
+
+      inventory = Krikri::InventoryParser.parse(root)
+      inventory.hosts_in_group("hasvar").map(&.name).must_equal(["app1"])
     end
 
     it "does not treat normal YAML inventories as constructed sources" do

@@ -559,12 +559,6 @@ module Krikri
     def self.parse_directory(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       merged = Inventory.new
 
-      # `constructed` sources transform hosts contributed by the OTHER
-      # sources in the directory rather than contributing hosts of their
-      # own, so they are applied after everything else is merged - same
-      # order Ansible processes inventory sources in.
-      deferred_constructed = [] of {String, YAML::Any}
-
       sources = Dir.children(path).sort!.map { |child| File.join(path, child) }
       sources.each do |source|
         next unless File.file?(source)
@@ -590,25 +584,32 @@ module Krikri
         end
 
         if doc && InventoryPlugins.plugin_name(doc) == "constructed"
-          deferred_constructed << {source, doc}
+          apply_constructed_source(merged, doc)
           next
         end
 
         merge_inventory(merged, doc ? parse_yaml(source, doc, playbook_dir, merged_map, defer_vars: true) : parse_source(source, playbook_dir, defer_vars: true))
       end
 
-      unless deferred_constructed.empty?
-        before = snapshot_host_vars(merged)
-        apply_group_vars(merged)
-        after_groups = snapshot_host_vars(merged)
-        deferred_constructed.each do |(source, doc)|
-          InventoryPlugins.apply_constructed_options(merged, doc)
-        end
-        restore_constructed_layer(merged, before, after_groups)
-      end
-
       load_group_and_host_vars(merged, path, playbook_dir) unless defer_vars
       merged
+    end
+
+    # A `constructed` source transforms the hosts merged so far, at the
+    # sorted position its filename gives it: real processes a directory's
+    # sources in filename order, so a constructed file sorted before the
+    # sources that declare the hosts sees NO hosts (issue #2714). Deferring
+    # it to the end of the directory instead transformed every host.
+    #
+    # The inline group vars of the hosts' groups are part of what real's
+    # Constructable reads (get_group_vars), so they are merged for this
+    # step only and rolled back afterwards - see restore_constructed_layer.
+    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any) : Nil
+      before = snapshot_host_vars(inventory)
+      apply_group_vars(inventory)
+      after_groups = snapshot_host_vars(inventory)
+      InventoryPlugins.apply_constructed_options(inventory, doc)
+      restore_constructed_layer(inventory, before, after_groups)
     end
 
     # Folds *source* into *target*: hosts are unioned (a host named in

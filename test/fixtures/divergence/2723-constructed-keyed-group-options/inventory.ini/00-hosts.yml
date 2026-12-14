@@ -1,0 +1,14 @@
+all:
+  hosts:
+    app1:
+      ansible_connection: local
+      ansible_python_interpreter: /usr/bin/python3
+      labels:
+        zone: us1
+        env: ""
+      labels2:
+        foo: ""
+      emptyvar: ""
+    app2:
+      ansible_connection: local
+      ansible_python_interpreter: /usr/bin/python3

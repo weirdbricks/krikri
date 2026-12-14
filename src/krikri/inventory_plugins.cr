@@ -303,6 +303,12 @@ module Krikri
       nil
     end
 
+    # Raised where real's Constructable raises: a compose/groups/
+    # keyed_groups expression that could not be evaluated (which `strict`
+    # turns into a source failure) and the always-fatal entry-shape errors.
+    class ConstructedError < Exception
+    end
+
     # The constructed-style option machinery shared by the `constructed`
     # plugin and aws_ec2: compose, groups, keyed_groups (gated by filters),
     # applied to every host already in *inventory*.
@@ -311,27 +317,42 @@ module Krikri
     # first, re-read host vars, then groups, then keyed_groups. Compose
     # used to run last, so every compose: result was invisible to the
     # groups/keyed_groups that reference it - a documented pattern.
+    #
+    # `strict: false` (the default) skips the var/host an expression
+    # failed on; `strict: true` must fail the whole source instead, which
+    # is why every failure path below raises rather than swallowing.
     def self.apply_constructed_options(inventory : Inventory, doc : YAML::Any) : Inventory
       options = doc.as_h?
       return inventory unless options
 
+      strict = constructed_strict?(options["strict"]?)
+
       kept = constructed_filters(inventory, options["filters"]?)
 
       options["compose"]?.try do |compose|
-        apply_compose(kept, compose)
+        apply_compose(kept, compose, strict)
       end
 
       options["groups"]?.try do |groups|
-        apply_constructed_groups(inventory, kept, groups)
+        apply_constructed_groups(inventory, kept, groups, strict)
       end
 
       options["keyed_groups"]?.try do |keyed_groups|
         leading = options["leading_separator"]?
         leading_value = leading.try(&.as_s?) || leading.try(&.as_bool?)
-        apply_keyed_groups(inventory, kept, keyed_groups, leading_value != false)
+        apply_keyed_groups(inventory, kept, keyed_groups, leading_value != false, strict)
       end
 
       inventory
+    end
+
+    # `strict` defaults to false: real assumes a failed expression only
+    # means the vars were missing, and skips that host/var.
+    private def self.constructed_strict?(raw : YAML::Any?) : Bool
+      return false unless raw
+      raw.as_bool? ||
+        raw.as_s?.try { |text| %w[true yes on 1].includes?(text.downcase) } ||
+        false
     end
 
     # `filters`: every entry ("key=value", bare "key" existence check,
@@ -370,8 +391,10 @@ module Krikri
     # `groups`: map of group name to a Jinja-like condition (string or
     # list of strings - any true adds the host). Evaluated with the same
     # ConditionalEvaluator task `when:` uses; a condition referencing an
-    # undefined variable is false, not an error.
-    private def self.apply_constructed_groups(inventory : Inventory, hosts : Array(Host), groups : YAML::Any) : Nil
+    # undefined variable is false under the default strict: false and
+    # fails the source under strict: true (real's
+    # _add_host_to_composed_groups).
+    private def self.apply_constructed_groups(inventory : Inventory, hosts : Array(Host), groups : YAML::Any, strict : Bool) : Nil
       return unless group_hash = groups.as_h?
       group_hash.each do |group_name, conditions|
         group_name = group_name.to_s
@@ -380,8 +403,13 @@ module Krikri
         hosts.each do |host|
           matched = condition_list.any? do |condition|
             begin
-              ConditionalEvaluator.evaluate(condition, host.vars)
-            rescue
+              ConditionalEvaluator.evaluate(condition, host.vars, raise_undefined: strict)
+            rescue ex
+              if strict
+                raise ConstructedError.new(
+                  "Could not add host #{host.name} to group #{group_name}: " \
+                  "Error while evaluating conditional: #{ex.message || ex.class.name}")
+              end
               false
             end
           end
@@ -390,85 +418,280 @@ module Krikri
       end
     end
 
+    # One `keyed_groups` entry with its options already defaulted.
+    record KeyedGroupSpec,
+      key_expr : String?,
+      prefix : String,
+      separator : String,
+      default_value : String?,
+      trailing_separator : Bool?,
+      parent_raw : String?
+
     # `keyed_groups`: one group per distinct rendered key value, named
     # "<prefix><separator><value>" (dashes etc. sanitized to underscores).
-    # A list value makes one group per element; a dict value makes one
-    # group per key.
-    private def self.apply_keyed_groups(inventory : Inventory, hosts : Array(Host), keyed_groups : YAML::Any, leading_separator : Bool) : Nil
+    # The shapes are real Constructable's own: a scalar is used verbatim, a
+    # list makes one group per element, and a MAPPING makes one group per
+    # "<name><separator><value>" pair - naming groups after the keys alone
+    # collapses two different values of the same key into one group.
+    #
+    # An empty value ('' or None) takes `default_value` when the entry
+    # sets one, or drops the separator under `trailing_separator: false`,
+    # and `parent_group` becomes the parent of every group the entry
+    # creates.
+    private def self.apply_keyed_groups(inventory : Inventory, hosts : Array(Host), keyed_groups : YAML::Any, leading_separator : Bool, strict : Bool) : Nil
       return unless list = keyed_groups.as_a?
 
       list.each do |entry|
-        next unless config = entry.as_h?
-        key_expr = config["key"]?.try(&.as_s?) || next
-        prefix = config["prefix"]?.try(&.as_s?) || ""
-        separator = config["separator"]?.try(&.as_s?) || "_"
+        config = entry.as_h?
+        raise ConstructedError.new("Invalid keyed group entry, it must be a dictionary: #{entry} ") unless config
 
-        hosts.each do |host|
-          values = keyed_group_values(host, key_expr)
-          values.each do |value|
-            name = "#{prefix}#{separator}#{value}"
-            name = name.lchop(separator) if !leading_separator && prefix.empty?
-            inventory.get_or_create_group(sanitize_group_name(name)).add_host(host)
+        spec = KeyedGroupSpec.new(
+          key_expr: config["key"]?.try(&.as_s?),
+          prefix: config["prefix"]?.try(&.as_s?) || "",
+          separator: config["separator"]?.try(&.as_s?) || "_",
+          default_value: config["default_value"]?.try { |raw| constructed_option_text(raw) },
+          trailing_separator: config["trailing_separator"]?.try(&.as_bool?),
+          parent_raw: config["parent_group"]?.try { |raw| raw.as_s? || raw.to_s },
+        )
+        hosts.each { |host| apply_keyed_group(inventory, host, spec, leading_separator, strict) }
+      end
+    end
+
+    # One `keyed_groups` entry against one host. A failing key fails the
+    # source under strict: true and skips the host otherwise; the
+    # default_value/trailing_separator conflict is fatal either way.
+    private def self.apply_keyed_group(inventory : Inventory, host : Host, spec : KeyedGroupSpec, leading_separator : Bool, strict : Bool) : Nil
+      resolved = keyed_group_host_key(host, spec, strict)
+      return unless resolved
+
+      applied, parent_name = keyed_group_parent_for(host, resolved[:key], spec, strict)
+      return unless applied
+
+      add_keyed_group_members(inventory, host, resolved[:key], spec, leading_separator, resolved[:use_default], parent_name)
+    end
+
+    # The key one entry yields for *host*, or nil when the host must be
+    # skipped: real's `if key or use_default`, plus the strict-only "no key
+    # or key resulted empty" failure.
+    private def self.keyed_group_host_key(host : Host, spec : KeyedGroupSpec, strict : Bool) : {key: JSON::Any?, use_default: Bool}?
+      key = begin
+        keyed_group_key(host, spec.key_expr)
+      rescue ex : ConstructedError
+        if strict
+          raise ConstructedError.new("Could not generate group for host #{host.name} from #{spec.key_expr} entry: #{ex.message}")
+        end
+        return nil
+      end
+
+      if !spec.trailing_separator.nil? && !spec.default_value.nil?
+        raise ConstructedError.new("parameters are mutually exclusive for keyed groups: default_value|trailing_separator")
+      end
+
+      use_default = !spec.default_value.nil? && keyed_group_default_key?(key)
+      return {key: key, use_default: use_default} if key_truthy?(key) || use_default
+
+      # An empty list or mapping is a valid construction that simply
+      # yields no groups; any other empty key is an error under strict.
+      if strict && !empty_keyed_group_container?(key)
+        raise ConstructedError.new("No key or key resulted empty for #{spec.key_expr} in host #{host.name}, invalid entry")
+      end
+      nil
+    end
+
+    # The entry's parent group for *host*, or false when a failed template
+    # means the host is skipped under strict: false.
+    private def self.keyed_group_parent_for(host : Host, key : JSON::Any?, spec : KeyedGroupSpec, strict : Bool) : {Bool, String?}
+      {true, keyed_group_parent_name(host, spec.parent_raw)}
+    rescue ex : ConstructedError
+      if strict
+        raise ConstructedError.new(
+          "Could not generate parent group '#{spec.parent_raw}' for group '#{constructed_key_text(key)}': #{ex.message}")
+      end
+      {false, nil}
+    end
+
+    private def self.add_keyed_group_members(inventory : Inventory, host : Host, key : JSON::Any?, spec : KeyedGroupSpec, leading_separator : Bool, use_default : Bool, parent_name : String?) : Nil
+      group_separator = !leading_separator && spec.prefix.empty? ? "" : spec.separator
+      keyed_group_names(key, spec, use_default).each do |bare_name|
+        group_name = sanitize_group_name("#{spec.prefix}#{group_separator}#{bare_name}")
+        inventory.get_or_create_group(group_name).add_host(host)
+        inventory.get_or_create_group(sanitize_group_name(parent_name)).add_child(group_name) if parent_name
+      end
+    end
+
+    # The raw value one keyed_group `key` yields for *host*. Real templates
+    # the expression with native types, so a reference to a dict stays a
+    # dict. A failed or undefined expression raises (real's Jinja raises
+    # there too); `strict` decides whether the source fails or the entry is
+    # skipped for that host.
+    private def self.keyed_group_key(host : Host, key_expr : String?) : JSON::Any?
+      return nil unless key_expr
+      if found = resolve_var_path(host.vars, key_expr)
+        return found
+      end
+
+      rendered = begin
+        VariableSubstitutor::ExpressionEvaluator.new(host.vars).evaluate_or_undefined(key_expr)
+      rescue
+        raise ConstructedError.new(undefined_expression_message(key_expr))
+      end
+      # The String-returning #evaluate collapses an undefined reference to
+      # its "undefined" sentinel; #evaluate_or_undefined keeps a genuine
+      # "undefined"-string value distinct from a miss.
+      raise ConstructedError.new(undefined_expression_message(key_expr)) if rendered.is_a?(VariableSubstitutor::Undefined)
+      JSON::Any.new(rendered)
+    end
+
+    # The bare group names one evaluated key yields, in real's expansion
+    # order: scalar -> itself, list -> one per element, mapping ->
+    # "<name><separator><value>" per pair.
+    private def self.keyed_group_names(key : JSON::Any?, spec : KeyedGroupSpec, use_default : Bool) : Array(String)
+      if use_default && (default_name = spec.default_value)
+        return [default_name]
+      end
+
+      raw_key = key.try(&.raw)
+      if raw_key.is_a?(String)
+        [raw_key]
+      elsif raw_key.is_a?(Array(JSON::Any))
+        raw_key.map { |item| constructed_value_text(item, spec.default_value) }
+      elsif raw_key.is_a?(Hash(String, JSON::Any))
+        raw_key.map do |name, value|
+          if (value.raw.nil? || value.as_s? == "") && spec.default_value
+            "#{name}#{spec.separator}#{spec.default_value}"
+          elsif (value.raw.nil? || value.as_s? == "") && spec.trailing_separator == false
+            name
+          else
+            "#{name}#{spec.separator}#{constructed_value_text(value, nil)}"
           end
         end
+      else
+        raise ConstructedError.new(
+          "Invalid group name format, expected a string or a list of them or dictionary, got: #{python_type_name(raw_key)}")
       end
     end
 
-    # The distinct group-name suffixes one host yields for a keyed_group
-    # key: scalar -> one, list -> per element, dict -> per key.
-    private def self.keyed_group_values(host : Host, key_expr : String) : Array(String)
-      json = resolve_var_path(host.vars, key_expr)
-      unless json
-        rendered = begin
-          VariableSubstitutor::ExpressionEvaluator.new(host.vars).evaluate_or_undefined(key_expr)
-        rescue
-          nil
-        end
-        # A miss is not a group value. The String-returning #evaluate
-        # collapses an undefined reference to its "undefined" sentinel,
-        # which used to become a real <prefix>_undefined group; real
-        # Constructable skips the key when the expression errors (strict
-        # false). #evaluate_or_undefined keeps a genuine
-        # "undefined"-string value distinct from a miss.
-        return [] of String if rendered.is_a?(VariableSubstitutor::Undefined)
-        return rendered.is_a?(String) ? [rendered] : [] of String
-      end
-
-      case raw = json.raw
-      when Nil                     then [] of String
-      when String                  then raw.empty? ? [] of String : [raw]
-      when Bool, Int64, Float64    then [raw.to_s]
-      when Array(JSON::Any)        then raw.flat_map { |item| keyed_group_values_json(item) }
-      when Hash(String, JSON::Any) then raw.keys.map(&.to_s)
-      else                              [raw.to_s]
+    # Python truthiness of a rendered key: real's `if key or use_default`.
+    private def self.key_truthy?(key : JSON::Any?) : Bool
+      return false if key.nil?
+      case raw = key.raw
+      when Nil                     then false
+      when Bool                    then raw
+      when Int64                   then raw != 0
+      when Float64                 then raw != 0.0
+      when String                  then !raw.empty?
+      when Array(JSON::Any)        then !raw.empty?
+      when Hash(String, JSON::Any) then !raw.empty?
+      else                              true
       end
     end
 
-    private def self.keyed_group_values_json(json : JSON::Any) : Array(String)
-      case raw = json.raw
-      when Nil                  then [] of String
-      when String               then raw.empty? ? [] of String : [raw]
-      when Bool, Int64, Float64 then [raw.to_s]
-      when Array(JSON::Any)     then raw.flat_map { |item| keyed_group_values_json(item) }
-      else                           [json.to_s]
+    # real's `key in (None, '')`: only those two values fall back to
+    # default_value (an explicit YAML null is a None, not a missing key).
+    private def self.keyed_group_default_key?(key : JSON::Any?) : Bool
+      return true if key.nil?
+      raw = key.raw
+      return true if raw.nil?
+      raw.is_a?(String) && raw.empty?
+    end
+
+    private def self.empty_keyed_group_container?(key : JSON::Any?) : Bool
+      case raw = key.try(&.raw)
+      when Array(JSON::Any)        then raw.empty?
+      when Hash(String, JSON::Any) then raw.empty?
+      else                              false
       end
+    end
+
+    # Python's str() of a YAML scalar option: real interpolates with '%s',
+    # so a boolean default_value reads "True".
+    private def self.constructed_option_text(value : YAML::Any) : String?
+      case raw = value.raw
+      when Nil    then nil
+      when Bool   then raw ? "True" : "False"
+      when String then raw
+      else             raw.to_s
+      end
+    end
+
+    # Python's str() of one list element or mapping value, with real's
+    # default_value fallback for the empty ones; '%s' renders a None as
+    # "None" when no default_value is set.
+    private def self.constructed_value_text(value : JSON::Any, default_value_name : String?) : String
+      case raw = value.raw
+      when Nil    then default_value_name || "None"
+      when String then raw.empty? ? (default_value_name || raw) : raw
+      when Bool   then raw ? "True" : "False"
+      else             raw.to_s
+      end
+    end
+
+    # A key's text for a failure message ('%s' formatting, like the group
+    # names themselves).
+    private def self.constructed_key_text(key : JSON::Any?) : String
+      case raw = key.try(&.raw)
+      when Nil    then "None"
+      when String then raw
+      else             raw.to_s
+      end
+    end
+
+    # Best-effort Python type name for real's "Invalid group name format"
+    # error, which reports its AnsibleTaggedInt/etc. wrapper class; this
+    # does not model the tag wrappers.
+    private def self.python_type_name(raw : JSON::Any::Type?) : String
+      case raw
+      when Bool    then "<class 'bool'>"
+      when Int64   then "<class 'int'>"
+      when Float64 then "<class 'float'>"
+      when String  then "<class 'str'>"
+      else              "<class 'object'>"
+      end
+    end
+
+    # Ansible's UndefinedError text: the bare reference it names, or the
+    # expression itself for a shape that reads one (`missing + 1` still
+    # reports "'missing' is undefined").
+    private def self.undefined_expression_message(expression : String?) : String
+      text = expression || ""
+      name = text.match(/\A\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || text
+      "'#{name}' is undefined"
+    end
+
+    # `parent_group`, templated per host like real's Templar call (a plain
+    # name passes through untouched); a template that cannot resolve fails
+    # the source under strict: true.
+    private def self.keyed_group_parent_name(host : Host, parent_raw : String?) : String?
+      return nil if parent_raw.nil? || parent_raw.empty?
+      return parent_raw unless parent_raw.includes?("{{") || parent_raw.includes?("{%")
+      rendered = VariableSubstitutor::JinjaRenderer.new(host.vars).render!(parent_raw)
+      rendered.empty? ? nil : rendered
+    rescue ex
+      raise ConstructedError.new(ex.message || ex.class.name)
     end
 
     # `compose`: map of host var name to a Jinja-like expression (string,
-    # or list - rendered element-wise). Undefined-variable failures skip
-    # the var, matching real constructed's undefined-is-skip behavior.
-    private def self.apply_compose(hosts : Array(Host), compose : YAML::Any) : Nil
+    # or list - rendered element-wise). A failing expression skips the var
+    # under the default strict: false and fails the source under
+    # strict: true, which is what real's _set_composite_vars does.
+    private def self.apply_compose(hosts : Array(Host), compose : YAML::Any, strict : Bool) : Nil
       return unless compose_hash = compose.as_h?
 
       hosts.each do |host|
         compose_hash.each do |var_name, expression|
-          values = if expression.as_a?
-                     expression.as_a.compact_map do |item|
-                       render_compose_value(host, item.as_s?)
-                     end
-                   else
-                     [render_compose_value(host, expression.as_s?)].compact
-                   end
+          expressions = if list = expression.as_a?
+                          list.map(&.as_s?)
+                        else
+                          [expression.as_s?]
+                        end
+          rendered_values = expressions.map { |item| render_compose_value(host, item) }
+          if strict && (failed = rendered_values.index(&.nil?))
+            raise ConstructedError.new(
+              "Could not set #{var_name} for host #{host.name}: " \
+              "#{undefined_expression_message(expressions[failed])}")
+          end
+
+          values = rendered_values.compact
           next if values.empty?
 
           rendered = values.size == 1 ? JSON::Any.new(values.first) : JSON::Any.new(values.map { |v| JSON::Any.new(v) })
