@@ -736,6 +736,15 @@ describe Krikri::VariableSubstitutor::FilterEngine do
       .must_equal(["\\\\server\\share", "\\d\\f"])
   end
 
+  it "stringifies a bool operand the way Python's str() does" do
+    # The shared string-filter handler map (issue #2745): real ansible
+    # feeds the operand through to_text/to_bytes, so a bool is "True",
+    # while JSON's "true" hashes and base64-encodes differently.
+    engine.apply(JSON::Any.new(true), "b64encode").as_s.must_equal("VHJ1ZQ==")
+    engine.apply(JSON::Any.new(true), "md5").as_s.must_equal("f827cf462f62848df37c5e1e94a4da74")
+    engine.apply(JSON::Any.new(false), "sha1").as_s.must_equal("97cdbdc7feff827efb082a6b6dd2727237cd49fd")
+  end
+
   it "re-templates a selectattr()-compared attribute that's itself an unrendered template string" do
     # Real bug found benchmarking openstack.ansible-hardening's own
     # package install/removal: `stig_packages_rhel7 | selectattr(

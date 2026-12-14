@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        "VHJ1ZQ==",
+        "f827cf462f62848df37c5e1e94a4da74",
+        "True",
+        "88b33e4e12f75ac8bf792aebde41f1a090f3a612",
+        "Tm9uZQ==",
+        "1.5",
+        "88b33e4e12f75ac8bf792aebde41f1a090f3a612",
+        "2b35fa1c-501f-53e4-a416-656ad14da33a"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

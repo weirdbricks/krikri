@@ -1181,6 +1181,11 @@ module Krikri
       # Second batch: pure string/collection shaping filters whose JSON-level
       # implementations already live in FilterCore.
       #
+      # These filters read their operand through Python's str() (to_text /
+      # to_bytes with nonstring='simplerepr'), so a bool has to arrive as
+      # "True"/"False" and None as "None" - JSON's "true"/"false"/"" hashes
+      # to a different digest and encodes to different base64 (issue #2745).
+      #
       # Ansible passes an undefined value through these string filters
       # unconsumed (verified live against 2.19 with an undefined input
       # inside an unselected ternary branch), so the strict-undefined error
@@ -1211,12 +1216,12 @@ module Krikri
             raw = value.raw
             next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
             KrikriJinja.from_json_any(
-              JSON::Any.new(handler.call(KrikriJinja.to_json_any(value).to_s))
+              JSON::Any.new(handler.call(py_str(KrikriJinja.to_json_any(value))))
             )
           end
         else
           KrikriJinja.register_default_json_filter(name) do |value, _args, _kwargs|
-            JSON::Any.new(handler.call(value.to_s))
+            JSON::Any.new(handler.call(py_str(value)))
           end
         end
       end
@@ -1250,7 +1255,7 @@ module Krikri
       # handler is the one the engine sees.
       KrikriJinja.register_default_json_filter("to_uuid") do |value, args, kwargs|
         namespace = kwargs["namespace"]? || args[0]? || JSON::Any.new("361E6D51-FAEC-444A-9079-341386DA8E2E")
-        JSON::Any.new(VariableSubstitutor::FilterCore.to_uuid(value.to_s, namespace.to_s))
+        JSON::Any.new(VariableSubstitutor::FilterCore.to_uuid(py_str(value), py_str(namespace)))
       end
 
       # human_readable(isbits=False, unit=None) and

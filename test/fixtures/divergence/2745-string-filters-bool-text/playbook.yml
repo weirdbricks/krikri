@@ -1,0 +1,13 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg:
+          - "{{ true | b64encode }}"
+          - "{{ true | md5 }}"
+          - "{{ true | quote }}"
+          - "{{ true | sha1 }}"
+          - "{{ none | b64encode }}"
+          - "{{ 1.5 | quote }}"
+          - "{{ true | checksum }}"
+          - "{{ false | to_uuid }}"
