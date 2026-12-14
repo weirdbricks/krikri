@@ -586,10 +586,11 @@ module Krikri
     # already added) in the run.
     private def self.parse_source_collect(source : String, playbook_dir : String?, defer_vars : Bool,
                                           yaml_preload : {YAML::Any, YamlSourceMap?}? = nil,
-                                          partial_target : Inventory? = nil) : {Inventory?, Array(FailedInventorySource)}
+                                          partial_target : Inventory? = nil,
+                                          prior_groups : Set(String)? = nil) : {Inventory?, Array(FailedInventorySource)}
       failures = [] of FailedInventorySource
       if File.directory?(source)
-        inventory = parse_directory(source, playbook_dir, defer_vars, failures)
+        inventory = parse_directory(source, playbook_dir, defer_vars, failures, prior_groups)
         return {inventory, failures}
       end
 
@@ -601,7 +602,10 @@ module Krikri
         end
 
         begin
-          inventory = parse_with_plugin(plugin, source, playbook_dir, defer_vars, yaml_preload)
+          known_groups = partial_target.try(&.groups.keys.to_set) || Set(String).new
+          known_groups.concat(prior_groups) if prior_groups
+          inventory = parse_with_plugin(plugin, source, playbook_dir, defer_vars, yaml_preload,
+            known_groups: known_groups.empty? ? nil : known_groups)
           source_notice("Parsed #{source} inventory source with #{plugin} plugin")
           return {inventory, failures}
         rescue ex
@@ -686,15 +690,22 @@ module Krikri
       extension.empty? || extension == ".config" || YAML_INVENTORY_EXTENSIONS.includes?(extension)
     end
 
+    # *known_groups* is every group an EARLIER source already declared.
+    # real's ini plugin validates `[group:vars]` and child references
+    # against the one shared inventory, so a directory whose
+    # `01-prod.ini` is `[prod:children] web` accepts `web` because
+    # `00-web.ini` declared it first - the per-file parse here has to be
+    # told what the run has already seen.
     private def self.parse_with_plugin(plugin : String, source : String, playbook_dir : String?, defer_vars : Bool,
-                                       yaml_preload : {YAML::Any, YamlSourceMap?}? = nil) : Inventory
+                                       yaml_preload : {YAML::Any, YamlSourceMap?}? = nil,
+                                       known_groups : Set(String)? = nil) : Inventory
       case plugin
       when "host_list"
         parse_host_list(source, playbook_dir, defer_vars)
       when "script"
         parse_dynamic(source, playbook_dir, defer_vars)
       when "ini"
-        parse_ini(source, playbook_dir, defer_vars)
+        parse_ini(source, playbook_dir, defer_vars, known_groups: known_groups)
       when "yaml"
         if preloaded = yaml_preload
           parse_yaml(source, preloaded[0], playbook_dir, preloaded[1], defer_vars)
@@ -704,7 +715,7 @@ module Krikri
       when "toml"
         parse_toml(source, playbook_dir, defer_vars)
       when "auto"
-        parse_auto_source(source, playbook_dir, defer_vars, yaml_preload)
+        parse_auto_source(source, playbook_dir, defer_vars, yaml_preload, known_groups)
       when "constructed"
         InventoryPlugins.parse_plugin(source, load_yaml_document(source, yaml_preload), "constructed", playbook_dir: playbook_dir)
       when "aws_ec2"
@@ -725,7 +736,8 @@ module Krikri
     # name, or one the named plugin refuses is a failure of the auto
     # attempt itself, worded as auto words it.
     private def self.parse_auto_source(source : String, playbook_dir : String?, defer_vars : Bool,
-                                       yaml_preload : {YAML::Any, YamlSourceMap?}? = nil) : Inventory
+                                       yaml_preload : {YAML::Any, YamlSourceMap?}? = nil,
+                                       known_groups : Set(String)? = nil) : Inventory
       doc = load_yaml_document(source, yaml_preload)
       raw_name = doc.as_h?.try { |hash| hash[YAML::Any.new("plugin")]? }.try(&.as_s?)
       unless raw_name && !raw_name.empty?
@@ -741,7 +753,7 @@ module Krikri
         unless inventory_plugin_verifies?(name, source)
           raise "inventory source '#{source}' could not be verified by inventory plugin '#{raw_name}'"
         end
-        parse_with_plugin(name, source, playbook_dir, defer_vars, yaml_preload)
+        parse_with_plugin(name, source, playbook_dir, defer_vars, yaml_preload, known_groups)
       else
         begin
           InventoryPlugins.parse_plugin(source, doc, name, playbook_dir: playbook_dir)
@@ -782,7 +794,8 @@ module Krikri
     # directory's parse_source has no plugin failures of its own, so it
     # reports the source itself).
     def self.parse_directory(path : String, playbook_dir : String? = nil, defer_vars : Bool = false,
-                             failures : Array(FailedInventorySource)? = nil) : Inventory?
+                             failures : Array(FailedInventorySource)? = nil,
+                             prior_groups : Set(String)? = nil) : Inventory?
       merged = Inventory.new
       parsed_any = false
 
@@ -820,7 +833,9 @@ module Krikri
           # Run the normal dispatch so -vvv notices and a plugin
           # rejection are still produced, but apply the options later:
           # the inventory it parses here has no hosts yet.
-          inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged)
+          directory_prior = prior_groups.try(&.dup) || Set(String).new
+          directory_prior.concat(merged.groups.keys)
+          inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged, prior_groups: directory_prior)
           failures.try &.concat(source_failures)
           if inventory
             deferred_constructed << {source, doc}
@@ -829,7 +844,9 @@ module Krikri
           next
         end
 
-        inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged)
+        directory_prior = prior_groups.try(&.dup) || Set(String).new
+        directory_prior.concat(merged.groups.keys)
+        inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged, prior_groups: directory_prior)
         failures.try &.concat(source_failures)
         if inventory
           merge_inventory(merged, inventory)
@@ -1143,14 +1160,16 @@ module Krikri
     # IniInventoryError so the warning block carries real's own wording
     # ("Failed to parse inventory: <cause>", Origin the file) and the
     # hosts/groups declared before the bad line, which real keeps.
-    def self.parse_ini(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
-      parse_ini_file(path, playbook_dir, defer_vars)
+    def self.parse_ini(path : String, playbook_dir : String? = nil, defer_vars : Bool = false,
+                       known_groups : Set(String)? = nil) : Inventory
+      parse_ini_file(path, playbook_dir, defer_vars, known_groups)
     end
 
-    private def self.parse_ini_file(path : String, playbook_dir : String?, defer_vars : Bool) : Inventory
+    private def self.parse_ini_file(path : String, playbook_dir : String?, defer_vars : Bool,
+                                    known_groups : Set(String)?) : Inventory
       inventory = Inventory.new
       begin
-        parse_ini_lines(path, playbook_dir, defer_vars, inventory)
+        parse_ini_lines(path, playbook_dir, defer_vars, inventory, known_groups)
         inventory
       rescue ex : IniInventoryError
         raise ex
@@ -1159,7 +1178,8 @@ module Krikri
       end
     end
 
-    private def self.parse_ini_lines(path : String, playbook_dir : String?, defer_vars : Bool, inventory : Inventory) : Nil
+    private def self.parse_ini_lines(path : String, playbook_dir : String?, defer_vars : Bool, inventory : Inventory,
+                                     known_groups : Set(String)?) : Nil
       content = File.read(path)
 
       current_group : String? = nil
@@ -1204,7 +1224,7 @@ module Krikri
           # A [group:vars] header alone does not declare the group; a
           # later [group] or [group:children] does. Record the pending
           # dependency unless this group was already declared.
-          if group_type == :vars && !inventory.groups.has_key?(current_group) && !pending_declarations.has_key?(current_group)
+          if group_type == :vars && !group_declared?(inventory, known_groups, current_group) && !pending_declarations.has_key?(current_group)
             pending_declarations[current_group] = PendingGroupDeclaration.new(line_no, :vars, current_group, [] of String)
           end
 
@@ -1238,7 +1258,7 @@ module Krikri
           when :vars
             parse_var_line(line, current_group, inventory, path, line_no)
           when :children
-            parse_child_line(line, current_group, inventory, line_no, pending_declarations)
+            parse_child_line(line, current_group, inventory, line_no, pending_declarations, known_groups)
           end
         else
           # No group - add to ungrouped
@@ -1263,6 +1283,14 @@ module Krikri
       unless defer_vars
         load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
       end
+    end
+
+    # Whether *name* is already a group for this run: declared by this
+    # file, or by a source parsed before it (real validates against its
+    # one shared inventory, so a later file's child may point at a group
+    # an earlier file declared).
+    private def self.group_declared?(inventory : Inventory, known_groups : Set(String)?, name : String) : Bool
+      inventory.groups.has_key?(name) || (known_groups.try(&.includes?(name)) || false)
     end
 
     # Resolves a child group declaration now that the group exists:
@@ -1709,7 +1737,8 @@ module Krikri
 
     # Parse child group line from INI
     private def self.parse_child_line(line : String, group_name : String, inventory : Inventory, line_no : Int32 = 0,
-                                      pending_declarations : Hash(String, PendingGroupDeclaration)? = nil) : Nil
+                                      pending_declarations : Hash(String, PendingGroupDeclaration)? = nil,
+                                      known_groups : Set(String)? = nil) : Nil
       # Real's groupname pattern is the name up to whitespace-plus-`#`
       # (an inline comment); a `#` with no whitespace before it is part of
       # the name (`kid#x` is a legal group name).
@@ -1724,7 +1753,7 @@ module Krikri
       # queues the reference and only rejects the source when the group
       # is never declared (issue #2728). Creating the group here would
       # have made an undefined child look declared.
-      if inventory.groups.has_key?(child_group_name)
+      if group_declared?(inventory, known_groups, child_group_name)
         group.add_child(child_group_name)
       elsif pending = pending_declarations
         if declaration = pending[child_group_name]?
