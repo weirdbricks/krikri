@@ -1437,12 +1437,35 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
   it "evaluates lookup('community.general.merge_variables', ...) deep-merging matching dicts with pattern_type='prefix'" do
     v = Hash(String, JSON::Any).new
     v["sshd__config_a"] = JSON.parse(%({"Port": 22, "PermitRootLogin": "yes"}))
-    v["sshd__config_b"] = JSON.parse(%({"PermitRootLogin": "no"}))
+    v["sshd__config_b"] = JSON.parse(%({"PasswordAuthentication": "no"}))
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
     result = JSON.parse(evaluator.evaluate("query('community.general.merge_variables', 'sshd__config', pattern_type='prefix')")).as_a[0].as_h
     result["Port"].as_i.must_equal(22)
-    result["PermitRootLogin"].as_s.must_equal("no")
+    result["PermitRootLogin"].as_s.must_equal("yes")
+    result["PasswordAuthentication"].as_s.must_equal("no")
+  end
+
+  it "fails lookup('community.general.merge_variables', ...) when a key would be overwritten" do
+    # 12.5.0's override option defaults to error, so a key defined by two
+    # values fails the merge with the plugin's own conflict message, key path
+    # included (issue #2799); krikri kept the later value silently. The
+    # option only accepts error/warn/ignore.
+    v = Hash(String, JSON::Any).new
+    v["x_a"] = JSON.parse(%({"k": 1, "only_a": 1}))
+    v["x_b"] = JSON.parse(%({"k": 2, "only_b": 2}))
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'community.general.merge_variables' failed: The key 'k' with value '1' will be overwritten with value '2' from 'x_b.k'") do
+      evaluator.evaluate("query('community.general.merge_variables', '^x_', initial_value={})")
+    end
+    ignored = JSON.parse(evaluator.evaluate("query('community.general.merge_variables', '^x_', initial_value={}, override='ignore')")).as_a[0].as_h
+    ignored["k"].as_i.must_equal(2)
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'community.general.merge_variables' failed: Invalid value 'keep' for config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.") do
+      evaluator.evaluate("query('community.general.merge_variables', '^x_', override='keep')")
+    end
   end
 
   it "fails lookup('community.general.merge_variables', ...) on mixed or unsupported value types" do

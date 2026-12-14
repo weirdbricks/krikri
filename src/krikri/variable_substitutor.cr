@@ -361,6 +361,12 @@ module Krikri
   # The lookup plugin 'file' failed: ..." while this engine either
   # reported "'cert_pubkey_fingerprint' is undefined" or crashed.
   class LookupPluginError < Exception
+    # The plugin's underlying error when ansible's chain shows it as its own
+    # innermost stanza - an ansible-core config-manager rejection such as
+    # merge_variables' invalid `override` choice (issue #2799), the same shape
+    # ini's rejected `type` reports (issue #2748).
+    property cause_record : String?
+
     # The engine re-wraps a lookup failure as a runtime TemplateError
     # ("line 0: The lookup plugin 'file' failed: ..."), so the lenient
     # boundaries that must NOT swallow one recognize it by wording. A
@@ -2653,7 +2659,9 @@ module Krikri
         # same wording match as the arm above.
         if !VariableSubstitutor::JinjaVarResolver.materializing_vars? &&
            (detail = Krikri::LookupPluginError.executed_detail(e.message))
-          raise Krikri::LookupPluginError.new(detail)
+          error = Krikri::LookupPluginError.new(detail)
+          error.cause_record = Krikri::MergeVariablesLookup.config_cause_record(detail)
+          raise error
         end
         # A mandatory failure is a task failure in ansible-core, not a
         # "path does not apply" verdict. The engine re-wraps a resolver's

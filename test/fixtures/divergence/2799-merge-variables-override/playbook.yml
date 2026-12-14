@@ -1,0 +1,80 @@
+# issue #2799: community.general's merge_variables has an `override` option
+# whose default `error` fails the merge when two values define the same key;
+# krikri merged the later value in silently (#2763 left it unmodelled). The
+# nested-key and list cases pin the shapes the conflict check does and does
+# not cover, and the last two tasks pin that `override` only accepts
+# error/warn/ignore (ansible rejects anything else before the plugin runs).
+- name: merge_variables override semantics
+  hosts: localhost
+  gather_facts: false
+  vars:
+    x_a:
+      k: 1
+      only_a: 1
+    x_b:
+      k: 2
+      only_b: 2
+    n_a:
+      outer:
+        inner: 1
+    n_b:
+      outer:
+        inner: 2
+    l_a:
+      - 1
+      - 2
+    l_b:
+      - 2
+      - 3
+    t_a:
+      k: 1
+    t_b:
+      k:
+        - 1
+    f_a:
+      k: 1.0
+      s: hi
+    f_b:
+      k: 2.5
+      s: bye
+  tasks:
+    - name: overlapping dict keys fail under the default override=error
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_', initial_value={}) | to_json }}"
+      ignore_errors: true
+
+    - name: override=ignore keeps the later value
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_', initial_value={}, override='ignore') | to_json }}"
+
+    - name: override=warn keeps the later value and warns
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_', initial_value={}, override='warn') | to_json }}"
+
+    - name: nested key conflicts report the whole key path
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^n_') | to_json }}"
+      ignore_errors: true
+
+    - name: overlapping list values concatenate without a conflict
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_') | to_json }}"
+
+    - name: a nested type conflict is an override too
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^t_') | to_json }}"
+      ignore_errors: true
+
+    - name: warning paths accumulate across siblings
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^f_', override='warn') | to_json }}"
+
+    - name: override=keep is not one of the option's choices
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_', override='keep') | to_json }}"
+      ignore_errors: true
+
+    - name: override=overwrite is not one of the option's choices
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_', override='overwrite') | to_json }}"
+      ignore_errors: true
