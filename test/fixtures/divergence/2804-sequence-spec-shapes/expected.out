@@ -1,0 +1,179 @@
+
+PLAY [with_sequence spec shapes] ***********************************************
+
+TASK [unquoted YAML int is not text to the plugin] *****************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [list elements keep their YAML type] **************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [quoted count] ************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": "1"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=3) => {
+    "msg": "3"
+}
+ok: [localhost] => (item=4) => {
+    "msg": "4"
+}
+ok: [localhost] => (item=5) => {
+    "msg": "5"
+}
+
+TASK [hex end is refused by the integer option] ********************************
+[ERROR]: The lookup plugin 'sequence' failed: Config 'end' for 'sequence' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'integer': '0x10'
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: Config 'end' for 'sequence' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'integer': '0x10'"}
+...ignoring
+
+TASK [hex start is refused by the integer option] ******************************
+[ERROR]: The lookup plugin 'sequence' failed: Config 'start' for 'sequence' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'integer': '0x10'
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: Config 'start' for 'sequence' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'integer': '0x10'"}
+...ignoring
+
+TASK [hex in key=value form is refused too] ************************************
+[ERROR]: The lookup plugin 'sequence' failed: Config 'start' for 'sequence' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'integer': '0x0f00'
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: Config 'start' for 'sequence' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'integer': '0x0f00'"}
+...ignoring
+
+TASK [leading-zero numbers are decimal] ****************************************
+ok: [localhost] => (item=10) => {
+    "msg": "10"
+}
+ok: [localhost] => (item=11) => {
+    "msg": "11"
+}
+ok: [localhost] => (item=12) => {
+    "msg": "12"
+}
+
+TASK [shortcut range with a stride] ********************************************
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=4) => {
+    "msg": "4"
+}
+ok: [localhost] => (item=6) => {
+    "msg": "6"
+}
+ok: [localhost] => (item=8) => {
+    "msg": "8"
+}
+ok: [localhost] => (item=10) => {
+    "msg": "10"
+}
+
+TASK [shortcut count with a format] ********************************************
+ok: [localhost] => (item=host01) => {
+    "msg": "host01"
+}
+ok: [localhost] => (item=host02) => {
+    "msg": "host02"
+}
+ok: [localhost] => (item=host03) => {
+    "msg": "host03"
+}
+ok: [localhost] => (item=host04) => {
+    "msg": "host04"
+}
+
+TASK [key=value count] *********************************************************
+ok: [localhost] => (item=1) => {
+    "msg": "1"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=3) => {
+    "msg": "3"
+}
+
+TASK [count=0 is an empty sequence, not an error] ******************************
+skipping: [localhost]
+
+TASK [descending range needs a negative stride] ********************************
+[ERROR]: The lookup plugin 'sequence' failed: to count backwards make stride negative
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: to count backwards make stride negative"}
+...ignoring
+
+TASK [negative numbers are not in the shortcut form] ***************************
+[ERROR]: The lookup plugin 'sequence' failed: unrecognized arguments to with_sequence: ['_raw_params']
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unrecognized arguments to with_sequence: ['_raw_params']"}
+...ignoring
+
+TASK [negative start and end in key=value form] ********************************
+ok: [localhost] => (item=-3) => {
+    "msg": "-3"
+}
+ok: [localhost] => (item=-2) => {
+    "msg": "-2"
+}
+ok: [localhost] => (item=-1) => {
+    "msg": "-1"
+}
+
+TASK [a list of terms generates every range in order] **************************
+ok: [localhost] => (item=1) => {
+    "msg": "1"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=4) => {
+    "msg": "4"
+}
+ok: [localhost] => (item=5) => {
+    "msg": "5"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=7   
+

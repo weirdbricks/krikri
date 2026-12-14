@@ -1,4 +1,6 @@
 require "json"
+require "./lookup_plugins"
+require "./throttle_value"
 
 module Krikri
   # LoopResolver - Turns Ansible's various with_* loop sources into a flat,
@@ -109,67 +111,57 @@ module Krikri
       end
     end
 
-    # with_sequence: Ansible-style numeric ranges.
-    # Accepts either a bare count ("5") or space-separated key=value pairs
-    # (start=1 end=10 stride=2 format=host%02d). Defaults: start=1, stride=1
-    # (or -1 when the range runs backwards), format="%d".
+    # with_sequence: Ansible-style numeric ranges - the sequence lookup
+    # plugin invoked through a query(), so the loop source and
+    # lookup('sequence', ...) share one parser (LookupPlugins).
+    # Accepts the plugin's shortcut form ("5", "2-10/2", "4:host%02d") or
+    # its key=value form, with start=1, stride=1 and format="%d" by
+    # default. A descending range is refused, not walked backwards, unless
+    # the stride is made negative (live-verified vs 2.21.6; issues #2798,
+    # #2804).
     def self.with_sequence(spec : String) : Array(JSON::Any)
-      start, final_end, stride, format = parse_sequence_spec(spec)
-      sequence(start, final_end, stride).map { |num| JSON::Any.new(format % num) }
+      LookupPlugins.sequence_values(spec).map { |value| JSON::Any.new(value) }
     end
 
-    # Parse the "start=1 end=10 stride=2 format=host%02d" mini-syntax (or a
-    # bare count like "5") into a concrete (start, end, stride, format) tuple.
-    private def self.parse_sequence_spec(spec : String) : {Int32, Int32, Int32, String}
-      pairs = spec.strip.to_i? ? {"end" => spec.strip} : parse_key_value_pairs(spec)
-
-      start = pairs["start"]?.try(&.to_i) || 1
-      stride = pairs["stride"]?.try(&.to_i)
-      format = pairs["format"]? || "%d"
-
-      end_value = if count = pairs["count"]?.try(&.to_i)
-                    start + (count - 1) * (stride || 1)
-                  else
-                    pairs["end"]?.try(&.to_i)
-                  end
-
-      final_end = end_value || start
-      stride ||= final_end >= start ? 1 : -1
-
-      {start, final_end, stride, format}
+    # sequence.py's `SHORTCUT.match(term)` raises TypeError when the term
+    # is not TEXT (`with_sequence: 5` is a tagged int to real), and the
+    # plugin wraps it as "unknown error parsing with_sequence arguments:
+    # %r. Error was: ...". The class names are the ones ansible's templar
+    # puts on a YAML scalar/container (live-verified vs 2.21.6: an
+    # unquoted 5 is '_AnsibleTaggedInt', a YAML mapping
+    # '_AnsibleLazyTemplateDict', while a YAML bool is a plain 'bool').
+    def self.with_sequence_typed_term_error(repr : String, python_type : String) : String
+      "unknown error parsing with_sequence arguments: #{repr}. " \
+      "Error was: expected string or bytes-like object, got '#{python_type}'"
     end
 
-    # Split "start=1 end=10 stride=2" into {"start" => "1", "end" => "10", "stride" => "2"}.
-    private def self.parse_key_value_pairs(spec : String) : Hash(String, String)
-      pairs = Hash(String, String).new
-
-      spec.strip.split.each do |pair|
-        key, sep, value = pair.partition('=')
-        pairs[key] = value unless sep.empty?
+    # Python repr() for a with_sequence source value, used in that
+    # TypeError's %r slot.
+    def self.sequence_term_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil              then "None"
+      when Bool             then raw ? "True" : "False"
+      when Int64            then raw.to_s
+      when Float64          then raw.to_s
+      when String           then ThrottleValue.python_repr(raw)
+      when Array(JSON::Any) then "[" + value.as_a.map { |item| sequence_term_repr(item) }.join(", ") + "]"
+      when Hash             then "{" + value.as_h.map { |key, item| "#{ThrottleValue.python_repr(key)}: #{sequence_term_repr(item)}" }.join(", ") + "}"
+      else                       raw.to_s
       end
-
-      pairs
     end
 
-    # Walk start..end (inclusive) in steps of stride, in either direction.
-    private def self.sequence(start : Int32, final_end : Int32, stride : Int32) : Array(Int32)
-      values = [] of Int32
-      return values if stride == 0
-
-      n = start
-      if stride > 0
-        while n <= final_end
-          values << n
-          n += stride
-        end
-      else
-        while n >= final_end
-          values << n
-          n += stride
-        end
+    # type(value).__name__ for the same types, as the plugin's TypeError
+    # reports it.
+    def self.sequence_term_type_name(value : JSON::Any) : String
+      case value.raw
+      when Nil              then "NoneType"
+      when Bool             then "bool"
+      when Int64            then "_AnsibleTaggedInt"
+      when Float64          then "_AnsibleTaggedFloat"
+      when Array(JSON::Any) then "_AnsibleLazyTemplateList"
+      when Hash             then "_AnsibleLazyTemplateDict"
+      else                       "_AnsibleTaggedStr"
       end
-
-      values
     end
   end
 end
