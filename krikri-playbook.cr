@@ -1007,6 +1007,20 @@ rescue ex
   STDERR.puts "[WARNING]: provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'"
 end
 
+# --flush-cache clears any persisted fact cache before the run, so a warm
+# jsonfile cache cannot seed the first play's facts. Real does this in
+# CLI._play_prereqs: right after the inventory is built, before the
+# playbook is loaded, and therefore in the listing modes too (verified
+# against 2.21.6 for --list-hosts and --syntax-check). It clears the
+# implicit localhost entry EXPLICITLY first, because a play naming
+# localhost with no inventory host of that name runs against a host
+# inventory.list_hosts() never returns - deleting only the inventory
+# hosts left that entry behind (issue #2838).
+if flush_cache
+  Krikri::FactCache.delete("localhost")
+  inventory.hosts.each_key { |name| Krikri::FactCache.delete(name) }
+end
+
 # Parse playbook
 playbook = nil
 begin
@@ -1557,13 +1571,6 @@ end
 # Execute playbook
 all_hosts = [] of Krikri::Host
 combined_results = Hash(String, Hash(String, Int32)).new
-# --flush-cache clears any persisted fact cache before the run. Real
-# walks the inventory and deletes each host's cache entry
-# (PlaybookCLI._flush_cache), so a warm jsonfile cache cannot seed the
-# first play's facts.
-if flush_cache && inventory
-  inventory.hosts.each_key { |name| Krikri::FactCache.delete(name) }
-end
 # Run-scoped fact store, shared by every play's TaskExecutor in every
 # gathering mode: Ansible keeps each host's facts in memory for the
 # WHOLE run, so a fact gathered (or set_fact'd) in play 1 is still visible

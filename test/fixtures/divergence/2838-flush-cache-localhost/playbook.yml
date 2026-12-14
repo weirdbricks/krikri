@@ -1,0 +1,19 @@
+# Issue #2838: --flush-cache must delete the implicit localhost cache
+# entry too, not just the inventory hosts'. Both plays read a seeded
+# cache entry through the `default` fallback, so the transcript says
+# whether the entry was still readable after the flush: real deletes it
+# and prints "none".
+- hosts: web1
+  gather_facts: false
+  tasks:
+    - name: web1 seeded cache entry
+      ansible.builtin.debug:
+        msg: "web1 system is {{ ansible_facts.system | default('none') }}"
+
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: implicit localhost seeded cache entry
+      ansible.builtin.debug:
+        msg: "localhost system is {{ ansible_facts.system | default('none') }}"

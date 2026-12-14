@@ -1,0 +1,19 @@
+
+PLAY [web1] ********************************************************************
+
+TASK [web1 seeded cache entry] *************************************************
+ok: [web1] => {
+    "msg": "web1 system is none"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [implicit localhost seeded cache entry] ***********************************
+ok: [localhost] => {
+    "msg": "localhost system is none"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+web1                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
