@@ -3608,7 +3608,7 @@ module Krikri
         action_result = ActionPluginManager.execute_action(task.module_name, substituted_params, vars_context, host, @inventory, task.delegate_to ? host : nil, resolve_task_check_mode(task, vars_context), nil, task.action_name,
           task_source_file: task.source_file, task_source_line: task.source_line, task_raw_params: task.params,
           become: task_become, become_user: substituted_become_user,
-          diff_mode: resolve_task_diff_mode(task, vars_context))
+          diff_mode: resolve_task_diff_mode(task, vars_context), async_seconds: task.async_seconds)
         emit_assert_that_deprecations(task, substituted_params, action_result, vars_context)
 
         unless action_result.success?
@@ -3879,6 +3879,27 @@ module Krikri
       when "false" then 0
       else              stripped.to_i?
       end
+    end
+
+    # The task's resolved async: seconds for a dispatch - the literal value
+    # the parser kept, else its templated text rendered per host. Real's
+    # post_validate converts async_val before the action plugin runs, so an
+    # unresolvable reference inside it is a KEYWORD failure, not a module
+    # one (live-verified vs 2.21.6: "Error processing keyword 'async_val':
+    # 'x' is undefined"). The internal keyword name is async_val, not the
+    # YAML spelling async.
+    private def resolve_async_keyword(task : Task, substitutor : VarSubstitutor) : Int32?
+      resolved = task.async_seconds
+      if resolved.nil? && (raw = task.async_raw)
+        begin
+          resolved = substitute_async_value(substitutor.substitute(raw, strict: true))
+        rescue ex : UndefinedVariableError
+          # The YAML keyword is spelled async:, but real's Task field (and
+          # therefore the failure text) calls it async_val.
+          raise TaskKeywordError.new("async_val", ex.message, keyword_value_origin(task, "async"))
+        end
+      end
+      resolved
     end
 
     # Modules real executes WITHOUT its python interpreter machinery: the
@@ -4478,6 +4499,35 @@ module Krikri
       end
       task_deadline = task_timeout ? Time.instant + task_timeout.seconds : nil
 
+      # ansible resolves templated async:/poll: per host in the task's
+      # post_validate, i.e. before the action plugin runs, so the parser
+      # leaves those as raw text; without resolving them here a task like
+      # async: "{{ n }}" silently ran synchronously and never printed the
+      # ASYNC POLL/OK lines. The position also matters for the ACTION
+      # PLUGIN: ActionBase.run's async refusal reads the RESOLVED value,
+      # so a debug:/assert:/... task with a templated async: has to carry
+      # it before the dispatch below (issue #2790). The shared Task is
+      # never mutated (vars are per host) - a shallow copy carries the
+      # resolved values into the dispatch below.
+      resolved_async = begin
+        resolve_async_keyword(task, substitutor)
+      rescue ex : TaskKeywordError
+        return keyword_failure_json(ex, task)
+      end
+      resolved_poll = task.poll_seconds
+      if resolved_poll.nil? && (raw_poll = task.poll_raw)
+        begin
+          resolved_poll = substitute_async_value(substitutor.substitute(raw_poll, strict: true))
+        rescue ex : UndefinedVariableError
+          return keyword_failure_json(TaskKeywordError.new("poll", ex.message), task)
+        end
+      end
+      if resolved_async && (resolved_async != task.async_seconds || resolved_poll != task.poll_seconds)
+        task = task.dup
+        task.async_seconds = resolved_async
+        task.poll_seconds = resolved_poll
+      end
+
       # Action-only directives (debug/assert/fail/pause/script/... and
       # group_by) are validated by Ansible's ACTION PLUGIN, before any
       # action runs - this pre-action hook handles exactly those; the
@@ -4604,7 +4654,8 @@ module Krikri
             task_raw_params: task.params,
             become: task_become,
             become_user: substituted_become_user,
-            diff_mode: resolve_task_diff_mode(task, vars_context)
+            diff_mode: resolve_task_diff_mode(task, vars_context),
+            async_seconds: resolved_async
           )
         end
         # The deadline expired during the action stage itself (real's
@@ -4870,25 +4921,8 @@ module Krikri
 
       config = build_plugin_config(task, exec_host, substituted_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_flags: substituted_become_flags, become_method: substituted_become_method)
 
-      # ansible resolves templated async:/poll: per host at execution
-      # time, so the parser leaves those as raw text; without resolving
-      # them here a task like async: "{{ n }}" silently ran synchronously
-      # and never printed the ASYNC POLL/OK lines. The shared Task is
-      # never mutated (vars are per host) - a shallow copy carries the
-      # resolved values into execute_async only.
-      resolved_async = task.async_seconds
-      if resolved_async.nil? && (raw_async = task.async_raw)
-        resolved_async = substitute_async_value(substitutor.substitute(raw_async))
-      end
-      resolved_poll = task.poll_seconds
-      if resolved_poll.nil? && (raw_poll = task.poll_raw)
-        resolved_poll = substitute_async_value(substitutor.substitute(raw_poll))
-      end
-      if resolved_async && (resolved_async != task.async_seconds || resolved_poll != task.poll_seconds)
-        task = task.dup
-        task.async_seconds = resolved_async
-        task.poll_seconds = resolved_poll
-      end
+      # async:/poll: were already resolved before the action-plugin
+      # dispatch above (see resolve_async_keyword's own comment).
 
       # ansible's async_wrapper gives the module no terminal of its own (a
       # remote module's only tty is the ssh connection's -tt), and this

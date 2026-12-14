@@ -1844,7 +1844,14 @@ module Krikri
         else
           # Ansible's _dump_results flips to pretty (indent=4) for every dump
           # at -vvv, fatal lines included - not just the ok/changed ones.
-          puts "fatal: [#{host_label}]: FAILED! => #{ResultDisplay.dump_suffix(clean_for_display(result))}".colorize(:red)
+          # The default callback also runs _clean_results() before EVERY
+          # dump, and for a debug task that reduces the result to msg
+          # alone, so debug's failed dump is {"msg": ...} where
+          # assert/template/... keep "changed" (live-verified vs 2.21.6,
+          # issue #2790); the verbose-always branch above already applies
+          # the same clean for debug's own results.
+          cleaned = module_name.try(&.ends_with?("debug")) ? debug_clean_result(result) : clean_for_display(result)
+          puts "fatal: [#{host_label}]: FAILED! => #{ResultDisplay.dump_suffix(cleaned)}".colorize(:red)
         end
         # ansible-playbook prints a bare "...ignoring" line right
         # after a failed task's output when ignore_errors: caught it
@@ -3857,6 +3864,17 @@ module Krikri
         return module_failure_chain(root, detail_node)
       end
 
+      # ActionBase.run's async refusal is an UNCAUGHT AnsibleActionFail for
+      # ANY action plugin that never set _supports_async, so real renders
+      # it for every such action as the collapsed "Task failed: <msg>"
+      # segment at the task's Origin - no "Action failed." middle and no
+      # caused-by section (live-verified vs 2.21.6 on debug/assert/
+      # template/set_fact/fail/add_host/pause and ansible.posix's
+      # synchronize, issue #2790).
+      if msg.starts_with?("This action (") && msg.ends_with?(") does not support async.")
+        return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg))
+      end
+
       short = module_name.try { |name| name.split(".").last }
       case short
       when "template"
@@ -4009,11 +4027,6 @@ module Krikri
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, wrapped)
         elsif msg.starts_with?("Task failed: ")
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..]))
-        elsif msg.starts_with?("This action (") && msg.ends_with?(") does not support async.")
-          # ActionBase.run's async refusal is an UNCAUGHT AnsibleActionFail,
-          # so real's block is the collapsed "Task failed: <msg>" line,
-          # unlike the caught TimedOutException below.
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg))
         else
           # A TimedOutException is CAUGHT by the action plugin and turned
           # into a failed ACTION result, which real's error chain renders

@@ -1529,6 +1529,14 @@ module Krikri
         rescue ex : UndefinedVariableError
           return keyword_failure_json(ex, handler)
         end
+        # `async:` on a handler's controller-side action is refused exactly
+        # like a regular task's - real's post_validate resolves the keyword
+        # before handler.run (issue #2790).
+        handler_async = begin
+          resolve_async_keyword(handler, substitutor)
+        rescue ex : TaskKeywordError
+          return keyword_failure_json(ex, handler)
+        end
         # task_host is the TASK's own host, passed only when delegate_to: is
         # in play - same rule as the regular-task call sites in
         # executor_run_loop.cr (synchronize's dest_is_local branch must not
@@ -1550,7 +1558,8 @@ module Krikri
             task_raw_params: handler.params,
             become: action_become,
             become_user: substituted_become_user,
-            diff_mode: resolve_task_diff_mode(handler, vars_context)
+            diff_mode: resolve_task_diff_mode(handler, vars_context),
+            async_seconds: handler_async
           )
         end
         # The deadline expired during the action stage itself - same

@@ -458,6 +458,11 @@ module Krikri::AdhocCli
     end
 
     task = Krikri::Task.new(name: "ansible ad-hoc command", module_name: resolved_module)
+    # The action spelling AS TYPED (`-m debug`, not the FQCN it resolves
+    # to): real's generated ad-hoc task carries the -m key verbatim, and
+    # messages naming the action (the async refusal, "Invalid options for
+    # ...") print it that way (live-verified vs 2.21.6, issue #2790).
+    task.action_name = module_name
     task.params = Krikri::PlaybookParser.parse_adhoc_params(resolved_module, module_args)
     task.become = become
     task.become_user = become_user

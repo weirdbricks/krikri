@@ -5249,6 +5249,20 @@ module Krikri
       # Python whose spec we don't know - nothing to validate against.
       return nil if task.unavailable_module
       action_name = task.action_name || task.module_name
+      # ActionBase.run's async refusal precedes the action's own argument
+      # validation for every dispatched action BUT debug, whose plugin
+      # validates its spec before calling super().run() (action/debug.py;
+      # assert/template/set_fact/fail/pause/add_host and ansible.posix's
+      # synchronize all call super() first). A typo'd option beside async:
+      # therefore reports the async refusal for those and the spec error
+      # for debug (live-verified vs 2.21.6, issue #2790). debug is covered
+      # once its spec passes, by ActionPluginManager.execute_action.
+      if action_level_only && ActionPluginManager.has_action_plugin?(task.module_name) &&
+         !debug_module?(task) && !ActionPluginManager.supports_async?(task.module_name)
+        if (seconds = task.async_seconds) && seconds != 0
+          return action_failure_result("This action (#{action_name}) does not support async.")
+        end
+      end
       # uri is the one module krikri ships whose Ansible side opts out of
       # check mode at the ACTION layer (`_supports_check_mode = False` in
       # plugins/action/uri.py), so ActionBase.run raises AnsibleActionSkip

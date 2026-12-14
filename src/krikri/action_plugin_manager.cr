@@ -58,6 +58,31 @@ module Krikri
       ACTION_PLUGINS.has_key?(module_name)
     end
 
+    # Whether the action plugin dispatched for *module_name* opts into
+    # async - ansible-core's ActionBase._supports_async, False unless the
+    # plugin sets it (see ActionPlugin.supports_async?). A module with no
+    # action plugin here is never refused: it runs real's normal action,
+    # which supports async.
+    def self.supports_async?(module_name : String) : Bool
+      plugin_class = ACTION_PLUGINS[module_name]?
+      plugin_class.nil? || plugin_class.supports_async?
+    end
+
+    # ActionBase.run refuses `async:` for an action plugin that never set
+    # _supports_async (action/__init__.py): an uncaught AnsibleActionFail
+    # whose text names the action AS WRITTEN, raised before the plugin body
+    # ever runs. krikri's plugins all leave the flag unset in ansible-core
+    # 2.21.6 / ansible.posix 2.2.2 (see ActionPlugin.supports_async?), so a
+    # task like `debug: ... async: 5` fails here instead of running
+    # synchronously (live-verified against 2.21.6, issue #2790). 0 is falsy,
+    # exactly like real's async_val.
+    def self.async_refusal(module_name : String, action_name : String?, async_seconds : Int32?) : ActionResult?
+      seconds = async_seconds
+      return nil if seconds.nil? || seconds == 0
+      return nil if supports_async?(module_name)
+      ActionResult.action_failure("This action (#{action_name || module_name}) does not support async.")
+    end
+
     # Modules whose action plugin ALWAYS returns ActionResult.final - no
     # module ever runs afterward, local or remote (unlike template:,
     # whose action plugin only rewrites params before a real module still
@@ -129,12 +154,19 @@ module Krikri
       become : Bool = false,
       become_user : String? = nil,
       diff_mode : Bool = false,
+      async_seconds : Int32? = nil,
     ) : ActionResult
       # Get action plugin class
       plugin_class = ACTION_PLUGINS[module_name]?
       unless plugin_class
         # No action plugin for this module - pass through
         return ActionResult.pass_through
+      end
+
+      # ActionBase.run refuses `async:` before the action plugin's body -
+      # see self.async_refusal.
+      if refusal = async_refusal(module_name, action_name, async_seconds)
+        return refusal
       end
 
       # The parser's non-string-literal markers (NON_STRING_PARAM_PREFIX)
