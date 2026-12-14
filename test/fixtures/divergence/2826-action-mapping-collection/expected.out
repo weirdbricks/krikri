@@ -1,0 +1,136 @@
+
+PLAY [play loaded from the collection playbook] ********************************
+
+TASK [thing_mod] ***************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "plain.msg": "collection-module-ran"
+}
+
+TASK [thing_mod] ***************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "mapped.msg": "collection-module-ran"
+}
+
+TASK [thing_mod] ***************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "string_form.msg": "collection-module-ran"
+}
+
+TASK [{{ which }}] *************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "mapped_templated.msg": "collection-module-ran"
+}
+
+TASK [{{ which }}] *************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "string_templated.msg": "collection-module-ran"
+}
+
+TASK [{{ which }}] *************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "local_templated.msg": "collection-module-ran"
+}
+
+TASK [{{ fqcn }}] **************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "fqcn_templated.msg": "collection-module-ran"
+}
+
+TASK [{{ pinger }}] ************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ping_templated.ping": "collection-ping"
+}
+
+TASK [{{ action_which }}] ******************************************************
+ok: [localhost] => {
+    "msg": "builtin-action-plugin-ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Using a mapping for `action` is deprecated. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/collections/ansible_collections/ns/col/playbooks/thing.yml:15:9
+
+13         var: plain.msg
+14     - action:
+15         module: thing_mod
+           ^ column 9
+
+Use a string value for `action`.
+
+[DEPRECATION WARNING]: Using a mapping for `action` is deprecated. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/collections/ansible_collections/ns/col/playbooks/thing.yml:24:9
+
+22         var: string_form.msg
+23     - action:
+24         module: "{{ which }}"
+           ^ column 9
+
+Use a string value for `action`.
+
+[DEPRECATION WARNING]: Using a mapping for `action` is deprecated. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/collections/ansible_collections/ns/col/playbooks/thing.yml:33:9
+
+31         var: string_templated.msg
+32     - local_action:
+33         module: "{{ which }}"
+           ^ column 9
+
+Use a string value for `action`.
+
+[DEPRECATION WARNING]: Using a mapping for `action` is deprecated. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/collections/ansible_collections/ns/col/playbooks/thing.yml:38:9
+
+36         var: local_templated.msg
+37     - action:
+38         module: "{{ fqcn }}"
+           ^ column 9
+
+Use a string value for `action`.
+
+[DEPRECATION WARNING]: Using a mapping for `action` is deprecated. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/collections/ansible_collections/ns/col/playbooks/thing.yml:43:9
+
+41         var: fqcn_templated.msg
+42     - action:
+43         module: "{{ pinger }}"
+           ^ column 9
+
+Use a string value for `action`.
+
+[DEPRECATION WARNING]: Using a mapping for `action` is deprecated. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/collections/ansible_collections/ns/col/playbooks/thing.yml:48:9
+
+46         var: ping_templated.ping
+47     - action:
+48         module: "{{ action_which }}"
+           ^ column 9
+
+Use a string value for `action`.
+

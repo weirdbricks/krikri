@@ -6708,42 +6708,47 @@ module Krikri
       # the source spelling, not `ansible.builtin.debug`.
       as_written_module_name = module_name
       mapping_module_unresolvable = false
-      task_collections : Array(String)? = nil
+      # The task's own collection scope: its `collections:` keyword,
+      # else the play's list plus the role's own meta/main.yml
+      # declaration (both folded into bare-name resolution by real).
+      # The scope is recorded on the Task (the executor's action-plugin
+      # scope uses it), feeds bare-name resolution for an external module
+      # plugin (issue #1757: real's loader searches this scope for
+      # `hello:` before the legacy module path, so `collections:
+      # [acme.tools]` must find the external `acme.tools.hello`), and
+      # feeds the mapping-form check below. It is computed BEFORE
+      # resolution runs because resolution is what consumes it. A templated
+      # `action:`/`local_action:` name is only resolved at run time, and
+      # this recorded scope is then the only thing that lets that
+      # resolution reach the play's default collection - real's loader
+      # consults task.collections for the rendered name too, so a
+      # collection playbook's `action: "{{ x }}"` must find a module only
+      # the adjacent tree ships (issue #2826).
+      task_collections = task_hash["collections"]?.try do |collections_yaml|
+        if list = collections_yaml.as_a?
+          list.compact_map(&.as_s?)
+        else
+          (s = collections_yaml.as_s?) ? [s] : nil
+        end
+      end
+      # A task that writes its own list still gets the play's loaded
+      # default collection inserted in front of it (task.py's
+      # preprocess_data runs the same _ensure_default_collection insert),
+      # so `collections: [ansible.builtin]` inside a collection playbook
+      # does NOT move the collection out of the way (live-verified against
+      # 2.21.6). Role tasks are exempt there (`and not self._role`): their
+      # scope is the role's own, which the role loader already set.
+      if task_collections && role_path.nil?
+        if (collection = play.default_collection) && !task_collections.includes?(collection)
+          task_collections.unshift(collection)
+        end
+      end
+      task_collections ||= play.collections + CollectionIndex.role_meta_collections(role_path)
       if templated_action_string
         # Never unavailable/skipped - resolved (or failed) at run time.
         resolved_module_name = nil
         unavailable_module_name = nil
       else
-        # The task's own collection scope: its `collections:` keyword,
-        # else the play's list plus the role's own meta/main.yml
-        # declaration (both folded into bare-name resolution by real).
-        # The scope is recorded on the Task (the executor's action-plugin
-        # scope uses it), feeds bare-name resolution for an external module
-        # plugin (issue #1757: real's loader searches this scope for
-        # `hello:` before the legacy module path, so `collections:
-        # [acme.tools]` must find the external `acme.tools.hello`), and
-        # feeds the mapping-form check below. It is computed BEFORE
-        # resolution runs because resolution is what consumes it.
-        task_collections = task_hash["collections"]?.try do |collections_yaml|
-          if list = collections_yaml.as_a?
-            list.compact_map(&.as_s?)
-          else
-            (s = collections_yaml.as_s?) ? [s] : nil
-          end
-        end
-        # A task that writes its own list still gets the play's loaded
-        # default collection inserted in front of it (task.py's
-        # preprocess_data runs the same _ensure_default_collection insert),
-        # so `collections: [ansible.builtin]` inside a collection playbook
-        # does NOT move the collection out of the way (live-verified against
-        # 2.21.6). Role tasks are exempt there (`and not self._role`): their
-        # scope is the role's own, which the role loader already set.
-        if task_collections && role_path.nil?
-          if (collection = play.default_collection) && !task_collections.includes?(collection)
-            task_collections.unshift(collection)
-          end
-        end
-        task_collections ||= play.collections + CollectionIndex.role_meta_collections(role_path)
         resolved_module_name = resolve_module_name(module_name, task_collections, play.collection_root_dir)
         # A BARE name a role's or the playbook's own `library/` serves is
         # ansible's legacy FILE plugin, resolved before any collection

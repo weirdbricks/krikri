@@ -1,0 +1,50 @@
+- name: play loaded from the collection playbook
+  hosts: localhost
+  gather_facts: false
+  vars:
+    which: thing_mod
+    pinger: ping
+    action_which: debug
+    fqcn: ns.col.thing_mod
+  tasks:
+    - thing_mod:
+      register: plain
+    - debug:
+        var: plain.msg
+    - action:
+        module: thing_mod
+      register: mapped
+    - debug:
+        var: mapped.msg
+    - action: thing_mod
+      register: string_form
+    - debug:
+        var: string_form.msg
+    - action:
+        module: "{{ which }}"
+      register: mapped_templated
+    - debug:
+        var: mapped_templated.msg
+    - action: "{{ which }}"
+      register: string_templated
+    - debug:
+        var: string_templated.msg
+    - local_action:
+        module: "{{ which }}"
+      register: local_templated
+    - debug:
+        var: local_templated.msg
+    - action:
+        module: "{{ fqcn }}"
+      register: fqcn_templated
+    - debug:
+        var: fqcn_templated.msg
+    - action:
+        module: "{{ pinger }}"
+      register: ping_templated
+    - debug:
+        var: ping_templated.ping
+    - action:
+        module: "{{ action_which }}"
+        msg: builtin-action-plugin-ran
+      register: debug_templated
