@@ -1,0 +1,11 @@
+
+PLAY [all] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [app1] => {
+    "msg": "made_custom=custom-host-value made_seen_dir=inventory.ini made_conflict_group=from-group-file made_conflict_host=from-host-file made_group_seen=app made_task_stage=MISSING custom_host_only=custom-host-value task_stage_var=from-task-stage-plugin"
+}
+
+PLAY RECAP *********************************************************************
+app1                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -545,7 +545,7 @@ module Krikri
             if constructed_doc
               # Only the sources that parsed BEFORE this one count, the same
               # processed_sources view the directory path records (#2811).
-              apply_constructed_source(merged, constructed_doc, adjacent_dirs.compact)
+              apply_constructed_source(merged, constructed_doc, adjacent_dirs.compact, playbook_dir)
             else
               merge_inventory(merged, parsed)
             end
@@ -862,7 +862,7 @@ module Krikri
           inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged, prior_groups: directory_prior)
           failures.try &.concat(source_failures)
           if inventory
-            apply_constructed_source(merged, doc, processed_dirs)
+            apply_constructed_source(merged, doc, processed_dirs, playbook_dir)
             parsed_any = true
             processed_dirs << path
           end
@@ -902,22 +902,33 @@ module Krikri
     # parent edge, so it only reaches the list when an earlier source
     # declared the host under it (live-verified vs 2.21.6; krikri used to
     # leak `[all:vars]` into these expressions, issue #2811).
-    # use_vars_plugins: true additionally layers host_vars/ and group_vars/
-    # files from the sources processed so far, in real's order: group var
-    # files, then the host's own inline vars, then host var files.
+    # use_vars_plugins: true additionally re-runs the configured vars
+    # plugins over the sources processed so far, in real's order: the
+    # plugins' group-tier values come after the inline group vars but under
+    # the group_vars files (host_group_vars runs after a legacy plugin
+    # within one source), then the host's own inline vars, then the
+    # plugins' host-tier values, then the host_vars file (issue #2822).
     #
     # All of it is merged for this step only and rolled back afterwards -
     # see restore_constructed_layer.
-    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any, source_dirs : Array(String)) : Nil
+    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any,
+                                              source_dirs : Array(String), playbook_dir : String?) : Nil
       before = snapshot_host_vars(inventory)
       host_groups = constructed_host_groups(inventory)
-      apply_constructed_inline_group_vars(inventory, host_groups)
       use_vars_plugins = InventoryPlugins.constructed_use_vars_plugins?(doc)
+      # Asked before the inline group layer goes on, so the plugins see real's
+      # Host objects (a host carries only its own inline vars; group vars are
+      # resolved by the expression view, not stored on the host). The tiers
+      # are merged at their precedence positions below.
+      plugin_tiers = use_vars_plugins ? PythonVarsRunner.constructed_tiers(inventory, host_groups, source_dirs, playbook_dir) : nil
+      apply_constructed_inline_group_vars(inventory, host_groups)
       if use_vars_plugins
+        PythonVarsRunner.apply_constructed_group_tier(inventory, plugin_tiers)
         apply_constructed_group_vars_files(inventory, host_groups, source_dirs)
       end
       restore_host_vars(inventory, before)
       if use_vars_plugins
+        PythonVarsRunner.apply_constructed_host_tier(inventory, plugin_tiers)
         apply_constructed_host_vars_files(inventory, source_dirs)
       end
       after_groups = snapshot_host_vars(inventory)

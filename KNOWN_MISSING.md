@@ -456,6 +456,32 @@ logging/decorating the linear run, altering worker affinity, ordering beyond lin
 that behavior onto the tasks. Decided 2026-11-20.
 
 
+### Vars plugins: legacy `.py` plugins run, collection plugins do not
+
+krikri executes a legacy `VarsModule` (a `.py` file under the playbook-adjacent
+`vars_plugins/`, `$ANSIBLE_HOME/plugins/vars`, `/usr/share/ansible/plugins/vars` or the
+dirs named by `ANSIBLE_VARS_PLUGINS`) by importing it into a controller-side python
+process that has ansible-core available, the way `ansible-playbook` does (issue #1474).
+That includes the constructed plugin's own `use_vars_plugins: true` pass, where real
+re-runs the configured vars plugins while it builds the variables its
+compose/groups/keyed_groups expressions read (issue #2822); only a plugin whose own
+`stage` option admits `all` takes part there, exactly like real's `_plugin_should_run`.
+
+A vars plugin that lives inside a collection
+(`collections/ansible_collections/<ns>/<col>/plugins/vars/<name>.py`, enabled by its
+FQCN in `[defaults] vars_plugins_enabled`) is NOT executed. Two pieces of ansible's
+machinery are missing for that, and both apply to every vars pass, not just the
+constructed one: the controller wrapper imports plugin files by path and never resolves
+an FQCN through the collection loader, and it registers the plugin under a synthetic
+module name, so a collection plugin's `ansible_collections.*` or relative imports would
+not resolve either. Reading the FQCN list is easy; making a collection plugin import
+the way ansible imports it is a collection-loader seam this engine does not have, and
+the task-stage vars pass has the same gap. So a collection vars plugin contributes
+nothing: a host var or a constructed `compose:` expression that reads it is undefined.
+Confirmed against 2.21.6 with an `ns.col.colvars` plugin (see the
+`2822-constructed-custom-vars-plugins` corpus NOTES). Decided 2026-12-14.
+
+
 ### `ansible.cfg` is read for seven settings only; the rest still comes from `ANSIBLE_*` vars and play vars
 
 - krikri locates `ansible.cfg` the way Ansible does (`$ANSIBLE_CONFIG`, `./ansible.cfg`,
