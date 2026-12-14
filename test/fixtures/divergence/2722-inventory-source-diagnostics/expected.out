@@ -1,0 +1,67 @@
+ansible-playbook [core 2.21.6]
+  config file = None
+  configured module search path = ['<WORK>/home/.ansible/plugins/modules', '/usr/share/ansible/plugins/modules']
+  ansible python module location = /usr/local/lib/python3.13/dist-packages/ansible
+  ansible collection location = <WORK>/home/.ansible/collections:/usr/share/ansible/collections
+  executable location = /usr/local/bin/ansible-playbook
+  python version = 3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0] (/usr/bin/python3)
+  jinja version = 3.1.6
+  pyyaml version = 6.0.4 (with libyaml v0.2.6)
+No config file found; using defaults
+Parsed localhost, inventory source with host_list plugin
+host_list declined parsing <WORK>/d.sh as it did not pass its verify_file() method
+Parsed <WORK>/d.sh inventory source with script plugin
+host_list declined parsing <WORK>/nope.ini as it did not pass its verify_file() method
+Skipping due to inventory source not existing or not being readable by the current user
+script declined parsing <WORK>/nope.ini as it did not pass its verify_file() method
+auto declined parsing <WORK>/nope.ini as it did not pass its verify_file() method
+Skipping due to inventory source not existing or not being readable by the current user
+yaml declined parsing <WORK>/nope.ini as it did not pass its verify_file() method
+Skipping due to inventory source not existing or not being readable by the current user
+ini declined parsing <WORK>/nope.ini as it did not pass its verify_file() method
+Skipping due to inventory source not existing or not being readable by the current user
+toml declined parsing <WORK>/nope.ini as it did not pass its verify_file() method
+Skipping callback 'minimal', as we already have a stdout callback.
+Skipping callback 'oneline', as we already have a stdout callback.
+
+PLAYBOOK: playbook.yml *********************************************************
+1 plays in playbook.yml
+
+PLAY [all] *********************************************************************
+
+TASK [report the hosts the inventory provides] *********************************
+task path: <WORK>/playbook.yml:4
+ok: [localhost] => {
+    "groups": {
+        "all": [
+            "localhost",
+            "w1"
+        ],
+        "ungrouped": [
+            "localhost"
+        ],
+        "web": [
+            "w1"
+        ]
+    }
+}
+ok: [w1] => {
+    "groups": {
+        "all": [
+            "localhost",
+            "w1"
+        ],
+        "ungrouped": [
+            "localhost"
+        ],
+        "web": [
+            "w1"
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+w1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Unable to parse <WORK>/nope.ini as an inventory source

@@ -1,0 +1,5 @@
+-vvv
+-i
+d.sh
+-i
+nope.ini
