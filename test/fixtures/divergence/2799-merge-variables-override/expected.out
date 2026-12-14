@@ -1,0 +1,207 @@
+
+PLAY [merge_variables override semantics] **************************************
+
+TASK [overlapping dict keys fail under the default override=error] *************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'k' with value '1' will be overwritten with value '2' from 'x_b.k'
+
+Task failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       s: bye
+40   tasks:
+41     - name: overlapping dict keys fail under the default override=error
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:42:7
+
+40   tasks:
+41     - name: overlapping dict keys fail under the default override=error
+42       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'k' with value '1' will be overwritten with value '2' from 'x_b.k'
+Origin: <WORK>/playbook.yml:43:14
+
+41     - name: overlapping dict keys fail under the default override=error
+42       debug:
+43         msg: "{{ query('community.general.merge_variables', '^x_', initial_value={}) | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'k' with value '1' will be overwritten with value '2' from 'x_b.k'"}
+...ignoring
+
+TASK [override=ignore keeps the later value] ***********************************
+ok: [localhost] => {
+    "msg": "[{\"k\": 2, \"only_a\": 1, \"only_b\": 2}]"
+}
+
+TASK [override=warn keeps the later value and warns] ***************************
+ok: [localhost] => {
+    "msg": "[{\"k\": 2, \"only_a\": 1, \"only_b\": 2}]"
+}
+
+TASK [nested key conflicts report the whole key path] **************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'inner' with value '1' will be overwritten with value '2' from 'n_b.outer.inner'
+
+Task failed.
+Origin: <WORK>/playbook.yml:54:7
+
+52         msg: "{{ query('community.general.merge_variables', '^x_', initial_value={}, override='warn') | to_json }}"
+53
+54     - name: nested key conflicts report the whole key path
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:55:7
+
+53
+54     - name: nested key conflicts report the whole key path
+55       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'inner' with value '1' will be overwritten with value '2' from 'n_b.outer.inner'
+Origin: <WORK>/playbook.yml:56:14
+
+54     - name: nested key conflicts report the whole key path
+55       debug:
+56         msg: "{{ query('community.general.merge_variables', '^n_') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'inner' with value '1' will be overwritten with value '2' from 'n_b.outer.inner'"}
+...ignoring
+
+TASK [overlapping list values concatenate without a conflict] ******************
+ok: [localhost] => {
+    "msg": "[[1, 2, 2, 3]]"
+}
+
+TASK [a nested type conflict is an override too] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'k' with value '1' will be overwritten with value '[1]' from 't_b.k'
+
+Task failed.
+Origin: <WORK>/playbook.yml:63:7
+
+61         msg: "{{ query('community.general.merge_variables', '^l_') | to_json }}"
+62
+63     - name: a nested type conflict is an override too
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:64:7
+
+62
+63     - name: a nested type conflict is an override too
+64       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'k' with value '1' will be overwritten with value '[1]' from 't_b.k'
+Origin: <WORK>/playbook.yml:65:14
+
+63     - name: a nested type conflict is an override too
+64       debug:
+65         msg: "{{ query('community.general.merge_variables', '^t_') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key 'k' with value '1' will be overwritten with value '[1]' from 't_b.k'"}
+...ignoring
+
+TASK [warning paths accumulate across siblings] ********************************
+ok: [localhost] => {
+    "msg": "[{\"k\": 2.5, \"s\": \"bye\"}]"
+}
+
+TASK [override=keep is not one of the option's choices] ************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'keep' for config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:72:7
+
+70         msg: "{{ query('community.general.merge_variables', '^f_', override='warn') | to_json }}"
+71
+72     - name: override=keep is not one of the option's choices
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:73:7
+
+71
+72     - name: override=keep is not one of the option's choices
+73       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:74:14
+
+72     - name: override=keep is not one of the option's choices
+73       debug:
+74         msg: "{{ query('community.general.merge_variables', '^x_', override='keep') | to_json }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'keep' for config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: error, warn, ignore
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'keep' for config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [override=overwrite is not one of the option's choices] *******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'overwrite' for config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:77:7
+
+75       ignore_errors: true
+76
+77     - name: override=overwrite is not one of the option's choices
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:78:7
+
+76
+77     - name: override=overwrite is not one of the option's choices
+78       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:79:14
+
+77     - name: override=overwrite is not one of the option's choices
+78       debug:
+79         msg: "{{ query('community.general.merge_variables', '^x_', override='overwrite') | to_json }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'overwrite' for config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: error, warn, ignore
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'overwrite' for config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+
+[WARNING]: The key 'k' with value '1' will be overwritten with value '2' from 'x_b.k'
+[WARNING]: The key 'k' with value '1.0' will be overwritten with value '2.5' from 'f_b.k'
+[WARNING]: The key 's' with value 'hi' will be overwritten with value 'bye' from 'f_b.k.s'

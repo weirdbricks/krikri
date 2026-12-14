@@ -96,33 +96,53 @@ module Krikri
       # task cleanly; unimplemented here, the lookup fell through to the
       # "undefined" fallback and resolve_loop_template turned the
       # literal sentinel into a fatal UndefinedVariableError instead.
-      # Scoped to what real roles use: no groups:/override:/dict_merge:
-      # cross-host options (same scope decision as random_string).
+      # Scoped to what real roles use: the merge options 12.5.0 added
+      # (dict_merge/list_merge/type_conflict_merge/default_merge/
+      # list_transformations) are not modelled; `override` is (issue #2799).
       private def lookup_merge_variables(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         patterns = parts[1..].map { |part| evaluate(part.strip) }
-        # The plugin loops over its terms and returns [] for an empty list
-        # (real 12.5.0 has no required-term check).
-        return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) if patterns.empty?
-
         opts = kwargs.compact_map do |term|
           key, sep, value = term.partition('=')
           sep.empty? ? nil : {key.strip, value}
         end.to_h
+        # Ansible validates the option's choices before running the plugin, so
+        # this happens even when there is no term.
+        override = begin
+          Krikri::MergeVariablesLookup.override_behavior(opts["override"]?.try { |raw| evaluate(raw.strip) })
+        rescue ex : Krikri::MergeVariablesLookup::Error
+          raise merge_variables_lookup_error(ex)
+        end
+        # The plugin loops over its terms and returns [] for an empty list
+        # (real 12.5.0 has no required-term check).
+        return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) if patterns.empty?
+
         pattern_type = opts["pattern_type"]?.try { |raw| evaluate(raw.strip) } || "regex"
         # initial_value: may itself be a template (`initial_value=[]`),
         # so render it through the same machinery before parsing.
         initial = opts["initial_value"]?.try { |raw| Krikri.parse_json_or_python_literal(evaluate(raw.strip)) }
 
         result = begin
-          Krikri::MergeVariablesLookup.evaluate(@vars, patterns, pattern_type, initial)
+          Krikri::MergeVariablesLookup.evaluate(@vars, patterns, pattern_type, initial, override,
+            ->(text : String) { ResultDisplay.emit_display_warning(text) })
         rescue ex : Krikri::MergeVariablesLookup::Error
-          raise LookupPluginError.new("The lookup plugin 'community.general.merge_variables' failed: #{ex.message}")
+          raise merge_variables_lookup_error(ex)
         end
         # The plugin returns ONE element (the merge result, or None when
         # nothing matched and no initial_value was given), so a query() keeps
         # the one-element list while a plain lookup() unwraps it (issue #2763
         # pinned [null] and [{...}] against real).
         lookup_single_element_result([result || JSON::Any.new(nil)], kwargs, query_mode)
+      end
+
+      # An ansible-core config-manager rejection (an invalid option choice)
+      # ends real's chain with its own cause stanza: the params stanza keeps
+      # only the first sentence and the last one carries the "Valid values
+      # are" tail. Same shape as ini's rejected `type` (issue #2748).
+      private def merge_variables_lookup_error(ex : Krikri::MergeVariablesLookup::Error) : LookupPluginError
+        error = LookupPluginError.new(
+          "The lookup plugin 'community.general.merge_variables' failed: #{ex.message}")
+        error.cause_record = "#{ex.message} #{ex.help_text}" if ex.help_text
+        error
       end
 
       private def lookup_subelements(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String

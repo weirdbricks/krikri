@@ -219,6 +219,17 @@ module Krikri
       (query_mode || truthy?(kwargs["wantlist"]?)) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil)
     end
 
+    # An ansible-core config-manager rejection (an invalid option choice)
+    # ends real's chain with its own cause stanza: the params stanza keeps
+    # only the first sentence and the last one carries the "Valid values
+    # are" tail. Same shape as ini's rejected `type` (issue #2748).
+    private def self.merge_variables_lookup_error(ex : Krikri::MergeVariablesLookup::Error) : PythonLookupRunner::LookupError
+      error = PythonLookupRunner::LookupError.new(
+        "The lookup plugin 'community.general.merge_variables' failed: #{ex.message}")
+      error.cause_record = "#{ex.message} #{ex.help_text}" if ex.help_text
+      error
+    end
+
     # ansible-core's _invoke_lookup result convention, shared by every
     # built-in arm above: a lookup plugin returns a SEQUENCE, one entry per
     # term. query()/wantlist=True hand that sequence back as-is; a plain
@@ -716,17 +727,23 @@ module Krikri
         # matched and no initial_value was given), so query() keeps [result]
         # and a plain lookup() unwraps it.
         patterns = terms.map { |term| text(term) }
+        # Ansible validates the option's choices before running the plugin, so
+        # this happens even when there is no term (issue #2799).
+        override = begin
+          Krikri::MergeVariablesLookup.override_behavior(kwargs["override"]?.try { |value| text(value) })
+        rescue ex : Krikri::MergeVariablesLookup::Error
+          raise merge_variables_lookup_error(ex)
+        end
         # The plugin loops over its terms and returns [] for an empty list
         # (real 12.5.0 has no required-term check).
         return AnyValue.new([] of AnyValue) if patterns.empty?
         pattern_type = kwargs["pattern_type"]?.try { |value| text(value) }.presence || "regex"
         initial = kwargs["initial_value"]?.try { |value| KrikriJinja.to_json_any(value) }
         merged = begin
-          Krikri::MergeVariablesLookup.evaluate(term_probe_vars(ctx), patterns, pattern_type, initial)
+          Krikri::MergeVariablesLookup.evaluate(term_probe_vars(ctx), patterns, pattern_type, initial, override,
+            ->(warning : String) { ResultDisplay.emit_display_warning(warning) })
         rescue ex : Krikri::MergeVariablesLookup::Error
-          raise Krikri::PythonLookupRunner::LookupError.new(
-            "The lookup plugin 'community.general.merge_variables' failed: #{ex.message}"
-          )
+          raise merge_variables_lookup_error(ex)
         end
         AnyValue.new([merged ? KrikriJinja.from_json_any(merged) : AnyValue.new(nil)])
       when "subelements"

@@ -1480,6 +1480,22 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     end
   end
 
+  it "fails community.general's merge_variables on an overlapping key unless override says so" do
+    # Issue #2799: the default override=error must fail the merge, and this
+    # engine arm has to pass the option through like the hand-rolled one.
+    v = Hash(String, JSON::Any).new
+    v["x_a"] = JSON.parse(%({"a": 1}))
+    v["x_b"] = JSON.parse(%({"b": 2}))
+    v["x_c"] = JSON.parse(%({"a": 3}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'community.general.merge_variables' failed: The key 'a' with value '1' will be overwritten with value '3' from 'x_c.a'") do
+      renderer.render(%({{ query('community.general.merge_variables', '^x_') }}))
+    end
+    renderer.render(%({{ query('community.general.merge_variables', '^x_', override='ignore') }})).must_equal("[{'a': 3, 'b': 2}]")
+  end
+
   it "renders lookup('subelements'/'csvfile'/'ini'/'unvault', ...)" do
     v = Hash(String, JSON::Any).new
     v["users"] = JSON.parse(%([{"name": "alice", "groups": ["a"]}]))

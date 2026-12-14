@@ -3272,7 +3272,9 @@ module Krikri
         # role reaches the same shape through its own
         # `(x == 'file') | ternary(lookup('file', src), src)` var).
         if detail = Krikri::LookupPluginError.executed_detail(ex.message)
-          raise Krikri::LookupPluginError.new(detail)
+          error = Krikri::LookupPluginError.new(detail)
+          error.cause_record = Krikri::MergeVariablesLookup.config_cause_record(detail)
+          raise error
         end
         # A filter's OWN runtime TypeError (Python's len(None) ->
         # "object of type ... has no length") is the CORRECT semantic

@@ -4380,6 +4380,10 @@ module Krikri
               # An ini `type` rejection chains the option error; see
               # LookupPluginCauseError.
               LookupPluginCauseError.new(message, record)
+            elsif (lookup = cause.as?(Krikri::LookupPluginError)) && (record = lookup.cause_record)
+              # merge_variables' invalid `override` choice is the same
+              # config-manager rejection on the hand-rolled engine path.
+              LookupPluginCauseError.new(message, record)
             else
               UndefinedVariableError.new(message)
             end
