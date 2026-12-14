@@ -1,0 +1,23 @@
+
+PLAY [all] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [app1] => {
+    "group_names": [
+        "allzones",
+        "d_fallback",
+        "t_env_",
+        "t_zone_us1",
+        "x_foo"
+    ]
+}
+ok: [app2] => {
+    "group_names": [
+        "ungrouped"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+app1                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+app2                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,12 @@
+plugin: constructed
+strict: false
+keyed_groups:
+  - key: emptyvar
+    prefix: d
+    default_value: fallback
+  - key: labels
+    prefix: t
+    parent_group: allzones
+  - key: labels2
+    prefix: x
+    trailing_separator: false
