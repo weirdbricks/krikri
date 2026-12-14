@@ -2208,7 +2208,15 @@ module Krikri
     if msg.includes?("has no attribute") && (missing_key = Krikri.dict_attribute_miss_name(expr, vars))
       return Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type)
     end
-    return nil if msg.includes?("has no element")
+    # The engine words a dict/list SUBSCRIPT miss with its plain container
+    # type ("list object has no element 9"), which ansible rewrites from the
+    # key's real truthiness (dict_attribute_miss_message), so that shape is
+    # declined here. A message that already names ansible's lazy container
+    # comes from a filter's own consumed marker (groupby's integer
+    # attribute on a dict, issue #2805) - that is real's wording verbatim.
+    if msg.includes?("has no element") && !msg.includes?(LAZY_TEMPLATE_DICT_TYPE) && !msg.includes?(LAZY_TEMPLATE_LIST_TYPE)
+      return nil
+    end
     return nil if msg.matches?(/has no attribute '\d+'\z/)
     # A `when:` probe hands the WHOLE condition here (`hostvars[master_item].
     # redis_role == "master"`), which is no plain chain, so the walker above

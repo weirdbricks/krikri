@@ -1,0 +1,57 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d:
+      a: {"x": 1}
+    lod:
+      - {"n": "a", "v": 1}
+      - {"n": "b", "v": 2}
+    lol:
+      - [1, 2]
+      - [1, 3]
+  tasks:
+    - name: groupby integer attribute over dicts
+      debug:
+        msg: '{{ [{"a": 1}] | groupby(0) }}'
+      ignore_errors: true
+    - name: groupby integer attribute over a dict variable
+      debug:
+        msg: '{{ [d] | groupby(0) }}'
+      ignore_errors: true
+    - name: groupby integer attribute over lists
+      debug:
+        msg: '{{ lol | groupby(0) }}'
+    - name: groupby a pair's grouper field
+      debug:
+        msg: "{{ lod | groupby('n') | groupby('grouper') }}"
+    - name: groupby a pair's list field
+      debug:
+        msg: "{{ lod | groupby('n') | groupby('list') }}"
+      ignore_errors: true
+    - name: store a groupby result
+      set_fact:
+        pairs: "{{ lod | groupby('n') }}"
+    - name: store one pair
+      set_fact:
+        pair: "{{ (lod | groupby('n'))[0] }}"
+    - name: store a pair through first
+      set_fact:
+        first_pair: "{{ lod | groupby('n') | first }}"
+    - name: store a pair's first element
+      set_fact:
+        grouper: "{{ (lod | groupby('n'))[0][0] }}"
+    - name: store a pair's grouper field
+      set_fact:
+        grouper_attr: "{{ (lod | groupby('n'))[0].grouper }}"
+    - name: store a pair element through first
+      set_fact:
+        first_grouper: "{{ lod | groupby('n') | first | first }}"
+    - name: register a module result
+      shell: echo hi
+      register: r
+    - name: store pairs grouped from a register
+      set_fact:
+        rpairs: "{{ [r] | groupby('rc') }}"
+    - name: show the stored elements
+      debug:
+        msg: "{{ grouper }} {{ grouper_attr }} {{ first_grouper }}"
