@@ -435,7 +435,7 @@ dump_stall() {
   local pids
   pids=$(process_tree "$pid")
   {
-    echo "shard $i: no output for ${silent}s (pid $pid) at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "shard $i: no output and no test completed for ${silent}s (pid $pid) at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "--- process tree"
     ps -o pid,ppid,stat,%cpu,wchan:24,args -p "$(echo "$pids" | tr ' ' ',')" 2>/dev/null || true
     echo "--- OS threads: state, wchan and syscall (what each one is blocked in)"
@@ -461,32 +461,58 @@ dump_stall() {
       echo "== pid $node: $(tr '\0' ' ' < /proc/"$node"/cmdline 2>/dev/null | cut -c1-200)"
       "${dump_cmd[@]}" "$node" 2>&1 || true
     done
+    if [ -f "$RUN_TMP/shard_$i.timings" ]; then
+      echo "--- completed tests: $(wc -l < "$RUN_TMP/shard_$i.timings") records, last 5"
+      tail -n 5 "$RUN_TMP/shard_$i.timings" || true
+    fi
     echo "--- shard log tail"
     tail -n 40 "$RUN_TMP/shard_$i.log" 2>/dev/null || true
   } >"$out" 2>&1
 }
 
-# A shard that stops printing is hung, not slow: the suite's slowest ordinary
-# test is ~10s, while the process-level watchdog only fires at
+# A shard that stops making progress is hung, not slow: the suite's slowest
+# ordinary test is ~10s, while the process-level watchdog only fires at
 # MINITEST_TIMEOUT (600s) - a whole run wasted, with the evidence gone
 # (issue #1189: three shards froze, and the only clue was the child processes
-# blocked on full stdout pipes). Follow each shard's log growth instead, and
-# on a stall dump what the shard and its threads are doing and kill it, so the
-# run fails in minutes with something to work from.
+# blocked on full stdout pipes). Follow each shard's progress instead, and on a
+# stall dump what the shard and its threads are doing and kill it, so the run
+# fails in minutes with something to work from.
+#
+# Progress is TWO signals, not one (issue #2842): bytes appended to the shard
+# log, and test-completion records in the shard's own timings file
+# (Minitest::Timings appends one line per finished test). Log growth alone is
+# not liveness: the shard log is a file, so Crystal's STDOUT is block buffered
+# there and flushes only on a newline or when the buffer fills, while minitest's
+# normal progress output is one character ("F", "S", ".") per test with no
+# newline. A shard running dozens of short tests can therefore write no new
+# bytes for minutes while everything is fine - measured as a false "no output
+# for 183s" kill with 6-8 tests in flight and none older than ~120s, on a shard
+# whose log tail was one long line of progress dots. A test completion proves
+# the shard's event loop is alive and its fibers are progressing, which is
+# exactly what a hang is not.
+#
+# A shard is killed only when BOTH signals have been still for the whole
+# budget, so starvation behind an exclusive! holder (no new parallel test may
+# start, but the tests in flight and the exclusive queue keep finishing and
+# starting) no longer looks like a hang. What stays detectable: a deadlocked or
+# wedged shard completes no test and prints nothing, so it is still dumped and
+# killed within the budget.
 watch_shards_for_stalls() {
-  # 180, not 120: a shard is legitimately silent while one bounded playbook
-  # runs up to KRIKRI_PLAYBOOK_DEADLINE_SECONDS (120) and an exclusive! test
-  # waits behind it (no other test may start meanwhile), so a 120s kill fired
-  # on a shard that was about to recover.
-  local default_stall=180 stall i pid size now alive
+  # 180, not 120: the budget now measures the longest legitimate stretch with
+  # NO test completion. One bounded playbook (KRIKRI_PLAYBOOK_DEADLINE_SECONDS,
+  # 120) plus its test's setup/teardown is that stretch - a completion resets
+  # the clock, so a QUEUE of exclusive! tests each near the deadline does not
+  # add up. 120 fired on a shard about to record its next completion.
+  local default_stall=180 stall i pid size tests now alive
   [ -n "${KRIKRI_SLOW_TESTS:-}" ] && default_stall=600
   stall="${KRIKRI_STALL_SECONDS:-$default_stall}"
   [ "${KRIKRI_NO_STALL_WATCHDOG:-0}" = "1" ] && return 0
   { [ "$stall" -gt 0 ]; } 2>/dev/null || return 0
-  local -a last_size=() last_change=()
+  local -a last_size=() last_tests=() last_change=()
   now=$(date +%s)
   for ((i=0; i<shards; i++)); do
     last_size[$i]=-1
+    last_tests[$i]=-1
     last_change[$i]="$now"
   done
   while :; do
@@ -498,14 +524,16 @@ watch_shards_for_stalls() {
       kill -0 "$pid" 2>/dev/null || continue
       alive=1
       size=$(stat -c %s "$RUN_TMP/shard_$i.log" 2>/dev/null || echo 0)
-      if [ "$size" != "${last_size[$i]}" ]; then
+      tests=$(stat -c %s "$RUN_TMP/shard_$i.timings" 2>/dev/null || echo 0)
+      if [ "$size" != "${last_size[$i]}" ] || [ "$tests" != "${last_tests[$i]}" ]; then
         last_size[$i]="$size"
+        last_tests[$i]="$tests"
         last_change[$i]="$now"
         continue
       fi
       if [ $(( now - last_change[i] )) -ge "$stall" ]; then
         dump_stall "$i" "$pid" "$(( now - last_change[i] ))"
-        echo "test: shard $i stalled: no output for $(( now - last_change[i] ))s - killed, diagnostics in $RUN_TMP-stall-shard_$i.txt" >&2
+        echo "test: shard $i stalled: no output and no test completed for $(( now - last_change[i] ))s - killed, diagnostics in $RUN_TMP-stall-shard_$i.txt" >&2
         kill_tree "$pid"
         : > "$RUN_TMP/shard_$i.stalled"
         last_change[$i]="$now"
@@ -546,9 +574,16 @@ if [ "$shards" -ge 2 ]; then
   shard_pids=()
   for ((i=0; i<shards; i++)); do
     s_log="$RUN_TMP/shard_$i.log"
+    # Created up front so the stall watchdog's size check sees it from the
+    # first poll (see watch_shards_for_stalls).
+    : > "$RUN_TMP/shard_$i.timings"
     (
       export TMPDIR="$RUN_TMP/s$i"
       mkdir -p "$TMPDIR"
+      # Completed-test records go to a per-shard file: its growth is the stall
+      # watchdog's liveness signal, and the records are merged back into
+      # MINITEST_TIMINGS after the run.
+      export MINITEST_TIMINGS="$RUN_TMP/shard_$i.timings"
       export MINITEST_SLICE_MAP="$slice_map" MINITEST_SLICE_INDEX="$i" MINITEST_SLICE_COUNT="$shards"
       # 9>&-: the compile lock lives on fd 9 and an inherited copy would
       # outlive this run inside any test-spawned process (the fake-agent
@@ -568,6 +603,17 @@ if [ "$shards" -ge 2 ]; then
     echo "$crc" > "$RUN_TMP/shard_$i.rc"
   done
   run_s=$(( $(date +%s) - run_start ))
+  # Merge the per-shard completion records into the shared timings file. Only a
+  # whole-suite run may write statistics (a subset's near-zero records would
+  # poison the weights), so subset runs leave their per-shard files in RUN_TMP
+  # where they only served as the watchdog's liveness signal.
+  if [ "$RECORD_TIMINGS" = 1 ]; then
+    for ((i=0; i<shards; i++)); do
+      if [ -s "$RUN_TMP/shard_$i.timings" ]; then
+        cat "$RUN_TMP/shard_$i.timings" >> "$MINITEST_TIMINGS_PATH"
+      fi
+    done
+  fi
   compact_timings
 
   rc_total=0
