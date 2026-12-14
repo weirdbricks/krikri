@@ -724,6 +724,56 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
 - Regenerating: both generators are dev-time tooling and MAY read the capture environment; run
   `--check` after a target ansible-core/collection bump (CI does).
 
+#### Collections on the controller's python `sys.path` are not searched (issue #2831)
+
+- Decided 2026-12-14. Real's collection finder searches, in order, the playbook-adjacent
+  `collections/` dir, the configured COLLECTIONS_PATHS, and every python `sys.path` entry that
+  carries an `ansible_collections/` tree (`_AnsibleCollectionFinder.__init__` with
+  `scan_sys_paths=True`). That last group is ambient controller install state: `pip install ansible`
+  (or `--user`) lands the whole bundle in `site-packages/ansible_collections`, and PYTHONPATH
+  points at any other install. krikri does **not** search it. A collection a play needs must sit
+  where krikri searches: beside the playbook (`collections/ansible_collections/...`, the layout a
+  role round hard-links), or under COLLECTIONS_PATHS (`ANSIBLE_COLLECTIONS_PATH` /
+  `[defaults] collections_path`, whose defaults `~/.ansible/collections` and
+  `/usr/share/ansible/collections` are where `ansible-galaxy collection install` puts things).
+- Evidence, live-verified against ansible-core 2.21.6 on this box. A tree at
+  `<scratch>/site/ansible_collections/ns/col` (galaxy.yml, meta/runtime.yml, one role
+  `roles/installed_role`, one python module `plugins/modules/installed_module.py`) called from a
+  playbook outside it: real resolves both when the tree is on PYTHONPATH and prints
+  `ok: [localhost]` for each, and identically when the tree sits at
+  `$HOME/.local/lib/python3.13/site-packages/ansible_collections/ns/col`; krikri prints
+  `The role 'ns.col.installed_role' was not found in: ...` and
+  `couldn't resolve module/action 'ns.col.installed_module'`. Pointing
+  `ANSIBLE_COLLECTIONS_PATH` at the same tree makes krikri resolve the ROLE, which is the
+  supported route; the MODULE still does not run (see below).
+- Why not support it, all three reasons read together:
+  1. It contradicts the invariant above: krikri's answers would become a property of whichever
+     ansible bundle the controller happens to have. `HOME` alone decides whether the user-site
+     tree exists, so the same playbook would resolve in one shell and not another.
+  2. Even COLLECTIONS_PATHS module SOURCES are not executed. krikri runs a collection's python
+     module only from the playbook-adjacent tree (`PythonModuleRunner.collection_plugin_source`),
+     because that tree is the release the play was handed. Executing the controller's installed
+     release instead would mix releases: the module code would be whatever the host has, while the
+     argument specs (`data/argspecs.json`), the version gate and the deprecation events stay the
+     captured release (see the argspec and version-gate entries around this one). Real never has
+     that mismatch because it uses one release for everything.
+  3. It would make the test suite a property of the developer machine. The unavailable-module
+     accounting and import-gate specs pin their flow by naming REAL collection modules
+     (`community.general.redhat_subscription`, `kubernetes.core.k8s`, `openstack.cloud.*`,
+     `google.cloud.gcp_*`). Measured on the #2831 branch: with installed trees searched, exactly
+     15 of those specs failed on this box, because the ansible pip bundle is installed and krikri
+     then EXECUTED those modules instead of reporting them (`unavailable_module_report_test`,
+     `unavailable_module_args_finalization_test`, `unavailable_module_looped_args_finalization_test`,
+     `empty_loop_unavailable_module_test`, `unresolved_module_hard_stop_test`,
+     `collection_awareness_refusal_test`, `tombstoned_module_refusal_test`, and both
+     `*_unavailable_module_import_gate_test` specs). No fixture can hide a system-wide root, so
+     there is no hermetic version of those specs left.
+- Consequence accepted: a playbook that relies on the pip bundle's site-packages tree gets
+  role-not-found / couldn't-resolve-module from krikri where real runs it. The fix is on the
+  playbook side and costs nothing: `ANSIBLE_COLLECTIONS_PATH=<dir>` (krikri then resolves the
+  role), or link the tree beside the playbook as `collections/ansible_collections/<ns>/<coll>`
+  (then both the role AND its modules run, the same layout every role round uses).
+
 ### Module argument specs are a captured collection snapshot, not the target's installed collection
 
 - `data/argspecs.json` is captured by `scripts/gen_argspecs.py` from the collections installed at
