@@ -3519,6 +3519,16 @@ module Krikri
           # always undefined).
           return literal
         end
+        if var_expr.starts_with?('{') && var_expr.ends_with?('}')
+          # A literal dict head (`{{ {'a': 1} | combine(...) }}`). Without
+          # this the head fell to the plain variable lookup below, always
+          # resolving to null - so a chain whose engine evaluation failed
+          # ran on a null base and `combine` returned its only remaining
+          # argument instead of merging (and reporting the merge's own
+          # validation failure, issue #2732).
+          rendered = evaluate_dict_literal(var_expr)
+          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+        end
         if var_expr.includes?("[")
           # Array slicing (`list[0:2]`) and plain indexing
           # (`list[0]`) aren't resolved to JSON::Any directly here

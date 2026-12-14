@@ -235,6 +235,15 @@ module Krikri
           end
         when "replace"
           args = parse_filter_args(filter_args)
+          # jinja2's do_replace requires `old` and `new`; a missing one is
+          # Python's own TypeError, never a silent no-op/delete (issue
+          # #2732). An undefined operand still passes through unrendered.
+          if !undefined_passthrough?(value) && args.size < 2
+            missing = args.empty? ? "old" : "new"
+            cause = "do_replace() missing 1 required positional argument: '#{missing}'"
+            raise Krikri::FilterPluginError.new(
+              PluginFailure.message("filter", "ansible.builtin.replace", cause), cause)
+          end
           undefined_passthrough?(value) ? value : transform_string(value) { |text| args.size >= 2 ? text.gsub(args[0], args[1]) : text }
         when "split"
           # Python's str.split(sep, maxsplit): an explicit separator is
@@ -1026,11 +1035,12 @@ module Krikri
           # "v" ("vv1.12.1"), which doesn't exist as a real release.
           args = split_top_level_args(filter_args)
           # Ansible's regex_replace(value, pattern, replacement,
-          # ignorecase, multiline) accepts the flags both positionally (in
-          # that order) and as named kwargs (named wins) - same shape as
-          # regex_findall above. The flags were previously dropped
-          # entirely here.
-          positional = args.reject { |arg| arg.strip.match(/^(multiline|ignorecase)\s*=/) }
+          # ignorecase, multiline, count, mandatory_count) accepts the
+          # flags and counts both positionally (in that order) and as named
+          # kwargs (named wins) - same shape as regex_findall above. The
+          # flags were previously dropped entirely here, and count/
+          # mandatory_count were ignored even once parsed (issue #2732).
+          positional = args.reject { |arg| arg.strip.match(/^(multiline|ignorecase|count|mandatory_count)\s*=/) }
           pattern = positional[0]?.try { |arg| as_string(resolve_expression(arg)) } || ""
           replacement = positional[1]?.try { |arg| as_string(resolve_expression(arg)) } || ""
           options = Regex::Options::None
@@ -1044,8 +1054,11 @@ module Krikri
             # Python-equivalent flag (same rule as regex_search above).
             options |= Regex::Options::MULTILINE_ONLY
           end
+          count = int_positional_arg?(parse_kwarg_expr(filter_args, "count"), positional[4]?)
+          mandatory_count = int_positional_arg?(parse_kwarg_expr(filter_args, "mandatory_count"), positional[5]?)
 
-          JSON::Any.new(FilterCore.regex_replace(as_simplerepr_text(value), pattern, replacement, options))
+          JSON::Any.new(FilterCore.regex_replace(as_simplerepr_text(value), pattern, replacement, options,
+            count, mandatory_count))
         when "hash"
           # hash(algorithm='sha1') - Ansible's own filter
           # (ansible.plugins.filter.core), wrapping Python's
@@ -1142,7 +1155,14 @@ module Krikri
           # side copy added for the same gap found via geerlingguy.
           # logstash's own 30-elasticsearch-output.conf.j2 (a `.j2`
           # template file, reaching Crinja not this evaluator).
-          JSON::Any.new(FilterCore.to_json(strict_render_deferred_leaves(value)))
+          # to_json forwards its **kwargs to json.dumps, so indent,
+          # sort_keys and ensure_ascii all reach the dump (issue #2732;
+          # `{'a': [1, 2]} | to_json(indent=2)` is multi-line in 2.21.6).
+          _, kwargs = split_positional_and_kwargs(filter_args, ["indent", "sort_keys", "ensure_ascii"])
+          indent = kwargs["indent"]?.try(&.as_i64?).try(&.to_i32)
+          sort_keys = (arg = kwargs["sort_keys"]?) ? truthy?(arg) : false
+          ensure_ascii = (arg = kwargs["ensure_ascii"]?) ? truthy?(arg) : true
+          JSON::Any.new(FilterCore.to_json(strict_render_deferred_leaves(value), indent, sort_keys, ensure_ascii))
         when "b64encode"
           # b64encode(encoding='utf-8') - Ansible's own filter,
           # standard base64 (not urlsafe). Entirely unimplemented before
@@ -1232,7 +1252,17 @@ module Krikri
           # general-purpose `hash(algorithm=...)` filter above (which
           # defaults to sha1 too, but accepts other algorithms);
           # checksum specifically always means sha1, matching Ansible's
-          # own hard-coded `hashlib.sha1(...)`.
+          # own hard-coded `hashlib.sha1(...)`. Its second parameter is a
+          # callable, so any extra argument fails Python's own
+          # "'str' object is not callable" (issue #2732).
+          args = split_top_level_args(filter_args)
+          unless args.empty?
+            offending = resolve_expression(args[0])
+            raise Krikri::FilterPluginError.new(
+              PluginFailure.message("filter", "ansible.builtin.checksum",
+                "'#{lazy_python_type_name(offending)}' object is not callable"),
+              "'#{lazy_python_type_name(offending)}' object is not callable")
+          end
           JSON::Any.new(FilterCore.checksum(as_string(value)))
         when "union"
           # union(other) - Ansible's own filter, set union
@@ -1633,15 +1663,27 @@ module Krikri
           # argument, NOT the session-wide --vault-password-file/
           # --ask-vault-pass secret Vault.password holds -
           # Ansible's own vault filter takes its own key this way too).
-          args = split_top_level_args(filter_args)
-          secret = args[0]?.try { |arg| as_string(resolve_expression(arg)) } || ""
+          # Secret is do_vault's own second parameter, so passing it both
+          # positionally and by name is Python's "got multiple values for
+          # argument 'secret'" instead of silently preferring one (issue
+          # #2732; keyword-only is legal there).
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["secret", "salt", "vault_id", "wrap_object"])
+          if positional.present? && kwargs.has_key?("secret")
+            raise "do_vault() got multiple values for argument 'secret'"
+          end
+          secret_arg = positional[0]? || kwargs["secret"]?
+          secret = secret_arg ? as_string(secret_arg) : ""
           JSON::Any.new(Vault.encrypt(as_string(value), secret))
         when "unvault"
           # unvault(secret) - Ansible filter, the inverse of vault
           # above: decrypts an ansible-vault ciphertext string using
           # *secret* as the password.
-          args = split_top_level_args(filter_args)
-          secret = args[0]?.try { |arg| as_string(resolve_expression(arg)) } || ""
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["secret"])
+          if positional.present? && kwargs.has_key?("secret")
+            raise "do_unvault() got multiple values for argument 'secret'"
+          end
+          secret_arg = positional[0]? || kwargs["secret"]?
+          secret = secret_arg ? as_string(secret_arg) : ""
           JSON::Any.new(Vault.decrypt(as_string(value), secret))
         when "format"
           # format(*args, **kwargs) - jinja2's own printf-style filter

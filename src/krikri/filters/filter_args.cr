@@ -674,6 +674,16 @@ module Krikri
         positional ? truthy?(resolve_expression(positional)) : false
       end
 
+      # The integer twin of #truthy_arg?, for regex_replace's count/
+      # mandatory_count: the named form wins, and an absent argument keeps
+      # Python's own 0 default (issue #2732).
+      private def int_positional_arg?(named : JSON::Any?, positional : String?) : Int64
+        if named
+          return named.as_i64? || 0_i64
+        end
+        positional ? (resolve_expression(positional).as_i64? || 0_i64) : 0_i64
+      end
+
       # Same as parse_kwarg, but for a kwarg whose value isn't necessarily
       # a quoted string - `start=[]` (sum()'s own list-accumulator kwarg)
       # needs the full literal/expression resolver, not just quote

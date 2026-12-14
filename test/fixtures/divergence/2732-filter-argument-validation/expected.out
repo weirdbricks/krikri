@@ -1,0 +1,230 @@
+
+PLAY [filter argument validation] **********************************************
+
+TASK [regex_replace count] *****************************************************
+ok: [localhost] => {
+    "msg": "baa"
+}
+
+TASK [regex_replace positional count] ******************************************
+ok: [localhost] => {
+    "msg": "bba"
+}
+
+TASK [regex_replace mandatory_count] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'a' should match 2 times, but matches 0 times in 'a'
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       debug:
+13         msg: "{{ 'aaa' | regex_replace('a', 'b', 1, 0, 2) }}"
+14     - name: regex_replace mandatory_count
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13         msg: "{{ 'aaa' | regex_replace('a', 'b', 1, 0, 2) }}"
+14     - name: regex_replace mandatory_count
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'a' should match 2 times, but matches 0 times in 'a'
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: regex_replace mandatory_count
+15       debug:
+16         msg: "{{ 'a' | regex_replace('a', 'b', mandatory_count=2) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'a' should match 2 times, but matches 0 times in 'a'"}
+...ignoring
+
+TASK [to_json indent] **********************************************************
+ok: [localhost] => {
+    "msg": "{\n  \"a\": [\n    1,\n    2\n  ]\n}"
+}
+
+TASK [to_json ensure_ascii] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"a\": \"é\"}"
+}
+
+TASK [combine with an invalid list_merge] **************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: merge_hash: 'list_merge' argument can only be equal to 'replace', 'keep', 'append', 'prepend', 'append_rp' or 'prepend_rp'
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       debug:
+23         msg: "{{ {'a': 'é'} | to_json(ensure_ascii=false) }}"
+24     - name: combine with an invalid list_merge
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23         msg: "{{ {'a': 'é'} | to_json(ensure_ascii=false) }}"
+24     - name: combine with an invalid list_merge
+25       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: merge_hash: 'list_merge' argument can only be equal to 'replace', 'keep', 'append', 'prepend', 'append_rp' or 'prepend_rp'
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: combine with an invalid list_merge
+25       debug:
+26         msg: "{{ {} | combine({'a': 1}, list_merge='nope') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: merge_hash: 'list_merge' argument can only be equal to 'replace', 'keep', 'append', 'prepend', 'append_rp' or 'prepend_rp'"}
+...ignoring
+
+TASK [combine with a non-dict operand] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: failed to combine variables, expected dicts but got a '_AnsibleLazyTemplateDict' and a 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26         msg: "{{ {} | combine({'a': 1}, list_merge='nope') }}"
+27       ignore_errors: true
+28     - name: combine with a non-dict operand
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       ignore_errors: true
+28     - name: combine with a non-dict operand
+29       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: failed to combine variables, expected dicts but got a '_AnsibleLazyTemplateDict' and a 'int'.
+Origin: <WORK>/playbook.yml:30:14
+
+28     - name: combine with a non-dict operand
+29       debug:
+30         msg: "{{ {'a': 1} | combine([1]) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: failed to combine variables, expected dicts but got a '_AnsibleLazyTemplateDict' and a 'int'."}
+...ignoring
+
+TASK [checksum with an extra argument] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.checksum' failed: 'str' object is not callable
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30         msg: "{{ {'a': 1} | combine([1]) }}"
+31       ignore_errors: true
+32     - name: checksum with an extra argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32     - name: checksum with an extra argument
+33       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.checksum' failed: 'str' object is not callable
+Origin: <WORK>/playbook.yml:34:14
+
+32     - name: checksum with an extra argument
+33       debug:
+34         msg: "{{ 'hello' | checksum('sha256') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.checksum' failed: 'str' object is not callable"}
+...ignoring
+
+TASK [vault with a duplicated secret] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.vault' failed: do_vault() got multiple values for argument 'secret'
+
+Task failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34         msg: "{{ 'hello' | checksum('sha256') }}"
+35       ignore_errors: true
+36     - name: vault with a duplicated secret
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       ignore_errors: true
+36     - name: vault with a duplicated secret
+37       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.vault' failed: do_vault() got multiple values for argument 'secret'
+Origin: <WORK>/playbook.yml:38:14
+
+36     - name: vault with a duplicated secret
+37       debug:
+38         msg: "{{ 'hello' | vault('secret', secret='x') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.vault' failed: do_vault() got multiple values for argument 'secret'"}
+...ignoring
+
+TASK [replace missing new argument] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.replace' failed: do_replace() missing 1 required positional argument: 'new'
+
+Task failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38         msg: "{{ 'hello' | vault('secret', secret='x') }}"
+39       ignore_errors: true
+40     - name: replace missing new argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       ignore_errors: true
+40     - name: replace missing new argument
+41       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.replace' failed: do_replace() missing 1 required positional argument: 'new'
+Origin: <WORK>/playbook.yml:42:14
+
+40     - name: replace missing new argument
+41       debug:
+42         msg: "{{ 'abc' | replace('b') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.replace' failed: do_replace() missing 1 required positional argument: 'new'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

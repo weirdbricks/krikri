@@ -70,10 +70,30 @@ module Krikri
       # moves ^/$ to line boundaries - NOT dot-matches-newline - so
       # callers must map it to Regex::Options::MULTILINE_ONLY, never
       # MULTILINE (which implies DOTALL, Ruby semantics).
-      def self.regex_replace(s : String, pattern : String, replacement : String, options : Regex::Options = Regex::Options::None) : String
-        s.gsub(cached_regex(pattern, options)) do |_, mat|
-          expand_replacement(replacement, mat)
+      # *count* caps the substitutions (0 = all, a negative value replaces
+      # nothing, both Python re.subn's rules) and *mandatory_count* fails
+      # when the number actually replaced differs from it. Ansible prints
+      # the count ARGUMENT in that failure, not the substitution total
+      # (ansible-core 2.21.6 core.py passes `count` to the message), so the
+      # wording below does the same: `'a' should match 2 times, but matches
+      # 0 times in 'a'` (issue #2732).
+      def self.regex_replace(s : String, pattern : String, replacement : String, options : Regex::Options = Regex::Options::None,
+                             count : Int64 = 0, mandatory_count : Int64 = 0) : String
+        remaining = count
+        subs = 0
+        output = s.gsub(cached_regex(pattern, options)) do |matched, mat|
+          if count == 0 || remaining > 0
+            remaining -= 1 unless count == 0
+            subs += 1
+            expand_replacement(replacement, mat)
+          else
+            matched
+          end
         end
+        if mandatory_count != 0 && mandatory_count != subs
+          raise "'#{pattern}' should match #{mandatory_count} times, but matches #{count} times in '#{s}'"
+        end
+        output
       end
 
       # Python's re.sub replacement template, which is what Ansible hands to
@@ -836,8 +856,11 @@ module Krikri
 
       # to_json(**kwargs) - Python json.dumps() shape: default ", "/
       # ": " item/key separators, not Crystal's compact JSON::Builder.
-      def self.to_json(value : JSON::Any) : String
-        Krikri::PyDump.json(value)
+      # indent/sort_keys/ensure_ascii are json.dumps' own options, which
+      # ansible's to_json forwards straight through (issue #2732).
+      def self.to_json(value : JSON::Any, indent : Int32? = nil, sort_keys : Bool = false,
+                       ensure_ascii : Bool = true) : String
+        Krikri::PyDump.json(value, indent, sort_keys, ensure_ascii)
       end
 
       def self.python_json_dump(value : JSON::Any, io : IO) : Nil
@@ -1337,6 +1360,43 @@ module Krikri
       # Crinja::Value (jinja_filters.cr), ported to JSON::Any so both
       # evaluators share one implementation. ---
 
+      # Real's merge_hash reports a bad operand pair by class name, and the
+      # controller's lazy wrappers are what a task-argument value's class
+      # actually is (2.21.6: `{'a': 1} | combine([1])` says
+      # '_AnsibleLazyTemplateDict' and 'int').
+      private def self.combine_type_name(value : JSON::Any) : String
+        case value.raw
+        when Nil     then "NoneType"
+        when Bool    then "bool"
+        when Int64   then "int"
+        when Float64 then "float"
+        when String  then "str"
+        when Array   then "_AnsibleLazyTemplateList"
+        else              "_AnsibleLazyTemplateDict"
+        end
+      end
+
+      VALID_LIST_MERGE = {"replace", "keep", "append", "prepend", "append_rp", "prepend_rp"}
+
+      # merge_hash's two guards in its own order: the list_merge spelling
+      # first, then every merged pair's mapping types, in the high-to-low
+      # priority order combine merges them (ansible-core 2.21.6
+      # utils/vars.py). A term list with a single dictionary never reaches
+      # merge_hash, so real validates nothing there and neither does this.
+      private def self.validate_combine_merge(dictionaries : Array(JSON::Any), list_merge : String) : Nil
+        unless VALID_LIST_MERGE.includes?(list_merge)
+          raise "merge_hash: 'list_merge' argument can only be equal to 'replace', 'keep', 'append', 'prepend', 'append_rp' or 'prepend_rp'"
+        end
+        accumulated = dictionaries[-1]
+        (dictionaries.size - 2).downto(0) do |index|
+          lower = dictionaries[index]
+          unless lower.as_h? && accumulated.as_h?
+            raise "failed to combine variables, expected dicts but got a '#{combine_type_name(lower)}' and a '#{combine_type_name(accumulated)}'."
+          end
+          accumulated = lower
+        end
+      end
+
       # `combine(*others, recursive=False, list_merge='replace')`.
       #
       # Ansible flattens the WHOLE term list one level before merging
@@ -1352,6 +1412,7 @@ module Krikri
         return JSON::Any.new({} of String => JSON::Any) if dictionaries.empty?
         return dictionaries[0] if dictionaries.size == 1
 
+        validate_combine_merge(dictionaries, list_merge)
         merged = dictionaries[0].as_h?.try(&.dup) || ({} of String => JSON::Any)
         dictionaries[1..].each do |dictionary|
           other_hash = dictionary.as_h? || next

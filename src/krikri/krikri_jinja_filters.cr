@@ -1195,16 +1195,37 @@ module Krikri
       # own to_json_any conversion would raise on the spot. A `default`
       # further down the same chain still consumes the passing undefined.
       {
-        "lower"   => KrikriJinja::BUILTIN_FILTERS["lower"],
-        "upper"   => KrikriJinja::BUILTIN_FILTERS["upper"],
-        "trim"    => KrikriJinja::BUILTIN_FILTERS["trim"],
-        "replace" => KrikriJinja::BUILTIN_FILTERS["replace"],
+        "lower" => KrikriJinja::BUILTIN_FILTERS["lower"],
+        "upper" => KrikriJinja::BUILTIN_FILTERS["upper"],
+        "trim"  => KrikriJinja::BUILTIN_FILTERS["trim"],
       }.each do |name, original|
         KrikriJinja.default_engine.register_filter(name) do |value, args, kwargs, context|
           raw = value.raw
           next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
           original.call(value, args, kwargs, context)
         end
+      end
+
+      # jinja2's do_replace needs both `old` and `new`; the shard's builtin
+      # defaults a missing new to "", so `'abc' | replace('b')` silently
+      # deleted the character, where real raises Python's own TypeError
+      # (issue #2732). The strict-undefined pass-through above still
+      # applies.
+      replace_builtin = KrikriJinja::BUILTIN_FILTERS["replace"]
+      KrikriJinja.default_engine.register_filter("replace") do |value, args, kwargs, context|
+        raw = value.raw
+        next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
+        missing = if args[0]?.nil? && kwargs["old"]?.nil?
+                    "old"
+                  elsif args[1]?.nil? && kwargs["new"]?.nil?
+                    "new"
+                  end
+        if missing
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.replace",
+              "do_replace() missing 1 required positional argument: '#{missing}'"), 0)
+        end
+        replace_builtin.call(value, args, kwargs, context)
       end
 
       # Second batch: pure string/collection shaping filters whose JSON-level
@@ -1234,7 +1255,6 @@ module Krikri
         "win_basename"    => ->(s : String) { VariableSubstitutor::FilterCore.win_basename(s) },
         "win_dirname"     => ->(s : String) { VariableSubstitutor::FilterCore.win_dirname(s) },
         "to_uuid"         => ->(s : String) { VariableSubstitutor::FilterCore.to_uuid(s) },
-        "checksum"        => ->(s : String) { VariableSubstitutor::FilterCore.checksum(s) },
         "md5"             => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
         "sha1"            => ->(s : String) { VariableSubstitutor::FilterCore.sha1(s) },
         "netmask_to_cidr" => ->(s : String) { VariableSubstitutor::FilterCore.netmask_to_cidr(s).to_s },
@@ -1253,6 +1273,21 @@ module Krikri
             JSON::Any.new(handler.call(py_str(value)))
           end
         end
+      end
+
+      # checksum's second parameter is a CALLABLE (secure_hash_s' hash_func,
+      # default sha1), so `'hello' | checksum('sha256')` calls a str and
+      # fails with Python's "'str' object is not callable" where this
+      # handler map silently ignored the argument (issue #2732). Every
+      # extra argument is non-callable in template space.
+      KrikriJinja.register_default_json_filter("checksum") do |value, args, kwargs|
+        unless args.empty? && kwargs.empty?
+          offending = args[0]? || kwargs.values.first?
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.checksum",
+              "'#{lazy_container_simple_name(offending || JSON::Any.new(nil))}' object is not callable"), 0)
+        end
+        JSON::Any.new(VariableSubstitutor::FilterCore.checksum(py_str(value)))
       end
 
       # ntpath.splitdrive returns a 2-tuple, which the String handler map
@@ -1553,12 +1588,22 @@ module Krikri
       end
 
       # Collection and dict filters with a single JSON-level implementation
-      # in FilterCore, shared with the hand-rolled FilterEngine.
+      # in FilterCore, shared with the hand-rolled FilterEngine. combine's
+      # own merge_hash validation failures are Python exceptions in real, so
+      # they carry the plugin wrapper here (issue #2732) instead of
+      # surfacing as the template's raw error text.
       KrikriJinja.register_default_json_filter("combine") do |value, args, kwargs|
-        VariableSubstitutor::FilterCore.combine(
-          [value] + args, py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
-          py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
-        )
+        begin
+          VariableSubstitutor::FilterCore.combine(
+            [value] + args, py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
+            py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
+          )
+        rescue ex : KrikriJinja::TemplateError
+          raise ex
+        rescue ex
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.combine", ex.message || "filter failed"), 0)
+        end
       end
 
       {"lists_mergeby", "list_mergeby"}.each do |filter_name|
