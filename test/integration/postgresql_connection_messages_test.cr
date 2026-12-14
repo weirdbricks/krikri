@@ -304,16 +304,55 @@ describe "community.postgresql.* connection-failure messages (accept-then-close 
       "vars"   => {} of String => String,
     }
     output = IO::Memory.new
+    errors = IO::Memory.new
     process = Process.new("unshare", ["-rn", binary],
       input: Process::Redirect::Pipe, output: Process::Redirect::Pipe, error: Process::Redirect::Pipe)
-    # Drain to EOF BEFORE #wait: #wait closes the process's pipes, so a
-    # drain fiber still reading dies on "Closed stream" (see
-    # test/minitest_helper.cr).
-    spawn { IO.copy(process.output, output) }
-    process.input.print(config.to_json)
-    process.input.close
-    process.wait
-    result = JSON.parse(output.to_s)
+    # Drain BOTH pipes to EOF BEFORE #wait: #wait closes the process's
+    # pipes, so a drain fiber still reading dies on "Closed stream" (see
+    # test/minitest_helper.cr). stderr is drained rather than inherited so
+    # a spawn/exec failure below can be reported with its own text.
+    out_drained = Channel(Exception?).new(1)
+    err_drained = Channel(Exception?).new(1)
+    spawn do
+      IO.copy(process.output, output)
+      out_drained.send(nil)
+    rescue ex
+      out_drained.send(ex)
+    end
+    spawn do
+      IO.copy(process.error, errors)
+      err_drained.send(nil)
+    rescue ex
+      err_drained.send(ex)
+    end
+    begin
+      process.input.print(config.to_json)
+      process.input.close
+    rescue IO::Error
+      # The child died without reading its config (spawn/exec failure);
+      # the exit status and stderr checks below say why.
+    end
+    out_error = out_drained.receive
+    err_error = err_drained.receive
+    status = process.wait
+    raise out_error if out_error
+    raise err_error if err_error
+    stdout = output.to_s
+    stderr = errors.to_s
+    # `unshare -rn` can fail to spawn/exec the plugin under load (the
+    # capability probe above passed, then the child was killed or its exec
+    # was refused): it then exits nonzero with no JSON on stdout, and
+    # parsing that reported `JSON::ParseException: unexpected token
+    # '<EOF>'` instead of the actual failure (issue #2846). Report the
+    # status and stderr as such; a child that DID run still has to match
+    # the ENETUNREACH text below.
+    unless status.success?
+      reason = status.exit_code?.try { |code| "exit #{code}" } || status.exit_reason.to_s
+      flunk "unshare -rn #{binary} did not run (#{reason}): stderr=#{stderr.inspect} stdout=#{stdout.inspect}"
+    end
+    stderr.must_be_empty("the plugin writes nothing to stderr on a connection failure")
+    flunk "unshare -rn #{binary} exited 0 but produced no plugin result" if stdout.empty?
+    result = JSON.parse(stdout)
     assert_conn_failure(result,
       "unable to connect to database: connection to server at \"127.0.0.1\", port 59999 failed: Network is unreachable\n" \
       "\tIs the server running on that host and accepting TCP/IP connections?\n", with_db_warning: true)
