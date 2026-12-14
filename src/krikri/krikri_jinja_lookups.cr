@@ -3,6 +3,7 @@ require "krikri-jinja/krikri_jinja"
 require "./collection_index"
 require "./lookups/lookup_terms"
 require "./lookups/subelements_lookup"
+require "./lookups/merge_variables_lookup"
 require "./plugin_helpers/ansible_splitlines"
 require "./lookup_plugins"
 require "./aws_secret_lookup"
@@ -676,6 +677,40 @@ module Krikri
         # sequence, which a plain lookup() renders as [] (verified vs
         # 2.21.6).
         terms.empty? ? AnyValue.new([] of AnyValue) : lookup_sequence([terms.sample], query_mode, kwargs)
+      when "community.general.random_string"
+        # Only the FQCN spelling resolves community.general's random_string
+        # in real - a bare `random_string` is "The lookup plugin
+        # 'random_string' was not found." (issue #2762), so the bare name
+        # must fall through to python_lookup's not-found failure. The pinned
+        # release (12.5.0) ignores positional terms and generates from the
+        # keyword options alone.
+        opts = kwargs.compact_map { |key, value| {key, text(value)} }.to_h
+        begin
+          AnyValue.new(Krikri::LookupPlugins.random_string_generate(opts))
+        rescue ex : Krikri::LookupPlugins::RandomStringError
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'community.general.random_string' failed: #{ex.message}"
+          )
+        end
+      when "community.general.merge_variables"
+        # FQCN-only for the same reason as random_string (issue #2763). The
+        # plugin returns ONE element (the merge result, or None when nothing
+        # matched and no initial_value was given), so query() keeps [result]
+        # and a plain lookup() unwraps it.
+        patterns = terms.map { |term| text(term) }
+        # The plugin loops over its terms and returns [] for an empty list
+        # (real 12.5.0 has no required-term check).
+        return AnyValue.new([] of AnyValue) if patterns.empty?
+        pattern_type = kwargs["pattern_type"]?.try { |value| text(value) }.presence || "regex"
+        initial = kwargs["initial_value"]?.try { |value| KrikriJinja.to_json_any(value) }
+        merged = begin
+          Krikri::MergeVariablesLookup.evaluate(term_probe_vars(ctx), patterns, pattern_type, initial)
+        rescue ex : Krikri::MergeVariablesLookup::Error
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'community.general.merge_variables' failed: #{ex.message}"
+          )
+        end
+        AnyValue.new([merged ? KrikriJinja.from_json_any(merged) : AnyValue.new(nil)])
       when "subelements"
         # The term shapes, error wording and the pop-the-subkey-out rows all
         # come from Krikri::SubelementsLookup, shared with the hand-rolled

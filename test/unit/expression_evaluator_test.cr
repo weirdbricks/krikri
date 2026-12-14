@@ -1295,6 +1295,34 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     JSON.parse(evaluator.evaluate(%(query('sequence', '1-3 format=web%02d')))).as_a.map(&.as_s).must_equal(["web01", "web02", "web03"])
   end
 
+  it "evaluates query('sequence', ...) honoring the bare-count and /stride/:format shortcuts" do
+    # The plugin's own shortcut grammar: [start-]end[/stride][:format]
+    # (live-verified vs ansible-core 2.21.6).
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    JSON.parse(evaluator.evaluate(%(query('sequence', '5')))).as_a.map(&.as_s).must_equal(["1", "2", "3", "4", "5"])
+    JSON.parse(evaluator.evaluate(%(query('sequence', '2-10/2')))).as_a.map(&.as_s).must_equal(["2", "4", "6", "8", "10"])
+    JSON.parse(evaluator.evaluate(%(query('sequence', '4:host%02d')))).as_a.map(&.as_s).must_equal(["host01", "host02", "host03", "host04"])
+  end
+
+  it "fails query('sequence', ...) on a backwards range without a negative stride" do
+    # ansible-core's sequence plugin sanity_check passes neither range: a
+    # positive stride with end < start (issue #2756) and a negative stride
+    # with end > start are both task-fatal, where krikri used to return [].
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'sequence' failed: to count backwards make stride negative") do
+      evaluator.evaluate(%(query('sequence', 'start=1 end=0')))
+    end
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'sequence' failed: to count forward don't make stride negative") do
+      evaluator.evaluate(%(query('sequence', 'start=1 end=3 stride=-1')))
+    end
+  end
+
   it "evaluates lookup('indexed_items', ...) as [index, item] pairs" do
     v = Hash(String, JSON::Any).new
     v["l"] = JSON.parse(%(["a", "b"]))
@@ -1330,31 +1358,38 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     decoded.each_char.all? { |chr| chr.ascii_alphanumeric? || ('!'..'~').covers?(chr) }.must_equal(true)
   end
 
-  it "evaluates lookup('random_string', ...) with default length 8" do
+  it "evaluates lookup('community.general.random_string', ...) with default length 8" do
+    # The bare spelling is NOT resolvable in real (issue #2762): ansible's
+    # lookup loader only searches ansible.builtin plus the builtin runtime's
+    # redirect table, which has no entry for random_string.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    evaluator.evaluate("lookup('random_string')").size.must_equal(8)
+    evaluator.evaluate("lookup('community.general.random_string')").size.must_equal(8)
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'random_string' was not found.") do
+      evaluator.evaluate("lookup('random_string')")
+    end
   end
 
-  it "evaluates lookup('random_string', seed=...) reproducibly" do
+  it "evaluates lookup('community.general.random_string', seed=...) reproducibly" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    first = evaluator.evaluate(%(lookup('random_string', length=16, seed='abc')))
-    second = evaluator.evaluate(%(lookup('random_string', length=16, seed='abc')))
+    first = evaluator.evaluate(%(lookup('community.general.random_string', length=16, seed='abc')))
+    second = evaluator.evaluate(%(lookup('community.general.random_string', length=16, seed='abc')))
     first.size.must_equal(16)
     first.must_equal(second)
   end
 
-  it "evaluates lookup('random_string', ...) honoring min_* guarantees against a restricted pool" do
+  it "evaluates lookup('community.general.random_string', ...) honoring min_* guarantees against a restricted pool" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    result = evaluator.evaluate(%(lookup('random_string', length=5, min_upper=2, min_numeric=1, lower=false, numbers=false, special=false)))
+    result = evaluator.evaluate(%(lookup('community.general.random_string', length=5, min_upper=2, min_numeric=1, lower=false, numbers=false, special=false)))
     result.size.must_equal(5)
     result.count(&.ascii_uppercase?).must_equal(4)
     result.count(&.ascii_number?).must_equal(1)
   end
 
-  it "raises lookup('random_string', ...) on an empty character pool like Ansible" do
+  it "raises lookup('community.general.random_string', ...) on an empty character pool like Ansible" do
     # The real plugin's get_random() is called unconditionally with the
     # built pool and raises even when the remaining count is zero, so
     # disabling every class flag fails the task there too - this mirrors
@@ -1362,11 +1397,11 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     assert_raises_message(Exception, "Available characters cannot be None, please change constraints") do
-      evaluator.evaluate(%(lookup('random_string', length=3, upper=false, lower=false, numbers=false, special=false)))
+      evaluator.evaluate(%(lookup('community.general.random_string', length=3, upper=false, lower=false, numbers=false, special=false)))
     end
   end
 
-  it "evaluates lookup('merge_variables', ...) returning initial_value when no variable matches" do
+  it "evaluates lookup('community.general.merge_variables', ...) returning initial_value when no variable matches" do
     # thulium_drake.sshd (round 813042): the role defines
     # sshd_configs: "{{ lookup('community.general.merge_variables',
     # '_sshd_configs__to_merge', pattern_type='suffix',
@@ -1378,29 +1413,56 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    evaluator.evaluate("lookup('merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[])").must_equal("[]")
-    evaluator.evaluate("lookup('merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[]) | length").must_equal("0")
+    evaluator.evaluate("lookup('community.general.merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[])").must_equal("[]")
+    evaluator.evaluate("lookup('community.general.merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[]) | length").must_equal("0")
+    # The bare spelling is not resolvable in real (issue #2763).
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'merge_variables' was not found.") do
+      evaluator.evaluate("lookup('merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[])")
+    end
   end
 
-  it "evaluates lookup('merge_variables', ...) concatenating matching list-valued variables in name order" do
+  it "evaluates lookup('community.general.merge_variables', ...) concatenating matching list-valued variables in name order" do
     v = Hash(String, JSON::Any).new
     v["role_b__configs"] = JSON.parse(%(["b"]))
     v["role_a__configs"] = JSON.parse(%(["a"]))
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    result = JSON.parse(evaluator.evaluate("lookup('merge_variables', '__configs', pattern_type='suffix')")).as_a
+    # The plugin returns ONE element (the merged list), so query() keeps
+    # [merged] and a plain lookup() unwraps it to the list itself.
+    result = JSON.parse(evaluator.evaluate("query('community.general.merge_variables', '__configs', pattern_type='suffix')")).as_a[0].as_a
     result.map(&.as_s).must_equal(["a", "b"])
   end
 
-  it "evaluates lookup('merge_variables', ...) deep-merging matching dicts with pattern_type='prefix'" do
+  it "evaluates lookup('community.general.merge_variables', ...) deep-merging matching dicts with pattern_type='prefix'" do
     v = Hash(String, JSON::Any).new
     v["sshd__config_a"] = JSON.parse(%({"Port": 22, "PermitRootLogin": "yes"}))
     v["sshd__config_b"] = JSON.parse(%({"PermitRootLogin": "no"}))
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    result = JSON.parse(evaluator.evaluate("lookup('merge_variables', 'sshd__config', pattern_type='prefix')")).as_h
+    result = JSON.parse(evaluator.evaluate("query('community.general.merge_variables', 'sshd__config', pattern_type='prefix')")).as_a[0].as_h
     result["Port"].as_i.must_equal(22)
     result["PermitRootLogin"].as_s.must_equal("no")
+  end
+
+  it "fails lookup('community.general.merge_variables', ...) on mixed or unsupported value types" do
+    # community.general 12.5.0 refuses to merge a list with a dict and any
+    # value that is neither, including a non-list/dict initial_value (issue
+    # #2763); krikri merged whatever it found.
+    v = Hash(String, JSON::Any).new
+    v["x_a"] = JSON.parse(%({"a": 1}))
+    v["x_b"] = JSON.parse(%({"b": 2}))
+    v["x_l"] = JSON.parse(%([1]))
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'community.general.merge_variables' failed: Unable to merge, not all variables are of the same type") do
+      evaluator.evaluate("query('community.general.merge_variables', '^x_', initial_value=[])")
+    end
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'community.general.merge_variables' failed: Not supported type detected, variable must be a list or a dict: '0'") do
+      evaluator.evaluate("query('community.general.merge_variables', '^zz_', initial_value=0)")
+    end
   end
 
   it "evaluates lookup('subelements', ...) yielding [parent, child] pairs" do

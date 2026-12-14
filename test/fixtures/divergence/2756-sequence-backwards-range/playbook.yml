@@ -1,0 +1,25 @@
+# issue #2756: the sequence lookup's own sanity_check refuses a backwards
+# range unless the stride is negative (and a forward range with a negative
+# stride), where krikri silently returned an empty list.
+- name: sequence lookup range sanity
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: start after end
+      debug:
+        msg: "{{ query('sequence', 'start=1 end=0') }}"
+      ignore_errors: true
+
+    - name: shorthand start-end with start after end
+      debug:
+        msg: "{{ query('sequence', '3-1') }}"
+      ignore_errors: true
+
+    - name: forward range with a negative stride
+      debug:
+        msg: "{{ query('sequence', 'start=1 end=3 stride=-1') }}"
+      ignore_errors: true
+
+    - name: descending range with a negative stride still works
+      debug:
+        msg: "{{ query('sequence', 'start=3 end=1 stride=-1') }}"

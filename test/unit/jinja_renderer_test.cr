@@ -1445,6 +1445,41 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render(%({{ query('varnames', '^nginx_') }})).must_equal("['nginx_port']")
   end
 
+  it "renders community.general's random_string by FQCN only" do
+    # Issue #2762: the engine had no arm, so the FQCN failed as an unknown
+    # plugin. The bare spelling does not resolve in real (ansible's lookup
+    # loader only searches ansible.builtin plus its redirect table), so it
+    # must keep failing as not-found.
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+
+    # override_all pins the generated string to one character so the
+    # comparison stays deterministic.
+    renderer.render(%({{ query('community.general.random_string', length=4, override_all='x') }})).must_equal("['xxxx']")
+
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'random_string' was not found.") do
+      renderer.render(%({{ query('random_string') }}))
+    end
+  end
+
+  it "renders community.general's merge_variables by FQCN only" do
+    # Issue #2763: same missing engine arm, plus the bare spelling not
+    # resolving. The plugin returns one element, so query() keeps [result]
+    # and a plain lookup() unwraps it.
+    v = Hash(String, JSON::Any).new
+    v["x_a"] = JSON.parse(%({"a": 1}))
+    v["x_b"] = JSON.parse(%({"b": 2}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    renderer.render(%({{ lookup('community.general.merge_variables', '^x_') }})).must_equal("{'a': 1, 'b': 2}")
+    renderer.render(%({{ query('community.general.merge_variables', '^x_') }})).must_equal("[{'a': 1, 'b': 2}]")
+
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'merge_variables' was not found.") do
+      renderer.render(%({{ query('merge_variables', '^x_') }}))
+    end
+  end
+
   it "renders lookup('subelements'/'csvfile'/'ini'/'unvault', ...)" do
     v = Hash(String, JSON::Any).new
     v["users"] = JSON.parse(%([{"name": "alice", "groups": ["a"]}]))

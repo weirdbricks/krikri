@@ -81,14 +81,20 @@ describe "lookup('config', ...) typed values" do
     Krikri.parse_json_or_python_literal(rendered).as_a.map(&.as_s).must_equal(["~/.ansible/tmp"])
   end
 
-  it "keeps a bare remote_tmp lookup on the unknown-option empty fallback" do
-    # 'remote_tmp' is not a global ansible.cfg option - real's config lookup
-    # fails with "No config definition exists for 'remote_tmp'" without the
-    # plugin kwargs. krikri's lookup stays silently lenient for unknown
-    # options (its pervasive convention), but must not invent the plugin
-    # default for the bare form either.
+  it "fails a config lookup for an option with no config definition like ansible" do
+    # 'remote_tmp' is not a global ansible.cfg option and neither is a typo:
+    # real's config manager raises AnsibleUndefinedConfigEntry for either,
+    # reported as "The lookup plugin 'config' failed: No config definition
+    # exists for '<name>'." (issue #2755). krikri used to answer "".
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
-    evaluator.evaluate("lookup('config', 'remote_tmp')").must_equal("")
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'config' failed: No config definition exists for 'remote_tmp'.") do
+      evaluator.evaluate("lookup('config', 'remote_tmp')")
+    end
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'config' failed: No config definition exists for 'NOPE_NOT_A_SETTING'.") do
+      evaluator.evaluate("lookup('config', 'NOPE_NOT_A_SETTING')")
+    end
   end
 
   it "keeps scalar config lookups plain strings" do

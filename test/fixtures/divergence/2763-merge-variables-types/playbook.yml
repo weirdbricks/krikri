@@ -1,0 +1,36 @@
+# issue #2763: community.general's merge_variables refuses a merge whose
+# values do not all share one type (list vs dict) and refuses any value that
+# is neither, initial_value included; krikri merged whatever it found. The
+# BARE name is not resolvable at all (ansible's lookup loader searches only
+# ansible.builtin plus the builtin runtime's lookup redirect table).
+- name: merge_variables lookup resolution and type checks
+  hosts: localhost
+  gather_facts: false
+  vars:
+    x_a:
+      a: 1
+    x_b:
+      b: 2
+  tasks:
+    - name: FQCN merge of two dicts
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_') }}"
+
+    - name: list initial_value mixed with dict variables
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_', initial_value=[]) }}"
+      ignore_errors: true
+
+    - name: initial_value must be a list or a dict
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^zz_', initial_value=0) }}"
+      ignore_errors: true
+
+    - name: bare name does not resolve
+      debug:
+        msg: "{{ query('merge_variables', '^x_') }}"
+      ignore_errors: true
+
+    - name: no match and no initial_value is null
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^zz_') }}"

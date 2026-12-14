@@ -250,13 +250,20 @@ module Krikri
     end
 
     # Could real's plugin loader resolve a BARE lookup plugin name
-    # (`query('dig', ...)`)? Bare lookup (and filter) names are scanned
-    # across EVERY collection in the captured environment, and the builtin
-    # runtime's plugin_routing.lookup redirect table participates first
-    # (`redis` -> community.general) - all baked, so the answer is the same
-    # on a controller with no collections installed at all (issue #1508: a
-    # bare `lookup('kpg_raise')` used to render the literal "undefined"
-    # where real fails the task with "was not found").
+    # (`query('dig', ...)`)? Bare lookup (and filter) names resolve through
+    # ansible.builtin's own lookups plus the builtin runtime's
+    # plugin_routing.lookup redirect table (`redis` -> community.general) -
+    # both baked, so the answer is the same on a controller with no
+    # collections installed at all (issue #1508: a bare `lookup('kpg_raise')`
+    # used to render the literal "undefined" where real fails the task with
+    # "was not found").
+    #
+    # The loader does NOT scan every collection's plugins/lookup for a bare
+    # name (live-verified vs 2.21.6 + community.general 12.5.0 installed:
+    # bare `dig`/`onepassword` resolve through their redirects, while bare
+    # `random_string`/`random_pet`/`merge_variables` fail with "The lookup
+    # plugin '<name>' was not found."), so the captured collections' lookup
+    # names are deliberately not consulted here - issues #2762/#2763.
     def self.bare_lookup_resolves?(name : String) : Bool?
       return nil if name.empty? || name.includes?(".")
       return true if builtin_lookup_names.includes?(name)
@@ -265,7 +272,7 @@ module Krikri
           return true if lookup_chain_resolves?(target, Set(String).new)
         end
       end
-      CollectionRuntimeData.lookup_providers.includes?(name)
+      false
     end
 
     # Follows a lookup routing target through collection redirect tables

@@ -1,0 +1,125 @@
+
+PLAY [merge_variables lookup resolution and type checks] ***********************
+
+TASK [FQCN merge of two dicts] *************************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "a": 1,
+            "b": 2
+        }
+    ]
+}
+
+TASK [list initial_value mixed with dict variables] ****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unable to merge, not all variables are of the same type
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17         msg: "{{ query('community.general.merge_variables', '^x_') }}"
+18
+19     - name: list initial_value mixed with dict variables
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18
+19     - name: list initial_value mixed with dict variables
+20       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unable to merge, not all variables are of the same type
+Origin: <WORK>/playbook.yml:21:14
+
+19     - name: list initial_value mixed with dict variables
+20       debug:
+21         msg: "{{ query('community.general.merge_variables', '^x_', initial_value=[]) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unable to merge, not all variables are of the same type"}
+...ignoring
+
+TASK [initial_value must be a list or a dict] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Not supported type detected, variable must be a list or a dict: '0'
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23
+24     - name: initial_value must be a list or a dict
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23
+24     - name: initial_value must be a list or a dict
+25       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Not supported type detected, variable must be a list or a dict: '0'
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: initial_value must be a list or a dict
+25       debug:
+26         msg: "{{ query('community.general.merge_variables', '^zz_', initial_value=0) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Not supported type detected, variable must be a list or a dict: '0'"}
+...ignoring
+
+TASK [bare name does not resolve] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'merge_variables' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       ignore_errors: true
+28
+29     - name: bare name does not resolve
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28
+29     - name: bare name does not resolve
+30       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'merge_variables' was not found.
+Origin: <WORK>/playbook.yml:31:14
+
+29     - name: bare name does not resolve
+30       debug:
+31         msg: "{{ query('merge_variables', '^x_') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'merge_variables' was not found."}
+...ignoring
+
+TASK [no match and no initial_value is null] ***********************************
+ok: [localhost] => {
+    "msg": [
+        null
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

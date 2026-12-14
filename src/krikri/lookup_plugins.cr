@@ -1,5 +1,6 @@
 require "http/client"
 require "uri"
+require "base64"
 require "./ansible_config"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
@@ -68,25 +69,51 @@ module Krikri
     # string. *plugin_kwargs carries the call's `key=value`
     # keyword arguments (strings already unquoted) - `remote_tmp` is only
     # resolvable as a plugin-scoped option (plugin_type/plugin_name), so a
-    # bare `lookup('config', 'remote_tmp')` with no plugin kwargs stays on
-    # the unknown-option "" fallback rather than inventing a value real
-    # rejects with "No config definition exists".
+    # bare `lookup('config', 'remote_tmp')` with no plugin kwargs fails with
+    # real's own "No config definition exists" (issue #2755) rather than
+    # inventing a value.
     def self.ansible_config_typed_value(name : String, plugin_kwargs : Hash(String, String) = {} of String => String) : JSON::Any
       key = name.upcase
-      if key == "REMOTE_TMP" && !plugin_kwargs.empty?
+      plugin_type = plugin_kwargs["plugin_type"]?.try(&.strip).presence
+      plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
+      # Real's plugin-scoped lookup refuses half a plugin identity before it
+      # looks anything up ("Both plugin_type and plugin_name are required,
+      # cannot use one without the other.").
+      if plugin_type.nil? != plugin_name.nil?
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'config' failed: Both plugin_type and plugin_name are required, cannot use one without the other."
+        )
+      end
+      if key == "REMOTE_TMP" && plugin_type
         # 'remote_tmp' is NOT a global ansible.cfg option (real's config
         # lookup fails with "No config definition exists for 'remote_tmp'"
-        # when no plugin kwargs are given) - it only exists per
+        # unless plugin_type/plugin_name are given) - it only exists per
         # connection/shell plugin, and every shell plugin's default is the
         # same unexpanded '~/.ansible/tmp' (buluma.multi queries the sh
-        # shell plugin's). Resolved only when the call carries plugin
-        # kwargs, so the bare form keeps the unknown-option "" fallback;
-        # same resolution the shell plugin's own option follows (env >
-        # default; krikri has no ansible.cfg parser to consult the ini key
-        # in between).
+        # shell plugin's). Same resolution the shell plugin's own option
+        # follows (env > default; krikri has no ansible.cfg parser to
+        # consult the ini key in between).
         return JSON::Any.new(ENV["ANSIBLE_REMOTE_TMP"]? || ENV["ANSIBLE_REMOTE_TEMP"]? || "~/.ansible/tmp")
       end
-      raw = (default_colors[key]? || default_general[key]?) || ENV["ANSIBLE_#{key}"]? || ""
+      # A name the tables know but whose value is unset is still a real
+      # definition (BOOLEAN_CONFIG_DEFAULTS' HOST_KEY_CHECKING has no raw
+      # value and answers its declared default).
+      raw = default_colors[key]? || default_general[key]? || ENV["ANSIBLE_#{key}"]?
+      known = !raw.nil? || PATHSPEC_CONFIG_OPTIONS.includes?(key) ||
+              BOOLEAN_CONFIG_DEFAULTS.has_key?(key) || INTEGER_CONFIG_OPTIONS.includes?(key)
+      unless known
+        # Real's config manager raises AnsibleUndefinedConfigEntry for a name
+        # no config definition covers, which the plugin's wrapper reports as
+        # "The lookup plugin 'config' failed: No config definition exists for
+        # '<name>'." (issue #2755: krikri answered "" for a typo'd option, a
+        # value indistinguishable from a defined empty setting). Only the
+        # option subset modeled above is a definition here, so anything else
+        # fails exactly like real.
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'config' failed: No config definition exists for #{config_option_label(name, plugin_kwargs)}."
+        )
+      end
+      raw ||= ""
       if PATHSPEC_CONFIG_OPTIONS.includes?(key)
         JSON::Any.new(raw.split(':').reject(&.empty?).map { |part| JSON::Any.new(expand_home(part.strip)) })
       elsif (boolean_default = BOOLEAN_CONFIG_DEFAULTS[key]?)
@@ -96,6 +123,21 @@ module Krikri
       else
         JSON::Any.new(raw)
       end
+    end
+
+    # ansible-core's own config label (config/manager.py's _get_config_label):
+    # the option name repr, plus the plugin's name and type when the lookup
+    # carried plugin_type/plugin_name kwargs. The unknown-option failure
+    # names exactly this, so a plugin-scoped typo keeps real's wording.
+    private def self.config_option_label(name : String, plugin_kwargs : Hash(String, String)) : String
+      label = "'#{name}'"
+      plugin_type = plugin_kwargs["plugin_type"]?.try(&.strip).presence
+      return label unless plugin_type
+      label += " for"
+      if plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
+        label += " '#{plugin_name}'"
+      end
+      label + " #{plugin_type} plugin"
     end
 
     # Ansible's file-family lookups run the term through os.path.expanduser
@@ -238,11 +280,16 @@ module Krikri
     # lookup('sequence', 'start=1 end=5 stride=1 format=web%02d') - same
     # logic as ExpressionEvaluator's own #evaluate_sequence_lookup,
     # returning a real Array(String) here instead of JSON array text.
+    # The first token may also be the plugin's own shortcut form
+    # (`[start-]end[/stride][:format]`: '5', '2-10/2', '4:host%02d'), which
+    # the sanity check needs parsed to tell a real range from an invalid one.
     private def self.sequence_options(tokens : Array(String)) : Hash(String, String)
       opts = Hash(String, String).new
-      if tokens[0]? && !tokens[0].includes?('=') && (range_match = tokens[0].match(/^(\d+)-(\d+)$/))
-        opts["start"] = range_match[1]
-        opts["end"] = range_match[2]
+      if tokens[0]? && !tokens[0].includes?('=') && (shortcut = tokens[0].match(/^(?:(\d+)-)?(\d+)(?:\/(\d+))?(?::(.+))?$/))
+        opts["start"] = shortcut[1] if shortcut[1]?
+        opts["end"] = shortcut[2]
+        opts["stride"] = shortcut[3] if shortcut[3]?
+        opts["format"] = shortcut[4] if shortcut[4]?
         tokens = tokens[1..]
       end
       tokens.each do |token|
@@ -250,6 +297,47 @@ module Krikri
         opts[key] = val unless sep.empty?
       end
       opts
+    end
+
+    # ansible-core's sequence plugin sanity_check(): the same checks in the
+    # same order, so both engines fail an impossible range with the plugin's
+    # own wording. Returns the message to fail with, or nil when the
+    # expression is valid - a caller then treats count=0/stride=0 as an
+    # empty sequence, which real does not consider an error.
+    def self.sequence_sanity_error(start : Int32, stride : Int32, count : Int32?, finish : Int32?, format : String?) : String?
+      if count.nil? && finish.nil?
+        return "must specify count or end in with_sequence"
+      elsif !count.nil? && !finish.nil?
+        return "can't specify both count and end in with_sequence"
+      end
+      return nil if count == 0 || stride == 0
+
+      effective_end = if (cnt = count)
+                        start + cnt * stride - 1
+                      elsif (fin = finish)
+                        fin
+                      else
+                        return nil
+                      end
+      if stride > 0 && effective_end < start
+        return "to count backwards make stride negative"
+      end
+      if stride < 0 && effective_end > start
+        return "to count forward don't make stride negative"
+      end
+      if (fmt = format) && fmt.count('%') != 1
+        return "bad formatting string: #{fmt}"
+      end
+      nil
+    end
+
+    # The plugin's range length after sanity_check: count when given, else
+    # the closed range start..end stepped by stride (nil only when neither
+    # was given, which sanity_check already rejected).
+    def self.sequence_total(start : Int32, stride : Int32, count : Int32?, finish : Int32?) : Int32?
+      return count if count
+      return nil unless finish
+      ((finish - start) // stride) + 1
     end
 
     def self.sequence_lookup(raw_arg : String) : Array(String)
@@ -261,11 +349,120 @@ module Krikri
       finish = opts["end"]?.try(&.to_i)
       format = opts["format"]?
 
-      total = count || (finish ? ((finish - start) // stride) + 1 : 1)
-      return [] of String if total < 0
+      if message = sequence_sanity_error(start, stride, count, finish, format)
+        raise PythonLookupRunner::LookupError.new("The lookup plugin 'sequence' failed: #{message}")
+      end
+      return [] of String if count == 0 || stride == 0
 
+      total = sequence_total(start, stride, count, finish) || return [] of String
       values = (0...total).map { |i| start + i * stride }
       format ? values.map { |v| (format % v) rescue v.to_s } : values.map(&.to_s)
+    end
+
+    # Raised with the real plugin's own wording when no character class is
+    # left to draw from; each engine wraps it as
+    # "The lookup plugin 'community.general.random_string' failed: ...".
+    class RandomStringError < Exception
+    end
+
+    # community.general's random_string lookup (pinned release 12.5.0),
+    # shared by every template engine because the plugin runs on the
+    # CONTROLLER. *opts* carries the call's keyword arguments already
+    # evaluated to text. Reproduces the plugin's generation pipeline: build
+    # the character pool from the upper/lower/numbers/special flags, draw
+    # the guaranteed-minimum characters FIRST (min_numeric/min_lower/
+    # min_upper/min_special, in that fixed order), fill the rest from the
+    # full pool, shuffle (only when unseeded - the real plugin skips the
+    # shuffle when seed= is given, leaving min_* characters clustered at the
+    # front, a documented quirk this replicates), then optional base64.
+    def self.random_string_generate(opts : Hash(String, String)) : String
+      length = opts["length"]?.try(&.to_i?) || 8
+      seed = opts["seed"]?
+      rng = seed ? Random.new(seed.hash) : nil
+      pick = ->(n : Int32) {
+        r = rng
+        r ? r.rand(n) : Random::Secure.rand(n)
+      }
+
+      char_classes = random_string_char_classes(opts)
+      available_chars_set, values = random_string_pool_and_minimums(opts, char_classes, pick)
+
+      values += draw_random_chars(pick, available_chars_set, length - values.size)
+      # Only reached when seed is nil (the `unless seed` guard) - rng is
+      # always nil there too, so this always shuffles with a fresh RNG.
+      values = values.chars.shuffle!(Random.new).join unless seed
+      random_string_flag(opts, "base64", false) ? Base64.strict_encode(values) : values
+    end
+
+    # The four base character-class pools for #random_string_generate, with
+    # ignore_similar_chars: filtering already applied (matching the real
+    # plugin's ordering - this filtering happens BEFORE
+    # override_special/override_all are ever considered, so an override
+    # bypasses it entirely, same as the real plugin's own
+    # `special_chars = override_special` REPLACING the filtered value).
+    private def self.random_string_char_classes(opts : Hash(String, String)) : Tuple(String, String, String, String)
+      number_chars = "0123456789"
+      lower_chars = "abcdefghijklmnopqrstuvwxyz"
+      upper_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      special_chars = "!\\\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+      return {number_chars, lower_chars, upper_chars, special_chars} unless random_string_flag(opts, "ignore_similar_chars", false)
+
+      similar = opts["similar_chars"]? || "il1LoO0"
+      {number_chars.delete(similar), lower_chars.delete(similar), upper_chars.delete(similar), special_chars.delete(similar)}
+    end
+
+    # override_all: bypasses everything below it (upper:/lower:/
+    # numbers:/special:/override_special:/min_*) entirely, matching the real
+    # plugin's own `if override_all: ... else: ...` shape - nothing in this
+    # branch runs at all when it's set, min_* draws included. Returns
+    # {available_chars_set, values-drawn-so-far}.
+    private def self.random_string_pool_and_minimums(opts : Hash(String, String), char_classes : Tuple(String, String, String, String), pick : Proc(Int32, Int32)) : Tuple(String, String)
+      if override_all = opts["override_all"]?.presence
+        return {override_all, ""}
+      end
+
+      number_chars, lower_chars, upper_chars, special_chars = char_classes
+      special_chars = opts["override_special"]?.presence || special_chars
+
+      available_chars_set = String.build do |io|
+        io << upper_chars if random_string_flag(opts, "upper", true)
+        io << lower_chars if random_string_flag(opts, "lower", true)
+        io << number_chars if random_string_flag(opts, "numbers", true)
+        io << special_chars if random_string_flag(opts, "special", true)
+      end
+
+      minimums = {
+        {number_chars, "min_numeric"}, {lower_chars, "min_lower"},
+        {upper_chars, "min_upper"}, {special_chars, "min_special"},
+      }
+      values = String.build do |io|
+        minimums.each do |(pool, key)|
+          io << draw_random_chars(pick, pool, opts[key]?.try(&.to_i?) || 0)
+        end
+      end
+
+      {available_chars_set, values}
+    end
+
+    # One guaranteed-minimum/remainder draw for #random_string_generate.
+    # Mirrors the real plugin's get_random(): an empty pool raises
+    # ("Available characters cannot be None, please change constraints")
+    # BEFORE the count check, so a negative/zero count still raises when the
+    # pool itself is empty (all four class flags false with nothing to draw
+    # from), while a zero count against a live pool draws nothing.
+    private def self.draw_random_chars(pick : Proc(Int32, Int32), pool : String, count : Int32) : String
+      raise RandomStringError.new("Available characters cannot be None, please change constraints") if pool.empty?
+      return "" if count <= 0
+      String.build(count) { |io| count.times { io << pool[pick.call(pool.size)] } }
+    end
+
+    # Ansible-style boolean coercion for a random_string keyword's evaluated
+    # text (a bare `true` variable renders "True"/"False" via format_value,
+    # so both cases must be accepted).
+    private def self.random_string_flag(opts : Hash(String, String), key : String, default : Bool) : Bool
+      raw = opts[key]?
+      return default unless raw
+      raw.downcase.in?("true", "1", "yes", "on")
     end
 
     # lookup('csvfile', 'key file=data.csv delimiter=, col=1') - same
