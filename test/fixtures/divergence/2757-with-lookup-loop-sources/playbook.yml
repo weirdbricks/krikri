@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: no
+  tasks:
+    - debug: msg="{{ item }}"
+      with_cartesian: [[1,2], ['a','b']]
+    - debug: msg="{{ item }}"
+      with_flattened: [[1,2], [3]]

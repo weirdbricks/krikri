@@ -2851,9 +2851,16 @@ module Krikri
         sources << loop_template
       end
       {% for field in %w[loop_fileglob loop_file loop_first_found loop_first_found_paths
-                        loop_flattened loop_nested_sources loop_together_sources loop_filetree] %}
+                        loop_nested_sources loop_together_sources loop_filetree] %}
         task.{{ field.id }}.try(&.each { |source| sources << source })
       {% end %}
+      # loop_flattened's sources keep their YAML shape; only the string
+      # ones are template source (a literal nested list is data).
+      task.loop_flattened.try(&.each do |source|
+        if str = source.as_s?
+          sources << str
+        end
+      end)
       if subelements_list = task.loop_subelements_list
         sources << subelements_list
       end

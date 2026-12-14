@@ -626,11 +626,15 @@ module Krikri
     # (loop_scalar_flatten_spec.cr).
     property? loop_template_array_wrapped : Bool = false
     # with_community.general.flattened sources, kept as their raw task
-    # strings. Each is ordinarily a `{{ some_list_var }}` reference to a
+    # values. Each is ordinarily a `{{ some_list_var }}` reference to a
     # list; like loop_fileglob/loop_first_found they can only be resolved at
     # execution time once the variable context exists, so the parser stores
-    # them verbatim and TaskExecutor flattens the resolved lists.
-    property loop_flattened : Array(String)?
+    # them verbatim and TaskExecutor flattens the resolved lists. A literal
+    # nested list term (`with_flattened: [[1,2], [3]]`) keeps its YAML
+    # shape because the flattened lookup RECURSES into it - flattening the
+    # serialized "[1, 2]" text instead bound two strings as loop items
+    # where real iterates 1, 2, 3 (issue #2757).
+    property loop_flattened : Array(JSON::Any)?
     # with_nested: given as an array whose entries include one or more
     # `{{ ... }}`-templated scalars (the classic
     # `with_nested: ["{{ users }}", "{{ groups }}"]` shape). The cartesian
@@ -6918,10 +6922,14 @@ module Krikri
         # keyword, just for a real, spelled-correctly one. One templated
         # source is still exactly one source, so it's wrapped in a
         # one-element array rather than needing a separate code path.
+        # Sources keep their parsed YAML shape (a string, or a literal
+        # nested list/dict the flattened lookup recurses into) - only the
+        # shape, never a re-rendered value, so the executor can still tell
+        # a template string from literal data.
         task.loop_flattened = if arr = with_flattened.as_a?
-                                arr.map { |item| safe_yaml_to_string(item) }
+                                arr.map { |item| JSON.parse(item.to_json) }
                               else
-                                [safe_yaml_to_string(with_flattened)]
+                                [JSON.parse(with_flattened.to_json)]
                               end
       elsif with_subelements = task_hash["with_subelements"]?.try(&.as_a?)
         first_subelements_term = with_subelements[0]?
