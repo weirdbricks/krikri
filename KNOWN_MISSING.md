@@ -403,6 +403,11 @@ plugins are therefore never EXECUTED, so their own output lines (and any behavio
 custom stdout callback named via `ANSIBLE_STDOUT_CALLBACK`) are missing from the run. Listing modes
 (`--syntax-check`/`--list-*`) print no callback warning, matching upstream. Consequences:
 
+- `profile_tasks` is matched by NAME (`krikri-playbook.cr`'s callbacks-enabled loop) without first
+  checking that its source resolves, unlike the warn-and-skip path above, which asks
+  `CallbackPluginLoader.find_source`. On a controller without ansible.posix installed, real prints
+  `[WARNING]: Skipping callback plugin 'ansible.posix.profile_tasks', unable to load` and produces
+  no timing blocks, while krikri enables the emulation and prints them. Tracked as issue #2829.
 - `profile_tasks`' own config surface is not implemented: `PROFILE_TASKS_TASK_OUTPUT_LIMIT` stays
   at the default 20 rows, `PROFILE_TASKS_SORT_ORDER` stays at the default descending, and
   `PROFILE_TASKS_SUMMARY_ONLY` is not honored. The -vv+ per-row `task path:` line under each recap
@@ -482,15 +487,20 @@ Confirmed against 2.21.6 with an `ns.col.colvars` plugin (see the
 `2822-constructed-custom-vars-plugins` corpus NOTES). Decided 2026-12-14.
 
 
-### `ansible.cfg` is read for seven settings only; the rest still comes from `ANSIBLE_*` vars and play vars
+### `ansible.cfg` is read for fifteen keys; every other setting is env-var or play-var only
 
 - krikri locates `ansible.cfg` the way Ansible does (`$ANSIBLE_CONFIG`, `./ansible.cfg`,
-  `~/.ansible.cfg`, `/etc/ansible/ansible.cfg`) and reads exactly the settings whose absence
-  changes a run's outcome rather than its decoration: `[defaults] inventory`, `roles_path`,
-  `library`, `collections_path`, `remote_user`, `deprecation_warnings` and
-  `[ssh_connection] ssh_args`, plus their env forms (`ANSIBLE_INVENTORY`, `ANSIBLE_ROLES_PATH`,
-  `ANSIBLE_LIBRARY`, `ANSIBLE_COLLECTIONS_PATH`, `ANSIBLE_REMOTE_USER`,
-  `ANSIBLE_DEPRECATION_WARNINGS`, `ANSIBLE_SSH_ARGS`), which outrank the file. Env var > ini >
+  `~/.ansible.cfg`, `/etc/ansible/ansible.cfg`) and reads fifteen keys, the ones whose absence
+  changes a run's outcome or output rather than its decoration: `[defaults] inventory`,
+  `roles_path`, `library`, `collections_path`, `callback_plugins`, `callbacks_enabled`,
+  `stdout_callback`, `remote_user`, `deprecation_warnings`, `forks`, `host_key_checking` and
+  `poll_interval`, `[ssh_connection] ssh_args` and `host_key_checking`, and
+  `[inventory] enable_plugins`. Each also has its env form (`ANSIBLE_INVENTORY`,
+  `ANSIBLE_ROLES_PATH`, `ANSIBLE_LIBRARY`, `ANSIBLE_COLLECTIONS_PATH`,
+  `ANSIBLE_CALLBACK_PLUGINS`, `ANSIBLE_CALLBACKS_ENABLED`, `ANSIBLE_STDOUT_CALLBACK`,
+  `ANSIBLE_REMOTE_USER`, `ANSIBLE_DEPRECATION_WARNINGS`, `ANSIBLE_FORKS`,
+  `ANSIBLE_HOST_KEY_CHECKING`/`ANSIBLE_SSH_HOST_KEY_CHECKING`, `ANSIBLE_POLL_INTERVAL`,
+  `ANSIBLE_SSH_ARGS`, `ANSIBLE_INVENTORY_ENABLED`), which outranks the file. Env var > ini >
   default, and a relative ini path resolves against the config file's own directory, as Ansible's
   `ConfigManager` does.
 - `deprecation_warnings` is the one read for its decoration: it is the switch ansible's own
@@ -500,16 +510,18 @@ Confirmed against 2.21.6 with an `ns.col.colvars` plugin (see the
   result's `deprecations` list is untouched.
 - Every OTHER ini key is still ignored. Seen in practice: `[defaults] inject_invocation = True`
   (2.21's default is off; real then echoes `invocation`, krikri does not - the #909/#910 repro
-  shape), `stdout_callback`, `callbacks_enabled` and the `profile_tasks` knobs.
+  shape), the `fact_caching*` keys (the cache reader is env-only, `src/krikri/fact_cache.cr`),
+  `[defaults] gathering`, and the `profile_tasks` knobs.
 - The same switches do work through their environment variable (`ANSIBLE_INJECT_INVOCATION`,
-  `ANSIBLE_STDOUT_CALLBACK`, `ANSIBLE_CALLBACKS_ENABLED`, ...) or a play var where Ansible has one
-  (`ansible_inject_invocation`); those are what krikri reads.
+  `ANSIBLE_CACHE_PLUGIN`, `ANSIBLE_GATHERING`, ...) or a play var where Ansible has one
+  (`ansible_inject_invocation`); those are what krikri reads where the ini tier is unsupported.
 - No general INI parser is planned: the file's key/merge semantics are a large surface for settings
-  that mostly have an env-var equivalent. The seven above were added because dropping them made a
+  that mostly have an env-var equivalent. The fifteen above were added because dropping them made a
   playbook target the wrong inventory, lose its roles/modules or open ssh as the wrong user
-  (issue #1478), printed output a project had explicitly turned off (issue #1660), or searched
-  collection roots ansible does not (issue #2010).
-  Decided 2026-11-07, amended 2026-11-17, 2026-11-20 and 2026-11-28.
+  (issue #1478), printed output a project had explicitly turned off (issue #1660), searched
+  collection roots ansible does not (issue #2010), accepted an unknown host key a project refused
+  (issue #1682), or polled async tasks on a different cadence (issue #2196).
+  Decided 2026-11-07, amended 2026-11-17, 2026-11-20, 2026-11-28 and 2026-12-14.
 
 
 ### Output-parity tiers: the cosmetic warning tier is best-effort, not a divergence to fix
@@ -540,8 +552,6 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
 2.21.6 (checked with `scripts/output_parity.sh` and the per-module
 `krikri-playbook-generator`). The known exceptions:
 
-- Python interpreter-discovery warnings (`Host ... is using the discovered Python interpreter ...`):
-  krikri has no interpreter to discover.
 - Random per real run: temp file/dir names, string-set order (`union`/`intersect`/... on lists of
   strings) when no `PYTHONHASHSEED` is pinned, and the order of several invalid options in one
   error message. Integer set order *is* reproduced, and so is string set order under
@@ -690,19 +700,33 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   2.x-shaped comparison target, and this project's sub-1.0 version would make every such min-version
   check fail unconditionally. It will not drift to match whatever is locally installed.
 
-### krikri never consults an installed ansible-core or collections tree
+### krikri's name resolution never consults an installed ansible-core or collections tree
 
-- Decided 2026-11-18. krikri has **no runtime dependency on an Ansible installation** and its
-  behavior is identical whether or not ansible-core/collections are present on the controller.
-  Module-name resolution (the builtin name/redirect tables, each captured collection's plugin file
-  tree), the pinned per-module collection release, the action-plugin inventory and the
+- Decided 2026-11-18. krikri has **no runtime dependency on an Ansible installation** for reference
+  data, and its decisions are identical whether or not ansible-core/collections are present on the
+  controller. Module-name resolution (the builtin name/redirect tables, each captured collection's
+  plugin file tree), the pinned per-module collection release, the action-plugin inventory and the
   `ansible.module_utils` deprecation events all come from krikri's own baked tables
   (`src/krikri/builtin_module_names_data.cr`, `src/krikri/collection_runtime_data.cr`, generated by
-  `scripts/gen_builtin_runtime_data.py` and `scripts/gen_collection_runtime_data.py`). Nothing in
-  `src/` scans an installed ansible-core or `ansible_collections` tree. Executing python plugins is
-  NOT reference data and still reads the environment: a role's/playbook's `library/*.py` module, a
+  `scripts/gen_builtin_runtime_data.py` and `scripts/gen_collection_runtime_data.py`). No
+  name-resolution, version or deprecation answer reads an installed ansible-core or
+  `ansible_collections` tree.
+- The one scan of installed `ansible_collections` trees is for python plugin EXECUTION, not
+  reference data:
+  `CollectionIndex.roots` (`src/krikri/collection_index.cr:156`) adds an `ansible_collections`
+  subtree found under `/usr/lib/python3*`, `/usr/local/lib/python3*`, `/opt`,
+  `~/.local/lib/python3*/site-packages` and the configured collection paths, so an executed
+  module's/plugin's `from ansible_collections.ns.coll...` and `ansible.module_utils` imports
+  resolve (see `PythonModuleRunner#collection_search_roots`). Executing python plugins is NOT
+  reference data and still reads the environment: a role's/playbook's `library/*.py` module, a
   collection's python plugin, and the `ansible.module_utils` imports those executed modules resolve
   all run through the target's `python3`.
+- The same rule cuts the other way for names that exist ONLY in an installed collection. Role
+  lookup searches the playbook-adjacent `collections/` tree plus `collections_paths`, and module
+  lookup additionally reads the playbook-adjacent collection tree, so an installed tree real's
+  `COLLECTIONS_SCAN_SYS_PATH` finds (a pip or user site-packages collection) is not a name source
+  here: real resolves the role/module, krikri reports role-not-found or an unresolvable module.
+  Live case tracked as issue #2831.
 - Consequences, all accepted:
   - **Refusal parity is gone where real's own installed set decides.** Real refuses a whole
     playbook at load (rc=4, zero tasks) for a module name it cannot resolve on the controller it
@@ -816,19 +840,26 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   borderline security-sensitive (fail hard vs. silently proceed on a masking edge case), not a
   clear-cut behavioral bug. Deliberately left unfixed - a human should decide, not an automated pass.
 
-### Role-private custom `action_plugin`s are not supported (module execution is; action plugins are not)
+### Role-private custom `action_plugin`s run through the controller's own python3, with a bounded API
 
-- Found via the `amtega.*` Galaxy collection (~28 roles), which depend on `amtega.check_platform`'s
-  role-private `action_plugins/_check_platform.py`, and via `yourlabs.remember` (issue #669), whose
-  role-private `action_plugins/remember.py` is the task's only implementation (its `library/remember.py`
-  is empty) - a real `ActionBase` subclass running on the
-  controller with access to `action_loader`, `templar` and `connection` internals. Role-private
-  `library/*.py` custom **modules** already run here; custom **action plugins** are different in kind -
-  controller-side Python reaching into Ansible's own plugin-loading/templating/connection APIs, meant
-  to run inside a `ansible-core` process rather than be dispatched to a target.
-- Supporting them means either embedding a real Python interpreter with equivalent internal APIs or
-  building a bespoke API surface with no other use, for an extension point most Galaxy roles never
-  ship. Decision: krikri reports the plugin name as an unimplemented module rather than skipping.
+- A role's (or the playbook's) `action_plugins/<name>.py` is resolved ahead of a same-named module
+  and RUNS on the controller (`src/krikri/python_action_runner.cr`): gzm55.local_ssh_known_hosts
+  ships one beside an empty `library/` placeholder (issue #519), amtega.check_platform's
+  `_check_platform` has no module at all (issue #411), and yourlabs.remember's `remember.py` is the
+  task's only implementation (issue #669). The file is handed to the controller's `python3`, which
+  imports the real `ansible.plugins.action.ActionBase`, loads the plugin and instantiates
+  `ActionModule` with stub task/connection/play_context objects and a real `Templar` over the task's
+  vars; its `run(task_vars=...)` return dict IS the task result, including `failed`/`changed`
+  backfill and the action-level error shapes. A plugin that calls `self._execute_module(...)` is
+  answered through this engine's own module dispatch, so the inner module really runs on the target
+  (issue #399). A playbook-adjacent collection's `plugins/action/<name>.py` takes the same path
+  (issue #2821).
+- Deliberate limits: this needs a controller `python3` that can import the `ansible` package, and
+  the stub objects carry only the `ActionBase`/play-context API surface the plugins in scope use, so
+  a plugin reaching into connection internals the stubs do not model fails. When python3 or the
+  package is missing the task keeps the historical
+  `role-local Python action plugin (...) is not supported by krikri` failure instead of the
+  plugin's own verdict; a plugin that raises fails the task with its own error, like real.
 
 ### Python connection plugins are resolved but not executed (their tasks fail)
 
@@ -864,9 +895,12 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   one `keep_keys`, one `counter` and zero for `dict_kv`/`groupby_as_dict`/`remove_keys`/`replace_keys`/
   `lists_*`, while the same search for `dict2items` matches hundreds of genuine roles. Decision: none
   go in a backlog on spec; each is implemented on first live hit by a benchmark role.
-- **ansible-core builtins** are effectively fully covered - the only absent names are `random`,
-  `rejectattr` (deliberately excluded from `KNOWN_FILTER_NAMES`), `groupby`, and the Windows-only
-  `win_basename`/`win_dirname`/`win_splitdrive`.
+- **ansible-core builtins** are fully covered: every name in the `KNOWN_FILTER_NAMES` registry
+  dispatches (pinned by `conditional_filter_prepass_test.cr`), and the Jinja2-native names ansible
+  exposes are implemented too, including `random` (bit-exact CPython `random.Random` for the same
+  seed), `rejectattr`, `groupby` and the Windows-only
+  `win_basename`/`win_dirname`/`win_splitdrive` (ntpath semantics,
+  `src/krikri/variable_substitutor/filter_core.cr`).
 
 ### Init systems and package managers
 
@@ -887,43 +921,45 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
 
 ### Narrowly-scoped module ports removed (issue #1753)
 
-Twelve ports were removed deliberately, not lost: `community.general.zypper`,
-`community.general.zypper_repository`, `community.rabbitmq.rabbitmq_plugin`,
+Twelve ports were removed deliberately in 2026-11, not lost. Six remain removed:
 `community.rabbitmq.rabbitmq_user`, `community.general.java_cert`,
-`community.general.maven_artifact`, `community.general.pacman`, `community.general.pkgng`,
-`community.general.snap`, `community.general.elasticsearch_plugin` and
-`community.general.deploy_helper`. (`community.general.zfs` was removed with
-them and came back as a full port with issue #2531, and
-`community.general.zypper_repository` the same way with issue #2636; see
-`plugins/zfs.cr` and `plugins/zypper_repository.cr`.) Each existed only to
-close one confirmed divergence, all of them on hosts or branches unrelated to
-the Ubuntu/RHEL-family targets this engine supports (SUSE/Arch/FreeBSD package
-managers, bare-metal ZFS management, Java/Maven tooling, Capistrano layouts,
-Elasticsearch installers). Keeping them cost ~3.4k plugin LOC, ~1.9k test LOC and
-their divergence-corpus cases for seconds of build time, so the trade-off went the other way. A
-playbook using one of them now takes the normal unreachable/unavailable-module path: a graceful
-per-task skip plus the corresponding `unreachable unavailable module` exit-code contribution. The
-builtin-namespace redirects that used to map `ansible.builtin.`/`ansible.legacy.` spellings of
-zypper, zypper_repository, pacman and pkgng onto their collection modules went with them.
-`community.general.snap` was the one removal that turned out to be wrong (issue #1775): snap is
-Ubuntu's own package manager and snap.py supports check mode, so babisk.kubectl's task ran under
-`--check` on a host this engine targets where krikri skipped it. The port and its
-`ansible.builtin.snap`/`ansible.legacy.snap` redirects are back in `plugins/snap.cr`.
-`community.general.zypper` came back as a probe-only port for the same class of reason (issue #1850,
-billyrayvalentine.susefirewall on rocky): real RUNS it under `--check` and the missing binary is a
-task failure, which the skip could not reproduce. See `plugins/zypper.cr` and the probe-only entry
-later in this file. `community.rabbitmq.rabbitmq_plugin` came back that way too (issue #2228,
-mrlesmithjr.rabbitmq on rocky, which this engine does target): real runs the collection module and its
-`get_bin_path("rabbitmq-plugins", required=True)` probe is a task failure that stops the host, where
-the skip let the whole rest of the role run. It then became a full port with issue #2631, because a
-probe-only port answers a plain ok on every host that HAS `rabbitmq-plugins` (real lists the enabled
-plugins and enables/disables each one); see `plugins/rabbitmq_plugin.cr`.
-`community.rabbitmq.rabbitmq_user` stays unported - this round never reached it.
-`community.general.zfs` came back as a full port with issue #2531: real runs
-the module (check-mode supported), so the unavailable-module skip diverged on
-every invocation, not only at the binary probe. The port mirrors the real
-module's constructor probe, create/clone/snapshot/destroy argv, property
-diff and result shape; see `plugins/zfs.cr`.
+`community.general.maven_artifact`, `community.general.pacman`, `community.general.pkgng` and
+`community.general.elasticsearch_plugin`. Each existed only to close one confirmed divergence, all
+of them on hosts or branches unrelated to the Ubuntu/RHEL-family targets this engine supports
+(Java/Maven tooling, Capistrano layouts, Elasticsearch installers, and package or platform
+managers outside the supported families). Keeping all twelve cost ~3.4k plugin LOC, ~1.9k test LOC
+and their divergence-corpus cases for seconds of build time, so the trade-off went the other way. A
+playbook using one of the six still removed takes the normal unreachable/unavailable-module path: a
+graceful per-task skip plus the corresponding `unreachable unavailable module` exit-code
+contribution. The builtin-namespace redirects that used to map
+`ansible.builtin.`/`ansible.legacy.` spellings of pacman and pkgng onto their collection modules
+went with them.
+
+The other six came back, each because a live role showed the skip was wrong:
+- `community.general.snap` (issue #1775): snap is Ubuntu's own package manager and snap.py
+  supports check mode, so babisk.kubectl's task ran under `--check` on a host this engine targets
+  where krikri skipped it. Full port, with its `ansible.builtin.snap`/`ansible.legacy.snap`
+  redirects, in `plugins/snap.cr`.
+- `community.general.zypper` (issue #1850, billyrayvalentine.susefirewall on rocky): real RUNS it
+  under `--check` and the missing binary is a task failure, which the skip could not reproduce.
+  Probe-only port; the probe-only entry later in this file says what it does and does not cover.
+- `community.rabbitmq.rabbitmq_plugin` (issue #2228, mrlesmithjr.rabbitmq on rocky, then issue
+  #2631): its `get_bin_path("rabbitmq-plugins", required=True)` probe is a task failure that stops
+  the host, where the skip let the rest of the role run. The probe-only version then answered a
+  plain ok on every host that HAS `rabbitmq-plugins`, so it became a full port
+  (`plugins/rabbitmq_plugin.cr`).
+- `community.general.zfs` (issue #2531): real runs the module (check-mode supported), so the
+  unavailable-module skip diverged on every invocation, not only at the binary probe. The port
+  mirrors the real module's constructor probe, create/clone/snapshot/destroy argv, property diff
+  and result shape (`plugins/zfs.cr`).
+- `community.general.zypper_repository` (issue #2636): real runs the module and its
+  `get_bin_path("zypper", required=True)` probe, and refuses it in check mode with the
+  module-does-not-support-check-mode line, neither of which a conditional skip reproduces. Full
+  port (`plugins/zypper_repository.cr`).
+- `community.general.deploy_helper` (issue #2003, mbaran0v.ansible_role_prometheus_nginxlog_exporter):
+  ansible-core 2.21 redirects the bare and builtin spellings to this collection module and real
+  RUNS it, producing the `deploy_helper` fact the role's next task builds on. Full port
+  (`plugins/deploy_helper.cr`, commit 68a5f2106).
 
 ### `community.libvirt.virt_net`'s facts/info omit `dhcp_leases` (issue #2635)
 
@@ -986,20 +1022,27 @@ diff and result shape; see `plugins/zfs.cr`.
   that role over a local connection for issue #1908, the same divergence re-filed: there is nothing
   to match, because the crash comes from a plugin patching ansible's own controller classes at an
   arity this engine does not have.
-- **Arbitrary-Python-module support is scoped to role-private `library/*.py` sources** (plus the
-  playbook-adjacent `library/`): a module with a resolvable source RUNS on the target with the
-  target's own python3 through the py_module plugin. Still cut: a module reference with NO library
-  source anywhere (parse-time warning, and exit 4 for a reachable one - Ansible's own code for refusing
-  a playbook it can't resolve a module for) and every THIRD-PARTY COLLECTION module (next bullet),
-  which lives inside installed collections rather than in the playbook tree the runner can see. The
-  exit-status half stays divergent for source-less modules: WHICH TASKS RUN differs (Ansible refuses at
-  parse time and runs nothing; this engine runs the rest of the play), not the exit status a caller
-  sees.
-- **Third-party COLLECTION modules and filters, same cut** (e.g. the `bodsch.*` author's
-  `bodsch.core`/`bodsch.systemd` collections): Ansible runs these as ordinary Python, so a MODULE
-  reference reports "unavailable modules" and skips the task while a FILTER reference fails with
-  Ansible's own "No filter named 'x'." rather than silently passing the operand through un-filtered.
-  Every `bodsch.*` role calls at least one of these, so that author's roles keep diverging by design.
+- **Arbitrary-Python-module support reads sources from the playbook tree, never from installed
+  collections**: a module with a resolvable source RUNS on the target with the target's own python3
+  through the py_module plugin. The sources are a role's own `library/` (any file basename, matching
+  Ansible's legacy module finder), every role loaded this run, the playbook-adjacent `library/`,
+  the configured `[defaults] library`/`ANSIBLE_LIBRARY` path, and a module file in the
+  playbook-adjacent `collections/ansible_collections/` tree (an FQCN, or a bare name one of the
+  task's `collections:` scope answers). Still cut: a module reference with NO source anywhere
+  (parse-time warning, and exit 4 for a reachable one - Ansible's own code for refusing a playbook
+  it can't resolve a module for) and every module that lives only inside an INSTALLED collection
+  (next bullet). The exit-status half stays divergent for source-less modules: WHICH TASKS RUN
+  differs (Ansible refuses at parse time and runs nothing; this engine runs the rest of the play),
+  not the exit status a caller sees.
+- **Installed collections and collection filters, same cut** (e.g. the `bodsch.*` author's
+  `bodsch.core`/`bodsch.systemd` collections): Ansible runs these as ordinary Python from the
+  installed tree, so a MODULE reference there reports "unavailable modules" and skips the task
+  (real runs it; this is the not-found direction of issue #2831), while a FILTER reference fails
+  with Ansible's own "No filter named 'x'." rather than silently passing the operand through
+  un-filtered (`PythonFilterRunner` is scoped to role/playbook `filter_plugins/`, so a collection's
+  `plugins/filter/` is not executed here, adjacent tree included). A module whose source sits in the
+  playbook-adjacent collection tree DOES run, like a role's own `library/` file. Every `bodsch.*`
+  role calls at least one of these, so that author's roles keep diverging by design.
 
 ### Fact caching
 
@@ -1023,10 +1066,22 @@ diff and result shape; see `plugins/zfs.cr`.
   pickle in an unsupported shape is preserved: a file that does not start with the `PROTO` opcode
   (a `jsonfile` entry left behind by a backend switch) or one that is truncated / not a mapping is
   replaced, so a bad entry heals instead of wedging the host forever.
-- **A corrupt cache file aborts the run in ansible but is only a miss here.** ansible raises
-  `[ERROR]: Error while accessing the cache file '<path>': ...` and exits 1 (deleting the entry on
-  its `ValueError` path, which covers jsonfile; a corrupt pickle is left in place); krikri
-  re-gathers and writes a fresh entry. Deliberate: a cache must never fail a play.
+- **The cache settings come from `ANSIBLE_*` env vars only.** `ANSIBLE_CACHE_PLUGIN`,
+  `ANSIBLE_CACHE_PLUGIN_CONNECTION`, `ANSIBLE_CACHE_PLUGIN_TIMEOUT` and
+  `ANSIBLE_CACHE_PLUGIN_PREFIX` are honored; the `[defaults] fact_caching*` ini keys are not read,
+  even though krikri reads other `ansible.cfg` keys (`src/krikri/fact_cache.cr:8-10`). A project
+  whose only cache configuration is in `ansible.cfg` therefore runs uncached here.
+- **A corrupt cache file aborts the run in ansible but is only a miss here.** Live-verified against
+  2.21.6 with a corrupted `jsonfile` entry: real prints
+  `[WARNING]: error in 'jsonfile' cache plugin while trying to read <path> :
+  b'Expecting value: ...'. Most likely a corrupt file, so erasing and failing.`,
+  deletes the entry and exits 1 with `[ERROR]: The cache file <path> was corrupt, or did not
+  otherwise contain valid data. It has been removed, so you can re-run your command now.` (the
+  `ValueError` branch, which covers jsonfile). A pickle that fails to load takes the generic
+  `[ERROR]: Error while accessing the cache file '<path>'.` branch instead, exits 1 and is left in
+  place. krikri re-gathers and writes a fresh entry either way (except for a structurally valid
+  pickle in an unsupported shape, which it leaves alone, above). Deliberate: a cache must never
+  fail a play.
 - **Only the play's implicit gather is persisted to the cache.** ansible writes every gathered
   fact layer through `VariableManager.set_host_facts` - a task-level `setup:`/`gather_facts:` or
   `package_facts:` result, and a `set_fact: ... cacheable: true` - so those land in its cache file;
@@ -1512,8 +1567,11 @@ because anyone intends to fix them.
   * `--scp-extra-args` extends the scp command lines in `SSHManager#upload_file`/`#download_file`,
     alongside `--ssh-common-args` (which real applies to scp as well - only `--ssh-extra-args` is
     ssh-only). `PluginManager` also falls back to scp for the plugin-binary push when rsync is missing.
-  * `--sftp-extra-args` is accepted and inert (nothing here ever invokes `sftp`); `--flush-cache` is
-    correct (facts live only in a run-scoped store, so no on-disk cache exists).
+  * `--sftp-extra-args` is accepted and inert (nothing here ever invokes `sftp`). `--flush-cache` is
+    behavioral: before the first play it deletes each inventory host's persisted fact-cache entry,
+    mirroring real's `PlaybookCLI._flush_cache` (real also clears the implicit `localhost` entry;
+    that name is not in this engine's inventory host map, so its entry is left alone). The ad-hoc
+    `krikri` CLI accepts the flag but does not act on it.
   * Short forms match Ansible: `-C` is `--check`, `-D` is `--diff`, `-c` is `--connection`.
     **`-c` previously meant `--check` in this engine and no longer does**, a deliberate breaking change
     so a copied command line behaves the same here. `-d` is kept as an extra alias for `--diff`.
