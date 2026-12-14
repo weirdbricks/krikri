@@ -34,7 +34,7 @@ private def with_user_shims(passwd : String, shadow : String, group : String, ec
   File.write(fake_passwd, passwd)
   File.write(fake_shadow, shadow)
   File.write(fake_group, group)
-  FileUtils.mkdir_p(OLD_HOME)
+  FileUtils.mkdir_p(old_home)
 
   shim = File.join(dir, "shims")
   FileUtils.mkdir_p(shim)
@@ -93,9 +93,9 @@ private def with_user_shims(passwd : String, shadow : String, group : String, ec
 ensure
   FileUtils.rm_rf(dir) if dir
   # The modify path really mkdir -p's the (fake) relocated home.
-  FileUtils.rm_rf(NEW_HOME) if NEW_HOME
-  FileUtils.rm_rf(OLD_HOME) if OLD_HOME
-  FileUtils.rm_rf(MISSING_HOME) if MISSING_HOME
+  FileUtils.rm_rf(new_home)
+  FileUtils.rm_rf(old_home)
+  FileUtils.rm_rf(missing_home)
 end
 
 private def read_calls(log : String) : Array(String)
@@ -118,16 +118,37 @@ private def call_for(log : String, command : String) : String
 end
 
 private EXISTING_USER = "shim-user"
-# Unique per run - an earlier failing attempt must never poison a later
+
+# Every home below lives in the running test's own PluginSpecHelper tmp
+# subtree. As file-scope constants they were shared by every test in this
+# file while with_user_shims' teardown rm_rf'd them after each one, so two
+# tests in parallel fibers raced create-vs-delete (issue #2845).
+private def shim_home(kind : String) : String
+  File.join(PluginSpecHelper.tmp_path("user-shim"), kind)
+end
+
+# Unique per test - an earlier failing attempt must never poison a later
 # one (the modify path really mkdir -p's the new home before chown).
-private NEW_HOME = "/tmp/krikri-shim-new-home-#{Random.rand(1_000_000)}"
+private def new_home : String
+  shim_home("new-home")
+end
+
 # The fake account's passwd home has to EXIST, or ansible's own
 # missing-homedirs tail would have krikri create a real /old/home on
 # every one of these runs (it creates the passwd home when it is absent).
-private OLD_HOME = "/tmp/krikri-shim-old-home-#{Random.rand(1_000_000)}"
+private def old_home : String
+  shim_home("old-home")
+end
+
 # A passwd home that really is absent, for the missing-homedirs cases.
-private MISSING_HOME    = "/tmp/krikri-shim-missing-home-#{Random.rand(1_000_000)}"
-private EXISTING_PASSWD = "shim-user:x:1001:1001:Shim User:#{OLD_HOME}:/bin/bash\n"
+private def missing_home : String
+  shim_home("missing-home")
+end
+
+private def existing_passwd : String
+  "shim-user:x:1001:1001:Shim User:#{old_home}:/bin/bash\n"
+end
+
 private EXISTING_SHADOW = "shim-user:!:19900:0:99999:7::19000:\n"
 private EXISTING_GROUP  = "adm:x:4:shim-user\nsudo:x:27:shim-user\ndocker:x:999:\n"
 private NO_USER         = "root:x:0:0:root:/root:/bin/bash\n"
@@ -161,7 +182,7 @@ describe "user plugin - parameter coverage" do
     end
 
     it "passes -o on a uid CHANGE for an existing user, and nothing when the uid matches" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name" => EXISTING_USER, "uid" => "60001", "non_unique" => "true",
           "_environment" => env,
@@ -169,7 +190,7 @@ describe "user plugin - parameter coverage" do
         expect_ok(result)
         call_for(log, "usermod").must_include("-u 60001 -o")
 
-        with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env2, log2|
+        with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env2, log2|
           result = PluginSpecHelper.run("user", {
             "name" => EXISTING_USER, "uid" => "1001", "non_unique" => "true",
             "_environment" => env2,
@@ -186,7 +207,7 @@ describe "user plugin - parameter coverage" do
     it "passes skeleton as -k and umask as -K UMASK at creation (live-verified shape)" do
       with_user_shims(NO_USER, NO_SHADOW, NO_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
-          "name" => "shim-new", "home" => NEW_HOME,
+          "name" => "shim-new", "home" => new_home,
           "skeleton" => "/etc/skel.custom", "umask" => "027",
           "_environment" => env,
         })
@@ -201,7 +222,7 @@ describe "user plugin - parameter coverage" do
     it "silently drops skeleton/umask when create_home is off (Ansible ignores them there too)" do
       with_user_shims(NO_USER, NO_SHADOW, NO_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
-          "name" => "shim-new", "home" => NEW_HOME,
+          "name" => "shim-new", "home" => new_home,
           "createhome" => "false", "skeleton" => "/etc/skel.custom",
           "umask" => "027", "_environment" => env,
         })
@@ -219,15 +240,15 @@ describe "user plugin - parameter coverage" do
       skel = File.join(Dir.tempdir, "krikri-user-skel-#{Random.rand(1_000_000)}")
       Dir.mkdir(skel)
       begin
-        with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+        with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
           result = PluginSpecHelper.run("user", {
-            "name" => EXISTING_USER, "home" => NEW_HOME,
+            "name" => EXISTING_USER, "home" => new_home,
             "skeleton" => skel, "_environment" => env,
           })
           expect_ok(result)
           cp = call_for(log, "cp")
           cp.must_include(skel)
-          cp.must_include(NEW_HOME)
+          cp.must_include(new_home)
         end
       ensure
         FileUtils.rm_rf(skel)
@@ -244,15 +265,15 @@ describe "user plugin - parameter coverage" do
   # back changed under ansible-playbook and ok here.
   describe "missing home directories" do
     it "creates an existing account's absent passwd home and reports changed without touching usermod" do
-      passwd = "shim-user:x:1001:1001:Shim User:#{MISSING_HOME}:/bin/bash\n"
+      passwd = "shim-user:x:1001:1001:Shim User:#{missing_home}:/bin/bash\n"
       with_user_shims(passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name" => EXISTING_USER, "_environment" => env,
         })
         expect_ok(result)
         result["changed"].as_bool.must_equal(true)
-        Dir.exists?(MISSING_HOME).must_equal(true)
-        call_for(log, "chown").must_include(MISSING_HOME)
+        Dir.exists?(missing_home).must_equal(true)
+        call_for(log, "chown").must_include(missing_home)
         read_calls(log).none?(&.starts_with?("usermod")).must_equal(true)
       end
     end
@@ -270,14 +291,14 @@ describe "user plugin - parameter coverage" do
     end
 
     it "leaves an absent passwd home alone when create_home is off" do
-      passwd = "shim-user:x:1001:1001:Shim User:#{MISSING_HOME}:/bin/bash\n"
+      passwd = "shim-user:x:1001:1001:Shim User:#{missing_home}:/bin/bash\n"
       with_user_shims(passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name" => EXISTING_USER, "createhome" => "false", "_environment" => env,
         })
         expect_ok(result)
         result["changed"].as_bool.must_equal(false)
-        Dir.exists?(MISSING_HOME).must_equal(false)
+        Dir.exists?(missing_home).must_equal(false)
         read_calls(log).none?(&.starts_with?("chown")).must_equal(true)
       end
     end
@@ -303,7 +324,7 @@ describe "user plugin - parameter coverage" do
     end
 
     it "reissues -e on the modify path when the float's day differs from shadow's" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name"         => EXISTING_USER,
           "expires"      => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(97.90182453979152).to_json,
@@ -315,7 +336,7 @@ describe "user plugin - parameter coverage" do
     end
 
     it "leaves a same-day expires: alone even when it arrives as a float" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name"         => EXISTING_USER,
           "expires"      => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(1641643200.75).to_json,
@@ -330,25 +351,25 @@ describe "user plugin - parameter coverage" do
 
   describe "move_home" do
     it "emits -m alongside -d when the home changes (live-verified shape)" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
-          "name" => EXISTING_USER, "home" => NEW_HOME, "move_home" => "true",
+          "name" => EXISTING_USER, "home" => new_home, "move_home" => "true",
           "_environment" => env,
         })
         expect_ok(result)
-        call_for(log, "usermod").must_include("-d #{NEW_HOME} -m")
+        call_for(log, "usermod").must_include("-d #{new_home} -m")
       end
     end
 
     it "never emits -m without move_home (the long-standing default)" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
-          "name" => EXISTING_USER, "home" => NEW_HOME,
+          "name" => EXISTING_USER, "home" => new_home,
           "_environment" => env,
         })
         expect_ok(result)
         line = call_for(log, "usermod")
-        line.must_include("-d #{NEW_HOME}")
+        line.must_include("-d #{new_home}")
         line.wont_include("-m")
       end
     end
@@ -368,7 +389,7 @@ describe "user plugin - parameter coverage" do
     end
 
     it "is re-issued on every modify run even when nothing else differs (Ansible has no idempotency check for it)" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name" => EXISTING_USER, "password_expire_account_disable" => "30",
           "_environment" => env,
@@ -422,15 +443,15 @@ describe "user plugin - parameter coverage" do
     end
 
     it "modifies via lusermod (including move_home's -m) and routes expiry through lchage -E" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, NO_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, NO_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name" => EXISTING_USER, "local" => "true",
-          "home" => NEW_HOME, "move_home" => "true",
+          "home" => new_home, "move_home" => "true",
           "expires" => "1893456000", "_environment" => env,
         })
         expect_ok(result)
         line = call_for(log, "lusermod")
-        line.must_include("-d #{NEW_HOME} -m")
+        line.must_include("-d #{new_home} -m")
         line.wont_include("-e")
         # shadow's current expire field is 19000; 21915 differs -> lchage
         call_for(log, "lchage").must_include("-E 21915")
@@ -438,7 +459,7 @@ describe "user plugin - parameter coverage" do
     end
 
     it "adds and removes supplementary groups via lgroupmod -M/-m (one command per group)" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name" => EXISTING_USER, "local" => "true", "groups" => "docker,sudo",
           "_environment" => env,
@@ -453,7 +474,7 @@ describe "user plugin - parameter coverage" do
     end
 
     it "removes via luserdel" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
         result = PluginSpecHelper.run("user", {
           "name" => EXISTING_USER, "state" => "absent", "local" => "true",
           "remove" => "true", "_environment" => env,
@@ -558,7 +579,7 @@ describe "user plugin - parameter coverage" do
     end
 
     it "resolves a numeric groups: gid to the group NAME for usermod" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, "sudo:x:27:\n", echo: true) do |env, _log|
+      with_user_shims(existing_passwd, EXISTING_SHADOW, "sudo:x:27:\n", echo: true) do |env, _log|
         result = PluginSpecHelper.run("user", {
           "name" => EXISTING_USER, "groups" => "27", "_environment" => env,
         })
