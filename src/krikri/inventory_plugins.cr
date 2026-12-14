@@ -30,8 +30,6 @@ module Krikri
   # that the aws_ec2 plugin is itself built on in Ansible - which is
   # also what the standalone `constructed` plugin uses.
   class InventoryPlugins
-    SUPPORTED_PLUGINS = %w[host_list ini yaml toml constructed aws_ec2]
-
     # The plugin name a YAML inventory document dispatches on, with any
     # collection prefix stripped; nil when the document is not a plugin
     # source (no top-level `plugin` key).
@@ -62,11 +60,13 @@ module Krikri
         # the source to whatever plugin file declares that name, so a
         # real `inventory_plugins/<name>.py` must run rather than the
         # whole source being rejected.
-        begin
-          PythonInventoryRunner.parse(name, path, playbook_dir)
-        rescue PythonInventoryRunner::Unavailable
-          raise "Inventory plugin '#{name}' is not supported (supported: #{SUPPORTED_PLUGINS.join(", ")})"
-        end
+        #
+        # Unavailable (no plugin file declares the name) is left for the
+        # caller to word: real's auto plugin reports that as `inventory
+        # config '<source>' specifies unknown plugin '<name>'`, so a
+        # krikri-only "not supported" list here would diverge (issue
+        # #2802).
+        PythonInventoryRunner.parse(name, path, playbook_dir)
       end
     end
 
