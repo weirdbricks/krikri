@@ -579,6 +579,13 @@ module Krikri
       # unreachable result - which is what makes per-task
       # `ignore_unreachable:` possible at all.
       @unreachable_hosts = Set(String).new,
+      # Every host the PLAY named, not only this serial batch. Real's
+      # strategy keeps `_hosts_cache` for the whole play and a run_once
+      # task's pending fact layers fan out over it (get_task_hosts), so a
+      # run_once in an early serial batch writes the cache entries of
+      # hosts that have not run yet (issue #2841). nil = the batch, the
+      # behavior every spec and ad-hoc caller keeps.
+      @play_hosts : Array(Host)? = nil,
       # The SSH transport's own error detail per host in
       # @unreachable_hosts that the pre-upload pass discovered
       # (PluginManager.batch_upload_plugins_for_playbook's return value).

@@ -1817,6 +1817,9 @@ playbook.plays.each_with_index do |play, _play_index|
     # Create task executor with handlers and play vars
     executor = Krikri::TaskExecutor.new(
       hosts: batch_hosts,
+      # Real's strategy fans a run_once task's pending fact layers out over
+      # the WHOLE play's host cache, serial batches included (issue #2841).
+      play_hosts: hosts,
       tasks: tasks_to_run,
       handlers: play.handlers,
       check_mode: check_mode,
