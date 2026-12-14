@@ -1,0 +1,27 @@
+- name: top-level play before the collection import
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - ping:
+      register: before_ping
+    - debug:
+        var: before_ping.ping
+- name: top-level play with an explicit built-in scope before the import
+  hosts: localhost
+  gather_facts: false
+  collections:
+    - ansible.builtin
+  tasks:
+    - ping:
+      register: explicit_ping
+    - debug:
+        var: explicit_ping.ping
+- import_playbook: ns.col.thing
+- name: top-level play after the collection import
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - ping:
+      register: after_ping
+    - debug:
+        var: after_ping.ping

@@ -1,0 +1,15 @@
+- name: play loaded from the collection playbook
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - thing_mod:
+      register: thing
+    - debug:
+        var: thing.msg
+    - ping:
+      register: shadowed
+    - debug:
+        var: shadowed.ping
+    - debug:
+        msg: core-debug-action-plugin-ran
+- import_playbook: inner.yml

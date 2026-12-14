@@ -1538,6 +1538,20 @@ module Krikri
     # check when deciding whether real could resolve a task's module at
     # all; empty when the play writes none (real's default search).
     property collections : Array(String) = [] of String
+    # The ENTRY playbook's directory, whose `collections/ansible_collections`
+    # tree real's loader searches as play-adjacent INPUT. A play loaded from a
+    # collection playbook resolves its bare module names against that
+    # collection first (issue #2816), and a collection's own module FILE lives
+    # below this root even when the task's file sits deeper inside the tree (a
+    # collection playbook's own dir has no `collections/`). nil for a play
+    # parsed from a string (unit tests), where only the baked collection data
+    # is consulted.
+    property collection_root_dir : String? = nil
+    # The AnsibleCollectionConfig.default_collection value this play was
+    # loaded under. A task that writes its own `collections:` keyword gets it
+    # prepended too (task.py's preprocess_data does the same insert before
+    # resolution), so it is kept apart from the play's list.
+    property default_collection : String? = nil
     # The `collections:` of the role whose tasks are being parsed (its
     # meta/main.yml); set only for the duration of that parse. Ansible gives a
     # role's tasks the role's own list INSTEAD of the play's, which shows in a
@@ -3095,17 +3109,36 @@ module Krikri
     # genuinely unimplemented/unknown module).
     #
     # *collections* is the task's own `collections:` scope (its keyword,
-    # else the play's list plus the role's meta/main.yml declaration). It
-    # is consulted for external module plugins only: real's loader walks
-    # that scope for a bare name BEFORE its legacy module path, so
-    # `hello:` on a play with `collections: [acme.tools]` runs the
+    # else the play's list plus the role's meta/main.yml declaration). Real's
+    # loader walks that scope for a bare name BEFORE its legacy module path,
+    # so `hello:` on a play with `collections: [acme.tools]` runs the
     # collection's hello module - for krikri, the external
-    # `acme.tools.hello` plugin (issue #1757). Checked AHEAD of
+    # `acme.tools.hello` plugin (issue #1757) or the collection's own module
+    # FILE in the playbook-adjacent tree (issue #2816, see
+    # scoped_collection_module_name). Checked AHEAD of
     # MODULE_SEARCH_COLLECTIONS for the same reason real searches the task
     # scope first, and it can never shadow a native module because every
     # namespace those fallbacks use is reserved from external plugin names
     # (RuntimePluginRegistry::STRIPPED_NAMESPACE/AVAILABLE_PLUGINS).
-    def self.resolve_module_name(raw : String, collections : Array(String)? = nil) : String?
+    #
+    # *collection_root* is the entry playbook's directory, where the
+    # collection tree this engine may read lives. nil keeps the scope check
+    # to the baked/registered names only.
+    def self.resolve_module_name(raw : String, collections : Array(String)? = nil,
+                                 collection_root : String? = nil) : String?
+      if collections && !raw.includes?('.')
+        # Real resolves the ACTION plugin first (task_executor's
+        # _get_action_handler), and ansible-core's own action plugins are
+        # part of the ansible.legacy path the scope falls back to: a bare
+        # `debug:`/`copy:`/`command:` runs core's action plugin even when
+        # the scoped collection ships a module of that name (live-verified
+        # against 2.21.6), while a module-only core name like `ping:` loses
+        # to the collection's module.
+        unless CollectionIndex.builtin_action_plugin?(raw)
+          claimed, target = scoped_collection_module_name(raw, collections, collection_root)
+          return target if claimed
+        end
+      end
       return MODULE_ALIASES[raw] if MODULE_ALIASES.has_key?(raw)
       return raw if AVAILABLE_PLUGINS.includes?(raw)
       # An external module plugin (issue #1755) is registered, not compiled
@@ -3171,6 +3204,51 @@ module Krikri
       end
 
       nil
+    end
+
+    # Whether one of the task's scoped collections answers the bare module
+    # name *raw*, and the module name to run for it.
+    #
+    # The claimed flag exists because a collection that ships a module FILE
+    # this engine has no native plugin for must stop the search and leave the
+    # name unresolved: the task then takes the unavailable-module path, whose
+    # PythonModuleRunner lookup runs that file on the target (real runs it
+    # too). Falling through to the builtin name instead is exactly the
+    # divergence of issue #2816 - the collection's `ping` lost to core's.
+    private def self.scoped_collection_module_name(raw : String, collections : Array(String),
+                                                   collection_root : String?) : {Bool, String?}
+      collections.each do |collection|
+        parts = collection.split('.')
+        next if parts.size < 2
+        # ansible.builtin/ansible.legacy ARE the fallback path, and no
+        # playbook-adjacent tree sits under those names.
+        next if parts[0] == "ansible" && {"builtin", "legacy"}.includes?(parts[1])
+        qualified = "#{collection}.#{raw}"
+        return {true, qualified} if RuntimePluginRegistry.registered?(qualified) ||
+                                    AVAILABLE_PLUGINS.includes?(qualified)
+        return {true, nil} if collection_ships_module?(collection, raw, collection_root)
+      end
+      {false, nil}
+    end
+
+    # Does the playbook-adjacent tree ship `plugins/modules/<leaf>.py` for
+    # *collection*? That tree is the only collection input this engine reads
+    # (see CollectionIndex's header and KNOWN_MISSING.md): installed
+    # collections are never consulted, so a controller-installed release
+    # cannot make a name resolve here.
+    private def self.collection_ships_module?(collection : String, leaf : String,
+                                              collection_root : String?) : Bool
+      dir = collection_tree_dir(collection, collection_root) || return false
+      File.file?(File.join(dir, "plugins", "modules", "#{leaf}.py"))
+    end
+
+    # `<root>/collections/ansible_collections/<ns>/<coll>` for a two-part
+    # collection name, nil when the root is unknown.
+    private def self.collection_tree_dir(collection : String, collection_root : String?) : String?
+      root = collection_root || return nil
+      parts = collection.split('.')
+      return nil if parts.size < 2
+      File.join(root, "collections", "ansible_collections", parts[0], parts[1])
     end
 
     # The collection FQCN ansible-core's own ansible_builtin_runtime.yml
@@ -3259,13 +3337,25 @@ module Krikri
     # a TRUE cycle trips it: the same file imported twice in unrelated
     # places (a diamond) loads twice, as it does in real.
     def self.parse(path : String, default_become : Bool = false, default_become_user : String? = nil,
-                   import_chain : Array(String) = [] of String) : Playbook
+                   import_chain : Array(String) = [] of String,
+                   default_collection : CollectionDefaultScope? = nil) : Playbook
       collecting_reserved_warnings do
         unless File.exists?(path)
           raise ImportedPlaybookFileNotFoundError.new(path)
         end
         expanded_path = File.expand_path(path)
         raise ImportPlaybookRecursionError.new if import_chain.includes?(expanded_path)
+
+        # Only the top-level load pre-scans: real's
+        # AnsibleCollectionConfig.default_collection is set while a
+        # collection playbook loads and never restored afterwards, so a play
+        # that loaded BEFORE such an import is still post-validated at RUN
+        # time against whatever the LAST collection import left behind (see
+        # CollectionDefaultScope#final).
+        default_collection ||= begin
+          entry_dir = File.dirname(expanded_path)
+          CollectionDefaultScope.new(entry_dir, scan_final_default_collection(expanded_path, entry_dir))
+        end
 
         # Every one of these is real's own DataLoader refusal for a file a
         # playbook load reaches: a vault blob with no secret prints the
@@ -3282,7 +3372,7 @@ module Krikri
           raise ImportedPlaybookUnreadableError.new(path, ex)
         end
         parse_string(content, path, default_become, default_become_user,
-          import_chain + [expanded_path])
+          import_chain + [expanded_path], default_collection)
       end
     end
 
@@ -3328,14 +3418,21 @@ module Krikri
 
     # Parse playbook from string
     def self.parse_string(content : String, path : String = "playbook.yml", default_become : Bool = false, default_become_user : String? = nil,
-                          import_chain : Array(String) = [] of String) : Playbook
+                          import_chain : Array(String) = [] of String,
+                          default_collection : CollectionDefaultScope? = nil) : Playbook
       collecting_reserved_warnings do
-        parse_string_uncollected(content, path, default_become, default_become_user, import_chain)
+        # A string parse has no file to pre-scan, so a caller that does not
+        # thread a scope in gets one with no final collection: real's
+        # pending-play leak only exists for a playbook actually loaded from
+        # disk.
+        default_collection ||= CollectionDefaultScope.new(File.dirname(File.expand_path(path)))
+        parse_string_uncollected(content, path, default_become, default_become_user, import_chain, default_collection)
       end
     end
 
     private def self.parse_string_uncollected(content : String, path : String = "playbook.yml", default_become : Bool = false, default_become_user : String? = nil,
-                                              import_chain : Array(String) = [] of String) : Playbook
+                                              import_chain : Array(String) = [] of String,
+                                              default_collection : CollectionDefaultScope? = nil) : Playbook
       playbook = Playbook.new(path)
 
       begin
@@ -3429,7 +3526,20 @@ module Krikri
           entry_when = play_yaml["when"]?.try { |v| optional_condition_to_string(v) }
           entry_when_list = play_yaml["when"]?.try { |v| condition_to_list(v) }
           begin
-            imported = parse(resolve_import_playbook_path(import_path, playbook_dir), default_become, default_become_user, import_chain)
+            resolved_import_path = resolve_import_playbook_path(import_path, playbook_dir, default_collection.try(&.entry_dir))
+            # PlaybookInclude sets AnsibleCollectionConfig.default_collection
+            # when the file it loaded is a collection playbook (by FQCN, or
+            # by living inside a collection tree real's loader sees), and
+            # never restores it - every play parsed from here on, in ANY
+            # file of this load, resolves its bare module names against that
+            # collection first (issue #2816).
+            if default_collection
+              if collection = import_playbook_collection_name(import_path, resolved_import_path,
+                   playbook_dir, default_collection.entry_dir)
+                default_collection.name = collection
+              end
+            end
+            imported = parse(resolved_import_path, default_become, default_become_user, import_chain, default_collection)
             apply_import_playbook_entry(imported, entry_vars, entry_tags, entry_when, entry_when_list,
               path, source_map, index)
             playbook.plays.concat(imported.plays)
@@ -3526,7 +3636,7 @@ module Krikri
         end
 
         begin
-          play = parse_play(play_yaml, index, playbook_dir, File.expand_path(path), source_map, default_become, default_become_user)
+          play = parse_play(play_yaml, index, playbook_dir, File.expand_path(path), source_map, default_become, default_become_user, default_collection)
           playbook.plays << play
         rescue ex : RemovedActionError
           # Bypasses the graceful per-play degradation below - see its
@@ -3831,10 +3941,138 @@ module Krikri
       end
     end
 
+    # AnsibleCollectionConfig.default_collection for ONE ansible-playbook
+    # load (issue #2816), as far as play parsing is concerned. Real sets it
+    # in PlaybookInclude/PlaybookExecutor when the file it loaded belongs to
+    # a collection, and never restores it: `name` is therefore whatever the
+    # most recent collection import left behind.
+    #
+    # The value is consumed at TWO different times in real, and both are
+    # reflected here:
+    #  * a play loaded while `name` is set captures it as its own
+    #    `collections:` default (_ensure_default_collection runs at load),
+    #  * a play loaded while it was NOT set leaves the field unset, so real
+    #    post-validates it at RUN time, after every file has loaded - it
+    #    then picks up `final`, the LAST collection any import of this load
+    #    named, however unrelated to that play's own file.
+    # `final` is pre-scanned because this engine parses a whole playbook
+    # before running any of it, so the future imports are already known.
+    class CollectionDefaultScope
+      property name : String?
+      getter final : String?
+      # The entry playbook's directory: its `collections/ansible_collections`
+      # tree is the one real's loader treats as play-adjacent input.
+      getter entry_dir : String
+
+      def initialize(@entry_dir : String, @final : String? = nil)
+        @name = nil
+      end
+    end
+
+    # The last collection AnsibleCollectionConfig.default_collection would
+    # hold once the whole load rooted at *path* is finished, or nil when no
+    # file in that tree comes from a collection playbook.
+    #
+    # Only import structure is walked; plays are irrelevant. Best-effort by
+    # design - a file the main parse will refuse (bad YAML, conflicting
+    # import spellings) just stops this scan, and a templated target is
+    # skipped because it only renders against the import line's vars at
+    # load time. An import whose `when:` is false still loads in real
+    # (PlaybookInclude forwards the condition onto the plays instead of
+    # evaluating it), so no conditional is consulted here either.
+    private def self.scan_final_default_collection(path : String, entry_dir : String,
+                                                   seen : Set(String) = Set(String).new) : String?
+      expanded = File.expand_path(path)
+      return nil if seen.includes?(expanded) || seen.size > 128
+      seen << expanded
+      content = begin
+        File.read(path)
+      rescue
+        return nil
+      end
+      yaml = begin
+        YAML.parse(content)
+      rescue
+        return nil
+      end
+      entries = yaml.as_a? || return nil
+      playbook_dir = File.dirname(expanded)
+      current = nil
+      entries.each do |entry|
+        spelling = begin
+          import_playbook_spelling(entry)
+        rescue
+          nil
+        end
+        next unless spelling
+        target = entry.as_h?.try(&.[spelling]?).try(&.as_s?)
+        next unless target
+        next if target.includes?("{{") || target.empty?
+        resolved = resolve_import_playbook_path(target, playbook_dir, entry_dir)
+        if collection = import_playbook_collection_name(target, resolved, playbook_dir, entry_dir)
+          current = collection
+        end
+        if nested = scan_final_default_collection(resolved, entry_dir, seen)
+          current = nested
+        end
+      end
+      current
+    end
+
+    # The `namespace.collection` an import_playbook: target loads a play
+    # from, or nil for a plain playbook. Two shapes set real's
+    # default_collection:
+    #  * the FQCN form _get_collection_playbook_path resolved into the
+    #    playbook-adjacent tree,
+    #  * any resolved path that lives inside the ENTRY playbook's
+    #    `collections/ansible_collections` tree - real's
+    #    _get_collection_name_from_path accepts both a relative import
+    #    pointing there and the FQCN form, verified against 2.21.6.
+    private def self.import_playbook_collection_name(target : String, resolved_path : String,
+                                                     playbook_dir : String, entry_dir : String) : String?
+      if collection_path = import_playbook_collection_path(target, playbook_dir)
+        if File.expand_path(collection_path) == File.expand_path(resolved_path)
+          segments = target.split('.')
+          package = if segments.size >= 4 && (target.ends_with?(".yml") || target.ends_with?(".yaml"))
+                      segments[0...-2]
+                    else
+                      segments[0...-1]
+                    end
+          return "#{package[0]}.#{package[1]}" if package.size >= 2
+        end
+      end
+      collection_name_under_entry_tree(resolved_path, entry_dir)
+    end
+
+    # `ns.coll` for a file below `<entry playbook dir>/collections/
+    # ansible_collections/<ns>/<coll>/`, nil anywhere else.
+    private def self.collection_name_under_entry_tree(path : String, entry_dir : String) : String?
+      root = File.join(File.expand_path(entry_dir), "collections", "ansible_collections")
+      expanded = File.expand_path(path)
+      return nil unless expanded.starts_with?("#{root}#{File::SEPARATOR}")
+      segments = expanded[(root.size + 1)..].split(File::SEPARATOR)
+      return nil if segments.size < 3
+      "#{segments[0]}.#{segments[1]}"
+    end
+
     # The file real resolves an import_playbook: target to. It tries the
     # collection FQCN form FIRST (_get_collection_playbook_path) and only
     # then a path relative to the importing playbook's directory.
-    private def self.resolve_import_playbook_path(target : String, playbook_dir : String) : String
+    #
+    # _get_collection_playbook_path asks the collection LOADER, whose roots
+    # are the entry playbook's adjacent tree, not the importing file's own
+    # directory - a collection playbook importing another collection's
+    # playbook by FQCN (`ns2.other.thing` from inside `ns.col`) still finds
+    # it there (verified against 2.21.6). So the entry root is consulted
+    # before the importing file's directory, which only matters for a playbook
+    # nested deeper inside a collection tree.
+    private def self.resolve_import_playbook_path(target : String, playbook_dir : String,
+                                                  collection_root : String? = nil) : String
+      if collection_root && !collection_root.empty? && collection_root != playbook_dir
+        if collection_path = import_playbook_collection_path(target, collection_root)
+          return collection_path
+        end
+      end
       if collection_path = import_playbook_collection_path(target, playbook_dir)
         return collection_path
       end
@@ -4058,7 +4296,7 @@ module Krikri
       end
     end
 
-    private def self.parse_play(yaml : YAML::Any, index : Int32, playbook_dir : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, default_become : Bool = false, default_become_user : String? = nil) : Play
+    private def self.parse_play(yaml : YAML::Any, index : Int32, playbook_dir : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, default_become : Bool = false, default_become_user : String? = nil, default_collection : CollectionDefaultScope? = nil) : Play
       unless yaml.as_h?
         raise "Play must be a YAML mapping (hash)"
       end
@@ -4246,13 +4484,35 @@ module Krikri
 
       # collections: - a string or a list of namespace.collection names
       # the play's bare module names resolve through.
+      #
+      # AnsibleCollectionConfig.default_collection is prepended by real's
+      # _ensure_default_collection to EVERY play's list: one the play wrote
+      # itself (even when it already lists ansible.builtin) and one that
+      # only exists as the field default. A play loaded while a collection
+      # playbook is loading therefore captures that collection. A play loaded
+      # BEFORE any such import only picks up the last collection the load
+      # ends on when it wrote NO list of its own: its field default is
+      # post-validated at run time, while an explicit list was already loaded
+      # and is never re-derived (issue #2816, live-verified against 2.21.6).
+      current_default = default_collection.try(&.name)
       if collections_yaml = yaml["collections"]?
         if list = collections_yaml.as_a?
           play.collections = list.compact_map(&.as_s?)
         elsif s = collections_yaml.as_s?
           play.collections = [s]
         end
+        if (collection = current_default) && !play.collections.includes?(collection)
+          play.collections.unshift(collection)
+        end
+      elsif collection = current_default || default_collection.try(&.final)
+        play.collections = [collection]
       end
+      # Task parsing below resolves bare module names against this play's
+      # collection list, and needs the entry playbook's adjacent collection
+      # tree to find a collection's own module files (a collection
+      # playbook's own directory has no `collections/` below it).
+      play.collection_root_dir = default_collection.try(&.entry_dir)
+      play.default_collection = current_default
 
       # vars_files: a list whose entries are either a path or a nested
       # list of candidate paths (first existing one wins).
@@ -6435,8 +6695,20 @@ module Krikri
             (s = collections_yaml.as_s?) ? [s] : nil
           end
         end
+        # A task that writes its own list still gets the play's loaded
+        # default collection inserted in front of it (task.py's
+        # preprocess_data runs the same _ensure_default_collection insert),
+        # so `collections: [ansible.builtin]` inside a collection playbook
+        # does NOT move the collection out of the way (live-verified against
+        # 2.21.6). Role tasks are exempt there (`and not self._role`): their
+        # scope is the role's own, which the role loader already set.
+        if task_collections && role_path.nil?
+          if (collection = play.default_collection) && !task_collections.includes?(collection)
+            task_collections.unshift(collection)
+          end
+        end
         task_collections ||= play.collections + CollectionIndex.role_meta_collections(role_path)
-        resolved_module_name = resolve_module_name(module_name, task_collections)
+        resolved_module_name = resolve_module_name(module_name, task_collections, play.collection_root_dir)
         # A BARE name a role's or the playbook's own `library/` serves is
         # ansible's legacy FILE plugin, resolved before any collection
         # lookup - so it shadows the collection module the same bare name

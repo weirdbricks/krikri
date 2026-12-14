@@ -4105,7 +4105,7 @@ module Krikri
         PythonModuleRunner.short_name(unavailable),
         task.role_path,
         @playbook_dir
-      ) || return nil
+      ) || PythonModuleRunner.collection_source(unavailable, task.collection_scope, @playbook_dir) || return nil
       source = begin
         File.read(path)
       rescue
@@ -5866,7 +5866,8 @@ module Krikri
         PythonModuleRunner.short_name(unavailable),
         task.role_path,
         @playbook_dir
-      ) || action_plugin_source_for(task)
+      ) || PythonModuleRunner.collection_source(unavailable, task.collection_scope, @playbook_dir) ||
+        action_plugin_source_for(task)
     end
 
     # The import-gate module an unported task dispatches, or nil when no
