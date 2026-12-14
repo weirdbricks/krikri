@@ -742,13 +742,20 @@ module Krikri
         apply_dynamic_group(inventory, group_name.to_s, group_data)
       end
 
-      has_meta = json["_meta"]?
-      if hostvars = has_meta.try(&.["hostvars"]?).try(&.as_h?)
-        hostvars.each do |hostname, vars_json|
-          host = get_or_create_dynamic_host(inventory, hostname.to_s)
-          apply_host_vars_json(host, vars_json)
+      # `_meta.hostvars` only DECORATES hosts some group's list already
+      # declared: real's script plugin loops over the hosts it learned from
+      # the groups and reads `data_from_meta.get(host, {})` for each, so an
+      # entry naming a host no group lists is silently ignored instead of
+      # inventing one (issue #2739).
+      if meta = json["_meta"]?
+        if hostvars_hash = meta.as_h?.try(&.["hostvars"]?).try(&.as_h?)
+          hostvars_hash.each do |hostname, vars_json|
+            if host = inventory.hosts[hostname.to_s]?
+              apply_host_vars_json(host, vars_json)
+            end
+          end
         end
-      elsif !has_meta
+      else
         # No _meta at all: this script only supports the older per-host
         # convention, so fetch each discovered host's vars individually.
         inventory.hosts.each_value do |host|
@@ -759,9 +766,7 @@ module Krikri
       # A script-discovered host still has the script as its declaring
       # source: real sets current_source to it before the plugin runs, so
       # add_host stamps inventory_file/inventory_dir on every host the
-      # script lists (issue #2792). Set here rather than in
-      # get_or_create_dynamic_host so a _meta.hostvars entry that arrives
-      # first for a host the group lists second is covered too.
+      # script lists (issue #2792).
       inventory.hosts.each_value do |host|
         host.inventory_source ||= File.expand_path(path)
       end

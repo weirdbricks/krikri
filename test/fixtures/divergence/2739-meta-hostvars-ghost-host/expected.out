@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [report the hosts the script declares] ************************************
+ok: [localhost] => {
+    "msg": "all=localhost,w1 web=w1 w1a=1"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

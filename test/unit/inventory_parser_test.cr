@@ -981,6 +981,18 @@ describe Krikri::InventoryParser do
       inventory.hosts["web1"].vars["ansible_host"].as_s.must_equal("10.0.0.9")
     end
 
+    it "ignores _meta.hostvars entries for hosts no group lists" do
+      write_script(File.join(root, "dynamic-inventory"), <<-SH)
+        #!/bin/sh
+        [ "$1" = "--list" ] && echo '{"web": {"hosts": ["w1"]}, "_meta": {"hostvars": {"w1": {"a": 1}, "ghost": {"b": 2}}}}'
+        SH
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "dynamic-inventory"))
+
+      inventory.hosts.keys.must_equal(["w1"])
+      inventory.hosts["w1"].vars["a"].as_i.must_equal(1)
+    end
+
     it "raises a clear error when the script exits non-zero" do
       write_script(File.join(root, "dynamic-inventory"), <<-SH)
         #!/bin/sh
