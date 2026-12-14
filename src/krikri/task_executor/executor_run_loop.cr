@@ -6958,14 +6958,7 @@ module Krikri
             candidate
           end
           next if rendered.includes?("{{")
-          paths = [] of String
-          if rendered.starts_with?("/") || rendered.starts_with?("~")
-            paths << File.expand_path(rendered)
-          else
-            paths << File.expand_path(File.join("vars", rendered), dir) unless rendered.starts_with?("vars/")
-            paths << File.expand_path(rendered, dir)
-          end
-          found = paths.find { |path| File.file?(path) }
+          found = PlaybookParser.vars_files_candidate_paths(rendered, dir).find { |path| File.file?(path) }
           next unless found
           RoleLoader.load_vars_file(found).each { |key, value| vars[key] = value }
           break

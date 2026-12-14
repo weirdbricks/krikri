@@ -1,0 +1,21 @@
+- hosts: localhost
+  gather_facts: false
+  vars_files: [extra.yml]
+  tasks:
+    - debug:
+        var: marker
+- hosts: localhost
+  gather_facts: false
+  vars_files: [vars/extra.yml]
+  tasks:
+    - debug:
+        var: marker
+- import_playbook: sub/child.yml
+- hosts: localhost
+  gather_facts: false
+  vars:
+    vf: from_template.yml
+  vars_files: ["{{ vf }}"]
+  tasks:
+    - debug:
+        var: marker
