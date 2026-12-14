@@ -3240,6 +3240,16 @@ module Krikri
       # reported a green ok - a check-mode run that should have
       # hard-failed came out fully green.
       is_directory = Dir.exists?(src) rescue false
+      # Ansible's copy action plugin only stages a src: onto a REMOTE
+      # target (copy.py's _copy_file/_transfer_file run through the
+      # connection plugin). On a local connection the copy module already
+      # runs on the controller, so src: is readable exactly where it is -
+      # a directory copy must not open an SSH connection to this host. It
+      # did before, and hung until the run deadline on a host whose
+      # localhost:22 accepted TCP but never completed the handshake
+      # (issue #2827); --check must not stage either, since real returns
+      # changed without transferring anything there.
+      return params if is_directory && local_connection
       return stage_directory_copy_source(params, src, host, vars_context) if is_directory
 
       size = File.size(src) rescue nil
