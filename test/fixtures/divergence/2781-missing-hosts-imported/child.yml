@@ -1,0 +1,3 @@
+- name: no hosts play
+  gather_facts: false
+  tasks: []

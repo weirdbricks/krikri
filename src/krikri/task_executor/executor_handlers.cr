@@ -1178,6 +1178,9 @@ module Krikri
         # handler, not the skip below, and not the exit-4 accounting
         # either.
         if reached && handler.unavailable_import_playbook? && python_module_source_for(handler).nil?
+          # A free-form string arg is refused before the stub module runs
+          # (issue #2782) - see import_playbook_raw_params_failure.
+          return import_playbook_raw_params_failure(handler) if import_playbook_raw_params_failure?(handler)
           return import_playbook_missing_interpreter_failure(handler)
         end
         # A PowerShell module handler is the same story (issue #2443): real

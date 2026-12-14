@@ -1,0 +1,6 @@
+- name: free form import in tasks
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: try raw import
+      import_playbook: child.yml

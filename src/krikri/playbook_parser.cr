@@ -2184,6 +2184,21 @@ module Krikri
     end
   end
 
+  # A play with no `hosts:` key. Ansible's Play.post_validate refuses it as
+  # a required field - "[ERROR]: The field 'hosts' is required but was not
+  # set." with the play mapping's own Origin, parser-error rc=4 - and the
+  # load of a playbook containing it never reaches execution, however
+  # deeply the play is nested (a top-level play and one an import_playbook:
+  # brings in alike, live-verified vs 2.21.6, issue #2781). Carries the
+  # rendered stderr block for WholeRunLoadRefusal to print verbatim.
+  class PlayHostsRequiredError < Exception
+    getter render : String?
+
+    def initialize(message : String, @render : String? = nil)
+      super(message)
+    end
+  end
+
   # A bad argument on an include/include-role directive (`include_role:`,
   # `import_role:`, `import_tasks:`, `include_tasks:`), rejected by
   # ansible-core at PLAYBOOK-LOAD time - TaskInclude.check_options /
@@ -3417,6 +3432,11 @@ module Krikri
             # Same bypass - an unknown play key is Ansible's own
             # playbook-load refusal (rc=4), not a per-import warning.
             raise ex
+          rescue ex : PlayHostsRequiredError
+            # Same bypass - an imported play with no hosts: is
+            # Play.post_validate's required-field refusal, which aborts
+            # the whole run (rc=4, issue #2781).
+            raise ex
           rescue ex : HandlerNotFoundError
             raise ex
           rescue ex : StaticImportRoleUndefinedError
@@ -3506,6 +3526,11 @@ module Krikri
           # Same bypass - an unknown play key refuses the whole playbook
           # (rc=4), not a per-play soft-skip into "Warning: Failed to
           # parse play N" (issue #2694).
+          raise ex
+        rescue ex : PlayHostsRequiredError
+          # Same bypass - Play.post_validate's required-field refusal ends
+          # the run (rc=4, issue #2781), not a per-play soft-skip into
+          # "Warning: Failed to parse play N" + "No valid plays found".
           raise ex
         rescue ex : HandlerNotFoundError
           # Same bypass as RemovedActionError above - see that class's
@@ -4034,7 +4059,13 @@ module Krikri
       # Get hosts (required)
       hosts_yaml = yaml["hosts"]?
       unless hosts_yaml
-        raise "Play '#{explicit_name || "Play #{index + 1}"}' missing required 'hosts' field"
+        # Ansible's required-field refusal, not a per-play parse warning:
+        # Play.post_validate raises at load time and the whole run stops
+        # with the play mapping's Origin (issue #2781).
+        message = "The field 'hosts' is required but was not set."
+        raise PlayHostsRequiredError.new(message,
+          origin_error_render_at(message, source_file, source_map,
+            source_map.try(&.at?(index.to_s))))
       end
 
       hosts = if hosts_yaml.as_a?

@@ -2079,6 +2079,11 @@ module Krikri
       # - its "caused by" Origin points at the mapping's own `module:`
       # VALUE token, not a shape this generic path can rebuild.
       return if result["_ansible_unresolvable_module_emitted"]?.try(&.as_bool?) == true
+      # An import_playbook: task's raw-params refusal (issue #2782) is
+      # emitted by the executor (emit_import_playbook_raw_params_block):
+      # its caused-by Origin points at the module KEY, which this generic
+      # action-level path would replace with the task's own Origin.
+      return if result["_ansible_import_playbook_raw_params_emitted"]?.try(&.as_bool?) == true
       # A task `timeout:` deadline kill (the executor's task_timeout_
       # result) or an out-of-range timeout value (its
       # task_timeout_invalid_result): real's chain is the COLLAPSED

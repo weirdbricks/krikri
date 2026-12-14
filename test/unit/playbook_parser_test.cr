@@ -575,11 +575,11 @@ describe Krikri::PlaybookParser do
       result.plays[0].tasks[0].module_name.must_equal("community.general.gem")
     end
 
-    it "raises when the only play has no hosts field" do
-      # parse_play's error is caught per-play and downgraded to a warning,
-      # so a playbook where every play fails to parse surfaces as this
-      # top-level error rather than the underlying "missing 'hosts'" message.
-      assert_raises_message(Exception, /No valid plays found/) do
+    it "refuses the whole playbook when the only play has no hosts field" do
+      # Play.post_validate's required-field refusal aborts the load (issue
+      # #2781), it is not a per-play warning that ends in the generic
+      # "No valid plays found in playbook" error.
+      assert_raises_message(Krikri::PlayHostsRequiredError, /The field 'hosts' is required but was not set/) do
         Krikri::PlaybookParser.parse_string(<<-YAML
           - name: No hosts
             tasks: []
@@ -1264,8 +1264,8 @@ describe Krikri::PlaybookParser do
       task.unavailable_module.must_equal("gcp_compute_disk")
     end
 
-    it "raises when no plays parse successfully" do
-      assert_raises_message(Exception, /No valid plays found/) do
+    it "raises the hosts required-field refusal for a play that names no hosts" do
+      assert_raises_message(Krikri::PlayHostsRequiredError, /The field 'hosts' is required but was not set/) do
         Krikri::PlaybookParser.parse_string(<<-YAML
           - tasks: []
           YAML

@@ -1038,6 +1038,68 @@ module Krikri
       }.to_json)
     end
 
+    # Ansible 2.21's Task._post_validate_args refuses a free-form STRING
+    # argument for an action that does not take raw params
+    # (`supports_raw_params`/RAW_PARAM_MODULES), raising with the module
+    # key as its obj before the action plugin runs. An `import_playbook:`
+    # written inside tasks: therefore dies on its args and never reaches
+    # the doc-only stub module's shebang check: "Action
+    # 'ansible.builtin.import_playbook' does not support raw params." with
+    # the two-segment [ERROR] chain (task Origin, then a caused-by Origin
+    # on the module key), task rc=2 (live-verified vs 2.21.6, issue
+    # #2782). The mapping form (`import_playbook: {file: child.yml}`) has
+    # no `_raw_params` and keeps the stub module's own failure.
+    private def import_playbook_raw_params_failure?(task : Task) : Bool
+      task.module_args_string_form? && task.params.has_key?("_raw_params")
+    end
+
+    @@import_playbook_raw_params_blocks_seen = Set(String).new
+
+    private def import_playbook_raw_params_failure(task : Task) : JSON::Any
+      detail = "Action 'ansible.builtin.import_playbook' does not support raw params."
+      # Without a locatable module key (a legacy `action:` directive) the
+      # block cannot be rebuilt; fall back to the collapsed action-level
+      # shape rather than printing nothing.
+      unless emit_import_playbook_raw_params_block(task, detail)
+        return JSON.parse({
+          "changed"               => false,
+          "failed"                => true,
+          "msg"                   => "Task failed: #{detail}",
+          "_ansible_error_detail" => detail,
+          "_ansible_action_level" => true,
+        }.to_json)
+      end
+      JSON.parse({
+        "changed"                                     => false,
+        "failed"                                      => true,
+        "msg"                                         => "Task failed: #{detail}",
+        "_ansible_import_playbook_raw_params_emitted" => true,
+      }.to_json)
+    end
+
+    private def emit_import_playbook_raw_params_block(task : Task, detail : String) : Bool
+      return false unless (task_pos = task_origin_position(task))
+      path = task_pos[:path]
+      lines = task_pos[:lines]
+      name_idx = task_pos[:idx]
+      name_col = task_pos[:col]
+      cause_idx, cause_col = module_key_position(lines, task)
+      return false unless cause_idx
+
+      text = String.build do |io|
+        io << "[ERROR]: Task failed: " << detail << "\n"
+        io << "\nTask failed.\n"
+        io << origin_context_block(path, lines, name_idx + 1, name_col)
+        io << "\n<<< caused by >>>\n\n"
+        io << detail << "\n"
+        io << origin_context_block(path, lines, cause_idx + 1, cause_col)
+        io << "\n"
+      end
+      return false unless @@import_playbook_raw_params_blocks_seen.add?(text)
+      puts text
+      true
+    end
+
     private def emit_unresolvable_mapping_error_block(task : Task, message : String) : Nil
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
