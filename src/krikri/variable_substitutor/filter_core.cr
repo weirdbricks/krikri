@@ -612,8 +612,10 @@ module Krikri
         end
       end
 
-      # hash(algorithm='sha1') - wraps Python's hashlib.new(). Defaults
-      # to sha1; raises on unsupported algorithms (Ansible does too).
+      # hash(algorithm='sha1') - wraps Python's hashlib.new(). Defaults to
+      # sha1. An unknown algorithm raises hashlib's own ValueError text,
+      # which keeps the spelling it was handed (`hash('NOPE')` reports
+      # 'NOPE') - live-verified vs 2.21.6 (issue #2771).
       def self.hash(s : String, algorithm : String) : String
         openssl_name = case algorithm.downcase
                        when "md5"    then "MD5"
@@ -623,7 +625,7 @@ module Krikri
                        when "sha384" then "SHA384"
                        when "sha512" then "SHA512"
                        else
-                         raise "hash: unsupported algorithm '#{algorithm}'"
+                         raise "unsupported hash type #{algorithm}"
                        end
         digest(s, openssl_name)
       end

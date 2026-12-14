@@ -1,0 +1,43 @@
+---
+# The five core filters issue #2771 named, each failing on its own, plus the
+# .j2 shape for the three whose template-file wrapper differs. Only the play
+# is adapted to localhost.
+- name: filter failure wording
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: hash with an unsupported algorithm
+      debug:
+        msg: "{{ 'hello' | hash('nope') }}"
+      ignore_errors: true
+    - name: strftime with a non-epoch value
+      debug:
+        msg: "{{ 0 | strftime('%Y') }}"
+      ignore_errors: true
+    - name: ternary without its false value
+      debug:
+        msg: "{{ true | ternary('a') }}"
+      ignore_errors: true
+    - name: join on none
+      debug:
+        msg: "{{ none | join(',') }}"
+      ignore_errors: true
+    - name: mandatory with a custom msg keyword
+      debug:
+        msg: "{{ nosuch | mandatory(msg='custom') }}"
+      ignore_errors: true
+    - name: ternary inside a template file
+      ansible.builtin.template:
+        src: ternary.j2
+        dest: "{{ playbook_dir }}/ternary.out"
+      ignore_errors: true
+    - name: join inside a template file
+      ansible.builtin.template:
+        src: join.j2
+        dest: "{{ playbook_dir }}/join.out"
+      ignore_errors: true
+    - name: mandatory inside a template file
+      ansible.builtin.template:
+        src: mandatory.j2
+        dest: "{{ playbook_dir }}/mandatory.out"
+      ignore_errors: true

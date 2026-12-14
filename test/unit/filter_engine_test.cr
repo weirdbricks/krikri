@@ -1179,11 +1179,11 @@ describe Krikri::VariableSubstitutor::FilterEngine do
 
   it "ternary raises on missing true_val/false_val arguments, like Ansible's Python signature" do
     assert_raises_message(KrikriJinja::TemplateError,
-      "ternary() missing 1 required positional argument") do
+      "The filter plugin 'ansible.builtin.ternary' failed: ternary() missing 1 required positional argument: 'false_val'") do
       engine.apply(JSON::Any.new(false), "ternary('yes')")
     end
     assert_raises_message(KrikriJinja::TemplateError,
-      "ternary() missing 2 required positional arguments") do
+      "The filter plugin 'ansible.builtin.ternary' failed: ternary() missing 2 required positional arguments: 'true_val' and 'false_val'") do
       engine.apply(JSON::Any.new(true), "ternary()")
     end
   end
