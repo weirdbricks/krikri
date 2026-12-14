@@ -252,51 +252,18 @@ module Krikri
       end
 
       private def evaluate_sequence_lookup(raw_arg : String, kwargs : Array(String), query_mode : Bool = false) : String
-        tokens, opts = parse_sequence_opts(raw_arg)
-        tokens.each do |token|
-          key, sep, val = token.partition('=')
-          opts[key] = val unless sep.empty?
+        # The plugin's own argument parsing, integer coercion and
+        # sanity_check live in LookupPlugins so the with_sequence: loop
+        # source and every template engine run exactly one implementation
+        # (issues #2756, #2798, #2804).
+        values = begin
+          LookupPlugins.sequence_values(raw_arg)
+        rescue ex : LookupPlugins::SequenceSpecError
+          raise LookupPluginError.new("The lookup plugin 'sequence' failed: #{ex.message}")
         end
-
-        start = opts["start"]?.try(&.to_i) || 1
-        stride = opts["stride"]?.try(&.to_i) || 1
-        count = opts["count"]?.try(&.to_i)
-        finish = opts["end"]?.try(&.to_i)
-        format = opts["format"]?
-
-        # The plugin's own sanity_check: without it a backwards range whose
-        # stride is not negative silently became an empty list where real
-        # fails the task (issue #2756).
-        if message = LookupPlugins.sequence_sanity_error(start, stride, count, finish, format)
-          raise LookupPluginError.new("The lookup plugin 'sequence' failed: #{message}")
-        end
-        return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) if count == 0 || stride == 0
-
-        total = LookupPlugins.sequence_total(start, stride, count, finish) || return lookup_scalar_result([] of JSON::Any, kwargs, query_mode)
-        values = (0...total).map { |i| start + i * stride }
         # The plugin returns a list of strings: a plain lookup() comma-joins
         # them, query()/wantlist=True keep the list.
-        formatted = format ? values.map { |v| (format % v) rescue v.to_s } : values.map(&.to_s)
-        lookup_scalar_result(formatted.map { |v| JSON::Any.new(v) }, kwargs, query_mode)
-      end
-
-      # Splits the sequence lookup's raw argument into its remaining
-      # tokens and an opts hash, handling the plugin's shortcut positional
-      # form (`[start-]end[/stride][:format]`: '1-5', '5', '2-10/2',
-      # '4:host%02d') - only when the whole first token has no "=" at all,
-      # so it doesn't collide with the key=value form's own values (a
-      # format= string could itself contain a literal "-").
-      private def parse_sequence_opts(raw_arg : String) : {Array(String), Hash(String, String)}
-        tokens = raw_arg.strip.split(/\s+/)
-        opts = Hash(String, String).new
-        if tokens[0]? && !tokens[0].includes?('=') && (shortcut = tokens[0].match(/^(?:(\d+)-)?(\d+)(?:\/(\d+))?(?::(.+))?$/))
-          opts["start"] = shortcut[1] if shortcut[1]?
-          opts["end"] = shortcut[2]
-          opts["stride"] = shortcut[3] if shortcut[3]?
-          opts["format"] = shortcut[4] if shortcut[4]?
-          tokens = tokens[1..]
-        end
-        {tokens, opts}
+        lookup_scalar_result(values.map { |v| JSON::Any.new(v) }, kwargs, query_mode)
       end
 
       # The hand-rolled evaluator's arm of Ansible's password lookup. The

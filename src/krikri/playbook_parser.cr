@@ -613,6 +613,21 @@ module Krikri
     # (live-verified vs 2.19.11, issue #228).
     property loop_literal_kind : String?
     property loop_template : String?
+    # with_sequence:'s term list, resolved at execution time. The loop form
+    # is a query() over the sequence lookup, so real interpolates the terms
+    # and runs the plugin's argument parsing per host; carrying the list
+    # (one term per YAML sequence element) lets the executor report the
+    # plugin's refusals as TASK failures (issue #2804).
+    property loop_sequence_terms : Array(String)?
+    # True when those terms came from the SCALAR source form. Real templates
+    # a scalar source with resolve_to_container, so a template resolving to a
+    # list becomes the plugin's term list; a list element resolving to a list
+    # stays ONE list term (and is refused as such) - two different shapes.
+    property? loop_sequence_scalar : Bool = false
+    # Set when a with_sequence term is not TEXT at all (`with_sequence: 5`
+    # is a tagged int to real): the plugin's TypeError, already worded,
+    # is raised at execution time.
+    property loop_sequence_type_error : String?
     # true only for the single-element-array template form (`with_items:
     # ["{{ some_list }}"]`) - see #find_loop_template's own comment for why
     # that shape deliberately flattens a resolved-to-scalar value into one
@@ -1315,6 +1330,9 @@ module Krikri
       @loop_template_kind = nil
       @loop_literal_kind = nil
       @loop_template = nil
+      @loop_sequence_terms = nil
+      @loop_sequence_scalar = false
+      @loop_sequence_type_error = nil
       @loop_flattened = nil
       @loop_subelements_list = nil
       @loop_subelements_key = nil
@@ -5498,6 +5516,86 @@ module Krikri
       nil
     end
 
+    # with_sequence: is the sequence lookup invoked through a query(), so
+    # real resolves it per host during task finalization: it interpolates
+    # the term list (a scalar is stripped, a YAML sequence contributes one
+    # term per element) and then runs the plugin's own argument parsing.
+    # Two shapes therefore cannot be settled here at all - a term that is
+    # not TEXT (an unquoted YAML int is a tagged int to the plugin, whose
+    # SHORTCUT.match then raises TypeError) and a spec the plugin's config
+    # coercion refuses (the shortcut form accepts 0x/hex-looking text that
+    # Decimal then rejects) - and both are TASK failures in real, never
+    # parse-time errors. Those are deferred to the executor, which raises
+    # them through the loop-lookup [ERROR] block (issue #2804). A literal
+    # spec real does generate is expanded here as before.
+    private def self.parse_with_sequence(task : Task, with_sequence : YAML::Any)
+      case raw = with_sequence.raw
+      when String
+        if raw.includes?("{{")
+          # A templated spec (end="{{ n | int - 1 }}") can only be expanded
+          # once the host vars exist. Real strips the scalar FIRST, so the
+          # stored text is the stripped one.
+          defer_with_sequence(task, [raw.strip])
+        else
+          begin
+            task.loop_items = LoopResolver.with_sequence(raw.strip)
+          rescue LookupPlugins::SequenceSpecError
+            defer_with_sequence(task, [raw.strip])
+          end
+        end
+        task.loop_sequence_scalar = true
+      when Array(YAML::Any)
+        # List elements are NOT stripped (real strips only a scalar term):
+        # `[" 5 "]` reaches the plugin as " 5 " and is refused.
+        terms = [] of String
+        typed_error = nil
+        raw.each do |element|
+          if text = element.as_s?
+            terms << text
+          else
+            typed_error = sequence_typed_term_error(element)
+            break
+          end
+        end
+        if typed_error
+          task.loop_template_kind = "with_sequence"
+          # Keep the text terms BEFORE the refused one: real processes the
+          # list in order, so an earlier term's own failure wins.
+          task.loop_sequence_terms = terms
+          task.loop_sequence_type_error = typed_error
+        elsif terms.any?(&.includes?("{{"))
+          defer_with_sequence(task, terms)
+        else
+          begin
+            items = [] of JSON::Any
+            terms.each { |term| items.concat(LoopResolver.with_sequence(term)) }
+            task.loop_items = items
+          rescue LookupPlugins::SequenceSpecError
+            defer_with_sequence(task, terms)
+          end
+        end
+      else
+        # Defensive: a null source is refused earlier by the task
+        # preprocess ("you must specify a value when using ...").
+        task.loop_template_kind = "with_sequence"
+        task.loop_sequence_type_error = sequence_typed_term_error(with_sequence)
+      end
+    end
+
+    private def self.defer_with_sequence(task : Task, terms : Array(String))
+      task.loop_template_kind = "with_sequence"
+      task.loop_sequence_terms = terms
+    end
+
+    # The plugin's TypeError for a term whose YAML type is not text, worded
+    # exactly as real wraps it (issue #2804).
+    private def self.sequence_typed_term_error(value : YAML::Any) : String
+      json = JSON.parse(value.to_json)
+      LoopResolver.with_sequence_typed_term_error(
+        LoopResolver.sequence_term_repr(json),
+        LoopResolver.sequence_term_type_name(json))
+    end
+
     # If task_hash has one of the loop-source keywords set to a scalar
     # string that looks like a Jinja variable reference (rather than a
     # literal inline list/dict), return {keyword, template string}.
@@ -6859,29 +6957,7 @@ module Krikri
         # ansible-core 2.21.6).
         task.loop_items = LoopResolver.with_together([LoopResolver.source_term_elements(with_together_scalar)])
       elsif with_sequence = task_hash["with_sequence"]?
-        spec = safe_yaml_to_string(with_sequence)
-        if spec.includes?("{{")
-          # A templated with_sequence (end="{{ n | int - 1 }}") can only be
-          # expanded once the host vars exist: expanding it here at parse
-          # time fed LoopResolver the raw `end="{{` token, whose .to_i
-          # raised and silently DROPPED the whole task. Ansible templates
-          # the whole spec per host (the quoted `end="{{ ... }}"` value's
-          # quotes are stripped by its k=v parsing) and only then expands
-          # it, so defer to the executor's loop_template machinery the same
-          # way a templated loop:/with_items: source defers.
-          task.loop_template_kind = "with_sequence"
-          task.loop_template = spec
-        elsif LoopResolver.sequence_spec_error(spec)
-          # An impossible range is a TASK failure in real, never a parse-time
-          # error: with_sequence: is a query() over the sequence lookup, so
-          # the plugin's sanity_check refusal surfaces at execution time with
-          # the lookup's Origin: <unknown> + invoke_lookup() block (issue
-          # #2798). Defer it so the executor reports that shape.
-          task.loop_template_kind = "with_sequence"
-          task.loop_template = spec
-        else
-          task.loop_items = LoopResolver.with_sequence(spec)
-        end
+        parse_with_sequence(task, with_sequence)
       elsif with_indexed_items = task_hash["with_indexed_items"]?.try(&.as_a?)
         items = with_indexed_items.map { |item| JSON.parse(item.to_json) }
         task.loop_items = LoopResolver.with_indexed_items(items)

@@ -1289,10 +1289,18 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
   end
 
   it "evaluates query('sequence', ...) honoring the shorthand start-end form and format=" do
+    # A space-separated `format=` after the shortcut is NOT the plugin's
+    # shortcut form: real's SHORTCUT regex needs the whole term, so the mix
+    # reaches parse_kv as a free-form argument and is refused (live-verified
+    # vs 2.21.6). The format belongs in the shortcut's own `:format` slot.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    JSON.parse(evaluator.evaluate(%(query('sequence', '1-3 format=web%02d')))).as_a.map(&.as_s).must_equal(["web01", "web02", "web03"])
+    JSON.parse(evaluator.evaluate(%(query('sequence', '1-3:web%02d')))).as_a.map(&.as_s).must_equal(["web01", "web02", "web03"])
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'sequence' failed: unrecognized arguments to with_sequence: ['_raw_params']") do
+      evaluator.evaluate(%(query('sequence', '1-3 format=web%02d')))
+    end
   end
 
   it "evaluates query('sequence', ...) honoring the bare-count and /stride/:format shortcuts" do
