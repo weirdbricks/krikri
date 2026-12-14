@@ -1,5 +1,6 @@
 require "json"
 require "../plugin_helpers/ansible_splitlines"
+require "./fileglob_resolver"
 
 module Krikri
   module VariableSubstitutor
@@ -456,33 +457,32 @@ module Krikri
       # to keep that method's cyclomatic complexity under the repo's
       # threshold - purely a split, no behavior change.
       private def evaluate_lookup_fileglob(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
-        pattern = parts[1]?.try { |part| evaluate(part.strip) }
-        return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) unless pattern
-        return fileglob_result(lookup_fileglob_glob(pattern), kwargs, query_mode) if pattern.starts_with?('/')
-
-        # A RELATIVE pattern does not glob against the process CWD -
-        # Ansible's fileglob lookup dwims it against the role/play search
-        # stack (ansible.plugins.lookup.fileglob's find_file_in_search_
-        # path, probed live against 2.19.4: from a role task, 'tasks/*.
-        # yml' finds <role>/tasks/*.yml, 'vars/*.yml' finds <role>/vars/*.
-        # yml, a bare 'c.yml' finds <role>/c.yml, and an unmatched name
-        # falls through to the play dir). pluggero.common_pkgs and
-        # pluggero.user_setup both drive `include_tasks:` through
-        # `lookup('ansible.builtin.fileglob', 'tasks/*.yml').split(',')
-        # | reject(...) | sort` - globbed against the CWD the list came
-        # back empty, so the whole loop collapsed to one skipped task
-        # where Ansible expands it into the role's per-play task
-        # files. Candidates are probed files-subdir-first per root
-        # (real fileglob's own 'files' search-path preference), first
-        # root yielding matches wins.
-        roots = default_first_found_roots
-        roots.each do |root|
-          [File.join(root, "files", pattern), File.join(root, pattern)].each do |candidate|
-            found = lookup_fileglob_glob(candidate)
-            return fileglob_result(found, kwargs, query_mode) unless found == "[]"
-          end
+        # The pattern is NOT globbed against the process CWD: Ansible's
+        # fileglob lookup dwims it through the task's own search stack
+        # (ansible.plugins.lookup.fileglob plus DataLoader#path_dwim_
+        # relative_stack, live-verified against 2.21.6: from a role task,
+        # 'tasks/*.yml' finds <role>/tasks/*.yml, 'vars/*.yml' finds
+        # <role>/vars/*.yml, a bare 'c.yml' finds <role>/c.yml, and an
+        # unmatched name falls through to the play dir). pluggero.
+        # common_pkgs and pluggero.user_setup both drive `include_tasks:`
+        # through `lookup('ansible.builtin.fileglob', 'tasks/*.yml').
+        # split(',') | reject(...) | sort` - globbed against the CWD the
+        # list came back empty, so the whole loop collapsed to one
+        # skipped task where Ansible expands it into the role's per-play
+        # task files. FileglobResolver owns the exact rule a term's shape
+        # selects: a dir term resolves to the FIRST existing directory on
+        # the stack and globs only there, a bare name tries <p>/files then
+        # <p> per ansible_search_path entry and stops at the first root
+        # with a match (issue #2797). Every term contributes in order, as
+        # the plugin's own per-term ret.extend does.
+        search_path = @vars["ansible_search_path"]?.try(&.as_a?).try(&.compact_map(&.as_s?)) || [] of String
+        role_path = @vars["role_path"]?.try(&.as_s?)
+        basedir = @vars["playbook_dir"]?.try(&.as_s?) || Dir.current
+        matches = [] of String
+        parts[1..].each do |part|
+          matches.concat(Krikri::FileglobResolver.matches(evaluate(part.strip), search_path, role_path, basedir))
         end
-        lookup_scalar_result([] of JSON::Any, kwargs, query_mode)
+        fileglob_result(matches.to_json, kwargs, query_mode)
       end
 
       # The fileglob plugin returns a LIST of matching paths: a plain
@@ -490,12 +490,6 @@ module Krikri
       # the roles rely on), query()/wantlist=True keep the list.
       private def fileglob_result(found_json : String, kwargs : Array(String), query_mode : Bool) : String
         lookup_scalar_result((JSON.parse(found_json).as_a? || [] of JSON::Any), kwargs, query_mode)
-      end
-
-      private def lookup_fileglob_glob(pattern : String) : String
-        # No sort: Ansible's fileglob lookup returns glob.glob() results in
-        # raw readdir order, so sorting here would diverge from real output.
-        Dir.glob(pattern).select { |path| File.file?(path) }.to_json
       end
 
       private def evaluate_lookup_file_parsers(lookup_type : String?, parts : Array(String), kwargs : Array(String)) : String?

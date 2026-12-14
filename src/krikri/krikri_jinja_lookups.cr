@@ -2,6 +2,7 @@ require "json"
 require "krikri-jinja/krikri_jinja"
 require "./collection_index"
 require "./lookups/lookup_terms"
+require "./lookups/fileglob_resolver"
 require "./lookups/subelements_lookup"
 require "./lookups/merge_variables_lookup"
 require "./plugin_helpers/ansible_splitlines"
@@ -121,33 +122,12 @@ module Krikri
       end
     end
 
-    # Files matching one fileglob term: an absolute pattern globs as
-    # given, a relative one is probed against the role/play search stack
-    # (see the fileglob arm's comment). No sort - real fileglob returns
-    # glob.glob()'s raw readdir order, so sorting would diverge.
-    private def self.fileglob_matches(pattern : String, role_path : String?, playbook_dir : String?) : Array(String)
-      return glob_files(pattern) if pattern.starts_with?('/')
-      roots = [] of String
-      if role_path
-        roots << role_path
-        roots << File.join(role_path, "tasks")
-      end
-      if playbook_dir
-        expanded = File.expand_path(playbook_dir)
-        roots << expanded unless roots.includes?(expanded)
-      end
-      roots << "." if roots.empty?
-      roots.each do |root|
-        [File.join(root, "files", pattern), File.join(root, pattern)].each do |candidate|
-          found = glob_files(candidate)
-          return found unless found.empty?
-        end
-      end
-      [] of String
-    end
-
-    private def self.glob_files(pattern : String) : Array(String)
-      Dir.glob(pattern).select { |path| File.file?(path) }
+    # One engine-scope list variable as the strings real's fileglob hands
+    # path_dwim_relative_stack (ansible_search_path).
+    private def self.scope_string_list(ctx : KrikriJinja::Context, name : String) : Array(String)
+      raw = ctx[name].raw
+      return [] of String unless raw.is_a?(Array(AnyValue))
+      raw.compact_map { |entry| entry.raw.as?(String) }
     end
 
     # The `__name__` of the Python type a term would have: what
@@ -427,18 +407,20 @@ module Krikri
       when "fileglob"
         # fileglob.py returns the existing files matching each pattern,
         # concatenated, and an empty list when none match (never an
-        # error). A RELATIVE pattern is dwimmed against the role/play
-        # search stack rather than the process CWD: `<role>/files/`
-        # first, then the role root and its tasks/ dir, then the playbook
-        # dir, first root yielding matches wins per term (the same probe
-        # order ExpressionEvaluator#evaluate_lookup_fileglob was built
-        # from, live-verified against 2.19.4). Without this arm an
-        # engine-side lookup (every .j2 template) fell through to
-        # python_lookup and failed "The lookup plugin 'fileglob' was not
-        # found." (issue #2749).
+        # error). Resolution follows the term's shape: a term carrying a
+        # directory component dwims that dirname to the FIRST existing
+        # directory on the task's search stack and globs only there,
+        # while a bare filename walks ansible_search_path's
+        # `<p>/files/<term>` then `<p>/<term>` and stops at the first
+        # root with a match (FileglobResolver holds the shared rule).
+        # Without this arm an engine-side lookup (every .j2 template)
+        # fell through to python_lookup and failed "The lookup plugin
+        # 'fileglob' was not found." (issue #2749).
         values = [] of AnyValue
+        search_path = scope_string_list(ctx, "ansible_search_path")
+        basedir = scope_string(ctx, "playbook_dir") || Dir.current
         terms.each do |term|
-          fileglob_matches(text(term), role_path, scope_string(ctx, "playbook_dir")).each do |path|
+          FileglobResolver.matches(text(term), search_path, role_path, basedir).each do |path|
             values << AnyValue.new(path)
           end
         end
