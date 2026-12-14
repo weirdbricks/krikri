@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: report the hosts the script declares
+      ansible.builtin.debug:
+        msg: >-
+          all={{ groups['all'] | sort | join(',') }}
+          web={{ groups['web'] | sort | join(',') }}
+          w1a={{ hostvars['w1'].a }}

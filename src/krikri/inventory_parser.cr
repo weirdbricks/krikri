@@ -742,13 +742,37 @@ module Krikri
         apply_dynamic_group(inventory, group_name.to_s, group_data)
       end
 
-      has_meta = json["_meta"]?
-      if hostvars = has_meta.try(&.["hostvars"]?).try(&.as_h?)
-        hostvars.each do |hostname, vars_json|
-          host = get_or_create_dynamic_host(inventory, hostname.to_s)
-          apply_host_vars_json(host, vars_json)
+      # The script plugin validates _meta whenever the key is present, and a
+      # violation rejects the WHOLE source rather than falling back to what
+      # the groups declared. `hostvars` must be a dict: the plugin reads it
+      # with `gdata.get('hostvars')` and raises naming the type it found when
+      # the key is missing (None) or holds anything else (issue #2740).
+      if meta = json["_meta"]?
+        meta_hash = meta.as_h?
+        unless meta_hash
+          # A non-dict _meta fails before that, in the plugin's JSON profile
+          # detection, so it carries the decoder's wording (live-verified
+          # against 2.21.6).
+          raise "Unable to get JSON decoder for inventory script result: Value contains '_meta' which is '#{json_native_type_name(meta)}' instead of 'dict'."
         end
-      elsif !has_meta
+
+        hostvars = meta_hash["hostvars"]?
+        hostvars_hash = hostvars.try(&.as_h?)
+        unless hostvars_hash
+          raise "Value contains '_meta.hostvars' which is '#{json_native_type_name(hostvars)}' instead of 'dict'."
+        end
+
+        # hostvars only DECORATE hosts some group's list already declared:
+        # the plugin loops over the hosts it learned from the groups and
+        # reads `data_from_meta.get(host, {})` for each, so an entry naming a
+        # host no group lists is silently ignored instead of inventing one
+        # (issue #2739).
+        hostvars_hash.each do |hostname, vars_json|
+          if host = inventory.hosts[hostname.to_s]?
+            apply_host_vars_json(host, vars_json)
+          end
+        end
+      else
         # No _meta at all: this script only supports the older per-host
         # convention, so fetch each discovered host's vars individually.
         inventory.hosts.each_value do |host|
@@ -759,9 +783,7 @@ module Krikri
       # A script-discovered host still has the script as its declaring
       # source: real sets current_source to it before the plugin runs, so
       # add_host stamps inventory_file/inventory_dir on every host the
-      # script lists (issue #2792). Set here rather than in
-      # get_or_create_dynamic_host so a _meta.hostvars entry that arrives
-      # first for a host the group lists second is covered too.
+      # script lists (issue #2792).
       inventory.hosts.each_value do |host|
         host.inventory_source ||= File.expand_path(path)
       end
@@ -808,6 +830,23 @@ module Krikri
         host = Host.new(name)
         inventory.add_host(host)
         host
+      end
+    end
+
+    # The type name real's `native_type_name` prints in an inventory script's
+    # rejection message (`NoneType`, `list`, `str`, ...), from the JSON shape
+    # that produced it.
+    private def self.json_native_type_name(value : JSON::Any?) : String
+      return "NoneType" if value.nil?
+
+      case value.raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "float"
+      when String  then "str"
+      when Array   then "list"
+      else              "dict"
       end
     end
 
