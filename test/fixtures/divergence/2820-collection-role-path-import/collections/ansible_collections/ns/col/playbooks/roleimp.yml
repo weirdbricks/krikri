@@ -1,0 +1,16 @@
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - collrole
+
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - include_role:
+        name: collrole
+
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - import_role:
+        name: collrole

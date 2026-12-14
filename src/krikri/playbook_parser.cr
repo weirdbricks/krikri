@@ -1158,6 +1158,11 @@ module Krikri
     # include_role search-path display carries that prefix (live-verified
     # vs 2.19.11), but the executor only has the task, not the play.
     property include_role_collections : Array(String)?
+    # The play's AnsibleCollectionConfig.default_collection at parse time,
+    # for the same reason: a runtime include_role:/import_role: resolves a
+    # bare name inside that collection (real's IncludeRole passes its own
+    # collections list, which _ensure_default_collection heads with it).
+    property include_role_default_collection : String?
     # The `name:` (or `role:`) value's own line/column inside the task's
     # source - the runtime role-not-found failure's Origin block points
     # there, not at the task's first key (live-verified vs 2.19.11).
@@ -1391,6 +1396,7 @@ module Krikri
       @include_role_defaults_from = nil
       @include_role_handlers_from = nil
       @include_role_collections = nil
+      @include_role_default_collection = nil
       @include_role_name_origin = nil
       @include_role_loop_item_origins = nil
       @include_role_bool_failure = nil
@@ -4626,7 +4632,7 @@ module Krikri
           unless ex.render
             entry_index = roles_yaml.index do |entry|
               next false unless entry_name = entry.as_s? || entry.as_h?.try(&.["name"]?.try(&.as_s?))
-              !RoleLoader.role_exists?(entry_name, playbook_dir)
+              !RoleLoader.role_exists?(entry_name, playbook_dir, play.collections, play.default_collection)
             end
             if entry_index
               ex.render = origin_error_render(
@@ -6186,8 +6192,8 @@ module Krikri
             # aborted this task's parse, and the enclosing preload's
             # blanket rescue then swallowed the error, silently disabling
             # the whole parse-time static chain for role-file imports.
-            role_found = RoleLoader.role_exists?(role_name_raw, file_dir)
-            role_found ||= playbook_dir ? RoleLoader.role_exists?(role_name_raw, playbook_dir) : false
+            role_found = RoleLoader.role_exists?(role_name_raw, file_dir, play.collections, play.default_collection)
+            role_found ||= playbook_dir ? RoleLoader.role_exists?(role_name_raw, playbook_dir, play.collections, play.default_collection) : false
             unless role_found
               # The search-path DISPLAY follows the playbook dir, not the
               # including file's own directory - Ansible's loader reports
@@ -6197,7 +6203,7 @@ module Krikri
               # <playbook>/roles:...:<playbook>, not .../tasks/sub/roles).
               # Resolution itself (role_exists?) keeps its wider
               # role-relative search, which is a superset.
-              message = RoleLoader.role_not_found_message(role_name_raw, playbook_dir || file_dir, role_task_collections(play))
+              message = RoleLoader.role_not_found_message(role_name_raw, playbook_dir || file_dir, role_task_collections(play), default_collection: play.default_collection)
               # Ansible's Origin for this raise points at the `name:` VALUE
               # (not the task's first key), live-verified vs 2.19.11. The
               # source map only has a `name` entry for the mapping form -
@@ -11066,17 +11072,17 @@ module Krikri
           # check alone would falsely refuse a role-file import whose
           # target only resolves from the playbook dir (issue #742's
           # shape, with an explicit tasks_from: added).
-          message = RoleLoader.role_from_file_missing_message(static_role_name, file_dir, subdir, from)
+          message = RoleLoader.role_from_file_missing_message(static_role_name, file_dir, subdir, from, play.collections, play.default_collection)
           # `role_from_file_missing_message` answers nil both when the role
           # does not resolve from this root and when the file is present,
           # so the two cases are separated with role_exists? - the refusal
           # needs the file absent from every root that DOES resolve the
           # role, and present in none.
-          present_somewhere = !message && RoleLoader.role_exists?(static_role_name, file_dir)
+          present_somewhere = !message && RoleLoader.role_exists?(static_role_name, file_dir, play.collections, play.default_collection)
           if playbook_dir
-            root_message = RoleLoader.role_from_file_missing_message(static_role_name, playbook_dir, subdir, from)
+            root_message = RoleLoader.role_from_file_missing_message(static_role_name, playbook_dir, subdir, from, play.collections, play.default_collection)
             message ||= root_message
-            present_somewhere ||= !root_message && RoleLoader.role_exists?(static_role_name, playbook_dir)
+            present_somewhere ||= !root_message && RoleLoader.role_exists?(static_role_name, playbook_dir, play.collections, play.default_collection)
           end
           raise RoleTasksFromFileError.new(message) if message && !present_somewhere
         end
@@ -11177,6 +11183,7 @@ module Krikri
       task.include_role_defaults_from = role_args["defaults_from"]?.try(&.as_s)
       task.include_role_handlers_from = role_args["handlers_from"]?.try(&.as_s)
       task.include_role_collections = role_task_collections(play)
+      task.include_role_default_collection = play.default_collection
       # The role-name value's own source position - the runtime
       # role-not-found failure's Origin points there (not at the task's
       # first key), live-verified vs 2.19.11. The source map only has a

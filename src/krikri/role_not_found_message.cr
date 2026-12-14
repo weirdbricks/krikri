@@ -27,6 +27,8 @@ module Krikri
     # the "ansible.legacy" collection even when nothing else is declared.
     DEPENDENCY_PREFIX = "ansible.legacy:"
 
+    LEGACY_COLLECTION = "ansible.legacy"
+
     # `roles_paths` is the effective roles_path list for the RUN - the
     # resolved ANSIBLE_ROLES_PATH / ansible.cfg value with ansible's
     # defaults behind it for krikri-playbook, ansible-lint's own
@@ -35,14 +37,15 @@ module Krikri
     # collection prefix and the wording are ansible's, not the caller's.
     def text(name : String, playbook_dir : String, roles_paths : Array(String),
              collections : Array(String) = [] of String,
-             dependency_declaring_dir : String? = nil) : String
+             dependency_declaring_dir : String? = nil,
+             default_collection : String? = nil) : String
       basedir = File.expand_path(playbook_dir)
       paths = [File.join(basedir, "roles")]
       paths.concat(roles_paths)
       declaring_parent = dependency_declaring_dir.try { |dir| File.dirname(File.expand_path(dir)) }
       paths << declaring_parent if declaring_parent
       paths << basedir
-      "The role '#{name}' was not found in: #{prefix(collections, dependency_declaring_dir)}#{paths.join(":")}"
+      "The role '#{name}' was not found in: #{prefix(collections, dependency_declaring_dir, default_collection)}#{paths.join(":")}"
     end
 
     # ansible-core reports the collection list the loading RoleDefinition
@@ -54,7 +57,8 @@ module Krikri
     # against ansible-lint 25.2.1's own syntax-check, which parses this
     # very message: a play with `collections: [community.general]` reports
     # "community.general:ansible.legacy:<paths>").
-    private def prefix(collections : Array(String), dependency_declaring_dir : String?) : String
+    private def prefix(collections : Array(String), dependency_declaring_dir : String?,
+                       default_collection : String?) : String
       if declaring_dir = dependency_declaring_dir
         # RoleMetadata._load_dependencies prepends owner._role_collection to
         # the dependency search list and always appends "ansible.legacy"
@@ -70,8 +74,19 @@ module Krikri
         end
         return DEPENDENCY_PREFIX
       end
-      return "" if collections.empty?
-      "#{collections.join(":")}:ansible.legacy:"
+      # AnsibleCollectionConfig.default_collection heads the play's own
+      # list (collectionsearch.py's _ensure_default_collection), which is
+      # how a play loaded from a collection playbook reports
+      # "ns.col:ansible.legacy:<paths>". ansible.legacy closes the list
+      # only when the list is non-empty and does not already name it or
+      # ansible.builtin.
+      list = collections
+      if default_collection && !collections.includes?(default_collection)
+        list = [default_collection] + collections
+      end
+      return "" if list.empty?
+      return "#{list.join(":")}:" if list.includes?("ansible.builtin") || list.includes?("ansible.legacy")
+      "#{list.join(":")}:#{LEGACY_COLLECTION}:"
     end
 
     # The collection shipping the role at `role_dir` - "namespace.name" for

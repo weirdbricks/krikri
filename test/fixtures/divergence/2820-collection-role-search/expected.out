@@ -1,0 +1,8 @@
+[ERROR]: The role 'somerole' was not found in: ns.col:ansible.legacy:<WORK>/collections/ansible_collections/ns/col/playbooks/roles:<WORK>/home/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<WORK>/collections/ansible_collections/ns/col/playbooks
+Origin: <WORK>/collections/ansible_collections/ns/col/playbooks/roleimp.yml:4:7
+
+2   gather_facts: false
+3   roles:
+4     - somerole
+        ^ column 7
+

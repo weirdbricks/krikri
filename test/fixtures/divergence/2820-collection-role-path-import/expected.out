@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ns.col.collrole : debug] *************************************************
+ok: [localhost] => {
+    "msg": "collection-role-ran"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [include_role : collrole] *************************************************
+included: collrole for localhost
+
+TASK [ns.col.collrole : debug] *************************************************
+ok: [localhost] => {
+    "msg": "collection-role-ran"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [ns.col.collrole : debug] *************************************************
+ok: [localhost] => {
+    "msg": "collection-role-ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
