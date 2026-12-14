@@ -1,0 +1,15 @@
+
+PLAY [all] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [a1] => {
+    "msg": "<WORK>/inventory.ini|<WORK>"
+}
+ok: [b1] => {
+    "msg": "<WORK>/b.ini|<WORK>"
+}
+
+PLAY RECAP *********************************************************************
+a1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+b1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

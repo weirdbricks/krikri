@@ -67,6 +67,15 @@ private REPORT = <<-YAML
           msg: "HOST=[{{ inventory_hostname }}] GROUPS=[{{ group_names | sort | join(',') }}] SHARED=[{{ shared | default('-') }}] ROLE=[{{ role_var | default('-') }}]"
   YAML
 
+private SOURCE_REPORT = <<-YAML
+  - hosts: all
+    gather_facts: false
+    tasks:
+      - name: report source
+        ansible.builtin.debug:
+          msg: "HOST=[{{ inventory_hostname }}] IF=[{{ inventory_file }}] ID=[{{ inventory_dir }}]"
+  YAML
+
 describe "inventory sources" do
   it "merges every source in an inventory directory" do
     status, output = run_playbook(REPORT, ["-i", inv_dir])
@@ -275,5 +284,49 @@ describe "inventory sources" do
       YAML
 
     output.must_include("SRC=[#{first},#{second}]")
+  end
+
+  # inventory_file/inventory_dir are PER HOST: real's
+  # InventoryData.add_host stamps the declaring source onto a host the
+  # first time it sees it (inventory/data.py, "first source in which host
+  # was encountered"), so two -i sources give two different answers
+  # (live-verified against ansible-core 2.21.6, issue #2792).
+  it "reports each host's own inventory_file and inventory_dir" do
+    first = PluginSpecHelper.tmp_path("if-a.ini")
+    second = PluginSpecHelper.tmp_path("if-b.ini")
+    File.write(first, "[a]\na1 ansible_connection=local\n")
+    File.write(second, "[b]\nb1 ansible_connection=local\n")
+
+    status, output = run_playbook(SOURCE_REPORT, ["-i", first, "-i", second])
+
+    status.exit_code.must_equal(0)
+    output.must_include("HOST=[a1] IF=[#{first}] ID=[#{File.dirname(first)}]")
+    output.must_include("HOST=[b1] IF=[#{second}] ID=[#{File.dirname(second)}]")
+  end
+
+  # A host declared by a file INSIDE an inventory directory reports that
+  # file, not the directory argument - real recurses into the directory
+  # and stamps each child source on its own hosts (issue #2792).
+  it "reports the declaring file for hosts from an inventory directory" do
+    dir = inv_dir
+
+    _, output = run_playbook(SOURCE_REPORT, ["-i", dir])
+
+    output.must_include("HOST=[web1] IF=[#{File.join(dir, "01-web.ini")}] ID=[#{dir}]")
+    output.must_include("HOST=[db1] IF=[#{File.join(dir, "02-db.ini")}] ID=[#{dir}]")
+  end
+
+  # A host declared in two sources keeps the FIRST one's inventory_file,
+  # even though the later source still wins its ordinary vars (see the
+  # duplicated-host var test above) - the same split real makes.
+  it "keeps the first source's inventory_file for a duplicated host" do
+    first = PluginSpecHelper.tmp_path("dup-if-a.ini")
+    second = PluginSpecHelper.tmp_path("dup-if-b.ini")
+    File.write(first, "[one]\nh1 ansible_connection=local\n")
+    File.write(second, "[two]\nh1 ansible_connection=local\n")
+
+    _, output = run_playbook(SOURCE_REPORT, ["-i", first, "-i", second])
+
+    output.must_include("HOST=[h1] IF=[#{first}] ID=[#{File.dirname(first)}]")
   end
 end

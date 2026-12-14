@@ -60,7 +60,7 @@ module Krikri
     def self.parse_plugin(path : String, doc : YAML::Any, name : String, existing : Inventory? = nil, playbook_dir : String? = nil) : Inventory
       case name
       when "host_list"
-        parse_host_list_plugin(doc)
+        parse_host_list_plugin(doc, path)
       when "ini"
         InventoryParser.parse_ini(path)
       when "constructed"
@@ -83,7 +83,7 @@ module Krikri
     # `plugin: host_list` - a literal list of hosts, comma-separated string
     # or YAML array, each entry going through the same range expansion as
     # an INI host line (`web[01:03]` -> web01 web02 web03).
-    private def self.parse_host_list_plugin(doc : YAML::Any) : Inventory
+    private def self.parse_host_list_plugin(doc : YAML::Any, path : String) : Inventory
       inventory = Inventory.new
 
       entries = if raw = doc["hosts"]?
@@ -104,6 +104,10 @@ module Krikri
 
         InventoryParser.expand_host_range(entry).each do |hostname|
           host = Host.new(hostname)
+          # The hosts came from the YAML source file, not from a host-list
+          # string, so real stamps that file as their inventory_file
+          # (issue #2792).
+          host.inventory_source = File.expand_path(path)
           inventory.add_host(host)
           inventory.get_or_create_group("all").add_host(host)
           inventory.get_or_create_group("ungrouped").add_host(host)
@@ -128,7 +132,7 @@ module Krikri
       inventory = Inventory.new
       regions.each do |region|
         xml = ec2_describe_instances(region, doc, access_key, secret_key, session_token)
-        build_aws_ec2_hosts(inventory, xml, doc, region)
+        build_aws_ec2_hosts(inventory, xml, doc, region, path)
       end
 
       apply_constructed_options(inventory, doc)
@@ -186,7 +190,7 @@ module Krikri
 
     # Build hosts from a DescribeInstances XML response. Split out from
     # parse_aws_ec2 so specs can exercise the mapping without network.
-    def self.build_aws_ec2_hosts(inventory : Inventory, xml : String, options : YAML::Any, region : String) : Nil
+    def self.build_aws_ec2_hosts(inventory : Inventory, xml : String, options : YAML::Any, region : String, source : String? = nil) : Nil
       root = KXML.parse(xml).root
       return unless root
 
@@ -203,6 +207,9 @@ module Krikri
         next unless hostname = resolve_hostname(fields, tags, hostnames)
 
         host = Host.new(hostname)
+        # Real stamps the plugin's YAML source file, not the generated
+        # hosts, as inventory_file (issue #2792).
+        host.inventory_source = File.expand_path(source) if source
         host.vars["ansible_host"] = JSON::Any.new(hostname)
         tags.each do |tag_key, tag_value|
           # Both flat spellings real roles reach for, plus the tags dict.

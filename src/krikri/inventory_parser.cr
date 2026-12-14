@@ -668,6 +668,11 @@ module Krikri
 
         expand_host_range(host_pattern).each do |hostname|
           host = Host.new(hostname)
+          # Real's host_list source has no path, so InventoryData records
+          # the CLI string itself as inventory_file and basedir() finds no
+          # file or directory to derive inventory_dir from, leaving it
+          # None (live-verified vs 2.21.6) - issue #2792.
+          host.inventory_source = path
           if entry_port
             host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
             host.port = entry_port
@@ -737,6 +742,16 @@ module Krikri
         inventory.hosts.each_value do |host|
           fetch_dynamic_host_vars(path, host)
         end
+      end
+
+      # A script-discovered host still has the script as its declaring
+      # source: real sets current_source to it before the plugin runs, so
+      # add_host stamps inventory_file/inventory_dir on every host the
+      # script lists (issue #2792). Set here rather than in
+      # get_or_create_dynamic_host so a _meta.hostvars entry that arrives
+      # first for a host the group lists second is covered too.
+      inventory.hosts.each_value do |host|
+        host.inventory_source ||= File.expand_path(path)
       end
 
       unless defer_vars
@@ -1094,6 +1109,12 @@ module Krikri
         host = inventory.hosts[hostname]?
         unless host
           host = Host.new(hostname)
+          # Who declared this host is recorded here, where it is first
+          # created, so a second source listing the same host keeps the
+          # first one's inventory_file/inventory_dir - real's add_host
+          # writes them only for a host it has not seen before (issue
+          # #2792).
+          host.inventory_source = File.expand_path(path) if path
           inventory.add_host(host)
         end
 
@@ -1196,6 +1217,8 @@ module Krikri
             host = inventory.hosts[hostname]?
             unless host
               host = Host.new(hostname)
+              # First declaring source only - see parse_host_line (#2792).
+              host.inventory_source = File.expand_path(origin_path) if origin_path
               inventory.add_host(host)
             end
             if entry_port
