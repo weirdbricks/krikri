@@ -1,0 +1,6 @@
+# A role name holding a single quote: ansible-core formats the name with
+# Python's repr, which switches to double quotes for exactly this shape.
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - "missing'role"

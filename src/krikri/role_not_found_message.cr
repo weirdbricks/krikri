@@ -1,3 +1,5 @@
+require "./python_repr"
+
 module Krikri
   # ansible-core's role-not-found message - "The role '<name>' was not
   # found in: <search list>" - assembled in exactly ONE place, shared by
@@ -8,6 +10,10 @@ module Krikri
   # three separate call sites (2e000ec8d, afae0dc9d, e059476d2) before
   # this existed; krikri-lint still reported the list without ansible's
   # collection prefix, so the text and the list it names now live here.
+  # The name itself is formatted with Python's repr (role/definition.py
+  # raises `f"The role {role_name!r} was not found in: ..."`), so a name
+  # that holds a quote or a backslash is re-quoted/escaped like real's
+  # (issue #2837).
   #
   # RoleDefinition._load_role_path builds the list as the playbook
   # basedir's own roles/ subtree first, then the configured roles_path,
@@ -45,7 +51,7 @@ module Krikri
       declaring_parent = dependency_declaring_dir.try { |dir| File.dirname(File.expand_path(dir)) }
       paths << declaring_parent if declaring_parent
       paths << basedir
-      "The role '#{name}' was not found in: #{prefix(collections, dependency_declaring_dir, default_collection)}#{paths.join(":")}"
+      "The role #{PythonRepr.string(name)} was not found in: #{prefix(collections, dependency_declaring_dir, default_collection)}#{paths.join(":")}"
     end
 
     # ansible-core reports the collection list the loading RoleDefinition

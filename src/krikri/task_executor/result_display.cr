@@ -1,6 +1,7 @@
 require "json"
 require "colorize"
 require "../host"
+require "../python_repr"
 require "../timing_profile"
 require "../oneline_output"
 # The fatal/verbose status dump derives a result's missing stdout_lines/
@@ -4918,32 +4919,11 @@ module Krikri
 
     # Ansible's loop-item label is Python's repr() of the item, so a string
     # item holding terminal color codes (ssh-audit output) prints as
-    # `\x1b[0;36m`, never as the raw ESC byte. Python quotes with ' unless
-    # the string holds ' and no ", and escapes control bytes as \n/\r/\t or
-    # lowercase \xNN. Backslashes double first so the escapes inserted
-    # afterwards survive untouched. Shared with the `register:` refusal,
-    # whose "Invalid variable name ..." text comes from f'{name!r}' in
-    # ansible-core's validate_variable_name (issue #1218).
+    # `\x1b[0;36m`, never as the raw ESC byte. The role-not-found message
+    # and the `register:` refusal build their text from the same repr
+    # (issue #1218, #2837), so the implementation lives in PythonRepr.
     def self.python_repr_string(raw : String) : String
-      quote = raw.includes?("'") && !raw.includes?("\"") ? "\"" : "'"
-      escaped = String.build do |io|
-        raw.each_char do |char|
-          case char
-          when '\\'     then io << "\\\\"
-          when '\n'     then io << "\\n"
-          when '\r'     then io << "\\r"
-          when '\t'     then io << "\\t"
-          when quote[0] then io << '\\' << char
-          else
-            if char.ord < 0x20 || char.ord == 0x7f
-              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
-            else
-              io << char
-            end
-          end
-        end
-      end
-      "#{quote}#{escaped}#{quote}"
+      PythonRepr.string(raw)
     end
 
     private def self.python_json_value(value : JSON::Any) : String

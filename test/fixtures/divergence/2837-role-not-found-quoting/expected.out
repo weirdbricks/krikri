@@ -1,0 +1,8 @@
+[ERROR]: The role "missing'role" was not found in: <WORK>/roles:<WORK>/home/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<WORK>
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   roles:
+6     - "missing'role"
+        ^ column 7
+
