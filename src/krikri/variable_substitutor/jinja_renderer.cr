@@ -540,6 +540,74 @@ module Krikri
       end
 
       private def evaluate_value_once_parsed!(expr : String) : JSON::Any?
+        value = evaluate_any!(expr)
+        return nil if value.raw.is_a?(KrikriJinja::Undefined)
+
+        structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))
+      end
+
+      # Real debug evaluates its `var:` argument under ansible's REPLACING
+      # marker behavior (action/debug.py's RoutingMarkerBehavior): every
+      # undefined leaf becomes the inline `<< error N - ... >>` marker and
+      # its message is recorded, while the evaluated container's shape is
+      # preserved (`[a]` stays a one-element list, a dict whose VALUE is
+      # undefined keeps its key). The markers are numbered in evaluation
+      # order across the whole result, which is the numbering real's
+      # warning block repeats.
+      def evaluate_value_with_undefined_markers!(expr : String, errors : Array(Tuple(String, String?))) : JSON::Any
+        VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
+          value = evaluate_any!(expr)
+          result = marked_value(value, errors)
+          structured_result(JinjaRenderer.elide_omitted(result))
+        end
+      end
+
+      # The conversion + deprecation half every structured evaluation
+      # shares: a result that IS a value carrying the deprecated
+      # `skipped_reason` leaf is the whole-value read real warns for - see
+      # ResultDisplay.emit_skipped_reason_deprecation. A nested OPERAND of
+      # a condition is no templating operation of its own, so it stays
+      # silent - see ResultDisplay.suppress_container_read_deprecation.
+      private def structured_result(result : JSON::Any) : JSON::Any
+        if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
+           Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
+          Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
+        end
+        result
+      end
+
+      # ansible's inline marker for one replaced undefined leaf (see
+      # #evaluate_value_with_undefined_markers!). *number* is 1-based.
+      private def undefined_marker(number : Int32, message : String) : String
+        "<< error #{number} - #{message} >>"
+      end
+
+      # The marker conversion itself: undefined leaves become marker
+      # strings, containers keep their shape and their declaration order.
+      private def marked_value(value : KrikriJinja::AnyValue, errors : Array(Tuple(String, String?))) : JSON::Any
+        case raw = value.raw
+        when KrikriJinja::Undefined
+          message = KrikriJinja.undefined_message(raw)
+          errors << {message, nil}
+          JSON::Any.new(undefined_marker(errors.size, message))
+        when Array
+          JSON::Any.new(raw.map { |item| marked_value(item, errors) })
+        when KrikriJinja::TupleValue
+          JSON::Any.new(raw.items.map { |item| marked_value(item, errors) })
+        when KrikriJinja::GeneratorValue
+          JSON::Any.new(raw.materialize.map { |item| marked_value(item, errors) })
+        when Hash
+          JSON::Any.new(raw.transform_values { |item| marked_value(item, errors) })
+        else
+          KrikriJinja.to_json_any(value)
+        end
+      end
+
+      # The evaluated AnyValue behind an expression, with every scope,
+      # deprecation and filter-plugin side effect the structured path owes
+      # (see #evaluate_value_once_parsed!, whose conversion half this
+      # deliberately leaves to its callers).
+      private def evaluate_any!(expr : String) : KrikriJinja::AnyValue
         cache = @decode ? @@jinja_decode_expression_cache : @@jinja_expression_cache
         node = cache[expr] ||= KrikriJinja.parse_expression(
           expr, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)
@@ -580,19 +648,7 @@ module Krikri
               undefined: KrikriJinja::Undefined.new(nil, chainable: true), host_context: jinja_host_context
             )
           end
-          return nil if value.raw.is_a?(KrikriJinja::Undefined)
-
-          result = JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value))
-          # A structured result that IS a result carrying the deprecated
-          # `skipped_reason` leaf is the whole-value read real warns for -
-          # see ResultDisplay.emit_skipped_reason_deprecation. A nested
-          # OPERAND of a condition is no templating operation of its own,
-          # so it stays silent - see ResultDisplay.suppress_container_read_deprecation.
-          if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
-             Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
-            Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
-          end
-          result
+          value
         ensure
           VarSubstitutor.pop_expression_op_scope if scoped
           VarSubstitutor.exit_expression_eval
