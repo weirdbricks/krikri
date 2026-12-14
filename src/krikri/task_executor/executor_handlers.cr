@@ -1164,14 +1164,15 @@ module Krikri
             return handler_when_error_result(ex, handler, host)
           end
         end
-        # A mapping-form `action:`/`local_action:` handler whose module
+        # An `action:`/`local_action:` directive handler whose module
         # name is definitively unresolvable (Task#
-        # unresolvable_mapping_module, issue #666) fails like a regular
-        # task when reached - ansible's lazy mapping resolution fails
-        # the handler itself (rc=2, "Cannot resolve '...' to an action
-        # or module."), not the exit-4 unported-module accounting.
-        if reached && handler.unresolvable_mapping_module?
-          return unresolvable_mapping_module_failure(handler)
+        # unresolvable_directive_module, issues #666 and #2836) fails
+        # like a regular task when reached - ansible's lazy directive
+        # resolution fails the handler itself (rc=2, "Cannot resolve
+        # '...' to an action or module."), not the exit-4 unported-module
+        # accounting.
+        if reached && handler.unresolvable_directive_module?
+          return unresolvable_directive_module_failure(handler)
         end
         # Same for an import_playbook handler (issue #762): the doc-only
         # stub module resolves and dies on the shebang check - a failed

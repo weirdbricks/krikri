@@ -1,0 +1,113 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [echo] ********************************************************************
+[ERROR]: Task failed: Cannot resolve 'echo' to an action or module.
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - action: echo hi
+        ^ column 7
+
+<<< caused by >>>
+
+Cannot resolve 'echo' to an action or module.
+Origin: <WORK>/playbook.yml:4:15
+
+2   gather_facts: false
+3   tasks:
+4     - action: echo hi
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Cannot resolve 'echo' to an action or module."}
+...ignoring
+
+TASK [echo] ********************************************************************
+[ERROR]: Task failed: Cannot resolve 'echo' to an action or module.
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4     - action: echo hi
+5       ignore_errors: true
+6     - local_action: echo hi
+        ^ column 7
+
+<<< caused by >>>
+
+Cannot resolve 'echo' to an action or module.
+Origin: <WORK>/playbook.yml:6:21
+
+4     - action: echo hi
+5       ignore_errors: true
+6     - local_action: echo hi
+                      ^ column 21
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Cannot resolve 'echo' to an action or module."}
+...ignoring
+
+TASK [nosuchns.nosuchcol.nosuchmod] ********************************************
+[ERROR]: Task failed: Cannot resolve 'nosuchns.nosuchcol.nosuchmod' to an action or module.
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6     - local_action: echo hi
+7       ignore_errors: true
+8     - action: nosuchns.nosuchcol.nosuchmod
+        ^ column 7
+
+<<< caused by >>>
+
+Cannot resolve 'nosuchns.nosuchcol.nosuchmod' to an action or module.
+Origin: <WORK>/playbook.yml:8:15
+
+6     - local_action: echo hi
+7       ignore_errors: true
+8     - action: nosuchns.nosuchcol.nosuchmod
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Cannot resolve 'nosuchns.nosuchcol.nosuchmod' to an action or module."}
+...ignoring
+
+TASK [nosuch] ******************************************************************
+[ERROR]: Task failed: Cannot resolve 'nosuch' to an action or module.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     - action: nosuchns.nosuchcol.nosuchmod
+ 9       ignore_errors: true
+10     - action:
+         ^ column 7
+
+<<< caused by >>>
+
+Cannot resolve 'nosuch' to an action or module.
+Origin: <WORK>/playbook.yml:11:17
+
+ 9       ignore_errors: true
+10     - action:
+11         module: nosuch
+                   ^ column 17
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Cannot resolve 'nosuch' to an action or module."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Using a mapping for `action` is deprecated. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:11:9
+
+ 9       ignore_errors: true
+10     - action:
+11         module: nosuch
+           ^ column 9
+
+Use a string value for `action`.
+
