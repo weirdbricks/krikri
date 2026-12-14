@@ -1,0 +1,8 @@
+[ERROR]: Invalid role definition.
+Origin: <WORK>/playbook.yml:8:11
+
+6 - hosts: localhost
+7   gather_facts: false
+8   roles: [123]
+            ^ column 11
+

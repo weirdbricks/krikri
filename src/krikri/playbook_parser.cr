@@ -2316,15 +2316,33 @@ module Krikri
     end
   end
 
-  # RoleDefinition._load_role_name's refusal for a dict-form
-  # include_role:/import_role: name with no usable inner role - an
-  # AnsibleError (rc=1), not the parser-error 4 of the scalar
-  # "Invalid role definition".
+  # RoleDefinition._load_role_name's refusal for a role definition mapping
+  # (a dict-form include_role:/import_role: name, or a `roles:` entry /
+  # meta/main.yml dependency mapping) with no usable role:/name: value - an
+  # AnsibleError (rc=1, no play banner), not the parser-error 4 of the
+  # scalar "Invalid role definition".
   class DictRoleDefinitionError < Exception
     getter render : String
 
     def initialize(@render : String)
       super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "role definitions must contain a role name")
+    end
+  end
+
+  # RoleInclude.load's refusal for a `roles:` entry (play-level, or a role's
+  # own meta/main.yml `dependencies:` list) that is neither a string nor a
+  # mapping: AnsibleParserError("Invalid role definition.", obj=data),
+  # parser-error rc=4 with no play banner. The Origin block comes from the
+  # offending VALUE - a scalar or sequence carries its tagged position (the
+  # excerpt-and-caret block), a bare bool carries no tag at all and renders
+  # "Origin: <unknown>" plus its Python repr, and a null value renders the
+  # [ERROR] line alone (SourceContext.from_value returns None for None) -
+  # live-verified vs 2.21.6 for int, bool, list and null entries.
+  class InvalidRoleDefinitionError < Exception
+    getter render : String
+
+    def initialize(@render : String)
+      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "Invalid role definition.")
     end
   end
 
@@ -3715,7 +3733,7 @@ module Krikri
             raise ex
           rescue ex : RoleNotFoundError
             raise ex
-          rescue ex : LoopPreprocessError | DictRoleDefinitionError
+          rescue ex : LoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
             raise ex
           rescue ex : IncludeDirectiveError
             # Same bypass - bad include/include-role directive arguments
@@ -3872,7 +3890,7 @@ module Krikri
           # refusal (rc=4, see that class's own comment), not a per-play
           # soft-skip.
           raise ex
-        rescue ex : LoopPreprocessError | DictRoleDefinitionError
+        rescue ex : LoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
           raise ex
         rescue ex : IncludeDirectiveError
           # Same bypass - bad arguments on an include/include-role
@@ -5034,7 +5052,7 @@ module Krikri
           # refusal (rc=4, see that class's own comment), not a per-task
           # graceful skip.
           raise ex
-        rescue ex : LoopPreprocessError | DictRoleDefinitionError
+        rescue ex : LoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
           raise ex
         rescue ex : IncludeDirectiveError
           # Same bypass - bad arguments on an include/include-role
@@ -9818,6 +9836,30 @@ module Krikri
         end
         io << "\n"
       end
+    end
+
+    # RoleInclude.load's "Invalid role definition." stderr block for a
+    # `roles:` entry that is neither a string nor a mapping (issue #2839).
+    # Real builds it from the offending VALUE's own tag: untagged values
+    # (a null, whose SourceContext.from_value returns None, and a bool,
+    # which rides no _AnsibleTagged class) render no excerpt, with the
+    # null case dropping the Origin block entirely and the bool case
+    # naming itself as <unknown> plus its Python repr; everything else
+    # points at the value token. Public because RoleLoader's roles:-entry
+    # parser builds the block outside this class.
+    def self.role_definition_error_render(entry : YAML::Any, path : String?, source_map : YamlSourceMap?, prefix : String?) : String
+      raw = entry.raw
+      return "[ERROR]: Invalid role definition.\n" if raw.nil?
+      if raw.is_a?(Bool)
+        return "[ERROR]: Invalid role definition.\nOrigin: <unknown>\n\n#{raw ? "True" : "False"}\n\n"
+      end
+      if prefix && source_map && (pos = source_map.at?(prefix))
+        return origin_error_render_at("Invalid role definition.", path, source_map, pos)
+      end
+      if path && File.file?(path) && json_source_without_positions?(path)
+        return "[ERROR]: Invalid role definition.\nOrigin: #{File.expand_path(path)}\n\n"
+      end
+      "[ERROR]: Invalid role definition.\nOrigin: <unknown>\n\n#{include_role_bad_name_repr(entry)}\n\n"
     end
 
     # ansible-core's own from_yaml (parsing/utils/yaml.py) tries
