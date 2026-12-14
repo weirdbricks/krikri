@@ -2098,6 +2098,56 @@ module Krikri
     end
   end
 
+  # One of PlaybookInclude's own load refusals for an `import_playbook:`
+  # entry. Real builds the entry as a PlaybookInclude (Base + Conditional
+  # + Taggable) before any play content exists, and that build refuses
+  # several shapes (all live-verified vs 2.21.6):
+  #  * two import_playbook spellings on one entry is preprocess_data's
+  #    AnsibleError, rc=1, "Found conflicting import_playbook actions: "
+  #    with the spellings sorted;
+  #  * a key outside PlaybookInclude's attribute allow-list is
+  #    Base._validate_attributes' "'<key>' is not a valid attribute for a
+  #    PlaybookInclude", parser-error rc=4, Origin at the key;
+  #  * a null value is post_validate's "The field 'import_playbook' is
+  #    required but was not set.", rc=4, Origin at the entry mapping;
+  #  * a list/mapping value is Base.validate's "The field
+  #    'import_playbook' is supposed to be a string type, however the
+  #    incoming data structure is a <class '...'>", rc=4, Origin at the
+  #    value;
+  #  * an undefined variable in the value is post_validate's "Error
+  #    processing keyword 'import_playbook': '<name>' is undefined",
+  #    rc=4, Origin at the value.
+  # Carries the fully rendered stderr block for krikri-playbook.cr to
+  # print verbatim.
+  class ImportPlaybookEntryError < Exception
+    getter render : String
+    getter exit_code : Int32
+
+    def initialize(message : String, @render : String, @exit_code : Int32 = 4)
+      super(message)
+    end
+  end
+
+  # A playbook that imports itself, directly or through a chain. Real has
+  # no cycle guard: it recurses until CPython's recursion limit trips, then
+  # the run dies with "[ERROR]: Unexpected Exception, this is probably a
+  # bug: maximum recursion depth exceeded" plus a ~2600-line traceback and
+  # rc=250 (live-verified vs 2.21.6). The traceback is Python frames of the
+  # release and its interpreter, so this reproduces the visible [ERROR]
+  # line and the exit code, not the frames; the plain regression test
+  # (test/integration/import_playbook_recursion_test.cr) pins both.
+  class ImportPlaybookRecursionError < Exception
+    getter render : String
+    getter exit_code : Int32
+
+    def initialize
+      message = "Unexpected Exception, this is probably a bug: maximum recursion depth exceeded"
+      super(message)
+      @render = "[ERROR]: #{message}\n"
+      @exit_code = 250
+    end
+  end
+
   # A pre-2.x include-timeout hint attribute (`static:`) sitting beside a
   # NON-include action. ansible-core's ModuleArgsParser resolves `static`
   # as a task attribute (it belongs to TaskInclude/IncludeRole only), so
@@ -3165,11 +3215,20 @@ module Krikri
     # parsing (see apply_become_keywords) - setting play.become afterwards
     # left every already-parsed task on its old value, which is how -b
     # ended up ignored (issue #1479).
-    def self.parse(path : String, default_become : Bool = false, default_become_user : String? = nil) : Playbook
+    #
+    # *import_chain* holds the playbook files currently being loaded, so a
+    # file that (directly or through a chain) imports itself is refused as
+    # real's recursion abort instead of exhausting the Crystal stack. Only
+    # a TRUE cycle trips it: the same file imported twice in unrelated
+    # places (a diamond) loads twice, as it does in real.
+    def self.parse(path : String, default_become : Bool = false, default_become_user : String? = nil,
+                   import_chain : Array(String) = [] of String) : Playbook
       collecting_reserved_warnings do
         unless File.exists?(path)
           raise ImportedPlaybookFileNotFoundError.new(path)
         end
+        expanded_path = File.expand_path(path)
+        raise ImportPlaybookRecursionError.new if import_chain.includes?(expanded_path)
 
         # Every one of these is real's own DataLoader refusal for a file a
         # playbook load reaches: a vault blob with no secret prints the
@@ -3185,7 +3244,8 @@ module Krikri
         rescue ex : IO::Error
           raise ImportedPlaybookUnreadableError.new(path, ex)
         end
-        parse_string(content, path, default_become, default_become_user)
+        parse_string(content, path, default_become, default_become_user,
+          import_chain + [expanded_path])
       end
     end
 
@@ -3230,13 +3290,15 @@ module Krikri
     end
 
     # Parse playbook from string
-    def self.parse_string(content : String, path : String = "playbook.yml", default_become : Bool = false, default_become_user : String? = nil) : Playbook
+    def self.parse_string(content : String, path : String = "playbook.yml", default_become : Bool = false, default_become_user : String? = nil,
+                          import_chain : Array(String) = [] of String) : Playbook
       collecting_reserved_warnings do
-        parse_string_uncollected(content, path, default_become, default_become_user)
+        parse_string_uncollected(content, path, default_become, default_become_user, import_chain)
       end
     end
 
-    private def self.parse_string_uncollected(content : String, path : String = "playbook.yml", default_become : Bool = false, default_become_user : String? = nil) : Playbook
+    private def self.parse_string_uncollected(content : String, path : String = "playbook.yml", default_become : Bool = false, default_become_user : String? = nil,
+                                              import_chain : Array(String) = [] of String) : Playbook
       playbook = Playbook.new(path)
 
       begin
@@ -3301,7 +3363,15 @@ module Krikri
       warn_duplicate_map_keys(path, source_map)
 
       yaml.as_a.each_with_index do |play_yaml, index|
-        if import_path = extract_import_playbook(play_yaml)
+        if import_spelling = import_playbook_spelling(play_yaml)
+          import_entry = play_yaml.as_h || raise "BUG: import entry is not a mapping"
+          # Real builds the entry as a PlaybookInclude before touching the
+          # imported file: _validate_attributes refuses a key the class
+          # does not declare (`hosts:` on an import line), then the vars:
+          # field load refuses a non-mapping, then validate/post_validate
+          # refuse a list/null/undefined value. The order matters - a bad
+          # key wins over a bad value, and both win over opening the file.
+          validate_import_playbook_attributes(import_entry, File.expand_path(path), source_map, index)
           # PlaybookInclude's own `vars:` field load refuses a non-mapping
           # value on the import_playbook: line itself at load time (rc=4,
           # live-verified vs 2.19.11: "Vars in a PlaybookInclude must be
@@ -3310,6 +3380,7 @@ module Krikri
           if (imp_pb_vars_raw = play_yaml["vars"]?) && !imp_pb_vars_raw.raw.nil? && imp_pb_vars_raw.as_h?.nil?
             raise_non_dict_vars("PlaybookInclude", File.expand_path(path), source_map, index.to_s)
           end
+          import_path = render_import_playbook_target(import_entry, import_spelling, path, playbook_dir, source_map, index)
           # PlaybookInclude carries its own vars:/tags:/when: onto every
           # play the imported file contributes - see
           # apply_import_playbook_entry's own comment.
@@ -3321,10 +3392,15 @@ module Krikri
           entry_when = play_yaml["when"]?.try { |v| optional_condition_to_string(v) }
           entry_when_list = play_yaml["when"]?.try { |v| condition_to_list(v) }
           begin
-            imported = parse(File.expand_path(import_path, playbook_dir), default_become, default_become_user)
+            imported = parse(resolve_import_playbook_path(import_path, playbook_dir), default_become, default_become_user, import_chain)
             apply_import_playbook_entry(imported, entry_vars, entry_tags, entry_when, entry_when_list,
               path, source_map, index)
             playbook.plays.concat(imported.plays)
+          rescue ex : ImportPlaybookEntryError | ImportPlaybookRecursionError
+            # Same bypass - the entry's own PlaybookInclude load refusal
+            # (and the recursion abort) takes the whole run down, however
+            # deeply the offending line is nested.
+            raise ex
           rescue ex : RemovedActionError
             raise ex
           rescue ex : UnresolvedModuleError
@@ -3574,14 +3650,181 @@ module Krikri
     # rather than a normal play mapping (which requires 'hosts').
     # Ansible resolves the key as a collection-backed action name, so the
     # fully qualified `ansible.builtin.import_playbook:` spellings run the
-    # same way as the bare one (verified against ansible-core 2.20.1);
+    # same way as the bare one (verified against ansible-core 2.21.6);
     # spelling only the bare key would make an FQCN entry look like a
     # malformed play and get silently dropped as a parse warning.
-    private def self.extract_import_playbook(yaml : YAML::Any) : String?
-      hash = yaml.as_h? || return
-      ["import_playbook", "ansible.builtin.import_playbook", "ansible.legacy.import_playbook"].each do |key|
-        if raw = hash[key]?
-          return raw.as_s?
+    #
+    # Returns nil for an entry that is a play. Key PRESENCE decides, not a
+    # string value: `- import_playbook:` with a null value is still an
+    # import entry (real refuses it as the field being unset), and that
+    # check is this branch's job, not play parsing's.
+    private def self.import_playbook_spelling(yaml : YAML::Any) : String?
+      hash = yaml.as_h? || return nil
+      present = [] of String
+      hash.each_key do |key|
+        key_str = key.to_s
+        present << key_str if Task::IMPORT_PLAYBOOK_SPELLINGS.includes?(key_str)
+      end
+      return nil if present.empty?
+      if present.size > 1
+        # PlaybookInclude.preprocess_data's `len(keys) != 1` refusal is a
+        # plain AnsibleError (rc=1, no Origin) whose message joins the
+        # spellings SORTED, so the FQCNs always read before the bare one
+        # whatever order the entry wrote them in.
+        message = "Found conflicting import_playbook actions: #{present.sort.join(", ")}"
+        raise ImportPlaybookEntryError.new(message, "[ERROR]: #{message}\n", 1)
+      end
+      present.first
+    end
+
+    # PlaybookInclude's FieldAttribute set (real's Base + Conditional +
+    # Taggable plus the field itself). Base._validate_attributes walks the
+    # entry in source order and refuses the first key that is not here
+    # with "'<key>' is not a valid attribute for a PlaybookInclude",
+    # parser-error rc=4 and the Origin at the KEY - so `hosts:` beside an
+    # import line is refused exactly like a bad key on a Play (issue
+    # #2778, live-verified vs 2.21.6). The import spelling itself is
+    # skipped rather than listed: preprocess_data renames whichever
+    # spelling was present to the bare field before validation runs, so
+    # real never sees the FQCN key here.
+    PLAYBOOK_INCLUDE_ATTRIBUTES = Set{
+      "any_errors_fatal", "become", "become_exe", "become_flags",
+      "become_method", "become_user", "check_mode", "connection",
+      "debugger", "diff", "environment", "ignore_errors",
+      "ignore_unreachable", "import_playbook", "module_defaults", "name",
+      "no_log", "port", "remote_user", "run_once", "tags", "throttle",
+      "timeout", "vars", "when",
+    }
+
+    private def self.validate_import_playbook_attributes(entry : Hash(YAML::Any, YAML::Any),
+                                                         source_file : String?,
+                                                         source_map : YamlSourceMap?,
+                                                         index : Int32) : Nil
+      entry.each_key do |key|
+        key_str = key.to_s
+        next if Task::IMPORT_PLAYBOOK_SPELLINGS.includes?(key_str)
+        next if PLAYBOOK_INCLUDE_ATTRIBUTES.includes?(key_str)
+        message = "'#{key_str}' is not a valid attribute for a PlaybookInclude"
+        render = origin_error_render_at(message, source_file, source_map,
+          import_playbook_key_origin(source_file, source_map, index, key_str))
+        raise ImportPlaybookEntryError.new(message, render)
+      end
+    end
+
+    # The Origin of a PlaybookInclude key refusal points at the key itself
+    # (`hosts:` at 2:3), not at its value - the same walk-back from the
+    # value node the play-level attribute validation does.
+    private def self.import_playbook_key_origin(source_file : String?, source_map : YamlSourceMap?,
+                                                index : Int32, key : String) : YamlSourceMap::Pos?
+      return nil unless source_map
+      pos = source_map.at?("#{task_source_prefix("", index)}/#{key}") || return nil
+      if (line = pos[0]) > 0 && source_file && File.file?(source_file)
+        src_line = File.read_lines(source_file)[line - 1]?
+        key_idx = src_line.try(&.index("#{key}:"))
+        pos = {line, key_idx + 1} if key_idx && key_idx > 0
+      end
+      pos
+    end
+
+    # The path an import_playbook: entry names, after the two load steps
+    # real runs before it opens anything (playbook_include.py's
+    # load_data):
+    #  * post_validate templates the value with the entry's own vars plus
+    #    variable_manager.get_vars() - the -e extra vars and the magic
+    #    playbook_dir - so `"{{ which }}.yml"` resolves and an undefined
+    #    name is refused with "Error processing keyword
+    #    'import_playbook': '<name>' is undefined" at the value's Origin;
+    #  * isa='string' then coerces a scalar with to_text, which is why
+    #    `import_playbook: 42` tries to open `<playbook dir>/42` while a
+    #    list/mapping is Base.validate's string-type refusal and a null is
+    #    post_validate's required-field refusal (all rc=4, live-verified vs
+    #    2.21.6).
+    private def self.render_import_playbook_target(entry : Hash(YAML::Any, YAML::Any), spelling : String,
+                                                   source_file : String, playbook_dir : String,
+                                                   source_map : YamlSourceMap?, index : Int32) : String
+      raw = entry[spelling]
+      value_pos = source_map.try(&.at?("#{task_source_prefix("", index)}/#{spelling}"))
+      if raw.raw.nil?
+        message = "The field 'import_playbook' is required but was not set."
+        render = origin_error_render_at(message, source_file, source_map,
+          source_map.try(&.at?(task_source_prefix("", index))))
+        raise ImportPlaybookEntryError.new(message, render)
+      end
+      if raw.as_a? || raw.as_h?
+        type_name = raw.as_a? ? "_AnsibleTaggedList" : "_AnsibleTaggedDict"
+        message = "The field 'import_playbook' is supposed to be a string type, however the " \
+                  "incoming data structure is a <class 'ansible.module_utils._internal._datatag.#{type_name}'>"
+        raise ImportPlaybookEntryError.new(message,
+          origin_error_render_at(message, source_file, source_map, value_pos))
+      end
+      text = raw.as_s? || return python_text(raw)
+      # PlaybookInclude's own vars sit at the LOWEST precedence of the
+      # context real templates with (`all_vars = self.vars.copy(); all_vars
+      # |= variable_manager.get_vars()`), so playbook_dir overwrites an
+      # entry var of that name and -e overwrites either.
+      vars = yaml_vars_hash(entry["vars"]?)
+      vars["playbook_dir"] = JSON::Any.new(File.expand_path(playbook_dir))
+      RunOptions.extra_vars.each { |key, value| vars[key] = value }
+      begin
+        VarSubstitutor.new(vars: vars).substitute(text, strict: true)
+      rescue ex : UndefinedVariableError
+        message = "Error processing keyword 'import_playbook': #{ex.message}"
+        raise ImportPlaybookEntryError.new(message,
+          origin_error_render_at(message, source_file, source_map, value_pos))
+      end
+    end
+
+    # to_text of a non-string YAML scalar, the conversion real's isa
+    # 'string' validation applies to an import_playbook value.
+    private def self.python_text(raw : YAML::Any) : String
+      case value = raw.raw
+      when Bool then value ? "True" : "False"
+      when Nil  then ""
+      else           value.to_s
+      end
+    end
+
+    # The file real resolves an import_playbook: target to. It tries the
+    # collection FQCN form FIRST (_get_collection_playbook_path) and only
+    # then a path relative to the importing playbook's directory.
+    private def self.resolve_import_playbook_path(target : String, playbook_dir : String) : String
+      if collection_path = import_playbook_collection_path(target, playbook_dir)
+        return collection_path
+      end
+      File.expand_path(target, playbook_dir)
+    end
+
+    # _get_collection_playbook_path for the PLAYBOOK-ADJACENT collection
+    # tree: `<collection>/playbooks/[<subdirs>/]<resource>[.yml|.yaml]`.
+    # Deliberately only that tree - it is play INPUT that travels with the
+    # playbook (see CollectionIndex's own note), while the controller's
+    # installed collections are not name-resolution input for this engine
+    # (KNOWN_MISSING.md). An FQCN reference is `ns.coll.resource` with any
+    # further segments treated as subdirectories, and a trailing .yml/
+    # .yaml belongs to the resource (AnsibleCollectionRef.from_fqcr's
+    # playbook split). An unresolvable reference returns nil and the caller
+    # falls back to the literal path, as real does.
+    private def self.import_playbook_collection_path(name : String, playbook_dir : String) : String?
+      return nil unless name.matches?(/\A\w+(\.\w+){2,}\z/)
+      segments = name.split('.')
+      return nil unless segments[0].matches?(/\A[\p{L}_][\p{L}\p{N}_]*\z/) &&
+                        segments[1].matches?(/\A[\p{L}_][\p{L}\p{N}_]*\z/)
+      if segments.size >= 4 && (name.ends_with?(".yml") || name.ends_with?(".yaml"))
+        resource = "#{segments[-2]}.#{segments[-1]}"
+        package = segments[0...-2]
+      else
+        resource = segments[-1]
+        package = segments[0...-1]
+      end
+      base = File.join(playbook_dir, "collections", "ansible_collections",
+        package[0], package[1], "playbooks")
+      base = File.join([base] + package[2..]) unless package.size == 2
+      direct = File.join(base, resource)
+      return File.expand_path(direct) if File.exists?(direct)
+      unless resource.ends_with?(".yml") || resource.ends_with?(".yaml")
+        {".yml", ".yaml"}.each do |extension|
+          candidate = "#{direct}#{extension}"
+          return File.expand_path(candidate) if File.exists?(candidate)
         end
       end
       nil

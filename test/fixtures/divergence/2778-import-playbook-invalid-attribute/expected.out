@@ -1,0 +1,7 @@
+[ERROR]: 'hosts' is not a valid attribute for a PlaybookInclude
+Origin: <WORK>/playbook.yml:2:3
+
+1 - import_playbook: child.yml
+2   hosts: local
+    ^ column 3
+

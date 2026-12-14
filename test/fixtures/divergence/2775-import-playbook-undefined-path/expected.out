@@ -1,0 +1,6 @@
+[ERROR]: Error processing keyword 'import_playbook': 'undef_path' is undefined
+Origin: <WORK>/playbook.yml:1:20
+
+1 - import_playbook: "{{ undef_path }}"
+                     ^ column 20
+

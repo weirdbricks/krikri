@@ -1,0 +1,6 @@
+[ERROR]: The field 'import_playbook' is supposed to be a string type, however the incoming data structure is a <class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'>
+Origin: <WORK>/playbook.yml:1:20
+
+1 - import_playbook: [a, b]
+                     ^ column 20
+

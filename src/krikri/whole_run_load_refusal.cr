@@ -45,7 +45,9 @@ module Krikri
            YamlSyntaxError,
            ImportedPlaybookFileNotFoundError,
            ImportedPlaybookUnreadableError,
-           EmptyPlaybookError
+           EmptyPlaybookError,
+           ImportPlaybookEntryError,
+           ImportPlaybookRecursionError
         true
       else
         false
@@ -77,8 +79,16 @@ module Krikri
         STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
       end
       # A playbook file real's DataLoader simply cannot find is the
-      # generic-error rc=1; every other refusal here is a parser error.
-      exit(ex.is_a?(ImportedPlaybookFileNotFoundError) ? 1 : 4)
+      # generic-error rc=1, and the import-entry refusals carry real's own
+      # code (the conflicting-spellings AnsibleError is 1, an entry that
+      # imports itself takes the run down with 250); every other refusal
+      # here is a parser error.
+      exit(case ex
+      when ImportedPlaybookFileNotFoundError then 1
+      when ImportPlaybookEntryError          then ex.exit_code
+      when ImportPlaybookRecursionError      then ex.exit_code
+      else                                        4
+      end)
     end
 
     private def self.refusal_render(ex : Exception) : String?
@@ -106,6 +116,8 @@ module Krikri
       when ImportedPlaybookFileNotFoundError then ex.render
       when ImportedPlaybookUnreadableError   then ex.render
       when EmptyPlaybookError                then ex.render
+      when ImportPlaybookEntryError          then ex.render
+      when ImportPlaybookRecursionError      then ex.render
       end
     end
   end
