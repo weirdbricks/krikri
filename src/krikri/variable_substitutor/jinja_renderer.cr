@@ -227,6 +227,11 @@ module Krikri
           texts = @render_chunk_texts
           texts.clear if texts
           engine.finalize = ->(value : KrikriJinja::AnyValue) {
+            # A dict's iteration hands its marked keys out as VALUES, and
+            # real ansible prints/keeps the Python scalar (issue #2824).
+            # Decode before the chunk is recorded, so a native-typed
+            # single-chunk render keeps the decoded type.
+            value = JinjaRenderer.decode_marked_value(value)
             chunks << value
             finalized = original ? original.call(value) : value
             # The exact text this output node contributes, so a chunk-typing
@@ -236,11 +241,11 @@ module Krikri
             finalized
           }
         end
-        rendered = engine.render_parsed(
+        rendered = JinjaRenderer.decode_marked_text(engine.render_parsed(
           template, {"environment" => KrikriJinja::AnyValue.new(environment)},
           resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
           host_context: jinja_host_context
-        )
+        ))
         @render_node_output = rendered if @render_chunk_texts
         # trim_blocks eats the newline after a block tag that ENDS its
         # line, so a folded `>` scalar whose source ends in a bare
@@ -261,6 +266,74 @@ module Krikri
 
       private def trailing_newline_count(string : String) : Int32
         string.size - string.rstrip('\n').size
+      end
+
+      # Iterating a mapping (`{% for k in d %}`, `d | list`, `d | dictsort`)
+      # yields the engine's marked key strings, while real ansible yields the
+      # Python scalar the YAML key resolved to (issue #2824). Decode a marked
+      # key back to that scalar wherever such a value crosses into this
+      # codebase - the same decode the dict2items/keys() paths already do.
+      def self.decode_marked_values(value : JSON::Any) : JSON::Any
+        case raw = value.raw
+        when String
+          if decoded = Krikri.key_marker_value(raw)
+            return decoded
+          end
+          text = decode_marked_text(raw)
+          text == raw ? value : JSON::Any.new(text)
+        when Array
+          JSON::Any.new(raw.map { |item| decode_marked_values(item) })
+        when Hash
+          JSON::Any.new(raw.transform_values { |item| decode_marked_values(item) })
+        else
+          value
+        end
+      end
+
+      def self.decode_marked_value(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
+        case raw = value.raw
+        when String
+          if decoded = Krikri.key_marker_value(raw)
+            KrikriJinja.from_json_any(decoded)
+          else
+            text = decode_marked_text(raw)
+            text == raw ? value : KrikriJinja::AnyValue.new(text)
+          end
+        when Array
+          KrikriJinja::AnyValue.new(raw.map { |item| decode_marked_value(item) })
+        when ::Krikri::GroupTupleValue
+          # A groupby tuple is a namedtuple: its .grouper/.list attributes are
+          # part of its type, so it keeps its class while its members decode.
+          KrikriJinja::AnyValue.new(::Krikri::GroupTupleValue.new(raw.items.map { |item| decode_marked_value(item) }))
+        when KrikriJinja::TupleValue
+          KrikriJinja::AnyValue.new(KrikriJinja::TupleValue.new(raw.items.map { |item| decode_marked_value(item) }))
+        when Hash
+          KrikriJinja::AnyValue.new(raw.transform_values { |item| decode_marked_value(item) })
+        else
+          value
+        end
+      end
+
+      # A marker embedded in rendered text (`d | list | join`, a `{% for %}`
+      # body concatenating `{{ k }}{{ k }}`) has no value boundary the
+      # engine still knows, so its payload runs to the next character the
+      # kind's syntax does not admit. key_marker_repr spells the scalar the
+      # way Python's str() rendered it there.
+      MARKER_TEXT_PATTERN = Regex.new(
+        Regex.escape(KrikriJinja::KEY_MARKER) + "(?:i:-?\\d+|b:(?:true|false)|f:-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?|n)"
+      )
+
+      def self.decode_marked_text(text : String) : String
+        return text unless text.includes?(KrikriJinja::KEY_MARKER)
+        text.gsub(MARKER_TEXT_PATTERN) do |match|
+          # Jinja's output finalize renders None as EMPTY text (`{{ k }}` for
+          # a None key prints nothing), while repr spells it None.
+          if (parts = Krikri.key_marker_parts(match)) && parts[0] == 'n'
+            ""
+          else
+            Krikri.key_marker_repr(match) || match
+          end
+        end
       end
 
       # The strict-undefined TEMPLATE probe: renders *text* once on the
@@ -661,12 +734,15 @@ module Krikri
       # ResultDisplay.emit_skipped_reason_deprecation. A nested OPERAND of
       # a condition is no templating operation of its own, so it stays
       # silent - see ResultDisplay.suppress_container_read_deprecation.
+      # A marked dict key that reached the result as a VALUE (a mapping's
+      # iteration, `list`, `dictsort`) becomes the Python scalar here too
+      # (issue #2824).
       private def structured_result(result : JSON::Any) : JSON::Any
         if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
            Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
           Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
         end
-        result
+        JinjaRenderer.decode_marked_values(result)
       end
 
       # ansible's inline marker for one replaced undefined leaf (see

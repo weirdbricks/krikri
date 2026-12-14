@@ -1,0 +1,102 @@
+
+PLAY [iterating a mapping with non-string YAML keys] ***************************
+
+TASK [list yields the Python keys] *********************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2
+    ]
+}
+
+TASK [for loop yields the Python keys] *****************************************
+ok: [localhost] => {
+    "msg": "1,2,"
+}
+
+TASK [join yields the Python keys] *********************************************
+ok: [localhost] => {
+    "msg": "1-2"
+}
+
+TASK [keys first yields the Python key] ****************************************
+ok: [localhost] => {
+    "msg": 1
+}
+
+TASK [dictsort yields typed pairs] *********************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1,
+            "a"
+        ],
+        [
+            2,
+            "b"
+        ]
+    ]
+}
+
+TASK [dictsort first yields a typed pair] **************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        "a"
+    ]
+}
+
+TASK [boolean keys keep their type] ********************************************
+ok: [localhost] => {
+    "msg": [
+        true,
+        false
+    ]
+}
+
+TASK [boolean keys in a for loop spell True and False] *************************
+ok: [localhost] => {
+    "msg": "True,False,"
+}
+
+TASK [float keys keep their type] **********************************************
+ok: [localhost] => {
+    "msg": [
+        1.5,
+        2.5
+    ]
+}
+
+TASK [float keys in a for loop] ************************************************
+ok: [localhost] => {
+    "msg": "1.5,2.5,"
+}
+
+TASK [a None key iterates as None] *********************************************
+ok: [localhost] => {
+    "msg": [
+        null
+    ]
+}
+
+TASK [a None key in a for loop] ************************************************
+ok: [localhost] => {
+    "msg": ","
+}
+
+TASK [a nested integer key] ****************************************************
+ok: [localhost] => {
+    "msg": "5,"
+}
+
+TASK [dict2items reports the Python key] ***************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
