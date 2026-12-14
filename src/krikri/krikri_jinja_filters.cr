@@ -555,15 +555,19 @@ module Krikri
             strict_given = !strict.nil? && !strict.raw.nil?
             version_type_given = !version_type.nil? && !version_type.raw.nil?
             fail_test.call("Cannot specify both 'strict' and 'version_type'") if strict_given && version_type_given
-            # ansible's version test hands the operand to `to_text()`, so a
-            # container arrives as Python's `str()` (the value's own repr)
-            # and the comparator raises on its mixed components - a bare
-            # `ansible_version` dict fails the task (timorunge.sssd,
-            # live-verified vs 2.21.6).
+            # ansible tests the operand's own truthiness BEFORE to_text(), so
+            # `none is version('1')` is "Input version value cannot be empty"
+            # (a null stringifies to "None", which is not empty) - verified
+            # against ansible-core 2.21.6 both in a task argument and in a
+            # template file. After that check the operand goes through
+            # `to_text()`, so a container arrives as Python's `str()` (the
+            # value's own repr) and the comparator raises on its mixed
+            # components - a bare `ansible_version` dict fails the task
+            # (timorunge.sssd, live-verified vs 2.21.6).
+            fail_test.call("Input version value cannot be empty") unless py_truthy(value)
             left = value.raw.is_a?(Hash) || value.raw.is_a?(Array) ? ResultDisplay.python_repr(value) : py_str(value)
-            fail_test.call("Input version value cannot be empty") if left.empty?
+            fail_test.call("Version parameter to compare against cannot be empty") unless py_truthy(compare_to)
             compare_text = py_str(compare_to)
-            fail_test.call("Version parameter to compare against cannot be empty") if compare_text.empty?
             mode = "loose"
             if strict_given && (strict_val = strict) && py_truthy(strict_val)
               mode = "strict"

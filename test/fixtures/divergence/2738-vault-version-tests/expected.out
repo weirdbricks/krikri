@@ -1,0 +1,143 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [vault_encrypted on a trailing garbage header] ****************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [vault_encrypted on a bare header] ****************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [vault_encrypted on the bare prefix] **************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [version test on a null operand in a task argument] ***********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19
+20     # The task-argument shape.
+21     - name: version test on a null operand in a task argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20     # The task-argument shape.
+21     - name: version test on a null operand in a task argument
+22       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: version test on a null operand in a task argument
+22       ansible.builtin.debug:
+23         msg: "{{ anone is version('1') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty"}
+...ignoring
+
+TASK [version test on a container operand in a task argument] ******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       ignore_errors: true
+25
+26     - name: version test on a container operand in a task argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25
+26     - name: version test on a container operand in a task argument
+27       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed.
+Origin: <WORK>/playbook.yml:28:14
+
+26     - name: version test on a container operand in a task argument
+27       ansible.builtin.debug:
+28         msg: "{{ adict is version('1') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'"}
+...ignoring
+
+TASK [version test on a null operand in a template file] ***********************
+[ERROR]: Task failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30
+31     # The .j2 template shape.
+32     - name: version test on a null operand in a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty
+Origin: <WORK>/t_none.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty"}
+...ignoring
+
+TASK [version test on a container operand in a template file] ******************
+[ERROR]: Task failed: The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37
+38     - name: version test on a container operand in a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The test plugin 'ansible.builtin.version' failed.
+Origin: <WORK>/t_dict.j2
+
+<<< caused by >>>
+
+Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'"}
+...ignoring
+
+TASK [vault_encrypted in a template file] **************************************
+changed: [localhost]
+
+TASK [rendered vault_encrypted template result] ********************************
+ok: [localhost] => {
+    "msg": "False"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
