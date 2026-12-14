@@ -112,10 +112,14 @@ module Krikri
       # never-executed for loop (issue #2499). The ansible.utils FQCN
       # spellings (`ansible.utils.ipaddr` etc., ipwrap included) ARE
       # listed - the dispatch accepts them, and the pre-pass must not
-      # disagree with the dispatch.
+      # disagree with the dispatch. `strip` and `netmask_to_cidr` are absent
+      # for a third reason: real ansible-core 2.21.6 rejects both (Jinja2 has
+      # only `trim`, and the installed community.general ships no such
+      # filter), bare and FQCN spellings alike, with "No filter named 'x'."
+      # (issue #2737, live-verified).
       KNOWN_FILTER_NAMES = Set.new(%w[
         fileglob realpath default d upper lower capitalize title trim
-        strip dirname basename win_dirname win_basename win_splitdrive
+        dirname basename win_dirname win_basename win_splitdrive
         length count replace split sort unique
         flatten reverse join list first last min max int float string
         bool abs map select reject selectattr rejectattr to_datetime sum combine
@@ -123,7 +127,7 @@ module Krikri
         hash password_hash type_debug to_json b64encode b64decode
         from_json from_yaml json_query to_yaml checksum union path_join
         splitext urldecode urlsplit zip zip_longest product regex_escape
-        to_nice_json to_nice_yaml human_readable human_to_bytes netmask_to_cidr md5
+        to_nice_json to_nice_yaml human_readable human_to_bytes md5
         sha1 expanduser expandvars normpath relpath commonpath log pow
         to_uuid symmetric_difference combinations permutations
         rekey_on_member extract from_yaml_all vault unvault ternary

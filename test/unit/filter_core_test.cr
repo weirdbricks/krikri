@@ -467,39 +467,6 @@ describe Krikri::VariableSubstitutor::FilterCore do
     end
   end
 
-  describe "netmask_to_cidr" do
-    private def core
-      Krikri::VariableSubstitutor::FilterCore
-    end
-
-    # Regression (kyl191.openvpn, 120-author kata round):
-    # community.general's netmask_to_cidr filter was entirely
-    # unimplemented ("No filter named 'netmask_to_cidr'"), reached via
-    # the role's own openvpn_server_netmask_cidr default.
-    it "converts a contiguous dotted-decimal netmask to its CIDR prefix length" do
-      core.netmask_to_cidr("255.255.255.0").must_equal(24)
-      core.netmask_to_cidr("255.255.0.0").must_equal(16)
-      core.netmask_to_cidr("255.255.255.255").must_equal(32)
-      core.netmask_to_cidr("0.0.0.0").must_equal(0)
-      core.netmask_to_cidr("255.255.255.128").must_equal(25)
-    end
-
-    it "raises on a non-contiguous mask" do
-      assert_raises_message(Exception, /not a valid netmask/) do
-        core.netmask_to_cidr("255.0.255.0")
-      end
-    end
-
-    it "raises on a malformed string" do
-      assert_raises_message(Exception, /not a valid netmask/) do
-        core.netmask_to_cidr("not.an.ip.address")
-      end
-      assert_raises_message(Exception, /not a valid netmask/) do
-        core.netmask_to_cidr("255.255.255")
-      end
-    end
-  end
-
   describe "combine" do
     private def core
       Krikri::VariableSubstitutor::FilterCore

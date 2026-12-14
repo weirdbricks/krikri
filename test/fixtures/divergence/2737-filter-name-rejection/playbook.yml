@@ -1,0 +1,13 @@
+# Issue #2737's repro. ignore_errors is the only adaptation: real
+# ansible-core 2.21.6 aborts the whole playbook once every host failed a
+# play, so without it the first refusal would hide the other two. Each
+# name is refused at template compile time, bare and FQCN spelling alike.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ '255.255.255.0' | netmask_to_cidr }}"
+      ignore_errors: true
+    - debug: msg="{{ ' x ' | strip }}"
+      ignore_errors: true
+    - debug: msg="{{ '255.255.255.0' | community.general.netmask_to_cidr }}"
+      ignore_errors: true
