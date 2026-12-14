@@ -1,0 +1,67 @@
+
+PLAY [top-level play before the collection import] *****************************
+
+TASK [ping] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "before_ping.ping": "collection-ping"
+}
+
+PLAY [top-level play with an explicit built-in scope before the import] ********
+
+TASK [ping] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "explicit_ping.ping": "pong"
+}
+
+PLAY [play loaded from the collection playbook] ********************************
+
+TASK [thing_mod] ***************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "thing.msg": "collection-module-ran"
+}
+
+TASK [ping] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "shadowed.ping": "collection-ping"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "core-debug-action-plugin-ran"
+}
+
+PLAY [relative import from inside the collection] ******************************
+
+TASK [inner_mod] ***************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "inner.msg": "inner-module-ran"
+}
+
+PLAY [top-level play after the collection import] ******************************
+
+TASK [ping] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "after_ping.ping": "collection-ping"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=13   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

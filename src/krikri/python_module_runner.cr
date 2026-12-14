@@ -116,6 +116,43 @@ module Krikri
       nil
     end
 
+    # A module FILE the playbook-adjacent collection tree ships, for a task
+    # name that is either a collection FQCN (`ns.coll.thing_mod`) or a bare
+    # name one of the task's scoped collections answers. The caller only asks
+    # once the name resolved to nothing native, which is what makes real's
+    # collection lookup win over a same-named builtin (issue #2816): the
+    # adjacent tree is play INPUT, the only collection source this engine may
+    # read (see CollectionIndex's header), and a name it answers runs here
+    # through py_module exactly like a role's own library/ file.
+    #
+    # A FQCN's subdir segments are package directories under plugins/modules/
+    # (real's module loader maps `ns.coll.sub.mod` onto sub/mod.py).
+    def collection_source(module_name : String, collections : Array(String)?,
+                          playbook_dir : String?) : String?
+      return nil if playbook_dir.nil? || playbook_dir.empty?
+      parts = module_name.split('.')
+      if parts.size >= 3
+        return adjacent_collection_module_file(playbook_dir, parts[0], parts[1], parts[2..])
+      end
+      collections.try(&.each do |collection|
+        collection_parts = collection.split('.')
+        next if collection_parts.size < 2
+        next if collection_parts[0] == "ansible" && {"builtin", "legacy"}.includes?(collection_parts[1])
+        if found = adjacent_collection_module_file(playbook_dir, collection_parts[0], collection_parts[1], [module_name])
+          return found
+        end
+      end)
+      nil
+    end
+
+    private def self.adjacent_collection_module_file(playbook_dir : String, namespace : String,
+                                                     collection : String, resource : Array(String)) : String?
+      return nil if namespace.empty? || collection.empty? || resource.empty?
+      candidate = File.join(playbook_dir, "collections", "ansible_collections",
+        namespace, collection, "plugins", "modules", resource.join(File::SEPARATOR)) + ".py"
+      File.file?(candidate) ? candidate : nil
+    end
+
     # A role (or the playbook tree) shipping its OWN custom module_utils
     # packages - e.g. linux-system-roles.storage's the Ansible module
     # beside its library/blivet.py, which does `from

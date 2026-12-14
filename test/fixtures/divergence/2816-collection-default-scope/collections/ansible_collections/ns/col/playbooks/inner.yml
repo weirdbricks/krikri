@@ -1,0 +1,8 @@
+- name: relative import from inside the collection
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - inner_mod:
+      register: inner
+    - debug:
+        var: inner.msg
