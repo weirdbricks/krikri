@@ -1,0 +1,5 @@
+#!/bin/sh
+# The warm entry real's set_host_facts re-reads and writes back: a plain
+# (untagged) int it keeps in place while the cacheable layers append.
+mkdir -p cache
+printf '%s' '{"__payload__": "{\"seed\": 1}"}' > cache/s1_scenario

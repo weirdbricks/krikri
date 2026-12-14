@@ -742,7 +742,11 @@ module Krikri
         # set_host_facts does `host_cache |= facts`), so a gather_subset
         # run grows the cache rather than shrinking it.
         persisted = Hash(String, JSON::Any).new
-        if cached = FactCache.read(host.name)
+        # The RAW entry, so a value real wrote with a load-bearing tag (a
+        # cacheable set_fact's Origin, a top-level fact's Deprecated) keeps
+        # it across the re-gather; #read's decoded value could not restore
+        # one.
+        if cached = FactCache.read_raw(host.name)
           cached.each { |key, value| persisted[key] = value }
         end
         facts.each { |key, value| persisted[key] = value }
@@ -1043,7 +1047,7 @@ module Krikri
       # re-written unchanged otherwise (issue #2840, live-verified vs
       # 2.21.6). Actions returning no facts register NO layer, so a
       # `command:`/`assert:`/... result leaves the cache untouched.
-      write_empty_cacheable_fact_layer(host) if registers_empty_cacheable_fact_layer?(result, task)
+      write_empty_cacheable_fact_layer(host, task) if registers_empty_cacheable_fact_layer?(result, task)
       return unless ansible_facts = result["ansible_facts"]?
       return unless facts_hash = ansible_facts.as_h?
 
@@ -1133,6 +1137,19 @@ module Krikri
       end
       @facts_dict_cache.delete(host.name)
       @hv_generation += 1
+      # Real's strategy applies every result's CACHEABLE_FACT layer through
+      # VariableManager.set_host_facts, so the configured cache gets the
+      # facts even when no gather ever runs - an explicit `setup:` task, a
+      # `package_facts:` result and a `cacheable: yes` set_fact all leave
+      # an entry (issue #2841, live-verified vs 2.21.6). The values keep
+      # the tags the layer's objects carry: a set_fact's values are the
+      # templated objects it stored (tagged, with their Origin), a module's
+      # `ansible_facts` came from its JSON stdout and have none.
+      if cacheable_facts
+        apply_fact_cache_layer(host, task, facts_hash, encoded_cacheable_facts(task, host, facts_hash))
+      elsif !high_precedence
+        apply_fact_cache_layer(host, task, facts_hash, nil)
+      end
     end
 
     # Whether this result's facts belong to the host at all (see
@@ -1149,10 +1166,10 @@ module Krikri
     # layer instead of the facts in *result* (see the call site in
     # merge_ansible_facts). `debug` always does; `set_fact` does for a
     # non-cacheable write, while a `cacheable: yes` one registers its own
-    # facts - a NON-empty layer this engine still does not persist, since
-    # real stores it with its tagged-value encoding. include_vars
-    # registers the empty layer too, but books its result outside
-    # merge_ansible_facts (its success paths call the writer directly).
+    # facts, which are applied as their tagged serialization (issue
+    # #2841). include_vars registers the empty layer too, but books its
+    # result outside merge_ansible_facts (its success paths call the
+    # writer directly).
     private def registers_empty_cacheable_fact_layer?(result : JSON::Any, task : Task?) : Bool
       return false unless task
       case task.module_name.split('.').last
@@ -1165,8 +1182,178 @@ module Krikri
     # Applies the empty cacheable-fact layer described at its call site -
     # include_vars books its own result without going through
     # merge_ansible_facts, so its success paths call this directly.
-    private def write_empty_cacheable_fact_layer(host : Host) : Nil
-      FactCache.apply_layer(host.name, {} of String => JSON::Any)
+    private def write_empty_cacheable_fact_layer(host : Host, task : Task? = nil) : Nil
+      apply_fact_cache_layer(host, task, {} of String => JSON::Any, nil)
+    end
+
+    # Writes one applied result's cacheable-fact layer for every host the
+    # layer belongs to. Real's strategy fans a `run_once:` task's pending
+    # layers out over `get_task_hosts`, which IS the whole play for such a
+    # task, so one `run_once:` `debug:`/`include_vars:`/`set_fact:` leaves
+    # an entry for every play host - not only the one that executed
+    # (issue #2841, live-verified vs 2.21.6 with a two-host play). A
+    # `delegate_facts: true` result is the one exception: real substitutes
+    # the DELEGATE for the host list, run_once or not.
+    private def apply_fact_cache_layer(host : Host, task : Task?, facts : Hash(String, JSON::Any), encoded : Hash(String, JSON::Any)?) : Nil
+      return unless FactCache.enabled?
+      cache_layer_hosts(task, host).each do |target|
+        FactCache.apply_layer(target.name, facts, encoded)
+      end
+    end
+
+    private def cache_layer_hosts(task : Task?, host : Host) : Array(Host)
+      return [host] unless task
+      return [host] if task.delegate_facts? && task.delegate_to
+      return [host] unless task.run_once?
+      # `_hosts_cache` spans the whole play, serial batches included, so a
+      # run_once in an early batch still writes a not-yet-run host's entry.
+      candidates = @play_hosts || @hosts
+      candidates.reject { |candidate| @unreachable_hosts.includes?(candidate.name) }
+    end
+
+    # The tagged serialization of a `cacheable: yes` set_fact's values -
+    # exactly what real's cache-persistence interposer writes. An empty
+    # result means the task has no source position to tag from (an
+    # include-created task), in which case the caller writes the plain
+    # values; the entry is still persisted either way.
+    private def encoded_cacheable_facts(task : Task?, host : Host, facts : Hash(String, JSON::Any)) : Hash(String, JSON::Any)?
+      return nil unless task
+      file = task.source_file
+      return nil unless file && task.source_line > 0 && File.file?(file)
+      map = YamlSourceMap.scan(File.read(file))
+      task_path = map.path_at?(task.source_line, task.source_col)
+      encoded = Hash(String, JSON::Any).new
+      facts.each do |key, value|
+        origins, trusted = fact_cache_tag_info(task, host, key, value, map, task_path)
+        encoded[key] = FactCacheTags.encode(value, origins, trusted)
+      end
+      encoded
+    end
+
+    # The Origins real's tag propagation keeps for one set_fact value.
+    #
+    # A whole-span `{{ name }}` returns the variable's own object (or the
+    # string rebuilt from it), so real keeps that value's OWN defining
+    # position - a play/role/task var's value token, a loop item's element
+    # in the `loop:` list. Any other template (a filter, a concatenation,
+    # a fact read) builds a fresh value, which real retags with the
+    # set_fact value token itself. A literal keeps every node's own
+    # position - the container's `[`/`{` and each leaf.
+    #
+    # Verified against ansible-core 2.21.6; tags real adds for a
+    # top-level-fact read (`Deprecated`) are a separate mechanism and not
+    # reproduced here.
+    private def fact_cache_tag_info(task : Task, host : Host, key : String, value : JSON::Any, map : YamlSourceMap, task_path : String?) : {Hash(Array(String), FactCacheTags::Origin), Bool}
+      literal_origins = Hash(Array(String), FactCacheTags::Origin).new
+      if literal = set_fact_value_origin(task, key)
+        if (node_path = map.path_at?(literal.line, literal.column)) && (file = task.source_file)
+          add_fact_cache_origin_tree(map, node_path, file, literal_origins)
+        end
+        literal_origins[[] of String] ||= FactCacheTags::Origin.new(literal.path, literal.line, literal.column)
+      end
+
+      text = task.params[key]?
+      if text && (expression = bare_template_expression(text))
+        if inherited = inherited_fact_cache_origins(task, host, expression, value, map, task_path)
+          return {inherited, true}
+        end
+        # A bare variable with no file origin to inherit (a fact read, a
+        # registered result) or any other expression: real retags the fresh
+        # value with the set_fact token and leaves it untrusted.
+        return {literal_origins, false}
+      end
+      # A literal is trusted wherever a str leaf is templated as itself. A
+      # concatenation (`pre-{{ x }}`) or a block-tag template is not - real
+      # drops TrustedAsTemplate for those (live-verified vs 2.21.6).
+      trusted = text.nil? || !(text.includes?("{{") || text.includes?("{%") || text.includes?("{#"))
+      {literal_origins, trusted}
+    end
+
+    # The expression inside a whole-span `{{ ... }}` value text, nil for a
+    # literal, a concatenation or a block-tag template.
+    private def bare_template_expression(text : String) : String?
+      stripped = text.strip
+      return nil unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
+      inner = stripped[2...-2].strip
+      return nil if inner.includes?("{{") || inner.includes?("}}") || inner.includes?("{#") || inner.includes?("{%")
+      inner
+    end
+
+    # Origins inherited from the variable a whole-span `{{ name }}` value
+    # reads, nil when the expression is not a plain variable access (or
+    # the variable has no file position to tag from).
+    private def inherited_fact_cache_origins(task : Task, host : Host, expression : String, value : JSON::Any, task_map : YamlSourceMap, task_path : String?) : Hash(Array(String), FactCacheTags::Origin)?
+      match = expression.match(/\A([A-Za-z_][A-Za-z0-9_]*)((?:(?:\.[A-Za-z_][A-Za-z0-9_]*)|(?:\[\s*(?:\d+|'[^']*'|"[^"]*")\s*\]))*)\z/)
+      return nil unless match
+      name = match[1]
+      chain = access_chain_segments(match[2])
+      if name == (task.loop_var || "item")
+        return loop_item_fact_cache_origins(task, value, task_map, task_path)
+      end
+      origin = var_origin_for(task, host, name, runtime_marker: true)
+      return nil unless origin.is_a?(FileVarOrigin)
+      return nil unless File.file?(origin.path)
+      map = YamlSourceMap.scan(File.read(origin.path))
+      node = map.path_at?(origin.line, origin.column)
+      return nil unless node
+      node = chain.empty? ? node : "#{node}/#{chain.join("/")}"
+      origins = Hash(Array(String), FactCacheTags::Origin).new
+      add_fact_cache_origin_tree(map, node, origin.path, origins)
+      origins.empty? ? nil : origins
+    end
+
+    # The `.key`/`['key']`/`[0]` access chain after the variable name, as
+    # bare path segments.
+    private def access_chain_segments(chain : String) : Array(String)
+      segments = [] of String
+      rest = chain
+      while rest.size > 0
+        consumed : Int32? = nil
+        if m = rest.match(/\A\.([A-Za-z_][A-Za-z0-9_]*)/)
+          segments << m[1]
+          consumed = m[0].size
+        elsif m = rest.match(/\A\[\s*(\d+|'[^']*'|"[^"]*")\s*\]/)
+          inner = m[1]
+          inner = inner[1...-1] if inner.starts_with?('\'') || inner.starts_with?('"')
+          segments << inner
+          consumed = m[0].size
+        end
+        break unless consumed
+        rest = rest[consumed..]
+      end
+      segments
+    end
+
+    # Origins for a `{{ item }}` value read of a literal `loop:`/`with_items:`
+    # list: real keeps the ELEMENT's own position in the list (plus each of
+    # its nested nodes' positions for a container item). The item is matched
+    # by value, which is what the frozen task carries - two identical items
+    # share a value and the first position wins.
+    private def loop_item_fact_cache_origins(task : Task, value : JSON::Any, map : YamlSourceMap, task_path : String?) : Hash(Array(String), FactCacheTags::Origin)?
+      return nil unless task_path
+      return nil unless (kind = task.loop_literal_kind)
+      items = task.loop_items
+      return nil unless items
+      index = items.index { |item| item == value }
+      return nil unless index
+      origins = Hash(Array(String), FactCacheTags::Origin).new
+      add_fact_cache_origin_tree(map, "#{task_path}/#{kind}/#{index}", task.source_file || "", origins)
+      origins.empty? ? nil : origins
+    end
+
+    # Adds *node_path* and every node under it, keyed by the path RELATIVE
+    # to it (the empty path for the node itself), so the encoder can tag
+    # each nested leaf with its own source position. *file* is the file the
+    # map was scanned from - YamlSourceMap itself carries only positions.
+    private def add_fact_cache_origin_tree(map : YamlSourceMap, node_path : String, file : String, origins : Hash(Array(String), FactCacheTags::Origin)) : Nil
+      map.nodes_under(node_path).each do |path, pos|
+        relative = if path == node_path
+                     [] of String
+                   else
+                     path[(node_path.size + 1)..].split('/')
+                   end
+        origins[relative] = FactCacheTags::Origin.new(File.expand_path(file), pos[0], pos[1])
+      end
     end
 
     # `register:` and `set_fact:` share ONE precedence tier in Ansible (its

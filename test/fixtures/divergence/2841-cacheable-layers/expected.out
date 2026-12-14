@@ -1,0 +1,85 @@
+
+PLAY [scenario] ****************************************************************
+
+TASK [seed the warm cache] *****************************************************
+ok: [scenario]
+
+TASK [read the seeded entry] ***************************************************
+ok: [scenario]
+
+TASK [cacheable set_fact] ******************************************************
+ok: [scenario]
+
+TASK [read what the cacheable set_fact wrote] **********************************
+ok: [scenario]
+
+TASK [cacheable loop] **********************************************************
+ok: [scenario] => (item=alpha)
+ok: [scenario] => (item=beta)
+
+TASK [read what the cacheable loop wrote] **************************************
+ok: [scenario]
+
+TASK [explicit setup with no collectors] ***************************************
+ok: [scenario]
+
+TASK [read what the explicit setup wrote] **************************************
+ok: [scenario]
+
+TASK [end states] **************************************************************
+ok: [scenario] => {
+    "msg": "seed=[{\"__payload__\": \"{\\\"seed\\\": 1}\"}] set_fact=[{\"__payload__\": \"{\\\"seed\\\": 1, \\\"x\\\": {\\\"value\\\": 1, \\\"tags\\\": [{\\\"path\\\": \\\"<WORK>/playbook.yml\\\", \\\"line_num\\\": 30, \\\"col_num\\\": 12, \\\"__ansible_type\\\": \\\"Origin\\\"}], \\\"__ansible_type\\\": \\\"_AnsibleTaggedInt\\\"}}\"}] loop=[{\"__payload__\": \"{\\\"seed\\\": 1, \\\"x\\\": {\\\"value\\\": 1, \\\"tags\\\": [{\\\"path\\\": \\\"<WORK>/playbook.yml\\\", \\\"line_num\\\": 30, \\\"col_num\\\": 12, \\\"__ansible_type\\\": \\\"Origin\\\"}], \\\"__ansible_type\\\": \\\"_AnsibleTaggedInt\\\"}, \\\"item_name\\\": {\\\"value\\\": \\\"beta\\\", \\\"tags\\\": [{\\\"path\\\": \\\"<WORK>/playbook.yml\\\", \\\"line_num\\\": 44, \\\"col_num\\\": 21, \\\"__ansible_type\\\": \\\"Origin\\\"}, {\\\"__ansible_type\\\": \\\"TrustedAsTemplate\\\"}], \\\"__ansible_type\\\": \\\"_AnsibleTaggedStr\\\"}}\"}] setup=[{\"__payload__\": \"{\\\"seed\\\": 1, \\\"x\\\": {\\\"value\\\": 1, \\\"tags\\\": [{\\\"path\\\": \\\"<WORK>/playbook.yml\\\", \\\"line_num\\\": 30, \\\"col_num\\\": 12, \\\"__ansible_type\\\": \\\"Origin\\\"}], \\\"__ansible_type\\\": \\\"_AnsibleTaggedInt\\\"}, \\\"item_name\\\": {\\\"value\\\": \\\"beta\\\", \\\"tags\\\": [{\\\"path\\\": \\\"<WORK>/playbook.yml\\\", \\\"line_num\\\": 44, \\\"col_num\\\": 21, \\\"__ansible_type\\\": \\\"Origin\\\"}, {\\\"__ansible_type\\\": \\\"TrustedAsTemplate\\\"}], \\\"__ansible_type\\\": \\\"_AnsibleTaggedStr\\\"}, \\\"gather_subset\\\": [\\\"!all\\\", \\\"!min\\\"], \\\"module_setup\\\": true}\"}]"
+}
+
+PLAY [twoplay] *****************************************************************
+
+TASK [run_once debug] **********************************************************
+ok: [two1] => {
+    "msg": "once"
+}
+
+TASK [read both entries after the run_once debug] ******************************
+ok: [two1]
+
+TASK [show the run_once debug entries] *****************************************
+ok: [two1] => {
+    "msg": "two1={\"__payload__\": \"{}\"}\ntwo2={\"__payload__\": \"{}\"}"
+}
+
+TASK [run_once include_vars] ***************************************************
+ok: [two1]
+
+TASK [read both entries after the run_once include_vars] ***********************
+ok: [two1]
+
+TASK [show the run_once include_vars entries] **********************************
+ok: [two1] => {
+    "msg": "two1={\"__payload__\": \"{}\"}\ntwo2={\"__payload__\": \"{}\"}"
+}
+
+TASK [run_once plain set_fact] *************************************************
+ok: [two1]
+
+TASK [read both entries after the run_once plain set_fact] *********************
+ok: [two1]
+
+TASK [show the run_once plain set_fact entries] ********************************
+ok: [two1] => {
+    "msg": "two1={\"__payload__\": \"{}\"}\ntwo2={\"__payload__\": \"{}\"}"
+}
+
+TASK [run_once cacheable set_fact] *********************************************
+ok: [two1]
+
+TASK [read both entries after the run_once cacheable set_fact] *****************
+ok: [two1]
+
+TASK [show the run_once cacheable set_fact entries] ****************************
+ok: [two1] => {
+    "msg": "two1={\"__payload__\": \"{\\\"cached\\\": {\\\"value\\\": 9, \\\"tags\\\": [{\\\"path\\\": \\\"<WORK>/playbook.yml\\\", \\\"line_num\\\": 132, \\\"col_num\\\": 17, \\\"__ansible_type\\\": \\\"Origin\\\"}], \\\"__ansible_type\\\": \\\"_AnsibleTaggedInt\\\"}}\"}\ntwo2={\"__payload__\": \"{\\\"cached\\\": {\\\"value\\\": 9, \\\"tags\\\": [{\\\"path\\\": \\\"<WORK>/playbook.yml\\\", \\\"line_num\\\": 132, \\\"col_num\\\": 17, \\\"__ansible_type\\\": \\\"Origin\\\"}], \\\"__ansible_type\\\": \\\"_AnsibleTaggedInt\\\"}}\"}"
+}
+
+PLAY RECAP *********************************************************************
+scenario                   : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+two1                       : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

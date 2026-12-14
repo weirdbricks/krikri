@@ -1,0 +1,149 @@
+# Issue #2841: a warm jsonfile cache plus the two cacheable-layer shapes
+# the #2840 fix left open.
+#
+#   1. a NON-empty cacheable-fact layer is persisted: a `cacheable: true`
+#      set_fact (its tagged encoding, sorted keys) and an explicit `setup:`
+#      task's own facts both merge into the host's entry, which already
+#      holds a seeded value;
+#   2. a `run_once:` task's layer lands on EVERY play host's entry, not
+#      only the host that executed it.
+#
+# The `seed-cache` helper writes the warm entry before any of them runs.
+- hosts: scenario
+  gather_facts: false
+  tasks:
+    - name: seed the warm cache
+      ansible.builtin.command:
+        cmd: ./seed-cache
+        chdir: "{{ playbook_dir }}"
+      changed_when: false
+
+    - name: read the seeded entry
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_seed
+      changed_when: false
+
+    - name: cacheable set_fact
+      ansible.builtin.set_fact:
+        x: 1
+        cacheable: true
+
+    - name: read what the cacheable set_fact wrote
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_setfact
+      changed_when: false
+
+    - name: cacheable loop
+      ansible.builtin.set_fact:
+        item_name: "{{ item }}"
+        cacheable: true
+      loop: [alpha, beta]
+
+    - name: read what the cacheable loop wrote
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_loop
+      changed_when: false
+
+    - name: explicit setup with no collectors
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min']
+
+    - name: read what the explicit setup wrote
+      ansible.builtin.shell:
+        cmd: cat s1_scenario 2>/dev/null || printf NO-FILE
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_setup
+      changed_when: false
+
+    - name: end states
+      ansible.builtin.debug:
+        msg: "seed=[{{ read_seed.stdout }}] set_fact=[{{ read_setfact.stdout }}] loop=[{{ read_loop.stdout }}] setup=[{{ read_setup.stdout }}]"
+
+- hosts: twoplay
+  gather_facts: false
+  tasks:
+    - name: run_once debug
+      ansible.builtin.debug:
+        msg: once
+      run_once: true
+
+    - name: read both entries after the run_once debug
+      ansible.builtin.shell:
+        cmd: |
+          printf 'two1='; cat s1_two1 2>/dev/null || printf NO-FILE; echo
+          printf 'two2='; cat s1_two2 2>/dev/null || printf NO-FILE; echo
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_debug
+      changed_when: false
+      run_once: true
+
+    - name: show the run_once debug entries
+      ansible.builtin.debug:
+        msg: "{{ read_debug.stdout }}"
+      run_once: true
+
+    - name: run_once include_vars
+      ansible.builtin.include_vars: vars.yml
+      run_once: true
+
+    - name: read both entries after the run_once include_vars
+      ansible.builtin.shell:
+        cmd: |
+          printf 'two1='; cat s1_two1 2>/dev/null || printf NO-FILE; echo
+          printf 'two2='; cat s1_two2 2>/dev/null || printf NO-FILE; echo
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_include
+      changed_when: false
+      run_once: true
+
+    - name: show the run_once include_vars entries
+      ansible.builtin.debug:
+        msg: "{{ read_include.stdout }}"
+      run_once: true
+
+    - name: run_once plain set_fact
+      ansible.builtin.set_fact:
+        plain: 7
+      run_once: true
+
+    - name: read both entries after the run_once plain set_fact
+      ansible.builtin.shell:
+        cmd: |
+          printf 'two1='; cat s1_two1 2>/dev/null || printf NO-FILE; echo
+          printf 'two2='; cat s1_two2 2>/dev/null || printf NO-FILE; echo
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_plain
+      changed_when: false
+      run_once: true
+
+    - name: show the run_once plain set_fact entries
+      ansible.builtin.debug:
+        msg: "{{ read_plain.stdout }}"
+      run_once: true
+
+    - name: run_once cacheable set_fact
+      ansible.builtin.set_fact:
+        cached: 9
+        cacheable: true
+      run_once: true
+
+    - name: read both entries after the run_once cacheable set_fact
+      ansible.builtin.shell:
+        cmd: |
+          printf 'two1='; cat s1_two1 2>/dev/null || printf NO-FILE; echo
+          printf 'two2='; cat s1_two2 2>/dev/null || printf NO-FILE; echo
+        chdir: "{{ playbook_dir }}/cache"
+      register: read_cached
+      changed_when: false
+      run_once: true
+
+    - name: show the run_once cacheable set_fact entries
+      ansible.builtin.debug:
+        msg: "{{ read_cached.stdout }}"
+      run_once: true

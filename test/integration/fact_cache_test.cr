@@ -15,11 +15,11 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-private def run(playbook : String, extra_args : Array(String), cache_dir : String, prefix : String? = nil) : {Process::Status, String}
+private def run(playbook : String, extra_args : Array(String), cache_dir : String, prefix : String? = nil, inventory : String = INVENTORY) : {Process::Status, String}
   output = IO::Memory.new
   status = Process.run(
     BINARY,
-    ["-i", INVENTORY] + extra_args + [playbook],
+    ["-i", inventory] + extra_args + [playbook],
     output: output,
     error: output,
     env: {
@@ -272,6 +272,203 @@ describe "ANSIBLE_CACHE_PLUGIN=jsonfile fact caching" do
     # that keeps the flat interpreter var.
     payload["_ansible_facts_gathered"].as_bool.must_equal(true)
     payload.has_key?("ansible_python_interpreter").must_equal(false)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+    FileUtils.rm_rf(cache_dir) if cache_dir
+  end
+
+  # Issue #2841: a cacheable set_fact's values reach the cache as real's
+  # serialized tagged objects, with the value token's own Origin - real
+  # writes them through the cache-persistence interposer, so the entry's
+  # bytes (tagged encoding and key order included) are reproducible.
+  it "persists a cacheable set_fact as real's tagged value" do
+    cache_dir = File.tempname("fact-cache")
+    playbook = File.tempname("fact-cache-cacheable", ".yml")
+    File.write(playbook, <<-YAML)
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: write
+      ansible.builtin.set_fact:
+        x: 1
+        cacheable: true
+YAML
+
+    status, output = run(playbook, [] of String, cache_dir)
+    status.success?.must_equal(true, output)
+
+    # line 7 / column 12 is the `1` token of `        x: 1`.
+    payload = JSON.parse(File.read(File.join(cache_dir, "s1_localhost"))).as_h["__payload__"].as_s
+    expected = %({"x": {"value": 1, "tags": [{"path": "#{File.expand_path(playbook)}", "line_num": 7, "col_num": 12, "__ansible_type": "Origin"}], "__ansible_type": "_AnsibleTaggedInt"}})
+    payload.must_equal(expected)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+    FileUtils.rm_rf(cache_dir) if cache_dir
+  end
+
+  # Issue #2841: an explicit `setup:` task's result is a CACHEABLE_FACT
+  # layer like any other action's `ansible_facts` - real persists it even
+  # with no implicit gather in the play. These arguments collect nothing,
+  # so the payload is deterministic (module facts are plain JSON: no tags).
+  it "persists an explicit setup task's facts as plain JSON" do
+    cache_dir = File.tempname("fact-cache")
+    playbook = File.tempname("fact-cache-setup", ".yml")
+    # The interpreter pin keeps both engines from discovering (and then
+    # persisting) one, so the payload is machine-independent.
+    inventory = File.tempname("fact-cache-setup-inventory", ".ini")
+    File.write(inventory, <<-INI)
+[local]
+localhost ansible_connection=local ansible_python_interpreter=/usr/bin/python3
+INI
+    File.write(playbook, <<-YAML)
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: setup with no collectors
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min']
+YAML
+
+    status, output = run(playbook, [] of String, cache_dir, inventory: inventory)
+    status.success?.must_equal(true, output)
+
+    entry = File.read(File.join(cache_dir, "s1_localhost"))
+    entry.must_equal(%({"__payload__": "{\\"gather_subset\\": [\\"!all\\", \\"!min\\"], \\"module_setup\\": true}"}))
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+    File.delete(inventory) if inventory && File.exists?(inventory)
+    FileUtils.rm_rf(cache_dir) if cache_dir
+  end
+
+  # Issue #2841: real's strategy fans a run_once task's pending fact
+  # layers out over every host in the play, so both entries appear even
+  # though only the elected host executed the task.
+  it "applies a run_once debug's empty layer to every play host" do
+    cache_dir = File.tempname("fact-cache")
+    playbook = File.tempname("fact-cache-runonce", ".yml")
+    inventory = File.tempname("fact-cache-runonce-inventory", ".ini")
+    File.write(inventory, <<-INI)
+[twoplay]
+h1 ansible_connection=local ansible_python_interpreter=/usr/bin/python3
+h2 ansible_connection=local ansible_python_interpreter=/usr/bin/python3
+INI
+    File.write(playbook, <<-YAML)
+- hosts: twoplay
+  gather_facts: false
+  tasks:
+    - name: once
+      ansible.builtin.debug:
+        msg: once
+      run_once: true
+YAML
+
+    status, output = run(playbook, [] of String, cache_dir, inventory: inventory)
+    status.success?.must_equal(true, output)
+
+    Dir.children(cache_dir).sort!.must_equal(["s1_h1", "s1_h2"])
+    ["h1", "h2"].each do |host|
+      File.read(File.join(cache_dir, "s1_#{host}")).must_equal(%({"__payload__": "{}"}))
+    end
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+    File.delete(inventory) if inventory && File.exists?(inventory)
+    FileUtils.rm_rf(cache_dir) if cache_dir
+  end
+
+  # Issue #2841: the same fan-out carries a NON-empty layer - the tagged
+  # value lands on both hosts' entries, byte for byte identical.
+  it "applies a run_once cacheable set_fact to every play host" do
+    cache_dir = File.tempname("fact-cache")
+    playbook = File.tempname("fact-cache-runonce-cacheable", ".yml")
+    inventory = File.tempname("fact-cache-runonce-cacheable-inventory", ".ini")
+    File.write(inventory, <<-INI)
+[twoplay]
+h1 ansible_connection=local ansible_python_interpreter=/usr/bin/python3
+h2 ansible_connection=local ansible_python_interpreter=/usr/bin/python3
+INI
+    File.write(playbook, <<-YAML)
+- hosts: twoplay
+  gather_facts: false
+  tasks:
+    - name: once
+      ansible.builtin.set_fact:
+        cached: 9
+        cacheable: true
+      run_once: true
+YAML
+
+    status, output = run(playbook, [] of String, cache_dir, inventory: inventory)
+    status.success?.must_equal(true, output)
+
+    entries = ["h1", "h2"].map { |host| File.read(File.join(cache_dir, "s1_#{host}")) }
+    entries[0].must_equal(entries[1])
+    payload = JSON.parse(entries[0]).as_h["__payload__"].as_s
+    expected = %({"cached": {"value": 9, "tags": [{"path": "#{File.expand_path(playbook)}", "line_num": 6, "col_num": 17, "__ansible_type": "Origin"}], "__ansible_type": "_AnsibleTaggedInt"}})
+    payload.must_equal(expected)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+    File.delete(inventory) if inventory && File.exists?(inventory)
+    FileUtils.rm_rf(cache_dir) if cache_dir
+  end
+
+  # Issue #2841: a gather re-merges the entry as real's `host_cache |=
+  # facts` does, so a tagged value the entry already held keeps its tags
+  # while the fresh module facts land plain.
+  it "keeps a warm entry's tagged value across a re-gather" do
+    cache_dir = File.tempname("fact-cache")
+    playbook = File.tempname("fact-cache-regather", ".yml")
+    Dir.mkdir_p(cache_dir)
+    tagged = %({"value": 1, "tags": [{"path": "/real/wrote/this.yml", "line_num": 6, "col_num": 12, "__ansible_type": "Origin"}], "__ansible_type": "_AnsibleTaggedInt"})
+    File.write(File.join(cache_dir, "s1_localhost"), %({"__payload__": #{%({"x": #{tagged}}).to_json}}))
+    File.write(playbook, <<-YAML)
+- hosts: localhost
+  connection: local
+  tasks:
+    - name: show a warm fact and a fresh one
+      ansible.builtin.debug:
+        msg: "x={{ x }} os={{ ansible_system }}"
+YAML
+
+    status, output = run(playbook, [] of String, cache_dir)
+    status.success?.must_equal(true, output)
+    output.must_include("x=1 os=Linux")
+
+    payload = JSON.parse(File.read(File.join(cache_dir, "s1_localhost"))).as_h["__payload__"].as_s
+    payload.must_include(%("x": #{tagged}))
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+    FileUtils.rm_rf(cache_dir) if cache_dir
+  end
+
+  # Issue #2841: a warm entry real ansible wrote carries serialized tagged
+  # objects; this engine has to decode them into the native values a play
+  # reads, and keep them tagged when an empty layer re-writes the entry.
+  it "decodes real's tagged entry and keeps it tagged across a rewrite" do
+    cache_dir = File.tempname("fact-cache")
+    playbook = File.tempname("fact-cache-warm-tagged", ".yml")
+    Dir.mkdir_p(cache_dir)
+    seeded_payload = %({"x": {"value": 1, "tags": [{"path": "/real/wrote/this.yml", "line_num": 6, "col_num": 12, "__ansible_type": "Origin"}], "__ansible_type": "_AnsibleTaggedInt"}})
+    entry = %({"__payload__": #{seeded_payload.to_json}})
+    File.write(File.join(cache_dir, "s1_localhost"), entry)
+    File.write(playbook, <<-YAML)
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: read the warm fact
+      ansible.builtin.debug:
+        msg: "x={{ x }}"
+YAML
+
+    status, output = run(playbook, [] of String, cache_dir)
+    status.success?.must_equal(true, output)
+    output.must_include(%("msg": "x=1"))
+
+    # The play's own debug registered an empty layer, which re-reads and
+    # re-writes the entry - the tagged value has to survive unchanged.
+    File.read(File.join(cache_dir, "s1_localhost")).must_equal(entry)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
     FileUtils.rm_rf(cache_dir) if cache_dir

@@ -1136,12 +1136,20 @@ The other six came back, each because a live role showed the skip was wrong:
   place. krikri re-gathers and writes a fresh entry either way (except for a structurally valid
   pickle in an unsupported shape, which it leaves alone, above). Deliberate: a cache must never
   fail a play.
-- **Only the play's implicit gather is persisted to the cache.** ansible writes every gathered
-  fact layer through `VariableManager.set_host_facts` - a task-level `setup:`/`gather_facts:` or
-  `package_facts:` result, and a `set_fact: ... cacheable: true` - so those land in its cache file;
-  krikri's one write site is the gather action. Reading is unaffected (an ansible-written entry of
-  any shape above is loaded), so a shared directory is fully ansible-to-krikri and covers krikri's
-  gathered facts in the other direction, just not task-level facts.
+- **Every applied fact layer is persisted, with real's tagged encoding for a cacheable
+  set_fact, but the gathered facts keep this engine's KEY ORDER.** ansible writes every action's
+  `CACHEABLE_FACT` layer through `VariableManager.set_host_facts`, so a `set_fact: ... cacheable:
+  true`, a task-level `setup:`/`gather_facts:` or `package_facts:` result and the implicit gather
+  all land in its cache file; krikri does too (merged over the entry's raw on-disk payload, so a
+  tagged value keeps its tags across rewrites), reading a real-written entry by decoding its
+  serialized tagged objects. A cacheable set_fact's values are written with real's tagged
+  serialization (`Origin`/`TrustedAsTemplate` tags, sorted keys); an explicit `setup:`/
+  `package_facts:` result is plain JSON. What still differs is a gather payload's fact ORDER: real
+  writes the setup module's own insertion order (which moves with `PYTHONHASHSEED`, so the corpus
+  pins it at 0), this engine writes its facts plugin's order. Re-ordering the gatherer to emulate
+  setup.py's insertion order is deferred, not dropped: it is a separate, very wide change (see the
+  #2840/#2841 case NOTES). A `set_fact` value read from a top-level fact keeps real's `Deprecated`
+  tag, which this engine does not model.
 - **Cache files are written atomically and mode 0600; ansible's are 0644**, so the controller's
   environment (`ansible_env` carries tokens) is not world-readable. Both engines read either mode.
   File naming matches ansible's `_sanitize_key` (a host name carrying `/`, `..`, `<`, `>`, `|`

@@ -4,7 +4,7 @@ require "../../src/krikri/fact_cache"
 # ansible-core 2.21's cache-persistence interposer
 # (ansible/_internal/_plugins/_cache.py) stores every cache entry under a
 # `s<schema_id>_`-prefixed key (schema_id is 1 in 2.21.6) and wraps the
-# value as `{"__payload__": "<compact JSON of the facts>"}`. One cache
+# value as `{"__payload__": "<json.dumps of the facts>"}`. One cache
 # directory has to serve both engines, so these pin the on-disk shape -
 # filename and envelope - rather than only a krikri round trip.
 describe "Krikri::FactCache jsonfile layout" do
@@ -79,10 +79,38 @@ describe "Krikri::FactCache jsonfile layout" do
 
     payload = JSON.parse(File.read(File.join(dir, "s1_h"))).as_h["__payload__"].as_s
     # Bare digits inside the payload JSON: a Python int, not a quoted
-    # sentinel string ansible would hand a play as text.
-    payload.must_include(%("serial":#{digits}))
+    # sentinel string ansible would hand a play as text. json.dumps puts a
+    # space after the key's colon.
+    payload.must_include(%("serial": #{digits}))
     # The read side restores the marker for the engine's own renderers.
     Krikri::FactCache.read("h").try(&.["serial"]?.try(&.as_s)).must_equal(Krikri.bigint_sentinel(digits))
+  end
+
+  # Issue #2841: the payload and its envelope are both `json.dumps` output
+  # (default separators, ensure_ascii), so an entry this engine writes is
+  # byte-identical to real's for the same fact tree.
+  it "dumps a payload with json.dumps' separators and ascii escaping" do
+    tree = JSON::Any.new({
+      "a" => JSON::Any.new(1_i64),
+      "b" => JSON::Any.new([JSON::Any.new("two"), JSON::Any.new(true)]),
+      "c" => JSON::Any.new("caf\u{E9}"),
+    })
+    Krikri::FactCacheTags.dumps(tree).must_equal(%({"a": 1, "b": ["two", true], "c": "caf\\u00e9"}))
+  end
+
+  it "decodes real's serialized tagged values back to natives" do
+    payload = JSON.parse(<<-JSON).as_h
+      {"x": {"value": 1, "tags": [{"path": "/p.yml", "line_num": 6, "col_num": 12, "__ansible_type": "Origin"}], "__ansible_type": "_AnsibleTaggedInt"},
+       "l": {"value": [{"value": "s", "tags": [{"__ansible_type": "TrustedAsTemplate"}], "__ansible_type": "_AnsibleTaggedStr"}], "tags": [], "__ansible_type": "_AnsibleTaggedList"},
+       "plain": 2}
+      JSON
+    decoded = Krikri::FactCacheTags.decode(JSON::Any.new(payload))
+    decoded.as_h["x"].as_i64.must_equal(1)
+    decoded.as_h["l"].as_a[0].as_s.must_equal("s")
+    decoded.as_h["plain"].as_i64.must_equal(2)
+    # An unknown serialized type is left as real wrote it, not mangled.
+    unknown = JSON.parse(%({"value": "x", "__ansible_type": "AnsibleSerializableDate"})).as_h
+    Krikri::FactCacheTags.decode(JSON::Any.new(unknown)).as_h.has_key?("__ansible_type").must_equal(true)
   end
 end
 

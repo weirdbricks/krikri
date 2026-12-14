@@ -4,6 +4,7 @@ require "random/secure"
 require "./bigint_json"
 require "./param_sentinels"
 require "./fact_cache_pickle"
+require "./fact_cache_tags"
 
 module Krikri
   # Ansible's `fact_caching` support (`ANSIBLE_CACHE_PLUGIN`/
@@ -190,7 +191,30 @@ module Krikri
     # Returns the cached facts for *host_name* if the cache is enabled,
     # a file exists, and it isn't older than the configured timeout -
     # nil otherwise (cache miss, expired, disabled, or unreadable).
+    #
+    # The values are DECODED: real's jsonfile payload stores tagged
+    # objects (`{"value": 1, "tags": [...], "__ansible_type":
+    # "_AnsibleTaggedInt"}`) wherever a taggable value was written, and a
+    # fact this engine hands a play has to be the native `1`, not that
+    # dict - see FactCacheTags.decode.
     def self.read(host_name : String) : Hash(String, JSON::Any)?
+      raw = read_raw(host_name)
+      return unless raw
+      return raw if pickle_backend?
+      decoded = Hash(String, JSON::Any).new
+      raw.each { |key, value| decoded[key] = FactCacheTags.decode(value) }
+      decoded
+    end
+
+    # The entry's payload as it sits on disk, tags and all. A cache write
+    # merges the new layer over this rather than over #read's decoded
+    # values: real's `host_cache |= facts` only replaces the keys the new
+    # layer carries and leaves every other value's tags untouched, and a
+    # load-bearing tag (a `set_fact:` Origin, a `Deprecated` marker on a
+    # top-level fact) cannot be re-derived from the decoded value.
+    # Pickle entries store native objects, so their #read form IS the raw
+    # one (see #write).
+    def self.read_raw(host_name : String) : Hash(String, JSON::Any)?
       return nil unless enabled?
       path = path_for(host_name)
       return nil unless File.exists?(path)
@@ -240,10 +264,25 @@ module Krikri
     # their own `ansible_facts` never reach the cache) and a
     # non-cacheable `set_fact` does too (issue #2840, live-verified
     # against ansible-core 2.21.6).
-    def self.apply_layer(host_name : String, facts : Hash(String, JSON::Any)) : Nil
+    #
+    # *encoded* overrides individual keys with their tagged serialization
+    # (a cacheable set_fact's values, whose tags real's interposer
+    # writes); every other key keeps *facts*' plain JSON, the shape a
+    # module's own `ansible_facts` has (a module result is parsed from
+    # JSON, so no tags exist to write).
+    def self.apply_layer(host_name : String, facts : Hash(String, JSON::Any), encoded : Hash(String, JSON::Any)? = nil) : Nil
       return unless enabled?
-      merged = read(host_name) || Hash(String, JSON::Any).new
-      facts.each { |key, value| merged[key] = value }
+      merged = if pickle_backend?
+                 read(host_name) || Hash(String, JSON::Any).new
+               else
+                 read_raw(host_name) || Hash(String, JSON::Any).new
+               end
+      facts.each do |key, value|
+        merged[key] = encoded.try(&.[key]?) || value
+      end
+      # A pickle entry's values are already native (#read_raw decoded
+      # the pickle) and a jsonfile merge keeps the raw tagged trees intact,
+      # so the merged mapping is written as it is either way.
       write(host_name, merged)
     end
 
@@ -272,23 +311,16 @@ module Krikri
         bytes = Pickle.encode(facts)
         write_atomically(path) { |io| io.write(bytes) }
       else
-        # A module-returned integer wider than Int64 rides the cached
-        # facts as the BIGINT_SENTINEL_PREFIX-marked string; the cache
-        # file stores its bare digits (the bytes Ansible's jsonfile
-        # cache writes for a Python int) and the read side restores the
-        # marker through the bigint-aware parse. The digits land inside
-        # the envelope's payload string, which is where ansible keeps
-        # them in its own entry.
-        payload = Krikri.wire_json(facts.to_json)
-        # The jsonfile plugin's `_dump` is `json.dumps(value)`, whose
-        # default separators are `", "`/`": "` - so an entry holding no
-        # facts is exactly `{"__payload__": "{}"}` (21 bytes, live-verified
-        # vs 2.21.6, issue #2840). The payload TEXT stays this engine's
-        # compact JSON (a separate, pre-existing difference from
-        # json.dumps), but the envelope's own separator is all an empty
-        # entry's bytes are made of, so it has to match: Crystal's
-        # Hash#to_json would write it without the space.
-        envelope = %({"__payload__": #{payload.to_json}})
+        # Both layers are `json.dumps` output with its default separators
+        # and ensure_ascii escaping, so the bytes of an entry (the tagged
+        # encoding and the key order included) match real's. A
+        # module-returned integer wider than Int64 rides the cached facts
+        # as the BIGINT_SENTINEL_PREFIX-marked string; the serializer
+        # writes its bare digits (the bytes Ansible's jsonfile cache
+        # writes for a Python int) and the read side restores the marker
+        # through the bigint-aware parse.
+        payload = FactCacheTags.dumps(JSON::Any.new(facts))
+        envelope = FactCacheTags.dumps(JSON::Any.new({PAYLOAD_KEY => JSON::Any.new(payload)}))
         write_atomically(path) { |io| io.write(envelope.to_slice) }
       end
     rescue
