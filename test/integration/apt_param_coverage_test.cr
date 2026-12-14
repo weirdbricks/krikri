@@ -24,7 +24,7 @@ require "file_utils"
 # The dpkg Status-Abbrev the dpkg-query shim reports for the requested
 # package: "ii" installed, "un" never installed, "rc" removed with
 # config files still on disk.
-private def with_apt_param_shims(dpkg_status : String, fail_apt : Bool = false, policy_path : String? = nil, op_stdout : String = "", bad_release : String = "", candidate : String = "1.0-1", &)
+private def with_apt_param_shims(dpkg_status : String, fail_apt : Bool = false, policy_path : String? = nil, op_stdout : String = "", bad_release : String = "", candidate : String = "1.0-1", release_sources : Array(String)? = nil, &)
   dir = File.join(Dir.tempdir, "krikri-apt-param-#{Random.rand(1_000_000)}")
   log = File.join(dir, "calls.log")
   FileUtils.mkdir_p(dir)
@@ -94,6 +94,37 @@ private def with_apt_param_shims(dpkg_status : String, fail_apt : Bool = false, 
   File.chmod(File.join(dir, "stat"), 0o755)
   File.chmod(File.join(dir, "apt-cache"), 0o755)
   File.chmod(File.join(dir, "apt-mark"), 0o755)
+  # The default_release verdict real apt.py reaches is python-apt reopening
+  # the cache with APT::Default-Release set, which validates the name against
+  # the HOST's own sources (apt_lock_retry.cr's APT_DEFAULT_RELEASE_SCRIPT).
+  # A spec asserting a release resolves therefore depends on the box's
+  # sources: "stable-backports" resolves where that suite is listed and dies
+  # with "E:The value 'stable-backports' is invalid for APT::Default-Release"
+  # where it is not (issue #2847 - this host's trixie list carries Suite:
+  # stable, no backports). release_sources replaces that probe's interpreter
+  # with a stub modelling a host whose list carries exactly these suites, and
+  # yielding its path lets the spec pin it as ansible_python_interpreter. All
+  # other python calls (the `import apt` probe, the cache open) succeed, as
+  # they do on a host with the bindings and a readable list.
+  verifier = nil
+  if sources = release_sources
+    verifier = File.join(dir, "python3")
+    accepted = sources.map { |source| "'#{source}'" }.join(' ')
+    File.write(verifier, <<-VERIFIER)
+      #!/bin/sh
+      for release in #{accepted}; do
+        [ "$3" = "$release" ] && exit 0
+      done
+      case "$*" in
+        *APT::Default-Release*)
+          echo "SystemError: E:The value '$3' is invalid for APT::Default-Release as such a release is not available in the sources" >&2
+          exit 1
+          ;;
+      esac
+      exit 0
+      VERIFIER
+    File.chmod(verifier, 0o755)
+  end
   env = {
     "PATH"                   => "#{dir}:/usr/bin:/bin",
     "KRIKRI_APT_CALLS"       => log,
@@ -104,7 +135,7 @@ private def with_apt_param_shims(dpkg_status : String, fail_apt : Bool = false, 
     "KRIKRI_APT_BAD_RELEASE" => bad_release,
     "KRIKRI_APT_CANDIDATE"   => candidate,
   }.to_json
-  yield env, log
+  yield env, log, verifier
 ensure
   FileUtils.rm_rf(dir) if dir
 end
@@ -284,13 +315,13 @@ describe "apt plugin - parameter coverage" do
     end
 
     it "maps default_release to -t <release> (apt-get's -t / pin-priority target)" do
-      with_apt_param_shims("un") do |env, log|
+      with_apt_param_shims("un", release_sources: ["stable-backports"]) do |env, log, python|
         result = PluginSpecHelper.run("apt", {
           "name"            => "krikri-fake-pkg",
           "state"           => "present",
           "default_release" => "stable-backports",
           "_environment"    => env,
-        })
+        }, {"ansible_python_interpreter" => python.not_nil!})
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
         install_call(log).must_equal("-y #{DEFAULT_DPKG_OPTIONS} install krikri-fake-pkg=1.0-1 -t stable-backports")
       end
@@ -558,12 +589,12 @@ describe "apt plugin - parameter coverage" do
     # evaluated and an unknown one fails the task exactly like apt.py's
     # cache reopen.
     it "fails on an unknown default_release when the module gets past the clean early exit" do
-      with_apt_param_shims("un", bad_release: "igmnjz") do |env, _log|
+      with_apt_param_shims("un", release_sources: ["stable"]) do |env, _log, python|
         result = PluginSpecHelper.run("apt", {
           "name"            => "krikri-fake-pkg",
           "default_release" => "igmnjz",
           "_environment"    => env,
-        })
+        }, {"ansible_python_interpreter" => python.not_nil!})
         result["failed"]?.try(&.as_bool).must_equal(true)
         result["msg"]?.try(&.as_s).not_nil!.must_include("is invalid for APT::Default-Release")
       end
