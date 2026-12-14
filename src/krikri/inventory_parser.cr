@@ -536,11 +536,17 @@ module Krikri
       adjacent_dirs = [] of String?
 
       sources.each do |source|
+        constructed_doc, preload = constructed_source_document(source)
         begin
-          parsed, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, partial_target: merged)
+          parsed, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true,
+            yaml_preload: preload, partial_target: merged)
           failures.concat(source_failures)
           if parsed
-            merge_inventory(merged, parsed)
+            if constructed_doc
+              apply_constructed_source(merged, constructed_doc)
+            else
+              merge_inventory(merged, parsed)
+            end
             adjacent_dirs << adjacent_vars_dir(source)
           end
         rescue
@@ -557,6 +563,22 @@ module Krikri
       # the merge - the same single pass a one-source inventory gets.
       PythonVarsRunner.apply(merged, sources, playbook_dir)
       {merged, failures}
+    end
+
+    # A `constructed` source given as its own `-i` FILE. Real's inventory
+    # manager hands every plugin the ONE shared inventory, so the source's
+    # compose/groups/keyed_groups apply to the hosts the earlier `-i`
+    # sources already merged, and one sorted before any host source
+    # transforms nothing (issue #2813). Answers the parsed document plus
+    # the preload pair, so the dispatch below does not read the file twice.
+    private def self.constructed_source_document(source : String) : {YAML::Any?, {YAML::Any, YamlSourceMap?}?}
+      return {nil, nil} unless File.file?(source) && yaml_inventory_source?(source)
+      enabled = Krikri::AnsibleConfig.inventory_enabled_plugins
+      return {nil, nil} unless enabled.includes?("auto") || enabled.includes?("constructed")
+      text = File.read(source)
+      doc = (YAML.parse(text) rescue nil)
+      return {nil, nil} unless doc && InventoryPlugins.plugin_name(doc) == "constructed"
+      {doc, {doc, YamlSourceMap.scan(text)}}
     end
 
     # The directory whose group_vars/host_vars tree belongs to *source*: a

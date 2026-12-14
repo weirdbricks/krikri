@@ -1,0 +1,10 @@
+plugin: constructed
+strict: false
+compose:
+  tier: '"web"'
+groups:
+  made: "true"
+keyed_groups:
+  - key: tier
+    prefix: tier
+    separator: '_'
