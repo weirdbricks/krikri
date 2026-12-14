@@ -1,0 +1,239 @@
+
+PLAY [sum start shapes] ********************************************************
+
+TASK [list start concatenates list elements] ***********************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2,
+        3
+    ]
+}
+
+TASK [list start with a scalar element is refused] *****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: can only concatenate list (not "int") to list
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       debug:
+12         msg: "{{ [[1, 2], [3]] | sum(start=[]) }}"
+13     - name: list start with a scalar element is refused
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         msg: "{{ [[1, 2], [3]] | sum(start=[]) }}"
+13     - name: list start with a scalar element is refused
+14       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: can only concatenate list (not "int") to list
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: list start with a scalar element is refused
+14       debug:
+15         msg: "{{ [1, 2, 3] | sum(start=[]) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: can only concatenate list (not \"int\") to list"}
+...ignoring
+
+TASK [list start with a dict element names the lazy wrapper] *******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: can only concatenate list (not "_AnsibleLazyTemplateDict") to list
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ [1, 2, 3] | sum(start=[]) }}"
+16       ignore_errors: true
+17     - name: list start with a dict element names the lazy wrapper
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17     - name: list start with a dict element names the lazy wrapper
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: can only concatenate list (not "_AnsibleLazyTemplateDict") to list
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: list start with a dict element names the lazy wrapper
+18       debug:
+19         msg: "{{ [{'a': 1}] | sum(start=[]) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: can only concatenate list (not \"_AnsibleLazyTemplateDict\") to list"}
+...ignoring
+
+TASK [an empty input keeps the list start] *************************************
+ok: [localhost] => {
+    "msg": [
+        "a"
+    ]
+}
+
+TASK [dict start with no elements is the start itself] *************************
+ok: [localhost] => {
+    "msg": {}
+}
+
+TASK [dict start has no operator.add] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: '_AnsibleLazyTemplateDict' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       debug:
+26         msg: "{{ [] | sum(start={}) }}"
+27     - name: dict start has no operator.add
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26         msg: "{{ [] | sum(start={}) }}"
+27     - name: dict start has no operator.add
+28       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: '_AnsibleLazyTemplateDict' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:29:14
+
+27     - name: dict start has no operator.add
+28       debug:
+29         msg: "{{ [{'a': 1}] | sum(start={}) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: '_AnsibleLazyTemplateDict' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [dict start with a scalar element names both operands] ********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: '_AnsibleLazyTemplateDict' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29         msg: "{{ [{'a': 1}] | sum(start={}) }}"
+30       ignore_errors: true
+31     - name: dict start with a scalar element names both operands
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31     - name: dict start with a scalar element names both operands
+32       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: '_AnsibleLazyTemplateDict' and 'int'
+Origin: <WORK>/playbook.yml:33:14
+
+31     - name: dict start with a scalar element names both operands
+32       debug:
+33         msg: "{{ [1] | sum(start={}) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: unsupported operand type(s) for +: '_AnsibleLazyTemplateDict' and 'int'"}
+...ignoring
+
+TASK [string start is refused even for an empty input] *************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: sum() can't sum strings [use ''.join(seq) instead]
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33         msg: "{{ [1] | sum(start={}) }}"
+34       ignore_errors: true
+35     - name: string start is refused even for an empty input
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34       ignore_errors: true
+35     - name: string start is refused even for an empty input
+36       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: sum() can't sum strings [use ''.join(seq) instead]
+Origin: <WORK>/playbook.yml:37:14
+
+35     - name: string start is refused even for an empty input
+36       debug:
+37         msg: "{{ [] | sum(start='') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: sum() can't sum strings [use ''.join(seq) instead]"}
+...ignoring
+
+TASK [string start is never a join] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: sum() can't sum strings [use ''.join(seq) instead]
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "{{ [] | sum(start='') }}"
+38       ignore_errors: true
+39     - name: string start is never a join
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39     - name: string start is never a join
+40       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: sum() can't sum strings [use ''.join(seq) instead]
+Origin: <WORK>/playbook.yml:41:14
+
+39     - name: string start is never a join
+40       debug:
+41         msg: "{{ ['a', 'b'] | sum(start='') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.sum' failed: sum() can't sum strings [use ''.join(seq) instead]"}
+...ignoring
+
+TASK [template file renders list results as Python repr] ***********************
+changed: [localhost]
+
+TASK [show the rendered template] **********************************************
+ok: [localhost] => {
+    "msg": "lists: [1, 2, 3]\nscalar-start: ['a']\nrepr: ['x', 'y']\nempty: []\ndict: {}\nnumeric: 6"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

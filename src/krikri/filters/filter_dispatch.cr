@@ -619,9 +619,13 @@ module Krikri
           # list this way (`stig_packages_rhel7 | selectattr(...) |
           # selectattr(...) | sum(attribute='packages', start=[])`).
           # With a numeric start: (Jinja2's own default, 0), sums
-          # the values/attributes as numbers instead - not needed by any
-          # real usage seen so far, but a one-line addition once the
-          # list-concatenation case already needs the split.
+          # the values/attributes as numbers instead. The reduction follows
+          # CPython's builtin sum(), i.e. operator.add from start: a list
+          # start concatenates and a non-list item is Python's own TypeError,
+          # a string start is refused outright (sum() never joins), and a
+          # dict start has no + at all (live-verified vs 2.21.6, issue
+          # #2803 - the old branch silently coerced every non-list item to an
+          # empty list and every container/string start to a number).
           attr = parse_kwarg(filter_args, "attribute")
           start_value = parse_kwarg_expr(filter_args, "start") || JSON::Any.new(0_i64)
           items = as_array(value).map do |item|
@@ -644,10 +648,27 @@ module Krikri
             end
           end
 
-          if start_value.raw.is_a?(Array)
+          if (start_string = start_value.raw.as?(String)) && !Krikri.bigint_digits(start_string)
+            # CPython's sum() checks the start value's type before adding
+            # anything, so even an EMPTY iterable fails here.
+            raise "sum() can't sum strings [use ''.join(seq) instead]"
+          elsif start_value.raw.is_a?(Array)
             result = start_value.as_a.dup
-            items.each { |item| result.concat(as_array(item)) }
+            items.each do |item|
+              if item_array = item.as_a?
+                result.concat(item_array)
+              else
+                raise "can only concatenate list (not \"#{sum_operand_type(item)}\") to list"
+              end
+            end
             JSON::Any.new(result)
+          elsif start_value.raw.is_a?(Hash)
+            # dict + anything has no Python meaning; real reaches the generic
+            # operator error naming the controller's lazy dict wrapper.
+            if item = items.first?
+              raise "unsupported operand type(s) for +: '_AnsibleLazyTemplateDict' and '#{sum_operand_type(item)}'"
+            end
+            start_value
           else
             total = numeric(start_value)
             any_float = start_value.raw.is_a?(Float64)
@@ -1912,6 +1933,17 @@ module Krikri
           else
             raise UnknownFilterError.new("No filter named '#{filter_name}'.")
           end
+        end
+      end
+
+      # The operand class name real's sum() TypeError reports: containers
+      # reach the filter as the controller's lazy wrapper even as literals
+      # (live-verified vs 2.21.6), while scalars keep the plain Python name.
+      private def sum_operand_type(value : JSON::Any) : String
+        case value.raw
+        when Array then "_AnsibleLazyTemplateList"
+        when Hash  then "_AnsibleLazyTemplateDict"
+        else            python_arg_type_name(value)
         end
       end
     end

@@ -1,0 +1,49 @@
+# issue #2803: sum()'s documented start= may be a list or dict, and the
+# reduction follows CPython's builtin sum() (operator.add from start), so a
+# list start concatenates, a string start is refused, and a dict start has no
+# + at all. Every container shape is pinned here, plus a .j2 file where a
+# successful list-start result renders as Python repr rather than JSON text.
+- name: sum start shapes
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: list start concatenates list elements
+      debug:
+        msg: "{{ [[1, 2], [3]] | sum(start=[]) }}"
+    - name: list start with a scalar element is refused
+      debug:
+        msg: "{{ [1, 2, 3] | sum(start=[]) }}"
+      ignore_errors: true
+    - name: list start with a dict element names the lazy wrapper
+      debug:
+        msg: "{{ [{'a': 1}] | sum(start=[]) }}"
+      ignore_errors: true
+    - name: an empty input keeps the list start
+      debug:
+        msg: "{{ [] | sum(start=['a']) }}"
+    - name: dict start with no elements is the start itself
+      debug:
+        msg: "{{ [] | sum(start={}) }}"
+    - name: dict start has no operator.add
+      debug:
+        msg: "{{ [{'a': 1}] | sum(start={}) }}"
+      ignore_errors: true
+    - name: dict start with a scalar element names both operands
+      debug:
+        msg: "{{ [1] | sum(start={}) }}"
+      ignore_errors: true
+    - name: string start is refused even for an empty input
+      debug:
+        msg: "{{ [] | sum(start='') }}"
+      ignore_errors: true
+    - name: string start is never a join
+      debug:
+        msg: "{{ ['a', 'b'] | sum(start='') }}"
+      ignore_errors: true
+    - name: template file renders list results as Python repr
+      template:
+        src: sums.j2
+        dest: "{{ playbook_dir }}/sums.out"
+    - name: show the rendered template
+      debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/sums.out') }}"

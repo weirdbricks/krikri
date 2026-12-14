@@ -353,6 +353,21 @@ module Krikri
       end
     end
 
+    # The operand class name real's sum() TypeError reports: a template
+    # literal and a variable alike reach the filter as the controller's lazy
+    # wrapper (live-verified vs 2.21.6: a list operand says
+    # '_AnsibleLazyTemplateList', a dict operand '_AnsibleLazyTemplateDict'
+    # and a tuple literal '_AnsibleLazyAccessTuple'), while scalars keep the
+    # plain Python name.
+    private def self.sum_operand_type(raw) : String
+      case raw
+      when Array                   then "_AnsibleLazyTemplateList"
+      when Hash                    then "_AnsibleLazyTemplateDict"
+      when KrikriJinja::TupleValue then "_AnsibleLazyAccessTuple"
+      else                              py_raw_type_name(raw)
+      end
+    end
+
     # jinja2's default()/d() take (value, default_value, boolean): ansible
     # validates that THIRD parameter as a real bool before doing anything
     # else (`validate_arg_type('boolean', boolean, bool)` is ansible_default's
@@ -1198,26 +1213,64 @@ module Krikri
       # 2.21.6 reports "object of type 'dict' has no attribute 'n'" for
       # `[{'n': 1}, {'m': 2}] | sum(attribute='n')` where the engine
       # reduced a bare undefined and answered "unsupported operand
-      # type(s) for +" (issue #2772). The engine's builtin owns every
-      # other sum shape, start= included.
+      # type(s) for +" (issue #2772).
+      #
+      # The reduction itself is CPython's builtin sum(), i.e. operator.add
+      # from the start value, so a LIST start concatenates (the shape
+      # openstack.ansible-hardening's `sum(attribute='packages',
+      # start=[])` relies on), a STRING start is refused by sum() itself,
+      # and a DICT start has no + at all. The engine's implementation only
+      # adds numbers, so a container start fell through to the hand-rolled
+      # fallback and reached the task argument as JSON text where real keeps
+      # the list (issue #2803).
       builtin_sum = KrikriJinja.default_engine.filters["sum"]
       KrikriJinja.register_default_filter("sum") do |value, args, kwargs, context|
-        if attr = kwargs["attribute"]?
-          attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
-          resolved = KrikriJinja.to_iterable(value).map do |item|
-            found = attr_path_lookup.call(item, attr_s, context)
-            if (undefined = found.raw.as?(KrikriJinja::Undefined)) && (hint = undefined.hint)
-              raise KrikriJinja::TemplateError.new(hint, 0, kind: KrikriJinja::ErrorKind::Undefined)
+        attr = kwargs["attribute"]?
+        items = if attr
+                  attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
+                  KrikriJinja.to_iterable(value).map do |item|
+                    found = attr_path_lookup.call(item, attr_s, context)
+                    if (undefined = found.raw.as?(KrikriJinja::Undefined)) && (hint = undefined.hint)
+                      raise KrikriJinja::TemplateError.new(hint, 0, kind: KrikriJinja::ErrorKind::Undefined)
+                    end
+                    found
+                  end
+                else
+                  KrikriJinja.to_iterable(value)
+                end
+        reduction_kwargs = attr ? kwargs.reject { |key, _| key == "attribute" } : kwargs
+        start = reduction_kwargs["start"]? || args[0]?
+        if start
+          case start_raw = start.raw
+          when String, KrikriJinja::Markup
+            unless start_raw.is_a?(String) && Krikri.bigint_digits(start_raw)
+              raise KrikriJinja::TemplateError.new(
+                PluginFailure.message("filter", "ansible.builtin.sum",
+                  "sum() can't sum strings [use ''.join(seq) instead]"), 0)
             end
-            found
+          when Array
+            result = start_raw.dup
+            items.each do |item|
+              if item_array = item.raw.as?(Array)
+                result.concat(item_array)
+              else
+                raise KrikriJinja::TemplateError.new(
+                  PluginFailure.message("filter", "ansible.builtin.sum",
+                    "can only concatenate list (not \"#{sum_operand_type(item.raw)}\") to list"), 0)
+              end
+            end
+            next KrikriJinja::AnyValue.new(result)
+          when Hash
+            if item = items.first?
+              raise KrikriJinja::TemplateError.new(
+                PluginFailure.message("filter", "ansible.builtin.sum",
+                  "unsupported operand type(s) for +: " \
+                  "'_AnsibleLazyTemplateDict' and '#{sum_operand_type(item.raw)}'"), 0)
+            end
+            next start
           end
-          builtin_sum.call(
-            KrikriJinja::AnyValue.new(resolved), args,
-            kwargs.reject { |key, _| key == "attribute" }, context
-          )
-        else
-          builtin_sum.call(value, args, kwargs, context)
         end
+        builtin_sum.call(KrikriJinja::AnyValue.new(items), args, reduction_kwargs, context)
       end
 
       # Jinja2's do_join is `sep.join(map(str, value))`, so a non-iterable
