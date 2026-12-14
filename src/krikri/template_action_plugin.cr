@@ -658,17 +658,28 @@ module Krikri
       nil
     end
 
-    # Renders through the engine once, reporting whether the render emitted
-    # any `{{ }}` output node at all. Ansible's Jinja concat yields None -
+    # Renders through the engine once, reporting how many `{{ }}` output
+    # values the render produced (and the last finalized one, which only a
+    # single-output result's caller uses). Ansible's Jinja concat yields None -
     # never "" - for a body that emitted nothing, and that None only becomes
     # "" after the trailing-newline top-up #render_once applies (see there).
     private def render_tracking_output(engine : KrikriJinja::Engine, content : String,
-                                       template_vars : Hash(String, JSON::Any)) : {String, Bool}
-      emitted = false
+                                       template_vars : Hash(String, JSON::Any)) : {String, Int32, KrikriJinja::AnyValue?, Bool}
+      output_count = 0
+      native_value : KrikriJinja::AnyValue? = nil
+      native_none = false
       previous_finalize = engine.finalize
       engine.finalize = ->(value : KrikriJinja::AnyValue) do
-        emitted = true
-        previous_finalize ? previous_finalize.call(value) : value
+        output_count += 1
+        # The None->"" mapping in the shared ansible_finalize belongs to
+        # Ansible's template ACTION (it does `if resultant is None:
+        # resultant = ''`), not to real's own _ansible_finalize, which only
+        # lazifies containers. A single-output body therefore has to see the
+        # unfinalized None here to reproduce that action-side collapse.
+        native_none = value.raw.nil?
+        finalized = previous_finalize ? previous_finalize.call(value) : value
+        native_value = finalized
+        finalized
       end
       begin
         rendered = engine.render_string(
@@ -678,14 +689,38 @@ module Krikri
       ensure
         engine.finalize = previous_finalize
       end
-      {rendered, emitted}
+      {rendered, output_count, native_value, native_none}
     end
 
     # Renders through the engine once and applies Ansible's own
     # trailing-newline convention to the result.
     private def render_once(engine : KrikriJinja::Engine, content : String,
                             template_vars : Hash(String, JSON::Any)) : String
-      rendered, emitted_output = render_tracking_output(engine, content, template_vars)
+      rendered, output_count, native_value, native_none = render_tracking_output(engine, content, template_vars)
+      # Ansible's Jinja concat returns the native value (a bool, list, dict,
+      # None, ...) when the render emitted exactly ONE item - `{{ true }}\n`
+      # qualifies because Jinja's lexer chomps the trailing newline, and so do
+      # `{% set %}...{{ true }}` and an `{% if %}` wrapping one value, since
+      # Jinja counts emitted values rather than template nodes. Any output
+      # TEXT beside it makes the concat join and stringify instead, which the
+      # comparison against the value's own Python str detects (an extra text
+      # node can only make the render longer than that str).
+      #
+      # _post_render_mutation restores trailing newlines ONLY for a str
+      # result and the template action writes str(value), so `{{ true }}\n`
+      # writes "True" with no newline, `{{ [1, 2] }}\n` writes "[1, 2]"
+      # (6 bytes), `{{ none }}\n` writes an empty file, and a string body
+      # still takes the top-up below (issue #2774).
+      if output_count == 1
+        return "" if native_none && rendered.empty?
+        # Markup is a Python str subclass, so real's concat sees a str result
+        # and restores the newline for it just like a plain string.
+        if (value = native_value) && !value.raw.is_a?(String) && !value.raw.is_a?(KrikriJinja::Markup)
+          native = VariableSubstitutor::JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value))
+          python_text = VariableSubstitutor::VariableLookup.new(template_vars).format_value_output(native)
+          return python_text if rendered == python_text
+        end
+      end
       # Ansible drops an `omit` value out of a rendered string entirely -
       # a template whose body is `A{{ omit }}B` writes "AB" (live-verified
       # against 2.19.11), the same drop its finalize pass applies inside
@@ -705,7 +740,7 @@ module Krikri
       # (no node emitted - the None -> "" collapse happens afterwards);
       # both live-verified vs 2.21.6, and nullmailer's adminaddr.j2 is
       # the first shape (issue #2235).
-      if (!rendered.empty? || emitted_output) && (missing = trailing_newline_count(content) - trailing_newline_count(rendered)) > 0
+      if (!rendered.empty? || output_count > 0) && (missing = trailing_newline_count(content) - trailing_newline_count(rendered)) > 0
         rendered += "\n" * missing
       end
       rendered

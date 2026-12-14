@@ -1,0 +1,17 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: render single-expression bodies
+      template:
+        src: "{{ item }}.j2"
+        dest: "{{ playbook_dir }}/rendered_{{ item }}.txt"
+      loop: [bool, string, list, none, dict, int, set, ifblock]
+    - name: read rendered files back
+      slurp:
+        src: "{{ playbook_dir }}/rendered_{{ item }}.txt"
+      loop: [bool, string, list, none, dict, int, set, ifblock]
+      register: rendered
+    - name: show rendered destination bytes
+      debug:
+        msg: "{{ item.item }}={{ item.content | b64decode | to_json }}"
+      loop: "{{ rendered.results }}"
