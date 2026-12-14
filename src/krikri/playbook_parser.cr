@@ -168,27 +168,33 @@ module Krikri
     # distinction: real's raw action reads ONLY `_raw_params`, so a
     # mapping-form raw without one crashes where the bare string runs.
     property? module_args_string_form : Bool = false
-    # A MAPPING-form legacy `action:`/`local_action:` whose module name
-    # krikri's OWN baked tables say cannot resolve (CollectionIndex#
-    # reference_resolves? verdict resolves: false - no captured module
-    # file, nothing redirects to it, no role-local library/ source). The
-    # mapping's module resolves lazily in real, so the task only fails
-    # (per host, rc=2, "Cannot resolve '...' to an action or module.",
-    # issue #666) when its own when: actually lets it run - behind
-    # `when: false` it is an ordinary skip. Deliberately distinct from
-    # unavailable_module (a name krikri has not ported - those keep the
-    # graceful skip plus the exit-4 reachable_unavailable_modules
-    # accounting); the executor's reached-unavailable paths key
+    # A legacy `action:`/`local_action:` (string OR mapping form) whose
+    # module name krikri's OWN baked tables prove the controller cannot
+    # resolve either (see PlaybookParser.definitively_unresolvable_name? -
+    # a removed spelling, a reference_resolves? verdict of resolves:
+    # false, an FQCN whose collection the capture never saw, a name the
+    # pinned release ships nothing for). Real never resolves these
+    # directives at load time - ModuleArgsParser takes the directive's
+    # name as the action without validating it, and Task's
+    # _post_validate_args resolves it per host at run time - so the task
+    # fails (per host, rc=2, "Cannot resolve '...' to an action or
+    # module.", issues #666 and #2836) only when its own when: lets it
+    # run; behind `when: false` it is an ordinary skip. Deliberately
+    # distinct from unavailable_module (a name krikri has not ported -
+    # those keep the graceful skip plus the exit-4 reachable_unavailable_
+    # modules accounting); the executor's reached-unavailable paths key
     # on this flag to fail instead of skip.
-    property? unresolvable_mapping_module : Bool = false
+    property? unresolvable_directive_module : Bool = false
     # The as-written module name the failure message echoes.
-    property unresolvable_mapping_name : String?
-    # The mapping's own `module:` VALUE token - playbook path plus 1-based
-    # (line, column) - which real 2.19.11 pins the chain's "caused by"
-    # Origin at (6:17 in the issue #666 repro), distinct from the
-    # task-level Origin at the task's name line. nil without a source map
-    # (the stanza is then omitted, never mislabeled).
-    property unresolvable_mapping_origin : {String, Int32, Int32}?
+    property unresolvable_directive_name : String?
+    # The directive's module-name source token - playbook path plus
+    # 1-based (line, column) - which real pins the chain's "caused by"
+    # Origin at: the mapping form's own `module:` VALUE (6:17 in the
+    # issue #666 repro), the string form's value token (the whole
+    # `echo hi` scalar, 4:15 in issue #2836's repro), distinct from the
+    # task-level Origin at the task's name line. nil without a source
+    # map (the stanza is then omitted, never mislabeled).
+    property unresolvable_directive_origin : {String, Int32, Int32}?
     property params : Hash(String, String)
     # The YAML-typed counterpart of #params, for the external-plugin
     # protocol's typed `args` copy (issue #1758). `params` is a
@@ -2911,20 +2917,8 @@ module Krikri
           origin_error_render(custom, source_file, source_map, prefix))
       end
 
-      # The builtin-runtime redirect hop for names krikri does not
-      # resolve natively - the redirect table's keys are bare leaf
-      # names (the builtin runtime's only dotted modules keys are the
-      # .ps1 Windows variants), so strip the builtin/legacy
-      # qualifications real also folds away before its redirect lookup.
-      if resolved.nil?
-        leaf = as_written
-        leaf = leaf["ansible.builtin.".size..] if leaf.starts_with?("ansible.builtin.")
-        leaf = leaf["ansible.legacy.".size..] if leaf.starts_with?("ansible.legacy.")
-        if !leaf.empty? && !leaf.includes?('.') &&
-           (target = CollectionIndex.builtin_module_redirect(leaf)) &&
-           (custom = REMOVED_MODULE_TOMBSTONES[target]?) &&
-           (target_parts = target.split('.')).size >= 3 &&
-           CollectionIndex.known_collection?(target_parts[0], target_parts[1])
+      if resolved.nil? && (target = redirected_tombstone_name(as_written))
+        if custom = REMOVED_MODULE_TOMBSTONES[target]?
           raise RemovedModuleError.new(custom,
             origin_error_render(custom, source_file, source_map, prefix))
         end
@@ -2932,6 +2926,66 @@ module Krikri
 
       return unless tombstoned
       raise_unresolved_module_refusal(as_written, source_file, source_map, prefix)
+    end
+
+    # Whether real's load-time loader would refuse this module/action name
+    # as a tombstoned removal - the as-written or resolved spelling, or (for
+    # a name krikri does not resolve natively) the builtin-runtime redirect
+    # target. Same conditions as raise_unresolvable_module_error's raises;
+    # that one needs the removal NAME to pick its message, this one only the
+    # verdict, for callers that must not raise (a legacy action:/
+    # local_action: directive is never resolved at load, see
+    # definitively_unresolvable_name?).
+    private def self.tombstoned_module?(as_written : String, resolved : String?) : Bool
+      return true if REMOVED_MODULE_TOMBSTONES.has_key?(as_written)
+      return true if resolved && resolved != as_written && REMOVED_MODULE_TOMBSTONES.has_key?(resolved)
+      resolved.nil? && !redirected_tombstone_name(as_written).nil?
+    end
+
+    # The builtin-runtime redirect hop for a BARE name krikri does not
+    # resolve natively: the redirect table's keys are bare leaf names (the
+    # builtin runtime's only dotted modules keys are the .ps1 Windows
+    # variants), so the builtin/legacy qualifications real also folds away
+    # are stripped first. Returns the tombstoned target FQCN, else nil.
+    private def self.redirected_tombstone_name(as_written : String) : String?
+      leaf = as_written
+      leaf = leaf["ansible.builtin.".size..] if leaf.starts_with?("ansible.builtin.")
+      leaf = leaf["ansible.legacy.".size..] if leaf.starts_with?("ansible.legacy.")
+      return nil if leaf.empty? || leaf.includes?('.')
+      target = CollectionIndex.builtin_module_redirect(leaf) || return nil
+      target_parts = target.split('.')
+      return nil unless target_parts.size >= 3 &&
+                        CollectionIndex.known_collection?(target_parts[0], target_parts[1])
+      REMOVED_MODULE_TOMBSTONES.has_key?(target) ? target : nil
+    end
+
+    # Whether real's loader would fail to find this module/action name
+    # outright, as opposed to merely finding nothing here because krikri has
+    # not ported it: a tombstoned removal, a reference_resolves? verdict of
+    # resolves: false, an FQCN whose namespace.collection the capture never
+    # saw at all, or a name the PINNED collection release ships neither half
+    # of. A nil verdict stays undecidable - the controller may well have the
+    # module installed - and only a legacy action:/local_action: directive
+    # asks, because that is the one task shape real resolves per host at run
+    # time (see Task#unresolvable_directive_module).
+    private def self.definitively_unresolvable_name?(module_name : String,
+                                                     resolved : String?,
+                                                     resolution : CollectionIndex::Resolution,
+                                                     adjacent_root : String?) : Bool
+      return true if tombstoned_module?(module_name, resolved)
+      return false if resolved
+      return true if resolution[:resolves] == false
+      parts = module_name.split('.')
+      if resolution[:resolves].nil? && parts.size >= 3
+        ns, coll = parts[0], parts[1]
+        return true if ns != "ansible" &&
+                       !CollectionIndex.known_collection?(ns, coll) &&
+                       !CollectionIndex.playbook_collection?(ns, coll, adjacent_root)
+      end
+      if parts.size >= 3 && CollectionIndex.pinned_release_ships_nothing?(module_name)
+        return true unless CollectionIndex.playbook_collection?(parts[0], parts[1], adjacent_root)
+      end
+      false
     end
 
     # ansible-core's playbook-LOAD refusal for a module/action name its
@@ -6424,29 +6478,25 @@ module Krikri
       # legacy `sudo:` reports "conflicting action statements: wait_for,
       # sudo" (mrlesmithjr.lsi-megaraid), not the literal directive key.
       is_local_action = false
-      # True for a MAPPING-form legacy `action:` OR `local_action:`.
-      # Ansible resolves such a mapping's module lazily at run time
-      # (after the task's when:) for EITHER directive, so a when:-gated
-      # task with an unresolvable module name must not abort the load
-      # here - real 2.19.11 still prints the mapping-form deprecation at
-      # load, then only fails the task if it is ever reached. The old
-      # `unless is_local_action` exclusion kept a mapping local_action:
-      # on the bare-key load-refusal path: issue #666
-      # (xlab_si.nuage_create_entity) refused the whole playbook at load
-      # with rc=4 and zero tasks run, while real 2.19.11 runs the play -
-      # plain skip behind `when: false` (rc=0), "Cannot resolve '...'
-      # to an action or module." on a reached task (rc=2).
-      action_mapping = false
       # Any form of an old-style `action:`/`local_action:` directive
       # (string, mapping or templated). Real parses these through
       # mod_args' _normalize_old_style_args, which never emits the legacy
       # k=v merge deprecation - only the plain module-key string form
       # (_normalize_new_style_args) does - so the flag excludes them from
-      # the warning below.
+      # the warning below. It also keeps a directive's module name OFF the
+      # playbook-load refusal paths: real resolves such a name lazily, per
+      # host, in Task._post_validate_args, for either directive - a
+      # when:-gated task with an unresolvable name must therefore not
+      # abort the load (issue #666's old `unless is_local_action`
+      # exclusion kept a mapping local_action: on the bare-key refusal
+      # path instead), while a reached one fails the task (rc=2,
+      # "Cannot resolve '...' to an action or module.", issues #666 and
+      # #2836).
       action_directive_form = false
-      # The mapping's own `module:` VALUE token (1-based line, column) -
-      # the runtime failure chain's "caused by" Origin (see Task#
-      # unresolvable_mapping_origin).
+      # The directive's module-name source token (1-based line, column) -
+      # the mapping form's own `module:` VALUE, the free-form string's value
+      # token - which the runtime failure chain's "caused by" Origin points
+      # at (see Task#unresolvable_directive_origin).
       mapping_module_origin = nil.as({Int32, Int32}?)
       templated_action_string = nil.as(String?)
       templated_action_site = nil.as({String, Int32, Int32}?)
@@ -6476,18 +6526,22 @@ module Krikri
             module_name = tokens[0]
             rest = tokens[1]?
             module_params = rest && !rest.strip.empty? ? YAML::Any.new(rest) : YAML::Any.new(Hash(YAML::Any, YAML::Any).new)
+            # The free-form string's value token (the whole `echo hi`
+            # scalar, or its opening quote) is what real tags obj=
+            # <module name> with, so the runtime unresolvable-module
+            # chain's "caused by" Origin lands there - 4:15 in issue
+            # #2836's repro, column 7 being the `action` key itself.
+            mapping_module_origin = source_map.try(&.at?(
+              "#{task_source_prefix(source_prefix, index)}/#{directive_key}"))
           end
         elsif (mp2 = module_params) && (h = mp2.as_h?)
-          action_mapping = true
           # Real 2.19.11 prints the same mapping-form deprecation for a
           # mapping `local_action:` as for a mapping `action:` (live
-          # verified), with the Origin at the mapping's first key. The
-          # lazy-resolution treatment above covers both directives - only
-          # localhost delegation stays local_action-specific.
-          if action_mapping || is_local_action
-            warn_action_mapping_deprecation(source_file, source_map,
-              task_source_prefix(source_prefix, index), directive_key)
-          end
+          # verified), with the Origin at the mapping's first key - and it
+          # prints it at load, before either directive's lazy module
+          # resolution ever runs.
+          warn_action_mapping_deprecation(source_file, source_map,
+            task_source_prefix(source_prefix, index), directive_key)
           mod = ""
           # Ansible's dict-form action:/local_action: directive
           # (`action: {module: X, name: Y, state: Z}`, no args: wrapper
@@ -6724,7 +6778,7 @@ module Krikri
       # FQCN-resolved one - Ansible's `TASK [debug]` banner echoes
       # the source spelling, not `ansible.builtin.debug`.
       as_written_module_name = module_name
-      mapping_module_unresolvable = false
+      directive_module_unresolvable = false
       # The task's own collection scope: its `collections:` keyword,
       # else the play's list plus the role's own meta/main.yml
       # declaration (both folded into bare-name resolution by real).
@@ -6811,7 +6865,7 @@ module Krikri
         # decide the outcome). Only bare names get this escape: FQCN
         # tombstones and bare names with no library/ source are refused
         # exactly as before.
-        unless bare_name_with_library_source?(module_name, role_path, playbook_dir)
+        unless action_directive_form || bare_name_with_library_source?(module_name, role_path, playbook_dir)
           raise_unresolvable_module_error(module_name, resolved_module_name,
             source_file, source_map, task_source_prefix(source_prefix, index))
         end
@@ -6824,12 +6878,13 @@ module Krikri
         # (round 811000: robertdebock.podman's podman_container and ~24
         # other roles were aborted at load by the old parse-time refusal),
         # and a genuinely reached one still exit(4)s at the end. The
-        # verdict only picks the FLAVOR for a mapping-form
-        # `action:`/`local_action:` directive, whose module real resolves
-        # lazily at run time: a name krikri's tables say cannot exist
-        # becomes a per-host task FAILURE if the task is ever reached
-        # ("Cannot resolve '...' to an action or module.", issue #666) and
-        # an ordinary skip behind `when: false`.
+        # verdict only picks the FLAVOR for a legacy
+        # `action:`/`local_action:` directive (string or mapping form),
+        # whose module real resolves lazily at run time: a name krikri's
+        # tables prove cannot exist becomes a per-host task FAILURE if the
+        # task is ever reached ("Cannot resolve '...' to an action or
+        # module.", issues #666 and #2836) and an ordinary skip behind
+        # `when: false`.
         # The playbook-adjacent `collections/` tree real's loader may read is
         # rooted at the ENTRY playbook's directory: a play loaded from a
         # collection playbook sits several levels below it, and its own dir
@@ -6838,8 +6893,10 @@ module Krikri
         # not the file-local dir.
         adjacent_root = play.collection_root_dir || playbook_dir
         resolution = CollectionIndex.reference_resolves?(module_name, task_collections, role_path, playbook_dir)
-        mapping_module_unresolvable =
-          action_mapping && resolution[:resolves] == false && resolved_module_name.nil?
+        directive_module_unresolvable =
+          action_directive_form &&
+          !bare_name_with_library_source?(module_name, role_path, playbook_dir) &&
+          definitively_unresolvable_name?(module_name, resolved_module_name, resolution, adjacent_root)
 
         unless resolved_module_name
           # Every other unresolvable name - a module krikri simply
@@ -6868,7 +6925,7 @@ module Krikri
           # The same library/-shadows-tombstone escape as above: the
           # tombstone table's bare spellings (e.g. `consul_acl` => nil)
           # must not refuse a name the role's own library/ serves.
-          unless bare_name_with_library_source?(module_name, role_path, playbook_dir)
+          unless action_directive_form || bare_name_with_library_source?(module_name, role_path, playbook_dir)
             raise_unresolvable_module_error(module_name)
           end
           # A BARE spelling ansible-core's own runtime data redirects into
@@ -6899,11 +6956,11 @@ module Krikri
           # has installed, so it stays undecidable rather than a definitive
           # miss (kubernetes.core and its import gate, issue #1155).
           # ansible.* collections are always core-provided, never refused.
-          # A mapping-form `action:`/`local_action:` directive is exempt: real
-          # parses that shape's module name lazily, so a reached task fails
-          # with "Cannot resolve '...' to an action or module." instead of
-          # refusing the load (issue #666).
-          if module_name.includes?('.') && resolution[:resolves].nil? && !action_mapping
+          # An `action:`/`local_action:` directive is exempt: real never
+          # resolves that shape's module name at load, so a reached task
+          # fails with "Cannot resolve '...' to an action or module."
+          # instead of refusing the load (issues #666, #2836).
+          if module_name.includes?('.') && resolution[:resolves].nil? && !action_directive_form
             fqcn_parts = module_name.split('.')
             if fqcn_parts.size >= 3
               fqcn_ns = fqcn_parts[0]
@@ -6935,7 +6992,7 @@ module Krikri
           # community.general.influxdb_database itself exists (issue #2246).
           # It used to ride the graceful unavailable-module flow below, which
           # ran the include's tasks where real ran none.
-          if resolution[:resolves] == false && !action_mapping
+          if resolution[:resolves] == false && !action_directive_form
             fqcr_parts = module_name.split('.')
             if fqcr_parts.size >= 4 &&
                !CollectionIndex.playbook_collection?(fqcr_parts[0], fqcr_parts[1], adjacent_root)
@@ -6959,7 +7016,7 @@ module Krikri
           # collections tree stays the escape it is everywhere else: a round
           # that links its own release beside site.yml gets the module real's
           # loader finds there.
-          if !action_mapping && CollectionIndex.pinned_release_ships_nothing?(module_name)
+          if !action_directive_form && CollectionIndex.pinned_release_ships_nothing?(module_name)
             absent_parts = module_name.split('.')
             if absent_parts.size >= 3 &&
                !CollectionIndex.playbook_collection?(absent_parts[0], absent_parts[1], adjacent_root)
@@ -6967,7 +7024,8 @@ module Krikri
                 task_source_prefix(source_prefix, index))
             end
           end
-          if !module_name.includes?('.') && resolution[:resolves] == false &&
+          if !action_directive_form && !module_name.includes?('.') &&
+             resolution[:resolves] == false &&
              (redirect_target = CollectionIndex.builtin_module_redirect(module_name))
             target_parts = redirect_target.split('.')
             scoped = target_parts.size >= 3 &&
@@ -6996,15 +7054,15 @@ module Krikri
         task.module_args_string_form = true if module_params.try(&.as_s?)
       else
         task.unavailable_module = unavailable_module_name
-        # The definitively-unresolvable mapping name rides the lazy
+        # The definitively-unresolvable directive name rides the lazy
         # unavailable_module flow (so a when:-false task still skips
         # through the executor's existing paths) with the reached-task
-        # failure stamped on - see Task#unresolvable_mapping_module.
-        if mapping_module_unresolvable
-          task.unresolvable_mapping_module = true
-          task.unresolvable_mapping_name = as_written_module_name
+        # failure stamped on - see Task#unresolvable_directive_module.
+        if directive_module_unresolvable
+          task.unresolvable_directive_module = true
+          task.unresolvable_directive_name = as_written_module_name
           if source_file && (line_col = mapping_module_origin)
-            task.unresolvable_mapping_origin = {source_file, line_col[0], line_col[1]}
+            task.unresolvable_directive_origin = {source_file, line_col[0], line_col[1]}
           end
         end
         # Params are parsed even for an unavailable module now: a

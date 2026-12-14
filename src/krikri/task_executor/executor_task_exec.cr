@@ -986,27 +986,28 @@ module Krikri
       register_result(host, register_name, result)
     end
 
-    # The failure for a REACHED mapping-form `action:`/`local_action:`
-    # task whose module name is definitively unresolvable on the
-    # controller (Task#unresolvable_mapping_module, issue #666). Ansible
-    # resolves a mapping's module lazily, per task, after its when: - so
-    # a reached task fails there (rc=2) with the two-segment "Cannot
-    # resolve '...' to an action or module." [ERROR] chain (task-level
-    # Origin at the task's name line, cause's at the mapping's own
-    # `module:` VALUE token - live-captured vs 2.19.11 on the
-    # xlab_si.nuage_create_entity repro), while a when:-false task is an
-    # ordinary skip. The returned
+    # The failure for a REACHED `action:`/`local_action:` directive task
+    # (string or mapping form) whose module name is definitively
+    # unresolvable on the controller (Task#unresolvable_directive_module,
+    # issues #666 and #2836). Ansible resolves a directive's module
+    # lazily, per task, after its when: - so a reached task fails there
+    # (rc=2) with the two-segment "Cannot resolve '...' to an action or
+    # module." [ERROR] chain (task-level Origin at the task's name line,
+    # cause's at the directive's module-name token - live-captured vs
+    # 2.19.11 on the xlab_si.nuage_create_entity repro and vs 2.21.6 on
+    # the `action: echo hi` one), while a when:-false task is an ordinary
+    # skip. The returned
     # result flows through the normal failure pipeline (display, stats,
     # halt) - the chain is emitted HERE so it precedes the fatal line,
     # deduped per exact text like Display._deduplicate; the result's
     # _ansible_unresolvable_module_emitted marker keeps the generic
     # failure display from printing a second, differently-shaped block.
-    @@unresolvable_mapping_blocks_seen = Set(String).new
+    @@unresolvable_directive_blocks_seen = Set(String).new
 
-    private def unresolvable_mapping_module_failure(task : Task) : JSON::Any
-      name = task.unresolvable_mapping_name || task.action_name || task.module_name
+    private def unresolvable_directive_module_failure(task : Task) : JSON::Any
+      name = task.unresolvable_directive_name || task.action_name || task.module_name
       message = "Cannot resolve '#{name}' to an action or module."
-      emit_unresolvable_mapping_error_block(task, message)
+      emit_unresolvable_directive_error_block(task, message)
       JSON.parse({
         "changed"                              => false,
         "failed"                               => true,
@@ -1100,7 +1101,7 @@ module Krikri
       true
     end
 
-    private def emit_unresolvable_mapping_error_block(task : Task, message : String) : Nil
+    private def emit_unresolvable_directive_error_block(task : Task, message : String) : Nil
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
 
@@ -1121,7 +1122,7 @@ module Krikri
         io << origin_context_block(path, lines, name_idx + 1, name_col)
         io << "\n<<< caused by >>>\n\n"
         io << message << "\n"
-        if origin = task.unresolvable_mapping_origin
+        if origin = task.unresolvable_directive_origin
           origin_path, origin_line, origin_col = origin
           if File.file?(origin_path)
             io << origin_context_block(origin_path, File.read_lines(origin_path), origin_line, origin_col)
@@ -1129,7 +1130,7 @@ module Krikri
         end
         io << "\n"
       end
-      return unless @@unresolvable_mapping_blocks_seen.add?(text)
+      return unless @@unresolvable_directive_blocks_seen.add?(text)
       puts text
     end
 

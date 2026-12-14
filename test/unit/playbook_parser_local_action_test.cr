@@ -150,12 +150,46 @@ describe "Krikri::PlaybookParser (playbook_parser_local_action_test.cr)" do
       task.delegate_to.must_equal("localhost")
     end
 
-    # Issue #666 (xlab_si.nuage_create_entity): ansible resolves a
-    # MAPPING-form `local_action:`'s module lazily at run time, exactly
-    # like a mapping `action:` - so a definitively unresolvable name must
-    # not refuse the whole playbook at load (the old behavior, rc=4 with
-    # zero tasks run); the name rides the task instead and only fails it
-    # if the task is ever reached.
+    # Issues #666 and #2836: ansible resolves a legacy
+    # `action:`/`local_action:` directive's module lazily at run time, in
+    # Task._post_validate_args and in BOTH forms (free-form string and
+    # mapping) - so a definitively unresolvable name must not refuse the
+    # whole playbook at load (the old behavior, rc=4 with zero tasks run);
+    # the name rides the task instead and only fails it if the task is ever
+    # reached.
+    it "flags a string-form action with an unresolvable module" do
+      pb = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - name: unresolvable string action
+          hosts: all
+          gather_facts: false
+          tasks:
+            - name: reach echo
+              action: echo hi
+        YAML
+      task = pb.plays[0].tasks[0]
+      task.unresolvable_directive_module?.must_equal(true)
+      task.unresolvable_directive_name.must_equal("echo")
+      # The free-form value token (real tags obj=<the module name> with the
+      # whole `echo hi` scalar) - line 6, column 15 in the heredoc above.
+      task.unresolvable_directive_origin.try { |_, line, col| {line, col} }.must_equal({6, 15})
+      # The lazy unavailable_module flow still backs the when:-false skip.
+      task.unavailable_module.must_equal("echo")
+    end
+
+    it "does not flag a string-form action whose module resolves" do
+      pb = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - name: resolvable string action
+          hosts: all
+          gather_facts: false
+          tasks:
+            - name: say hi
+              action: debug msg=hi
+        YAML
+      task = pb.plays[0].tasks[0]
+      task.unresolvable_directive_module?.must_equal(false)
+      task.unavailable_module.must_be_nil
+    end
+
     it "flags a mapping local_action with an unresolvable module instead of refusing the load" do
       pb = Krikri::PlaybookParser.parse_string(<<-YAML)
         - name: unresolvable mapping local_action
@@ -168,11 +202,11 @@ describe "Krikri::PlaybookParser (playbook_parser_local_action_test.cr)" do
                 auth: x
         YAML
       task = pb.plays[0].tasks[0]
-      task.unresolvable_mapping_module?.must_equal(true)
-      task.unresolvable_mapping_name.must_equal("some_unknown_module_xyz")
+      task.unresolvable_directive_module?.must_equal(true)
+      task.unresolvable_directive_name.must_equal("some_unknown_module_xyz")
       # The `module:` VALUE token's own position (the runtime chain's
       # "caused by" Origin) - line 7, column 17 in the heredoc above.
-      task.unresolvable_mapping_origin.try { |_, line, col| {line, col} }.must_equal({7, 17})
+      task.unresolvable_directive_origin.try { |_, line, col| {line, col} }.must_equal({7, 17})
       # The lazy unavailable_module flow still backs the when:-false skip.
       task.unavailable_module.must_equal("some_unknown_module_xyz")
       task.delegate_to.must_equal("localhost")
@@ -190,21 +224,21 @@ describe "Krikri::PlaybookParser (playbook_parser_local_action_test.cr)" do
                 auth: x
         YAML
       task = pb.plays[0].tasks[0]
-      task.unresolvable_mapping_module?.must_equal(true)
-      task.unresolvable_mapping_name.must_equal("some_unknown_module_xyz")
+      task.unresolvable_directive_module?.must_equal(true)
+      task.unresolvable_directive_name.must_equal("some_unknown_module_xyz")
       task.delegate_to.must_be_nil
     end
 
-    it "leaves an FQCN mapping local_action in an uncaptured collection undecided" do
-      # An FQCN whose namespace/collection krikri's baked tables do not know
-      # is UNDECIDED (resolves: nil), not definitively unresolvable: real
-      # could resolve it on a controller that has the collection installed,
-      # so krikri cannot claim it does not exist (KNOWN_MISSING "krikri never
-      # consults an installed ansible-core or collections tree"). It is
-      # therefore not flagged as a mapping failure; it takes the executor's
-      # lazy unavailable-module flow instead. ansible-core 2.21's loader also
-      # swallows the old "Error loading plugin" [WARNING] text (issue #965),
-      # so nothing is carried either way.
+    it "flags an FQCN mapping local_action in an uncaptured collection" do
+      # An FQCN whose namespace/collection krikri's baked tables do not
+      # know has no `resolves` verdict (nil), but real's loader still has
+      # nowhere to find it: only a playbook-adjacent collections tree, which
+      # this fixture has none of, could supply it. Live-verified against
+      # ansible-core 2.21.6 (issue #2836): a reached mapping directive fails
+      # per host with "Cannot resolve 'absentns.absentcoll.thing' to an
+      # action or module." (rc=2), so it is flagged like any other
+      # definitively unresolvable directive name rather than taking the
+      # graceful unavailable-module flow.
       pb = Krikri::PlaybookParser.parse_string(<<-YAML)
         - name: unresolvable fqcn mapping local_action
           hosts: all
@@ -216,7 +250,8 @@ describe "Krikri::PlaybookParser (playbook_parser_local_action_test.cr)" do
                 auth: x
         YAML
       task = pb.plays[0].tasks[0]
-      task.unresolvable_mapping_module?.must_equal(false)
+      task.unresolvable_directive_module?.must_equal(true)
+      task.unresolvable_directive_name.must_equal("absentns.absentcoll.thing")
       task.unavailable_module.must_equal("absentns.absentcoll.thing")
     end
   end

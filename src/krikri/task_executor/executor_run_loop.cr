@@ -4363,12 +4363,12 @@ module Krikri
         return keyword_failure_json(error, task)
       end
 
-      # ansible 2.19.11 resolves a mapping-form local_action:/action:'s
+      # ansible 2.19.11 resolves an action:/local_action: directive's
       # module BEFORE templating the task args: observed live with an
       # undefined variable in the args, the failure is "Cannot resolve
       # '...' to an action or module." (rc=2), not "Finalization of task
       # args ... failed" - the undefined variable never surfaces. A
-      # reached task whose mapping module is definitively unresolvable
+      # reached task whose directive module is definitively unresolvable
       # therefore fails HERE, before arg templating. As with the
       # unavailable-module skip below, a role-private library/ source
       # still runs (same python_module_source_for condition), and this
@@ -4376,8 +4376,8 @@ module Krikri
       # the task's own rc=2, not the engine-limit exit-4 accounting (a
       # when:-false task skips upstream in when_passes? with no
       # registration either).
-      if task.unresolvable_mapping_module? && python_module_source_for(task).nil?
-        return unresolvable_mapping_module_failure(task)
+      if task.unresolvable_directive_module? && python_module_source_for(task).nil?
+        return unresolvable_directive_module_failure(task)
       end
 
       # Real templates the task's notify list with the task, after the

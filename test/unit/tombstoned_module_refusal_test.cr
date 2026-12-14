@@ -458,7 +458,7 @@ describe "redirect-target and builtin-runtime tombstone refusals (issue #8)" do
     )
     task = pb.plays[0].tasks[0]
     task.unavailable_module.must_equal("f5_utils")
-    task.unresolvable_mapping_module?.must_equal(false)
+    task.unresolvable_directive_module?.must_equal(false)
   end
 
   it "rc=1 with the [ERROR] + Origin block on stderr and zero tasks run for bare docker_service" do

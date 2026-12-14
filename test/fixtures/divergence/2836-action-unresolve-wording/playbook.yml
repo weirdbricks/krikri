@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - action: echo hi
+      ignore_errors: true
+    - local_action: echo hi
+      ignore_errors: true
+    - action: nosuchns.nosuchcol.nosuchmod
+      ignore_errors: true
+    - action:
+        module: nosuch
+      ignore_errors: true
