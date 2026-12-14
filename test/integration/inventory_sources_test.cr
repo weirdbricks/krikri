@@ -173,7 +173,10 @@ describe "inventory sources" do
     status, output = run_playbook(REPORT, ["-i", script])
 
     status.exit_code.must_equal(0)
-    output.must_include("Unable to parse #{script} as an inventory source: Value contains '_meta.hostvars' which is 'NoneType' instead of 'dict'.")
+    # The failure block real prints ahead of its source-level warning (the
+    # source line itself carries no exception text, issue #2722).
+    output.must_include("Failed to parse inventory with 'script' plugin: Value contains '_meta.hostvars' which is 'NoneType' instead of 'dict'.")
+    output.must_include("Unable to parse #{script} as an inventory source")
     output.must_include("No inventory was parsed, only implicit localhost is available")
     output.wont_include("HOST=[w1]")
   end

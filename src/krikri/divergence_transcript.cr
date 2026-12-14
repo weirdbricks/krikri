@@ -75,6 +75,17 @@ module Krikri
     RSYNC_SENDER_RACE       = /(rsync error: )(?:unexplained error \(code 255\)|error in rsync protocol data stream \(code 12\))(?= at )/
     RSYNC_SENDER_RACE_LABEL = "<RSYNC_SENDER_ERROR>"
 
+    # `-vvv` prints ansible's own environment banner, whose install paths and
+    # bundled-library versions describe the MACHINE the recording ran on (a
+    # site-packages vs dist-packages ansible, its PyYAML build). Those lines
+    # are not the engine's behaviour, so they are masked: a case that needs
+    # -vvv for its per-source "Parsed ... plugin" lines must replay on any
+    # controller (issue #2722).
+    ANSIBLE_MODULE_LOCATION = /(ansible python module location = )[^\n]*/
+    ANSIBLE_EXECUTABLE      = /(executable location = )[^\n]*/
+    ANSIBLE_PYYAML          = /(pyyaml version = )[^\n]*/
+    ANSIBLE_ENV_VALUE       = "<ANSIBLE_ENV>"
+
     # The failed result's own rc is that same child status, so it races with
     # the message above. Mask it only on the result line whose msg has already
     # been reduced to RSYNC_SENDER_RACE_LABEL; any other rc keeps comparing.
@@ -192,6 +203,9 @@ module Krikri
       text = text.gsub(STAGED_VALIDATE_KRIKRI, STAGED_VALIDATE_PATH)
       text = text.gsub(STAGED_ANSIBLE_HOME, ANSIBLE_HOME)
       text = text.gsub(STAGED_ANSIBLE_TMP, STAGED_ANSIBLE_RND)
+      text = text.gsub(ANSIBLE_MODULE_LOCATION, "\\1#{ANSIBLE_ENV_VALUE}")
+      text = text.gsub(ANSIBLE_EXECUTABLE, "\\1#{ANSIBLE_ENV_VALUE}")
+      text = text.gsub(ANSIBLE_PYYAML, "\\1#{ANSIBLE_ENV_VALUE}")
       unless hostname.empty?
         text = text.gsub("on #{hostname}'s Python ", "on #{HOST}'s Python ")
       end

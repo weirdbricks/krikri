@@ -215,6 +215,23 @@ module Krikri
       value.split(':').map(&.strip).reject(&.empty?).map { |entry| resolve_path(entry, basedir) }
     end
 
+    # ansible-core 2.21.6's INVENTORY_ENABLED default. The ORDER is part
+    # of the behavior: inventory/manager.py tries the plugins in this
+    # order and the first one whose verify_file accepts a source parses
+    # it, which decides both which plugin handles an ambiguous source and
+    # what -vvv's "Parsed ... with ... plugin" line says.
+    INVENTORY_ENABLED_DEFAULT = %w[host_list script auto yaml ini toml]
+
+    # [inventory] enable_plugins / ANSIBLE_INVENTORY_ENABLED (`list`). An
+    # ansible.cfg that drops `ini` must stop krikri from reading INI
+    # sources too - real then has no plugin to claim them and warns the
+    # source is unparseable (issue #2721).
+    def self.inventory_enabled_plugins : Array(String)
+      raw = ENV["ANSIBLE_INVENTORY_ENABLED"]?.presence || get("inventory", "enable_plugins").presence
+      return INVENTORY_ENABLED_DEFAULT.dup unless raw
+      raw.split(',').map(&.strip).reject(&.empty?)
+    end
+
     # [defaults] inventory / ANSIBLE_INVENTORY (`pathlist`). nil means
     # neither source names one, leaving krikri's own default in place.
     def self.inventory_sources : Array(String)?

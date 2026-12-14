@@ -1,0 +1,93 @@
+
+PLAY [all] *********************************************************************
+
+TASK [report the groups the inventory defines] *********************************
+ok: [web1] => {
+    "groups": {
+        "all": [
+            "web1",
+            "b1"
+        ],
+        "gone": [],
+        "later": [
+            "b1"
+        ],
+        "ungrouped": [],
+        "web": [
+            "web1",
+            "b1"
+        ]
+    }
+}
+ok: [b1] => {
+    "groups": {
+        "all": [
+            "web1",
+            "b1"
+        ],
+        "gone": [],
+        "later": [
+            "b1"
+        ],
+        "ungrouped": [],
+        "web": [
+            "web1",
+            "b1"
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+b1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+web1                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'web1:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'web1:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/inventory.ini
+
+[WARNING]: Unable to parse <WORK>/inventory.ini as an inventory source
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Expected key=value host variable assignment, got: foo
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Expected key=value host variable assignment, got: foo
+Origin: <WORK>/varassign.ini
+
+[WARNING]: Unable to parse <WORK>/varassign.ini as an inventory source
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Section [web:children] includes undefined group 'missing'.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Section [web:children] includes undefined group 'missing'.
+Origin: <WORK>/childmissing.ini
+
+[WARNING]: Unable to parse <WORK>/childmissing.ini as an inventory source
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Section [gone:vars] not valid for undefined group 'gone'.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Section [gone:vars] not valid for undefined group 'gone'.
+Origin: <WORK>/varsundefined.ini
+
+[WARNING]: Unable to parse <WORK>/varsundefined.ini as an inventory source
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern '---' supplied, '---' is normally a sign this is a YAML file.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern '---' supplied, '---' is normally a sign this is a YAML file.
+Origin: <WORK>/dashes.ini
+
+[WARNING]: Unable to parse <WORK>/dashes.ini as an inventory source
