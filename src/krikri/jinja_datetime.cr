@@ -1,5 +1,6 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
+require "./plugin_failure"
 
 module Krikri
   # Python's naive `datetime.datetime` and `datetime.timedelta` as
@@ -204,7 +205,14 @@ module Krikri
     def self.register : Nil
       KrikriJinja.register_default_filter("to_datetime") do |value, args, kwargs, _ctx|
         format = text(args[0]? || kwargs["format"]? || AnyValue.new("%Y-%m-%d %H:%M:%S"))
-        AnyValue.new(strptime(text(value), format))
+        begin
+          AnyValue.new(strptime(text(value), format))
+        rescue ex : KrikriJinja::TemplateError
+          # Real reports a strptime ValueError through the filter-plugin
+          # wrapper, not as a bare templating error (issue #2766).
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.to_datetime", ex.raw_message), 0)
+        end
       end
 
       # Ansible's `now(utc=False, fmt=None)` global.
