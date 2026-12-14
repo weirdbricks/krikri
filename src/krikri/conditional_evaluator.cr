@@ -360,6 +360,13 @@ module Krikri
     # evaluator ran it).
     EMPTY_CONDITIONAL_MESSAGE = "Empty conditional expressions are not allowed."
 
+    # Real's wording for a conditional that is neither a string nor a bare
+    # boolean: _normalize_and_evaluate_conditional refuses a list, dict,
+    # number or datetime before compiling anything (live-verified vs
+    # 2.21.6 in `assert.that` and in a constructed `groups:` entry, where
+    # 2.21.6 no longer expands a list of conditions either).
+    NON_STRING_CONDITIONAL_MESSAGE = "Conditional expressions must be strings."
+
     def self.empty_conditional?(conditional : String) : Bool
       conditional.strip.empty?
     end

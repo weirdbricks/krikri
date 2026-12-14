@@ -416,12 +416,12 @@ module Krikri
       end
     end
 
-    # `groups`: map of group name to a Jinja-like condition (string or
-    # list of strings - any true adds the host). Evaluated with the same
-    # ConditionalEvaluator task `when:` uses; a condition referencing an
-    # undefined variable is false under the default strict: false and
-    # fails the source under strict: true (real's
-    # _add_host_to_composed_groups).
+    # `groups`: map of group name to a condition. Real's
+    # _add_host_to_composed_groups hands the entry to evaluate_conditional
+    # unchanged, so a bare YAML boolean IS the condition's result and
+    # anything else goes through the conditional rules below; a condition
+    # referencing an undefined variable is false under the default
+    # strict: false and fails the source under strict: true.
     private def self.apply_constructed_groups(inventory : Inventory, hosts : Array(Host), groups : YAML::Any, strict : Bool, path : String?) : Nil
       return unless group_hash = groups.as_h?
       # Only needed to Origin the delimiters deprecation of a templated
@@ -434,45 +434,60 @@ module Krikri
           nil
         end
       end
-      group_hash.each do |group_name, conditions|
+      group_hash.each do |group_name, conditional|
         group_name = group_name.to_s
-        condition_list = conditions.as_a?.try(&.map(&.as_s)) || [conditions.as_s?].compact
 
         hosts.each do |host|
-          matched = condition_list.any? do |condition|
-            begin
-              constructed_group_matched?(condition, host, strict, path, source_map, group_name)
-            rescue ex : ConstructedError
-              # real's own message is the conditional rejection itself; its
-              # "Error while evaluating conditional" wrapper only covers a
-              # template that failed to render.
-              raise ConstructedError.new("Could not add host #{host.name} to group #{group_name}: #{ex.message}") if strict
-              false
-            rescue ex
-              if strict
-                raise ConstructedError.new(
-                  "Could not add host #{host.name} to group #{group_name}: " \
-                  "Error while evaluating conditional: #{ex.message || ex.class.name}")
-              end
-              false
+          matched = begin
+            constructed_group_condition(conditional, host, strict, path, source_map, group_name)
+          rescue ex : ConstructedError
+            # real's own message is the conditional rejection itself; its
+            # "Error while evaluating conditional" wrapper only covers a
+            # template that failed to render.
+            raise ConstructedError.new("Could not add host #{host.name} to group #{group_name}: #{ex.message}") if strict
+            false
+          rescue ex
+            if strict
+              raise ConstructedError.new(
+                "Could not add host #{host.name} to group #{group_name}: " \
+                "Error while evaluating conditional: #{ex.message || ex.class.name}")
             end
+            false
           end
           inventory.get_or_create_group(group_name).add_host(host) if matched
         end
       end
     end
 
-    # real's Templar.evaluate_conditional over one `groups:` clause. A clause
-    # that is one whole `{{ }}` template is templated first, so a rendered
-    # STRING is re-evaluated as an expression while a native value is the
-    # verdict itself (and deprecates the delimiters) - see
-    # ConditionalEvaluator#evaluate_all_template. Reading the raw delimiters
-    # as an expression made every such clause a truthy non-empty string, so a
-    # group real never creates was added for any render, the falsy ones
-    # included (issue #2812).
-    private def self.constructed_group_matched?(condition : String, host : Host, strict : Bool,
-                                                path : String?, source_map : YamlSourceMap?,
-                                                group_name : String) : Bool
+    # One `groups` entry through real's evaluate_conditional. The entry is
+    # NOT normalized first (issue #2823): ansible-core 2.21.6 returns a
+    # bare YAML boolean as the condition's own result, rejects null as an
+    # empty conditional, and refuses every other non-string with
+    # "Conditional expressions must be strings." - a LIST is refused too,
+    # where older ansible expanded one per item (live-verified vs 2.21.6:
+    # `groups: {made: [true]}` and a list holding a condition string both
+    # fail the source under strict: true and group nobody under
+    # strict: false).
+    #
+    # A string goes through the shapes this plugin must never render away
+    # (issue #2807): an empty clause, a condition whose delimiters span the
+    # WHOLE value (real renders it, then refuses the untrusted rendered
+    # string as an expression), and delimiters anywhere else (real compiles
+    # the raw text as a Jinja expression, so it is a syntax error). A
+    # one-span `{{ ... }}` clause is templated first (issue #2812), so a
+    # rendered STRING is re-evaluated as an expression while a native value
+    # is the verdict itself (and deprecates the delimiters).
+    private def self.constructed_group_condition(conditional : YAML::Any, host : Host, strict : Bool,
+                                                 path : String?, source_map : YamlSourceMap?,
+                                                 group_name : String) : Bool
+      raw = conditional.raw
+      return raw if raw.is_a?(Bool)
+      # nil is real's empty-conditional case; a list, dict, number or
+      # datetime is the non-string one.
+      unless condition = raw.as?(String)
+        message = raw.nil? ? ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE : ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE
+        raise ConstructedError.new(message)
+      end
       if ConditionalEvaluator.empty_conditional?(condition)
         raise ConstructedError.new(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
       end
