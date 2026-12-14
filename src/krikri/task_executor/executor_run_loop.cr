@@ -3796,11 +3796,25 @@ module Krikri
       rendered = with_templated_action_param_site(task, raw) { substitutor.substitute(raw).strip }
       tokens = rendered.split(/\s+/, 2)
       raw_name = tokens[0]
-      resolved = PlaybookParser.resolve_module_name(raw_name)
-      raise "couldn't resolve module/action '#{raw_name}'" unless resolved
+      # Real resolves the rendered name through the task's own collection
+      # scope, exactly as it does for an untemplated action name - so a
+      # collection playbook's `action: "{{ x }}"` reaching a module only
+      # the playbook-adjacent tree ships resolves there too (issue #2826).
+      # The scope is recorded at parse time (Task#collection_scope).
+      resolved = PlaybookParser.resolve_module_name(raw_name, task.collection_scope, @playbook_dir)
+      # A name answered only by a collection module FILE has no native
+      # plugin to resolve to, exactly like the parse-time flow: leaving the
+      # name unresolved is not an error when a source can run it, and the
+      # copy is then marked unavailable so the py_module dispatch below
+      # runs that file. Nil only when nothing can run the name at all.
+      unless resolved
+        source = PythonModuleRunner.find_source(PythonModuleRunner.short_name(raw_name), task.role_path, @playbook_dir) ||
+                 PythonModuleRunner.collection_source(raw_name, task.collection_scope, @playbook_dir)
+        raise "couldn't resolve module/action '#{raw_name}'" unless source
+      end
 
       rest = tokens[1]?
-      parsed = rest && !rest.strip.empty? ? PlaybookParser.parse_free_form_params(rest, resolved) : Hash(String, String).new
+      parsed = rest && !rest.strip.empty? ? PlaybookParser.parse_free_form_params(rest, resolved || raw_name) : Hash(String, String).new
       # A sibling args: dict was already merged into task.params at parse
       # time - same precedence as the non-templated flow, args: win over
       # free-form k=v keys.
@@ -3808,13 +3822,18 @@ module Krikri
       parsed.each { |key, value| merged[key] = value unless merged.has_key?(key) }
 
       resolved_task = task.dup
-      resolved_task.module_name = resolved
+      resolved_task.module_name = resolved || raw_name
+      # Set explicitly rather than inherited from the dup: a templated
+      # action task carries no unavailable_module at parse time (its name
+      # was not known yet), and every skip/py_module decision downstream is
+      # keyed off this flag.
+      resolved_task.unavailable_module = resolved ? nil : raw_name
       resolved_task.action_name = raw_name
       resolved_task.params = merged
       # The copy is what every post-resolution display/register decision
       # downstream of execute_task_once must see as the module - the
       # shared original keeps the as-written template text.
-      resolved_task.resolved_templated_name = resolved
+      resolved_task.resolved_templated_name = resolved || raw_name
       resolved_task
     end
 
