@@ -3,6 +3,8 @@ require "uri"
 require "./ansible_config"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
+require "./lookups/file_parse_lookups"
+require "./python_lookup_runner"
 
 module Krikri
   # Controller-side lookup plugin helpers shared by every template engine
@@ -268,83 +270,58 @@ module Krikri
       format ? values.map { |v| (format % v) rescue v.to_s } : values.map(&.to_s)
     end
 
-    # lookup('csvfile', 'key file=data.csv delimiter=, col=1') - same
-    # logic as ExpressionEvaluator's own #evaluate_csvfile_lookup.
-    def self.csvfile_lookup(raw_arg : String) : String?
-      tokens = raw_arg.strip.split(/\s+/)
-      key = tokens[0]?
-      return nil unless key
-
-      opts = Hash(String, String).new
-      tokens[1..].each do |token|
-        k, sep, v = token.partition('=')
-        opts[k] = v unless sep.empty?
-      end
-
-      file = opts["file"]?
-      return nil unless file
-      delimiter = opts["delimiter"]? || ","
-      col = opts["col"]?.try(&.to_i) || 1
-
+    # lookup('csvfile', 'key file=data.csv delimiter=, col=1') - the
+    # shared csvfile plugin (Lookups::FileParseLookups::Csvfile), so the
+    # hand-rolled evaluator and this engine-side arm answer identically:
+    # one value per term, TAB by default, and the plugin's own errors.
+    def self.csvfile_lookup(terms : Array(String), kwargs : Hash(String, String?),
+                            role_path : String?) : Array(String)
       begin
-        File.each_line(file) do |line|
-          fields = line.split(delimiter)
-          next unless fields[0]?.try(&.strip) == key
-          return (fields[col]? || "").strip
+        Lookups::FileParseLookups::Csvfile.run(terms, kwargs) do |file|
+          resolve_lookup_path(file, role_path)
         end
-      rescue
+      rescue ex : Lookups::FileParseLookups::CsvMissingFileError
+        ResultDisplay.emit_display_warning(
+          "Unable to find '#{ex.name}' in expected paths (use -vvvvv to see paths)"
+        )
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'csvfile' failed: expected str, bytes or os.PathLike object, not NoneType"
+        )
+      rescue ex : Lookups::FileParseLookups::Error
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'csvfile' failed: #{ex.message}"
+        )
       end
-      nil
     end
 
-    # lookup('ini', 'value section=section1 file=file.ini') - same logic
-    # as ExpressionEvaluator's own #evaluate_ini_lookup.
-    def self.ini_lookup(raw_arg : String, role_path : String? = nil) : String?
-      tokens = raw_arg.strip.split(/\s+/)
-      value_key = tokens[0]?
-      return nil unless value_key
-
-      opts = Hash(String, String).new
-      tokens[1..].each do |token|
-        k, sep, v = token.partition('=')
-        opts[k] = v unless sep.empty?
-      end
-
-      file = opts["file"]?
-      return nil unless file
-      resolved = resolve_lookup_path(file, role_path)
-      unless File.exists?(resolved)
-        # Same missing-file contract as ExpressionEvaluator's own
-        # #evaluate_ini_lookup: ansible's ini lookup warns and then
-        # raises on the None filename instead of degrading to nil, so
-        # this engine-side arm must fail the task the same way. The
-        # warning carries the term as written (real's find_file_in_
-        # search_path warns before the raise).
+    # lookup('ini', 'value section=section1 file=file.ini') - the shared
+    # ini plugin (Lookups::FileParseLookups::Ini), which parses with a
+    # configparser equivalent and passes every documented option through.
+    def self.ini_lookup(terms : Array(String), kwargs : Hash(String, String?),
+                        role_path : String?) : Array(String?)
+      begin
+        Lookups::FileParseLookups::Ini.run(terms, kwargs) do |file|
+          resolve_lookup_path(file, role_path)
+        end
+      rescue ex : Lookups::FileParseLookups::IniMissingFileError
+        # ansible's find_file_in_search_path warns, then the plugin hands
+        # the None filename to the loader and fails on it.
         ResultDisplay.emit_display_warning(
-          "Unable to find '#{file}' in expected paths (use -vvvvv to see paths)"
+          "Unable to find '#{ex.name}' in expected paths (use -vvvvv to see paths)"
         )
         raise PythonLookupRunner::LookupError.new(
           "The lookup plugin 'ini' failed: Invalid filename None."
         )
+      rescue ex : Lookups::FileParseLookups::InvalidTypeError
+        error = PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'ini' failed: #{ex.message}")
+        error.cause_record = ex.detail
+        raise error
+      rescue ex : Lookups::FileParseLookups::Error
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'ini' failed: #{ex.message}"
+        )
       end
-      wanted_section = opts["section"]? || "DEFAULT"
-
-      begin
-        current_section = "DEFAULT"
-        File.each_line(resolved) do |raw_line|
-          line = raw_line.strip
-          next if line.empty? || line.starts_with?(';') || line.starts_with?('#')
-          if line.starts_with?('[') && line.ends_with?(']')
-            current_section = line[1..-2]
-            next
-          end
-          next unless current_section == wanted_section
-          k, sep, v = line.partition('=')
-          return v.strip if sep != "" && k.strip == value_key
-        end
-      rescue
-      end
-      nil
     end
 
     # lookup('password', 'path [length=N chars=... encrypt=... ident=... seed=...]')

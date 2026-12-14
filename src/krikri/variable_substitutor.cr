@@ -116,6 +116,19 @@ module Krikri
     end
   end
 
+  # A LOOKUP plugin failure whose wrapped exception ansible's chain shows
+  # as its own innermost stanza: ini's rejected `type` value raises the
+  # option error from set_option, so real's msg keeps only the first
+  # sentence while the last stanza adds its "Valid values are" tail
+  # (issue #2748).
+  class LookupPluginCauseError < UndefinedVariableError
+    getter cause_record : String
+
+    def initialize(message : String, @cause_record : String)
+      super(message)
+    end
+  end
+
   # A task KEYWORD whose post-validation fails: ansible-core templates
   # every keyword of a task before its module runs and words the failure
   # "Task failed: Error processing keyword '<kw>': <conversion>". This is

@@ -4376,6 +4376,10 @@ module Krikri
       # see FilterPluginCauseError and finalization_error_block_text.
       err = if cause.is_a?(Krikri::FilterPluginError) && (record = cause.cause_record)
               FilterPluginCauseError.new(message, record)
+            elsif (lookup = cause.as?(Krikri::PythonLookupRunner::LookupError)) && (record = lookup.cause_record)
+              # An ini `type` rejection chains the option error; see
+              # LookupPluginCauseError.
+              LookupPluginCauseError.new(message, record)
             else
               UndefinedVariableError.new(message)
             end
@@ -5859,6 +5863,29 @@ module Krikri
       if plugin_cause.nil? &&
          (m = msg.match(/\A(Error while resolving value for '[^']+': The lookup plugin '[^']+' failed): (Failed to retrieve secret: .+)\z/m))
         l3 = m[1] + "."
+        plugin_cause = m[2]
+      end
+
+      # A lookup whose wrapped exception is shown as its own innermost
+      # stanza (ini's rejected `type`): the params stanza keeps the
+      # generic plugin sentence and the recorded option error follows
+      # (issue #2748).
+      if plugin_cause.nil? && ex.is_a?(LookupPluginCauseError)
+        if m = msg.match(/\A(Error while resolving value for '[^']+': The lookup plugin '[^']+' failed): /)
+          l3 = m[1] + "."
+          plugin_cause = ex.cause_record
+        end
+      end
+
+      # The url lookup chains one level deeper than the aws_secret shape:
+      # url.py raises `AnsibleError("Failed lookup url for <url>") from
+      # URLError` (and the same around an HTTPError), so the params stanza
+      # keeps the plugin's own sentence, URL included, and the urllib error
+      # text is the Origin-less innermost stanza (live-verified vs 2.21.6,
+      # issues #976/#2764).
+      if plugin_cause.nil? &&
+         (m = msg.match(/\A(Error while resolving value for '[^']+': The lookup plugin 'url' failed: .+?): (<urlopen error .*>|HTTP Error \d+: .+|\[Errno .+\])\z/m))
+        l3 = m[1]
         plugin_cause = m[2]
       end
 

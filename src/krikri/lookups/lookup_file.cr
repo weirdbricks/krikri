@@ -498,26 +498,23 @@ module Krikri
         Dir.glob(pattern).select { |path| File.file?(path) }.to_json
       end
 
-      private def evaluate_lookup_file_parsers(lookup_type : String?, parts : Array(String), kwargs : Array(String)) : String?
+      private def evaluate_lookup_file_parsers(lookup_type : String?, parts : Array(String),
+                                               kwargs : Array(String), query_mode : Bool = false) : String?
         case lookup_type
         when "csvfile"
           # lookup('csvfile', 'key file=data.csv delimiter=, col=1') -
-          # Ansible's own csvfile lookup: finds the row whose first
-          # column matches *key*, returns the value at column `col=`
-          # (default 1) from that row. No quoted-field support (a
-          # narrower CSV parser than Python's own csv module) - real-
-          # world use of this lookup is almost always a simple lookup
-          # table with no embedded delimiters.
-          raw_arg = parts[1]?.try { |part| evaluate(part.strip) }
-          return "undefined" unless raw_arg
-          evaluate_csvfile_lookup(raw_arg, kwargs)
+          # Ansible's own csvfile lookup: TAB-delimited by default, one
+          # value per term, the term's leading words the search key.
+          terms = parts[1..].map { |part| evaluate(part.strip) }
+          return "undefined" if terms.empty?
+          evaluate_csvfile_lookup(terms, kwargs, query_mode)
         when "ini"
           # lookup('ini', 'value section=section1 file=file.ini') -
-          # Ansible's own ini lookup: reads `value` under `section=`
-          # (default DEFAULT) from a controller-side INI file.
-          raw_arg = parts[1]?.try { |part| evaluate(part.strip) }
-          return "undefined" unless raw_arg
-          evaluate_ini_lookup(raw_arg, kwargs)
+          # Ansible's own ini lookup: configparser semantics, one value
+          # per term, every documented option passed through.
+          terms = parts[1..].map { |part| evaluate(part.strip) }
+          return "undefined" if terms.empty?
+          evaluate_ini_lookup(terms, kwargs, query_mode)
         when "unvault"
           # lookup('unvault', 'path/to/vaultfile') - Ansible's own
           # unvault lookup: decrypts a vault-encrypted FILE (on the
