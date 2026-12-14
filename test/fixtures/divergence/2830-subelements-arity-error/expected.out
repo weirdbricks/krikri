@@ -1,0 +1,90 @@
+
+PLAY [with_subelements lookup term shapes] *************************************
+
+TASK [two-term form iterates] **************************************************
+ok: [localhost] => (item=[{'name': 'a'}, 'x']) => {
+    "msg": "a=x"
+}
+ok: [localhost] => (item=[{'name': 'b'}, 'y']) => {
+    "msg": "b=y"
+}
+ok: [localhost] => (item=[{'name': 'b'}, 'z']) => {
+    "msg": "b=z"
+}
+
+TASK [two-term form fails on an item without the subkey] ***********************
+[ERROR]: The lookup plugin 'subelements' failed: could not find 'attrs' key in iterated item '{'name': 'c'}'
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'subelements' failed: could not find 'attrs' key in iterated item '{'name': 'c'}'"}
+...ignoring
+
+TASK [three-term skip_missing form skips that item] ****************************
+ok: [localhost] => (item=[{'name': 'a'}, 'x']) => {
+    "msg": "a=x"
+}
+ok: [localhost] => (item=[{'name': 'b'}, 'y']) => {
+    "msg": "b=y"
+}
+ok: [localhost] => (item=[{'name': 'b'}, 'z']) => {
+    "msg": "b=z"
+}
+
+TASK [one-term list source is the plugin's term-count error] *******************
+[ERROR]: The lookup plugin 'subelements' failed: subelements lookup expects a list of two or three items,
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'subelements' failed: subelements lookup expects a list of two or three items,"}
+...ignoring
+
+TASK [one-term scalar source is the plugin's term-count error] *****************
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'subelements' failed: subelements lookup expects a list of two or three items,"}
+...ignoring
+
+TASK [two-term scalar source is the plugin's type error] ***********************
+[ERROR]: The lookup plugin 'subelements' failed: subelements lookup expects a list of two or three items, first a dict or a list, second a string pointing to the subkey
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'subelements' failed: subelements lookup expects a list of two or three items, first a dict or a list, second a string pointing to the subkey"}
+...ignoring
+
+TASK [scalar source resolving to two terms iterates] ***************************
+ok: [localhost] => (item=[{'name': 'a'}, 'x']) => {
+    "msg": "a=x"
+}
+ok: [localhost] => (item=[{'name': 'b'}, 'y']) => {
+    "msg": "b=y"
+}
+ok: [localhost] => (item=[{'name': 'b'}, 'z']) => {
+    "msg": "b=z"
+}
+
+TASK [scalar first term is not a dict or a list] *******************************
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'subelements' failed: subelements lookup expects a list of two or three items, first a dict or a list, second a string pointing to the subkey"}
+...ignoring
+
+TASK [empty source is the plugin's term-count error] ***************************
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'subelements' failed: subelements lookup expects a list of two or three items,"}
+...ignoring
+
+TASK [empty parent list skips the task] ****************************************
+skipping: [localhost]
+
+TASK [non-dict parent element is refused] **************************************
+[ERROR]: The lookup plugin 'subelements' failed: subelements lookup expects a dictionary, got '1'
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'subelements' failed: subelements lookup expects a dictionary, got '1'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=7   
+

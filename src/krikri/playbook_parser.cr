@@ -694,6 +694,21 @@ module Krikri
     # the container shape (safe_yaml_to_string renders it as a repr), so the
     # parsed value is kept here for the executor to iterate directly.
     property loop_subelements_literal : JSON::Any?
+    # Every lookup TERM the keyword's value supplies, in order and with its
+    # YAML shape: a YAML sequence gives one term per element, any other value
+    # is ONE term. Kept whole because ansible templates each term and hands
+    # the list to the subelements plugin, whose own arity and type refusals
+    # are the errors it reports - a source that omits the subkey must reach
+    # the plugin, not fall out of the loop machinery as a non-loop run
+    # (issue #2830).
+    property loop_subelements_terms : Array(JSON::Any)?
+    # A non-sequence source is resolved as ONE whole template expression
+    # before it becomes a term list (templar.resolve_to_container), so
+    # `"{{ [parents, 'key'] }}"` is the plugin's two terms while
+    # `"{{ parents }}"` is one list term and is refused. A YAML sequence is
+    # never resolved that way, so its elements stay separate terms even when
+    # one renders to a list.
+    property? loop_subelements_scalar : Bool = false
     # with_community.general.filetree sources - the directories to walk,
     # kept as their raw ({{ }}-unsubstituted) strings since a source is
     # ordinarily `{{ role_path }}/templates/<something>` and can only be
@@ -1342,6 +1357,8 @@ module Krikri
       @loop_subelements_list = nil
       @loop_subelements_key = nil
       @loop_subelements_literal = nil
+      @loop_subelements_terms = nil
+      @loop_subelements_scalar = false
       @loop_var = nil
       @index_var = nil
       @until_condition = nil
@@ -7335,11 +7352,8 @@ module Krikri
                               else
                                 [JSON.parse(with_flattened.to_json)]
                               end
-      elsif with_subelements = task_hash["with_subelements"]?.try(&.as_a?)
-        first_subelements_term = with_subelements[0]?
-        task.loop_subelements_list = first_subelements_term.try { |v| safe_yaml_to_string(v) }
-        task.loop_subelements_key = with_subelements[1]?.try { |v| safe_yaml_to_string(v) }
-        task.loop_subelements_literal = subelements_literal_term(first_subelements_term)
+      elsif with_subelements = task_hash["with_subelements"]?
+        parse_subelements_source(task, with_subelements)
         # Both spellings of the filetree loop keyword: the collection-qualified
         # form and the bare legacy one (Ansible resolves a bare `with_filetree:`
         # to community.general's filetree lookup through the collections search
@@ -10791,7 +10805,7 @@ module Krikri
         task.loop_first_found_skip = first_found_skip?(with_first_found)
         task.loop_first_found_string_form = with_first_found.as_a?.nil?
         task.loop_first_found_paths = parse_first_found_paths(with_first_found)
-      elsif with_subelements = task_hash["with_subelements"]?.try(&.as_a?)
+      elsif with_subelements = task_hash["with_subelements"]?
         # f5devcentral.bigiq_move_app_dashboard/.bigiq_pinning_deploy_
         # objects's own "Run task to move or merge and AS3 app in
         # BIG-IQ dashboard" (`include_tasks: move-merge.yaml` looped
@@ -10801,10 +10815,7 @@ module Krikri
         # with_first_found does just above, or `item` stays unbound
         # throughout the included file exactly like the with_first_found
         # bug this mirrors.
-        first_subelements_term = with_subelements[0]?
-        task.loop_subelements_list = first_subelements_term.try { |v| safe_yaml_to_string(v) }
-        task.loop_subelements_key = with_subelements[1]?.try { |v| safe_yaml_to_string(v) }
-        task.loop_subelements_literal = subelements_literal_term(first_subelements_term)
+        parse_subelements_source(task, with_subelements)
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
         # Any other with_<lookup>: source (with_url:, with_lines:, ...):
         # Ansible runs the include once per lookup result, same as
@@ -13409,6 +13420,30 @@ module Krikri
       return nil unless term
       return nil unless term.as_a? || term.as_h?
       JSON.parse(term.to_json)
+    end
+
+    # The with_subelements: keyword's lookup terms, in the shapes real's
+    # Task._get_loop_items builds from the value: one term per YAML sequence
+    # element, or ONE term plus the scalar marker for any other value. The
+    # scalar marker is what keeps `"{{ [parents, 'key'] }}"` (the plugin's
+    # two terms once resolved) distinct from `"{{ parents }}"` (one list
+    # term, which the plugin refuses) - see Task#loop_subelements_terms.
+    private def self.parse_subelements_source(task : Task, value : YAML::Any) : Nil
+      if seq = value.as_a?
+        task.loop_subelements_terms = seq.map { |term| JSON.parse(term.to_json) }
+        # "" keeps the keyword recognizable as a loop source even when it
+        # supplies no term at all (`with_subelements: []`), whose arity
+        # refusal the plugin reports.
+        task.loop_subelements_list = seq[0]?.try { |term| safe_yaml_to_string(term) } || ""
+        task.loop_subelements_key = seq[1]?.try { |term| safe_yaml_to_string(term) }
+        task.loop_subelements_literal = subelements_literal_term(seq[0]?)
+      else
+        task.loop_subelements_terms = [JSON.parse(value.to_json)]
+        task.loop_subelements_scalar = true
+        task.loop_subelements_list = safe_yaml_to_string(value)
+        task.loop_subelements_key = nil
+        task.loop_subelements_literal = nil
+      end
     end
 
     private def self.safe_yaml_to_string(yaml : YAML::Any) : String

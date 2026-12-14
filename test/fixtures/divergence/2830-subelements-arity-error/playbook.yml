@@ -1,0 +1,106 @@
+# issue #2830: with_subelements: IS the subelements lookup, so a source that
+# omits the subkey term is refused by the plugin's own term check instead of
+# running the task once with `item` unbound. Every failing task ignores its
+# error so the rest of the shapes are recorded too.
+- name: with_subelements lookup term shapes
+  hosts: localhost
+  gather_facts: false
+  vars:
+    people:
+      - name: a
+        attrs: [x]
+      - name: b
+        attrs: [y, z]
+      - name: c
+    people_with_attrs:
+      - name: a
+        attrs: [x]
+      - name: b
+        attrs: [y, z]
+    single_person:
+      - name: a
+        attrs: [x]
+  tasks:
+    # control: the two-term form iterates parent/subelement pairs.
+    - name: two-term form iterates
+      debug:
+        msg: "{{ item.0.name }}={{ item.1 }}"
+      with_subelements:
+        - "{{ people_with_attrs }}"
+        - attrs
+
+    - name: two-term form fails on an item without the subkey
+      debug:
+        msg: "{{ item.0.name }}={{ item.1 }}"
+      with_subelements:
+        - "{{ people }}"
+        - attrs
+      ignore_errors: true
+
+    - name: three-term skip_missing form skips that item
+      debug:
+        msg: "{{ item.0.name }}={{ item.1 }}"
+      with_subelements:
+        - "{{ people }}"
+        - attrs
+        - skip_missing: true
+
+    # One YAML sequence element is ONE lookup term, so the plugin sees a
+    # single term even though it holds both values.
+    - name: one-term list source is the plugin's term-count error
+      debug:
+        msg: "{{ item }}"
+      with_subelements: ["{{ people_with_attrs }}"]
+      ignore_errors: true
+
+    # The issue's own repro: the scalar resolves to a ONE-element list, so
+    # the plugin receives one term and refuses it on the count.
+    - name: one-term scalar source is the plugin's term-count error
+      debug:
+        msg: "{{ item }}"
+      with_subelements: "{{ single_person | map(attribute='name') | list }}"
+      ignore_errors: true
+
+    # The same scalar spelling over a TWO-element list resolves to two
+    # terms, and the plugin then refuses the string first term.
+    - name: two-term scalar source is the plugin's type error
+      debug:
+        msg: "{{ item }}"
+      with_subelements: "{{ people_with_attrs | map(attribute='name') | list }}"
+      ignore_errors: true
+
+    # A scalar source is resolved as ONE whole template expression, so a
+    # list of the plugin's two terms is accepted.
+    - name: scalar source resolving to two terms iterates
+      debug:
+        msg: "{{ item.0.name }}={{ item.1 }}"
+      with_subelements: "{{ [people_with_attrs, 'attrs'] }}"
+
+    - name: scalar first term is not a dict or a list
+      debug:
+        msg: "{{ item }}"
+      with_subelements:
+        - "{{ people_with_attrs[0].name }}"
+        - attrs
+      ignore_errors: true
+
+    - name: empty source is the plugin's term-count error
+      debug:
+        msg: "{{ item }}"
+      with_subelements: []
+      ignore_errors: true
+
+    - name: empty parent list skips the task
+      debug:
+        msg: "{{ item }}"
+      with_subelements:
+        - []
+        - attrs
+
+    - name: non-dict parent element is refused
+      debug:
+        msg: "{{ item }}"
+      with_subelements:
+        - [1, 2]
+        - attrs
+      ignore_errors: true
