@@ -210,6 +210,12 @@ module Krikri
       error
     end
 
+    # A merge_variables option value as the plugin receives it: this engine's
+    # native value, so a list literal is already an array and `none` is Nil.
+    private def self.merge_variable_option(value : AnyValue?) : JSON::Any?
+      value.try { |option| KrikriJinja.to_json_any(option) }
+    end
+
     # ansible-core's _invoke_lookup result convention, shared by every
     # built-in arm above: a lookup plugin returns a SEQUENCE, one entry per
     # term. query()/wantlist=True hand that sequence back as-is; a plain
@@ -709,10 +715,16 @@ module Krikri
         # matched and no initial_value was given), so query() keeps [result]
         # and a plain lookup() unwraps it.
         patterns = terms.map { |term| text(term) }
-        # Ansible validates the option's choices before running the plugin, so
-        # this happens even when there is no term (issue #2799).
-        override = begin
-          Krikri::MergeVariablesLookup.override_behavior(kwargs["override"]?.try { |value| text(value) })
+        # Ansible validates every option before running the plugin, so this
+        # happens even when there is no term (issue #2799).
+        options = begin
+          Krikri::MergeVariablesLookup.build_options(
+            merge_variable_option(kwargs["override"]?),
+            merge_variable_option(kwargs["dict_merge"]?),
+            merge_variable_option(kwargs["list_merge"]?),
+            merge_variable_option(kwargs["type_conflict_merge"]?),
+            merge_variable_option(kwargs["default_merge"]?),
+            merge_variable_option(kwargs["list_transformations"]?))
         rescue ex : Krikri::MergeVariablesLookup::Error
           raise merge_variables_lookup_error(ex)
         end
@@ -722,7 +734,7 @@ module Krikri
         pattern_type = kwargs["pattern_type"]?.try { |value| text(value) }.presence || "regex"
         initial = kwargs["initial_value"]?.try { |value| KrikriJinja.to_json_any(value) }
         merged = begin
-          Krikri::MergeVariablesLookup.evaluate(term_probe_vars(ctx), patterns, pattern_type, initial, override,
+          Krikri::MergeVariablesLookup.evaluate(term_probe_vars(ctx), patterns, pattern_type, initial, options,
             ->(warning : String) { ResultDisplay.emit_display_warning(warning) })
         rescue ex : Krikri::MergeVariablesLookup::Error
           raise merge_variables_lookup_error(ex)
