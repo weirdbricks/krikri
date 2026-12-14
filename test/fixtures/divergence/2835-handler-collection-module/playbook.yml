@@ -1,0 +1,13 @@
+- name: top-level play with a handler before the collection import
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: notify-top
+      changed_when: true
+      notify: top-level handler
+  handlers:
+    - name: top-level handler
+      debug:
+        msg: top-level-handler-ran
+- import_playbook: ns.col.thing

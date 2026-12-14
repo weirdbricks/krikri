@@ -1,0 +1,50 @@
+
+PLAY [top-level play with a handler before the collection import] **************
+
+TASK [debug] *******************************************************************
+changed: [localhost] => {
+    "msg": "notify-top"
+}
+
+RUNNING HANDLER [top-level handler] ********************************************
+ok: [localhost] => {
+    "msg": "top-level-handler-ran"
+}
+
+PLAY [play loaded from the collection playbook] ********************************
+
+TASK [thing_mod] ***************************************************************
+changed: [localhost]
+
+RUNNING HANDLER [unqualified collection handler] *******************************
+ok: [localhost]
+
+RUNNING HANDLER [builtin handler] **********************************************
+ok: [localhost] => {
+    "msg": "builtin-handler-ran"
+}
+
+RUNNING HANDLER [fqcn collection handler] **************************************
+ok: [localhost]
+
+RUNNING HANDLER [unqualified handler result dump] ******************************
+ok: [localhost] => {
+    "unqualified_handler": {
+        "changed": false,
+        "failed": false,
+        "msg": "collection-module-ran"
+    }
+}
+
+RUNNING HANDLER [fqcn handler result dump] *************************************
+ok: [localhost] => {
+    "fqcn_handler": {
+        "changed": false,
+        "failed": false,
+        "msg": "collection-module-ran"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

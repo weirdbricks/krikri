@@ -1,0 +1,28 @@
+- name: play loaded from the collection playbook
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - thing_mod:
+      changed_when: true
+      notify:
+        - unqualified collection handler
+        - builtin handler
+        - fqcn collection handler
+        - unqualified handler result dump
+        - fqcn handler result dump
+  handlers:
+    - name: unqualified collection handler
+      thing_mod:
+      register: unqualified_handler
+    - name: builtin handler
+      debug:
+        msg: builtin-handler-ran
+    - name: fqcn collection handler
+      ns.col.thing_mod:
+      register: fqcn_handler
+    - name: unqualified handler result dump
+      debug:
+        var: unqualified_handler
+    - name: fqcn handler result dump
+      debug:
+        var: fqcn_handler

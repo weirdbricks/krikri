@@ -1690,6 +1690,30 @@ module Krikri
       # around all of handler.run - see the resolution above).
       dispatch_timeout = remaining_dispatch_timeout(handler_deadline)
 
+      # The arbitrary-Python-module runner, dispatched exactly where the
+      # regular task path dispatches it (execute_task_once in
+      # executor_run_loop.cr). Real resolves an unavailable name to the
+      # playbook-adjacent collection tree's `plugins/modules/<name>.py` and
+      # RUNS that file on the target; this handler path only knew the
+      # source-LESS half of that guard (the skip above), so a collection
+      # playbook's unqualified handler name - `import_playbook: ns.col.thing`
+      # scopes a bare name to ns.col, issue #2816 - fell through to the
+      # plugin dispatch with no binary and crashed the whole run with
+      # "Plugin binary not found: <name>" (issue #2835).
+      if handler.unavailable_module && (py_source = python_module_source_for(handler))
+        result = execute_python_module(handler, File.read(py_source), substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host, become_method: substituted_become_method)
+        if period = marker_task_timeout(result)
+          return task_timeout_result(period)
+        end
+        # Same INJECT_INVOCATION shaping the task path applies (see there).
+        result = InvocationInjection.strip(result) unless InvocationInjection.enabled?(vars_context)
+        result = apply_changed_failed_when(handler, stamp_interpreter_discovery(handler, host, exec_host, vars_context, result), vars_context, host)
+        if register_name = handler.register
+          register_result(host, register_name, result) unless register_name.empty?
+        end
+        return result
+      end
+
       result = PluginManager.execute_plugin(
         handler.module_name,
         config,
