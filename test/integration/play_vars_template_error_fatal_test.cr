@@ -52,9 +52,12 @@ ensure
 end
 
 describe "a play vars: templating error" do
-  # The headline scenario: the var is read on every host of play 1, so
-  # the whole batch fails and the run must abort before play 2.
-  it "aborts the whole run before the second play when every host reads it" do
+  # A `debug: var:` read is the MARKER path, not a fatal one:
+  # ansible-core 2.21.6 evaluates `var:` under the replacing marker
+  # behavior, so every host prints the inline error marker and the run
+  # continues into the second play (live-verified vs 2.21.6; 2.19.11
+  # failed the task here, which is what this scenario originally pinned).
+  it "replaces a bad var read through debug var with the inline marker and keeps going" do
     code, output = run_two_play_playbook(<<-YAML)
           - name: read the bad var
             ansible.builtin.debug:
@@ -64,11 +67,12 @@ describe "a play vars: templating error" do
               msg: "LATER-TASK"
       YAML
 
-    code.must_equal(2)
+    code.must_equal(0)
     output.must_include("PLAY [backend_nodes]")
-    output.wont_include("PLAY [some_other_group]")
-    output.wont_include("SECOND-PLAY-RAN")
-    output.must_include("failed=1")
+    output.must_include("PLAY [some_other_group]")
+    output.must_include("SECOND-PLAY-RAN")
+    output.must_include("<< error 1 - object of type 'HostVarsVars' has no attribute 'missing_attr' >>")
+    output.must_include("failed=0")
   end
 
   # Same expression read through a task-arg template (the read path
