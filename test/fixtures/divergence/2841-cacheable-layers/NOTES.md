@@ -94,6 +94,8 @@ concatenation, a block tag or a fact read does not (live-verified for
   `TrustedAsTemplate` are).
 - An unknown serialized type in a warm entry (a datetime, say) is left as
   real wrote it rather than decoded.
+- A float that Python's `json.dumps` prints in exponent form (`1e+20`)
+  renders Crystal's way (`1.0e+20`); ordinary decimals (`1.5`) match.
 - The pickle backend stores native objects through this engine's own codec;
   the tagged text form only exists for jsonfile.
 
