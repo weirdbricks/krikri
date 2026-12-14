@@ -3,3 +3,5 @@
 d.sh
 -i
 nope.ini
+-i
+invdir

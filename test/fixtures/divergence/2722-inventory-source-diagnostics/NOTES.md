@@ -24,11 +24,13 @@ and `Parsed ... with ... plugin` for the one that took the source - and
 `-vvv` prints those lines verbatim after the config-file line.
 
 **This case.** `flags.txt` runs the issue's `-vvv` invocation with the
-harness's implicit `-i localhost,`, the issue's dynamic `d.sh` and a
-missing `nope.ini`: the transcript pins `Parsed ... with host_list plugin`
-/ `Parsed ... with script plugin` (never `ini`), every `declined parsing`
-line real prints, and the exception-free `Unable to parse ... nope.ini`
-warning. `d.sh` declares `_meta.hostvars` so the transcript does not also
+harness's implicit `-i localhost,`, the issue's dynamic `d.sh`, a missing
+`nope.ini` and an `invdir/` directory holding one INI file: the transcript
+pins `Parsed ... with host_list plugin` / `Parsed ... with script plugin`
+(never `ini`), the per-FILE `Parsed .../invdir/a.ini ... with ini plugin`
+line a directory source produces (never a line for the directory itself),
+every `declined parsing` line real prints, and the exception-free
+`Unable to parse ... nope.ini` warning. `d.sh` declares `_meta.hostvars` so the transcript does not also
 carry real's deprecation warning about collecting host vars with `--host`,
 which is an unrelated gap in krikri's script-plugin diagnostics, not this issue. Captured from real ansible-core
 2.21.6 with `bin/krikri-capture-case`; `env.txt` silences this capture

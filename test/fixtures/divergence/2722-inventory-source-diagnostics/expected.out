@@ -21,6 +21,11 @@ Skipping due to inventory source not existing or not being readable by the curre
 ini declined parsing <WORK>/nope.ini as it did not pass its verify_file() method
 Skipping due to inventory source not existing or not being readable by the current user
 toml declined parsing <WORK>/nope.ini as it did not pass its verify_file() method
+host_list declined parsing <WORK>/invdir/a.ini as it did not pass its verify_file() method
+script declined parsing <WORK>/invdir/a.ini as it did not pass its verify_file() method
+auto declined parsing <WORK>/invdir/a.ini as it did not pass its verify_file() method
+yaml declined parsing <WORK>/invdir/a.ini as it did not pass its verify_file() method
+Parsed <WORK>/invdir/a.ini inventory source with ini plugin
 Skipping callback 'minimal', as we already have a stdout callback.
 Skipping callback 'oneline', as we already have a stdout callback.
 
@@ -35,7 +40,11 @@ ok: [localhost] => {
     "groups": {
         "all": [
             "localhost",
-            "w1"
+            "w1",
+            "d1"
+        ],
+        "dirweb": [
+            "d1"
         ],
         "ungrouped": [
             "localhost"
@@ -49,7 +58,29 @@ ok: [w1] => {
     "groups": {
         "all": [
             "localhost",
+            "w1",
+            "d1"
+        ],
+        "dirweb": [
+            "d1"
+        ],
+        "ungrouped": [
+            "localhost"
+        ],
+        "web": [
             "w1"
+        ]
+    }
+}
+ok: [d1] => {
+    "groups": {
+        "all": [
+            "localhost",
+            "w1",
+            "d1"
+        ],
+        "dirweb": [
+            "d1"
         ],
         "ungrouped": [
             "localhost"
@@ -61,6 +92,7 @@ ok: [w1] => {
 }
 
 PLAY RECAP *********************************************************************
+d1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 w1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 
