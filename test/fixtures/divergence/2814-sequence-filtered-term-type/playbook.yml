@@ -1,0 +1,183 @@
+# issue #2814: with_sequence: is the sequence lookup invoked through a
+# query(), so a templated term resolving to a list of numbers reaches the
+# plugin as non-TEXT and its TypeError names the element's Python class. A
+# number the expression itself built is a plain int/float, while one read out
+# of YAML keeps the datatag the loader put on it - also when a filter chain
+# (`| list`, `| unique`, `| sort`, `| reject`, `| flatten`) passes the value
+# along; only a value-rebuilding filter (`| map('int')`, a JSON round trip)
+# hands the plugin plain numbers.
+- name: with_sequence filtered term types
+  hosts: localhost
+  gather_facts: false
+  vars:
+    yaml_ints: [1, 2]
+    yaml_dup: [3, 3, 4]
+    yaml_desc: [5, 4]
+    yaml_reject: [7, 8]
+    yaml_map: [9, 10]
+    yaml_nested: [[11], [12]]
+    yaml_floats: [1.5, 2.5]
+  tasks:
+    # The issue's repro: a filter preserves the literal's own plain ints, so
+    # real names int rather than the tagged YAML type.
+    - name: literal ints through list
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [1, 2] | list }}"
+      ignore_errors: true
+
+    - name: literal ints through unique
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [1, 2, 2] | unique }}"
+      ignore_errors: true
+
+    - name: literal ints through sort
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [6, 5] | sort }}"
+      ignore_errors: true
+
+    - name: literal ints through reject
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [13, 14] | reject('equalto', 14) }}"
+      ignore_errors: true
+
+    - name: literal ints through map int
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [15, 16] | map('int') }}"
+      ignore_errors: true
+
+    - name: literal ints through reverse
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [17, 18] | reverse | list }}"
+      ignore_errors: true
+
+    - name: nested literal ints through flatten
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [[19], [20]] | flatten }}"
+      ignore_errors: true
+
+    - name: literal list concat
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [21] + [22] }}"
+      ignore_errors: true
+
+    - name: parenthesized literal ints through list
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ ([41, 42]) | list }}"
+      ignore_errors: true
+
+    - name: tuple ints through list
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ (43, 44) | list }}"
+      ignore_errors: true
+
+    - name: range through list
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ range(23, 25) | list }}"
+      ignore_errors: true
+
+    - name: literal ints through a json round trip
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [25, 26] | to_json | from_json | list }}"
+      ignore_errors: true
+
+    # The same filters over YAML-sourced numbers: the loader's datatag
+    # travels with the value, so real names the tagged class.
+    - name: YAML ints through list
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ yaml_ints | list }}"
+      ignore_errors: true
+
+    - name: YAML ints through unique
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ yaml_dup | unique }}"
+      ignore_errors: true
+
+    - name: YAML ints through sort
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ yaml_desc | sort }}"
+      ignore_errors: true
+
+    - name: YAML ints through reject
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ yaml_reject | reject('equalto', 8) }}"
+      ignore_errors: true
+
+    - name: YAML ints through map int
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ yaml_map | map('int') }}"
+      ignore_errors: true
+
+    - name: nested YAML ints through flatten
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ yaml_nested | flatten }}"
+      ignore_errors: true
+
+    - name: YAML floats through sort
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ yaml_floats | sort }}"
+      ignore_errors: true
+
+    # Chains that produce floats: a literal stays plain, a rebuilt value from
+    # an int literal is plain too.
+    - name: literal floats through sort
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [2.5, 1.5] | sort }}"
+      ignore_errors: true
+
+    - name: literal ints through map float
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [27, 28] | map('float') | list }}"
+      ignore_errors: true
+
+    # Chains that produce strings are accepted as terms and generate a range,
+    # so no TypeError is involved.
+    - name: literal ints through map string
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [29, 30] | map('string') | list }}"
+
+    - name: string terms through list
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ ['31-33'] | list }}"
+
+    # #2810's controls: a bare literal list element is plain, an element read
+    # out of YAML is tagged, and a templated scalar is finalized with its tag.
+    - name: bare literal ints
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [34, 35] }}"
+      ignore_errors: true
+
+    - name: mixed literal and YAML elements
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ [yaml_ints[1], 36] }}"
+      ignore_errors: true
+
+    - name: templated scalar int
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "{{ 37 }}"
+      ignore_errors: true
