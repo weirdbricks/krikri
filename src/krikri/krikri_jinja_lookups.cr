@@ -722,9 +722,15 @@ module Krikri
         lookup_sequence(LookupPlugins.sequence_lookup(text(first)).map { |value| AnyValue.new(value) },
           query_mode, kwargs)
       when "csvfile"
-        AnyValue.new(LookupPlugins.csvfile_lookup(text(first)))
+        # csvfile.py runs once per TERM and extends its result with each
+        # one's value, so every term is looked up (the arm used to read
+        # terms[0] only, which the loop resolver's old per-term calls hid;
+        # with_csvfile: over several terms now reaches here as ONE call).
+        lookup_sequence(terms.map { |term| AnyValue.new(LookupPlugins.csvfile_lookup(text(term))) },
+          query_mode, kwargs)
       when "ini"
-        AnyValue.new(LookupPlugins.ini_lookup(text(first), role_path))
+        lookup_sequence(terms.map { |term| AnyValue.new(LookupPlugins.ini_lookup(text(term), role_path)) },
+          query_mode, kwargs)
       when "inventory_hostnames"
         # inventory_hostnames over the `groups` magic var - the same
         # throwaway-InventoryManager plugin the hand-rolled evaluator

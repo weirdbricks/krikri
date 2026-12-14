@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=[1, 'a']) => {
+    "msg": [
+        1,
+        "a"
+    ]
+}
+ok: [localhost] => (item=[1, 'b']) => {
+    "msg": [
+        1,
+        "b"
+    ]
+}
+ok: [localhost] => (item=[2, 'a']) => {
+    "msg": [
+        2,
+        "a"
+    ]
+}
+ok: [localhost] => (item=[2, 'b']) => {
+    "msg": [
+        2,
+        "b"
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+ok: [localhost] => (item=3) => {
+    "msg": 3
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

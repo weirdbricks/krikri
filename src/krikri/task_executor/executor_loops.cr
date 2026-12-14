@@ -623,14 +623,24 @@ module Krikri
     # `loop: "{{ lookup('<plugin>', <terms>, wantlist=True) }}"` with each
     # term templated against the variable context first
     # (listify_lookup_plugin_terms), then runs the lookup plugin on the
-    # controller and iterates its result. Terms are JSON-escaped into the
-    # evaluated expression, so a rendered value containing commas, quotes,
-    # or `{{ }}` text cannot break the argument split. Returns nil when
-    # the task has no generic lookup source at all.
+    # controller ONCE over the whole term set and iterates its result. One
+    # call, never one per term, is what the aggregate plugins need:
+    # cartesian takes the product over all its lists, flattened recurses
+    # over all of them, and random_choice picks one term out of the set
+    # (issue #2757). Term-independent plugins (lines, file, ...) happen to
+    # agree either way. Terms reach the lookup as VALUES through reserved
+    # variables, so a rendered value containing commas, quotes, or `{{ }}`
+    # text cannot break the argument split. Returns nil when the task has
+    # no generic lookup source at all.
     private def resolve_loop_lookup(task : Task, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
       plugin = task.loop_lookup_plugin
       raw_terms = task.loop_lookup_terms
-      return nil unless plugin && raw_terms && !raw_terms.empty?
+      # An empty term list still runs the lookup: real passes it on as an
+      # empty terms sequence, which zero-items most plugins (the task then
+      # skips) but refuses for some (cartesian's "requires at least one
+      # element in each list"). Returning nil here instead ran the task once
+      # with `item` unbound.
+      return nil unless plugin && raw_terms
 
       # The plugin name comes from the YAML key itself; anything beyond a
       # plain lookup-plugin name shape can't be dispatched sensibly.
@@ -639,13 +649,13 @@ module Krikri
       end
 
       # Terms are rendered ONCE (author templates), then handed to the
-      # lookup as VALUES through a reserved variable - never spliced into
-      # expression source text. Splicing re-templated the `{{ }}` inside a
-      # term's string literal, so host-derived text reaching a term
-      # (`with_env: "{{ r.stdout }}"`) executed `lookup('pipe', ...)` on
-      # the controller; Ansible passes terms as data. Jinja markers
-      # left in a rendered term are data, so they are registered as unsafe
-      # text and never rendered again.
+      # lookup as VALUES through one reserved variable per argument - never
+      # spliced into expression source text. Splicing re-templated the
+      # `{{ }}` inside a term's string literal, so host-derived text
+      # reaching a term (`with_env: "{{ r.stdout }}"`) executed
+      # `lookup('pipe', ...)` on the controller; Ansible passes terms as
+      # data. Jinja markers left in a rendered term are data, so they are
+      # registered as unsafe text and never rendered again.
       terms = raw_terms.flat_map do |term|
         str = term.as_s?
         next [term] unless str && str.includes?("{{")
@@ -661,58 +671,59 @@ module Krikri
         end
       end
 
-      items = [] of JSON::Any
-      terms.each do |term|
+      term_context = vars_context.dup
+      arguments = terms.map_with_index do |term, index|
+        name = "#{LOOP_LOOKUP_TERM_VAR}_#{index}"
         UnsafeValues.mark_value(term)
-        term_context = vars_context.dup
-        term_context[LOOP_LOOKUP_TERM_VAR] = term
-        result = begin
-          VariableSubstitutor::ExpressionEvaluator.new(term_context)
-            .evaluate_structured("query('#{plugin}', #{LOOP_LOOKUP_TERM_VAR}, wantlist=true)")
-        rescue ex : UndefinedVariableError
-          raise ex
-        rescue ex : PythonLookupRunner::LookupError
-          # A lookup plugin's own failure (unreadable file, HTTP error)
-          # fails the TASK like Ansible - and unlike an undefined TERM
-          # variable it is never when:-shielded: real runs the with_
-          # keyword's lookup before any conditional, so a failing lookup
-          # fatals even behind a false when: (live-verified vs 2.19.11,
-          # dilerous.vxflex_createcluster's with_ini: over a missing
-          # conf.txt). LoopLookupError (not UndefinedVariableError) keeps
-          # the failure out of resolve_loop_items_or_raise's undefined-
-          # loop-source when-gate and rides the bodyless Origin: <unknown>
-          # + invoke_lookup() [ERROR] block the with_<lookup>: machinery
-          # prints.
-          raise LoopLookupError.new(ex.message || "The lookup plugin '#{plugin}' failed")
-        rescue ex : KrikriJinja::TemplateError
-          # The engine wraps a lookup plugin's own failure (raised inside
-          # its registered lookup/query function) into a Runtime
-          # TemplateError that keeps the plugin's message, so the typed
-          # rescue above never sees it - re-classify by raw message so the
-          # failure still fails the task behind a false when: (issue #774).
-          # Any other engine failure keeps the generic conversion below.
-          msg = ex.raw_message
-          if msg.starts_with?("The lookup plugin '")
-            raise LoopLookupError.new(msg)
-          end
-          raise UndefinedVariableError.new(msg.empty? ? "The lookup plugin '#{plugin}' failed" : msg)
-        rescue ex
-          # A lookup plugin's own failure (unreadable file, HTTP error)
-          # fails the TASK, like Ansible - it must never escape as an
-          # unhandled exception that kills the whole controller run.
-          raise UndefinedVariableError.new(ex.message || "The lookup plugin '#{plugin}' failed")
-        end
-        if result.nil? || result.raw.nil?
-          raise UndefinedVariableError.new(
-            "The lookup plugin '#{plugin}' failed or is not available for this loop source")
-        end
-        if list = result.as_a?
-          items.concat(list)
-        else
-          items << result
-        end
+        term_context[name] = term
+        name
       end
-      items
+      # A lookup with no surviving terms still runs: real calls the plugin
+      # with an empty term list, which is a refusal for some (cartesian's
+      # "requires at least one element in each list") and zero items for
+      # most.
+      arguments_source = arguments.empty? ? "" : "#{arguments.join(", ")}, "
+      result = begin
+        VariableSubstitutor::ExpressionEvaluator.new(term_context)
+          .evaluate_structured("query('#{plugin}', #{arguments_source}wantlist=true)")
+      rescue ex : UndefinedVariableError
+        raise ex
+      rescue ex : PythonLookupRunner::LookupError
+        # A lookup plugin's own failure (unreadable file, HTTP error)
+        # fails the TASK like Ansible - and unlike an undefined TERM
+        # variable it is never when:-shielded: real runs the with_
+        # keyword's lookup before any conditional, so a failing lookup
+        # fatals even behind a false when: (live-verified vs 2.19.11,
+        # dilerous.vxflex_createcluster's with_ini: over a missing
+        # conf.txt). LoopLookupError (not UndefinedVariableError) keeps
+        # the failure out of resolve_loop_items_or_raise's undefined-
+        # loop-source when-gate and rides the bodyless Origin: <unknown>
+        # + invoke_lookup() [ERROR] block the with_<lookup>: machinery
+        # prints.
+        raise LoopLookupError.new(ex.message || "The lookup plugin '#{plugin}' failed")
+      rescue ex : KrikriJinja::TemplateError
+        # The engine wraps a lookup plugin's own failure (raised inside
+        # its registered lookup/query function) into a Runtime
+        # TemplateError that keeps the plugin's message, so the typed
+        # rescue above never sees it - re-classify by raw message so the
+        # failure still fails the task behind a false when: (issue #774).
+        # Any other engine failure keeps the generic conversion below.
+        msg = ex.raw_message
+        if msg.starts_with?("The lookup plugin '")
+          raise LoopLookupError.new(msg)
+        end
+        raise UndefinedVariableError.new(msg.empty? ? "The lookup plugin '#{plugin}' failed" : msg)
+      rescue ex
+        # A lookup plugin's own failure (unreadable file, HTTP error)
+        # fails the TASK, like Ansible - it must never escape as an
+        # unhandled exception that kills the whole controller run.
+        raise UndefinedVariableError.new(ex.message || "The lookup plugin '#{plugin}' failed")
+      end
+      if result.nil? || result.raw.nil?
+        raise UndefinedVariableError.new(
+          "The lookup plugin '#{plugin}' failed or is not available for this loop source")
+      end
+      result.as_a? || [result]
     end
 
     # with_community.general.filetree: resolve each raw source string
@@ -873,7 +884,23 @@ module Krikri
 
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
       result = [] of JSON::Any
-      sources.each do |raw|
+      sources.each do |source|
+        # A literal nested list term (`with_flattened: [[1,2], [3]]`) is
+        # one of the lists the real flattened lookup recurses into, not a
+        # source string to substitute: the parser kept its YAML shape, so
+        # hand it to the same recursive flatten. The old string
+        # serialization bound "[1, 2]" and "[3]" as two items where real
+        # iterates 1, 2, 3 (issue #2757).
+        if source.as_a?
+          result.concat(flatten_literal_terms(source))
+          next
+        end
+        # Any other non-string literal (an int, bool, null) is the term
+        # itself - real appends it unchanged.
+        unless raw = source.as_s?
+          result << source
+          next
+        end
         value = resolve_template_value(raw, vars_context)
 
         # A complex template - `"{{ sys_accs_cond | default([]) |
@@ -1012,6 +1039,24 @@ module Krikri
         end
       end
       result
+    end
+
+    # Real flattened.py's _check_list_of_one_list + _do_flatten over one
+    # literal term: a single-element list unwraps until it reaches a
+    # non-list (so [[1]] is the one item 1) and every multi-element list
+    # recurses, which is what makes `with_flattened: [[1,2], [3]]` iterate
+    # 1, 2, 3 instead of binding a list per source.
+    private def flatten_literal_terms(term : JSON::Any) : Array(JSON::Any)
+      loop do
+        list = term.as_a?
+        break unless list && list.size == 1
+        term = list[0]
+      end
+      if list = term.as_a?
+        list.flat_map { |element| flatten_literal_terms(element) }
+      else
+        [term]
+      end
     end
 
     # The element list one resolved with_nested:/with_together: source
@@ -2106,9 +2151,12 @@ module Krikri
         # with_flattened: has the same shape (its sources live in
         # task.loop_flattened, never loop_template), so a leaf of the list
         # it iterates is equally unplaceable without this - and real warns
-        # at that leaf's declaration exactly as it does for loop:.
+        # at that leaf's declaration exactly as it does for loop:. Only its
+        # string sources name a container; a literal nested list has no
+        # variable to register.
+        flattened_containers = task.loop_flattened.try(&.compact_map(&.as_s?))
         nested_containers = task.loop_nested_sources || task.loop_together_sources ||
-                            task.loop_flattened || [] of String
+                            flattened_containers || [] of String
         # with_flattened:'s keyword has no locatable position (its two
         # spellings collapse into one task field), so its item render pass
         # also has no templating-operation identity from the loop site -
