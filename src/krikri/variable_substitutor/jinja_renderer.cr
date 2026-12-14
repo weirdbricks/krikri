@@ -150,6 +150,18 @@ module Krikri
         retried
       end
 
+      # #render_capturing_chunks! for a FINAL value (a task argument, see
+      # #render_strict!): the chunk capture has to survive the strict
+      # failure wording, since a task argument that is a block tag keeps
+      # its output nodes' native type (issue #2815) and must still fail
+      # exactly like #render_strict! when the render raises.
+      def render_strict_capturing_chunks!(text : String) : String
+        @render_chunks = [] of KrikriJinja::AnyValue
+        @render_chunk_texts = [] of String
+        @render_node_output = nil
+        render_strict!(text)
+      end
+
       # The chunk values #render_capturing_chunks! recorded (empty for a render
       # that emitted no `{{ }}` output node - text-only or block-only templates).
       def captured_chunks : Array(KrikriJinja::AnyValue)
@@ -395,6 +407,16 @@ module Krikri
         render!(text)
       rescue e : KrikriJinja::TemplateError
         Rerender.re_raise_recursion(e)
+        # A function or bound method reaching variable storage is real's own
+        # failure, not an engine gap: the arg-finalization chain words it
+        # "Error rendering template: Type '<type>' is unsupported for
+        # variable storage." and prints the object's repr as its innermost
+        # record (issues #2806 and #2815, live-verified vs 2.21.6).
+        if e.is_a?(Krikri::VariableStorageError)
+          error = Krikri::UndefinedVariableError.new("Error rendering template: #{e.raw_message}")
+          error.storage_refusal_repr = e.repr
+          raise error
+        end
         if retried = retry_unknown_feature!(text, e)
           return retried
         end
@@ -588,9 +610,13 @@ module Krikri
         # failure in ansible, not a JSON-conversion gap: the chain's
         # innermost record keeps "Type 'method' is unsupported for variable
         # storage." and the method's repr (issue #2806, live-verified vs
-        # 2.21.6).
-        if (raw = value.raw).is_a?(Krikri::BoundMethodValue)
+        # 2.21.6). The bare `undef` name is the same refusal with the
+        # function type (issue #2815).
+        case raw = value.raw
+        when Krikri::BoundMethodValue
           raise Krikri::MethodStorageError.new(raw.repr)
+        when Krikri::UndefFunction
+          raise Krikri::FunctionStorageError.new(raw.repr)
         end
 
         structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))
@@ -1429,7 +1455,12 @@ module Krikri
         # convention the module-arg finalization path records at
         # executor_vars_context.cr's native_containers branch).
         whole_span = VarSubstitutor.single_top_level_span?(raw.strip)
-        rendered = substitutor.substitute(raw, strict: true, output: !whole_span)
+        # A block-tag leaf keeps its single output node's native type too
+        # (issue #2815): a role var `"{% set l = ['a','b'] %}{{ l }}"` used
+        # as a task arg reaches the action as the LIST on real, so the
+        # re-render asks for the chunk-typed wire and decodes it below.
+        block_tags = raw.includes?("{%") || raw.includes?("{#")
+        rendered = substitutor.substitute(raw, strict: true, output: !whole_span, native: block_tags)
         stripped = raw.strip
         if whole_span
           render_pure_mustache_value(rendered, stripped, substitutor)
@@ -1441,6 +1472,9 @@ module Krikri
           # "{%" so an emptiness coming from spans themselves
           # (`{{ '' }}{{ '' }}`) keeps the string "" those spans own.
           return JSON::Any.new(nil) if raw.includes?("{%") && rendered == ""
+          if block_tags && (typed = Krikri.native_typed_scalar(rendered))
+            return typed
+          end
           JSON::Any.new(rendered)
         end
       end

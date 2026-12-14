@@ -3260,15 +3260,16 @@ module Krikri
         value = render_via_jinja_value(expr)
         value ? @lookup.format_value(value) : "undefined"
       rescue ex : KrikriJinja::TemplateError
-        # A bound method from attr (issue #2806) is real's own failure, not
-        # an engine-capability gap: putting the method into variable storage
-        # raises "Type 'method' is unsupported for variable storage." with
-        # the method's repr as the innermost record. The hand-rolled chain
-        # knows no attr at all, so the fallback below reported "No filter
-        # named 'attr'." instead (live-verified vs 2.21.6).
-        if ex.is_a?(Krikri::MethodStorageError)
+        # A bound method from attr (issue #2806) or a bare `undef` function
+        # (issue #2815) is real's own failure, not an engine-capability gap:
+        # putting the object into variable storage raises "Type '<type>' is
+        # unsupported for variable storage." with its repr as the innermost
+        # record. The hand-rolled chain knows neither object, so the fallback
+        # below reported "No filter named 'attr'." (or "'undef' is
+        # undefined") instead (live-verified vs 2.21.6).
+        if ex.is_a?(Krikri::VariableStorageError)
           error = UndefinedVariableError.new("Error rendering template: #{ex.raw_message}")
-          error.method_storage_repr = ex.repr
+          error.storage_refusal_repr = ex.repr
           raise error
         end
         # A lookup plugin that RAN and failed reaches here re-wrapped by the

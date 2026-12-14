@@ -1,0 +1,61 @@
+---
+# The issue's own repro tasks, then every output-node type a block tag can
+# hand a task argument: a list/dict/bool/int/None, mixed literal text around
+# one, and a block-tag value held in a variable (re-templated at its use
+# site). `undef` is Jinja's _undef FUNCTION, so the last shapes pin real's
+# variable-storage refusal and the repr `| string` prints.
+- name: block tag containers
+  hosts: localhost
+  gather_facts: false
+  vars:
+    list_var: "{% set l = ['a', 'b'] %}{{ l }}"
+    dict_var: "{% set d = {'k': 1} %}{{ d }}"
+  tasks:
+    - name: a list from a block tag
+      debug:
+        msg: "{% set l = ['a', 'b'] %}{{ l }}"
+    - name: a dict from a block tag
+      debug:
+        msg: "{% set d = {'k': 1} %}{{ d }}"
+    - name: a bool from a block tag
+      debug:
+        msg: "{% set b = true %}{{ b }}"
+    - name: an int from a block tag
+      debug:
+        msg: "{% set n = 5 %}{{ n }}"
+    - name: a none from a block tag
+      debug:
+        msg: "{% set x = none %}{{ x }}"
+    - name: mixed text around a container
+      debug:
+        msg: "pre {% set l = ['a', 'b'] %}{{ l }} post"
+    - name: a container held in a variable
+      debug:
+        msg: "{{ list_var }}"
+    - name: a dict held in a variable
+      debug:
+        msg: "{{ dict_var }}"
+    - name: set_fact containers
+      set_fact:
+        l_out: "{% set d = {'k': 1} %}{{ d }}"
+        l_list: "{% set l = ['a', 'b'] %}{{ l }}"
+    - name: show the dict fact
+      debug:
+        var: l_out
+    - name: show the list fact
+      debug:
+        var: l_list
+    - name: the undef function through string
+      debug:
+        msg: "{% set x = undef %}{{ x | string }}"
+    - name: a bare undef in a block tag
+      debug:
+        msg: "{% set x = undef %}{{ x }}"
+      ignore_errors: true
+    - name: a bare undef expression
+      debug:
+        msg: "{{ undef }}"
+      ignore_errors: true
+    - name: an undef that is never output
+      debug:
+        msg: "{% set x = undef %}abc"

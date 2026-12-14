@@ -121,6 +121,11 @@ the normalized transcript to `expected.out`. Capture rules:
     committed recording that kept it could only replay where it was captured.
     Only that context is rewritten, to `<HOST>`; the interpreter path, the
     library name and every surrounding word are still compared.
+  - the heap address in a Python function's repr
+    (`<function _undef at 0x7f43b4940680>`, issue #2815): ASLR draws it
+    per process, so two consecutive real runs already disagree. Only the
+    address is rewritten, to `<ADDR>`; the function name, the words around
+    it and the rest of the chain are still compared.
 - A case whose trigger lives in the RUNNING process's environment rather than in
   the play (issue #1643: the synchronize module's `get_bin_path` probe only fails
   when no rsync is on PATH, and the play's `environment:` keyword reaches only

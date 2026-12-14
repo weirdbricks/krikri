@@ -1,0 +1,164 @@
+
+PLAY [block tag containers] ****************************************************
+
+TASK [a list from a block tag] *************************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [a dict from a block tag] *************************************************
+ok: [localhost] => {
+    "msg": {
+        "k": 1
+    }
+}
+
+TASK [a bool from a block tag] *************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [an int from a block tag] *************************************************
+ok: [localhost] => {
+    "msg": 5
+}
+
+TASK [a none from a block tag] *************************************************
+ok: [localhost] => {}
+
+TASK [mixed text around a container] *******************************************
+ok: [localhost] => {
+    "msg": "pre ['a', 'b'] post"
+}
+
+TASK [a container held in a variable] ******************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [a dict held in a variable] ***********************************************
+ok: [localhost] => {
+    "msg": {
+        "k": 1
+    }
+}
+
+TASK [set_fact containers] *****************************************************
+ok: [localhost]
+
+TASK [show the dict fact] ******************************************************
+ok: [localhost] => {
+    "l_out": {
+        "k": 1
+    }
+}
+
+TASK [show the list fact] ******************************************************
+ok: [localhost] => {
+    "l_list": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [the undef function through string] ***************************************
+ok: [localhost] => {
+    "msg": "<function _undef at <ADDR>>"
+}
+
+TASK [a bare undef in a block tag] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: Type 'function' is unsupported for variable storage.
+
+Task failed.
+Origin: <WORK>/playbook.yml:51:7
+
+49       debug:
+50         msg: "{% set x = undef %}{{ x | string }}"
+51     - name: a bare undef in a block tag
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50         msg: "{% set x = undef %}{{ x | string }}"
+51     - name: a bare undef in a block tag
+52       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template.
+Origin: <WORK>/playbook.yml:53:14
+
+51     - name: a bare undef in a block tag
+52       debug:
+53         msg: "{% set x = undef %}{{ x }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Type 'function' is unsupported for variable storage.
+Origin: <unknown>
+
+<function _undef at <ADDR>>
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: Type 'function' is unsupported for variable storage."}
+...ignoring
+
+TASK [a bare undef expression] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: Type 'function' is unsupported for variable storage.
+
+Task failed.
+Origin: <WORK>/playbook.yml:55:7
+
+53         msg: "{% set x = undef %}{{ x }}"
+54       ignore_errors: true
+55     - name: a bare undef expression
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:56:7
+
+54       ignore_errors: true
+55     - name: a bare undef expression
+56       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template.
+Origin: <WORK>/playbook.yml:57:14
+
+55     - name: a bare undef expression
+56       debug:
+57         msg: "{{ undef }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Type 'function' is unsupported for variable storage.
+Origin: <unknown>
+
+<function _undef at <ADDR>>
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: Type 'function' is unsupported for variable storage."}
+...ignoring
+
+TASK [an undef that is never output] *******************************************
+ok: [localhost] => {
+    "msg": "abc"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

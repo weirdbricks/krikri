@@ -4135,6 +4135,32 @@ module Krikri
       Krikri::NON_STRING_PARAM_PREFIX + payload
     end
 
+    # The plugin-wire form of a block-tag task argument's one native output
+    # node (see #native_typed_block_tag_value and issue #2815). Real's
+    # native typing keys on the render's runtime output nodes exactly like
+    # the whole-span case above, so a list/dict/int/bool keeps its type
+    # while a multi-node or literal-text render stays a str. debug/assert
+    # msg values and set_stats' data are decoded natively by their own
+    # consumers, so they keep the NATIVE_TYPED_PREFIX marker; every other
+    # option rides NON_STRING_PARAM_PREFIX (or Python's repr for a str/path
+    # option, and for the engine's own wire keys), and an explicit None
+    # becomes the NONE_SENTINEL argspec flow - live-verified vs 2.21.6.
+    private def block_tag_native_param_wire(native : JSON::Any, wire : String,
+                                            module_name : String?, key : String,
+                                            keep_marker : Bool) : String
+      payload = wire[Krikri::NATIVE_TYPED_PREFIX.size..]
+      return native.as_s if native.raw.is_a?(String)
+      return wire if keep_marker
+      return Krikri::NONE_SENTINEL if native.raw.nil?
+      if ENGINE_WIRE_PARAM_KEYS.includes?(key) || key.starts_with?('_')
+        return Krikri::ResultDisplay.python_repr(native)
+      end
+      if str_coercing_option?(module_name, key) && (native.raw.is_a?(Array) || native.raw.is_a?(Hash))
+        return Krikri::ResultDisplay.python_repr(native)
+      end
+      Krikri::NON_STRING_PARAM_PREFIX + payload
+    end
+
     # Whether Ansible's argument spec converts this option through
     # check_type_str - the `str` and `path` types only (validation.py's
     # check_type_path runs check_type_str first). Every other declared
@@ -4424,10 +4450,10 @@ module Krikri
       if cause.is_a?(TemplateRenderUndefinedError)
         err.template_origin = cause.template_path
       end
-      # The bound-method storage refusal's repr rides the wrapper so the
-      # chain's innermost record can print it (issue #2806).
-      if (method = cause.as?(UndefinedVariableError)) && (repr = method.method_storage_repr)
-        err.method_storage_repr = repr
+      # The variable-storage refusal's repr rides the wrapper so the
+      # chain's innermost record can print it (issues #2806 and #2815).
+      if (storage = cause.as?(UndefinedVariableError)) && (repr = storage.storage_refusal_repr)
+        err.storage_refusal_repr = repr
       end
       # A failed lookup plugin LOAD only splits its reason into an
       # Origin-less innermost stanza when the plugin's own load error
@@ -4747,7 +4773,20 @@ module Krikri
           # non-string's text: every other (overwhelmingly common) shape is
           # a str either way, and re-evaluating its expression here would
           # only cost a second templating pass.
-          substituted_value = native_typed || substitutor.substitute(value, strict: true, output: !whole_single_span, native: native_containers)
+          #
+          # The same native typing applies to a block-tag template's SINGLE
+          # output node (issue #2815, live-verified vs 2.21.6: `{% set l =
+          # ['a', 'b'] %}{{ l }}` reaches debug as the list), so a value
+          # carrying block tags asks for the chunk-typed wire and
+          # #block_tag_native_param_wire converts it into this param
+          # family's wire form below.
+          block_tag_value = value.includes?("{%") || value.includes?("{#")
+          substituted_value = native_typed || substitutor.substitute(value, strict: true, output: !whole_single_span, native: native_containers || block_tag_value)
+          if block_tag_value && !native_containers && !native_typed && (block_native = Krikri.native_typed_scalar(substituted_value))
+            substituted_value = block_tag_native_param_wire(
+              block_native, substituted_value, module_name, key,
+              keep_marker: native_msg_param || set_stats_data_param)
+          end
           if !native_typed && whole_single_span && !native_containers &&
              !ENGINE_WIRE_PARAM_KEYS.includes?(key) && !key.starts_with?('_') &&
              native_text_render?(substituted_value) &&
@@ -5947,18 +5986,18 @@ module Krikri
                       origin_context_block(vault_origin.path, File.read_lines(vault_origin.path), vault_origin.line, vault_origin.column)
       end
 
-      # A bound method reaching variable storage fails the way ansible's
-      # conversion does, and real chains it one level deeper than the plain
-      # "Error rendering template: ..." shapes: the params stanza shortens
-      # to "Error while resolving value for 'K': Error rendering template."
-      # and the cause record is the storage message under a position-less
-      # `Origin: <unknown>` plus the method's repr (live-verified vs 2.21.6,
-      # issue #2806).
-      method_cause = nil
-      if (m = msg.match(/\AError while resolving value for '([^']+)': Error rendering template: Type 'method' is unsupported for variable storage\.\z/)) &&
-         (repr = ex.method_storage_repr)
+      # A bound method or a function (a bare `undef`) reaching variable
+      # storage fails the way ansible's conversion does, and real chains it
+      # one level deeper than the plain "Error rendering template: ..."
+      # shapes: the params stanza shortens to "Error while resolving value
+      # for 'K': Error rendering template." and the cause record is the
+      # storage message under a position-less `Origin: <unknown>` plus the
+      # object's repr (live-verified vs 2.21.6, issues #2806 and #2815).
+      storage_cause = nil
+      if (m = msg.match(/\AError while resolving value for '([^']+)': Error rendering template: Type '(method|function)' is unsupported for variable storage\.\z/)) &&
+         (repr = ex.storage_refusal_repr)
         l3 = "Error while resolving value for '#{m[1]}': Error rendering template."
-        method_cause = "Type 'method' is unsupported for variable storage.\nOrigin: <unknown>\n\n#{repr}"
+        storage_cause = "Type '#{m[2]}' is unsupported for variable storage.\nOrigin: <unknown>\n\n#{repr}"
       end
 
       # A lookup('template') file that READ an undefined variable splits
@@ -6111,7 +6150,7 @@ module Krikri
       # which the message alone cannot always name.
       mapping_key_pos : {Int32, Int32}? = nil
       mapping_val_stanza : String? = nil
-      if chain_stanza.nil? && template_miss_cause.nil? && method_cause.nil? &&
+      if chain_stanza.nil? && template_miss_cause.nil? && storage_cause.nil? &&
          (pm = msg.match(/\AError while resolving value for '([^']+)': (.*)\z/m))
         param_key = pm[1]
         inner_msg = pm[2]
@@ -6178,9 +6217,9 @@ module Krikri
           io << "\n<<< caused by >>>\n\n"
           io << vault_cause
           io << "\n"
-        elsif method_cause
+        elsif storage_cause
           io << "\n<<< caused by >>>\n\n"
-          io << method_cause
+          io << storage_cause
           # The method's repr is the record's last line and real leaves a
           # blank line before the fatal dump (issue #2806).
           io << "\n\n"

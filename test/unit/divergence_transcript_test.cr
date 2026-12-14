@@ -52,6 +52,19 @@ describe "divergence transcript" do
     Krikri::DivergenceTranscript.normalize(text, "", "build-host").must_equal(text)
   end
 
+  it "masks the heap address in a Python function's repr" do
+    # ASLR draws the address per process, so two consecutive real ansible
+    # runs of the same bare `undef` already disagree on it (issue #2815).
+    first = "<function _undef at 0x7f43b4940680>\n"
+    second = "<function _undef at 0x55d0a1c1e680>\n"
+    Krikri::DivergenceTranscript.normalize(first, "")
+      .must_equal(Krikri::DivergenceTranscript.normalize(second, ""))
+    Krikri::DivergenceTranscript.normalize(first, "").must_equal("<function _undef at <ADDR>>\n")
+    # The function's name is part of the repr and must still differ.
+    Krikri::DivergenceTranscript.normalize("<function _other at 0x1>\n", "")
+      .wont_equal(Krikri::DivergenceTranscript.normalize(first, ""))
+  end
+
   it "sorts the boolean enumeration, whose order real randomizes per process" do
     # convert_bool iterates a frozenset, so two real ansible runs disagree on
     # this tail; sorting is what makes a recording and its replays comparable.

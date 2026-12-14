@@ -61,14 +61,61 @@ module Krikri
     end
   end
 
-  # ansible-core refuses to put a Python method into variable storage. The
-  # repr rides along because real's chain prints it as the innermost
-  # record's value (issue #2806, live-verified vs 2.21.6).
-  class MethodStorageError < KrikriJinja::TemplateError
+  # ansible-core's finalization refuses to put a Python object it cannot
+  # represent (a method, a function) into variable storage. The repr rides
+  # along because real's chain prints it as the innermost record's value
+  # (issues #2806 and #2815, live-verified vs 2.21.6).
+  class VariableStorageError < KrikriJinja::TemplateError
+    getter type_name : String
     getter repr : String
 
-    def initialize(@repr : String)
-      super("Type 'method' is unsupported for variable storage.", 0)
+    def initialize(@type_name : String, @repr : String)
+      super("Type '#{@type_name}' is unsupported for variable storage.", 0)
+    end
+  end
+
+  class MethodStorageError < VariableStorageError
+    def initialize(repr : String)
+      super("method", repr)
+    end
+  end
+
+  # `undef` is Jinja's `_undef` FUNCTION, so `{{ undef }}` (or a `{% set %}`
+  # target the render then outputs) finalizes a function object; real fails
+  # the task with the same storage refusal (issue #2815, live-verified vs
+  # 2.21.6).
+  class FunctionStorageError < VariableStorageError
+    def initialize(repr : String)
+      super("function", repr)
+    end
+  end
+
+  # Real's `undef` global is the Python function `_undef` itself, so using
+  # the NAME without calling it hands the function object on: the render
+  # finalization refuses to store it, and `| string` prints Python's own
+  # `<function _undef at 0x...>` repr. A plain registered block would be an
+  # anonymous SimpleCallable with neither shape (issue #2815, live-verified
+  # vs 2.21.6).
+  class UndefFunction < KrikriJinja::Callable
+    # Python's address is allocated per process; two real runs already
+    # disagree on it, so the transcript normalizer masks it (see
+    # DivergenceTranscript::FUNCTION_REPR).
+    REPR = "<function _undef at 0x0>"
+
+    def call(args : Array(KrikriJinja::AnyValue), kwargs : Hash(String, KrikriJinja::AnyValue),
+             ctx : KrikriJinja::Context) : KrikriJinja::AnyValue
+      hint = kwargs["hint"]?.try { |kwarg| KrikriJinja.to_json_any(kwarg).as_s? }
+      undefined = KrikriJinja::StrictUndefined.new
+      undefined.hint = hint || "Mandatory variable has not been overridden"
+      KrikriJinja::AnyValue.new(undefined)
+    end
+
+    def repr : String
+      REPR
+    end
+
+    def to_s(io : IO) : Nil
+      io << repr
     end
   end
 
@@ -846,9 +893,12 @@ module Krikri
     # `{{ d | dictsort }}` inside text is "[['a', 1]]"). groupby's pairs
     # are namedtuples, not plain tuples: ansible's concat finalization
     # converts only exact tuple types, so the pair keeps its tuple repr in
-    # rendered text (issue #2730).
+    # rendered text (issue #2730). A function output node (bare `undef`,
+    # or a `{% set %}` target that holds it) is refused the same way real's
+    # finalization refuses it, rather than being stringified (issue #2815).
     def self.ansible_finalize(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
       case raw = value.raw
+      when UndefFunction           then raise FunctionStorageError.new(raw.repr)
       when Nil                     then KrikriJinja::AnyValue.new("")
       when GroupTupleValue         then value
       when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
@@ -1105,12 +1155,20 @@ module Krikri
       # form fails with "Mandatory variable has not been overridden".
       # Without this registration the name fell through to a missing
       # VARIABLE ("'undef' is undefined") and the role's real hint text
-      # never surfaced anywhere.
-      KrikriJinja.default_engine.register_function("undef") do |_args, kwargs, _ctx|
-        hint = kwargs["hint"]?.try { |kwarg| KrikriJinja.to_json_any(kwarg).as_s? }
-        undefined = KrikriJinja::StrictUndefined.new
-        undefined.hint = hint || "Mandatory variable has not been overridden"
-        KrikriJinja::AnyValue.new(undefined)
+      # never surfaced anywhere. The value is UndefFunction (not a plain
+      # registered block) because `{% set x = undef %}` stores the FUNCTION
+      # itself on real - the render then refuses to finalize it - and
+      # `| string` of it prints Python's function repr (issue #2815).
+      KrikriJinja.default_engine.register_global("undef", KrikriJinja::AnyValue.new(UndefFunction.new))
+      # Python's str() of that function is its repr, which the engine's own
+      # `string` filter could not produce (it renders every Callable as
+      # "<callable>") - live-verified vs 2.21.6, issue #2815.
+      KrikriJinja.default_engine.register_filter("string") do |value, _args, _kwargs, _context|
+        if (raw = value.raw).is_a?(UndefFunction)
+          KrikriJinja::AnyValue.new(raw.repr)
+        else
+          KrikriJinja::AnyValue.new(KrikriJinja.stringify(value))
+        end
       end
       # ansible-core fails `{% for k, v in some_dict %}`, but roles that
       # pass on it in practice (jtyr.motd, jtyr.nsswitch) reach this form
