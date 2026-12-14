@@ -1132,13 +1132,44 @@ module Krikri
       apply_host_vars_json(host, json)
     end
 
-    # Parse INI format inventory
+    # A group real's ini plugin has been told about but has not seen
+    # DECLARED yet: a `[group:vars]` section before any `[group]`, or a
+    # child named in a `[parent:children]` section before its own
+    # declaration. Either is legal as long as a later section declares
+    # the group; what is left pending is a source-wide parse error.
+    private record PendingGroupDeclaration, line : Int32, state : Symbol, name : String, parents : Array(String)
+
+    # Parse INI format inventory. Every failure leaves through
+    # IniInventoryError so the warning block carries real's own wording
+    # ("Failed to parse inventory: <cause>", Origin the file) and the
+    # hosts/groups declared before the bad line, which real keeps.
     def self.parse_ini(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
+      parse_ini_file(path, playbook_dir, defer_vars)
+    end
+
+    private def self.parse_ini_file(path : String, playbook_dir : String?, defer_vars : Bool) : Inventory
       inventory = Inventory.new
+      begin
+        parse_ini_lines(path, playbook_dir, defer_vars, inventory)
+        inventory
+      rescue ex : IniInventoryError
+        raise ex
+      rescue ex
+        raise IniInventoryError.new(path, ex.message || ex.class.name, inventory)
+      end
+    end
+
+    private def self.parse_ini_lines(path : String, playbook_dir : String?, defer_vars : Bool, inventory : Inventory) : Nil
       content = File.read(path)
 
       current_group : String? = nil
       group_type = :hosts # Observed behavior: hosts or :vars or :children
+
+      # Real resolves group references at the END of the file, in
+      # insertion order, so a child or a [group:vars] section declared
+      # before its group is legal but one never declared rejects the
+      # whole source (plugins/inventory/ini.py's pending_declarations).
+      pending_declarations = {} of String => PendingGroupDeclaration
 
       content.lines.each_with_index do |raw_line, line_idx|
         # The raw line and its 1-based number travel with every parse
@@ -1170,8 +1201,28 @@ module Krikri
                          raise "Section [#{current_group}:#{tag}] has unknown type: #{tag}"
                        end
 
+          # A [group:vars] header alone does not declare the group; a
+          # later [group] or [group:children] does. Record the pending
+          # dependency unless this group was already declared.
+          if group_type == :vars && !inventory.groups.has_key?(current_group) && !pending_declarations.has_key?(current_group)
+            pending_declarations[current_group] = PendingGroupDeclaration.new(line_no, :vars, current_group, [] of String)
+          end
+
           # Create group if it doesn't exist
           inventory.get_or_create_group(current_group)
+
+          # A non-vars header DECLARES the group, resolving whatever the
+          # file had queued for it: a pending child is attached to all
+          # its parents now, a pending vars dependency simply goes away.
+          if group_type != :vars
+            if declaration = pending_declarations[current_group]?
+              if declaration.state == :children
+                add_pending_children(inventory, current_group, pending_declarations)
+              elsif declaration.state == :vars
+                pending_declarations.delete(current_group)
+              end
+            end
+          end
           next
         elsif line.starts_with?('[') && line.ends_with?(']')
           # Starts and ends like a section but did not match the shape
@@ -1187,11 +1238,22 @@ module Krikri
           when :vars
             parse_var_line(line, current_group, inventory, path, line_no)
           when :children
-            parse_child_line(line, current_group, inventory)
+            parse_child_line(line, current_group, inventory, line_no, pending_declarations)
           end
         else
           # No group - add to ungrouped
           parse_host_line(line, "ungrouped", inventory, path, line_no)
+        end
+      end
+
+      # Whatever is still pending was never declared: the first one (in
+      # file order) rejects the source, exactly as real reports only the
+      # first unresolved reference.
+      pending_declarations.each_value do |declaration|
+        if declaration.state == :vars
+          raise "Section [#{declaration.name}:vars] not valid for undefined group '#{declaration.name}'."
+        else
+          raise "Section [#{declaration.parents.last}:children] includes undefined group '#{declaration.name}'."
         end
       end
 
@@ -1201,8 +1263,24 @@ module Krikri
       unless defer_vars
         load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
       end
+    end
 
-      inventory
+    # Resolves a child group declaration now that the group exists:
+    # attach it to every parent that named it while pending, and recurse
+    # for a parent that is itself still pending as a child (a chain of
+    # [a:children] b / [b:children] c is one declaration's worth of
+    # pending work).
+    private def self.add_pending_children(inventory : Inventory, group_name : String,
+                                          pending_declarations : Hash(String, PendingGroupDeclaration)) : Nil
+      declaration = pending_declarations.delete(group_name) || return
+      declaration.parents.each do |parent|
+        inventory.get_or_create_group(parent).add_child(group_name)
+        if parent_declaration = pending_declarations[parent]?
+          if parent_declaration.state == :children
+            add_pending_children(inventory, parent, pending_declarations)
+          end
+        end
+      end
     end
 
     # Parse YAML format inventory
@@ -1523,6 +1601,15 @@ module Krikri
       # the host part ALONE and ansible_port lands as an INT var.
       host_pattern, entry_port = split_host_port(parts[0])
 
+      # real's ini plugin overrides the shared host-pattern expander with
+      # two checks of its own (plugins/inventory/ini.py): a pattern still
+      # ending in ':' after the port half was split off is reserved for
+      # `<host>:<port>`, and `---` is the YAML-file marker, never a host.
+      # Both reject the WHOLE source (issue #2728).
+      if host_pattern.strip.ends_with?(':') && entry_port.nil?
+        raise "Invalid host pattern '#{host_pattern}' supplied, ending in ':' is not allowed, this character is reserved to provide a port."
+      end
+
       # Real shlex-splits the line with comments ON, then requires every
       # remaining token to be key=value - a bare `;` (or any other token
       # without `=`) is a hard parse error, not something to ignore.
@@ -1542,6 +1629,10 @@ module Krikri
       # `web[01:03]` form defined a single host actually NAMED
       # "web[01:03]" and every real host in it was invisible.
       expand_host_range(host_pattern).each do |hostname|
+        if hostname.strip == "---"
+          raise "Invalid host pattern '#{host_pattern}' supplied, '---' is normally a sign this is a YAML file."
+        end
+
         # Get or create host
         host = inventory.hosts[hostname]?
         unless host
@@ -1617,7 +1708,8 @@ module Krikri
     end
 
     # Parse child group line from INI
-    private def self.parse_child_line(line : String, group_name : String, inventory : Inventory) : Nil
+    private def self.parse_child_line(line : String, group_name : String, inventory : Inventory, line_no : Int32 = 0,
+                                      pending_declarations : Hash(String, PendingGroupDeclaration)? = nil) : Nil
       # Real's groupname pattern is the name up to whitespace-plus-`#`
       # (an inline comment); a `#` with no whitespace before it is part of
       # the name (`kid#x` is a legal group name).
@@ -1627,10 +1719,23 @@ module Krikri
       end
       child_group_name = match[1]
       group = inventory.get_or_create_group(group_name)
-      group.add_child(child_group_name)
 
-      # Ensure child group exists
-      inventory.get_or_create_group(child_group_name)
+      # A child named before its own [group] section is legal: real
+      # queues the reference and only rejects the source when the group
+      # is never declared (issue #2728). Creating the group here would
+      # have made an undefined child look declared.
+      if inventory.groups.has_key?(child_group_name)
+        group.add_child(child_group_name)
+      elsif pending = pending_declarations
+        if declaration = pending[child_group_name]?
+          declaration.parents << group_name
+        else
+          pending[child_group_name] = PendingGroupDeclaration.new(line_no, :children, child_group_name, [group_name])
+        end
+      else
+        inventory.get_or_create_group(child_group_name)
+        group.add_child(child_group_name)
+      end
     end
 
     # Parse YAML group. *origin_path*/*source_map*/*prefix* label the
