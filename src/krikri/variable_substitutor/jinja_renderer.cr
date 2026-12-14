@@ -377,6 +377,42 @@ module Krikri
         text
       end
 
+      # The raising counterpart of #render, for a caller whose value is FINAL
+      # output rather than leniently-read stored text: a module ARGUMENT
+      # carrying a block tag. ansible's templar renders such an argument and
+      # fails the task when that render fails, while #render gives back the
+      # original text for the lenient readers of a stored value - so a failing
+      # `{% set x = 5 %}{{ x | join(',') }}` msg reached the debug action as
+      # that literal template text where real failed "The filter plugin
+      # 'ansible.builtin.join' failed: 'int' object is not iterable" (issue
+      # #2808). Same conversions #render applies before giving back (an
+      # unknown filter/test name, a filter plugin's own TypeError), except
+      # that a filter plugin which RAN and raised keeps its plugin wrapper so
+      # the arg-finalization chain words it like real; every other engine
+      # error is re-raised for that chain's own rewording (an operand
+      # TypeError, a failing test plugin) or its task failure.
+      def render_strict!(text : String) : String
+        render!(text)
+      rescue e : KrikriJinja::TemplateError
+        Rerender.re_raise_recursion(e)
+        if retried = retry_unknown_feature!(text, e)
+          return retried
+        end
+        raise_filter_plugin_type_error(e)
+        if detail = PluginFailure.executed_filter_detail(e.raw_message)
+          cause = detail.sub(/\AThe filter plugin '[^']+' failed: /m, "")
+          raise Krikri::FilterPluginError.new(detail, cause)
+        end
+        # A `+`/`-` between mismatched types: real words it in Python's
+        # TypeError shape with the UNTAGGED names a `{% set %}` literal or
+        # computed value reports (the variable-held spelling is the arg
+        # finalization's own default - see #from_engine_message).
+        if operand = PlusMinusOperandError.from_engine_message(e.raw_message, tagged_scalars: false)
+          raise operand
+        end
+        raise e
+      end
+
       # An unknown FILTER or TEST name gets one last chance to be a
       # role-local (or playbook-adjacent) `filter_plugins/*.py` /
       # `test_plugins/*.py` plugin - Ansible loads those on the controller

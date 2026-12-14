@@ -1,0 +1,43 @@
+---
+- name: task arguments with block tags
+  hosts: localhost
+  gather_facts: false
+  vars:
+    blocked_var: "{% set x = 'abc' %}{{ x }}"
+    loop_text: "{% for i in [1,2,3] %}{{ i }},{% endfor %}"
+  tasks:
+    - name: a block tag mixed with span output
+      debug:
+        msg: "{% set x = 'abc' %}{{ x }}"
+    - name: a block-only template
+      debug:
+        msg: "{% if true %}yes{% else %}no{% endif %}"
+    - name: a block tag held in a variable
+      debug:
+        msg: "{{ blocked_var }}"
+    - name: a for loop producing text
+      debug:
+        msg: "{{ loop_text }}"
+    - name: a comment tag
+      debug:
+        msg: "{# comment #}after"
+    - name: a block tag rendering nothing
+      debug:
+        msg: "{% if false %}never{% endif %}"
+    - name: a block tag leaf inside a mapping
+      set_fact:
+        deep:
+          a: "{% set x = 'abc' %}{{ x }}"
+          b: "{% if false %}x{% endif %}"
+          c: "{% set n = 5 %}{{ n }}"
+    - name: the mapping kept its leaves
+      debug:
+        var: deep
+    - name: a failing filter inside a block tag
+      debug:
+        msg: "{% set x = 5 %}{{ x | join(',') }}"
+      ignore_errors: true
+    - name: a type error inside a block tag
+      debug:
+        msg: "{% set x = 1 %}{{ x + 'a' }}"
+      ignore_errors: true

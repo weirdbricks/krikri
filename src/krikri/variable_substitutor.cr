@@ -299,27 +299,35 @@ module Krikri
     # when the shape is recognized; nil leaves the engine's own wording
     # alone rather than guessing (string/list concatenation uses a
     # different Python message that is not verified here).
-    def self.from_engine_message(raw : String) : PlusMinusOperandError?
+    #
+    # *tagged_scalars* mirrors where the operands came from: a play/role var's
+    # int reads back as Python's `_AnsibleTaggedInt` here, while a literal one
+    # (a `{% set %}` target included) is a plain `int` - real ansible reports
+    # `{% set x = 1 %}{{ x + 'a' }}` as "'int' and 'str'" and only the
+    # variable-held operand tagged (live-verified vs 2.21.6, issue #2808). The
+    # block-tag render path cannot see that provenance, so it asks for the
+    # untagged spelling its sibling hand-rolled evaluator already produces.
+    def self.from_engine_message(raw : String, tagged_scalars : Bool = true) : PlusMinusOperandError?
       match = raw.match(/\Aunsupported operands for ([+\-*]): (.+?) and (.+)\z/)
       return nil unless match
       op, left, right = match[1], match[2], match[3]
       return nil unless op == "+" || op == "-"
       return nil if left == "String" || left.starts_with?("Array(")
-      left_type = python_operand_type(left)
-      right_type = python_operand_type(right)
+      left_type = python_operand_type(left, tagged_scalars)
+      right_type = python_operand_type(right, tagged_scalars)
       return nil unless left_type && right_type
       PlusMinusOperandError.new("unsupported operand type(s) for #{op}: '#{left_type}' and '#{right_type}'")
     end
 
     # Module-arg ints arrive natively tagged in ansible-core 2.19
     # (_AnsibleTaggedInt), hence the int mapping (param_sentinels.cr).
-    private def self.python_operand_type(klass : String)
+    private def self.python_operand_type(klass : String, tagged_scalars : Bool = true)
       case klass.split('(').first
       when "Nil"     then "NoneType"
       when "Bool"    then "bool"
-      when "Int64"   then "_AnsibleTaggedInt"
-      when "Int32"   then "_AnsibleTaggedInt"
-      when "Float64" then "_AnsibleTaggedFloat"
+      when "Int64"   then tagged_scalars ? "_AnsibleTaggedInt" : "int"
+      when "Int32"   then tagged_scalars ? "_AnsibleTaggedInt" : "int"
+      when "Float64" then tagged_scalars ? "_AnsibleTaggedFloat" : "float"
       when "String"  then "str"
       when "Array"   then "list"
       when "Hash"    then "dict"
@@ -6730,7 +6738,16 @@ module Krikri
       end
       @@block_tag_escalation_depth += 1
       begin
-        capture_chunks ? renderer.render_capturing_chunks!(text) : renderer.render(text)
+        if capture_chunks
+          renderer.render_capturing_chunks!(text)
+        elsif strict
+          # Strict templating renders a FINAL value (a task argument), so a
+          # block-tag render failure fails it like real instead of handing the
+          # still-templated text on - see JinjaRenderer#render_strict!.
+          renderer.render_strict!(text)
+        else
+          renderer.render(text)
+        end
       ensure
         @@block_tag_escalation_depth -= 1
       end
