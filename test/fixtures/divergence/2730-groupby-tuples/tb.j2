@@ -1,0 +1,6 @@
+{{ [{'n': 'a', 'v': 1}, {'n': 'b', 'v': 2}] | groupby('n') }}
+{{ [{'n': {'x': 'a'}, 'v': 1}] | groupby('n.x') }}
+{{ [{'n': 'b', 'v': 2}, {'n': 'A', 'v': 3}, {'n': 'a', 'v': 4}] | groupby('n') }}
+{{ [{'n': 'B'}, {'n': 'a'}] | groupby('n', case_sensitive=true) }}
+{% for k, v in [{'n': 'b', 'v': 1}, {'n': 'a', 'v': 2}] | groupby('n') %}{{ k }}={{ v | length }};{% endfor %}
+{% for g in [{'n': 'b'}, {'n': 'a'}] | groupby('n') %}{{ g.grouper }}/{{ g.list | length }};{% endfor %}
