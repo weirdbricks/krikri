@@ -1361,6 +1361,18 @@ describe Krikri::RoleLoader do
         dependency_declaring_dir: File.join(roles_root, "roles", "declarer")))
   end
 
+  it "formats the role name the way Python's repr does" do
+    # RoleDefinition raises "The role %r was not found in: %s", so a name
+    # holding a quote or a backslash is re-quoted/doubled by Python's repr
+    # instead of being spliced between two single quotes (live-verified vs
+    # 2.21.6: "it's" prints in double quotes, back\slash as back\\slash).
+    quoted = Krikri::RoleLoader.role_not_found_message("it's", "/pb")
+    quoted.must_include(%(The role "it's" was not found in: ))
+    quoted.wont_include("The role 'it's'")
+    Krikri::RoleLoader.role_not_found_message("back\\slash", "/pb").must_include(
+      "The role 'back\\\\slash' was not found in: ")
+  end
+
   it "builds the same message for a caller whose run has a different roles_path" do
     # krikri-lint reports ansible-lint's own syntax-check line, which
     # ansible-playbook produced with ANSIBLE_ROLES_PATH pointing at the

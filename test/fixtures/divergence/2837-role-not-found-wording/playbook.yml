@@ -1,0 +1,7 @@
+# The issue's own repro: a play whose roles: names a role that is not
+# installed anywhere. Nothing runs on the host; the playbook's load is
+# refused before the first play starts.
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - missing_role
