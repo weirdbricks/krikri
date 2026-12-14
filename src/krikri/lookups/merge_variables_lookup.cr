@@ -26,6 +26,15 @@ module Krikri
   # flatten). Real declares the four strategy options with `choices`, so
   # ansible-core's config manager rejects any other value before the plugin
   # body runs, in the DOCUMENTATION order it walks them.
+  #
+  # `pattern_type` (issue #2817) is the other choice option, and the one the
+  # config manager walks FIRST: real defaults it to regex, and a value outside
+  # prefix/suffix/regex must be refused before any merge option is looked at.
+  # `groups` (also #2817) switches the whole lookup from the calling host's
+  # own scope to a cross-host one: real walks `hostvars` in inventory order
+  # and folds the matching variables of every host whose `group_names`
+  # intersects the option into ONE running result, with the merge strategies
+  # applied between hosts exactly as between variables.
   module MergeVariablesLookup
     class Error < Exception
       # Set when ansible-core's config manager rejected the option value: the
@@ -43,10 +52,14 @@ module Krikri
     LIST_MERGE_CHOICES = ["replace", "keep", "append", "prepend", "merge"]
     BASE_MERGE_CHOICES = ["replace", "keep"]
 
+    # pattern_type's choices, in real's DOCUMENTATION order.
+    PATTERN_TYPES = ["prefix", "suffix", "regex"]
+
     # The choice options ansible-core's config manager validates, in the
     # DOCUMENTATION order it walks them - when a playbook passes more than
     # one invalid value, the first one in this order is the one that fails.
     CHOICE_OPTIONS = [
+      {"pattern_type", PATTERN_TYPES},
       {"override", OVERRIDE_BEHAVIORS},
       {"dict_merge", DICT_MERGE_CHOICES},
       {"list_merge", LIST_MERGE_CHOICES},
@@ -70,14 +83,17 @@ module Krikri
     # the choice options, and as a plain plugin error rather than a
     # config-manager one.
     struct Options
+      getter pattern_type : String
       getter override : String
+      getter groups : Array(JSON::Any)
       getter dict_merge : String
       getter list_merge : String
       getter type_conflict_merge : String
       getter default_merge : String
       getter transformations : Array(JSON::Any)
 
-      def initialize(@override : String, @dict_merge : String, @list_merge : String,
+      def initialize(@pattern_type : String, @override : String, @groups : Array(JSON::Any),
+                     @dict_merge : String, @list_merge : String,
                      @type_conflict_merge : String, @default_merge : String,
                      @transformations : Array(JSON::Any))
       end
@@ -102,17 +118,23 @@ module Krikri
     # value, nil for one the playbook never passed and a JSON null for an
     # explicit `none` - real's ensure_type returns None for either, which
     # then falls through to the option's default.
-    def self.build_options(raw_override : JSON::Any?, raw_dict_merge : JSON::Any?,
+    def self.build_options(raw_pattern_type : JSON::Any?, raw_override : JSON::Any?,
+                           raw_groups : JSON::Any?, raw_dict_merge : JSON::Any?,
                            raw_list_merge : JSON::Any?, raw_type_conflict_merge : JSON::Any?,
                            raw_default_merge : JSON::Any?,
                            raw_list_transformations : JSON::Any?) : Options
+      # Walked in real's DOCUMENTATION order: pattern_type is declared above
+      # override, which is above groups.
+      pattern_type = choice_option("pattern_type", PATTERN_TYPES, "regex", raw_pattern_type)
       override = choice_option("override", OVERRIDE_BEHAVIORS, "error", raw_override)
+      groups = list_option("groups", raw_groups)
       dict_merge = choice_option("dict_merge", DICT_MERGE_CHOICES, "deep", raw_dict_merge)
       list_merge = choice_option("list_merge", LIST_MERGE_CHOICES, "append", raw_list_merge)
       type_conflict_merge = choice_option("type_conflict_merge", BASE_MERGE_CHOICES, "replace", raw_type_conflict_merge)
       default_merge = choice_option("default_merge", BASE_MERGE_CHOICES, "replace", raw_default_merge)
-      transformations = list_option(raw_list_transformations)
-      Options.new(override, dict_merge, list_merge, type_conflict_merge, default_merge, transformations)
+      transformations = list_option("list_transformations", raw_list_transformations)
+      Options.new(pattern_type, override, groups, dict_merge, list_merge, type_conflict_merge,
+        default_merge, transformations)
     end
 
     # The four strategy options are `type: str`, so a non-string scalar is
@@ -134,16 +156,18 @@ module Krikri
       raise error
     end
 
-    # list_transformations is `type: list, elements: raw`: a plain string is
-    # split on commas with each item unquoted, a list is taken as it is, and
-    # anything else fails ensure_type.
-    private def self.list_option(raw : JSON::Any?) : Array(JSON::Any)
+    # list_transformations is `type: list, elements: raw` and groups is
+    # `type: list, elements: str`: a plain string is split on commas with
+    # each item unquoted, a list is taken as it is, and anything else fails
+    # ensure_type. Real does not coerce a list's own elements (a non-string
+    # groups entry is compared as-is and matches no group name).
+    private def self.list_option(name : String, raw : JSON::Any?) : Array(JSON::Any)
       return [] of JSON::Any if raw.nil?
       case raw_value = raw.raw
       when Nil    then [] of JSON::Any
       when Array  then raw_value.dup
       when String then raw_value.split(',').map { |item| JSON::Any.new(unquote(item.strip)) }
-      else             raise Error.new(type_rejection("list_transformations", "list", raw))
+      else             raise Error.new(type_rejection(name, "list", raw))
       end
     end
 
@@ -186,9 +210,50 @@ module Krikri
     # when nothing matched and no initial value was given. *options* carries
     # the validated merge options; *warning_sink* receives the override=warn
     # texts, which the engines print the way real's Display does.
+    #
+    # Without `groups` the calling host's own scope is merged. With it, real
+    # walks `hostvars` in inventory order and folds each allowed host's
+    # scope into one running result, so a bad initial_value or an unknown
+    # transformation only fails when at least one host passes the group
+    # filter; merge_scope is therefore called per host, and each call
+    # re-checks the initial value and rebuilds the merger like real's
+    # per-host _merge_vars.
     def self.evaluate(vars : Hash(String, JSON::Any), patterns : Array(String),
-                      pattern_type : String, initial : JSON::Any?, options : Options,
+                      initial : JSON::Any?, options : Options,
                       warning_sink : Proc(String, Nil)? = nil) : JSON::Any?
+      return merge_scope(vars, patterns, initial, options, warning_sink) if options.groups.empty?
+
+      hostvars = vars["hostvars"]?.try(&.as_h?)
+      return initial if hostvars.nil?
+      result = initial
+      hostvars.each_value do |host_vars|
+        entry = host_vars.as_h?
+        next unless entry
+        group_names = entry["group_names"]?.try(&.as_a?) || [] of JSON::Any
+        next unless host_in_groups?(group_names, options.groups)
+        scope = entry.dup
+        # Real re-adds hostvars to every host's scope, so a pattern matching
+        # `hostvars` itself still resolves during the per-host merge.
+        scope["hostvars"] = JSON::Any.new(hostvars)
+        result = merge_scope(scope, patterns, result, options, warning_sink)
+      end
+      result
+    end
+
+    # Real's _is_host_in_allowed_groups: "all" admits every host outright,
+    # otherwise any of the host's own group names has to be listed. A
+    # non-string entry never matches, because real's `in` compares it as-is.
+    private def self.host_in_groups?(group_names : Array(JSON::Any), groups : Array(JSON::Any)) : Bool
+      return true if groups.any? { |group| group.as_s? == "all" }
+      group_names.any? do |host_group|
+        name = host_group.as_s?
+        !name.nil? && groups.any? { |group| group.as_s? == name }
+      end
+    end
+
+    private def self.merge_scope(scope : Hash(String, JSON::Any), patterns : Array(String),
+                                 initial : JSON::Any?, options : Options,
+                                 warning_sink : Proc(String, Nil)?) : JSON::Any?
       initial = nil if initial.try { |value| value.raw.nil? }
       # Real verifies the initial value's type BEFORE walking the matches, so
       # a bad initial_value fails even when no variable matches.
@@ -199,8 +264,8 @@ module Krikri
       # even when nothing matches - but only when a term was given at all.
       merger = Merger.new(options, build_transformations(options.transformations), warning_sink)
 
-      vars.keys.select { |name| matches?(name, pattern_type, patterns) }.sort!.each do |name|
-        value = vars[name]
+      scope.keys.select { |name| matches?(name, options.pattern_type, patterns) }.sort!.each do |name|
+        value = scope[name]
         type = verify_and_get_type(value)
         if previous_type.nil?
           previous_type = type

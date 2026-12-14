@@ -98,8 +98,8 @@ module Krikri
       # literal sentinel into a fatal UndefinedVariableError instead.
       # Scoped to what real roles use: every merge option 12.5.0 added
       # (dict_merge/list_merge/type_conflict_merge/default_merge/
-      # list_transformations) plus `override` resolves in
-      # Krikri::MergeVariablesLookup (issues #2799, #2809).
+      # list_transformations) plus `override`, `pattern_type` and `groups`
+      # resolves in Krikri::MergeVariablesLookup (issues #2799, #2809, #2817).
       private def lookup_merge_variables(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         patterns = parts[1..].map { |part| evaluate(part.strip) }
         opts = kwargs.compact_map do |term|
@@ -110,7 +110,9 @@ module Krikri
         # happens even when there is no term.
         options = begin
           Krikri::MergeVariablesLookup.build_options(
+            merge_variable_option(opts["pattern_type"]?),
             merge_variable_option(opts["override"]?),
+            merge_variable_option(opts["groups"]?),
             merge_variable_option(opts["dict_merge"]?),
             merge_variable_option(opts["list_merge"]?),
             merge_variable_option(opts["type_conflict_merge"]?),
@@ -123,13 +125,12 @@ module Krikri
         # (real 12.5.0 has no required-term check).
         return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) if patterns.empty?
 
-        pattern_type = opts["pattern_type"]?.try { |raw| evaluate(raw.strip) } || "regex"
         # initial_value: may itself be a template (`initial_value=[]`),
         # so render it through the same machinery before parsing.
         initial = opts["initial_value"]?.try { |raw| Krikri.parse_json_or_python_literal(evaluate(raw.strip)) }
 
         result = begin
-          Krikri::MergeVariablesLookup.evaluate(@vars, patterns, pattern_type, initial, options,
+          Krikri::MergeVariablesLookup.evaluate(@vars, patterns, initial, options,
             ->(text : String) { ResultDisplay.emit_display_warning(text) })
         rescue ex : Krikri::MergeVariablesLookup::Error
           raise merge_variables_lookup_error(ex)

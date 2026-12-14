@@ -1,0 +1,302 @@
+
+PLAY [merge_variables groups and pattern_type] *********************************
+
+TASK [prefix selects the variables starting with the term] *********************
+ok: [h1] => {
+    "msg": "[[1, 2]]"
+}
+
+TASK [suffix selects the variables ending with the term] ***********************
+ok: [h1] => {
+    "msg": "[[3, 4]]"
+}
+
+TASK [regex is the default pattern_type] ***************************************
+ok: [h1] => {
+    "msg": "[[5, 6]]"
+}
+
+TASK [explicit regex matches the same variables] *******************************
+ok: [h1] => {
+    "msg": "[[5, 6]]"
+}
+
+TASK [bogus pattern_type is rejected before the plugin body runs] **************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "{{ query('community.general.merge_variables', '^p_rx_a[12]$', initial_value=[], pattern_type='regex'...
+38
+39     - name: bogus pattern_type is rejected before the plugin body runs
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38
+39     - name: bogus pattern_type is rejected before the plugin body runs
+40       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:41:14
+
+39     - name: bogus pattern_type is rejected before the plugin body runs
+40       debug:
+41         msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], pattern_type='bogus') | to...
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'bogus' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: prefix, suffix, regex
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [pattern_type is walked before override] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43
+44     - name: pattern_type is walked before override
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43
+44     - name: pattern_type is walked before override
+45       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:46:14
+
+44     - name: pattern_type is walked before override
+45       debug:
+46         msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], pattern_type='bogus', over...
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'bogus' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: prefix, suffix, regex
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [a non-string pattern_type is stringified before the choices check] *******
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value '5' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       ignore_errors: true
+48
+49     - name: a non-string pattern_type is stringified before the choices check
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48
+49     - name: a non-string pattern_type is stringified before the choices check
+50       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:51:14
+
+49     - name: a non-string pattern_type is stringified before the choices check
+50       debug:
+51         msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], pattern_type=5) | to_json }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value '5' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: prefix, suffix, regex
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value '5' for config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [a container pattern_type fails ensure_type] ******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['regex']
+
+Task failed.
+Origin: <WORK>/playbook.yml:54:7
+
+52       ignore_errors: true
+53
+54     - name: a container pattern_type fails ensure_type
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:55:7
+
+53
+54     - name: a container pattern_type fails ensure_type
+55       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['regex']
+Origin: <WORK>/playbook.yml:56:14
+
+54     - name: a container pattern_type fails ensure_type
+55       debug:
+56         msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], pattern_type=['regex']) | ...
+                ^ column 14
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['regex']"}
+...ignoring
+
+TASK [groups=g_one merges the hosts of one group] ******************************
+ok: [h1] => {
+    "msg": "[[1, 2]]"
+}
+
+TASK [groups=g_two merges only that group's host] ******************************
+ok: [h1] => {
+    "msg": "[[3]]"
+}
+
+TASK [several group names merge in inventory order] ****************************
+ok: [h1] => {
+    "msg": "[[1, 2, 3]]"
+}
+
+TASK [groups=all merges every host] ********************************************
+ok: [h1] => {
+    "msg": "[[1, 2, 3]]"
+}
+
+TASK [groups as a comma-separated string is split into a list] *****************
+ok: [h1] => {
+    "msg": "[[1, 2, 3]]"
+}
+
+TASK [an empty groups list falls back to the own-variable path] ****************
+ok: [h1] => {
+    "msg": "[[5, 6]]"
+}
+
+TASK [the cross-host path never sees play-scope variables] *********************
+ok: [h1] => {
+    "msg": "[[]]"
+}
+
+TASK [a group with no host keeps the initial value] ****************************
+ok: [h1] => {
+    "msg": "[[]]"
+}
+
+TASK [a non-list groups value fails ensure_type] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'groups' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'list': 5
+
+Task failed.
+Origin: <WORK>/playbook.yml:91:7
+
+89         msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups=['no_such_group']...
+90
+91     - name: a non-list groups value fails ensure_type
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:92:7
+
+90
+91     - name: a non-list groups value fails ensure_type
+92       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'groups' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'list': 5
+Origin: <WORK>/playbook.yml:93:14
+
+91     - name: a non-list groups value fails ensure_type
+92       debug:
+93         msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups=5) | to_json }}"
+                ^ column 14
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'groups' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'list': 5"}
+...ignoring
+
+TASK [groups honours pattern_type too] *****************************************
+ok: [h1] => {
+    "msg": "[{\"a\": {\"x\": 1, \"y\": 2}}]"
+}
+
+TASK [groups with list_merge=prepend] ******************************************
+ok: [h1] => {
+    "msg": "[[2, 1]]"
+}
+
+TASK [groups with list_merge=merge reports the cross-host conflict] ************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key '0' with value '1' will be overwritten with value '2' from 'x_lim.0'
+
+Task failed.
+Origin: <WORK>/playbook.yml:104:7
+
+102         msg: "{{ query('community.general.merge_variables', '^x_lim$', initial_value=[], groups=['g_one'], list_m...
+103
+104     - name: groups with list_merge=merge reports the cross-host conflict
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:105:7
+
+103
+104     - name: groups with list_merge=merge reports the cross-host conflict
+105       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key '0' with value '1' will be overwritten with value '2' from 'x_lim.0'
+Origin: <WORK>/playbook.yml:106:14
+
+104     - name: groups with list_merge=merge reports the cross-host conflict
+105       debug:
+106         msg: "{{ query('community.general.merge_variables', '^x_lim$', initial_value=[], groups=['g_one'], list_m...
+                 ^ column 14
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key '0' with value '1' will be overwritten with value '2' from 'x_lim.0'"}
+...ignoring
+
+TASK [groups with dict_merge=deep] *********************************************
+ok: [h1] => {
+    "msg": "[{\"a\": {\"x\": 1, \"y\": 2}}]"
+}
+
+TASK [groups with dict_merge=shallow] ******************************************
+ok: [h1] => {
+    "msg": "[{\"a\": {\"y\": 2}}]"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=22   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

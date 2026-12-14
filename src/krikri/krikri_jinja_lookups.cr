@@ -719,7 +719,9 @@ module Krikri
         # happens even when there is no term (issue #2799).
         options = begin
           Krikri::MergeVariablesLookup.build_options(
+            merge_variable_option(kwargs["pattern_type"]?),
             merge_variable_option(kwargs["override"]?),
+            merge_variable_option(kwargs["groups"]?),
             merge_variable_option(kwargs["dict_merge"]?),
             merge_variable_option(kwargs["list_merge"]?),
             merge_variable_option(kwargs["type_conflict_merge"]?),
@@ -731,10 +733,9 @@ module Krikri
         # The plugin loops over its terms and returns [] for an empty list
         # (real 12.5.0 has no required-term check).
         return AnyValue.new([] of AnyValue) if patterns.empty?
-        pattern_type = kwargs["pattern_type"]?.try { |value| text(value) }.presence || "regex"
         initial = kwargs["initial_value"]?.try { |value| KrikriJinja.to_json_any(value) }
         merged = begin
-          Krikri::MergeVariablesLookup.evaluate(term_probe_vars(ctx), patterns, pattern_type, initial, options,
+          Krikri::MergeVariablesLookup.evaluate(term_probe_vars(ctx), patterns, initial, options,
             ->(warning : String) { ResultDisplay.emit_display_warning(warning) })
         rescue ex : Krikri::MergeVariablesLookup::Error
           raise merge_variables_lookup_error(ex)
