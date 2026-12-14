@@ -129,27 +129,43 @@ module Krikri
     # (real's module loader maps `ns.coll.sub.mod` onto sub/mod.py).
     def collection_source(module_name : String, collections : Array(String)?,
                           playbook_dir : String?) : String?
+      collection_plugin_source(module_name, collections, playbook_dir, "modules")
+    end
+
+    # The ACTION-plugin counterpart of #collection_source: real resolves a
+    # task's action plugin before its module, so a scoped collection's (or an
+    # explicit FQCN's) `plugins/action/<name>.py` is what runs for the task
+    # (issue #2821). The caller hands the file to PythonActionRunner, the
+    # same controller-side path a role's own action_plugins/ file takes.
+    def collection_action_source(module_name : String, collections : Array(String)?,
+                                 playbook_dir : String?) : String?
+      collection_plugin_source(module_name, collections, playbook_dir, "action")
+    end
+
+    private def self.collection_plugin_source(module_name : String, collections : Array(String)?,
+                                              playbook_dir : String?, kind : String) : String?
       return nil if playbook_dir.nil? || playbook_dir.empty?
       parts = module_name.split('.')
       if parts.size >= 3
-        return adjacent_collection_module_file(playbook_dir, parts[0], parts[1], parts[2..])
+        return adjacent_collection_plugin_file(playbook_dir, parts[0], parts[1], parts[2..], kind)
       end
       collections.try(&.each do |collection|
         collection_parts = collection.split('.')
         next if collection_parts.size < 2
         next if collection_parts[0] == "ansible" && {"builtin", "legacy"}.includes?(collection_parts[1])
-        if found = adjacent_collection_module_file(playbook_dir, collection_parts[0], collection_parts[1], [module_name])
+        if found = adjacent_collection_plugin_file(playbook_dir, collection_parts[0], collection_parts[1], [module_name], kind)
           return found
         end
       end)
       nil
     end
 
-    private def self.adjacent_collection_module_file(playbook_dir : String, namespace : String,
-                                                     collection : String, resource : Array(String)) : String?
+    private def self.adjacent_collection_plugin_file(playbook_dir : String, namespace : String,
+                                                     collection : String, resource : Array(String),
+                                                     kind : String) : String?
       return nil if namespace.empty? || collection.empty? || resource.empty?
       candidate = File.join(playbook_dir, "collections", "ansible_collections",
-        namespace, collection, "plugins", "modules", resource.join(File::SEPARATOR)) + ".py"
+        namespace, collection, "plugins", kind, resource.join(File::SEPARATOR)) + ".py"
       File.file?(candidate) ? candidate : nil
     end
 

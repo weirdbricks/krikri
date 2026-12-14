@@ -1,0 +1,22 @@
+- name: play loaded from the collection playbook
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - shout:
+      register: shout
+    - ansible.builtin.debug:
+        var: shout
+    - pair:
+      register: pair
+    - ansible.builtin.debug:
+        var: pair
+    - ping:
+      register: pinged
+    - ansible.builtin.debug:
+        var: pinged
+    - debug:
+        msg: bare-debug-in-collection-play
+    - ns.other.away:
+      register: away
+    - ansible.builtin.debug:
+        var: away
