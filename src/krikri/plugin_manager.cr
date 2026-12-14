@@ -1458,14 +1458,14 @@ module Krikri
       list_script = <<-SCRIPT
         for D in #{q_base} #{q_dir}; do
           if [ -L "$D" ] || { [ -e "$D" ] && [ "$(stat -c %u "$D")" != "$(id -u)" ]; }; then
-            echo "KRIKRI-STAGING-UNSAFE: #{q_base} is foreign-owned or a symlink on this host" >&2
+            echo "KRIKRI-STAGING-UNSAFE: #{q_base} is foreign-owned (owner uid $(stat -c %u "$D" 2>/dev/null), connecting user uid $(id -u)) or a symlink on this host" >&2
             exit 75
           fi
         done
         mkdir -p #{q_dir}
         for D in #{q_base} #{q_dir}; do
           if [ "$(stat -c %u "$D")" != "$(id -u)" ]; then
-            echo "KRIKRI-STAGING-UNSAFE: #{q_base} changed owner mid-setup" >&2
+            echo "KRIKRI-STAGING-UNSAFE: #{q_base} changed owner mid-setup (now owner uid $(stat -c %u "$D" 2>/dev/null), connecting user uid $(id -u))" >&2
             exit 75
           fi
           chmod 711 "$D"
@@ -1483,9 +1483,20 @@ module Krikri
       remote_md5s = Hash(String, String).new
       list_result = SSHManager.exec_script(connection_host, user, list_script, conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
       if list_result[:exit_code] == 75
+        # Ownership alone cannot tell a planted tree from a benign
+        # leftover: a krikri run under ANOTHER local user (a sudo'd
+        # benchmark or test suite leaves its own root-tagged tree behind)
+        # creates exactly the same shape. Both are refused - that is
+        # CVE-2014-3498's pre-creation attack and the check must not be
+        # weakened - so the message has to carry enough (who owns it,
+        # what to do) for an operator to clear a stale tree themselves
+        # (issue #2849: a foreign `.krikri-playbook-root-<hash>` wedged
+        # every test connecting as root).
+        reason = list_result[:stderr].strip
+        reason = reason.sub("KRIKRI-STAGING-UNSAFE: ", "")
+        reason = "a foreign-owned or symlinked staging dir" if reason.empty?
         raise "Refusing to use plugin staging dir #{staging_base} on #{connection_host}: " \
-              "a local user appears to have planted it (foreign-owned or symlinked). " \
-              "Remove it manually after verifying, then re-run."
+              "#{reason}. #{staging_refusal_remedy(staging_base)}"
       end
       # This listing is the task's FIRST remote operation (Ansible's
       # equivalent is the tmpdir creation exec), so a transport failure
@@ -4024,6 +4035,23 @@ module Krikri
       stat.st_uid
     end
 
+    # What an operator can DO about a staging tree the hardening check
+    # refused, shared by the local and the ssh staging paths so both
+    # failures read the same. The refusal itself stays unconditional:
+    # whoever owns a foreign /var/tmp tree could have planted the very
+    # plugin binaries this run would execute (CVE-2014-3498). But
+    # ownership cannot distinguish that from a benign leftover - a
+    # krikri run under a different local user (a sudo'd benchmark, or a
+    # test suite whose fake ssh target connects as root) leaves its own
+    # /var/tmp/.krikri-playbook-<user>-<hash> behind, and it wedges every
+    # later run that happens to connect as the same user (issue #2849).
+    # Clearing such a tree after verifying nothing is using it is always
+    # safe: the next run recreates the dir with the right owner and mode.
+    def self.staging_refusal_remedy(staging_base : String) : String
+      "Verify no krikri run is using it, then remove it with " \
+      "`sudo rm -rf #{staging_base}` and re-run."
+    end
+
     private def self.staged_local_plugin_path(plugin_name : String, source_path : String) : String
       staging_base = "/var/tmp/.krikri-playbook-#{staging_dir_tag(local_username || "u#{LibC.getuid}")}"
       staging_dir = File.join(staging_base, "plugins")
@@ -4039,17 +4067,18 @@ module Krikri
 
       refuse = ->(reason : String) {
         raise "Refusing to use local plugin staging dir #{staging_base}: #{reason}. " \
-              "Remove it manually after verifying, then re-run."
+              "#{staging_refusal_remedy(staging_base)}"
       }
       refuse.call("symlinked") if File.symlink?(staging_base) || File.symlink?(staging_dir)
       if (base_uid = staging_path_uid(staging_base)) && base_uid != LibC.getuid
-        refuse.call("foreign-owned (a local user appears to have planted it)")
+        refuse.call("foreign-owned (owner uid #{base_uid}, running as #{LibC.getuid}; " \
+                    "a local user appears to have planted it)")
       end
 
       Dir.mkdir_p(staging_dir)
       [staging_base, staging_dir].each do |dir|
         if (uid = staging_path_uid(dir)) && uid != LibC.getuid
-          refuse.call("changed owner mid-setup")
+          refuse.call("changed owner mid-setup (now owner uid #{uid}, running as #{LibC.getuid})")
         end
         File.chmod(dir, 0o711)
       end

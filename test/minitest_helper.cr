@@ -4,6 +4,7 @@ require "file_utils"
 require "json"
 require "socket"
 require "../src/krikri/bigint_json"
+require "../src/krikri/remote_staging"
 # The suite constantly spawns executables it just wrote; give every spec the
 # same ETXTBSY fork/exec retry the shipped binaries use.
 require "../src/krikri/process_spawn_retry"
@@ -129,6 +130,26 @@ module PluginSpecHelper
       fallback
     end
     File.join(dir, *parts)
+  end
+
+  # A fresh connecting-user name for a spec that fakes an ssh target. The
+  # engine derives its target-side staging tree from that name
+  # (`/var/tmp/.krikri-playbook-<user>-<hash>`), so every spec reusing one
+  # name shares one tree with every other spec AND every earlier suite run
+  # on this machine. That is how issue #2849 wedged the batch-template
+  # spec: a `.krikri-playbook-root-<hash>` tree left behind by another
+  # local user (a sudo'd run) made the hardening check refuse the dir for
+  # every later fake target connecting as root. A per-run name gives the
+  # spec its own tree (remove it in ensure via #remote_staging_base), so
+  # no leftover can wedge this run - and the check itself stays exactly as
+  # strict as it is against a real host.
+  def self.unique_remote_user(prefix : String = "krikri-spec") : String
+    "#{prefix}-#{Random::Secure.hex(6)}"
+  end
+
+  # The base staging tree a run connecting as *remote_user* uses.
+  def self.remote_staging_base(remote_user : String) : String
+    File.dirname(Krikri::RemoteStaging.plugin_dir(remote_user))
   end
 
   # ONE lock for all process-global mutable state: ENV (PATH, HOME,

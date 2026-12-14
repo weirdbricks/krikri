@@ -89,25 +89,35 @@ describe "batched template action crash" do
           - name: follow-up
             ansible.builtin.command: /bin/true
       YAML
+    # A connecting user of this run's own keeps its /var/tmp staging tree
+    # private. Reusing a shared name ("root", as this spec did) meant a
+    # tree another local user left behind made the staging-dir hardening
+    # check refuse it, turning the whole spec UNREACHABLE (issue #2849).
+    remote_user = PluginSpecHelper.unique_remote_user("k2849")
+    staging_base = PluginSpecHelper.remote_staging_base(remote_user)
     inventory = File.join(dir, "inventory.ini")
     File.write(inventory, <<-INI)
       [remote]
-      batchcrashtarget ansible_connection=ssh ansible_host=batchcrashtarget ansible_user=root ansible_python_interpreter=/usr/bin/python3 ansible_ssh_executable=#{ssh_stub}
+      batchcrashtarget ansible_connection=ssh ansible_host=batchcrashtarget ansible_user=#{remote_user} ansible_python_interpreter=/usr/bin/python3 ansible_ssh_executable=#{ssh_stub}
       INI
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", inventory, playbook],
-      output: output, error: output,
-      chdir: dir,
-      env: {"HOME" => File.join(dir, "home"), "PATH" => "#{stubs}:#{ENV["PATH"]?}"})
+    begin
+      output = IO::Memory.new
+      status = Process.run(BINARY, ["-i", inventory, playbook],
+        output: output, error: output,
+        chdir: dir,
+        env: {"HOME" => File.join(dir, "home"), "PATH" => "#{stubs}:#{ENV["PATH"]?}"})
 
-    text = output.to_s
-    error_text = "Syntax error in template: TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'str'>"
-    status.exit_code.must_equal(2)
-    text.scan("[ERROR]: Task failed: #{error_text}").size.must_equal(1)
-    text.must_include("<<< caused by >>>")
-    text.must_include("#{error_text}\nOrigin: #{template}")
-    # The bogus chain pinned its caused-by Origin at the task's when: value.
-    text.wont_include("^ column 13")
+      text = output.to_s
+      error_text = "Syntax error in template: TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'str'>"
+      status.exit_code.must_equal(2)
+      text.scan("[ERROR]: Task failed: #{error_text}").size.must_equal(1)
+      text.must_include("<<< caused by >>>")
+      text.must_include("#{error_text}\nOrigin: #{template}")
+      # The bogus chain pinned its caused-by Origin at the task's when: value.
+      text.wont_include("^ column 13")
+    ensure
+      PluginSpecHelper.force_rm_rf(staging_base)
+    end
   end
 end
