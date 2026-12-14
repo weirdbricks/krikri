@@ -1,0 +1,167 @@
+
+PLAY [with_sequence templated list element types] ******************************
+
+TASK [templated Jinja-literal list of ints] ************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [templated Jinja-literal list of floats] **********************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got 'float'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got 'float'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got 'float'"}
+...ignoring
+
+TASK [templated list of YAML-sourced ints] *************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [templated list mixing a variable element and a literal one] **************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 2. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 2. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 2. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [templated scalar int keeps its tag] **************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [templated Jinja-literal list of strings still generates a range] *********
+ok: [localhost] => (item=1) => {
+    "msg": "1"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=3) => {
+    "msg": "3"
+}
+
+TASK [unquoted YAML int is not text to the plugin] *****************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 7. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 7. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 7. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [YAML list elements keep their YAML type] *********************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 3. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 3. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 3. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [a mapping is the lazy template dict] *************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: {'a': 1}. Error was: expected string or bytes-like object, got '_AnsibleLazyTemplateDict'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: {'a': 1}. Error was: expected string or bytes-like object, got '_AnsibleLazyTemplateDict'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: {'a': 1}. Error was: expected string or bytes-like object, got '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [a bool is a plain bool] **************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: True. Error was: expected string or bytes-like object, got 'bool'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: True. Error was: expected string or bytes-like object, got 'bool'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: True. Error was: expected string or bytes-like object, got 'bool'"}
+...ignoring
+
+TASK [a list source element resolving to a list stays one lazy list term] ******
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: [1, 2]. Error was: expected string or bytes-like object, got '_AnsibleLazyTemplateList'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: [1, 2]. Error was: expected string or bytes-like object, got '_AnsibleLazyTemplateList'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: [1, 2]. Error was: expected string or bytes-like object, got '_AnsibleLazyTemplateList'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=10  
+

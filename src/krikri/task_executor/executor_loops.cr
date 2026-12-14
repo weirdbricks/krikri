@@ -60,8 +60,10 @@ module Krikri
         if !bare.empty? && (structured = structured_loop_source_value(bare, vars_context))
           if list = structured.as_a?
             if scalar
-              return list.map do |element|
-                element.as_s? || raise sequence_typed_value_error(element)
+              literal_elements = sequence_literal_element_texts(bare)
+              return list.map_with_index do |element, index|
+                element.as_s? ||
+                  raise sequence_typed_value_error(element, sequence_plain_number?(literal_elements, index))
               end
             end
             raise sequence_typed_value_error(structured)
@@ -75,6 +77,75 @@ module Krikri
       [VarSubstitutor.new(vars: vars_context).substitute(term, strict: true)]
     end
 
+    # The source text of each element when *bare* is the expression's own
+    # list literal, nil otherwise. Ansible tags a number at YAML load
+    # time, so an element the expression wrote (`{{ [1, 2] }}`) is a plain
+    # Python int/float to the plugin while one read out of a YAML-sourced
+    # list (`{{ yaml_ints }}`) keeps its datatag - and the plugin's
+    # TypeError names that tag (live-verified vs 2.21.6, issue #2810).
+    private def sequence_literal_element_texts(bare : String) : Array(String)?
+      stripped = bare.strip
+      return nil unless stripped.starts_with?('[') && stripped.ends_with?(']')
+      split_sequence_literal_elements(stripped[1..-2])
+    end
+
+    # Whether element *index* of the expression's list literal is a numeric
+    # token, hence a number the expression constructed rather than read
+    # from YAML. Anything else keeps the tagged default.
+    private def sequence_plain_number?(element_texts : Array(String)?, index : Int32) : Bool
+      text = element_texts.try(&.[index]?).try(&.strip)
+      !!(text && text.matches?(/\A[+-]?(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?\d+)?\z/))
+    end
+
+    # Top-level commas only, quote/bracket/brace-aware, like
+    # ConditionalEvaluator's own split_top_level. nil for unbalanced input;
+    # the structured evaluation already succeeded, so this is only a
+    # defensive fallback to the tagged default.
+    private def split_sequence_literal_elements(text : String) : Array(String)?
+      parts = [] of String
+      current = String::Builder.new
+      depth = 0
+      quote = nil
+      escaped = false
+      text.each_char do |char|
+        if quote
+          current << char
+          if escaped
+            escaped = false
+          elsif char == '\\'
+            escaped = true
+          elsif char == quote
+            quote = nil
+          end
+          next
+        end
+        case char
+        when '"', '\''
+          quote = char
+          current << char
+        when '{', '[', '('
+          depth += 1
+          current << char
+        when '}', ']', ')'
+          return nil if depth == 0
+          depth -= 1
+          current << char
+        when ','
+          if depth == 0
+            parts << current.to_s
+            current = String::Builder.new
+          else
+            current << char
+          end
+        else
+          current << char
+        end
+      end
+      return nil unless quote.nil? && depth == 0
+      parts << current.to_s
+      parts
+    end
+
     private def sequence_typed_lookup_error(parse_message : String) : LoopLookupError
       LoopLookupError.new(
         "The lookup plugin 'sequence' failed: #{parse_message}",
@@ -82,11 +153,11 @@ module Krikri
         cause_message: parse_message)
     end
 
-    private def sequence_typed_value_error(value : JSON::Any) : LoopLookupError
+    private def sequence_typed_value_error(value : JSON::Any, plain_number : Bool = false) : LoopLookupError
       sequence_typed_lookup_error(
         LoopResolver.with_sequence_typed_term_error(
           LoopResolver.sequence_term_repr(value),
-          LoopResolver.sequence_term_type_name(value)))
+          LoopResolver.sequence_term_type_name(value, plain_number)))
     end
 
     # Runs *tasks* against *hosts* as one shared batch: one "TASK [...]"
