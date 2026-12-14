@@ -183,20 +183,31 @@ server is listening on 127.0.0.1:15432 / :33306, so the normal suite never exerc
 real driver. Use `scripts/db_tests.sh` (podman) before and after any change to the
 mysql/pg helpers, a driver pin, or the TLS parameters; it fails instead of skipping.
 
-**Hang diagnosis on a parallel run**: a shard that stops printing is hung, not
-slow, so `scripts/minitest.sh` follows each shard's log growth and, after
-`KRIKRI_STALL_SECONDS` (default 180; 600 when `KRIKRI_SLOW_TESTS=1`) with no
-output, dumps that shard's process tree, every OS thread's `wchan` and stacks
-(`eu-stack`, else `gdb`) to `<run dir>-stall-shard_<N>.txt`, then kills the
-shard subtree so the run fails in minutes instead of waiting out
-`MINITEST_TIMEOUT` (600s). The report survives the run's TMPDIR cleanup; check
-there first when a run reports `stalled`. Independently, each test process
-reports every test that has been running longer than
-`KRIKRI_TEST_STALL_SECONDS` (default 90) as `test: still running after Ns
-...: <describe>#<test>` in its shard log - that names the culprit whenever the
-event loop is still alive. Set `KRIKRI_NO_STALL_WATCHDOG=1` for a run that
-legitimately has no output for minutes. Every playbook the suite spawns is
-also bounded: `KRIKRI_PLAYBOOK_DEADLINE_SECONDS` (exported by the runner,
+**Hang diagnosis on a parallel run**: a shard that stops making progress is
+hung, not slow, so `scripts/minitest.sh` follows two per-shard signals and,
+only when BOTH have been still for `KRIKRI_STALL_SECONDS` (default 180; 600
+when `KRIKRI_SLOW_TESTS=1`), dumps that shard's process tree, every OS
+thread's `wchan` and stacks (`eu-stack`, else `gdb`) to
+`<run dir>-stall-shard_<N>.txt` and kills the shard subtree so the run fails
+in minutes instead of waiting out `MINITEST_TIMEOUT` (600s). The signals are
+bytes appended to the shard log and completed-test records appended to that
+shard's own `MINITEST_TIMINGS` file, because log growth alone is not liveness:
+the shard log is a file, so Crystal's STDOUT is block buffered there, and
+minitest's normal progress output is one character per test with no newline -
+a healthy shard can therefore print nothing for minutes (issue #2842: 3
+default runs out of 3 killed a shard while 6-8 tests were in flight). A
+completion proves the shard's event loop and fibers are alive: starvation
+behind an `exclusive!` holder keeps recording completions, a deadlock records
+none. A whole-suite run merges the per-shard records back into
+`MINITEST_TIMINGS` afterwards. The report survives the run's TMPDIR cleanup
+and includes the shard's last completed tests; check there first when a run
+reports `stalled`. Independently, each test process reports every test that
+has been running longer than `KRIKRI_TEST_STALL_SECONDS` (default 90) as `test:
+still running after Ns ...: <describe>#<test>` in its shard log - that names
+the culprit whenever the event loop is still alive. Set
+`KRIKRI_NO_STALL_WATCHDOG=1` for a run that legitimately records no
+completions and prints nothing for minutes. Every playbook the suite spawns
+is also bounded: `KRIKRI_PLAYBOOK_DEADLINE_SECONDS` (exported by the runner,
 default 120) makes `krikri-playbook` report its own process tree, kill
 everything it spawned and exit 124 when a run outlives it, so a single stuck
 spec fails with the playbook named instead of freezing the shard (a spec's
