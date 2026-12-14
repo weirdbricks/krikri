@@ -339,6 +339,98 @@ describe Krikri::InventoryParser do
     end
   end
 
+  # Real's yaml inventory plugin normalises a string section shorthand to
+  # `{name: null}`, still declares a group whose definition is null, and
+  # refuses a section (or host var value) that is not a mapping (issue
+  # #2717, live-verified against ansible-core 2.21.6).
+  describe "YAML inventory shorthands and null groups (issue #2717)" do
+    it "declares a string hosts/children/vars shorthand as one null entry" do
+      write(File.join(root, "inventory.yml"), <<-YAML)
+        all:
+          children:
+            web:
+              hosts: web1
+              vars: hello
+            parent:
+              children: extra
+        YAML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+
+      inventory.get_hosts("web").map(&.name).must_equal(["web1"])
+      inventory.groups["web"].vars["hello"].raw.must_be_nil
+      inventory.groups["parent"].children.must_equal(["extra"])
+      inventory.groups.has_key?("extra").must_equal(true)
+      inventory.groups["extra"].hosts.empty?.must_equal(true)
+    end
+
+    it "declares a top-level null group as an empty group" do
+      write(File.join(root, "inventory.yml"), <<-YAML)
+        all:
+          hosts:
+            w1:
+        emptygroup:
+        YAML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+
+      inventory.hosts.has_key?("w1").must_equal(true)
+      inventory.groups.has_key?("emptygroup").must_equal(true)
+      inventory.groups["emptygroup"].hosts.empty?.must_equal(true)
+      inventory.groups["emptygroup"].children.empty?.must_equal(true)
+    end
+
+    it "refuses a non-string host key" do
+      write(File.join(root, "inventory.yml"), "all:\n  hosts:\n    123:\n")
+
+      assert_raises_message(Exception, /Host pattern 123 must be a string/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      end
+    end
+
+    it "refuses a list hosts/children section" do
+      write(File.join(root, "inventory.yml"), "all:\n  children:\n    web:\n      children: [web]\n")
+
+      assert_raises_message(Exception, /Invalid "children" entry for "web" group, requires a dictionary/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      end
+
+      write(File.join(root, "inventory.yml"), "all:\n  children:\n    web:\n      hosts: [h1]\n")
+
+      assert_raises_message(Exception, /Invalid "hosts" entry for "web" group, requires a dictionary/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      end
+    end
+
+    it "refuses a host var value that is not a mapping" do
+      write(File.join(root, "inventory.yml"), "all:\n  hosts:\n    h1: \"oops\"\n")
+
+      assert_raises_message(Exception, /Invalid data from file, expected dictionary/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      end
+    end
+
+    it "treats a falsy host var value as no vars" do
+      write(File.join(root, "inventory.yml"), <<-YAML)
+        all:
+          hosts:
+            h1: []
+            h2: 0
+            h3: ""
+            h4: false
+        YAML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+
+      %w[h1 h2 h3 h4].each do |name|
+        inventory.hosts[name].vars.empty?.must_equal(true)
+      end
+    end
+  end
+
+    end
+  end
+
   describe "host-pattern wildcard matching (fnmatch semantics)" do
     it "matches a trailing * over literal dots" do
       inventory = build_pattern_inventory
