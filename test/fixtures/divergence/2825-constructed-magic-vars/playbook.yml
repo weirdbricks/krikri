@@ -1,0 +1,28 @@
+- hosts: all
+  gather_facts: false
+  order: sorted
+  tasks:
+    - name: composed inventory_hostname
+      ansible.builtin.debug:
+        var: me
+    - name: composed inventory_hostname_short
+      ansible.builtin.debug:
+        var: me_short
+    - name: composed group_names
+      ansible.builtin.debug:
+        var: grp
+    - name: composed inventory_dir
+      ansible.builtin.debug:
+        var: idir
+    - name: composed inventory_file
+      ansible.builtin.debug:
+        var: ifile
+    - name: composed ansible_host is undefined
+      ansible.builtin.debug:
+        msg: "{{ ah | default('UNDEFINED') }}"
+    - name: composed groups is undefined
+      ansible.builtin.debug:
+        msg: "{{ grps | default('UNDEFINED') }}"
+    - name: group membership
+      ansible.builtin.debug:
+        var: group_names

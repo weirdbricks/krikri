@@ -1,0 +1,24 @@
+plugin: constructed
+strict: false
+compose:
+  me: inventory_hostname
+  me_short: inventory_hostname_short
+  grp: group_names
+  idir: inventory_dir
+  ifile: inventory_file
+  ah: ansible_host
+  grps: groups
+groups:
+  by_me: inventory_hostname == 'app1'
+  by_short: inventory_hostname_short == 'web'
+  by_grp: "'app' in group_names"
+  by_dir: inventory_dir is defined
+  no_ah: ansible_host is undefined
+  no_grps: groups is undefined
+keyed_groups:
+  - key: inventory_hostname
+    prefix: k
+  - key: group_names
+    prefix: kg
+  - key: groups
+    prefix: kx

@@ -1,0 +1,125 @@
+
+PLAY [all] *********************************************************************
+
+TASK [composed inventory_hostname] *********************************************
+ok: [app1] => {
+    "me": "app1"
+}
+ok: [web.example.com] => {
+    "me": "web.example.com"
+}
+
+TASK [composed inventory_hostname_short] ***************************************
+ok: [app1] => {
+    "me_short": "app1"
+}
+ok: [web.example.com] => {
+    "me_short": "web"
+}
+
+TASK [composed group_names] ****************************************************
+ok: [app1] => {
+    "grp": [
+        "app"
+    ]
+}
+ok: [web.example.com] => {
+    "grp": [
+        "app"
+    ]
+}
+
+TASK [composed inventory_dir] **************************************************
+ok: [app1] => {
+    "idir": "<WORK>/inventory.ini"
+}
+ok: [web.example.com] => {
+    "idir": "<WORK>/inventory.ini"
+}
+
+TASK [composed inventory_file] *************************************************
+ok: [app1] => {
+    "ifile": "<WORK>/inventory.ini/00-hosts.ini"
+}
+ok: [web.example.com] => {
+    "ifile": "<WORK>/inventory.ini/00-hosts.ini"
+}
+
+TASK [composed ansible_host is undefined] **************************************
+ok: [app1] => {
+    "msg": "UNDEFINED"
+}
+ok: [web.example.com] => {
+    "msg": "UNDEFINED"
+}
+
+TASK [composed groups is undefined] ********************************************
+ok: [app1] => {
+    "msg": "UNDEFINED"
+}
+ok: [web.example.com] => {
+    "msg": "UNDEFINED"
+}
+
+TASK [group membership] ********************************************************
+ok: [app1] => {
+    "group_names": [
+        "app",
+        "by_dir",
+        "by_grp",
+        "by_me",
+        "k_app1",
+        "kg_app",
+        "no_ah",
+        "no_grps"
+    ]
+}
+ok: [web.example.com] => {
+    "group_names": [
+        "app",
+        "by_dir",
+        "by_grp",
+        "by_short",
+        "k_web_example_com",
+        "kg_app",
+        "no_ah",
+        "no_grps"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+app1                       : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+web.example.com            : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to parse inventory with 'auto' plugin: Failed to parse '<WORK>/inventory.ini/02-constructed-strict.yml': Could not set grps for host app1: 'groups' is undefined
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Failed to parse '<WORK>/inventory.ini/02-constructed-strict.yml'.
+Origin: <inventory plugin 'auto' with source '<WORK>/inventory.ini/02-constructed-strict.yml'>
+
+<<< caused by >>>
+
+Could not set grps for host app1: 'groups' is undefined
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/inventory.ini/02-constructed-strict.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/inventory.ini/02-constructed-strict.yml
+
+[WARNING]: Unable to parse <WORK>/inventory.ini/02-constructed-strict.yml as an inventory source

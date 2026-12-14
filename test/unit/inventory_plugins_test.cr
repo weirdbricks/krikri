@@ -571,6 +571,112 @@ describe Krikri::InventoryPlugins do
       inventory.hosts["web1"].vars["ansible_user"].as_s.must_equal("ec2-user")
     end
 
+    it "evaluates every constructed option with the host's magic vars" do
+      inventory = Krikri::Inventory.new
+      host = Krikri::Host.new("web1.example.com")
+      inventory.add_host(host)
+      inventory.get_or_create_group("all").add_host(host)
+      inventory.get_or_create_group("app").add_host(host)
+
+      # real's Constructable evaluates against Host#get_vars, which layers
+      # get_magic_vars() on top of the host's own vars (issue #2825).
+      doc = yaml_doc(<<-YAML)
+        plugin: constructed
+        compose:
+          me: inventory_hostname
+          me_short: inventory_hostname_short
+          grp: group_names
+        groups:
+          by_me: inventory_hostname == 'web1.example.com'
+          by_short: inventory_hostname_short == 'web1'
+          by_grp: "'app' in group_names"
+        keyed_groups:
+          - key: inventory_hostname_short
+            prefix: k
+        YAML
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+
+      vars = inventory.hosts["web1.example.com"].vars
+      vars["me"].as_s.must_equal("web1.example.com")
+      vars["me_short"].as_s.must_equal("web1")
+      # a compose result keeps its native type, as Templar.evaluate_expression
+      # returns it: the magic group list stays a list, never its repr
+      vars["grp"].as_a.map(&.as_s).must_equal(["app"])
+      inventory.hosts_in_group("by_me").map(&.name).must_equal(["web1.example.com"])
+      inventory.hosts_in_group("by_short").map(&.name).must_equal(["web1.example.com"])
+      inventory.hosts_in_group("by_grp").map(&.name).must_equal(["web1.example.com"])
+      inventory.groups.keys.must_include("k_web1")
+    end
+
+    it "lets the magic vars win over an inventory var of the same name" do
+      inventory = inventory_with_host
+      host = inventory.hosts["web1"]
+      inventory.get_or_create_group("app").add_host(host)
+      host.vars["inventory_hostname"] = JSON::Any.new("override")
+      host.vars["group_names"] = JSON.parse(["stale"].to_json)
+      doc = yaml_doc("plugin: constructed\ncompose:\n  me: inventory_hostname\n  grp: group_names\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+      inventory.hosts["web1"].vars["me"].as_s.must_equal("web1")
+      inventory.hosts["web1"].vars["grp"].as_a.map(&.as_s).must_equal(["app"])
+    end
+
+    it "exposes the declaring source as inventory_file and inventory_dir" do
+      inventory = inventory_with_host
+      source = File.join(root, "hosts.ini")
+      write(source, "")
+      inventory.hosts["web1"].inventory_source = source
+      doc = yaml_doc("plugin: constructed\ncompose:\n  ifile: inventory_file\n  idir: inventory_dir\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+      # real's add_host stamps both onto the host it creates
+      inventory.hosts["web1"].vars["ifile"].as_s.must_equal(source)
+      inventory.hosts["web1"].vars["idir"].as_s.must_equal(root)
+    end
+
+    it "leaves groups and playbook_dir undefined at constructed time" do
+      doc = yaml_doc(<<-YAML)
+        plugin: constructed
+        compose:
+          seen_groups: groups
+          seen_pdir: playbook_dir
+        groups:
+          no_groups: groups is undefined
+          no_pdir: playbook_dir is undefined
+        keyed_groups:
+          - key: groups
+            prefix: k
+        YAML
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      # neither is one of real's Host magic vars: compose skips them under
+      # strict: false and the is-defined tests still see them missing
+      inventory.hosts["web1"].vars.has_key?("seen_groups").must_equal(false)
+      inventory.hosts["web1"].vars.has_key?("seen_pdir").must_equal(false)
+      inventory.groups.keys.must_include("no_groups")
+      inventory.groups.keys.must_include("no_pdir")
+      inventory.groups.keys.wont_include("k_undefined")
+    end
+
+    it "keeps groups and keyed_groups on the post-compose group_names snapshot" do
+      inventory = inventory_with_host
+      inventory.get_or_create_group("app").add_host(inventory.hosts["web1"])
+      doc = yaml_doc(<<-YAML)
+        plugin: constructed
+        groups:
+          first: instance_type == 't3.micro'
+          second: "'first' in group_names"
+        keyed_groups:
+          - key: group_names
+            prefix: k
+        YAML
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory, doc)
+      # real hands both blocks one hostvars snapshot taken after compose and
+      # never refetches (fetch_hostvars=False), so a group this same source
+      # creates is invisible to its own conditions and keys.
+      inventory.groups.keys.must_include("first")
+      inventory.groups.keys.must_include("k_app")
+      inventory.groups.keys.wont_include("second")
+      inventory.groups.keys.wont_include("k_first")
+    end
+
     it "adds hosts to groups via condition-style groups" do
       doc = yaml_doc("plugin: constructed\ngroups:\n  micros: instance_type == 't3.micro'\n  bigs: instance_type == 'm5.large'\n")
       inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
