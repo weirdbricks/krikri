@@ -1,0 +1,4 @@
+plugin: constructed
+strict: false
+groups:
+  made_string_false: "{{ string_false }}"

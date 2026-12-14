@@ -9,6 +9,9 @@ require "./host"
 require "./conditional_evaluator"
 require "./variable_substitutor/expression_evaluator"
 require "./python_inventory_runner"
+require "./yaml_source_map"
+require "./task_executor/error_block"
+require "./task_executor/result_display"
 
 module Krikri
   # YAML-defined inventory plugins (`plugin: <name>` at the top level of an
@@ -52,7 +55,7 @@ module Krikri
       when "script"
         InventoryParser.parse_dynamic(path)
       when "constructed"
-        apply_constructed_options(existing || Inventory.new, doc)
+        apply_constructed_options(existing || Inventory.new, doc, path)
       when "aws_ec2"
         parse_aws_ec2(path, doc)
       else
@@ -124,7 +127,7 @@ module Krikri
         build_aws_ec2_hosts(inventory, xml, doc, region, path)
       end
 
-      apply_constructed_options(inventory, doc)
+      apply_constructed_options(inventory, doc, path)
       inventory
     end
 
@@ -311,7 +314,11 @@ module Krikri
     # `strict: false` (the default) skips the var/host an expression
     # failed on; `strict: true` must fail the whole source instead, which
     # is why every failure path below raises rather than swallowing.
-    def self.apply_constructed_options(inventory : Inventory, doc : YAML::Any) : Inventory
+    #
+    # *path* is the source file, used only to label the delimiters
+    # deprecation a templated `groups:` clause raises (its Origin is the
+    # clause's own YAML value token, like real's).
+    def self.apply_constructed_options(inventory : Inventory, doc : YAML::Any, path : String? = nil) : Inventory
       options = doc.as_h?
       return inventory unless options
 
@@ -324,7 +331,7 @@ module Krikri
       end
 
       options["groups"]?.try do |groups|
-        apply_constructed_groups(inventory, kept, groups, strict)
+        apply_constructed_groups(inventory, kept, groups, strict, path)
       end
 
       options["keyed_groups"]?.try do |keyed_groups|
@@ -402,8 +409,18 @@ module Krikri
     # undefined variable is false under the default strict: false and
     # fails the source under strict: true (real's
     # _add_host_to_composed_groups).
-    private def self.apply_constructed_groups(inventory : Inventory, hosts : Array(Host), groups : YAML::Any, strict : Bool) : Nil
+    private def self.apply_constructed_groups(inventory : Inventory, hosts : Array(Host), groups : YAML::Any, strict : Bool, path : String?) : Nil
       return unless group_hash = groups.as_h?
+      # Only needed to Origin the delimiters deprecation of a templated
+      # clause; a source that cannot be scanned prints no block rather than
+      # guessing a position.
+      source_map = path.try do |file|
+        begin
+          YamlSourceMap.scan(File.read(file))
+        rescue
+          nil
+        end
+      end
       group_hash.each do |group_name, conditions|
         group_name = group_name.to_s
         condition_list = conditions.as_a?.try(&.map(&.as_s)) || [conditions.as_s?].compact
@@ -411,7 +428,7 @@ module Krikri
         hosts.each do |host|
           matched = condition_list.any? do |condition|
             begin
-              constructed_group_condition(condition, host.vars, strict)
+              constructed_group_matched?(condition, host, strict, path, source_map, group_name)
             rescue ex : ConstructedError
               # real's own message is the conditional rejection itself; its
               # "Error while evaluating conditional" wrapper only covers a
@@ -432,25 +449,57 @@ module Krikri
       end
     end
 
-    # One `groups` clause through real's evaluate_conditional, which rejects
-    # the shapes this plugin must never render away (issue #2807): an empty
-    # clause, a condition whose delimiters span the WHOLE value (real renders
-    # it, then refuses the untrusted rendered string as an expression), and
-    # delimiters anywhere else (real compiles the raw text as a Jinja
-    # expression, so it is a syntax error). A one-span `{{ ... }}` clause is
-    # left to ConditionalEvaluator, which renders it without re-evaluating
-    # the rendered string as an expression.
-    private def self.constructed_group_condition(condition : String, vars : Hash(String, JSON::Any), strict : Bool) : Bool
+    # real's Templar.evaluate_conditional over one `groups:` clause. A clause
+    # that is one whole `{{ }}` template is templated first, so a rendered
+    # STRING is re-evaluated as an expression while a native value is the
+    # verdict itself (and deprecates the delimiters) - see
+    # ConditionalEvaluator#evaluate_all_template. Reading the raw delimiters
+    # as an expression made every such clause a truthy non-empty string, so a
+    # group real never creates was added for any render, the falsy ones
+    # included (issue #2812).
+    private def self.constructed_group_matched?(condition : String, host : Host, strict : Bool,
+                                                path : String?, source_map : YamlSourceMap?,
+                                                group_name : String) : Bool
       if ConditionalEvaluator.empty_conditional?(condition)
         raise ConstructedError.new(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
       end
+      if ConditionalEvaluator.all_template_conditional?(condition.strip)
+        return ConditionalEvaluator.evaluate_all_template(condition, host.vars, raise_undefined: strict) do
+          emit_constructed_group_delimiters_deprecation(path, source_map, group_name)
+        end
+      end
+      # Shapes real refuses without rendering anything (issue #2807): the
+      # delimiters span the whole value (the rendered string is then an
+      # untrusted expression) or sit anywhere else (a raw-text compile).
       if ConditionalEvaluator.multi_span_template_conditional?(condition)
         raise ConstructedError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
       end
       if message = ConditionalEvaluator.template_delimiter_error(condition)
         raise ConstructedError.new(message)
       end
-      ConditionalEvaluator.evaluate(condition, vars, raise_undefined: strict)
+      ConditionalEvaluator.evaluate(condition, host.vars, raise_undefined: strict)
+    end
+
+    # ansible-core's conditional-as-template deprecation for a `groups:`
+    # clause rendered to a NON-string value (a string result is the
+    # `{{ cexpr }}` indirection and warns for nothing), Origin'd at the
+    # clause's own YAML value token. `groups/<key>` is the source map's path
+    # for that token, so the label matches real's `file:line:column` and the
+    # excerpt beneath it. Deduped by full block text, like every other
+    # Display deprecation: a clause evaluated per host prints once, while
+    # two sources naming the same clause each print their own.
+    @@constructed_group_delimiters_deprecations = Set(String).new
+
+    private def self.emit_constructed_group_delimiters_deprecation(path : String?, source_map : YamlSourceMap?, group_name : String) : Nil
+      return unless path
+      return unless pos = source_map.try(&.at?("groups/#{group_name}"))
+      origin = ErrorBlock.origin_context(File.expand_path(path), pos[0], pos[1])
+      # The caret line's own newline plus the footer this deprecation ends
+      # with: both survive the chomp/split below as the one blank line real
+      # prints after the block.
+      text = ConditionalEvaluator::DELIMITERS_DEPRECATION_HEADER + origin + "\n\n"
+      ResultDisplay.emit_or_defer_deprecation(
+        @@constructed_group_delimiters_deprecations, text, text.chomp.split('\n'))
     end
 
     # One `keyed_groups` entry with its options already defaulted.

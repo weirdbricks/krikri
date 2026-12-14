@@ -545,7 +545,7 @@ module Krikri
             if constructed_doc
               # Only the sources that parsed BEFORE this one count, the same
               # processed_sources view the directory path records (#2811).
-              apply_constructed_source(merged, constructed_doc, adjacent_dirs.compact)
+              apply_constructed_source(merged, constructed_doc, adjacent_dirs.compact, source)
             else
               merge_inventory(merged, parsed)
             end
@@ -862,7 +862,7 @@ module Krikri
           inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged, prior_groups: directory_prior)
           failures.try &.concat(source_failures)
           if inventory
-            apply_constructed_source(merged, doc, processed_dirs)
+            apply_constructed_source(merged, doc, processed_dirs, source)
             parsed_any = true
             processed_dirs << path
           end
@@ -908,7 +908,10 @@ module Krikri
     #
     # All of it is merged for this step only and rolled back afterwards -
     # see restore_constructed_layer.
-    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any, source_dirs : Array(String)) : Nil
+    #
+    # *source* is the constructed file's own path, used only to place the
+    # conditional-as-template deprecation's Origin (issue #2812).
+    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any, source_dirs : Array(String), source : String) : Nil
       before = snapshot_host_vars(inventory)
       host_groups = constructed_host_groups(inventory)
       apply_constructed_inline_group_vars(inventory, host_groups)
@@ -921,7 +924,7 @@ module Krikri
         apply_constructed_host_vars_files(inventory, source_dirs)
       end
       after_groups = snapshot_host_vars(inventory)
-      InventoryPlugins.apply_constructed_options(inventory, doc)
+      InventoryPlugins.apply_constructed_options(inventory, doc, source)
       restore_constructed_layer(inventory, before, after_groups)
     end
 

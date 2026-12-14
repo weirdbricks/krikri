@@ -1,0 +1,31 @@
+
+PLAY [all] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [app1] => {
+    "group_names": [
+        "app",
+        "made_string_true"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+app1                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/inventory.ini/01-constructed-default.yml:4:9
+
+2 strict: false
+3 groups:
+4   made: "{{ enabled | default(false) }}"
+          ^ column 9
+
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/inventory.ini/04-constructed-number.yml:4:16
+
+2 strict: false
+3 groups:
+4   made_number: "{{ number }}"
+                 ^ column 16
+
