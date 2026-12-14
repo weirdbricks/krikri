@@ -1313,11 +1313,13 @@ module Krikri
       # Ansible's uniform miss wording (verified live against
       # ansible-core 2.19.11 for dict/list/str/int/NoneType/bool nodes,
       # string and int keys, first level and walk alike). The key is
-      # quoted iff it was a string - Python's own AttributeError message
-      # convention, which the marker surfaces verbatim.
+      # shown as Python's repr() of the getitem argument - repr of a
+      # string quotes it, and a container key (a dict item missing from
+      # the container, issue #2772) prints as `{'a': 1}`, never as
+      # Crystal's own `{"a" => JSON::Any(1)}` inspect form. The marker
+      # surfaces the text verbatim.
       def self.extract_miss_message(label : String, key : JSON::Any) : String
-        shown = key.as_s? ? "'#{key.as_s}'" : key.to_s
-        "object of type '#{label}' has no attribute #{shown}"
+        "object of type '#{label}' has no attribute #{ResultDisplay.python_repr(key)}"
       end
 
       # Python type name of a JSON node, for the miss wording.

@@ -1,0 +1,17 @@
+- name: attribute miss errors
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: extract miss names the container's python repr
+      debug:
+        msg: "{{ [{'a': 1}] | map('extract', {'a': 10}) | list }}"
+      ignore_errors: true
+    - name: sum attribute miss names the missing attribute
+      debug:
+        msg: "{{ [{'n': 1}, {'m': 2}] | sum(attribute='n') }}"
+      ignore_errors: true
+    - name: join of a non-iterable is the filter plugin failure
+      template:
+        src: join.j2
+        dest: "{{ playbook_dir }}/join.out"
+      ignore_errors: true

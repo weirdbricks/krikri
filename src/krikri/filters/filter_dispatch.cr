@@ -599,7 +599,25 @@ module Krikri
           # list-concatenation case already needs the split.
           attr = parse_kwarg(filter_args, "attribute")
           start_value = parse_kwarg_expr(filter_args, "start") || JSON::Any.new(0_i64)
-          items = as_array(value).map { |item| attr ? (item[attr]? || JSON::Any.new(nil)) : item }
+          items = as_array(value).map do |item|
+            if path = attr
+              # sum(attribute=) resolves a dotted path exactly like map's
+              # attribute form, and the reduction CONSUMES the value: an
+              # absent segment is Jinja2's strict undefined marker, so
+              # real 2.21.6 fails with "object of type 'dict' has no
+              # attribute 'n'" where a bare `item[attr]?` miss became a
+              # null this engine summed as 0 (and a non-dict item raised
+              # Crystal's own JSON arity error instead). The miss goes on
+              # the shared signal counter so the strict probe re-evaluates
+              # the span and owns the wording, the same route
+              # map/selectattr take (issue #2772).
+              found = dotted_attr_value(item, path)
+              KrikriJinja.note_miss if found.nil?
+              found || JSON::Any.new(nil)
+            else
+              item
+            end
+          end
 
           if start_value.raw.is_a?(Array)
             result = start_value.as_a.dup
