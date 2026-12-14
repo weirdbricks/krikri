@@ -1,0 +1,2 @@
+- import_playbook: a.yml
+  ansible.builtin.import_playbook: b.yml
