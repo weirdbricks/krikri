@@ -176,13 +176,30 @@ module Krikri
     FUNCTION_REPR = /(<function [A-Za-z_][A-Za-z0-9_]* at )0x[0-9a-f]+(>)/
     FUNCTION_ADDR = "<ADDR>"
 
+    # A connect to a blackholed TEST-NET-1 address (RFC 5737) fails one of
+    # two ways on the same host: the SYN goes unanswered until the bounded
+    # connect expires, which PyMySQL words as str(TimeoutError('timed out')),
+    # or the last hop answers at once with an ICMP unreachable, which reaches
+    # the message as the kernel errno's OSError text. Which one a run sees is
+    # not stable - the gateway's ICMP is intermittent, so two runs of the SAME
+    # engine on the SAME machine disagree (issue #2844: krikri's mysql corpus
+    # cases alternated between "(timed out)" and "([Errno 113] No route to
+    # host)" against a recording that saw the other one). Only those
+    # parenthesized tails are replaced, and only inside the 2003
+    # connect-failure wording: a stable failure such as a refused port
+    # ([Errno 111]) still compares, and an EMPTY tail (the message loss this
+    # same issue fixed) still fails.
+    MYSQL_CONNECT_TAIL       = /(Can't connect to MySQL server on '[^']*' )\((?:timed out|\[Errno (?:101|110|113)\] [^)]*)\)/
+    MYSQL_CONNECT_TAIL_LABEL = "(<MYSQL_CONNECT_RACE>)"
+
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
     # boolean enumeration and the available-algorithms list, blank the
     # command timing values, mask npm's
     # debug-log stamp, mask apt's package-cache mtime, mask rsync's racy
     # sender error classification and the result rc that carries it, mask the
     # file a `validate:` command was handed, mask the per-task
-    # staging directory (and the home it sits under) and hide the recording
+    # staging directory (and the home it sits under), mask a blackholed
+    # MySQL connect's two possible failure tails and hide the recording
     # machine's name. A transcript can name the case directory dozens of times
     # (Origin blocks, `included:` lines, every copied role path) and each run
     # happens in a fresh directory, so the path is the one path that cannot be
@@ -199,6 +216,9 @@ module Krikri
       end
       text = text.gsub(RSYNC_SENDER_RC) do |_match, captures|
         %(#{captures[1]}"rc": #{RSYNC_SENDER_RC_LABEL})
+      end
+      text = text.gsub(MYSQL_CONNECT_TAIL) do |_match, captures|
+        "#{captures[1]}#{MYSQL_CONNECT_TAIL_LABEL}"
       end
       text = text.gsub(TIMING_FIELD) do |_match, captures|
         "#{captures[1]}#{TIME}#{captures[2]}"

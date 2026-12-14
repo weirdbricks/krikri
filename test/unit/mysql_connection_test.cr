@@ -495,8 +495,9 @@ describe Krikri::PluginHelpers::MysqlConnection do
 
   describe ".connect_error_detail" do
     NO_SOCKET = ->(_path : String) { false }
-    REFUSED   = ->(_host : String, _port : String) { Errno::ECONNREFUSED.value.as(Int32?) }
-    NO_PROBE  = ->(_host : String, _port : String) { nil.as(Int32?) }
+    REFUSED   = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new(errno: Errno::ECONNREFUSED.value) }
+    NO_PROBE  = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new }
+    TIMED_OUT = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new(timed_out: true) }
 
     it "words a missing default socket the way libmariadb does (issue #1563)" do
       # Real's live capture with python3-mysqldb installed and mariadb not
@@ -522,7 +523,7 @@ describe Krikri::PluginHelpers::MysqlConnection do
 
     it "words a refused TCP connect the way PyMySQL does (live-verified)" do
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
-        login_host: "127.0.0.1", mysqldb: false, tcp_errno: REFUSED
+        login_host: "127.0.0.1", mysqldb: false, tcp_probe: REFUSED
       ).must_equal(%((2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")))
     end
 
@@ -533,23 +534,23 @@ describe Krikri::PluginHelpers::MysqlConnection do
     end
 
     it "renders Python's gaierror text for a host that does not resolve" do
-      unresolvable = ->(_host : String, _port : String) { -2.as(Int32?) }
+      unresolvable = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new(errno: -2) }
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
-        login_host: "nosuchhost.invalid", mysqldb: false, tcp_errno: unresolvable
+        login_host: "nosuchhost.invalid", mysqldb: false, tcp_probe: unresolvable
       ).must_equal(%((2003, "Can't connect to MySQL server on 'nosuchhost.invalid' ([Errno -2] Name or service not known)")))
     end
 
     it "words libmysql's TCP failure with the bare errno, and stays silent when it is unknown" do
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
-        login_host: "db.example.com", mysqldb: true, tcp_errno: REFUSED
+        login_host: "db.example.com", mysqldb: true, tcp_probe: REFUSED
       ).must_equal(%((2003, "Can't connect to MySQL server on 'db.example.com' (111)")))
       # CR_UNKNOWN_HOST's text is not verified here, and a probe that
       # learned nothing gives none either - both keep the old empty tail.
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
-        login_host: "db.example.com", mysqldb: true, tcp_errno: NO_PROBE
+        login_host: "db.example.com", mysqldb: true, tcp_probe: NO_PROBE
       ).must_be_nil
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
-        login_host: "db.example.com", mysqldb: false, tcp_errno: NO_PROBE
+        login_host: "db.example.com", mysqldb: false, tcp_probe: NO_PROBE
       ).must_be_nil
     end
 
@@ -557,20 +558,38 @@ describe Krikri::PluginHelpers::MysqlConnection do
       # Real fails the task AT connect_timeout with
       #   (2003, "Can't connect to MySQL server on '192.0.2.1' (timed out)")
       # - str(TimeoutError('timed out')) as the parenthesized tail. The
-      # tcp_errno probe must not run at all: the connect already burned the
+      # probe must not run at all: the connect already burned the
       # task's timeout and a second one would double the failure latency.
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
-        login_host: "192.0.2.1", connect_timed_out: true, mysqldb: false, tcp_errno: NO_PROBE
+        login_host: "192.0.2.1", connect_timed_out: true, mysqldb: false, tcp_probe: NO_PROBE
       ).must_equal(%((2003, "Can't connect to MySQL server on '192.0.2.1' (timed out)")))
       # The MySQLdb connector's timeout wording is not verified; it keeps
       # the probe (and the empty tail when the probe learns nothing).
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
-        login_host: "192.0.2.1", connect_timed_out: true, mysqldb: true, tcp_errno: NO_PROBE
+        login_host: "192.0.2.1", connect_timed_out: true, mysqldb: true, tcp_probe: NO_PROBE
       ).must_be_nil
       # A refused connect is not a timed-out one: the probe decides the tail.
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
-        login_host: "127.0.0.1", connect_timed_out: false, mysqldb: false, tcp_errno: REFUSED
+        login_host: "127.0.0.1", connect_timed_out: false, mysqldb: false, tcp_probe: REFUSED
       ).must_equal(%((2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")))
+    end
+
+    it "keeps the driver's message when the shard loses the timeout marker (issue #2844)" do
+      # crystal-mysql rescues every IO::Error - a connect the kernel refused
+      # at once as well as the connect_timeout expiry - into a bare
+      # DB::ConnectionRefused, so the marker is sometimes gone. The probe
+      # repeats the bounded dial: if the target still blackholes the SYN,
+      # that dial expires at the same deadline and the tail is the timeout
+      # wording, never an empty one.
+      Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
+        login_host: "192.0.2.1", connect_timed_out: false, mysqldb: false, tcp_probe: TIMED_OUT
+      ).must_equal(%((2003, "Can't connect to MySQL server on '192.0.2.1' (timed out)")))
+      # An unreachable route answers at once instead: the tail names that
+      # errno the way real's driver words the same OSError.
+      unreachable = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new(errno: Errno::EHOSTUNREACH.value) }
+      Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
+        login_host: "192.0.2.1", connect_timed_out: false, mysqldb: false, tcp_probe: unreachable
+      ).must_equal(%((2003, "Can't connect to MySQL server on '192.0.2.1' ([Errno 113] No route to host)")))
     end
   end
 

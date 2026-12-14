@@ -65,6 +65,24 @@ describe "divergence transcript" do
       .wont_equal(Krikri::DivergenceTranscript.normalize(first, ""))
   end
 
+  it "masks the two failure tails a blackholed MySQL connect can produce (issue #2844)" do
+    # A bounded connect to a TEST-NET-1 address either expires (PyMySQL's
+    # "(timed out)") or is refused at once by an ICMP unreachable, and which
+    # one happens changes between two runs of the same engine on the same
+    # host, so both spellings - plain and JSON-escaped - normalize the same.
+    timed_out = %(fatal: [localhost]: FAILED! => {"msg": "Exception message: (2003, \\"Can't connect to MySQL server on '192.0.2.1' (timed out)\\")"}\n)
+    unreachable = %(fatal: [localhost]: FAILED! => {"msg": "Exception message: (2003, \\"Can't connect to MySQL server on '192.0.2.1' ([Errno 113] No route to host)\\")"}\n)
+    normalized = Krikri::DivergenceTranscript.normalize(timed_out, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(unreachable, ""))
+    normalized.must_include(%("Exception message: (2003, \\"Can't connect to MySQL server on '192.0.2.1' (<MYSQL_CONNECT_RACE>)\\")))
+    # A stable failure stays in the transcript, and so does the empty tail the
+    # message-loss bug left behind.
+    refused = %("Exception message: (2003, \\"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\\")"\n)
+    Krikri::DivergenceTranscript.normalize(refused, "").must_equal(refused)
+    empty = %("Exception message: (2003, \\"Can't connect to MySQL server on '192.0.2.1' )"\n)
+    Krikri::DivergenceTranscript.normalize(empty, "").must_equal(empty)
+  end
+
   it "sorts the boolean enumeration, whose order real randomizes per process" do
     # convert_bool iterates a frozenset, so two real ansible runs disagree on
     # this tail; sorting is what makes a recording and its replays comparable.

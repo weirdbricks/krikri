@@ -459,22 +459,31 @@ module Krikri
       #   does not resolve.
       #
       # The errno is re-derived rather than read off `ex` because
-      # crystal-mysql raises DB::ConnectionRefused with no message at all
-      # (mysql/connection.cr drops the underlying IO::Error); `exists` and
-      # `tcp_errno` are injectable for tests. nil means the errno could not
-      # be established (an unresolvable host through the MySQLdb wording,
-      # whose CR_UNKNOWN_HOST text is not verified here, or a connect that
-      # never answered), and the caller keeps its previous empty tail.
+      # crystal-mysql raises DB::ConnectionRefused with no message at all for
+      # any IO::Error (mysql/connection.cr drops the underlying error, and with
+      # it the errno), so the failed dial has to be repeated once to learn
+      # what the kernel said. `exists` and `tcp_probe` are injectable for
+      # tests.
+      #
+      # The probe repeats the dial with the SAME deadline the driver had (the
+      # task's connect_timeout, capped by PROBE_TIMEOUT), so it distinguishes
+      # the two ways real's own single bounded connect fails, both
+      # live-verified against ansible-core 2.21.6 on a target that answers
+      # either way (issue #2844):
+      #   (2003, "Can't connect to MySQL server on '<host>' (timed out)")
+      #     - the SYN went unanswered until the deadline expired,
+      #       PyMySQL's str(TimeoutError('timed out'));
+      #   (2003, "Can't connect to MySQL server on '<host>' ([Errno 113] No
+      #   route to host)")
+      #     - the kernel refused it at once, Python's OSError text.
+      # A probe that learns neither (the port came back up between the failed
+      # dial and this one) leaves the tail empty, as before.
       #
       # `connect_timed_out` (the shard's connect-timeout marker: its
       # ConnectionRefused carries the IO::TimeoutError as its cause) short-
       # circuits the probe for the PyMySQL wording real words a connect
-      # timeout with (live-verified vs ansible-core 2.21.6, issue #1961):
-      #   (2003, "Can't connect to MySQL server on '<host>' (timed out)")
-      # - Python's str(TimeoutError('timed out')) as the parenthesized
-      # tail. The MySQLdb connector's own timeout wording is not verified
-      # here, so that branch keeps the probe (and its empty tail when the
-      # probe learns nothing).
+      # timeout with. The MySQLdb connector's own timeout wording is not
+      # verified here, so that branch keeps the probe.
       def self.connect_error_detail(
         login_host : String? = nil,
         login_port : String? = nil,
@@ -482,9 +491,10 @@ module Krikri
         config_file : String? = nil,
         os_family : String? = nil,
         connect_timed_out : Bool = false,
+        connect_timeout : Time::Span? = nil,
         mysqldb : Bool = mysqldb_connector_on_host?,
         exists : String -> Bool = ->(path : String) { File.exists?(path) },
-        tcp_errno : String, String -> Int32? = ->(host : String, port : String) { tcp_connect_errno(host, port) },
+        tcp_probe : String, String -> ConnectProbe = ->(host : String, port : String) { tcp_connect_probe(host, port, connect_timeout) },
       ) : String?
         # Python truthiness throughout: PyMySQL's `host or "localhost"`
         # and mysql_connect's `if module.params['login_unix_socket']:`.
@@ -492,7 +502,7 @@ module Krikri
         return tcp_timeout_detail(host) if connect_timed_out && !mysqldb
         socket = error_dial_socket(login_host, login_unix_socket, config_file, os_family, mysqldb, exists)
         return socket_failure_detail(socket, host, mysqldb, exists) if socket
-        tcp_failure_detail(host, login_port || "3306", mysqldb, tcp_errno)
+        tcp_failure_detail(host, mysqldb, tcp_probe.call(host, login_port || "3306"))
       end
 
       # The 2003 wording for a connect that outlived connect_timeout.
@@ -528,10 +538,28 @@ module Krikri
         %((2003, "Can't connect to MySQL server on '#{host}' (#{python_errno_text(errno)})"))
       end
 
-      # The 2003 wording for a failed TCP dial, or nil when the errno could
-      # not be established (see #connect_error_detail).
-      def self.tcp_failure_detail(host : String, port : String, mysqldb : Bool, tcp_errno : String, String -> Int32?) : String?
-        errno = tcp_errno.call(host, port) || return nil
+      # What the probe connect established about a dial that already failed:
+      # `errno` is the kernel's answer (Python's OSError text follows), and
+      # `timed_out` is a connect that outlived the driver's own deadline,
+      # which PyMySQL words as str(TimeoutError('timed out')). Neither one
+      # means the probe learned nothing - the port came back up between the
+      # failed dial and this one - and only then does the tail stay empty.
+      record ConnectProbe, errno : Int32? = nil, timed_out : Bool = false
+
+      # Upper bound on the connect-failure probe. Real's driver waits its own
+      # connect_timeout (30s by default) before it words a bounded connect as
+      # timed out; the probe only has to learn WHICH way the target fails, so
+      # it uses the task's deadline when that is shorter and never waits
+      # longer than this.
+      PROBE_TIMEOUT = 3.seconds
+
+      # The 2003 wording for a failed TCP dial, or nil when the probe learned
+      # nothing (see #connect_error_detail).
+      def self.tcp_failure_detail(host : String, mysqldb : Bool, probe : ConnectProbe) : String?
+        # MySQLdb's own timeout wording is not verified here, so it keeps the
+        # probe and its empty tail when the deadline expired.
+        return (mysqldb ? nil : tcp_timeout_detail(host)) if probe.timed_out
+        errno = probe.errno || return nil
         return nil if mysqldb && errno < 0
         return %((2003, "Can't connect to MySQL server on '#{host}' (#{errno})")) if mysqldb
         %((2003, "Can't connect to MySQL server on '#{host}' (#{python_errno_text(errno)})"))
@@ -550,20 +578,39 @@ module Krikri
       EAI_NONAME_ERRNO  = -2
       EAI_SERVICE_ERRNO = -8
 
-      # The kernel errno of a fresh connect, or EAI_NONAME when the host does
-      # not resolve, or nil when the probe learned nothing (the target
-      # blackholed the SYN). A service getaddrinfo refuses never reaches a
+      # The probe's deadline: the task's own connect_timeout, capped by
+      # PROBE_TIMEOUT.
+      private def self.probe_deadline(connect_timeout : Time::Span?) : Time::Span
+        return PROBE_TIMEOUT unless timeout = connect_timeout
+        timeout < PROBE_TIMEOUT ? timeout : PROBE_TIMEOUT
+      end
+
+      # Repeats a failed dial to learn what the kernel said (see
+      # #connect_error_detail). The errno of a fresh connect, or EAI_NONAME
+      # when the host does not resolve, or a deadline expiry, or nothing when
+      # the port came back up. A service getaddrinfo refuses never reaches a
       # socket in Python, so EAI_SERVICE is reported without a dial (issues
       # #1977, #1979).
-      private def self.tcp_connect_errno(host : String, port : String) : Int32?
-        return EAI_SERVICE_ERRNO if eai_service?(port)
+      private def self.tcp_connect_probe(host : String, port : String, connect_timeout : Time::Span?) : ConnectProbe
+        return ConnectProbe.new(errno: EAI_SERVICE_ERRNO) if eai_service?(port)
         dial = wire_port(port)
         begin
           Socket::Addrinfo.tcp(host, dial)
         rescue
-          return EAI_NONAME_ERRNO
+          return ConnectProbe.new(errno: EAI_NONAME_ERRNO)
         end
-        SocketConnect.probe_errno(host, dial.to_s, 3.seconds).try(&.value)
+        begin
+          SocketConnect.open(host, dial.to_s, probe_deadline(connect_timeout)).close
+          ConnectProbe.new
+        rescue IO::TimeoutError
+          ConnectProbe.new(timed_out: true)
+        rescue ex : Socket::ConnectError
+          ConnectProbe.new(errno: ex.os_error.as?(Errno).try(&.value))
+        rescue ::Socket::Addrinfo::Error
+          ConnectProbe.new(errno: EAI_NONAME_ERRNO)
+        rescue
+          ConnectProbe.new
+        end
       end
 
       private def self.python_errno_text(errno : Int32) : String
@@ -627,7 +674,19 @@ module Krikri
           config_file: params["config_file"]? || DEFAULT_OPTION_FILE,
           os_family: vars.try(&.["ansible_os_family"]?).try(&.as_s?),
           connect_timed_out: connect_timed_out,
+          # The deadline real's driver had, so the probe's own bounded dial
+          # fails the same way: a connect_timeout expiry there is an expiry
+          # here too (see #connect_error_detail).
+          connect_timeout: connect_timeout_span(params["connect_timeout"]?),
         )
+      end
+
+      # The task's connect_timeout as the driver would use it, defaulting to
+      # the argument spec's 30. An out-of-range value never reaches a connect
+      # (see CONNECT_TIMEOUT_RANGE_MSG), so it falls back to the same cap.
+      private def self.connect_timeout_span(raw : String?) : Time::Span?
+        seconds = python_int(raw || DEFAULT_CONNECT_TIMEOUT)
+        seconds && seconds > 0 ? seconds.seconds : nil
       end
 
       # The connection-failure wrapper mysql_db.py, mysql_query.py,
@@ -767,7 +826,7 @@ module Krikri
       # Int64. A service getaddrinfo refuses is EAI_SERVICE and never
       # reaches a listener: a connect to port 0 is always refused (bind(0)
       # picks an ephemeral port instead), so the placeholder fails the dial
-      # immediately while #tcp_connect_errno reports the getaddrinfo errno
+      # immediately while #tcp_connect_probe reports the getaddrinfo errno
       # real shows (issue #1977, #1979).
       def self.wire_port(raw : String?) : Int32
         return 3306 unless raw

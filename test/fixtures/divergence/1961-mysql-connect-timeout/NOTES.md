@@ -63,17 +63,33 @@ different one (CI installs `python3-pymysql`). Its wording - including the
 timed-out and range-failure tails - is pinned by the plugin specs instead
 (`mysql_connection_test.cr`; same reasoning as 1962).
 
-The blackholed address is load-bearing: a host where 192.0.2.1:3306 answers
-fast (refused or open) would word the tail with its own errno and fail the
-replay. The unix-socket connect timeout PyMySQL also sets
+The blackholed address is still what exercises the bound, but its failure
+mode is not stable: on this host the SYN towards 192.0.2.1:3306 usually goes
+unanswered (the connect expires) and now and then the last hop answers with
+an ICMP unreachable, so real's own tail alternates between `(timed out)` and
+`([Errno 113] No route to host)` between two runs of the SAME engine (issue
+#2844). The replay therefore normalizes exactly those two tails, inside the
+2003 wording only, to `(<MYSQL_CONNECT_RACE>)` (see
+`DivergenceTranscript::MYSQL_CONNECT_TAIL`); a stable failure like a refused
+port still compares, and an empty tail still fails. The unix-socket connect timeout PyMySQL also sets
 (`sock.settimeout(connect_timeout)` around the AF_UNIX connect) is NOT
 implemented: a unix-socket connect that outlives connect_timeout requires a
 listener with an exhausted accept backlog, which no reproducible corpus case
 can pin.
 
-`env.txt` carries the same two overrides as 1962 (PYTHONPATH for the driver
+`env.txt` carries the same overrides as 1962 (PYTHONPATH for the driver
 gate, ANSIBLE_DEPRECATION_WARNINGS=False for the _text shim and redirect
-deprecations).
+deprecations), plus `PYTHONWARNINGS=ignore` for the capture box's
+cryptography warning.
+
+Issue #2844 also fixed a message-loss race behind this case: crystal-mysql
+rescues every IO::Error - the connect_timeout expiry as well as a connect the
+kernel refuses at once - into a `DB::ConnectionRefused` with no message, so
+when the blackhole answered with an ICMP unreachable krikri's probe could
+learn nothing and print `Exception message: ` with an empty tail. The probe
+now repeats the bounded dial with the task's own deadline and words its
+expiry as `(timed out)` and its errno as Python's OSError text, matching
+whatever real's single dial saw.
 
 `expected.out` is real ansible-core 2.21.6's transcript, captured with
 `bin/krikri-capture-case` (never from krikri).
