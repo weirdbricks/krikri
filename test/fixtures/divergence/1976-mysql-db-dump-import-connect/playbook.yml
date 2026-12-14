@@ -1,17 +1,23 @@
 - hosts: localhost
   gather_facts: false
   # Issue #1976: real mysql_db.py calls mysql_connect() before any state
-  # branch, so state=dump/import (and their check-mode exit) fail at
-  # connect_timeout against a host whose SYN is blackholed (192.0.2.1, RFC
-  # 5737 TEST-NET-1). krikri's dump/import path shelled out to
-  # mysqldump/mysql without connecting, so it hung for the CLI's own
-  # OS-level connect timeout instead. Every task fails in the connect, so
-  # no mysqldump/mysql mutation can happen.
+  # branch, so state=dump/import (and their check-mode exit) fail at the
+  # connect against a host that cannot be reached. krikri's dump/import
+  # path shelled out to mysqldump/mysql without connecting, so it hung for
+  # the CLI's own OS-level connect timeout instead. Every task fails in the
+  # connect, so no mysqldump/mysql mutation can happen.
+  #
+  # The target is a closed local port, not a blackholed TEST-NET-1 address:
+  # a blackholed connect alternates between "(timed out)" and an ICMP
+  # unreachable's errno between runs of the SAME engine on the SAME host
+  # (issue #2844), so the recording could never replay byte for byte. A
+  # refused port fails the same way every time and still proves the
+  # connect happens before the CLI.
   tasks:
-    - name: mysql_db dump against a blackholed host
+    - name: mysql_db dump against a refused port
       mysql_db:
-        login_host: 192.0.2.1
-        login_port: 3306
+        login_host: 127.0.0.1
+        login_port: 33399
         login_user: dbuser
         login_password: s3cretpass
         connect_timeout: 1
@@ -20,10 +26,10 @@
         target: /tmp/krikri-1976-dump.sql
       ignore_errors: true
 
-    - name: mysql_db import against a blackholed host
+    - name: mysql_db import against a refused port
       mysql_db:
-        login_host: 192.0.2.1
-        login_port: 3306
+        login_host: 127.0.0.1
+        login_port: 33399
         login_user: dbuser
         login_password: s3cretpass
         connect_timeout: 1
@@ -32,10 +38,10 @@
         target: /tmp/krikri-1976-import.sql
       ignore_errors: true
 
-    - name: mysql_db dump check mode against a blackholed host
+    - name: mysql_db dump check mode against a refused port
       mysql_db:
-        login_host: 192.0.2.1
-        login_port: 3306
+        login_host: 127.0.0.1
+        login_port: 33399
         login_user: dbuser
         login_password: s3cretpass
         connect_timeout: 1

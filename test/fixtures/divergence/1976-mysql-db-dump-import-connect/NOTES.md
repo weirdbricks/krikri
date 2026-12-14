@@ -1,18 +1,19 @@
 # 1976 - mysql_db dump/import never connected before shelling out
 
 - Issue: https://github.com/weirdbricks/krikri/issues/1976
-- Follow-up from #1961.
+- Follow-up from #1961. Fixture made environment-independent by #2844.
 
 ## What diverged
 
 Real `mysql_db.py` calls `mysql_connect(..., connect_timeout=connect_timeout)`
 before any state branch, so `state: dump`, `state: import` and their
-check-mode exits all fail against a host whose SYN is silently dropped
-(192.0.2.1, RFC 5737 TEST-NET-1), at that timeout:
+check-mode exits all fail at the connect, against any host that cannot be
+reached:
 
 ```
 unable to find <HOME>/.my.cnf. Exception message:
-(2003, "Can't connect to MySQL server on '192.0.2.1' (timed out)")
+(2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection
+refused)")
 ```
 
 krikri's dump/import path went straight to `mysqldump`/`mysql` without a
@@ -24,9 +25,20 @@ touching the server).
 
 All three tasks: dump, import and a check-mode dump. None can mutate
 anything, because the connect - and its failure - happens before the CLI
-runs. The blackholed host makes real's wrapper text host independent, the
-same way the 1961 case pins the present-state connect; `ignore_errors`
-keeps every wrapper in one transcript.
+runs. `ignore_errors` keeps every wrapper in one transcript.
+
+The target is `127.0.0.1:33399` (a closed local port, the same convention as
+1962), not a blackholed TEST-NET-1 address. A blackholed connect alternates
+between `(timed out)` and an ICMP unreachable's errno between two runs of the
+SAME engine on the same host (issue #2844), so the recording could only ever
+pin whichever one its own capture saw. A refused port fails identically on
+every run and still proves the connect happens before `mysqldump`/`mysql`:
+
+```
+unable to find <HOME>/.my.cnf. Exception message:
+(2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection
+refused)")
+```
 
 ## Known remaining differences (not this issue)
 

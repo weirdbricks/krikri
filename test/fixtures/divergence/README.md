@@ -126,6 +126,14 @@ the normalized transcript to `expected.out`. Capture rules:
     per process, so two consecutive real runs already disagree. Only the
     address is rewritten, to `<ADDR>`; the function name, the words around
     it and the rest of the chain are still compared.
+  - the parenthesized tail of a MySQL connect failure against a blackholed
+    TEST-NET-1 address, `(timed out)` vs `([Errno 113] No route to host)`
+    (issue #2844): the last hop's ICMP is intermittent, so the same real
+    engine alternates between them between two runs on the same host. Only
+    those tails are rewritten, to `(<MYSQL_CONNECT_RACE>)`, and only inside
+    the 2003 connect-failure wording: a stable errno such as a refused
+    port's `[Errno 111]` still compares, and an EMPTY tail (the message loss
+    #2844 fixed) still fails.
 - A case whose trigger lives in the RUNNING process's environment rather than in
   the play (issue #1643: the synchronize module's `get_bin_path` probe only fails
   when no rsync is on PATH, and the play's `environment:` keyword reaches only

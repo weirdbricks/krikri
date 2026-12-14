@@ -2,7 +2,7 @@
 PLAY [localhost] ***************************************************************
 
 TASK [mysql_query against a blackholed host] ***********************************
-[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '192.0.2.1' (timed out)")
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '192.0.2.1' (<MYSQL_CONNECT_RACE>)")
 Origin: <WORK>/playbook.yml:20:7
 
 18   # fails it in milliseconds with the ValueError text as the wrapper's tail.
@@ -10,11 +10,11 @@ Origin: <WORK>/playbook.yml:20:7
 20     - name: mysql_query against a blackholed host
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '192.0.2.1' (timed out)\")"}
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '192.0.2.1' (<MYSQL_CONNECT_RACE>)\")"}
 ...ignoring
 
 TASK [mysql_db against a blackholed host] **************************************
-[ERROR]: Task failed: Module failed: unable to find <WORK>/home/.my.cnf. Exception message: (2003, "Can't connect to MySQL server on '192.0.2.1' (timed out)")
+[ERROR]: Task failed: Module failed: unable to find <WORK>/home/.my.cnf. Exception message: (2003, "Can't connect to MySQL server on '192.0.2.1' (<MYSQL_CONNECT_RACE>)")
 Origin: <WORK>/playbook.yml:30:7
 
 28       ignore_errors: true
@@ -22,11 +22,11 @@ Origin: <WORK>/playbook.yml:30:7
 30     - name: mysql_db against a blackholed host
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find <WORK>/home/.my.cnf. Exception message: (2003, \"Can't connect to MySQL server on '192.0.2.1' (timed out)\")"}
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find <WORK>/home/.my.cnf. Exception message: (2003, \"Can't connect to MySQL server on '192.0.2.1' (<MYSQL_CONNECT_RACE>)\")"}
 ...ignoring
 
 TASK [mysql_variables against a blackholed host] *******************************
-[ERROR]: Task failed: Module failed: unable to find <WORK>/home/.my.cnf. Exception message: (2003, "Can't connect to MySQL server on '192.0.2.1' (timed out)")
+[ERROR]: Task failed: Module failed: unable to find <WORK>/home/.my.cnf. Exception message: (2003, "Can't connect to MySQL server on '192.0.2.1' (<MYSQL_CONNECT_RACE>)")
 Origin: <WORK>/playbook.yml:41:7
 
 39       ignore_errors: true
@@ -34,7 +34,7 @@ Origin: <WORK>/playbook.yml:41:7
 41     - name: mysql_variables against a blackholed host
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find <WORK>/home/.my.cnf. Exception message: (2003, \"Can't connect to MySQL server on '192.0.2.1' (timed out)\")"}
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find <WORK>/home/.my.cnf. Exception message: (2003, \"Can't connect to MySQL server on '192.0.2.1' (<MYSQL_CONNECT_RACE>)\")"}
 ...ignoring
 
 TASK [mysql_query with a zero connect_timeout] *********************************
