@@ -295,7 +295,13 @@ module Krikri
                               e.raw_message.matches?(/cannot slice KrikriJinja::(Strict)?Undefined\z/)
         return {nil, false} unless e.kind == KrikriJinja::ErrorKind::Undefined
         msg = e.raw_message
-        return {nil, false} if msg.includes?("has no element")
+        # Same decline as Krikri.strict_undefined_probe_message: the
+        # engine's plain container wording for a subscript miss is rewritten
+        # elsewhere, while a message naming ansible's own lazy container is
+        # a consumed filter marker and keeps that exact text (issue #2805).
+        if msg.includes?("has no element") && !msg.includes?(Krikri::LAZY_TEMPLATE_DICT_TYPE) && !msg.includes?(Krikri::LAZY_TEMPLATE_LIST_TYPE)
+          return {nil, false}
+        end
         return {nil, false} if msg.matches?(/has no attribute '\d+'\z/)
         # The engine's attribute-miss wording -> ansible-core's, empty
         # string key included (the lazy-dict shape, see

@@ -7431,38 +7431,161 @@ module Krikri
       (match = segment.match(/\A[A-Za-z_][A-Za-z0-9_]*/)) ? match[0] : ""
     end
 
-    # Whether a groupby result survives to the value's storage: the
-    # chain after `groupby(...)` must not transform the pairs away. A
-    # `| map(...)` (attribute extraction or per-item filter) and the
-    # scalar extractors (length/count/sum/join/first/last/min/max) turn
-    # every GroupTuple into something else, so Ansible's warning fires only
-    # for the shapes that keep the pairs (a bare result, select*/sort/
-    # reverse/list, indexing). Text-level approximation of Ansible's
-    # value-type check - verified for the debug: bare, map('first'),
-    # selectattr and set_fact shapes against 2.19.11.
+    # The shape a groupby chain hands to storage. do_groupby yields a LIST
+    # of GroupTuple pairs; indexing (or first/last) reaches ONE pair, and
+    # any further element access - `[0][0]`, `.0`, `.grouper`, `.list`,
+    # `first | first` - leaves the pair behind. Ansible's storage warning
+    # fires exactly when a pair is still there, so a value extracted from
+    # one does not warn (live-verified vs 2.21.6, issue #2805).
+    private enum GroupbyShape
+      Pairs
+      Pair
+      Other
+    end
+
+    # Whether a groupby result survives to the value's storage: walk the
+    # chain after each `groupby(...)` call and warn when it still yields a
+    # pair. A tail this walker cannot parse keeps the earlier text-level
+    # approximation: only a chain segment that clearly rebuilds the value
+    # (map and the scalar extractors) suppresses the warning.
     private def groupby_reaches_storage?(value : String) : Bool
       offset = 0
       while (rel = value.index("groupby(", offset))
-        start = rel
         offset = rel + 8
-        rest = value[(start + "groupby(".size)..]
-        depth = 1
-        close = nil
-        rest.each_char_with_index do |char, idx|
-          depth += 1 if char == '('
-          if char == ')' && (depth -= 1) == 0
-            close = idx
-            break
-          end
+        tail = groupby_chain_tail(value, rel) || next
+        case groupby_chain_shape(tail)
+        when GroupbyShape::Pairs, GroupbyShape::Pair then return true
+        when GroupbyShape::Other                     then next
+        else
+          return true unless tail.matches?(/\|\s*(map|length|count|sum|join|first|last|min|max)\b/)
         end
-        next unless close
-        after = rest[(close + 1)..]
-        after = after.split("}}").first
-        converted = after.matches?(/\|\s*(map|length|count|sum|join|first|last|min|max)\b/) ||
-                    after.includes?("}}")
-        return true unless converted
       end
       false
+    end
+
+    # The text a groupby call's chain continues with, up to the end of the
+    # enclosing `{{ }}` expression, or nil when the call is unterminated.
+    private def groupby_chain_tail(value : String, call_start : Int32) : String?
+      rest = value[(call_start + "groupby(".size)..]
+      depth = 1
+      close = nil
+      rest.each_char_with_index do |char, idx|
+        depth += 1 if char == '('
+        if char == ')' && (depth -= 1) == 0
+          close = idx
+          break
+        end
+      end
+      return nil unless close
+      rest[(close + 1)..].split("}}").first
+    end
+
+    # The shape the tail leaves, or nil when it uses syntax the walker does
+    # not model (the caller then falls back to the old approximation).
+    private def groupby_chain_shape(tail : String) : GroupbyShape?
+      shape = GroupbyShape::Pairs
+      index = 0
+      while index < tail.size
+        case tail[index]
+        when ' ', '\t', ')'
+          index += 1
+        when '|'
+          index += 1
+          while index < tail.size && tail[index].whitespace?
+            index += 1
+          end
+          name = tail[index..].match(/\A[A-Za-z_][A-Za-z0-9_.]*/).try(&.[0]) || return nil
+          index += name.size
+          index = groupby_skip_parens(tail, index) if index < tail.size && tail[index] == '('
+          shape = groupby_filter_shape(name, shape)
+        when '.'
+          index += 1
+          name = tail[index..].match(/\A[A-Za-z0-9_]+/).try(&.[0]) || return nil
+          index += name.size
+          shape = GroupbyShape::Other
+        when '['
+          close = groupby_bracket_close(tail, index) || return nil
+          content = tail[(index + 1)...close].strip
+          shape = groupby_index_shape(content, shape)
+          index = close + 1
+        else
+          return nil
+        end
+      end
+      shape
+    end
+
+    # A filter segment's effect: only a sequence filter keeps the pairs;
+    # first/last reach one pair, and anything else (map, a scalar extractor,
+    # attr) rebuilds the value. default only returns its input, so it keeps
+    # whatever shape it was given.
+    private def groupby_filter_shape(name : String, shape : GroupbyShape) : GroupbyShape
+      case shape
+      when GroupbyShape::Pairs
+        case name
+        when "first", "last"
+          GroupbyShape::Pair
+        when "default", "d", "list", "reverse", "sort", "unique", "groupby", "batch"
+          GroupbyShape::Pairs
+        else
+          name.starts_with?("select") || name.starts_with?("reject") ? GroupbyShape::Pairs : GroupbyShape::Other
+        end
+      when GroupbyShape::Pair
+        name == "default" || name == "d" ? GroupbyShape::Pair : GroupbyShape::Other
+      else
+        GroupbyShape::Other
+      end
+    end
+
+    # Indexing a pair sequence gives one pair, unless the subscript is a
+    # slice; indexing a pair's element leaves the pair.
+    private def groupby_index_shape(content : String, shape : GroupbyShape) : GroupbyShape
+      return GroupbyShape::Other unless shape.pairs?
+      content.includes?(':') ? GroupbyShape::Pairs : GroupbyShape::Pair
+    end
+
+    # The `]` matching the `[` at *open*, honoring nesting and quotes.
+    private def groupby_bracket_close(text : String, open : Int32) : Int32?
+      depth = 0
+      quote = nil
+      (open...text.size).each do |index|
+        char = text[index]
+        if quote
+          quote = nil if char == quote
+        else
+          case char
+          when '\'', '"' then quote = char
+          when '['       then depth += 1
+          when ']'
+            depth -= 1
+            return index if depth.zero?
+          end
+        end
+      end
+      nil
+    end
+
+    # The index just past the parenthesized argument list starting at *open*.
+    private def groupby_skip_parens(text : String, open : Int32) : Int32
+      depth = 0
+      quote = nil
+      index = open
+      while index < text.size
+        char = text[index]
+        if quote
+          quote = nil if char == quote
+        else
+          case char
+          when '\'', '"' then quote = char
+          when '('       then depth += 1
+          when ')'
+            depth -= 1
+            return index + 1 if depth.zero?
+          end
+        end
+        index += 1
+      end
+      index
     end
 
     # The module key's own line/col, by name (located) or the task's
