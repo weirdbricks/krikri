@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: copy a directory over the local connection
+      ansible.builtin.copy:
+        src: somedir/
+        dest: "{{ playbook_dir }}/out/"
+    - name: a check-mode directory copy never stages
+      ansible.builtin.copy:
+        src: somedir/
+        dest: "{{ playbook_dir }}/out-check/"
+      check_mode: true
