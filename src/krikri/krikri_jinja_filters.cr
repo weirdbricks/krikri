@@ -984,7 +984,10 @@ module Krikri
       KrikriJinja.compare_values(left, right)
     rescue ex : KrikriJinja::TemplateError
       detail = ex.raw_message.sub(/\Aline \d+: /, "")
-      if match = detail.match(/\Acannot compare ([\w:]+) and ([\w:]+)\z/)
+      # A dict/list operand's Crystal class carries its generic arguments
+      # ("Hash(String, JSON::Any)"), so the capture is the whole class text
+      # and the name mapper strips them.
+      if match = detail.match(/\Acannot compare (.+?) and (.+)\z/)
         raise KrikriJinja::TemplateError.new(
           PluginFailure.message("filter", filter_name,
             "'<' not supported between instances of '#{sort_comparison_type_name(match[1])}' and '#{sort_comparison_type_name(match[2])}'"), 0)
@@ -992,15 +995,19 @@ module Krikri
       raise ex
     end
 
+    # Python's TypeError names the operand's own class. Every list/dict
+    # ansible hands a filter is a lazy container, so a collection operand
+    # is named by that private class (live-verified vs 2.21.6 for both
+    # sort and groupby, issues #2729 and #2805).
     private def self.sort_comparison_type_name(crystal_class : String) : String
-      case name = crystal_class.split("::").last
+      case name = crystal_class.split('(').first.strip.split("::").last
       when "String", "Markup"              then "str"
       when "Int64", "Int32", "BigIntValue" then "int"
       when "Float64"                       then "float"
       when "Bool"                          then "bool"
-      when "Array"                         then "list"
+      when "Array"                         then "_AnsibleLazyTemplateList"
       when "TupleValue", "GroupTupleValue" then "tuple"
-      when "Hash"                          then "dict"
+      when "Hash"                          then "_AnsibleLazyTemplateDict"
       when "Nil"                           then "NoneType"
       else                                      name
       end
@@ -1326,6 +1333,11 @@ module Krikri
             PluginFailure.message("filter", "ansible.builtin.groupby",
               "sync_do_groupby() missing 1 required positional argument: 'attribute'"), 0)
         end
+        # Jinja's make_attrgetter keeps an INTEGER attribute as an integer
+        # path segment (Environment.getitem, not a string key lookup), so
+        # groupby(0) indexes into each item instead of looking for a "0"
+        # key (live-verified vs 2.21.6, issue #2805).
+        integer_attr = attribute.raw.as?(Int64)
         attr = attribute.raw.is_a?(String) ? attribute.raw.as(String) : KrikriJinja.stringify(attribute)
         # real's signature takes `default`, but ansible-core 2.21.6 never lets
         # it rescue a missing attribute: the lazy marker the lookup returns is
@@ -1339,7 +1351,17 @@ module Krikri
         # undefined strictness (live-verified: "object of type 'dict' has no
         # attribute 'n'").
         groupby_attr = ->(item : KrikriJinja::AnyValue) do
-          found = attr_path_lookup.call(item, attr, context)
+          found = if (index = integer_attr) && item.raw.is_a?(Hash)
+                    # A dict handed to the filter is ansible's lazy container,
+                    # and its integer lookup missing is Jinja's getitem
+                    # fallback: the marker names the CONTAINER's internal
+                    # class and says "has no element N" (live-verified vs
+                    # 2.21.6, issue #2805).
+                    context.undefined_named(index.to_s,
+                      "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element #{index}")
+                  else
+                    attr_path_lookup.call(item, attr, context)
+                  end
           if (undefined = found.raw).is_a?(KrikriJinja::Undefined) && !undefined.strict?
             strict = KrikriJinja::StrictUndefined.new(undefined.name, chainable: true)
             strict.hint = undefined.hint

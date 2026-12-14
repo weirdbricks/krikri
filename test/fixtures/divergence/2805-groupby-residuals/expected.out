@@ -1,0 +1,238 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [groupby integer attribute over dicts] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       - [1, 3]
+12   tasks:
+13     - name: groupby integer attribute over dicts
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12   tasks:
+13     - name: groupby integer attribute over dicts
+14       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: groupby integer attribute over dicts
+14       debug:
+15         msg: '{{ [{"a": 1}] | groupby(0) }}'
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0"}
+...ignoring
+
+TASK [groupby integer attribute over a dict variable] **************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: '{{ [{"a": 1}] | groupby(0) }}'
+16       ignore_errors: true
+17     - name: groupby integer attribute over a dict variable
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17     - name: groupby integer attribute over a dict variable
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: groupby integer attribute over a dict variable
+18       debug:
+19         msg: '{{ [d] | groupby(0) }}'
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element 0"}
+...ignoring
+
+TASK [groupby integer attribute over lists] ************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1,
+            [
+                [
+                    1,
+                    2
+                ],
+                [
+                    1,
+                    3
+                ]
+            ]
+        ]
+    ]
+}
+
+TASK [groupby a pair's grouper field] ******************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "a",
+            [
+                [
+                    "a",
+                    [
+                        {
+                            "n": "a",
+                            "v": 1
+                        }
+                    ]
+                ]
+            ]
+        ],
+        [
+            "b",
+            [
+                [
+                    "b",
+                    [
+                        {
+                            "n": "b",
+                            "v": 2
+                        }
+                    ]
+                ]
+            ]
+        ]
+    ]
+}
+
+TASK [groupby a pair's list field] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.groupby' failed: '<' not supported between instances of '_AnsibleLazyTemplateDict' and '_AnsibleLazyTemplateDict'
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       debug:
+26         msg: "{{ lod | groupby('n') | groupby('grouper') }}"
+27     - name: groupby a pair's list field
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26         msg: "{{ lod | groupby('n') | groupby('grouper') }}"
+27     - name: groupby a pair's list field
+28       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.groupby' failed: '<' not supported between instances of '_AnsibleLazyTemplateDict' and '_AnsibleLazyTemplateDict'
+Origin: <WORK>/playbook.yml:29:14
+
+27     - name: groupby a pair's list field
+28       debug:
+29         msg: "{{ lod | groupby('n') | groupby('list') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.groupby' failed: '<' not supported between instances of '_AnsibleLazyTemplateDict' and '_AnsibleLazyTemplateDict'"}
+...ignoring
+
+TASK [store a groupby result] **************************************************
+ok: [localhost]
+
+TASK [store one pair] **********************************************************
+ok: [localhost]
+
+TASK [store a pair through first] **********************************************
+ok: [localhost]
+
+TASK [store a pair's first element] ********************************************
+ok: [localhost]
+
+TASK [store a pair's grouper field] ********************************************
+ok: [localhost]
+
+TASK [store a pair element through first] **************************************
+ok: [localhost]
+
+TASK [register a module result] ************************************************
+changed: [localhost]
+
+TASK [store pairs grouped from a register] *************************************
+ok: [localhost]
+
+TASK [show the stored elements] ************************************************
+ok: [localhost] => {
+    "msg": "a a a"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
+[WARNING]: Type 'GroupTuple' is unsupported in variable storage, converting to 'list'.
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: groupby integer attribute over lists
+22       debug:
+23         msg: '{{ lol | groupby(0) }}'
+                ^ column 14
+
+[WARNING]: Type 'GroupTuple' is unsupported in variable storage, converting to 'list'.
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: groupby a pair's grouper field
+25       debug:
+26         msg: "{{ lod | groupby('n') | groupby('grouper') }}"
+                ^ column 14
+
+[WARNING]: Type 'GroupTuple' is unsupported in variable storage, converting to 'list'.
+Origin: <WORK>/playbook.yml:33:16
+
+31     - name: store a groupby result
+32       set_fact:
+33         pairs: "{{ lod | groupby('n') }}"
+                  ^ column 16
+
+[WARNING]: Type 'GroupTuple' is unsupported in variable storage, converting to 'list'.
+Origin: <WORK>/playbook.yml:36:15
+
+34     - name: store one pair
+35       set_fact:
+36         pair: "{{ (lod | groupby('n'))[0] }}"
+                 ^ column 15
+
+[WARNING]: Type 'GroupTuple' is unsupported in variable storage, converting to 'list'.
+Origin: <WORK>/playbook.yml:39:21
+
+37     - name: store a pair through first
+38       set_fact:
+39         first_pair: "{{ lod | groupby('n') | first }}"
+                       ^ column 21
+
+[WARNING]: Type 'GroupTuple' is unsupported in variable storage, converting to 'list'.
+Origin: <WORK>/playbook.yml:54:17
+
+52     - name: store pairs grouped from a register
+53       set_fact:
+54         rpairs: "{{ [r] | groupby('rc') }}"
+                   ^ column 17
+
