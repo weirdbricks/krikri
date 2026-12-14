@@ -1495,28 +1495,34 @@ module Krikri
     # recursion) - inventory vars + facts + registered vars + set_facts
     # covers every real-world hostvars[...] use seen so far.
     # playbook_dir / inventory_dir / inventory_file - Ansible's path
-    # magic vars, all three ABSOLUTE regardless of how the paths were
-    # spelled on the command line (verified against ansible-core 2.19.4
-    # with a relative playbook and a relative inventory run from a third
-    # directory). Roles use `playbook_dir` to reach files relative to the
-    # playbook rather than the working directory; without it, `{{
-    # playbook_dir }}` failed outright here ("'playbook_dir' is
-    # undefined") under strict module-arg templating.
+    # magic vars. playbook_dir and a file/directory-backed inventory's two
+    # paths are ABSOLUTE regardless of how they were spelled on the
+    # command line (verified against ansible-core 2.19.4 with a relative
+    # playbook and a relative inventory run from a third directory). A
+    # `-i web1,web2,` host-list keeps its string verbatim as
+    # inventory_file and has no inventory_dir (live-verified vs 2.21.6).
+    # Roles use `playbook_dir` to reach files relative to the playbook
+    # rather than the working directory; without it, `{{ playbook_dir }}`
+    # failed outright here ("'playbook_dir' is undefined") under strict
+    # module-arg templating.
     #
     # With no inventory, `inventory_dir`/`inventory_file` are left
     # UNDEFINED rather than set to empty strings - also verified against
     # Ansible - so a role's `inventory_file is defined` guard reads
-    # the same here. A DIRECTORY inventory sets `inventory_dir` to the
-    # directory itself and `inventory_file` to its single source file,
-    # leaving the latter undefined when several sources make "the"
-    # inventory file ambiguous.
+    # the same here.
     #
-    # Both of those shapes are handled here but not reachable yet: this
-    # engine's inventory loader defaults to `inventory.ini` instead of
-    # Ansible's implicit localhost when `-i` is omitted, and cannot
-    # load a directory of inventory sources at all (it tries to execute
-    # it as a dynamic inventory script). Those are separate, pre-existing
-    # gaps in the loader, not in these magic vars.
+    # Which values a host gets is PER HOST, not per run: real's
+    # InventoryData.add_host writes inventory_file/inventory_dir onto the
+    # host as ordinary vars when it is first added, from the source being
+    # parsed at that moment (inventory/data.py, "set to 'first source' in
+    # which host was encountered"). Two hosts from different `-i` sources
+    # therefore report their own source (issue #2792). Host#inventory_source
+    # carries that declaring source through the parse and merge; the
+    # `-i` path is only the fallback for a host that has none (an
+    # `add_host:` creation, a synthesized delegate, the ad-hoc CLI's
+    # synthetic host). This engine's inventory loader still defaults to
+    # `inventory.ini` instead of Ansible's implicit localhost when `-i`
+    # is omitted, a separate pre-existing loader gap.
     # The directory of the file the task lives in - Ansible's
     # `dirname(task.get_path())`, the last entry of the search stack.
     # Role-file tasks have no source_file stamp (role_loader passes
@@ -1536,19 +1542,44 @@ module Krikri
       nil
     end
 
-    private def apply_path_magic_vars(vars_context : Hash(String, JSON::Any)) : Nil
+    private def apply_path_magic_vars(vars_context : Hash(String, JSON::Any), host : Host) : Nil
       vars_context["playbook_dir"] = JSON::Any.new(File.expand_path(@playbook_dir))
 
+      # A value an inventory layer defines itself (a host_vars file
+      # setting inventory_file, say) wins over the declaring source here
+      # exactly as it wins in real, where add_host's value is an ordinary
+      # var the later vars-plugin layers overwrite.
+      file_set = vars_context.has_key?("inventory_file")
+      dir_set = vars_context.has_key?("inventory_dir")
+
+      if source = host.inventory_source
+        vars_context["inventory_file"] = JSON::Any.new(source) unless file_set
+        # ansible's basedir(): a directory source is its own dir, a file
+        # source yields its parent, and a host-list string has no file to
+        # derive one from - to_text(None) turns that into the literal
+        # string "None" (live-verified vs 2.21.6).
+        inventory_dir = if File.directory?(source)
+                          source
+                        elsif File.file?(source)
+                          File.dirname(source)
+                        else
+                          "None"
+                        end
+        vars_context["inventory_dir"] = JSON::Any.new(inventory_dir) unless dir_set
+        return
+      end
+
+      # No per-host source: fall back to the run's `-i` path.
       return unless path = @inventory_path
       absolute = File.expand_path(path)
 
       if File.directory?(absolute)
-        vars_context["inventory_dir"] = JSON::Any.new(absolute)
+        vars_context["inventory_dir"] = JSON::Any.new(absolute) unless dir_set
         sources = Dir.children(absolute).map { |child| File.join(absolute, child) }.select { |child| File.file?(child) }
-        vars_context["inventory_file"] = JSON::Any.new(sources.first) if sources.size == 1
+        vars_context["inventory_file"] = JSON::Any.new(sources.first) if !file_set && sources.size == 1
       else
-        vars_context["inventory_dir"] = JSON::Any.new(File.dirname(absolute))
-        vars_context["inventory_file"] = JSON::Any.new(absolute)
+        vars_context["inventory_dir"] = JSON::Any.new(File.dirname(absolute)) unless dir_set
+        vars_context["inventory_file"] = JSON::Any.new(absolute) unless file_set
       end
     end
 
@@ -1778,7 +1809,7 @@ module Krikri
       # which the engine consults BEFORE this resolver-backed value, so
       # the GROG.debug-variable idiom keeps seeing the controller's ENV.
       vars_context["environment"] = JSON::Any.new([] of JSON::Any) unless vars_context.has_key?("environment")
-      apply_path_magic_vars(vars_context)
+      apply_path_magic_vars(vars_context, host)
 
       # The play `connection:` keyword and the smart->ssh default below are
       # PlayContext state, which a delegate's set predates - see this
@@ -2092,7 +2123,7 @@ module Krikri
       # dict when no facts were ever gathered for the host (live-verified
       # vs 2.19.11), the gathered dict otherwise.
       entry["ansible_facts"] = JSON::Any.new(@facts[host.name]? ? facts_dict_for(host.name) : Hash(String, JSON::Any).new)
-      apply_path_magic_vars(entry)
+      apply_path_magic_vars(entry, host)
       if host.from_add_host?
         # Real's InventoryData.add_host writes inventory_file/inventory_dir
         # as None when there is no current inventory source - which is

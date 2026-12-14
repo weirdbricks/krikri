@@ -32,6 +32,16 @@ module Krikri
     # connection layer reads it from there), so this flag keeps the
     # distinction for the snapshot (issue #2290).
     property? connection_from_cli : Bool = false
+    # The inventory source that FIRST declared this host - the file whose
+    # parse created it, or the raw host-list string for `-i web1,web2,`.
+    # Ansible's InventoryData.add_host writes inventory_file/inventory_dir
+    # onto the host as ordinary vars at creation time and only for a host
+    # it does not already know (inventory/data.py, "set to 'first source'
+    # in which host was encountered"), so a later source declaring the same
+    # host does NOT move them (issue #2792). Held apart from #vars because
+    # task_executor's path magic vars read it per host rather than from the
+    # run-global -i value.
+    property inventory_source : String? = nil
     # The vault failure reason ("Decryption failed ...") of a
     # group_vars/host_vars file that applies to this host and no supplied
     # secret could open. ansible reads those vars lazily, when a play

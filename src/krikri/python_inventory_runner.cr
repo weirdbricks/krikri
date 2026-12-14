@@ -132,6 +132,12 @@ module Krikri
           if ansible_port = host.vars["ansible_port"]?
             host.port = ansible_port.as_i? || ansible_port.as_s?.try(&.to_i?) || host.port
           end
+          # The wrapper sets inventory.current_source the way
+          # InventoryManager does, so the host's own vars already carry
+          # the source that declared it - the per-host
+          # inventory_file/inventory_dir magic vars read it from here
+          # (issue #2792).
+          host.inventory_source = host.vars["inventory_file"]?.try(&.as_s?)
           inventory.add_host(host)
         end
       end

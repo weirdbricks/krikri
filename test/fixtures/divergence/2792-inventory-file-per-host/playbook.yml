@@ -1,0 +1,3 @@
+- hosts: all
+  gather_facts: false
+  tasks: [{debug: {msg: "{{ inventory_file }}|{{ inventory_dir }}"}}]
