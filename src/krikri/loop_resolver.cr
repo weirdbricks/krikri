@@ -151,13 +151,18 @@ module Krikri
     end
 
     # type(value).__name__ for the same types, as the plugin's TypeError
-    # reports it.
-    def self.sequence_term_type_name(value : JSON::Any) : String
+    # reports it. The tag on a number is a YAML-load artifact: an element
+    # the expression itself wrote (`{{ [1, 2] }}`) reaches the plugin as a
+    # plain Python int/float, while one read out of a YAML-sourced list
+    # (`{{ yaml_ints }}`) keeps `_AnsibleTaggedInt`/`_AnsibleTaggedFloat`
+    # (live-verified vs 2.21.6, issue #2810). Containers are the lazy
+    # template types either way, and bool/None are never tagged.
+    def self.sequence_term_type_name(value : JSON::Any, plain_number : Bool = false) : String
       case value.raw
       when Nil              then "NoneType"
       when Bool             then "bool"
-      when Int64            then "_AnsibleTaggedInt"
-      when Float64          then "_AnsibleTaggedFloat"
+      when Int64            then plain_number ? "int" : "_AnsibleTaggedInt"
+      when Float64          then plain_number ? "float" : "_AnsibleTaggedFloat"
       when Array(JSON::Any) then "_AnsibleLazyTemplateList"
       when Hash             then "_AnsibleLazyTemplateDict"
       else                       "_AnsibleTaggedStr"

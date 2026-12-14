@@ -164,13 +164,13 @@ describe Krikri::LoopResolver do
     end
 
     it "refuses a forward range with a negative stride" do
-      assert_raises_message(Krikri::LoopResolver::SequenceSpecError, "to count forward don't make stride negative") do
+      assert_raises_message(Krikri::LookupPlugins::SequenceSpecError, "to count forward don't make stride negative") do
         Krikri::LoopResolver.with_sequence("start=1 end=3 stride=-1")
       end
     end
 
     it "refuses count= together with end=" do
-      assert_raises_message(Krikri::LoopResolver::SequenceSpecError, "can't specify both count and end in with_sequence") do
+      assert_raises_message(Krikri::LookupPlugins::SequenceSpecError, "can't specify both count and end in with_sequence") do
         Krikri::LoopResolver.with_sequence("count=3 end=5")
       end
     end
@@ -188,6 +188,28 @@ describe Krikri::LoopResolver do
     it "applies a custom format string" do
       values = Krikri::LoopResolver.with_sequence("start=1 end=3 format=host%02d").map(&.as_s)
       values.must_equal(["host01", "host02", "host03"])
+    end
+  end
+
+  describe ".sequence_term_type_name" do
+    it "reports a YAML-sourced number with its datatag" do
+      Krikri::LoopResolver.sequence_term_type_name(JSON::Any.new(5_i64)).must_equal("_AnsibleTaggedInt")
+      Krikri::LoopResolver.sequence_term_type_name(JSON::Any.new(1.5)).must_equal("_AnsibleTaggedFloat")
+    end
+
+    it "reports a number the template expression wrote as a plain builtin" do
+      # `with_sequence: "{{ [1, 2] }}"`: the Jinja literal never passed
+      # through the YAML loader, so real names plain int/float (issue #2810).
+      Krikri::LoopResolver.sequence_term_type_name(JSON::Any.new(5_i64), plain_number: true).must_equal("int")
+      Krikri::LoopResolver.sequence_term_type_name(JSON::Any.new(1.5), plain_number: true).must_equal("float")
+    end
+
+    it "leaves bools and containers untagged" do
+      Krikri::LoopResolver.sequence_term_type_name(JSON::Any.new(true), plain_number: true).must_equal("bool")
+      Krikri::LoopResolver.sequence_term_type_name(
+        JSON::Any.new([JSON::Any.new(1_i64)]), plain_number: true).must_equal("_AnsibleLazyTemplateList")
+      Krikri::LoopResolver.sequence_term_type_name(
+        JSON::Any.new({"a" => JSON::Any.new(1_i64)}), plain_number: true).must_equal("_AnsibleLazyTemplateDict")
     end
   end
 end
