@@ -96,19 +96,26 @@ module Krikri
       # task cleanly; unimplemented here, the lookup fell through to the
       # "undefined" fallback and resolve_loop_template turned the
       # literal sentinel into a fatal UndefinedVariableError instead.
-      # Scoped to what real roles use: the merge options 12.5.0 added
+      # Scoped to what real roles use: every merge option 12.5.0 added
       # (dict_merge/list_merge/type_conflict_merge/default_merge/
-      # list_transformations) are not modelled; `override` is (issue #2799).
+      # list_transformations) plus `override` resolves in
+      # Krikri::MergeVariablesLookup (issues #2799, #2809).
       private def lookup_merge_variables(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         patterns = parts[1..].map { |part| evaluate(part.strip) }
         opts = kwargs.compact_map do |term|
           key, sep, value = term.partition('=')
           sep.empty? ? nil : {key.strip, value}
         end.to_h
-        # Ansible validates the option's choices before running the plugin, so
-        # this happens even when there is no term.
-        override = begin
-          Krikri::MergeVariablesLookup.override_behavior(opts["override"]?.try { |raw| evaluate(raw.strip) })
+        # Ansible validates every option before running the plugin, so this
+        # happens even when there is no term.
+        options = begin
+          Krikri::MergeVariablesLookup.build_options(
+            merge_variable_option(opts["override"]?),
+            merge_variable_option(opts["dict_merge"]?),
+            merge_variable_option(opts["list_merge"]?),
+            merge_variable_option(opts["type_conflict_merge"]?),
+            merge_variable_option(opts["default_merge"]?),
+            merge_variable_option(opts["list_transformations"]?))
         rescue ex : Krikri::MergeVariablesLookup::Error
           raise merge_variables_lookup_error(ex)
         end
@@ -122,7 +129,7 @@ module Krikri
         initial = opts["initial_value"]?.try { |raw| Krikri.parse_json_or_python_literal(evaluate(raw.strip)) }
 
         result = begin
-          Krikri::MergeVariablesLookup.evaluate(@vars, patterns, pattern_type, initial, override,
+          Krikri::MergeVariablesLookup.evaluate(@vars, patterns, pattern_type, initial, options,
             ->(text : String) { ResultDisplay.emit_display_warning(text) })
         rescue ex : Krikri::MergeVariablesLookup::Error
           raise merge_variables_lookup_error(ex)
@@ -132,6 +139,13 @@ module Krikri
         # the one-element list while a plain lookup() unwraps it (issue #2763
         # pinned [null] and [{...}] against real).
         lookup_single_element_result([result || JSON::Any.new(nil)], kwargs, query_mode)
+      end
+
+      # A merge_variables option value as the plugin receives it: the term
+      # text rendered, then parsed back to its real type so a list literal
+      # reaches the option as a list rather than as krikri's own text form.
+      private def merge_variable_option(raw : String?) : JSON::Any?
+        raw.try { |text| Krikri.parse_json_or_python_literal(evaluate(text.strip)) }
       end
 
       # An ansible-core config-manager rejection (an invalid option choice)

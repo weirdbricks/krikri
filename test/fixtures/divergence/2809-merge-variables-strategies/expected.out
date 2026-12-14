@@ -1,0 +1,515 @@
+
+PLAY [merge_variables merge strategies] ****************************************
+
+TASK [list_merge=append is the default] ****************************************
+ok: [localhost] => {
+    "msg": "[{\"k\": [1, 2, 3], \"d\": {\"a\": 1, \"b\": 2}}]"
+}
+
+TASK [list_merge=prepend inserts at the front] *********************************
+ok: [localhost] => {
+    "msg": "[[2, 3, 1, 2]]"
+}
+
+TASK [list_merge=replace keeps only the later list] ****************************
+ok: [localhost] => {
+    "msg": "[[2, 3]]"
+}
+
+TASK [list_merge=keep keeps only the earlier list] *****************************
+ok: [localhost] => {
+    "msg": "[[]]"
+}
+
+TASK [list_merge=merge conflicts on the same index] ****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key '0' with value '1' will be overwritten with value '2' from 'l_b.0'
+
+Task failed.
+Origin: <WORK>/playbook.yml:60:7
+
+58         msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_merge='keep') | to_json }}"
+59
+60     - name: list_merge=merge conflicts on the same index
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:61:7
+
+59
+60     - name: list_merge=merge conflicts on the same index
+61       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key '0' with value '1' will be overwritten with value '2' from 'l_b.0'
+Origin: <WORK>/playbook.yml:62:14
+
+60     - name: list_merge=merge conflicts on the same index
+61       debug:
+62         msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_merge='merge') | to_json...
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: The key '0' with value '1' will be overwritten with value '2' from 'l_b.0'"}
+...ignoring
+
+TASK [list_merge=merge under override=ignore] **********************************
+ok: [localhost] => {
+    "msg": "[[{\"n\": 2}, {\"m\": 1}]]"
+}
+
+TASK [list_merge=bogus is not one of the option's choices] *********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'list_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:69:7
+
+67         msg: "{{ query('community.general.merge_variables', '^li_', initial_value=[], list_merge='merge', override...
+68
+69     - name: list_merge=bogus is not one of the option's choices
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:70:7
+
+68
+69     - name: list_merge=bogus is not one of the option's choices
+70       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:71:14
+
+69     - name: list_merge=bogus is not one of the option's choices
+70       debug:
+71         msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_merge='bogus') | to_json...
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'bogus' for config 'list_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: replace, keep, append, prepend, merge
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'list_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [dict_merge=deep is the default] ******************************************
+ok: [localhost] => {
+    "msg": "[{\"top\": {\"x\": 1, \"same\": 2, \"y\": 2}, \"k\": 2}]"
+}
+
+TASK [dict_merge=shallow merges only the top level] ****************************
+ok: [localhost] => {
+    "msg": "[{\"top\": {\"y\": 2, \"same\": 2}, \"k\": 2}]"
+}
+
+TASK [dict_merge=replace keeps only the later dict] ****************************
+ok: [localhost] => {
+    "msg": "[{\"top\": {\"y\": 2, \"same\": 2}, \"k\": 2}]"
+}
+
+TASK [dict_merge=keep keeps only the earlier dict] *****************************
+ok: [localhost] => {
+    "msg": "[{}]"
+}
+
+TASK [dict_merge=bogus is not one of the option's choices] *********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'dict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:90:7
+
+88         msg: "{{ query('community.general.merge_variables', '^d_', initial_value={}, override='ignore', dict_merge...
+89
+90     - name: dict_merge=bogus is not one of the option's choices
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:91:7
+
+89
+90     - name: dict_merge=bogus is not one of the option's choices
+91       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:92:14
+
+90     - name: dict_merge=bogus is not one of the option's choices
+91       debug:
+92         msg: "{{ query('community.general.merge_variables', '^d_', initial_value={}, dict_merge='bogus') | to_json...
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'bogus' for config 'dict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: deep, shallow, replace, keep
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'dict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [type_conflict_merge=keep keeps the earlier value] ************************
+ok: [localhost] => {
+    "msg": "[{\"k\": {\"z\": 1}}]"
+}
+
+TASK [type_conflict_merge=replace is the default] ******************************
+ok: [localhost] => {
+    "msg": "[{\"k\": \"x\"}]"
+}
+
+TASK [type_conflict_merge=bogus is not one of the option's choices] ************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'type_conflict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:103:7
+
+101         msg: "{{ query('community.general.merge_variables', '^tc_', initial_value={}, override='ignore') | to_jso...
+102
+103     - name: type_conflict_merge=bogus is not one of the option's choices
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:104:7
+
+102
+103     - name: type_conflict_merge=bogus is not one of the option's choices
+104       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:105:14
+
+103     - name: type_conflict_merge=bogus is not one of the option's choices
+104       debug:
+105         msg: "{{ query('community.general.merge_variables', '^tc_', initial_value={}, type_conflict_merge='bogus'...
+                 ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'bogus' for config 'type_conflict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: replace, keep
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'type_conflict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [default_merge=keep keeps the earlier scalar without an override] *********
+ok: [localhost] => {
+    "msg": "[{\"k\": 1}]"
+}
+
+TASK [default_merge=bogus is not one of the option's choices] ******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'default_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:112:7
+
+110         msg: "{{ query('community.general.merge_variables', '^dm_', initial_value={}, default_merge='keep') | to_...
+111
+112     - name: default_merge=bogus is not one of the option's choices
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:113:7
+
+111
+112     - name: default_merge=bogus is not one of the option's choices
+113       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:114:14
+
+112     - name: default_merge=bogus is not one of the option's choices
+113       debug:
+114         msg: "{{ query('community.general.merge_variables', '^dm_', initial_value={}, default_merge='bogus') | to...
+                 ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'bogus' for config 'default_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: replace, keep
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'default_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [list_transformations=dedup keeps the first occurrence] *******************
+ok: [localhost] => {
+    "msg": "[[1, 2, 3]]"
+}
+
+TASK [a dedup dict entry can keep the last occurrence] *************************
+ok: [localhost] => {
+    "msg": "[[1, 2, 3]]"
+}
+
+TASK [list_transformations=flatten flattens nested lists] **********************
+ok: [localhost] => {
+    "msg": "[{\"lst\": [1, 2, 2, 3], \"other\": {\"deep\": 1}}]"
+}
+
+TASK [nested lists inside a dict merge are transformed too] ********************
+ok: [localhost] => {
+    "msg": "[{\"lst\": [1, 2, 3], \"other\": {\"deep\": 1}}]"
+}
+
+TASK [transformations also run on a comma separated string] ********************
+ok: [localhost] => {
+    "msg": "[[1, 2, 3]]"
+}
+
+TASK [a single matched variable is never transformed] **************************
+ok: [localhost] => {
+    "msg": "[[1, 1, 2]]"
+}
+
+TASK [the initial value is transformed once it is merged] **********************
+ok: [localhost] => {
+    "msg": "[[1, 2]]"
+}
+
+TASK [unknown list transformation] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unknown transformation 'bogus'
+
+Task failed.
+Origin: <WORK>/playbook.yml:145:7
+
+143         msg: "{{ query('community.general.merge_variables', '^one_', initial_value=[1], list_transformations=['de...
+144
+145     - name: unknown list transformation
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:146:7
+
+144
+145     - name: unknown list transformation
+146       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unknown transformation 'bogus'
+Origin: <WORK>/playbook.yml:147:14
+
+145     - name: unknown list transformation
+146       debug:
+147         msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=['bogus...
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unknown transformation 'bogus'"}
+...ignoring
+
+TASK [a transformation entry must be a str or a dict] **************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Transformations must be specified through values of type 'str' or 'dict', but a value of type '<class 'int'>' was given
+
+Task failed.
+Origin: <WORK>/playbook.yml:150:7
+
+148       ignore_errors: true
+149
+150     - name: a transformation entry must be a str or a dict
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:151:7
+
+149
+150     - name: a transformation entry must be a str or a dict
+151       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Transformations must be specified through values of type 'str' or 'dict', but a value of type '<class 'int'>' was given
+Origin: <WORK>/playbook.yml:152:14
+
+150     - name: a transformation entry must be a str or a dict
+151       debug:
+152         msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=[1]) | ...
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Transformations must be specified through values of type 'str' or 'dict', but a value of type '<class 'int'>' was given"}
+...ignoring
+
+TASK [a transformation dict without a name fails on its key] *******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: 'name'
+
+Task failed.
+Origin: <WORK>/playbook.yml:155:7
+
+153       ignore_errors: true
+154
+155     - name: a transformation dict without a name fails on its key
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:156:7
+
+154
+155     - name: a transformation dict without a name fails on its key
+156       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: 'name'
+Origin: <WORK>/playbook.yml:157:14
+
+155     - name: a transformation dict without a name fails on its key
+156       debug:
+157         msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=[{'opti...
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: 'name'"}
+...ignoring
+
+TASK [a dedup keep value is only checked when a list is transformed] ***********
+ok: [localhost] => {
+    "msg": "[{\"k\": 2}]"
+}
+
+TASK [list_transformations must be a list] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'list_transformations' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'list': 5
+
+Task failed.
+Origin: <WORK>/playbook.yml:164:7
+
+162         msg: "{{ query('community.general.merge_variables', '^dm_', initial_value={}, override='ignore', list_tra...
+163
+164     - name: list_transformations must be a list
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:165:7
+
+163
+164     - name: list_transformations must be a list
+165       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'list_transformations' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'list': 5
+Origin: <WORK>/playbook.yml:166:14
+
+164     - name: list_transformations must be a list
+165       debug:
+166         msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=5) | to...
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'list_transformations' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'list': 5"}
+...ignoring
+
+TASK [an empty term list still validates the choice options] *******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'dict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:169:7
+
+167       ignore_errors: true
+168
+169     - name: an empty term list still validates the choice options
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:170:7
+
+168
+169     - name: an empty term list still validates the choice options
+170       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed.
+Origin: <WORK>/playbook.yml:171:14
+
+169     - name: an empty term list still validates the choice options
+170       debug:
+171         msg: "{{ query('community.general.merge_variables', dict_merge='bogus') | to_json }}"
+                 ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'bogus' for config 'dict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin. Valid values are: deep, shallow, replace, keep
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Invalid value 'bogus' for config 'dict_merge' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin."}
+...ignoring
+
+TASK [an empty term list never builds the transformations] *********************
+ok: [localhost] => {
+    "msg": "[]"
+}
+
+TASK [an unmatched pattern still builds the transformations] *******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unknown transformation 'bogus'
+
+Task failed.
+Origin: <WORK>/playbook.yml:178:7
+
+176         msg: "{{ query('community.general.merge_variables', list_transformations=['bogus']) | to_json }}"
+177
+178     - name: an unmatched pattern still builds the transformations
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:179:7
+
+177
+178     - name: an unmatched pattern still builds the transformations
+179       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unknown transformation 'bogus'
+Origin: <WORK>/playbook.yml:180:14
+
+178     - name: an unmatched pattern still builds the transformations
+179       debug:
+180         msg: "{{ query('community.general.merge_variables', '^zz_', initial_value=[], list_transformations=['bogu...
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Unknown transformation 'bogus'"}
+...ignoring
+
+TASK [shallow merge with prepend and dedup] ************************************
+ok: [localhost] => {
+    "msg": "[{\"a\": {\"a\": {\"y\": \"high_value\", \"z\": \"high_value\", \"list\": [\"high_value\"]}}, \"b\": [3, 4, 1, 2]}]"
+}
+
+TASK [deep merge by index with the conflict and default strategies] ************
+ok: [localhost] => {
+    "msg": "[{\"a\": {\"a\": {\"x\": \"low_value\", \"y\": \"high_value\", \"list\": [\"high_value\"], \"z\": \"high_value\"}}, \"b\": [3, 4, 4, 3]}]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=34   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=11  
+

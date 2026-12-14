@@ -1,0 +1,189 @@
+# issue #2809: community.general 12.5.0's merge_variables declares the merge
+# strategies dict_merge/list_merge/type_conflict_merge/default_merge and the
+# list_transformations option, each with its own validation. krikri accepted
+# and ignored them, silently merging with the default strategies where real
+# either resolves by the chosen strategy or rejects the value before the
+# plugin body runs. The last three tasks pin when the option values are
+# checked relative to the term list and the matched variables.
+- name: merge_variables merge strategies
+  hosts: localhost
+  gather_facts: false
+  vars:
+    x_a: {k: [1, 2], d: {a: 1}}
+    x_b: {k: [3], d: {b: 2}}
+    d_a: {top: {x: 1, same: 1}, k: 1}
+    d_b: {top: {y: 2, same: 2}, k: 2}
+    l_a: [1, 2]
+    l_b: [2, 3]
+    li_a: [{n: 1}, {m: 1}]
+    li_b: [{n: 2}]
+    nest_a: {lst: [[1], [2], [2]], other: {deep: 1}}
+    nest_b: {lst: [[3]]}
+    tc_a: {k: {z: 1}}
+    tc_b: {k: "x"}
+    dm_a: {k: 1}
+    dm_b: {k: 2}
+    one_a: [1, 1, 2]
+    ex_a:
+      a:
+        a:
+          x: low_value
+          y: low_value
+          list:
+            - low_value
+      b: [1, 1, 2, 3]
+    ex_b:
+      a:
+        a:
+          y: high_value
+          z: high_value
+          list:
+            - high_value
+      b: [3, 4, 4]
+  tasks:
+    - name: list_merge=append is the default
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_', initial_value={}, list_merge='append') | to_json }}"
+
+    - name: list_merge=prepend inserts at the front
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_merge='prepend') | to_json }}"
+
+    - name: list_merge=replace keeps only the later list
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_merge='replace') | to_json }}"
+
+    - name: list_merge=keep keeps only the earlier list
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_merge='keep') | to_json }}"
+
+    - name: list_merge=merge conflicts on the same index
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_merge='merge') | to_json }}"
+      ignore_errors: true
+
+    - name: list_merge=merge under override=ignore
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^li_', initial_value=[], list_merge='merge', override='ignore') | to_json }}"
+
+    - name: list_merge=bogus is not one of the option's choices
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_merge='bogus') | to_json }}"
+      ignore_errors: true
+
+    - name: dict_merge=deep is the default
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^d_', initial_value={}, override='ignore') | to_json }}"
+
+    - name: dict_merge=shallow merges only the top level
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^d_', initial_value={}, override='ignore', dict_merge='shallow') | to_json }}"
+
+    - name: dict_merge=replace keeps only the later dict
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^d_', initial_value={}, override='ignore', dict_merge='replace') | to_json }}"
+
+    - name: dict_merge=keep keeps only the earlier dict
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^d_', initial_value={}, override='ignore', dict_merge='keep') | to_json }}"
+
+    - name: dict_merge=bogus is not one of the option's choices
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^d_', initial_value={}, dict_merge='bogus') | to_json }}"
+      ignore_errors: true
+
+    - name: type_conflict_merge=keep keeps the earlier value
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^tc_', initial_value={}, type_conflict_merge='keep') | to_json }}"
+
+    - name: type_conflict_merge=replace is the default
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^tc_', initial_value={}, override='ignore') | to_json }}"
+
+    - name: type_conflict_merge=bogus is not one of the option's choices
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^tc_', initial_value={}, type_conflict_merge='bogus') | to_json }}"
+      ignore_errors: true
+
+    - name: default_merge=keep keeps the earlier scalar without an override
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^dm_', initial_value={}, default_merge='keep') | to_json }}"
+
+    - name: default_merge=bogus is not one of the option's choices
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^dm_', initial_value={}, default_merge='bogus') | to_json }}"
+      ignore_errors: true
+
+    - name: list_transformations=dedup keeps the first occurrence
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=['dedup']) | to_json }}"
+
+    - name: a dedup dict entry can keep the last occurrence
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=[{'name': 'dedup', 'options': {'keep': 'last'}}]) | to_json }}"
+
+    - name: list_transformations=flatten flattens nested lists
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^nest_', list_transformations=['flatten']) | to_json }}"
+
+    - name: nested lists inside a dict merge are transformed too
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^nest_', list_transformations=['flatten', 'dedup']) | to_json }}"
+
+    - name: transformations also run on a comma separated string
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations='dedup,flatten') | to_json }}"
+
+    - name: a single matched variable is never transformed
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^one_', list_transformations=['dedup']) | to_json }}"
+
+    - name: the initial value is transformed once it is merged
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^one_', initial_value=[1], list_transformations=['dedup']) | to_json }}"
+
+    - name: unknown list transformation
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=['bogus']) | to_json }}"
+      ignore_errors: true
+
+    - name: a transformation entry must be a str or a dict
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=[1]) | to_json }}"
+      ignore_errors: true
+
+    - name: a transformation dict without a name fails on its key
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=[{'options': {'keep': 'last'}}]) | to_json }}"
+      ignore_errors: true
+
+    - name: a dedup keep value is only checked when a list is transformed
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^dm_', initial_value={}, override='ignore', list_transformations=[{'name': 'dedup', 'options': {'keep': 'bogus'}}]) | to_json }}"
+
+    - name: list_transformations must be a list
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^l_', initial_value=[], list_transformations=5) | to_json }}"
+      ignore_errors: true
+
+    - name: an empty term list still validates the choice options
+      debug:
+        msg: "{{ query('community.general.merge_variables', dict_merge='bogus') | to_json }}"
+      ignore_errors: true
+
+    - name: an empty term list never builds the transformations
+      debug:
+        msg: "{{ query('community.general.merge_variables', list_transformations=['bogus']) | to_json }}"
+
+    - name: an unmatched pattern still builds the transformations
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^zz_', initial_value=[], list_transformations=['bogus']) | to_json }}"
+      ignore_errors: true
+
+    - name: shallow merge with prepend and dedup
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^ex_', dict_merge='shallow', list_merge='prepend', list_transformations=['dedup']) | to_json }}"
+
+    - name: deep merge by index with the conflict and default strategies
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^ex_', dict_merge='deep', list_merge='merge', override='ignore', type_conflict_merge='keep', default_merge='replace') | to_json }}"
