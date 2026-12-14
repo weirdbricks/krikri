@@ -1462,6 +1462,24 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     end
   end
 
+  it "renders community.general's merge_variables by FQCN only" do
+    # Issue #2763: same missing engine arm, plus the bare spelling not
+    # resolving. The plugin returns one element, so query() keeps [result]
+    # and a plain lookup() unwraps it.
+    v = Hash(String, JSON::Any).new
+    v["x_a"] = JSON.parse(%({"a": 1}))
+    v["x_b"] = JSON.parse(%({"b": 2}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    renderer.render(%({{ lookup('community.general.merge_variables', '^x_') }})).must_equal("{'a': 1, 'b': 2}")
+    renderer.render(%({{ query('community.general.merge_variables', '^x_') }})).must_equal("[{'a': 1, 'b': 2}]")
+
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'merge_variables' was not found.") do
+      renderer.render(%({{ query('merge_variables', '^x_') }}))
+    end
+  end
+
   it "renders lookup('subelements'/'csvfile'/'ini'/'unvault', ...)" do
     v = Hash(String, JSON::Any).new
     v["users"] = JSON.parse(%([{"name": "alice", "groups": ["a"]}]))

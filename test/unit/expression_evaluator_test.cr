@@ -1413,29 +1413,56 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    evaluator.evaluate("lookup('merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[])").must_equal("[]")
-    evaluator.evaluate("lookup('merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[]) | length").must_equal("0")
+    evaluator.evaluate("lookup('community.general.merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[])").must_equal("[]")
+    evaluator.evaluate("lookup('community.general.merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[]) | length").must_equal("0")
+    # The bare spelling is not resolvable in real (issue #2763).
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'merge_variables' was not found.") do
+      evaluator.evaluate("lookup('merge_variables', 'somesuffix', pattern_type='suffix', initial_value=[])")
+    end
   end
 
-  it "evaluates lookup('merge_variables', ...) concatenating matching list-valued variables in name order" do
+  it "evaluates lookup('community.general.merge_variables', ...) concatenating matching list-valued variables in name order" do
     v = Hash(String, JSON::Any).new
     v["role_b__configs"] = JSON.parse(%(["b"]))
     v["role_a__configs"] = JSON.parse(%(["a"]))
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    result = JSON.parse(evaluator.evaluate("lookup('merge_variables', '__configs', pattern_type='suffix')")).as_a
+    # The plugin returns ONE element (the merged list), so query() keeps
+    # [merged] and a plain lookup() unwraps it to the list itself.
+    result = JSON.parse(evaluator.evaluate("query('community.general.merge_variables', '__configs', pattern_type='suffix')")).as_a[0].as_a
     result.map(&.as_s).must_equal(["a", "b"])
   end
 
-  it "evaluates lookup('merge_variables', ...) deep-merging matching dicts with pattern_type='prefix'" do
+  it "evaluates lookup('community.general.merge_variables', ...) deep-merging matching dicts with pattern_type='prefix'" do
     v = Hash(String, JSON::Any).new
     v["sshd__config_a"] = JSON.parse(%({"Port": 22, "PermitRootLogin": "yes"}))
     v["sshd__config_b"] = JSON.parse(%({"PermitRootLogin": "no"}))
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    result = JSON.parse(evaluator.evaluate("lookup('merge_variables', 'sshd__config', pattern_type='prefix')")).as_h
+    result = JSON.parse(evaluator.evaluate("query('community.general.merge_variables', 'sshd__config', pattern_type='prefix')")).as_a[0].as_h
     result["Port"].as_i.must_equal(22)
     result["PermitRootLogin"].as_s.must_equal("no")
+  end
+
+  it "fails lookup('community.general.merge_variables', ...) on mixed or unsupported value types" do
+    # community.general 12.5.0 refuses to merge a list with a dict and any
+    # value that is neither, including a non-list/dict initial_value (issue
+    # #2763); krikri merged whatever it found.
+    v = Hash(String, JSON::Any).new
+    v["x_a"] = JSON.parse(%({"a": 1}))
+    v["x_b"] = JSON.parse(%({"b": 2}))
+    v["x_l"] = JSON.parse(%([1]))
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'community.general.merge_variables' failed: Unable to merge, not all variables are of the same type") do
+      evaluator.evaluate("query('community.general.merge_variables', '^x_', initial_value=[])")
+    end
+    assert_raises_message(Krikri::LookupPluginError,
+      "The lookup plugin 'community.general.merge_variables' failed: Not supported type detected, variable must be a list or a dict: '0'") do
+      evaluator.evaluate("query('community.general.merge_variables', '^zz_', initial_value=0)")
+    end
   end
 
   it "evaluates lookup('subelements', ...) yielding [parent, child] pairs" do

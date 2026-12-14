@@ -1,6 +1,7 @@
 require "json"
 require "../lookup_plugins"
 require "./subelements_lookup"
+require "./merge_variables_lookup"
 
 module Krikri
   module VariableSubstitutor
@@ -53,7 +54,9 @@ module Krikri
           return nil unless spelled_name == "community.general.random_string"
           lookup_random_string(kwargs)
         when "merge_variables"
-          lookup_merge_variables(parts, kwargs)
+          # Same FQCN-only resolution as random_string (issue #2763).
+          return nil unless spelled_name == "community.general.merge_variables"
+          lookup_merge_variables(parts, kwargs, query_mode)
         end
       end
 
@@ -94,9 +97,11 @@ module Krikri
       # literal sentinel into a fatal UndefinedVariableError instead.
       # Scoped to what real roles use: no groups:/override:/dict_merge:
       # cross-host options (same scope decision as random_string).
-      private def lookup_merge_variables(parts : Array(String), kwargs : Array(String)) : String
+      private def lookup_merge_variables(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         patterns = parts[1..].map { |part| evaluate(part.strip) }
-        return "undefined" if patterns.empty?
+        # The plugin loops over its terms and returns [] for an empty list
+        # (real 12.5.0 has no required-term check).
+        return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) if patterns.empty?
 
         opts = kwargs.compact_map do |term|
           key, sep, value = term.partition('=')
@@ -107,43 +112,16 @@ module Krikri
         # so render it through the same machinery before parsing.
         initial = opts["initial_value"]?.try { |raw| Krikri.parse_json_or_python_literal(evaluate(raw.strip)) }
 
-        matched = @vars.keys.select { |name| merge_variables_matches?(name, pattern_type, patterns) }.sort!
-        return initial ? initial.to_json : "[]" if matched.empty?
-
-        result = initial
-        matched.each do |name|
-          result = merge_variables_combine(result, @vars[name])
+        result = begin
+          Krikri::MergeVariablesLookup.evaluate(@vars, patterns, pattern_type, initial)
+        rescue ex : Krikri::MergeVariablesLookup::Error
+          raise LookupPluginError.new("The lookup plugin 'community.general.merge_variables' failed: #{ex.message}")
         end
-        result ? result.to_json : "[]"
-      end
-
-      private def merge_variables_matches?(name : String, pattern_type : String, patterns : Array(String)) : Bool
-        patterns.any? do |pattern|
-          case pattern_type
-          when "prefix" then name.starts_with?(pattern)
-          when "suffix" then name.ends_with?(pattern)
-          else               name.matches?(Regex.new(pattern))
-          end
-        end
-      end
-
-      # One merge step for #lookup_merge_variables: nil seed adopts the
-      # first value outright, dict+dict deep-merges (later wins on
-      # scalar collisions), list+list concatenates, anything else the
-      # later value replaces - the real plugin's default merge shape.
-      private def merge_variables_combine(current : JSON::Any?, value : JSON::Any) : JSON::Any
-        return value unless current
-        current_h, value_h = current.as_h?, value.as_h?
-        if current_h && value_h
-          merged = current_h.dup
-          value_h.each do |key, sub|
-            merged[key] = merged.has_key?(key) ? merge_variables_combine(merged[key], sub) : sub
-          end
-          return JSON::Any.new(merged)
-        end
-        current_a, value_a = current.as_a?, value.as_a?
-        return JSON::Any.new(current_a + value_a) if current_a && value_a
-        value
+        # The plugin returns ONE element (the merge result, or None when
+        # nothing matched and no initial_value was given), so a query() keeps
+        # the one-element list while a plain lookup() unwraps it (issue #2763
+        # pinned [null] and [{...}] against real).
+        lookup_single_element_result([result || JSON::Any.new(nil)], kwargs, query_mode)
       end
 
       private def lookup_subelements(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
