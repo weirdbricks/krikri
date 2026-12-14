@@ -1732,7 +1732,17 @@ module Krikri
               "'#{value_name}', got #{ResultDisplay.python_repr(value)} instead.", 0
             )
           end
-          result[py_str(entry_key)] = entry_value
+          # A JSON object's keys are always strings, so the integer type
+          # Python keeps for `{1: 'x'}` has to travel as the engine's key
+          # marker; the renderers decode it back to a bare int while JSON
+          # wire output still quotes it (issue #2770). Other key types keep
+          # their previous text form.
+          key_text = if entry_key.raw.is_a?(Int64) || Krikri.bigint_digits(entry_key)
+                       KrikriJinja.dict_key(KrikriJinja.from_json_any(entry_key))
+                     else
+                       py_str(entry_key)
+                     end
+          result[key_text] = entry_value
         end
         JSON::Any.new(result)
       end

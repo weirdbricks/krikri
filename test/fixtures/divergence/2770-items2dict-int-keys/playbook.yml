@@ -1,0 +1,16 @@
+- name: items2dict integer keys
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: rendered python repr keeps the integer key
+      debug:
+        msg: "result: {{ [{'key': 1, 'value': 'x'}] | items2dict }}"
+    - name: json wire output quotes the key
+      debug:
+        msg: "{{ [{'key': 1, 'value': 'x'}] | items2dict }}"
+    - name: dict2items reads the integer key back
+      debug:
+        msg: "{{ [{'key': 1, 'value': 'x'}] | items2dict | dict2items }}"
+    - name: mixed literal keys keep their written types
+      debug:
+        msg: "{{ {1: 'a', '2': 'b'} | dict2items }}"

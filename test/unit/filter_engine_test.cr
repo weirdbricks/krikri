@@ -1117,15 +1117,15 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     end
   end
 
-  it "items2dict stringifies a non-string key_name field (Phase-3 oracle arbitration)" do
-    # Since the Phase-3 consolidation slice routed the {{ }} path onto
-    # the native Crinja registration via #delegate_to_crinja_filter,
-    # arbitrated against ansible-core 2.19.11: `{'key': 1}` must
-    # stringify to the JSON key "1" (Ansible renders {"1": "x"}),
-    # NOT be silently skipped as the deleted hand-rolled copy did.
+  it "items2dict keeps a non-string key_name field's integer type (issue #2770)" do
+    # The JSON model stringifies dict keys, so the engine marks the int key:
+    # the host renders it bare in Python repr and quotes it in JSON, exactly
+    # like real ansible (`{1: 'x'}` / `{"1": "x"}`).
     input = JSON.parse(%([{"key": 1, "value": "x"}]))
     result = engine.apply(input, "items2dict").as_h
-    result["1"].as_s.must_equal("x")
+    result.keys.must_equal(["\u0000i:1"])
+    result["\u0000i:1"].as_s.must_equal("x")
+    FilterCore.to_json(engine.apply(input, "items2dict")).must_equal(%({"1": "x"}))
   end
 
   it "items2dict raises on a null input (Phase-3 oracle arbitration)" do
