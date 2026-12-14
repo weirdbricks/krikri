@@ -1,0 +1,46 @@
+
+PLAY [all] *********************************************************************
+
+TASK [report the hosts the inventory provides] *********************************
+ok: [localhost] => {
+    "groups": {
+        "all": [
+            "localhost"
+        ],
+        "ungrouped": [
+            "localhost"
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to parse inventory with 'auto' plugin: inventory config '<WORK>/inv.yml' specifies unknown plugin 'nosuchplugin'
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+inventory config '<WORK>/inv.yml' specifies unknown plugin 'nosuchplugin'
+Origin: <inventory plugin 'auto' with source '<WORK>/inv.yml'>
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/inv.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/inv.yml
+
+[WARNING]: Unable to parse <WORK>/inv.yml as an inventory source

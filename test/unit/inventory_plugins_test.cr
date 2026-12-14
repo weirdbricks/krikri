@@ -18,8 +18,9 @@ end
 # A custom inventory plugin file imports BaseInventoryPlugin at its top
 # level, so dispatching one needs a controller python3 with the ansible
 # package; the dispatch specs below skip themselves where it is absent.
-# (The "not supported" fallback itself is asserted by the unknown-plugin
-# spec above, which needs no python at all.)
+# (The unknown-plugin wording spec above needs no python at all: no
+# plugin file declares the name, so the auto plugin rejects it before any
+# python is involved.)
 private def custom_inventory_plugin_importable : Bool
   python = Krikri::PythonInventoryRunner.python_executable
   return false unless python
@@ -119,11 +120,17 @@ describe Krikri::InventoryPlugins do
   end
 
   describe "unknown plugin" do
-    it "raises a helpful error" do
-      doc = yaml_doc("plugin: azure.rm.azure_rm_compute\n")
-      assert_raises_message(Exception, /not supported/) do
-        Krikri::InventoryPlugins.parse_plugin("fake.yml", doc, "azure_rm_compute")
+    # real's auto plugin reports a plugin name no installed plugin
+    # provides as `inventory config '<source>' specifies unknown plugin
+    # '<name>'`; krikri used to raise its own "not supported (supported:
+    # ...)" list here (issue #2802).
+    it "is worded the way the auto plugin words it" do
+      path = File.join(root, "inv.yml")
+      write(path, "plugin: azure.rm.azure_rm_compute\n")
+      error = assert_raises(Krikri::InventoryParser::InventorySourceError) do
+        Krikri::InventoryParser.parse(path)
       end
+      error.message.to_s.must_include("inventory config '#{path}' specifies unknown plugin 'azure.rm.azure_rm_compute'")
     end
   end
 
