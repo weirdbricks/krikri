@@ -3289,7 +3289,19 @@ module Krikri
 
       text = "#{result["stdout"]?.try(&.as_s?)}#{result["stderr"]?.try(&.as_s?)}"
       return false if text.empty?
-      return false unless text.includes?("No such file or directory") ||
+
+      # A shell `exec` ENOENT reports "<path>: not found" - neither phrase
+      # below covers it. This is a real become-path shape, not just the
+      # suite's fake sudo (issue #2843): `become_method: su` runs the
+      # plugin through `/bin/sh -c`, and a custom become-exe wrapper
+      # script execs its argv, so a warm host-state entry that outlived a
+      # /var/tmp staging wipe left the task failed here instead of
+      # re-uploading. Requiring the phrase to follow OUR staging path
+      # keeps the recovery from firing on a module's own "not found"
+      # about some other file.
+      shell_shape = text.matches?(/#{Regex.escape(staging_dir)}\/[^\s:]+: not found/)
+      return false unless shell_shape ||
+                          text.includes?("No such file or directory") ||
                           text.includes?("command not found")
 
       # The message has to be about OUR binary, not about some path the
