@@ -117,9 +117,37 @@ describe Krikri::LoopResolver do
       values.must_equal(["1", "3", "5"])
     end
 
-    it "counts down when end is before start" do
-      values = Krikri::LoopResolver.with_sequence("start=3 end=1").map(&.as_s)
+    it "refuses a backwards range without a negative stride" do
+      assert_raises_message(Krikri::LoopResolver::SequenceSpecError, "to count backwards make stride negative") do
+        Krikri::LoopResolver.with_sequence("start=3 end=1")
+      end
+    end
+
+    it "counts down with an explicit negative stride" do
+      values = Krikri::LoopResolver.with_sequence("start=3 end=1 stride=-1").map(&.as_s)
       values.must_equal(["3", "2", "1"])
+    end
+
+    it "refuses a forward range with a negative stride" do
+      assert_raises_message(Krikri::LoopResolver::SequenceSpecError, "to count forward don't make stride negative") do
+        Krikri::LoopResolver.with_sequence("start=1 end=3 stride=-1")
+      end
+    end
+
+    it "refuses count= together with end=" do
+      assert_raises_message(Krikri::LoopResolver::SequenceSpecError, "can't specify both count and end in with_sequence") do
+        Krikri::LoopResolver.with_sequence("count=3 end=5")
+      end
+    end
+
+    it "honors the shortcut form [start-]end[/stride]" do
+      values = Krikri::LoopResolver.with_sequence("2-10/2").map(&.as_s)
+      values.must_equal(["2", "4", "6", "8", "10"])
+    end
+
+    it "honors the shortcut form's :format suffix" do
+      values = Krikri::LoopResolver.with_sequence("4:host%02d").map(&.as_s)
+      values.must_equal(["host01", "host02", "host03", "host04"])
     end
 
     it "applies a custom format string" do

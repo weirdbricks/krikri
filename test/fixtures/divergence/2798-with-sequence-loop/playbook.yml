@@ -1,0 +1,35 @@
+# issue #2798: with_sequence: is a query() over the sequence lookup plugin,
+# so an impossible range must fail the task with the plugin's own
+# sanity_check wording instead of krikri walking the range backwards on its
+# own. The control tasks prove the valid shapes (shortcut form, explicit
+# negative stride) still generate their range.
+- name: with_sequence loop source range sanity
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: shortcut form with a stride still works
+      debug:
+        msg: "{{ item }}"
+      with_sequence: 2-10/2
+
+    - name: descending range with a negative stride still works
+      debug:
+        msg: "{{ item }}"
+      with_sequence: start=3 end=1 stride=-1
+
+    - name: start after end through the shortcut form
+      debug:
+        msg: "{{ item }}"
+      with_sequence: 3-1
+      ignore_errors: true
+
+    - name: count together with end
+      debug:
+        msg: "{{ item }}"
+      with_sequence: count=3 end=5
+      ignore_errors: true
+
+    - name: start after end without a negative stride
+      debug:
+        msg: "{{ item }}"
+      with_sequence: start=1 end=0

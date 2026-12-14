@@ -292,7 +292,9 @@ module Krikri
     # The first token may also be the plugin's own shortcut form
     # (`[start-]end[/stride][:format]`: '5', '2-10/2', '4:host%02d'), which
     # the sanity check needs parsed to tell a real range from an invalid one.
-    private def self.sequence_options(tokens : Array(String)) : Hash(String, String)
+    # Shared with the with_sequence LOOP source (LoopResolver), which is the
+    # same lookup invoked through a query().
+    def self.sequence_options(tokens : Array(String)) : Hash(String, String)
       opts = Hash(String, String).new
       if tokens[0]? && !tokens[0].includes?('=') && (shortcut = tokens[0].match(/^(?:(\d+)-)?(\d+)(?:\/(\d+))?(?::(.+))?$/))
         opts["start"] = shortcut[1] if shortcut[1]?
