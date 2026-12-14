@@ -302,6 +302,19 @@ module Krikri
     class ConstructedError < Exception
     end
 
+    # real's constructed.parse wraps EVERY failure - its own strict errors
+    # included - in AnsibleParserError("Failed to parse <path>.") with the
+    # original exception as its cause (plugins/inventory/constructed.py),
+    # which is why the per-plugin warning block for such a source carries
+    # a second "<<< caused by >>>" level naming the expression error.
+    class ConstructedParseError < Exception
+      getter cause_message : String
+
+      def initialize(source : String, @cause_message : String)
+        super("Failed to parse '#{source}'.")
+      end
+    end
+
     # The constructed-style option machinery shared by the `constructed`
     # plugin and aws_ec2: compose, groups, keyed_groups (gated by filters),
     # applied to every host already in *inventory*.

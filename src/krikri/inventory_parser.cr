@@ -453,7 +453,33 @@ module Krikri
     # wraps every failure with "Failed to parse inventory." and keeps the
     # file as the exception's object, while inventory/manager.py tags
     # every other plugin's failure with its own plugin/source origin.
-    record InventoryPluginFailure, plugin : String, message : String, origin : String
+    #
+    # `cause` is the next exception in real's own `raise ... from` chain.
+    # Only the constructed plugin does that (it re-raises every failure as
+    # AnsibleParserError("Failed to parse <path>.") from the original), and
+    # real prints each cause as a further "<<< caused by >>>" block, with
+    # an Origin only when that cause carried one.
+    #
+    # A class rather than a record: `cause` points at another failure, and a
+    # Crystal struct cannot hold itself by value.
+    class InventoryPluginFailure
+      getter plugin : String
+      getter message : String
+      getter origin : String?
+      getter cause : InventoryPluginFailure?
+
+      def initialize(@plugin : String, @message : String, @origin : String? = nil, @cause : InventoryPluginFailure? = nil)
+      end
+
+      # real's exception text, format_exception_message: the cause chain
+      # joined with ": ", each left part first stripped of trailing periods
+      # and spaces (concat_message), so the wrapper's own sentence period
+      # does not sit before the colon.
+      def full_message : String
+        rest = cause.try(&.full_message)
+        rest ? "#{message.rstrip(". ")}: #{rest}" : message
+      end
+    end
 
     # A source no enabled plugin could parse. `attempts` is empty when no
     # plugin's verify_file claimed it (a missing file, or a source only a
@@ -461,7 +487,7 @@ module Krikri
     # parse" warning, with no per-plugin block above it.
     record FailedInventorySource, path : String, attempts : Array(InventoryPluginFailure) do
       def message : String
-        attempts.map(&.message).join("\n")
+        attempts.map(&.full_message).join("\n")
       end
     end
 
@@ -474,7 +500,7 @@ module Krikri
       getter attempts : Array(InventoryPluginFailure)
 
       def initialize(@path : String, @attempts : Array(InventoryPluginFailure))
-        super(@attempts.empty? ? "Unable to parse #{@path} as an inventory source" : @attempts.map(&.message).join("\n"))
+        super(@attempts.empty? ? "Unable to parse #{@path} as an inventory source" : @attempts.map(&.full_message).join("\n"))
       end
     end
 
@@ -607,7 +633,10 @@ module Krikri
     # already declared before raising: real runs every plugin against the
     # one shared inventory and never rolls a failed source back, so a
     # source that fails after `[web]` leaves that group (and any hosts
-    # already added) in the run.
+    # already added) in the run. It is also the inventory a `constructed`
+    # source transforms, since real's constructed plugin parses against
+    # the manager's in-progress inventory rather than a fresh one (issue
+    # #2818).
     private def self.parse_source_collect(source : String, playbook_dir : String?, defer_vars : Bool,
                                           yaml_preload : {YAML::Any, YamlSourceMap?}? = nil,
                                           partial_target : Inventory? = nil,
@@ -629,7 +658,7 @@ module Krikri
           known_groups = partial_target.try(&.groups.keys.to_set) || Set(String).new
           known_groups.concat(prior_groups) if prior_groups
           inventory = parse_with_plugin(plugin, source, playbook_dir, defer_vars, yaml_preload,
-            known_groups: known_groups.empty? ? nil : known_groups)
+            known_groups: known_groups.empty? ? nil : known_groups, existing: partial_target)
           source_notice("Parsed #{source} inventory source with #{plugin} plugin")
           return {inventory, failures}
         rescue ex
@@ -720,9 +749,15 @@ module Krikri
     # `01-prod.ini` is `[prod:children] web` accepts `web` because
     # `00-web.ini` declared it first - the per-file parse here has to be
     # told what the run has already seen.
+    #
+    # *existing* is the inventory real has accumulated so far, which only
+    # a `constructed` source reads: it transforms the hosts earlier
+    # sources declared, not a fresh empty inventory. It gets an empty
+    # Inventory back because its changes are already in that target.
     private def self.parse_with_plugin(plugin : String, source : String, playbook_dir : String?, defer_vars : Bool,
                                        yaml_preload : {YAML::Any, YamlSourceMap?}? = nil,
-                                       known_groups : Set(String)? = nil) : Inventory
+                                       known_groups : Set(String)? = nil,
+                                       existing : Inventory? = nil) : Inventory
       case plugin
       when "host_list"
         parse_host_list(source, playbook_dir, defer_vars)
@@ -739,9 +774,25 @@ module Krikri
       when "toml"
         parse_toml(source, playbook_dir, defer_vars)
       when "auto"
-        parse_auto_source(source, playbook_dir, defer_vars, yaml_preload, known_groups)
+        parse_auto_source(source, playbook_dir, defer_vars, yaml_preload, known_groups, existing)
       when "constructed"
-        InventoryPlugins.parse_plugin(source, load_yaml_document(source, yaml_preload), "constructed", playbook_dir: playbook_dir)
+        doc = load_yaml_document(source, yaml_preload)
+        begin
+          if target = existing
+            # A directory's earlier sources all live beside this constructed
+            # file, so their adjacent vars dir is this one; the top-level -i
+            # path passes its own list in parse_sources.
+            apply_constructed_source(target, doc, [adjacent_vars_dir(source)].compact, source)
+            Inventory.new
+          else
+            InventoryPlugins.parse_plugin(source, doc, "constructed", playbook_dir: playbook_dir)
+          end
+        rescue ex
+          # real's constructed.parse re-raises every failure with the path
+          # named, keeping the expression error as its cause; the warning
+          # block shows both levels (issue #2818).
+          raise InventoryPlugins::ConstructedParseError.new(source, ex.message || ex.class.name)
+        end
       when "aws_ec2"
         InventoryPlugins.parse_plugin(source, load_yaml_document(source, yaml_preload), "aws_ec2", playbook_dir: playbook_dir)
       else
@@ -761,7 +812,8 @@ module Krikri
     # attempt itself, worded as auto words it.
     private def self.parse_auto_source(source : String, playbook_dir : String?, defer_vars : Bool,
                                        yaml_preload : {YAML::Any, YamlSourceMap?}? = nil,
-                                       known_groups : Set(String)? = nil) : Inventory
+                                       known_groups : Set(String)? = nil,
+                                       existing : Inventory? = nil) : Inventory
       doc = load_yaml_document(source, yaml_preload)
       raw_name = doc.as_h?.try { |hash| hash[YAML::Any.new("plugin")]? }.try(&.as_s?)
       unless raw_name && !raw_name.empty?
@@ -777,7 +829,8 @@ module Krikri
         unless inventory_plugin_verifies?(name, source)
           raise "inventory source '#{source}' could not be verified by inventory plugin '#{raw_name}'"
         end
-        parse_with_plugin(name, source, playbook_dir, defer_vars, yaml_preload, known_groups)
+        source_notice("Using inventory plugin '#{raw_name}' to process inventory source '#{source}'")
+        parse_with_plugin(name, source, playbook_dir, defer_vars, yaml_preload, known_groups, existing)
       else
         begin
           InventoryPlugins.parse_plugin(source, doc, name, playbook_dir: playbook_dir)
@@ -791,9 +844,18 @@ module Krikri
     # manager does it. An ini failure gets its own wrapper text and the
     # file as origin even when `auto` dispatched it; everything else is
     # tagged with the plugin/source origin.
+    #
+    # A constructed failure keeps real's two-level chain: the "Failed to
+    # parse <path>." wrapper (the one manager tags with the origin) and the
+    # expression error as its cause, which real prints as a second
+    # "<<< caused by >>>" block with no origin line.
     private def self.inventory_plugin_failure(plugin : String, source : String, ex : Exception) : InventoryPluginFailure
       if ex.is_a?(IniInventoryError)
         InventoryPluginFailure.new(plugin, "Failed to parse inventory: #{ex.message}", source)
+      elsif ex.is_a?(InventoryPlugins::ConstructedParseError)
+        InventoryPluginFailure.new(plugin, ex.message || "Failed to parse '#{source}'.",
+          "<inventory plugin '#{plugin}' with source '#{source}'>",
+          cause: InventoryPluginFailure.new("", ex.cause_message))
       else
         InventoryPluginFailure.new(plugin, ex.message || ex.class.name, "<inventory plugin '#{plugin}' with source '#{source}'>")
       end
@@ -829,17 +891,17 @@ module Krikri
       # the constructed source itself is added only after it runs.
       processed_dirs = [] of String
 
-      auto_enabled = Krikri::AnsibleConfig.inventory_enabled_plugins.includes?("auto")
       sources = Dir.children(path).sort!.map { |child| File.join(path, child) }
       sources.each do |source|
         next unless File.file?(source)
         next if File.basename(source).starts_with?('.')
         next if IGNORED_INVENTORY_EXTENSIONS.any? { |extension| source.ends_with?(extension) }
 
-        # Parse each YAML source exactly once: the constructed sniff and
-        # the real parse both used to read + YAML.parse the same file.
-        # A YAML parse failure here is NOT fatal - it falls through to
-        # the plugin dispatch, whose yaml attempt raises it.
+        # Parse each YAML source exactly once: the preload feeds the plugin
+        # dispatch, where a second File.read + YAML.parse used to happen
+        # (the yaml plugin's source map comes from it too). A YAML parse
+        # failure here is NOT fatal - it falls through to the plugin
+        # dispatch, whose yaml attempt raises it.
         is_yaml_source = yaml_inventory_source?(source)
         if is_yaml_source
           text = File.read(source)
@@ -851,24 +913,11 @@ module Krikri
         end
         preload = doc && merged_map ? {doc, merged_map} : nil
 
-        if doc && auto_enabled && InventoryPlugins.plugin_name(doc) == "constructed"
-          # Run the normal dispatch so -vvv notices and a plugin
-          # rejection are still produced; that pass transforms an EMPTY
-          # inventory (it has no hosts yet), so the constructed options
-          # are then applied to the hosts merged so far, at this sorted
-          # position (issue #2714).
-          directory_prior = prior_groups.try(&.dup) || Set(String).new
-          directory_prior.concat(merged.groups.keys)
-          inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged, prior_groups: directory_prior)
-          failures.try &.concat(source_failures)
-          if inventory
-            apply_constructed_source(merged, doc, processed_dirs, source)
-            parsed_any = true
-            processed_dirs << path
-          end
-          next
-        end
-
+        # A `constructed` source is dispatched like any other and gets
+        # `merged` as its existing inventory, so its options transform the
+        # hosts merged so far at this sorted position - real processes a
+        # directory's sources in filename order, so one sorted before the
+        # sources that declare the hosts sees NO hosts (issue #2714).
         directory_prior = prior_groups.try(&.dup) || Set(String).new
         directory_prior.concat(merged.groups.keys)
         inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged, prior_groups: directory_prior)
@@ -907,7 +956,11 @@ module Krikri
     # files, then the host's own inline vars, then host var files.
     #
     # All of it is merged for this step only and rolled back afterwards -
-    # see restore_constructed_layer.
+    # see restore_constructed_layer. The rollback runs even when a strict
+    # expression fails the source: the group vars are krikri's way to expose
+    # them to the expressions, not host vars real would leave behind, and
+    # the failed source's own partial compose results still have to stay
+    # (real never rolls those back either).
     #
     # *source* is the constructed file's own path, used only to place the
     # conditional-as-template deprecation's Origin (issue #2812).
@@ -924,8 +977,11 @@ module Krikri
         apply_constructed_host_vars_files(inventory, source_dirs)
       end
       after_groups = snapshot_host_vars(inventory)
-      InventoryPlugins.apply_constructed_options(inventory, doc, source)
-      restore_constructed_layer(inventory, before, after_groups)
+      begin
+        InventoryPlugins.apply_constructed_options(inventory, doc, source)
+      ensure
+        restore_constructed_layer(inventory, before, after_groups)
+      end
     end
 
     # The groups real's Constructable sees through host.get_groups() when a
