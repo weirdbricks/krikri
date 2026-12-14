@@ -70,17 +70,31 @@ jobs:
         # the docker_* divergence replays and validation specs get Ansible's
         # "Failed to import the required Python library (requests)" task
         # failure instead of the behavior they pin.
+        #
+        # mold: Crystal links through `cc` and picks mold up on its own when
+        # it is on PATH (as it is on dev boxes). It is required here, not
+        # just faster: Crystal symbol names contain `@`
+        # (`*Hash(String, Int32)@Hash(K, V)#...`), and GNU ld reads every
+        # exported `name@X` as a symbol version, emitting one .gnu.version_d
+        # entry per distinct suffix. The suite binary passed 32767 of them
+        # on 2026-12-10 (34485 at 0.9.3814); version indices are 15 bits
+        # wide, so glibc's own GLIBC_2.x references overflowed and every
+        # shard died with "undefined symbol: __libc_start_main, version
+        # <some Crystal method>" (exit 127). mold does not treat `@` in
+        # these names as versions.
         run: |
           apt-get update -qq
           apt-get install -y -qq \
             liblzma-dev libbz2-dev libssl-dev libpcre2-dev \
             libevent-dev libgmp-dev libyaml-dev zlib1g-dev \
+            mold \
             rsync iproute2 libcap2-bin kmod cron \
             python3 python3-pip python3-venv python3-apt python3-debian \
             python3-pexpect python3-lxml python3-passlib python3-psycopg2 \
             python3-pymysql python3-docker acl parted lvm2 npm \
             curl zip unzip sudo \
             docker.io docker-compose-v2
+          mold --version
 
       - name: Install ansible-core for lookup-plugin tests
         # The role-local lookup_plugins/*.py tests dispatch through the
