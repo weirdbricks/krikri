@@ -355,6 +355,66 @@ module Krikri
         !conditional[2...-2].includes?("{{")
     end
 
+    # The first line of ansible-core's conditional-as-template deprecation
+    # (_engine.py's _CONDITIONAL_AS_TEMPLATE_MSG display block); the
+    # clause's Origin follows it. Shared so the executor's when:/assert:
+    # path and the inventory plugins' constructed `groups:` path cannot
+    # drift.
+    DELIMITERS_DEPRECATION_HEADER = "[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.\n"
+
+    # The all-template arm of real's Templar.evaluate_conditional
+    # (_normalize_and_evaluate_conditional): a conditional that is one whole
+    # `{{ }}` span is TEMPLATED first. A non-string result IS the
+    # conditional's value - real deprecates the delimiters and then insists
+    # on a bool - while a string result is re-evaluated as an expression
+    # (the `{{ cexpr }}` indirection real documents as always allowed).
+    # Callers holding the raw delimited shape must come through here:
+    # reading `{{ ... }}` as an expression instead makes every such
+    # conditional a truthy non-empty string, so a falsy render ("False",
+    # "0", an expression that itself evaluates false) silently passed
+    # (issue #2812).
+    #
+    # *on_non_string* runs when the render produced a native value, BEFORE
+    # the bool check, because real's delimiters deprecation precedes its
+    # broken-conditional error.
+    def self.evaluate_all_template(condition : String, vars : Hash(String, JSON::Any),
+                                   raise_undefined : Bool = false, & : -> Nil) : Bool
+      inner = condition.strip[2...-2]
+      rendered = VariableSubstitutor::JinjaRenderer.new(vars, decode: true).evaluate_value!(inner)
+      if rendered.nil?
+        # Real's render raises AnsibleUndefinedVariable, which the
+        # conditional wrapper reframes as "Error while evaluating
+        # conditional"; the lenient (strict: false) caller skips the host.
+        if raise_undefined
+          name = inner.match(/\A\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || inner
+          raise UndefinedVariableError.new("'#{name}' is undefined")
+        end
+        return false
+      end
+      if text = rendered.as_s?
+        return evaluate(text, vars, raise_undefined: raise_undefined)
+      end
+      yield
+      raw = rendered.raw
+      return raw if raw.is_a?(Bool)
+      raise ConditionalBooleanError.for_result(python_truthy?(rendered), native_conditional_type_name(rendered))
+    end
+
+    # Python's native_type_name() for the value a whole-template conditional
+    # rendered to - the type slot of the broken-conditional message. String
+    # renders never reach it (they are re-evaluated as expressions).
+    private def self.native_conditional_type_name(value : JSON::Any) : String
+      case value.raw
+      when Nil                     then "NoneType"
+      when Bool                    then "bool"
+      when Int64, Int32            then "int"
+      when Float64                 then "float"
+      when Array(JSON::Any)        then "list"
+      when Hash(String, JSON::Any) then "dict"
+      else                              "str"
+      end
+    end
+
     # Ansible's `is_possibly_all_template` is nothing more than
     # `_starts_and_ends_with_jinja_delimiters`, so this covers every
     # conditional there that is NOT one whole template: several `{{ }}`

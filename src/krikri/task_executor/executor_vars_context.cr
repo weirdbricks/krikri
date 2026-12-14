@@ -8055,7 +8055,9 @@ module Krikri
     @@finalization_error_chain_seen = Set(String).new
     @@loop_error_chain_seen = Set(String).new
 
-    DELIMITERS_DEPRECATION_HEADER = "[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.\n"
+    # Owned by ConditionalEvaluator, which also prints this block for
+    # inventory plugins' constructed `groups:` clauses (issue #2812).
+    DELIMITERS_DEPRECATION_HEADER = ConditionalEvaluator::DELIMITERS_DEPRECATION_HEADER
     # Real 2.19's delimiters deprecation ends with a blank line after the
     # Origin block's caret line, the same trailing-blank shape the #722
     # constant-template warning's footer carries (byte-compared vs

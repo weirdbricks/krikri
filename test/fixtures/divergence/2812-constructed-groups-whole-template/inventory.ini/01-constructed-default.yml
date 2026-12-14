@@ -1,0 +1,4 @@
+plugin: constructed
+strict: false
+groups:
+  made: "{{ enabled | default(false) }}"

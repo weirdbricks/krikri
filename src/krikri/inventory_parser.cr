@@ -832,7 +832,7 @@ module Krikri
           inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged, prior_groups: directory_prior)
           failures.try &.concat(source_failures)
           if inventory
-            apply_constructed_source(merged, doc)
+            apply_constructed_source(merged, doc, source)
             parsed_any = true
           end
           next
@@ -866,11 +866,11 @@ module Krikri
     # The inline group vars of the hosts' groups are part of what real's
     # Constructable reads (get_group_vars), so they are merged for this
     # step only and rolled back afterwards - see restore_constructed_layer.
-    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any) : Nil
+    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any, source : String) : Nil
       before = snapshot_host_vars(inventory)
       apply_group_vars(inventory)
       after_groups = snapshot_host_vars(inventory)
-      InventoryPlugins.apply_constructed_options(inventory, doc)
+      InventoryPlugins.apply_constructed_options(inventory, doc, source)
       restore_constructed_layer(inventory, before, after_groups)
     end
 
