@@ -64,6 +64,9 @@ module Krikri
     # (Ansible fails the task with the plugin's own error) - it is
     # never an "unknown lookup" condition.
     class LookupError < Exception
+      # The plugin's wrapped exception text when ansible's chain shows it
+      # as its own innermost stanza (ini's rejected `type`, issue #2748).
+      property cause_record : String?
     end
 
     # The wrapper's response kind when the controller python3 cannot

@@ -1,0 +1,38 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "abs: body"
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for file://body.txt: <urlopen error [Errno 2] No such file or directory: ''>
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4     - debug:
+5         msg: "abs: {{ lookup('url', 'file://' + playbook_dir + '/body.txt') }}"
+6     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for file://body.txt
+Origin: <WORK>/playbook.yml:7:14
+
+5         msg: "abs: {{ lookup('url', 'file://' + playbook_dir + '/body.txt') }}"
+6     - debug:
+7         msg: "rel: {{ lookup('url', 'file://body.txt') }}"
+               ^ column 14
+
+<<< caused by >>>
+
+<urlopen error [Errno 2] No such file or directory: ''>
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for file://body.txt: <urlopen error [Errno 2] No such file or directory: ''>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1496,6 +1496,12 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     evaluator.evaluate(%(lookup('csvfile', 'bob file=#{path} delimiter=, col=2'))).must_equal("designer")
+    # TAB is the plugin's default delimiter (issue #2747), keycol/default
+    # are honoured, and every term contributes a value.
+    evaluator.evaluate(%(lookup('csvfile', 'bob file=#{path} col=0'))).must_equal("[]")
+    evaluator.evaluate(%(lookup('csvfile', 'zz file=#{path} delimiter=, default=none'))).must_equal("none")
+    evaluator.evaluate(%(lookup('csvfile', 'designer file=#{path} delimiter=, keycol=1 col=0'))).must_equal("bob")
+    evaluator.evaluate(%(query('csvfile', 'bob file=#{path} delimiter=, col=2', 'alice file=#{path} delimiter=, col=2'))).must_equal(%(["designer","engineer"]))
     File.delete(path)
   end
 
@@ -1506,6 +1512,14 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     evaluator.evaluate(%(lookup('ini', 'port section=db file=#{path}'))).must_equal("5432")
+    # configparser lowercases option names unless case_sensitive is a
+    # KWARG, every term contributes, and a vanished section fails
+    # (issue #2748).
+    evaluator.evaluate(%(lookup('ini', 'PORT section=db file=#{path}'))).must_equal("5432")
+    evaluator.evaluate(%(lookup('ini', 'port section=db file=#{path}', 'port section=web file=#{path}'))).must_equal("5432,8080")
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError, "No section 'nope'") do
+      evaluator.evaluate(%(lookup('ini', 'port section=nope file=#{path}')))
+    end
     File.delete(path)
   end
 

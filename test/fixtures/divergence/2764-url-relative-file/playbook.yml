@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "abs: {{ lookup('url', 'file://' + playbook_dir + '/body.txt') }}"
+    - debug:
+        msg: "rel: {{ lookup('url', 'file://body.txt') }}"

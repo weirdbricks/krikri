@@ -1,0 +1,21 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "tab-default: {{ lookup('csvfile', 'a file=d.csv col=1') }}"
+    - debug:
+        msg: "comma: {{ lookup('csvfile', 'a file=d.csv delimiter=, col=1') }}"
+    - debug:
+        msg: "default: {{ lookup('csvfile', 'zz file=d.csv default=none col=1') }}"
+    - debug:
+        msg: "query: {{ query('csvfile', 'a file=d.csv col=1') }}"
+    - debug:
+        msg: "wantlist: {{ lookup('csvfile', 'a file=d.csv delimiter=, col=1', wantlist=True) }}"
+    - debug:
+        msg: "multi: {{ query('csvfile', 'a file=d.csv delimiter=, col=1', 'b file=d.csv delimiter=, col=1') }}"
+    - debug:
+        msg: "keycol: {{ lookup('csvfile', 'red file=d.csv delimiter=, keycol=1 col=0') }}"
+    - debug:
+        msg: "quoted: {{ lookup('csvfile', 'a file=q.csv delimiter=, col=1') }}"
+    - debug:
+        msg: "tab-word: {{ lookup('csvfile', 'x file=t.tsv delimiter=TAB') }}"

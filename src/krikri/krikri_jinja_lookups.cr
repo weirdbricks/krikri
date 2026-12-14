@@ -2,6 +2,7 @@ require "json"
 require "krikri-jinja/krikri_jinja"
 require "./collection_index"
 require "./lookups/lookup_terms"
+require "./lookups/file_parse_lookups"
 require "./lookups/subelements_lookup"
 require "./lookups/merge_variables_lookup"
 require "./plugin_helpers/ansible_splitlines"
@@ -90,6 +91,23 @@ module Krikri
       when Nil, KrikriJinja::Undefined then ""
       else                                  KrikriJinja.to_json_any(value).to_s
       end
+    end
+
+    # The plugin-facing keyword arguments: Templar consumes wantlist and
+    # errors itself, so they never reach a lookup plugin. A None value
+    # stays None (csvfile's `default` only answers when it was given).
+    private def self.lookup_plugin_kwargs(kwargs : Hash(String, AnyValue)) : Hash(String, String?)
+      options = {} of String => String?
+      kwargs.each do |key, value|
+        next if key.in?("wantlist", "errors")
+        options[key] = case raw = value.raw
+                       when Nil                    then nil
+                       when String                 then raw
+                       when KrikriJinja::Undefined then nil
+                       else                             text(value)
+                       end
+      end
+      options
     end
 
     private def self.json(value : AnyValue) : JSON::Any
@@ -757,9 +775,20 @@ module Krikri
         lookup_sequence(LookupPlugins.sequence_lookup(text(first)).map { |value| AnyValue.new(value) },
           query_mode, kwargs)
       when "csvfile"
-        AnyValue.new(LookupPlugins.csvfile_lookup(text(first)))
+        # One value per TERM (the plugin concatenates its results), TAB
+        # delimited by default, with the shared plugin's own errors.
+        values = LookupPlugins.csvfile_lookup(
+          terms.map { |term| text(term) }, lookup_plugin_kwargs(kwargs), role_path)
+        lookup_sequence(values.map { |value| AnyValue.new(value) }, query_mode, kwargs)
       when "ini"
-        AnyValue.new(LookupPlugins.ini_lookup(text(first), role_path))
+        # Every term contributes the option's value; configparser
+        # semantics and the plugin's own error texts live in the shared
+        # module.
+        values = LookupPlugins.ini_lookup(
+          terms.map { |term| text(term) }, lookup_plugin_kwargs(kwargs), role_path)
+        lookup_sequence(
+          values.map { |value| value.nil? ? AnyValue.new(nil) : AnyValue.new(value) },
+          query_mode, kwargs)
       when "inventory_hostnames"
         # inventory_hostnames over the `groups` magic var - the same
         # throwaway-InventoryManager plugin the hand-rolled evaluator

@@ -2,6 +2,7 @@ require "json"
 require "../lookup_plugins"
 require "./subelements_lookup"
 require "./merge_variables_lookup"
+require "./file_parse_lookups"
 
 module Krikri
   module VariableSubstitutor
@@ -146,98 +147,88 @@ module Krikri
         lookup_single_element_result(result, kwargs, query_mode)
       end
 
-      # Keyword arguments (`file='x.csv', field=1, default='MISSING'`)
-      # join the inline key=value tokens; their VALUES are still
-      # expressions (quoted literals, vars) and get evaluated here.
-      private def parser_lookup_opts(tokens : Array(String), kwargs : Array(String)) : Hash(String, String)
-        opts = Hash(String, String).new
-        tokens.each do |token|
-          k, sep, v = token.partition('=')
-          opts[k] = v unless sep.empty?
-        end
+      # The plugin-facing keyword arguments: Templar consumes wantlist/
+      # errors itself, so they never reach the plugin, and each value is
+      # still an expression that gets evaluated here (a bare `None` is
+      # Python's None, not the text "None").
+      private def lookup_plugin_kwargs(kwargs : Array(String)) : Hash(String, String?)
+        opts = {} of String => String?
         kwargs.each do |term|
           k, sep, v = term.partition('=')
           next if sep.empty?
-          rendered = evaluate(v.strip) rescue nil
+          key = k.strip
+          next if key.in?("wantlist", "errors")
+          raw = v.strip
+          if raw.in?("None", "none")
+            opts[key] = nil
+            next
+          end
+          rendered = evaluate(raw) rescue nil
           rendered = nil if rendered == "undefined"
-          opts[k] = rendered || v.strip
+          opts[key] = rendered || raw
         end
         opts
       end
 
-      private def evaluate_csvfile_lookup(raw_arg : String, kwargs : Array(String) = [] of String) : String
-        tokens = raw_arg.strip.split(/\s+/)
-        key = tokens[0]?
-        return "undefined" unless key
-
-        opts = parser_lookup_opts(tokens[1..], kwargs)
-
-        file = opts["file"]?
-        return "undefined" unless file
-        # Ansible's csvfile lookup defaults to a TAB delimiter, not a comma
-        # (live-verified vs 2.19.11: a comma file with no delimiter= given
-        # finds nothing and answers default).
-        delimiter = opts["delimiter"]? || "\t"
-        col = opts["col"]?.try(&.to_i) || 1
-        default = opts["default"]?
-
+      # lookup('csvfile', ...) - the shared csvfile plugin, so both
+      # engines answer with the same TAB default, per-term option
+      # overrides and error texts (Lookups::FileParseLookups::Csvfile).
+      private def evaluate_csvfile_lookup(terms : Array(String), kwargs : Array(String),
+                                          query_mode : Bool) : String
         begin
-          File.each_line(resolve_lookup_path(file)) do |line|
-            fields = line.split(delimiter)
-            next unless fields[0]?.try(&.strip) == key
-            return (fields[col]? || "").strip
-          end
-        rescue
+          values = Krikri::Lookups::FileParseLookups::Csvfile.run(
+            terms, lookup_plugin_kwargs(kwargs)) { |file| resolve_lookup_path(file) }
+        rescue ex : Krikri::Lookups::FileParseLookups::CsvMissingFileError
+          ResultDisplay.emit_display_warning(
+            "Unable to find '#{ex.name}' in expected paths (use -vvvvv to see paths)"
+          )
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'csvfile' failed: expected str, bytes or os.PathLike object, not NoneType"
+          )
+        rescue ex : Krikri::Lookups::FileParseLookups::Error
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'csvfile' failed: #{ex.message}"
+          )
         end
-        default || "undefined"
+        lookup_scalar_result(values.map { |value| JSON::Any.new(value) }, kwargs, query_mode)
       end
 
-      private def evaluate_ini_lookup(raw_arg : String, kwargs : Array(String) = [] of String) : String
-        tokens = raw_arg.strip.split(/\s+/)
-        value_key = tokens[0]?
-        return "undefined" unless value_key
-
-        opts = parser_lookup_opts(tokens[1..], kwargs)
-
-        file = opts["file"]?
-        return "undefined" unless file
-        resolved = resolve_lookup_path(file)
-        unless File.exists?(resolved)
-          # Ansible's ini lookup fails the task when the file cannot be
+      # lookup('ini', ...) - the shared configparser-backed ini plugin
+      # (Lookups::FileParseLookups::Ini), which also fails a file with no
+      # section headers or a vanished section exactly as real does.
+      private def evaluate_ini_lookup(terms : Array(String), kwargs : Array(String),
+                                      query_mode : Bool) : String
+        begin
+          values = Krikri::Lookups::FileParseLookups::Ini.run(
+            terms, lookup_plugin_kwargs(kwargs)) { |file| resolve_lookup_path(file) }
+        rescue ex : Krikri::Lookups::FileParseLookups::IniMissingFileError
+          # ansible's ini lookup fails the task when the file cannot be
           # found in any search path - find_file_in_search_path answers
           # None and the plugin raises on it, never falling back to the
-          # default or an empty result (live-verified vs 2.19.11: even a
-          # `default=` option does not rescue the missing file). It warns
-          # with the term as written first. dilerous.vxflex_createcluster
-          # drives a with_ini: loop over exactly this missing-file shape,
-          # and the failure must reach the task even behind a false when:
-          # (the loop source is evaluated before any conditional).
+          # default or an empty result (live-verified: even a `default=`
+          # option does not rescue the missing file). It warns with the
+          # term as written first. dilerous.vxflex_createcluster drives a
+          # with_ini: loop over exactly this missing-file shape, and the
+          # failure must reach the task even behind a false when: (the
+          # loop source is evaluated before any conditional).
           ResultDisplay.emit_display_warning(
-            "Unable to find '#{file}' in expected paths (use -vvvvv to see paths)"
+            "Unable to find '#{ex.name}' in expected paths (use -vvvvv to see paths)"
           )
           raise PythonLookupRunner::LookupError.new(
             "The lookup plugin 'ini' failed: Invalid filename None."
           )
+        rescue ex : Krikri::Lookups::FileParseLookups::InvalidTypeError
+          error = PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'ini' failed: #{ex.message}")
+          error.cause_record = ex.detail
+          raise error
+        rescue ex : Krikri::Lookups::FileParseLookups::Error
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'ini' failed: #{ex.message}"
+          )
         end
-        wanted_section = opts["section"]? || "DEFAULT"
-        default = opts["default"]?
-
-        begin
-          current_section = "DEFAULT"
-          File.each_line(resolved) do |raw_line|
-            line = raw_line.strip
-            next if line.empty? || line.starts_with?(';') || line.starts_with?('#')
-            if line.starts_with?('[') && line.ends_with?(']')
-              current_section = line[1..-2]
-              next
-            end
-            next unless current_section == wanted_section
-            k, sep, v = line.partition('=')
-            return v.strip if sep != "" && k.strip == value_key
-          end
-        rescue
-        end
-        default || "undefined"
+        items = values.map { |value| value.nil? ? JSON::Any.new(nil) : JSON::Any.new(value) }
+        lookup_scalar_result(items, kwargs, query_mode)
       end
 
       private def evaluate_sequence_lookup(raw_arg : String, kwargs : Array(String), query_mode : Bool = false) : String

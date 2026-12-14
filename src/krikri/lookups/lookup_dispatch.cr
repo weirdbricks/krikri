@@ -264,7 +264,7 @@ module Krikri
           evaluate_lookup_cartesian(lookup_type, parts) ||
           evaluate_lookup_misc(lookup_type, parts, kwargs, query_mode,
             spelled_name: original_lookup_type) ||
-          evaluate_lookup_file_parsers(lookup_type, parts, kwargs) ||
+          evaluate_lookup_file_parsers(lookup_type, parts, kwargs, query_mode) ||
           evaluate_custom_python_lookup(lookup_type, parts, kwargs, query_mode) ||
           evaluate_lookup_aws_secret(lookup_type, parts, kwargs, query_mode) ||
           evaluate_lookup_onepassword(lookup_type, parts, kwargs, query_mode,

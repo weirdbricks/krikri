@@ -1492,10 +1492,21 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     csv_path = PluginSpecHelper.tmp_path("crinja_lookup_csvfile_test.csv")
     File.write(csv_path, "bob,designer\n")
     renderer.render(%({{ lookup('csvfile', 'bob file=#{csv_path} delimiter=, col=1') }})).must_equal("designer")
+    # The engine path shares the hand-rolled plugin: TAB by default, one
+    # value per term, keycol/default honoured (issues #2747/#2748).
+    renderer.render(%({{ lookup('csvfile', 'bob file=#{csv_path} col=0') }})).must_equal("[]")
+    renderer.render(%({{ query('csvfile', 'bob file=#{csv_path} delimiter=, col=1', 'bob file=#{csv_path} delimiter=, col=0') }})).must_equal("['designer', 'bob']")
+    renderer.render(%({{ lookup('csvfile', 'zz file=#{csv_path} delimiter=, default=none') }})).must_equal("none")
+    renderer.render(%({{ lookup('csvfile', 'designer file=#{csv_path} delimiter=, keycol=1 col=0') }})).must_equal("bob")
 
     ini_path = PluginSpecHelper.tmp_path("crinja_lookup_ini_test.ini")
     File.write(ini_path, "[db]\nport = 5432\n")
     renderer.render(%({{ lookup('ini', 'port section=db file=#{ini_path}') }})).must_equal("5432")
+    renderer.render(%({{ lookup('ini', 'PORT section=db file=#{ini_path}') }})).must_equal("5432")
+    renderer.render(%({{ lookup('ini', 'port section=db file=#{ini_path}', 'port section=db file=#{ini_path}') }})).must_equal("5432,5432")
+    assert_raises_message(KrikriJinja::TemplateError, "No section 'nope'") do
+      renderer.evaluate_value!("lookup('ini', 'port section=nope file=#{ini_path}')")
+    end
 
     unvault_path = PluginSpecHelper.tmp_path("crinja_lookup_unvault_test.txt")
     with_vault do
