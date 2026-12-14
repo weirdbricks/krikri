@@ -1,0 +1,11 @@
+plugin: constructed
+strict: false
+compose:
+  made: "{{ inventory_hostname }}"
+groups:
+  braced: "{{ inventory_hostname }}"
+  mixed: "{{ inventory_hostname }} == 'app1'"
+  bare: "platform == 'linux'"
+keyed_groups:
+  - key: "{{ inventory_hostname }}"
+    prefix: k
