@@ -2243,6 +2243,220 @@ module Krikri
           KrikriJinja::AnyValue.new(lines_out.join('\n'))
         end
       end
+
+      # Jinja's `attr` IS Python's getattr: it reads the object's
+      # ATTRIBUTES and never falls back to its items. The engine's own
+      # registration resolves a mapping operand like `map(attribute=)`, so
+      # `{{ {'a': {'b': 1}} | attr('a') | attr('b') }}` answered undefined
+      # where real 2.21.6 fails the task with "object of type 'dict' has no
+      # attribute 'a'" (issue #2768). Re-registered with Python's own
+      # per-type attribute tables: a dict/list attribute is one of its
+      # METHODS (so a mapping key is a miss, and `attr('items')` yields the
+      # bound method real hands back), int's real/imag/numerator/
+      # denominator are plain values, and a miss is the STRICT marker
+      # carrying getattr's message, so `| default(...)` and `is defined`
+      # still answer without consuming it (live-verified vs 2.21.6).
+      KrikriJinja.register_default_filter("attr") do |v, args, kwargs, _c|
+        # do_attr(environment, obj, name) is a plain Python function, so
+        # CPython's call binding runs before its body: an unexpected
+        # keyword, a duplicate `name`, then the positional count.
+        if unknown = kwargs.keys.find { |key| key != "name" }
+          attr_raise("do_attr() got an unexpected keyword argument '#{unknown}'")
+        end
+        if kwargs.has_key?("name") && !args.empty?
+          attr_raise("do_attr() got multiple values for argument 'name'")
+        end
+        if args.size > 1
+          attr_raise("do_attr() takes 3 positional arguments but #{args.size + 2} were given")
+        end
+        name_value = args[0]? || kwargs["name"]?
+        attr_raise("do_attr() missing 1 required positional argument: 'name'") unless name_value
+        name_raw = name_value.raw
+        if name_raw.is_a?(KrikriJinja::Undefined)
+          # do_attr's getattr_static trips the argument's marker, but real
+          # reports it only when the result is CONSUMED: `attr(missing) |
+          # default('y')` answers 'y' (live-verified vs 2.21.6).
+          next attr_undefined(name_raw)
+        end
+        name = name_value.raw.as?(String) || attr_name_argument(name_value)
+        operand_raw = v.raw
+        if operand_raw.is_a?(KrikriJinja::Undefined)
+          # Same shape for the operand: `missing | attr('x') |
+          # default('y')` answers 'y' and `... is defined` answers False,
+          # while a bare `{{ missing | attr('x') }}` fails with the
+          # operand's own message ("'missing' is undefined").
+          next attr_undefined(operand_raw)
+        end
+        if found = attr_attribute(v, name)
+          next found
+        end
+        missing = KrikriJinja::StrictUndefined.new(name, chainable: true)
+        missing.hint = "object of type '#{attr_operand_type_name(operand_raw)}' has no attribute '#{name}'"
+        KrikriJinja::AnyValue.new(missing)
+      end
+    end
+
+    # Python's non-dunder dict/list attributes - the lazy containers real
+    # hands a filter are dict/list subclasses, so these are exactly what
+    # getattr finds there. Everything else, a mapping KEY included, is a
+    # miss.
+    ATTR_DICT_ATTRIBUTES = %w[clear copy fromkeys get items keys pop popitem setdefault update values]
+    ATTR_LIST_ATTRIBUTES = %w[append clear copy count extend index insert pop remove reverse sort]
+    # Attribute names jinja invents for its own dot lookup (groupby's
+    # namedtuple fields, `first`/`last`); plain str/list have none of them,
+    # so attr must not resolve them.
+    ATTR_NON_PYTHON_ATTRIBUTES = %w[first last grouper list]
+
+    private def self.attr_raise(detail : String) : NoReturn
+      raise KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", "ansible.builtin.attr", detail), 0)
+    end
+
+    # Real's do_attr passes the name straight to getattr_static, which
+    # refuses a non-str name by its Python type; a list/dict name is
+    # unhashable in the same lookup (live-verified vs 2.21.6).
+    private def self.attr_name_argument(value : KrikriJinja::AnyValue) : NoReturn
+      case raw = value.raw
+      when Array then attr_raise("unhashable type: '_AnsibleLazyTemplateList'")
+      when Hash  then attr_raise("unhashable type: '_AnsibleLazyTemplateDict'")
+      else            attr_raise("attribute name must be string, not '#{attr_operand_type_name(raw)}'")
+      end
+    end
+
+    # The chainable marker an undefined operand/name leaves behind: real
+    # defers the failure to whatever consumes it, so a tolerant consumer
+    # (`default(...)`, `is defined`) answers and the rest report the
+    # undefined's own message.
+    private def self.attr_undefined(source : KrikriJinja::Undefined) : KrikriJinja::AnyValue
+      missing = KrikriJinja::StrictUndefined.new(source.name, chainable: true)
+      missing.hint = KrikriJinja.undefined_message(source)
+      KrikriJinja::AnyValue.new(missing)
+    end
+
+    # The Python type getattr's miss names. Lazy containers report their
+    # native type ('dict'/'list') and a safe string its Markup subclass -
+    # never krikri's own class names (live-verified vs 2.21.6).
+    private def self.attr_operand_type_name(raw) : String
+      case raw
+      when Nil                             then "NoneType"
+      when Bool                            then "bool"
+      when Int64, KrikriJinja::BigIntValue then "int"
+      when Float64                         then "float"
+      when String                          then "str"
+      when KrikriJinja::Markup             then "Markup"
+      when Array                           then "list"
+      when Hash                            then "dict"
+      when KrikriJinja::TupleValue         then "tuple"
+      else                                      raw.class.name.split("::").last
+      end
+    end
+
+    # What getattr finds on *value* for *name*, or nil when the type has no
+    # such attribute. dict/list/str and the scalars are modelled here so
+    # their item lookups and jinja-only names never leak in; anything else
+    # (a host datetime, a LoopObject) keeps the engine's own lookup.
+    private def self.attr_attribute(value : KrikriJinja::AnyValue, name : String) : KrikriJinja::AnyValue?
+      case raw = value.raw
+      when Hash
+        return nil unless ATTR_DICT_ATTRIBUTES.includes?(name)
+        attr_dict_method(raw, name) || KrikriJinja.get_attr(value, name)
+      when Array
+        return nil unless ATTR_LIST_ATTRIBUTES.includes?(name)
+        attr_list_method(raw, name) || KrikriJinja.get_attr(value, name)
+      when String
+        return nil if ATTR_NON_PYTHON_ATTRIBUTES.includes?(name)
+        KrikriJinja.get_attr(value, name)
+      when KrikriJinja::Markup
+        return nil if ATTR_NON_PYTHON_ATTRIBUTES.includes?(name)
+        KrikriJinja.get_attr(KrikriJinja::AnyValue.new(raw.value), name)
+      when Int64
+        attr_int_attribute(KrikriJinja::AnyValue.new(raw), name)
+      when Bool
+        # bool is an int subclass in Python, so `true | attr('real')` is 1.
+        attr_int_attribute(KrikriJinja::AnyValue.new(raw ? 1_i64 : 0_i64), name)
+      when KrikriJinja::BigIntValue
+        case name
+        when "real", "numerator" then value
+        when "imag"              then KrikriJinja::AnyValue.new(0i64)
+        when "denominator"       then KrikriJinja::AnyValue.new(1i64)
+        end
+      when Float64
+        case name
+        when "real" then value
+        when "imag" then KrikriJinja::AnyValue.new(0.0)
+        end
+      when Nil
+        nil
+      else
+        KrikriJinja.get_attr(value, name)
+      end
+    end
+
+    # The dict methods the engine's attribute lookup does not implement;
+    # the rest (keys/values/items/get/pop/copy/update) come from it.
+    private def self.attr_dict_method(raw : Hash(String, KrikriJinja::AnyValue), name : String) : KrikriJinja::AnyValue?
+      case name
+      when "clear"
+        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("clear") do |_a, _k, _c|
+          raw.clear
+          KrikriJinja::AnyValue.new(nil)
+        end)
+      when "popitem"
+        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("popitem") do |_a, _k, _c|
+          raise KrikriJinja::TemplateError.new("popitem(): dictionary is empty", 0) if raw.empty?
+          key = raw.keys.last
+          removed = raw.delete(key) || KrikriJinja::AnyValue.new(nil)
+          pair = KrikriJinja::TupleValue.new([KrikriJinja.decode_key(key), removed])
+          KrikriJinja::AnyValue.new(pair)
+        end)
+      when "setdefault"
+        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("setdefault") do |call_args, _k, _c|
+          raise KrikriJinja::TemplateError.new("setdefault expected at least 1 argument, got 0", 0) if call_args.empty?
+          found = KrikriJinja.dict_lookup(raw, call_args[0])
+          if found
+            found
+          else
+            default = call_args[1]? || KrikriJinja::AnyValue.new(nil)
+            raw[KrikriJinja.dict_key(call_args[0])] = default
+            default
+          end
+        end)
+      when "fromkeys"
+        # An instance's fromkeys delegates to the class, and real's lazy
+        # dict cannot be constructed that way (live-verified vs 2.21.6).
+        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("fromkeys") do |_a, _k, _c|
+          raise KrikriJinja::TemplateError.new(
+            "_AnsibleLazyTemplateDict.__init__() missing 1 required positional argument: 'contents'", 0)
+        end)
+      end
+    end
+
+    private def self.attr_list_method(raw : Array(KrikriJinja::AnyValue), name : String) : KrikriJinja::AnyValue?
+      case name
+      when "clear"
+        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("clear") do |_a, _k, _c|
+          raw.clear
+          KrikriJinja::AnyValue.new(nil)
+        end)
+      when "copy"
+        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("copy") do |_a, _k, _c|
+          KrikriJinja::AnyValue.new(raw.dup)
+        end)
+      end
+    end
+
+    # int's data descriptors are values, not methods: real renders
+    # `5 | attr('real')` as 5 and `5 | attr('imag')` as 0.
+    private def self.attr_int_attribute(value : KrikriJinja::AnyValue, name : String) : KrikriJinja::AnyValue?
+      case name
+      when "real", "numerator" then value
+      when "imag"              then KrikriJinja::AnyValue.new(0i64)
+      when "denominator"       then KrikriJinja::AnyValue.new(1i64)
+      when "bit_length"
+        KrikriJinja.get_attr(value, name)
+      when "conjugate"
+        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("conjugate") { |_a, _k, _c| value })
+      end
     end
   end
 end

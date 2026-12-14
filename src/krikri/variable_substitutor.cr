@@ -392,7 +392,12 @@ module Krikri
   # to_json, combine, count, min, mandatory all FAIL; only these three
   # succeed), so a tolerant ALLOWLIST is the accurate model here, not a
   # denylist of the handful of filters a benchmark round happened to hit.
-  UNDEFINED_TOLERANT_FILTERS = Set{"default", "d", "type_debug"}
+  # attr belongs here too: it trips the marker through getattr_static but
+  # reports it only when the result is consumed, so `nope | attr('x') |
+  # default('y')` answers 'y' and `... is defined` answers False while a
+  # bare `{{ nope | attr('x') }}` fails "'nope' is undefined"
+  # (live-verified vs 2.21.6, issue #2768).
+  UNDEFINED_TOLERANT_FILTERS = Set{"default", "d", "type_debug", "attr"}
 
   # Same identifier-class regex as REGEX_BARE_VAR_REF but anchored for
   # substring matches inside `{% %}` block-tag conditions. The full
@@ -6632,7 +6637,7 @@ module Krikri
       return false if @vars.has_key?(m[1])
       return false unless undefined_tolerant_consumer?(stripped)
       source = VariableSubstitutor::FilterEngine.split_chain(stripped)[0].strip
-      root = source[/\A[A-Za-z_][A-Za-z0-9_]*/]
+      root = source[/\A[A-Za-z_][A-Za-z0-9_]*/]?
       return false unless root && !NON_VAR_ROOT_NAMES.includes?(root)
       raw = @vars[root]?
       return false unless raw && (text = raw.raw).is_a?(String) &&

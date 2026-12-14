@@ -1,0 +1,58 @@
+---
+# ansible.builtin.attr is Python's getattr: it walks the operand's
+# ATTRIBUTES and never its mapping items, so the issue's nested-dict chain
+# fails on the first hop instead of resolving to undefined. The rest pins
+# the per-type miss wording and the attributes getattr really does find.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: dict key is not an attribute
+      debug:
+        msg: "{{ {'a': {'b': 1}} | attr('a') | attr('b') }}"
+      ignore_errors: true
+
+    - name: list attribute miss names the list
+      debug:
+        msg: "{{ [1, 2] | attr('a') }}"
+      ignore_errors: true
+
+    - name: str miss is not a jinja lookup name
+      debug:
+        msg: "{{ 'abc' | attr('first') }}"
+      ignore_errors: true
+
+    - name: int attribute miss names an int
+      debug:
+        msg: "{{ 5 | attr('a') }}"
+      ignore_errors: true
+
+    - name: a dict method attribute is callable
+      debug:
+        msg: "{{ {'a': 1} | attr('items')() | list }}"
+      ignore_errors: true
+
+    - name: a dict method attribute can copy the dict
+      debug:
+        msg: "{{ {'a': 1} | attr('copy')() }}"
+      ignore_errors: true
+
+    - name: int data attributes are values
+      debug:
+        msg: "{{ 5 | attr('real') }} {{ 5 | attr('imag') }} {{ 5 | attr('numerator') }}"
+      ignore_errors: true
+
+    - name: a miss stays catchable
+      debug:
+        msg: "{{ {'a': 1} | attr('nope') | default('fallback') }} {{ {'a': 1} | attr('nope') is defined }}"
+      ignore_errors: true
+
+    - name: an undefined operand and name stay tolerant
+      debug:
+        msg: "{{ missing | attr('x') | default('fallback') }} {{ (missing | attr('x')) is defined }} {{ {'a': 1} | attr(missing) | default('fallback') }}"
+      ignore_errors: true
+
+    - name: a miss through a template file
+      template:
+        src: attr-miss.j2
+        dest: "{{ playbook_dir }}/rendered.txt"
+      ignore_errors: true
