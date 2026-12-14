@@ -4313,7 +4313,27 @@ module Krikri
             nil
           end
         elsif raw.includes?("{%") || raw.includes?("{#")
-          nil
+          # A block-tag leaf renders ON ITS OWN, exactly like a scalar set_fact
+          # param: ansible templates each mapping value / list item as its own
+          # template, so the container keeps its container-ness and the leaf
+          # keeps the native typing rule. Bailing here used to send the whole
+          # JSON text through the flat substitution, which rendered the tag
+          # but handed back a JSON STRING - a set_fact mapping became that
+          # text (issue #2808: `deep: {a: "{% set x = 'abc' %}{{ x }}"}`
+          # stored the string `{"a":"abc"}` instead of the mapping).
+          rendered = substitutor.substitute(raw, strict: true, native: true)
+          return nil if rendered.includes?(OMIT_SENTINEL)
+          # A block tag emitting nothing is a real None, the same whole-value
+          # rule substitute_task_params applies (see its own comment).
+          return JSON::Any.new(nil) if rendered.empty?
+          if rendered.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
+            begin
+              return JSON.parse(rendered[Krikri::NATIVE_TYPED_PREFIX.size..])
+            rescue JSON::ParseException
+              return nil
+            end
+          end
+          JSON::Any.new(rendered)
         elsif raw.includes?("{{")
           # Mixed text around a span (`"{{ cfg }}:/config"`) is a plain
           # string in Ansible and must not stop a sibling whole-span leaf
