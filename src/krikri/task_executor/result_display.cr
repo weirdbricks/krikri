@@ -2502,6 +2502,13 @@ module Krikri
           # non-following placeholder link stops the collapse from folding
           # the wrapper and its cause into one "... failed: <cause>" line.
           leaf = ErrorBlock::Node.new(cause_text)
+          # A cause raised with the offending VALUE as its obj carries that
+          # value's Origin block (a bound method's repr under a position-less
+          # `Origin: <unknown>`, issue #2806); the block prints it under the
+          # cause's own message instead of folding it into the brief.
+          if (cause_origin = result["_ansible_error_cause_origin"]?.try(&.as_s?)) && !cause_origin.empty?
+            leaf.source_context = cause_origin
+          end
           leaf.with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new(""))
           cause.with_chain(ErrorBlock::DIRECT_CAUSE, true, leaf)
         end

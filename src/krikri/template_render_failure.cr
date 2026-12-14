@@ -37,6 +37,7 @@ module Krikri
       type_error : String? = nil,
       plugin_failure : String? = nil,
       plugin_cause : String? = nil,
+      method_storage : String? = nil,
       directive_error : String? = nil,
       unknown_filter : String? = nil,
       unknown_filter_line : Int32? = nil,
@@ -57,6 +58,7 @@ module Krikri
       directive_result(obs) ||
         undefined_result(obs) ||
         type_error_result(obs) ||
+        method_storage_result(obs) ||
         plugin_failure_result(obs) ||
         do_tag_result(obs) ||
         unknown_var_filter_result(obs) ||
@@ -106,6 +108,22 @@ module Krikri
       wording = obs.type_error
       return nil unless wording
       ActionResult.crash_failure(wording, obs.template_path)
+    end
+
+    # A bound method as the template's whole output: ansible's
+    # variable-storage conversion refuses it, so the crash block chains
+    # "Error rendering template." at the template FILE and then the storage
+    # message with the method's repr under a position-less
+    # `Origin: <unknown>` (issue #2806, live-verified vs 2.21.6).
+    private def self.method_storage_result(obs : Observation) : ActionResult?
+      repr = obs.method_storage
+      return nil unless repr
+      ActionResult.new(success: false,
+        error_message: "Task failed: Error rendering template: Type 'method' is unsupported for variable storage.",
+        action_level: true, error_detail: "Error rendering template.",
+        error_origin: obs.template_path,
+        error_cause: "Type 'method' is unsupported for variable storage.",
+        error_cause_origin: "Origin: <unknown>\n\n#{repr}")
     end
 
     # A test plugin that raised inside the render (issue #2511,

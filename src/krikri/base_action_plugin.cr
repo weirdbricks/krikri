@@ -213,6 +213,13 @@ module Krikri
     # text is the chain's last record.
     property? error_cause : String?
 
+    # The Origin block real's innermost cause record carries, printed under
+    # its message when the failure's exception was raised with the offending
+    # value as its obj - a bound method's repr is the `Origin: <unknown>`
+    # value ansible's SourceContext renders (issue #2806, live-verified vs
+    # 2.21.6). nil keeps the cause's usual message-only record.
+    property? error_cause_origin : String?
+
     # template:'s undefined-variable render failure (see TemplateAction
     # Plugin): the crash shape PLUS a request for the executor's chained
     # var-origin lookup. When the missing name is reached through a
@@ -231,6 +238,7 @@ module Krikri
                    @error_detail : String? = nil, @error_origin : String? = nil,
                    @error_origin_line : Int32? = nil,
                    @error_cause : String? = nil,
+                   @error_cause_origin : String? = nil,
                    @undef_chain : Bool = false)
     end
 

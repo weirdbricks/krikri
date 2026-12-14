@@ -1,0 +1,44 @@
+---
+# attr is Python's getattr, so a dict's `items` is a BOUND METHOD. Real
+# refuses to put one into variable storage, and `| string` prints Python's
+# bound-method repr. The tasks pin every consumption shape the issue named:
+# a debug msg, set_fact storage, string, to_json, an extracted-then-called
+# method, and the same render through a template file.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: render the bound method directly
+      debug:
+        msg: "{{ {'a': 1} | attr('items') }}"
+      ignore_errors: true
+
+    - name: store the bound method with set_fact
+      set_fact:
+        m: "{{ {'a': 1} | attr('items') }}"
+      ignore_errors: true
+
+    - name: string of the bound method
+      debug:
+        msg: "{{ {'a': 1} | attr('items') | string }}"
+      ignore_errors: true
+
+    - name: to_json of the bound method
+      debug:
+        msg: "{{ {'a': 1} | attr('items') | to_json }}"
+      ignore_errors: true
+
+    - name: extract the bound method then call it
+      set_fact:
+        pair: "{% set f = {'a': 1} | attr('items') %}{{ f() | list }}"
+      ignore_errors: true
+
+    - name: show the extracted method's pairs
+      debug:
+        var: pair
+      ignore_errors: true
+
+    - name: the bound method through a template file
+      template:
+        src: method.j2
+        dest: "{{ playbook_dir }}/rendered.txt"
+      ignore_errors: true
