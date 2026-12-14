@@ -340,20 +340,75 @@ module Krikri
       kept = constructed_filters(inventory, options["filters"]?)
 
       options["compose"]?.try do |compose|
-        apply_compose(kept, compose, strict)
+        apply_compose(inventory, kept, compose, strict)
       end
 
+      # real hands `groups:` and `keyed_groups:` one hostvars snapshot per
+      # host, taken after compose and never refetched (constructed.parse
+      # passes fetch_hostvars=False), so neither block sees a group the
+      # other creates for the host - not even through `group_names`. Taking
+      # the one snapshot here keeps that: krikri's loops are group-major,
+      # where real's are host-major.
+      views = if options["groups"]? || options["keyed_groups"]?
+                kept.to_h { |host| {host, constructed_expression_vars(inventory, host)} }
+              else
+                {} of Host => Hash(String, JSON::Any)
+              end
+
       options["groups"]?.try do |groups|
-        apply_constructed_groups(inventory, kept, groups, strict, path)
+        apply_constructed_groups(inventory, kept, groups, strict, path, views)
       end
 
       options["keyed_groups"]?.try do |keyed_groups|
         leading = options["leading_separator"]?
         leading_value = leading.try(&.as_s?) || leading.try(&.as_bool?)
-        apply_keyed_groups(inventory, kept, keyed_groups, leading_value != false, strict)
+        apply_keyed_groups(inventory, kept, keyed_groups, leading_value != false, strict, views)
       end
 
       inventory
+    end
+
+    # The variables one constructed expression is evaluated against: real's
+    # Constructable.get_all_host_vars ends in Host#get_vars, which 2.21.6
+    # defines as `combine_vars(self.vars, self.get_magic_vars())`. So
+    # `compose: {me: inventory_hostname}` works, and the three magic keys
+    # outrank an inventory var of the same name - an inventory line setting
+    # `inventory_hostname=override` still makes the expression see the
+    # host's real name (live-verified vs 2.21.6, issue #2825).
+    #
+    # Nothing else magic exists at constructed time: `groups`,
+    # `playbook_dir` and a synthesised `ansible_host` are undefined there,
+    # so those must not be invented. inventory_file/inventory_dir are the
+    # exception - add_host (inventory/data.py) writes them onto every host
+    # it creates, from the FIRST source that declared it, so they behave
+    # like ordinary host vars and lose to an inventory var of the same
+    # name.
+    private def self.constructed_expression_vars(inventory : Inventory, host : Host) : Hash(String, JSON::Any)
+      view = host.vars.dup
+      view["inventory_hostname"] = JSON::Any.new(host.name)
+      view["inventory_hostname_short"] = JSON::Any.new(host.name.split('.').first)
+      view["group_names"] = JSON::Any.new(inventory.groups_for(host.name).map { |name| JSON::Any.new(name) })
+      source = host.inventory_source
+      # ansible's basedir(): a file source yields its parent, a source that
+      # is no file at all (a host-list string) has none, which
+      # to_text(None) turns into the literal string "None", and a host
+      # whose source was never recorded carries None itself.
+      directory = if source.nil?
+                    nil
+                  elsif File.directory?(source)
+                    source
+                  elsif File.file?(source)
+                    File.dirname(source)
+                  else
+                    "None"
+                  end
+      unless view.has_key?("inventory_file")
+        view["inventory_file"] = source ? JSON::Any.new(source) : JSON::Any.new(nil)
+      end
+      unless view.has_key?("inventory_dir")
+        view["inventory_dir"] = directory ? JSON::Any.new(directory) : JSON::Any.new(nil)
+      end
+      view
     end
 
     # `strict` defaults to false: real assumes a failed expression only
@@ -422,7 +477,11 @@ module Krikri
     # anything else goes through the conditional rules below; a condition
     # referencing an undefined variable is false under the default
     # strict: false and fails the source under strict: true.
-    private def self.apply_constructed_groups(inventory : Inventory, hosts : Array(Host), groups : YAML::Any, strict : Bool, path : String?) : Nil
+    #
+    # *views* holds the per-host expression view (magic variables included,
+    # issue #2825); a host absent from it gets the same view built on demand.
+    private def self.apply_constructed_groups(inventory : Inventory, hosts : Array(Host), groups : YAML::Any, strict : Bool, path : String?,
+                                              views : Hash(Host, Hash(String, JSON::Any))) : Nil
       return unless group_hash = groups.as_h?
       # Only needed to Origin the delimiters deprecation of a templated
       # clause; a source that cannot be scanned prints no block rather than
@@ -438,8 +497,9 @@ module Krikri
         group_name = group_name.to_s
 
         hosts.each do |host|
+          vars = views.fetch(host) { constructed_expression_vars(inventory, host) }
           matched = begin
-            constructed_group_condition(conditional, host, strict, path, source_map, group_name)
+            constructed_group_condition(conditional, vars, strict, path, source_map, group_name)
           rescue ex : ConstructedError
             # real's own message is the conditional rejection itself; its
             # "Error while evaluating conditional" wrapper only covers a
@@ -476,9 +536,11 @@ module Krikri
     # the raw text as a Jinja expression, so it is a syntax error). A
     # one-span `{{ ... }}` clause is templated first (issue #2812), so a
     # rendered STRING is re-evaluated as an expression while a native value
-    # is the verdict itself (and deprecates the delimiters).
-    private def self.constructed_group_condition(conditional : YAML::Any, host : Host, strict : Bool,
-                                                 path : String?, source_map : YamlSourceMap?,
+    # is the verdict itself (and deprecates the delimiters). The expression
+    # runs against *vars*, the host's view with the magic variables
+    # (issue #2825).
+    private def self.constructed_group_condition(conditional : YAML::Any, vars : Hash(String, JSON::Any),
+                                                 strict : Bool, path : String?, source_map : YamlSourceMap?,
                                                  group_name : String) : Bool
       raw = conditional.raw
       return raw if raw.is_a?(Bool)
@@ -492,7 +554,7 @@ module Krikri
         raise ConstructedError.new(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
       end
       if ConditionalEvaluator.all_template_conditional?(condition.strip)
-        return ConditionalEvaluator.evaluate_all_template(condition, host.vars, raise_undefined: strict) do
+        return ConditionalEvaluator.evaluate_all_template(condition, vars, raise_undefined: strict) do
           emit_constructed_group_delimiters_deprecation(path, source_map, group_name)
         end
       end
@@ -505,7 +567,7 @@ module Krikri
       if message = ConditionalEvaluator.template_delimiter_error(condition)
         raise ConstructedError.new(message)
       end
-      ConditionalEvaluator.evaluate(condition, host.vars, raise_undefined: strict)
+      ConditionalEvaluator.evaluate(condition, vars, raise_undefined: strict)
     end
 
     # ansible-core's conditional-as-template deprecation for a `groups:`
@@ -550,7 +612,8 @@ module Krikri
     # sets one, or drops the separator under `trailing_separator: false`,
     # and `parent_group` becomes the parent of every group the entry
     # creates.
-    private def self.apply_keyed_groups(inventory : Inventory, hosts : Array(Host), keyed_groups : YAML::Any, leading_separator : Bool, strict : Bool) : Nil
+    private def self.apply_keyed_groups(inventory : Inventory, hosts : Array(Host), keyed_groups : YAML::Any, leading_separator : Bool, strict : Bool,
+                                        views : Hash(Host, Hash(String, JSON::Any))) : Nil
       return unless list = keyed_groups.as_a?
 
       list.each do |entry|
@@ -565,18 +628,20 @@ module Krikri
           trailing_separator: config["trailing_separator"]?.try(&.as_bool?),
           parent_raw: config["parent_group"]?.try { |raw| raw.as_s? || raw.to_s },
         )
-        hosts.each { |host| apply_keyed_group(inventory, host, spec, leading_separator, strict) }
+        hosts.each do |host|
+          apply_keyed_group(inventory, host, views.fetch(host) { constructed_expression_vars(inventory, host) }, spec, leading_separator, strict)
+        end
       end
     end
 
     # One `keyed_groups` entry against one host. A failing key fails the
     # source under strict: true and skips the host otherwise; the
     # default_value/trailing_separator conflict is fatal either way.
-    private def self.apply_keyed_group(inventory : Inventory, host : Host, spec : KeyedGroupSpec, leading_separator : Bool, strict : Bool) : Nil
-      resolved = keyed_group_host_key(host, spec, strict)
+    private def self.apply_keyed_group(inventory : Inventory, host : Host, vars : Hash(String, JSON::Any), spec : KeyedGroupSpec, leading_separator : Bool, strict : Bool) : Nil
+      resolved = keyed_group_host_key(host, vars, spec, strict)
       return unless resolved
 
-      applied, parent_name = keyed_group_parent_for(host, resolved[:key], spec, strict)
+      applied, parent_name = keyed_group_parent_for(host, vars, resolved[:key], spec, strict)
       return unless applied
 
       add_keyed_group_members(inventory, host, resolved[:key], spec, leading_separator, resolved[:use_default], parent_name)
@@ -585,9 +650,9 @@ module Krikri
     # The key one entry yields for *host*, or nil when the host must be
     # skipped: real's `if key or use_default`, plus the strict-only "no key
     # or key resulted empty" failure.
-    private def self.keyed_group_host_key(host : Host, spec : KeyedGroupSpec, strict : Bool) : {key: JSON::Any?, use_default: Bool}?
+    private def self.keyed_group_host_key(host : Host, vars : Hash(String, JSON::Any), spec : KeyedGroupSpec, strict : Bool) : {key: JSON::Any?, use_default: Bool}?
       key = begin
-        keyed_group_key(host, spec.key_expr)
+        keyed_group_key(vars, spec.key_expr)
       rescue ex : ConstructedError
         if strict
           raise ConstructedError.new("Could not generate group for host #{host.name} from #{spec.key_expr} entry: #{ex.message}")
@@ -612,8 +677,8 @@ module Krikri
 
     # The entry's parent group for *host*, or false when a failed template
     # means the host is skipped under strict: false.
-    private def self.keyed_group_parent_for(host : Host, key : JSON::Any?, spec : KeyedGroupSpec, strict : Bool) : {Bool, String?}
-      {true, keyed_group_parent_name(host, spec.parent_raw)}
+    private def self.keyed_group_parent_for(host : Host, vars : Hash(String, JSON::Any), key : JSON::Any?, spec : KeyedGroupSpec, strict : Bool) : {Bool, String?}
+      {true, keyed_group_parent_name(vars, spec.parent_raw)}
     rescue ex : ConstructedError
       if strict
         raise ConstructedError.new(
@@ -636,7 +701,7 @@ module Krikri
     # dict. A failed or undefined expression raises (real's Jinja raises
     # there too); `strict` decides whether the source fails or the entry is
     # skipped for that host.
-    private def self.keyed_group_key(host : Host, key_expr : String?) : JSON::Any?
+    private def self.keyed_group_key(vars : Hash(String, JSON::Any), key_expr : String?) : JSON::Any?
       return nil unless key_expr
       # Real evaluates the key as a bare Jinja expression (_compose), so a
       # `{{ ... }}` wrapper is the delimiter syntax error, never a template
@@ -644,12 +709,12 @@ module Krikri
       if message = ConditionalEvaluator.expression_template_delimiter_error(key_expr)
         raise ConstructedError.new(message)
       end
-      if found = resolve_var_path(host.vars, key_expr)
+      if found = resolve_var_path(vars, key_expr)
         return found
       end
 
       rendered = begin
-        VariableSubstitutor::ExpressionEvaluator.new(host.vars).evaluate_or_undefined(key_expr)
+        VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_or_undefined(key_expr)
       rescue
         raise ConstructedError.new(undefined_expression_message(key_expr))
       end
@@ -779,10 +844,10 @@ module Krikri
     # `parent_group`, templated per host like real's Templar call (a plain
     # name passes through untouched); a template that cannot resolve fails
     # the source under strict: true.
-    private def self.keyed_group_parent_name(host : Host, parent_raw : String?) : String?
+    private def self.keyed_group_parent_name(vars : Hash(String, JSON::Any), parent_raw : String?) : String?
       return nil if parent_raw.nil? || parent_raw.empty?
       return parent_raw unless parent_raw.includes?("{{") || parent_raw.includes?("{%")
-      rendered = VariableSubstitutor::JinjaRenderer.new(host.vars).render!(parent_raw)
+      rendered = VariableSubstitutor::JinjaRenderer.new(vars).render!(parent_raw)
       rendered.empty? ? nil : rendered
     rescue ex
       raise ConstructedError.new(ex.message || ex.class.name)
@@ -793,7 +858,7 @@ module Krikri
     # under the default strict: false and fails the source under
     # strict: true, which is what real's _set_composite_vars does; an
     # expression wrapped in template delimiters is one of those failures.
-    private def self.apply_compose(hosts : Array(Host), compose : YAML::Any, strict : Bool) : Nil
+    private def self.apply_compose(inventory : Inventory, hosts : Array(Host), compose : YAML::Any, strict : Bool) : Nil
       return unless compose_hash = compose.as_h?
 
       hosts.each do |host|
@@ -811,7 +876,7 @@ module Krikri
             raise ConstructedError.new("Could not set #{var_name} for host #{host.name}: #{rejected}") if strict
             next
           end
-          rendered_values = expressions.map { |item| render_compose_value(host, item) }
+          rendered_values = expressions.map { |item| render_compose_value(constructed_expression_vars(inventory, host), item) }
           if strict && (failed = rendered_values.index(&.nil?))
             raise ConstructedError.new(
               "Could not set #{var_name} for host #{host.name}: " \
@@ -821,31 +886,45 @@ module Krikri
           values = rendered_values.compact
           next if values.empty?
 
-          rendered = values.size == 1 ? JSON::Any.new(values.first) : JSON::Any.new(values.map { |v| JSON::Any.new(v) })
+          rendered = values.size == 1 ? values.first : JSON::Any.new(values)
           host.vars[var_name.to_s] = rendered
-
-          case var_name.to_s
-          when "ansible_user"
-            host.user = values.first
-          when "ansible_port"
-            host.port = values.first.to_i? || host.port
-          end
+          apply_composed_connection_var(host, var_name.to_s, values.first)
         end
       end
     end
 
-    private def self.render_compose_value(host : Host, expression : String?) : String?
+    # A composed `ansible_user`/`ansible_port` also updates the Host object's
+    # own connection settings, the way real's ansible-core reads them off
+    # the host's vars.
+    private def self.apply_composed_connection_var(host : Host, var_name : String, value : JSON::Any) : Nil
+      case var_name
+      when "ansible_user"
+        host.user = value.as_s? || value.to_s
+      when "ansible_port"
+        host.port = value.as_i?.try(&.to_i32) || value.as_s?.try(&.to_i?) || host.port
+      end
+    end
+
+    # One `compose:` expression against *vars*, in real's native typing:
+    # _compose hands the value to Templar.evaluate_expression, so
+    # `compose: {grp: group_names}` stores the LIST, `1 + 2` the number 3
+    # and `'x'` the string, never their rendered text (issue #2825 - the
+    # stringifying path had turned a magic list into its own repr). A nil
+    # answer is the failed/undefined expression real skips under the
+    # default strict: false.
+    private def self.render_compose_value(vars : Hash(String, JSON::Any), expression : String?) : JSON::Any?
       return nil unless expression
+      # A bare (possibly dotted) reference is answered from the view
+      # directly, like keyed_groups' key: going through the templar would
+      # re-render a stored value's own `{{ }}` text instead of handing
+      # back its structure.
+      if found = resolve_var_path(vars, expression)
+        return found
+      end
       begin
-        rendered = VariableSubstitutor::ExpressionEvaluator.new(host.vars).evaluate_or_undefined(expression)
-        # Undefined fails the expression, which real skips under the
-        # default strict: false; it must not be materialized as the
-        # literal text "undefined" on the host.
-        return nil if rendered.is_a?(VariableSubstitutor::Undefined)
-        return rendered.is_a?(String) ? rendered : nil
+        VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(expression)
       rescue
-        resolve_var_path(host.vars, expression).try(&.as_s?) ||
-          resolve_var_path(host.vars, expression).try(&.to_s)
+        nil
       end
     end
 
