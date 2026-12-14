@@ -1,0 +1,6 @@
+- hosts: all
+  gather_facts: false
+  order: sorted
+  tasks:
+    - debug:
+        msg: "file={{ made_file | default('UNDEF') }} host_file={{ made_host_file | default('UNDEF') }} conflict={{ made_conflict | default('UNDEF') }} all_inline={{ made_all_inline | default('UNDEF') }} other={{ made_other | default('UNDEF') }}"

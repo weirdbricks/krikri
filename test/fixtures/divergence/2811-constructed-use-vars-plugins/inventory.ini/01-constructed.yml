@@ -1,0 +1,9 @@
+plugin: constructed
+strict: false
+use_vars_plugins: true
+compose:
+  made_file: file_var | default("MISSING")
+  made_host_file: host_file_var | default("MISSING")
+  made_conflict: conflict | default("MISSING")
+  made_all_inline: all_inline | default("MISSING")
+  made_other: other_var | default("MISSING")

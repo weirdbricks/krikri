@@ -1328,4 +1328,108 @@ describe Krikri::InventoryParser do
       inventory.hosts_in_group("hasvar").map(&.name).must_equal(["app1"])
     end
   end
+
+  # `plugin: constructed` evaluates its compose/groups expressions against
+  # the vars real's Constructable sees at that point: the host's own inline
+  # vars plus the inline vars of the groups host.get_groups() names, never
+  # the implicit `all` unless an earlier source declared the host under it.
+  # `use_vars_plugins: true` additionally re-runs host_group_vars over the
+  # sources processed so far (live-verified against ansible-core 2.21.6,
+  # issue #2811).
+  describe "constructed expression vars" do
+    it "sees inline host and direct group vars, but not group_vars files by default" do
+      dir = File.join(root, "constructed-default")
+      write(File.join(dir, "00-hosts.ini"), <<-INI)
+        [app]
+        app1 inline_h=inline
+        [all:vars]
+        all_inline=from-all
+        INI
+      write(File.join(dir, "group_vars", "app.yml"), "file_var: from-file\n")
+      write(File.join(dir, "01-constructed.yml"), <<-YAML)
+        plugin: constructed
+        strict: false
+        compose:
+          made_inline: inline_h | default("MISSING")
+          made_file: file_var | default("MISSING")
+          made_all: all_inline | default("MISSING")
+        YAML
+
+      host = Krikri::InventoryParser.parse(dir).hosts["app1"]
+      host.vars["made_inline"].as_s.must_equal("inline")
+      host.vars["made_file"].as_s.must_equal("MISSING")
+      # The implicit all group is not in host.get_groups() mid-parse, so its
+      # inline vars are not part of the expression view.
+      host.vars["made_all"].as_s.must_equal("MISSING")
+    end
+
+    it "layers group_vars and host_vars files from the sources processed so far when use_vars_plugins is true" do
+      dir = File.join(root, "constructed-vars-plugins")
+      write(File.join(dir, "00-hosts.ini"), <<-INI)
+        [app]
+        app1 conflict=inline-host inline_h=inline
+        [all:vars]
+        all_inline=from-all
+        INI
+      write(File.join(dir, "group_vars", "app.yml"), "file_var: from-file\nconflict: group-file\n")
+      write(File.join(dir, "group_vars", "other.yml"), "other_var: from-other\n")
+      write(File.join(dir, "host_vars", "app1.yml"), "host_file_var: from-host-file\nconflict: host-file\n")
+      write(File.join(dir, "01-constructed.yml"), <<-YAML)
+        plugin: constructed
+        strict: false
+        use_vars_plugins: true
+        compose:
+          made_file: file_var | default("MISSING")
+          made_host_file: host_file_var | default("MISSING")
+          made_conflict: conflict | default("MISSING")
+          made_other: other_var | default("MISSING")
+          made_all: all_inline | default("MISSING")
+        YAML
+
+      host = Krikri::InventoryParser.parse(dir).hosts["app1"]
+      host.vars["made_file"].as_s.must_equal("from-file")
+      host.vars["made_host_file"].as_s.must_equal("from-host-file")
+      # real's order: group layers, then the host's own inline vars, then
+      # host_vars files.
+      host.vars["made_conflict"].as_s.must_equal("host-file")
+      # A group the host is not in, and the implicit all, stay invisible.
+      host.vars["made_other"].as_s.must_equal("MISSING")
+      host.vars["made_all"].as_s.must_equal("MISSING")
+    end
+
+    it "applies group_vars for an explicit parent group" do
+      dir = File.join(root, "constructed-parent")
+      write(File.join(dir, "00-hosts.ini"), <<-INI)
+        [web]
+        w1
+        [prod:children]
+        web
+        INI
+      write(File.join(dir, "group_vars", "prod.yml"), "parent_var: from-parent\n")
+      write(File.join(dir, "01-constructed.yml"), <<-YAML)
+        plugin: constructed
+        strict: false
+        use_vars_plugins: true
+        compose:
+          made_parent: parent_var | default("MISSING")
+        YAML
+
+      Krikri::InventoryParser.parse(dir).hosts["w1"].vars["made_parent"].as_s.must_equal("from-parent")
+    end
+
+    it "applies group_vars/all only when a source declares the host under all" do
+      dir = File.join(root, "constructed-explicit-all")
+      write(File.join(dir, "00-hosts.ini"), "[all]\napp1\n")
+      write(File.join(dir, "group_vars", "all.yml"), "all_file_var: from-file-all\n")
+      write(File.join(dir, "01-constructed.yml"), <<-YAML)
+        plugin: constructed
+        strict: false
+        use_vars_plugins: true
+        compose:
+          made_all: all_file_var | default("MISSING")
+        YAML
+
+      Krikri::InventoryParser.parse(dir).hosts["app1"].vars["made_all"].as_s.must_equal("from-file-all")
+    end
+  end
 end

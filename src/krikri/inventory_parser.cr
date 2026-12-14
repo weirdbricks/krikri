@@ -543,7 +543,9 @@ module Krikri
           failures.concat(source_failures)
           if parsed
             if constructed_doc
-              apply_constructed_source(merged, constructed_doc)
+              # Only the sources that parsed BEFORE this one count, the same
+              # processed_sources view the directory path records (#2811).
+              apply_constructed_source(merged, constructed_doc, adjacent_dirs.compact)
             else
               merge_inventory(merged, parsed)
             end
@@ -820,6 +822,12 @@ module Krikri
                              prior_groups : Set(String)? = nil) : Inventory?
       merged = Inventory.new
       parsed_any = false
+      # The adjacent-vars directory of every source that parsed so far, in
+      # order: real's inventory.processed_sources, which a constructed
+      # source consults when use_vars_plugins is on (issue #2811). A source
+      # that failed is absent even when it left partial hosts behind, and
+      # the constructed source itself is added only after it runs.
+      processed_dirs = [] of String
 
       auto_enabled = Krikri::AnsibleConfig.inventory_enabled_plugins.includes?("auto")
       sources = Dir.children(path).sort!.map { |child| File.join(path, child) }
@@ -854,8 +862,9 @@ module Krikri
           inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged, prior_groups: directory_prior)
           failures.try &.concat(source_failures)
           if inventory
-            apply_constructed_source(merged, doc)
+            apply_constructed_source(merged, doc, processed_dirs)
             parsed_any = true
+            processed_dirs << path
           end
           next
         end
@@ -867,6 +876,7 @@ module Krikri
         if inventory
           merge_inventory(merged, inventory)
           parsed_any = true
+          processed_dirs << path
         end
       end
 
@@ -885,15 +895,94 @@ module Krikri
     # sources that declare the hosts sees NO hosts (issue #2714). Deferring
     # it to the end of the directory instead transformed every host.
     #
-    # The inline group vars of the hosts' groups are part of what real's
-    # Constructable reads (get_group_vars), so they are merged for this
-    # step only and rolled back afterwards - see restore_constructed_layer.
-    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any) : Nil
+    # The expression view is real Constructable.get_all_host_vars: the
+    # host's own inline vars plus the inline vars of the groups
+    # host.get_groups() names, which mid-parse are the host's groups and
+    # their explicit parents, never the implicit `all` - `all` has no
+    # parent edge, so it only reaches the list when an earlier source
+    # declared the host under it (live-verified vs 2.21.6; krikri used to
+    # leak `[all:vars]` into these expressions, issue #2811).
+    # use_vars_plugins: true additionally layers host_vars/ and group_vars/
+    # files from the sources processed so far, in real's order: group var
+    # files, then the host's own inline vars, then host var files.
+    #
+    # All of it is merged for this step only and rolled back afterwards -
+    # see restore_constructed_layer.
+    private def self.apply_constructed_source(inventory : Inventory, doc : YAML::Any, source_dirs : Array(String)) : Nil
       before = snapshot_host_vars(inventory)
-      apply_group_vars(inventory)
+      host_groups = constructed_host_groups(inventory)
+      apply_constructed_inline_group_vars(inventory, host_groups)
+      use_vars_plugins = InventoryPlugins.constructed_use_vars_plugins?(doc)
+      if use_vars_plugins
+        apply_constructed_group_vars_files(inventory, host_groups, source_dirs)
+      end
+      restore_host_vars(inventory, before)
+      if use_vars_plugins
+        apply_constructed_host_vars_files(inventory, source_dirs)
+      end
       after_groups = snapshot_host_vars(inventory)
       InventoryPlugins.apply_constructed_options(inventory, doc)
       restore_constructed_layer(inventory, before, after_groups)
+    end
+
+    # The groups real's Constructable sees through host.get_groups() when a
+    # constructed source runs mid-parse: the host's groups following
+    # explicit parent edges, plus `all` only when an earlier source
+    # declared the host under it directly. Sorted by (depth, name), real's
+    # own group-var combine order; ansible_group_priority is not modeled,
+    # as in apply_inventory_vars.
+    private def self.constructed_host_groups(inventory : Inventory) : Hash(String, Array(String))
+      all_group = inventory.groups["all"]?
+      depths = group_depths(inventory)
+      groups_by_host = Hash(String, Array(String)).new
+      inventory.hosts.each_key do |name|
+        groups = inventory.groups_for(name).dup
+        groups << "all" if all_group && all_group.hosts.has_key?(name)
+        groups.sort_by! { |group_name| {depths[group_name]? || 0, group_name} }
+        groups_by_host[name] = groups
+      end
+      groups_by_host
+    end
+
+    private def self.apply_constructed_inline_group_vars(inventory : Inventory, host_groups : Hash(String, Array(String))) : Nil
+      host_groups.each do |host_name, groups|
+        next unless host = inventory.hosts[host_name]?
+        groups.each do |group_name|
+          next unless group = inventory.groups[group_name]?
+          apply_group_vars_to_host(group, host)
+        end
+      end
+    end
+
+    # `use_vars_plugins: true`: the group_vars/<group> files real's
+    # host_group_vars plugin loads for every source processed before the
+    # constructed file. A later source wins a key two sources both set
+    # (real combines one source's whole plugin result at a time); within a
+    # source the groups apply in constructed_host_groups order, since
+    # real's own host.get_groups() insertion order is not reproducible for
+    # ancestors (a Python set walk).
+    private def self.apply_constructed_group_vars_files(inventory : Inventory, host_groups : Hash(String, Array(String)), source_dirs : Array(String)) : Nil
+      return if source_dirs.empty?
+      inventory.hosts.each do |host_name, host|
+        groups = host_groups[host_name]? || [] of String
+        source_dirs.each do |dir|
+          groups.each do |group_name|
+            apply_vars_file([host], File.join(dir, "group_vars", group_name))
+          end
+        end
+      end
+    end
+
+    # The host_vars/<host> half of the same vars-plugin pass, layered above
+    # the host's own inline vars - real combines host.get_vars() with the
+    # plugin's result before merging it over the group layers.
+    private def self.apply_constructed_host_vars_files(inventory : Inventory, source_dirs : Array(String)) : Nil
+      return if source_dirs.empty?
+      inventory.hosts.each do |host_name, host|
+        source_dirs.each do |dir|
+          apply_vars_file([host], File.join(dir, "host_vars", host_name))
+        end
+      end
     end
 
     # Folds *source* into *target*: hosts are unioned (a host named in
