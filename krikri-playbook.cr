@@ -906,13 +906,32 @@ begin
 
   # One warning per source that could not be read; the sources that COULD
   # be parsed are in the merged inventory already, which is what real does
-  # (INVENTORY_UNPARSED_IS_FAILED defaults to false).
+  # (INVENTORY_UNPARSED_IS_FAILED defaults to false). Every plugin that
+  # tried and failed first contributes its own block, exactly as
+  # inventory/manager.py reports them; the source-level line itself
+  # carries no exception text (issue #2722).
   if inventory_explicit
     failed_inventory_sources.each do |failure|
-      STDERR.puts "[WARNING]: Unable to parse #{failure.path} as an inventory source: #{failure.message}"
+      failure.attempts.each do |attempt|
+        next if attempt.plugin.empty?
+
+        STDERR.puts "[WARNING]: Failed to parse inventory with '#{attempt.plugin}' plugin: #{attempt.message}"
+        STDERR.puts ""
+        STDERR.puts "Failed to parse inventory with '#{attempt.plugin}' plugin."
+        STDERR.puts ""
+        STDERR.puts "<<< caused by >>>"
+        STDERR.puts ""
+        STDERR.puts attempt.message
+        STDERR.puts "Origin: #{attempt.origin}"
+        STDERR.puts ""
+      end
+      STDERR.puts "[WARNING]: Unable to parse #{failure.path} as an inventory source"
     end
   end
-  if failed_inventory_sources.size == inventory_sources.size
+  # A directory source reports each failing file AND itself, so "nothing
+  # parsed" cannot be read off the failure count; it is the absence of a
+  # top-level source with no failure of its own.
+  if inventory_sources.all? { |source| failed_inventory_sources.any? { |failure| failure.path == source } }
     STDERR.puts "[WARNING]: No inventory was parsed, only implicit localhost is available"
   end
 
@@ -1449,19 +1468,15 @@ end
 if verbose
   puts cfg_path ? "Using #{cfg_path} as config file" : "No config file found; using defaults"
 end
+# Real -vvv prints, per inventory source, one "declined parsing" line for
+# every enabled plugin whose verify_file rejected it and then "Parsed
+# <source> inventory source with <plugin> plugin" for the one that took
+# it. The parser recorded those while it ran, so the plugin names are the
+# real dispatch result rather than a guess from the path (issue #2722).
+# Drained in every mode so no stale lines can reach a later parse.
+source_notices = Krikri::InventoryParser.drain_source_notices
 if verbosity_level >= 3
-  # Real -vvv prints one "Parsed <source> inventory source with <plugin>
-  # plugin" line per inventory source, right after the config-file line.
-  Krikri::RunOptions.inventory_sources.each do |source|
-    plugin_name = if source.includes?(",") && !File.exists?(source)
-                    "host_list"
-                  elsif [".yml", ".yaml", ".json"].includes?(File.extname(source))
-                    "yaml"
-                  else
-                    "ini"
-                  end
-    puts "Parsed #{source} inventory source with #{plugin_name} plugin"
-  end
+  source_notices.each { |notice| puts notice }
 end
 if verbosity_level >= 2
   # Real -vv prints one "statically imported: <path>" line per

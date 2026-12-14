@@ -1,0 +1,28 @@
+
+PLAY [all] *********************************************************************
+skipping: no hosts matched
+
+PLAY RECAP *********************************************************************
+
+[WARNING]: Unable to parse <WORK>/inventory.ini as an inventory source
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/inv.yml'>
+
+[WARNING]: Failed to parse inventory with 'auto' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'auto' with source '<WORK>/inv.yml'>
+
+[WARNING]: Unable to parse <WORK>/inv.yml as an inventory source
+[WARNING]: No inventory was parsed, only implicit localhost is available
+[WARNING]: provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'

@@ -448,10 +448,68 @@ module Krikri
       inventory
     end
 
-    # One `-i` source ansible could not parse. INVENTORY_UNPARSED_IS_FAILED
-    # is false by default, so real warns and keeps the sources it COULD
-    # parse; the caller decides how to report these (see #parse_sources).
-    record FailedInventorySource, path : String, message : String
+    # One enabled inventory plugin's rejected attempt at one source, in
+    # the shape real warns with. The ini plugin is special: its own parse
+    # wraps every failure with "Failed to parse inventory." and keeps the
+    # file as the exception's object, while inventory/manager.py tags
+    # every other plugin's failure with its own plugin/source origin.
+    record InventoryPluginFailure, plugin : String, message : String, origin : String
+
+    # A source no enabled plugin could parse. `attempts` is empty when no
+    # plugin's verify_file claimed it (a missing file, or a source only a
+    # disabled plugin knows) - real then prints just its own "Unable to
+    # parse" warning, with no per-plugin block above it.
+    record FailedInventorySource, path : String, attempts : Array(InventoryPluginFailure) do
+      def message : String
+        attempts.map(&.message).join("\n")
+      end
+    end
+
+    # Raised by #parse_source when no enabled plugin parsed the source;
+    # every plugin's rejection rides along for the caller to report. The
+    # message joins them so a direct #parse caller still sees the plugin
+    # texts it used to raise.
+    class InventorySourceError < Exception
+      getter path : String
+      getter attempts : Array(InventoryPluginFailure)
+
+      def initialize(@path : String, @attempts : Array(InventoryPluginFailure))
+        super(@attempts.empty? ? "Unable to parse #{@path} as an inventory source" : @attempts.map(&.message).join("\n"))
+      end
+    end
+
+    # The ini plugin's own failure wrapper: every parse error is re-raised
+    # as "Failed to parse inventory." with the FILE as its object
+    # (plugins/inventory/ini.py), so the rendered block prefixes the text
+    # and points Origin at the source, even through `auto`'s dispatch.
+    #
+    # The partially built inventory rides along because real does NOT
+    # roll a failed source back: a source that fails after declaring
+    # hosts or groups leaves them in the inventory for the rest of the
+    # run (live-verified against 2.21.6), and the caller merges them.
+    class IniInventoryError < Exception
+      getter source : String
+      getter inventory : Inventory?
+
+      def initialize(@source : String, message : String, @inventory : Inventory? = nil)
+        super(message)
+      end
+    end
+
+    # `-vvv`'s inventory lines are buffered: real prints them from inside
+    # the inventory parse, which in krikri runs before the config-file
+    # line they follow in the output.
+    @@source_notices = [] of String
+
+    def self.drain_source_notices : Array(String)
+      notices = @@source_notices
+      @@source_notices = [] of String
+      notices
+    end
+
+    private def self.source_notice(line : String) : Nil
+      @@source_notices << line
+    end
 
     # Parse and MERGE every inventory source, the way ansible-playbook
     # merges every repeatable `-i` (and every entry of an ansible.cfg
@@ -479,10 +537,17 @@ module Krikri
 
       sources.each do |source|
         begin
-          merge_inventory(merged, parse_source(source, playbook_dir, defer_vars: true))
-          adjacent_dirs << adjacent_vars_dir(source)
-        rescue ex
-          failures << FailedInventorySource.new(source, ex.message || ex.class.name)
+          parsed, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, partial_target: merged)
+          failures.concat(source_failures)
+          if parsed
+            merge_inventory(merged, parsed)
+            adjacent_dirs << adjacent_vars_dir(source)
+          end
+        rescue
+          # Merging itself failed (a group_vars/host_vars file that cannot
+          # be loaded, say); an individual unparseable source is already
+          # reported through source_failures.
+          failures << FailedInventorySource.new(source, [] of InventoryPluginFailure)
         end
       end
 
@@ -502,44 +567,199 @@ module Krikri
       File.directory?(source) ? File.expand_path(source) : File.expand_path(File.dirname(source))
     end
 
-    # The format dispatch behind #parse, WITHOUT the custom vars plugin
-    # pass: directory parsing calls this per source file so a multi-file
-    # inventory pays for one plugin run, not one per file.
+    # Runs the enabled inventory plugins against one source exactly the
+    # way inventory/manager.py's parse_source does: a DIRECTORY is
+    # recursed first (real never consults a plugin for one), and a file
+    # goes through the enabled plugins in configured order, each one's
+    # verify_file deciding whether it is attempted. The first plugin that
+    # parses wins; every rejected attempt is returned so the caller can
+    # print real's per-plugin failure blocks.
+    #
+    # A source that failed is `nil` plus its failures; a parsed source is
+    # its Inventory, which may still carry a failure for a file inside a
+    # directory that the other files made parseable.
+    #
+    # *partial_target* receives whatever a rejected plugin attempt had
+    # already declared before raising: real runs every plugin against the
+    # one shared inventory and never rolls a failed source back, so a
+    # source that fails after `[web]` leaves that group (and any hosts
+    # already added) in the run.
+    private def self.parse_source_collect(source : String, playbook_dir : String?, defer_vars : Bool,
+                                          yaml_preload : {YAML::Any, YamlSourceMap?}? = nil,
+                                          partial_target : Inventory? = nil) : {Inventory?, Array(FailedInventorySource)}
+      failures = [] of FailedInventorySource
+      if File.directory?(source)
+        inventory = parse_directory(source, playbook_dir, defer_vars, failures)
+        return {inventory, failures}
+      end
+
+      attempts = [] of InventoryPluginFailure
+      Krikri::AnsibleConfig.inventory_enabled_plugins.each do |plugin|
+        unless inventory_plugin_verifies?(plugin, source)
+          source_notice("#{plugin} declined parsing #{source} as it did not pass its verify_file() method")
+          next
+        end
+
+        begin
+          inventory = parse_with_plugin(plugin, source, playbook_dir, defer_vars, yaml_preload)
+          source_notice("Parsed #{source} inventory source with #{plugin} plugin")
+          return {inventory, failures}
+        rescue ex
+          attempts << inventory_plugin_failure(plugin, source, ex)
+          if (target = partial_target) && ex.is_a?(IniInventoryError) && (partial = ex.inventory)
+            merge_inventory(target, partial)
+          end
+        end
+      end
+
+      {nil, [FailedInventorySource.new(source, attempts)]}
+    end
+
+    # The dispatch behind #parse, WITHOUT the custom vars plugin pass.
     #
     # *defer_vars* skips the source's own group_vars/host_vars and inline
     # group-var passes so #parse_sources can run them once over the merged
     # inventory (see its comment).
     private def self.parse_source(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
-      # `-i "web1,web2,"` - Ansible's host_list source. The trailing
-      # comma is what disambiguates a single-host list from a filename
-      # (`-i localhost` is a file; `-i localhost,` is a host list), which
-      # is why the rule is "contains a comma", not "isn't a file".
-      return parse_host_list(path, playbook_dir, defer_vars) if path.includes?(',')
+      inventory, failures = parse_source_collect(path, playbook_dir, defer_vars)
+      return inventory if inventory
 
-      return parse_directory(path, playbook_dir, defer_vars) if File.directory?(path)
+      raise InventorySourceError.new(path, failures.flat_map(&.attempts))
+    end
 
-      unless File.exists?(path)
-        raise "Inventory file not found: #{path}"
-      end
-
-      # An executable inventory file is a dynamic inventory script, same
-      # detection rule Ansible uses (the executable bit, not the
-      # extension) - see parse_dynamic.
-      if File::Info.executable?(path)
-        return parse_dynamic(path, playbook_dir, defer_vars)
-      end
-
-      # Detect format by extension or content. `.toml` belongs to the
-      # dedicated toml inventory plugin (ansible-core's INVENTORY_ENABLED
-      # includes it); it is not a YAML subset and must never reach the INI
-      # parser (issue #2736).
-      if path.ends_with?(".toml")
-        parse_toml(path, playbook_dir, defer_vars)
-      elsif yaml_inventory_source?(path)
-        parse_yaml(path, playbook_dir: playbook_dir, defer_vars: defer_vars)
+    # An enabled plugin's verify_file. real's base implementation accepts
+    # a readable file (and at -vvv says so when it does not), and each
+    # plugin narrows it: host_list only a non-path with a comma, script
+    # only an executable, yaml by extension (none or a yaml one),
+    # toml/ini by their own exclusion, and auto only a `.yml`/`.yaml`
+    # file (plugins/inventory/*.py). host_list never calls the base
+    # check, so it is also the only plugin with no skip line.
+    private def self.inventory_plugin_verifies?(plugin : String, source : String) : Bool
+      case plugin
+      when "host_list"
+        !File.exists?(source) && source.includes?(',')
+      when "script"
+        inventory_plugin_base_verifies?(source) && File::Info.executable?(source)
+      when "auto"
+        return false unless source.ends_with?(".yml") || source.ends_with?(".yaml")
+        inventory_plugin_base_verifies?(source)
+      when "yaml"
+        inventory_plugin_base_verifies?(source) && yaml_plugin_extension?(source)
+      when "ini"
+        inventory_plugin_base_verifies?(source) && !source.ends_with?(".toml")
+      when "toml"
+        inventory_plugin_base_verifies?(source) && source.ends_with?(".toml")
+      when "constructed"
+        inventory_plugin_base_verifies?(source) && constructed_plugin_extension?(source)
+      when "aws_ec2"
+        inventory_plugin_base_verifies?(source) && (source.ends_with?(".yml") || source.ends_with?(".yaml"))
       else
-        # Default to INI format
-        parse_ini(path, playbook_dir, defer_vars)
+        # A plugin krikri does not model cannot claim a source. Real would
+        # only reach one that is installed AND enabled, which the default
+        # list never contains.
+        false
+      end
+    end
+
+    # real's BaseInventoryPlugin.verify_file, whose -vvv skip line every
+    # plugin but host_list prints through it.
+    private def self.inventory_plugin_base_verifies?(path : String) : Bool
+      return true if readable_inventory_file?(path)
+      source_notice("Skipping due to inventory source not existing or not being readable by the current user")
+      false
+    end
+
+    private def self.readable_inventory_file?(path : String) : Bool
+      File.file?(path) && File::Info.readable?(path)
+    end
+
+    # The yaml plugin's own extension check: no extension, or one of
+    # `yaml_extensions` (default '.yaml'/'.yml'/'.json').
+    private def self.yaml_plugin_extension?(path : String) : Bool
+      extension = File.extname(path)
+      extension.empty? || YAML_INVENTORY_EXTENSIONS.includes?(extension)
+    end
+
+    # constructed's verify_file also accepts `.config`.
+    private def self.constructed_plugin_extension?(path : String) : Bool
+      extension = File.extname(path)
+      extension.empty? || extension == ".config" || YAML_INVENTORY_EXTENSIONS.includes?(extension)
+    end
+
+    private def self.parse_with_plugin(plugin : String, source : String, playbook_dir : String?, defer_vars : Bool,
+                                       yaml_preload : {YAML::Any, YamlSourceMap?}? = nil) : Inventory
+      case plugin
+      when "host_list"
+        parse_host_list(source, playbook_dir, defer_vars)
+      when "script"
+        parse_dynamic(source, playbook_dir, defer_vars)
+      when "ini"
+        parse_ini(source, playbook_dir, defer_vars)
+      when "yaml"
+        if preloaded = yaml_preload
+          parse_yaml(source, preloaded[0], playbook_dir, preloaded[1], defer_vars)
+        else
+          parse_yaml(source, playbook_dir: playbook_dir, defer_vars: defer_vars)
+        end
+      when "toml"
+        parse_toml(source, playbook_dir, defer_vars)
+      when "auto"
+        parse_auto_source(source, playbook_dir, defer_vars, yaml_preload)
+      when "constructed"
+        InventoryPlugins.parse_plugin(source, load_yaml_document(source, yaml_preload), "constructed", playbook_dir: playbook_dir)
+      when "aws_ec2"
+        InventoryPlugins.parse_plugin(source, load_yaml_document(source, yaml_preload), "aws_ec2", playbook_dir: playbook_dir)
+      else
+        raise "Inventory plugin '#{plugin}' is not supported"
+      end
+    end
+
+    private def self.load_yaml_document(source : String, yaml_preload : {YAML::Any, YamlSourceMap?}?) : YAML::Any
+      return yaml_preload[0] if yaml_preload
+      YAML.parse(File.read(source))
+    end
+
+    # `auto` hands a YAML source to the plugin its top-level `plugin:` key
+    # names, re-running that plugin's own verify_file and parse (see
+    # plugins/inventory/auto.py). A source without the key, an unknown
+    # name, or one the named plugin refuses is a failure of the auto
+    # attempt itself, worded as auto words it.
+    private def self.parse_auto_source(source : String, playbook_dir : String?, defer_vars : Bool,
+                                       yaml_preload : {YAML::Any, YamlSourceMap?}? = nil) : Inventory
+      doc = load_yaml_document(source, yaml_preload)
+      raw_name = doc.as_h?.try { |hash| hash[YAML::Any.new("plugin")]? }.try(&.as_s?)
+      unless raw_name && !raw_name.empty?
+        raise "no root 'plugin' key found, '#{source}' is not a valid YAML inventory plugin config file"
+      end
+
+      # The collection prefix only picks the loader, which the config
+      # token's last segment identifies here; the error texts keep the
+      # token as written.
+      name = raw_name.split(".").last
+      case name
+      when "host_list", "ini", "yaml", "toml", "script", "constructed", "aws_ec2"
+        unless inventory_plugin_verifies?(name, source)
+          raise "inventory source '#{source}' could not be verified by inventory plugin '#{raw_name}'"
+        end
+        parse_with_plugin(name, source, playbook_dir, defer_vars, yaml_preload)
+      else
+        begin
+          InventoryPlugins.parse_plugin(source, doc, name, playbook_dir: playbook_dir)
+        rescue PythonInventoryRunner::Unavailable
+          raise "inventory config '#{source}' specifies unknown plugin '#{raw_name}'"
+        end
+      end
+    end
+
+    # One rejected plugin attempt, rendered the way real's inventory
+    # manager does it. An ini failure gets its own wrapper text and the
+    # file as origin even when `auto` dispatched it; everything else is
+    # tagged with the plugin/source origin.
+    private def self.inventory_plugin_failure(plugin : String, source : String, ex : Exception) : InventoryPluginFailure
+      if ex.is_a?(IniInventoryError)
+        InventoryPluginFailure.new(plugin, "Failed to parse inventory: #{ex.message}", source)
+      else
+        InventoryPluginFailure.new(plugin, ex.message || ex.class.name, "<inventory plugin '#{plugin}' with source '#{source}'>")
       end
     end
 
@@ -556,14 +776,24 @@ module Krikri
     # defined in another, and a group whose membership (or a child's) is
     # declared in a different file must see those hosts (verified against
     # Ansible).
-    def self.parse_directory(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
+    #
+    # Returns nil when not one file could be parsed, after recording each
+    # file's own failure plus the directory-level one real warns with (a
+    # directory's parse_source has no plugin failures of its own, so it
+    # reports the source itself).
+    def self.parse_directory(path : String, playbook_dir : String? = nil, defer_vars : Bool = false,
+                             failures : Array(FailedInventorySource)? = nil) : Inventory?
       merged = Inventory.new
+      parsed_any = false
 
       # `constructed` sources transform hosts contributed by the OTHER
       # sources in the directory rather than contributing hosts of their
       # own, so they are applied after everything else is merged - same
-      # order Ansible processes inventory sources in.
+      # order Ansible processes inventory sources in. Real reaches them
+      # through the `auto` plugin, so they stay unparseable when auto is
+      # not enabled.
       deferred_constructed = [] of {String, YAML::Any}
+      auto_enabled = Krikri::AnsibleConfig.inventory_enabled_plugins.includes?("auto")
 
       sources = Dir.children(path).sort!.map { |child| File.join(path, child) }
       sources.each do |source|
@@ -574,13 +804,9 @@ module Krikri
         # Parse each YAML source exactly once: the constructed sniff and
         # the real parse both used to read + YAML.parse the same file.
         # A YAML parse failure here is NOT fatal - it falls through to
-        # parse(source), whose own rescue raises the user-facing
-        # "Invalid YAML in inventory file" message (and for a
-        # non-YAML-extension source, parse routes to the INI parser).
+        # the plugin dispatch, whose yaml attempt raises it.
         is_yaml_source = yaml_inventory_source?(source)
         if is_yaml_source
-          # Read once: the text feeds both the parse and the source map
-          # that labels the inventory vars' origins.
           text = File.read(source)
           doc = (YAML.parse(text) rescue nil)
           merged_map = doc ? YamlSourceMap.scan(text) : nil
@@ -588,13 +814,27 @@ module Krikri
           doc = nil
           merged_map = nil
         end
+        preload = doc && merged_map ? {doc, merged_map} : nil
 
-        if doc && InventoryPlugins.plugin_name(doc) == "constructed"
-          deferred_constructed << {source, doc}
+        if doc && auto_enabled && InventoryPlugins.plugin_name(doc) == "constructed"
+          # Run the normal dispatch so -vvv notices and a plugin
+          # rejection are still produced, but apply the options later:
+          # the inventory it parses here has no hosts yet.
+          inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged)
+          failures.try &.concat(source_failures)
+          if inventory
+            deferred_constructed << {source, doc}
+            parsed_any = true
+          end
           next
         end
 
-        merge_inventory(merged, doc ? parse_yaml(source, doc, playbook_dir, merged_map, defer_vars: true) : parse_source(source, playbook_dir, defer_vars: true))
+        inventory, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true, yaml_preload: preload, partial_target: merged)
+        failures.try &.concat(source_failures)
+        if inventory
+          merge_inventory(merged, inventory)
+          parsed_any = true
+        end
       end
 
       unless deferred_constructed.empty?
@@ -605,6 +845,11 @@ module Krikri
           InventoryPlugins.apply_constructed_options(merged, doc)
         end
         restore_constructed_layer(merged, before, after_groups)
+      end
+
+      unless parsed_any
+        failures.try &.push(FailedInventorySource.new(path, [] of InventoryPluginFailure))
+        return nil
       end
 
       load_group_and_host_vars(merged, path, playbook_dir) unless defer_vars
@@ -975,12 +1220,18 @@ module Krikri
     def self.parse_yaml(path : String, yaml : YAML::Any, playbook_dir : String? = nil, source_map : YamlSourceMap? = nil, defer_vars : Bool = false) : Inventory
       inventory = Inventory.new
 
-      # YAML-defined inventory plugin source (`plugin: <name>` at the top
-      # level) - dispatched to InventoryPlugins unless it is the `yaml`
-      # plugin, which IS the normal YAML inventory shape and just carries
-      # the plugin marker alongside it.
-      if (name = InventoryPlugins.plugin_name(yaml)) && name != "yaml"
-        return InventoryPlugins.parse_plugin(path, yaml, name, playbook_dir: playbook_dir)
+      # A document with a truthy top-level `plugin:` key is a plugin
+      # CONFIG file, not a YAML inventory - real's yaml plugin refuses it
+      # (plugins/inventory/yaml.py), which is what makes `plugin: yaml`
+      # itself unparseable and leaves only `auto` to try it (issue
+      # #2721). A falsy value is not a plugin marker and is treated as an
+      # ordinary (empty) group named `plugin`, as real does.
+      if root = yaml.as_h?
+        if plugin_value = root[YAML::Any.new("plugin")]?
+          unless python_falsy?(plugin_value)
+            raise "Plugin configuration YAML file, not YAML inventory"
+          end
+        end
       end
 
       # YAML inventory structure: every top-level key is a group (Ansible's
@@ -992,7 +1243,6 @@ module Krikri
       # (issue #2717).
       if root = yaml.as_h?
         root.each do |group_name, group_def|
-          next if group_name == "plugin"
           parse_yaml_group(group_name.to_s, group_def, inventory, path, source_map, group_name.to_s)
         end
       elsif yaml.raw.nil?

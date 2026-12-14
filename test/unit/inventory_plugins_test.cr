@@ -431,11 +431,14 @@ describe Krikri::InventoryPlugins do
   end
 
   describe "plugin files inside a directory" do
-    it "parses a host_list plugin source alongside ini sources" do
+    it "rejects a plugin-config source instead of reading it as a file inventory" do
+      # `plugin: host_list` in a FILE is refused: host_list's verify_file
+      # only claims a non-existent path containing a comma, and the yaml
+      # plugin refuses any plugin-config document (issue #2721).
       write("#{root}/hosts.yml", "plugin: host_list\nhosts: pl1,pl2\n")
       write("#{root}/static.ini", "[web]\nweb1\n")
       inventory = Krikri::InventoryParser.parse(root)
-      inventory.hosts.keys.sort!.must_equal(%w[pl1 pl2 web1])
+      inventory.hosts.keys.sort!.must_equal(["web1"])
     end
   end
 end

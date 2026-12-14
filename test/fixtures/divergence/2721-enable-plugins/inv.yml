@@ -1,0 +1,5 @@
+plugin: yaml
+all:
+  hosts:
+    h1:
+      ansible_connection: local

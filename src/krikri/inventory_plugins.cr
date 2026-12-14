@@ -41,28 +41,18 @@ module Krikri
       plugin.split(".").last
     end
 
-    # True when *path* is a YAML inventory source whose plugin is
-    # `constructed`. Used by directory parsing: constructed sources do not
-    # contribute hosts themselves, they transform hosts contributed by the
-    # OTHER sources in the same directory, so they must be applied after
-    # every other source is merged (Ansible behaves the same way).
-    def self.constructed_source?(path : String) : Bool
-      # `.json` is a YAML inventory extension too (see InventoryParser's
-      # YAML_INVENTORY_EXTENSIONS), so a JSON constructed source defers
-      # like its `.yml`/`.yaml` siblings.
-      return false unless path.ends_with?(".yml") || path.ends_with?(".yaml") || path.ends_with?(".json")
-      doc = YAML.parse(File.read(path))
-      plugin_name(doc) == "constructed"
-    rescue
-      false
-    end
-
     def self.parse_plugin(path : String, doc : YAML::Any, name : String, existing : Inventory? = nil, playbook_dir : String? = nil) : Inventory
       case name
       when "host_list"
         parse_host_list_plugin(doc, path)
       when "ini"
         InventoryParser.parse_ini(path)
+      when "yaml"
+        # Reached only through `plugin: yaml`, which real's yaml plugin
+        # rejects as plugin configuration - the parse below raises that.
+        InventoryParser.parse_yaml(path)
+      when "script"
+        InventoryParser.parse_dynamic(path)
       when "constructed"
         apply_constructed_options(existing || Inventory.new, doc)
       when "aws_ec2"
