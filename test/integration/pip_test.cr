@@ -2133,13 +2133,43 @@ end
 # no per-copy fixing. A stale skeleton (e.g. after a system Python
 # upgrade, which strands the bin/python3 symlink's modules) fails the
 # `pip --version` validity probe and is rebuilt.
+#
+# The build happens once per suite RUN, not once per shard process:
+# test/tmp is shared by every shard (the suite slices per test, not per
+# file), so an in-process mutex alone let each cold-cache shard's first
+# virtualenv spec launch its own `python3 -m venv` at the same moment
+# (issue #2850). The flock orders shards, and the validity probe runs
+# again once it is held, so a shard that loses the race finds the
+# skeleton the winner installed and builds nothing.
 PIP_VENV_SKELETON       = File.join(PluginSpecHelper::PROJECT_ROOT, "test", "tmp", "pip-venv-skeleton")
+PIP_VENV_SKELETON_LOCK  = "#{PIP_VENV_SKELETON}.lock"
 PIP_VENV_SKELETON_MUTEX = Mutex.new
 
 private def pip_venv_skeleton : String
-  PIP_VENV_SKELETON_MUTEX.synchronize do
+  with_pip_venv_skeleton_lock do
     build_pip_venv_skeleton unless pip_venv_skeleton_valid?(PIP_VENV_SKELETON)
-    PIP_VENV_SKELETON
+  end
+  PIP_VENV_SKELETON
+end
+
+# Same shape as PluginSpecHelper.with_ssm_staging_lock: the in-process
+# mutex serializes this shard's fibers, then a non-blocking flock poll
+# (the sleep yields the fiber rather than parking an OS thread that other
+# fibers share) serializes shard processes. Not reentrant - it is only
+# taken at the top of the skeleton accessor.
+private def with_pip_venv_skeleton_lock(&)
+  PIP_VENV_SKELETON_MUTEX.synchronize do
+    FileUtils.mkdir_p(File.dirname(PIP_VENV_SKELETON))
+    File.open(PIP_VENV_SKELETON_LOCK, "w") do |lock|
+      until LibC.flock(lock.fd, LibC::FlockOp::EX | LibC::FlockOp::NB) == 0
+        sleep 25.milliseconds
+      end
+      begin
+        yield
+      ensure
+        LibC.flock(lock.fd, LibC::FlockOp::UN)
+      end
+    end
   end
 end
 
