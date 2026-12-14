@@ -102,6 +102,16 @@ describe Krikri::LoopResolver do
       values.must_equal(["1", "2", "3", "4", "5"])
     end
 
+    it "honors the shortcut range form" do
+      values = Krikri::LoopResolver.with_sequence("2-10/2").map(&.as_s)
+      values.must_equal(["2", "4", "6", "8", "10"])
+    end
+
+    it "honors the shortcut count with a format" do
+      values = Krikri::LoopResolver.with_sequence("4:host%02d").map(&.as_s)
+      values.must_equal(["host01", "host02", "host03", "host04"])
+    end
+
     it "honors start= and end=" do
       values = Krikri::LoopResolver.with_sequence("start=2 end=6").map(&.as_s)
       values.must_equal(["2", "3", "4", "5", "6"])
@@ -117,15 +127,40 @@ describe Krikri::LoopResolver do
       values.must_equal(["1", "3", "5"])
     end
 
-    it "refuses a backwards range without a negative stride" do
-      assert_raises_message(Krikri::LoopResolver::SequenceSpecError, "to count backwards make stride negative") do
-        Krikri::LoopResolver.with_sequence("start=3 end=1")
-      end
+    it "keeps real's extra item when count= runs on a negative stride" do
+      # sanity_check turns count into `start + count * stride - 1` and the
+      # generator then walks past that end by one, so real prints five
+      # items for count=3 stride=-1 (live-verified vs 2.21.6).
+      values = Krikri::LoopResolver.with_sequence("count=3 stride=-1").map(&.as_s)
+      values.must_equal(["1", "0", "-1", "-2", "-3"])
     end
 
-    it "counts down with an explicit negative stride" do
-      values = Krikri::LoopResolver.with_sequence("start=3 end=1 stride=-1").map(&.as_s)
-      values.must_equal(["3", "2", "1"])
+    it "refuses a descending range without a negative stride" do
+      ex = assert_raises(Krikri::LookupPlugins::SequenceSpecError) do
+        Krikri::LoopResolver.with_sequence("start=3 end=1")
+      end
+      ex.message.must_equal("to count backwards make stride negative")
+    end
+
+    it "reads a leading-zero number as decimal" do
+      values = Krikri::LoopResolver.with_sequence("010-012").map(&.as_s)
+      values.must_equal(["10", "11", "12"])
+    end
+
+    it "refuses the documented but rejected hex shortcut" do
+      ex = assert_raises(Krikri::LookupPlugins::SequenceSpecError) do
+        Krikri::LoopResolver.with_sequence("0x10")
+      end
+      ex.message.must_equal(
+        "Config 'end' for 'sequence' lookup plugin from 'Direct' has an invalid value: " \
+        "Invalid value provided for 'integer': '0x10'")
+    end
+
+    it "refuses a negative number in the shortcut form" do
+      ex = assert_raises(Krikri::LookupPlugins::SequenceSpecError) do
+        Krikri::LoopResolver.with_sequence("-3--1")
+      end
+      ex.message.must_equal("unrecognized arguments to with_sequence: ['_raw_params']")
     end
 
     it "refuses a forward range with a negative stride" do

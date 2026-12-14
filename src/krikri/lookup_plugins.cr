@@ -286,28 +286,68 @@ module Krikri
     class PasswordLookupError < Exception
     end
 
-    # lookup('sequence', 'start=1 end=5 stride=1 format=web%02d') - same
-    # logic as ExpressionEvaluator's own #evaluate_sequence_lookup,
-    # returning a real Array(String) here instead of JSON array text.
-    # The first token may also be the plugin's own shortcut form
-    # (`[start-]end[/stride][:format]`: '5', '2-10/2', '4:host%02d'), which
-    # the sanity check needs parsed to tell a real range from an invalid one.
-    # Shared with the with_sequence LOOP source (LoopResolver), which is the
-    # same lookup invoked through a query().
-    def self.sequence_options(tokens : Array(String)) : Hash(String, String)
-      opts = Hash(String, String).new
-      if tokens[0]? && !tokens[0].includes?('=') && (shortcut = tokens[0].match(/^(?:(\d+)-)?(\d+)(?:\/(\d+))?(?::(.+))?$/))
-        opts["start"] = shortcut[1] if shortcut[1]?
-        opts["end"] = shortcut[2]
-        opts["stride"] = shortcut[3] if shortcut[3]?
-        opts["format"] = shortcut[4] if shortcut[4]?
-        tokens = tokens[1..]
+    # sequence.py's shortcut form `[start-]end[/stride][:format]`. Its NUM
+    # is `(0?x?[0-9a-f]+)` (hex-digit TEXT, case-insensitive) - the plugin
+    # then hands each capture to its config layer, whose `integer` type
+    # parses with Python's Decimal grammar and refuses anything that is not
+    # exactly integral. The plugin's docs claim 0x/0600 literals work, but
+    # Decimal rejects them, so "0x10-0x12" fails the task while "010-012"
+    # is ten through twelve (live-verified vs 2.21.6). Keeping those two
+    # grammars apart is what makes the hex, leading-zero and tagged-int
+    # shapes match real (issue #2804).
+    SEQUENCE_SHORTCUT = /\A((?:0?x?[0-9a-f]+)-)?(0?x?[0-9a-f]+)(?:\/(0?x?[0-9a-f]+))?(?::(.+))?\z/i
+
+    # sequence.py's FIELDS: the only option names its key=value form reads.
+    SEQUENCE_OPTION_FIELDS = %w[start end stride count format]
+
+    # Raised with the plugin's own wording when a term cannot be parsed or
+    # its sanity_check refuses it; each caller wraps it as
+    # "The lookup plugin 'sequence' failed: ...".
+    class SequenceSpecError < Exception
+    end
+
+    # The plugin's option values for one term, after its own config-layer
+    # integer coercion.
+    struct SequenceParams
+      getter start : Int64
+      getter stride : Int64
+      getter count : Int64?
+      getter finish : Int64?
+      getter format : String?
+
+      def initialize(@start : Int64, @stride : Int64, @count : Int64?, @finish : Int64?, @format : String?)
       end
-      tokens.each do |token|
-        key, sep, val = token.partition('=')
-        opts[key] = val unless sep.empty?
+    end
+
+    # The items the sequence lookup generates for ONE term: argument
+    # parsing, the plugin's integer coercion and its sanity_check, then
+    # generate_sequence(). The with_sequence: loop source is this same
+    # plugin invoked through a query(), so LoopResolver runs this too.
+    def self.sequence_values(term : String) : Array(String)
+      params = sequence_params(term)
+      if message = sequence_sanity_error(params.start, params.stride, params.count, params.finish, params.format)
+        raise SequenceSpecError.new(message)
       end
-      opts
+      return [] of String if params.count == 0 || params.stride == 0
+
+      # sanity_check turns count= into end= (`start + count * stride - 1`)
+      # and generate_sequence walks with adjust = +1 for a non-negative
+      # stride, -1 otherwise. The asymmetric adjust is real's own quirk:
+      # count=3 stride=-1 yields FIVE items (live-verified vs 2.21.6), and
+      # a role looping that way expects the extra ones.
+      count = params.count
+      finish = count.try { |cnt| params.start + cnt * params.stride - 1 } || params.finish
+      # Unreachable after sanity_check: neither count nor end was given.
+      return [] of String unless finish
+      stop = finish + (params.stride >= 0 ? 1_i64 : -1_i64)
+      format = params.format || "%d"
+      values = [] of String
+      index = params.start
+      while params.stride > 0 ? index < stop : index > stop
+        values << ((format % index) rescue index.to_s)
+        index += params.stride
+      end
+      values
     end
 
     # ansible-core's sequence plugin sanity_check(): the same checks in the
@@ -315,7 +355,7 @@ module Krikri
     # own wording. Returns the message to fail with, or nil when the
     # expression is valid - a caller then treats count=0/stride=0 as an
     # empty sequence, which real does not consider an error.
-    def self.sequence_sanity_error(start : Int32, stride : Int32, count : Int32?, finish : Int32?, format : String?) : String?
+    def self.sequence_sanity_error(start : Int64, stride : Int64, count : Int64?, finish : Int64?, format : String?) : String?
       if count.nil? && finish.nil?
         return "must specify count or end in with_sequence"
       elsif !count.nil? && !finish.nil?
@@ -342,32 +382,149 @@ module Krikri
       nil
     end
 
-    # The plugin's range length after sanity_check: count when given, else
-    # the closed range start..end stepped by stride (nil only when neither
-    # was given, which sanity_check already rejected).
-    def self.sequence_total(start : Int32, stride : Int32, count : Int32?, finish : Int32?) : Int32?
-      return count if count
-      return nil unless finish
-      ((finish - start) // stride) + 1
+    # The plugin's option set for one term. The shortcut form captures its
+    # numbers as TEXT; the key=value form is ansible's parse_kv, which
+    # routes every token without an '=' into `_raw_params` and leaves that
+    # bucket to the plugin's "unrecognized arguments" refusal.
+    def self.sequence_options(term : String) : Hash(String, String)
+      if match = term.match(SEQUENCE_SHORTCUT)
+        opts = Hash(String, String).new
+        if start = match[1]?
+          opts["start"] = start[0..-2]
+        end
+        opts["end"] = match[2]
+        opts["stride"] = match[3] if match[3]?
+        opts["format"] = match[4] if match[4]?
+        opts
+      else
+        sequence_kv_options(term)
+      end
     end
 
-    def self.sequence_lookup(raw_arg : String) : Array(String)
-      opts = sequence_options(raw_arg.strip.split(/\s+/))
+    # One term's options with the plugin's own defaults, raising the
+    # plugin's refusal for an unparsable or unknown argument.
+    def self.sequence_params(term : String) : SequenceParams
+      shortcut = term.match(SEQUENCE_SHORTCUT)
+      options = sequence_options(term)
 
-      start = opts["start"]?.try(&.to_i) || 1
-      stride = opts["stride"]?.try(&.to_i) || 1
-      count = opts["count"]?.try(&.to_i)
-      finish = opts["end"]?.try(&.to_i)
-      format = opts["format"]?
+      # parse_kv_args coerces every FIELDS key it was given BEFORE it
+      # refuses the leftovers. Real iterates its FIELDS frozenset (whose
+      # order is random per Python process), so only a term with one
+      # invalid field reports the same message every run; that is the
+      # shape the divergence corpus pins.
+      start = sequence_int_option("start", options["start"]?, 1_i64)
+      finish = sequence_int_option("end", options["end"]?)
+      stride = sequence_int_option("stride", options["stride"]?, 1_i64)
+      count = sequence_int_option("count", options["count"]?)
+      format = options["format"]?
 
-      if message = sequence_sanity_error(start, stride, count, finish, format)
-        raise PythonLookupRunner::LookupError.new("The lookup plugin 'sequence' failed: #{message}")
+      if shortcut.nil?
+        leftover = options.keys.reject { |key| SEQUENCE_OPTION_FIELDS.includes?(key) }
+        unless leftover.empty?
+          keys = leftover.map { |key| ThrottleValue.python_repr(key) }.join(", ")
+          raise SequenceSpecError.new("unrecognized arguments to with_sequence: [#{keys}]")
+        end
       end
-      return [] of String if count == 0 || stride == 0
 
-      total = sequence_total(start, stride, count, finish) || return [] of String
-      values = (0...total).map { |i| start + i * stride }
-      format ? values.map { |v| (format % v) rescue v.to_s } : values.map(&.to_s)
+      SequenceParams.new(start, stride, count, finish, format)
+    end
+
+    def self.sequence_lookup(term : String) : Array(String)
+      sequence_values(term)
+    rescue ex : SequenceSpecError
+      raise PythonLookupRunner::LookupError.new("The lookup plugin 'sequence' failed: #{ex.message}")
+    end
+
+    private def self.sequence_int_option(name : String, value : String?, default : Int64) : Int64
+      return default unless value
+      parsed = sequence_int_option(name, value)
+      # Unreachable: a present value either coerces or raises the config error.
+      parsed || default
+    end
+
+    private def self.sequence_int_option(name : String, value : String?) : Int64?
+      return nil unless value
+      sequence_int_field(value) || raise SequenceSpecError.new(
+        "Config '#{name}' for 'sequence' lookup plugin from 'Direct' has an invalid value: " \
+        "Invalid value provided for 'integer': #{ThrottleValue.python_repr(value)}")
+    end
+
+    # ensure_type's `integer` branch as the config layer applies it to a
+    # plugin's `direct=` option: Decimal(value) must equal its own integer
+    # part. Everything Python's int() literal grammar accepts but Decimal
+    # does not (0x10) is refused here, and a leading-zero decimal stays
+    # decimal - both live-verified against 2.21.6.
+    private def self.sequence_int_field(value : String) : Int64?
+      body = value.strip
+      return nil if body.empty?
+      return nil unless body.matches?(/\A[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?\z/)
+      number = BigDecimal.new(body.delete('_'))
+      integral = number.to_big_i
+      return nil unless number == BigDecimal.new(integral)
+      # Decimal has no width, but no loop can materialize these anyway.
+      return nil unless Int64::MIN <= integral <= Int64::MAX
+      integral.to_i64
+    rescue InvalidBigDecimalException
+      nil
+    end
+
+    # ansible's parse_kv for one term: whitespace splits tokens (a quote
+    # keeps its spaces attached), `key=value` becomes an option with the
+    # value unquoted, and every other token is joined into `_raw_params`.
+    private def self.sequence_kv_options(term : String) : Hash(String, String)
+      options = Hash(String, String).new
+      raw = [] of String
+      sequence_kv_tokens(term).each do |token|
+        if (pos = sequence_equals_pos(token))
+          key = token[0...pos].strip
+          options[key] = sequence_unquote(token[(pos + 1)..].strip)
+        else
+          raw << token.gsub("\\=", "=")
+        end
+      end
+      options["_raw_params"] = raw.join(' ') unless raw.empty?
+      options
+    end
+
+    # split_args' token boundaries: whitespace outside quotes. The quotes
+    # themselves stay in the token; parse_kv unquotes each VALUE.
+    private def self.sequence_kv_tokens(term : String) : Array(String)
+      tokens = [] of String
+      current = ""
+      quote = nil
+      term.each_char do |char|
+        quote = quote.nil? ? char : (quote == char ? nil : quote) if char == '"' || char == '\''
+        if char.whitespace? && quote.nil?
+          unless current.empty?
+            tokens << current
+            current = ""
+          end
+        else
+          current += char
+        end
+      end
+      tokens << current unless current.empty?
+      tokens
+    end
+
+    # parse_kv splits on the first '=' past position 0 that the playbook did
+    # not escape; a token whose only '=' is at position 0 is raw.
+    private def self.sequence_equals_pos(token : String) : Int32?
+      index = 1
+      while index < token.size
+        return index if token[index] == '=' && token[index - 1] != '\\'
+        index += 1
+      end
+      nil
+    end
+
+    # ansible.parsing.quoting.unquote: strip one matching pair of quotes.
+    private def self.sequence_unquote(value : String) : String
+      if value.size > 1 && value[0] == value[-1] && (value[0] == '"' || value[0] == '\'') && value[-2] != '\\'
+        value[1..-2]
+      else
+        value
+      end
     end
 
     # Raised with the real plugin's own wording when no character class is

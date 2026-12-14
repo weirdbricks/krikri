@@ -3219,8 +3219,15 @@ module Krikri
       # bare `invoke_lookup()` frame line. See
       # emit_loop_source_error_block for both blocks.
       getter? origin_known : Bool
+      # A failure ansible wraps around a non-Ansible exception prints as a
+      # two-record block: the wrapper's own message as the body, then the
+      # wrapped exception under `<<< caused by >>>`. sequence.py's tagged
+      # -int TypeError is that shape (issue #2804); nil keeps the
+      # single-record block every other lookup failure prints.
+      getter body_message : String?
+      getter cause_message : String?
 
-      def initialize(message : String, @origin_known = false)
+      def initialize(message : String, @origin_known = false, @body_message : String? = nil, @cause_message : String? = nil)
         super(message)
       end
     end
