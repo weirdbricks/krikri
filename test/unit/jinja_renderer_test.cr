@@ -1407,7 +1407,9 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render(%({{ lookup('together', l1, l2) }})).must_equal("[[1, 'x'], [2, 'y']]")
     renderer.render(%({{ lookup('nested', ['a'], [1, 2]) }})).must_equal("[['a', 1], ['a', 2]]")
     renderer.render(%({{ lookup('indexed_items', l2) }})).must_equal("[[0, 'x'], [1, 'y']]")
-    renderer.render(%({{ lookup('random_choice', ['only']) }})).must_equal("only")
+    # random_choice picks one TERM, so this one-element list term IS the
+    # choice and renders as the list itself (issue #2754).
+    renderer.render(%({{ lookup('random_choice', ['only']) }})).must_equal("['only']")
   end
 
   # ansible-core's _invoke_lookup does ",".join(result) and, on the

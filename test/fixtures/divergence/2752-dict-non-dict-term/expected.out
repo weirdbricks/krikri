@@ -1,0 +1,72 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [a string term fails] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got 'x' of type <class 'str'>)
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7     mydict: {a: 1, b: 2}
+8   tasks:
+9     - name: a string term fails
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: a string term fails
+10       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got 'x' of type <class 'str'>)
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: a string term fails
+10       ansible.builtin.debug:
+11         msg: "{{ lookup('dict', 'x') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got 'x' of type <class 'str'>)"}
+...ignoring
+
+TASK [a valid dict still flattens to key/value rows] ***************************
+ok: [localhost] => {
+    "msg": "[{\"key\": \"a\", \"value\": 1}, {\"key\": \"b\", \"value\": 2}]"
+}
+
+TASK [render a valid dict through a template] **********************************
+changed: [localhost]
+
+TASK [show the rendered file] **************************************************
+ok: [localhost] => {
+    "msg": "rows=[[{'key': 'a', 'value': 1}, {'key': 'b', 'value': 2}]]"
+}
+
+TASK [render a non-dict term through a template] *******************************
+[ERROR]: Task failed: The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got 'x' of type <class 'str'>)
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       ansible.builtin.debug:
+22         msg: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/rendered.txt') }}"
+23     - name: render a non-dict term through a template
+         ^ column 7
+
+<<< caused by >>>
+
+The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got 'x' of type <class 'str'>)
+Origin: <WORK>/dict_bad.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got 'x' of type <class 'str'>)"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

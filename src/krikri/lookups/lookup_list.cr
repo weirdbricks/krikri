@@ -48,7 +48,7 @@ module Krikri
           # lists (same shape as the `product` filter, but as lookup
           # terms rather than a piped value) - the classic with_nested:
           # source.
-          lists = parts[1..].map { |part| lookup_array(evaluate_lookup_term(part.strip)) }
+          lists = parts[1..].map { |part| lookup_iterable_term(evaluate_lookup_term(part.strip), "nested") }
           result = lists.reduce([[] of JSON::Any]) { |acc, list| acc.flat_map { |row| list.map { |item| row + [item] } } }
           lookup_single_element_result(result.map { |row| JSON::Any.new(row) }, kwargs, query_mode)
         when "lines"
@@ -68,7 +68,7 @@ module Krikri
       # that method's cyclomatic complexity under the repo's threshold -
       # purely a split, no behavior change.
       private def evaluate_lookup_together(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
-        lists = parts[1..].map { |part| lookup_array(evaluate_lookup_term(part.strip)) }
+        lists = parts[1..].map { |part| lookup_iterable_term(evaluate_lookup_term(part.strip), "together") }
         size = lists.max_of?(&.size) || 0
         lookup_single_element_result((0...size).map { |i| lists.map { |list| list[i]? || JSON::Any.new(nil) } }.map { |row| JSON::Any.new(row) }, kwargs, query_mode)
       end
@@ -158,6 +158,25 @@ module Krikri
 
       private def lookup_array(value : JSON::Any?) : Array(JSON::Any)
         value.try(&.as_a?) || [] of JSON::Any
+      end
+
+      # One together/nested TERM as Python iterates it: the plugin hands
+      # the term itself to zip_longest/product, so a list yields its
+      # elements, a string one element per CHARACTER and a dict its keys.
+      # lookup_array's list-only shape collapsed a string term to zero
+      # columns, so `query('together','x','y')` came back [] where real
+      # answers [["x","y"]] (issue #2753). A non-iterable term fails the
+      # same way real does instead of contributing nothing.
+      private def lookup_iterable_term(value : JSON::Any, plugin : String) : Array(JSON::Any)
+        case raw = value.raw
+        when Array  then value.as_a
+        when String then raw.chars.map { |char| JSON::Any.new(char.to_s) }
+        when Hash   then value.as_h.keys.map { |key| JSON::Any.new(key) }
+        else
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin '#{plugin}' failed: '#{lookup_python_type_name(value)}' object is not iterable"
+          )
+        end
       end
 
       # Runs a per-TERM lookup body once for every term and combines the

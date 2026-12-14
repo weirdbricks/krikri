@@ -102,6 +102,78 @@ module Krikri
       end
     end
 
+    # One lookup TERM as Python iterates it for together/nested: a list
+    # yields its elements, a string one element per CHARACTER, a dict its
+    # keys (zip_longest/product take the term itself, never a listified
+    # copy). A non-iterable term fails like real instead of silently
+    # contributing zero columns (issue #2753).
+    private def self.iterable_term(value : AnyValue, plugin : String) : Array(AnyValue)
+      case raw = value.raw
+      when Array                   then raw
+      when KrikriJinja::TupleValue then raw.items
+      when String                  then raw.chars.map { |char| AnyValue.new(char.to_s) }
+      when Hash                    then raw.keys.map { |key| KrikriJinja.decode_key(key) }
+      else
+        raise Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin '#{plugin}' failed: '#{python_type_name(value)}' object is not iterable"
+        )
+      end
+    end
+
+    # Files matching one fileglob term: an absolute pattern globs as
+    # given, a relative one is probed against the role/play search stack
+    # (see the fileglob arm's comment). No sort - real fileglob returns
+    # glob.glob()'s raw readdir order, so sorting would diverge.
+    private def self.fileglob_matches(pattern : String, role_path : String?, playbook_dir : String?) : Array(String)
+      return glob_files(pattern) if pattern.starts_with?('/')
+      roots = [] of String
+      if role_path
+        roots << role_path
+        roots << File.join(role_path, "tasks")
+      end
+      if playbook_dir
+        expanded = File.expand_path(playbook_dir)
+        roots << expanded unless roots.includes?(expanded)
+      end
+      roots << "." if roots.empty?
+      roots.each do |root|
+        [File.join(root, "files", pattern), File.join(root, pattern)].each do |candidate|
+          found = glob_files(candidate)
+          return found unless found.empty?
+        end
+      end
+      [] of String
+    end
+
+    private def self.glob_files(pattern : String) : Array(String)
+      Dir.glob(pattern).select { |path| File.file?(path) }
+    end
+
+    # The `__name__` of the Python type a term would have: what
+    # together/nested's "object is not iterable" TypeError prints.
+    private def self.python_type_name(value : AnyValue) : String
+      case value.raw
+      when String                  then "str"
+      when Int64                   then "int"
+      when Float64                 then "float"
+      when Bool                    then "bool"
+      when Nil                     then "NoneType"
+      when Array                   then "list"
+      when Hash                    then "dict"
+      when KrikriJinja::TupleValue then "tuple"
+      else                              "object"
+      end
+    end
+
+    # dict.py interpolates `type(term)` into its not-a-dict error. A
+    # lookup term reaches a plugin as one of ansible's lazy containers,
+    # so a list term names the concrete lazy class (live-verified vs
+    # 2.21.6); scalars keep their plain Python type name.
+    private def self.python_type(value : AnyValue) : String
+      return "<class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>" if value.raw.is_a?(Array)
+      "<class '#{python_type_name(value)}'>"
+    end
+
     private def self.truthy?(value : AnyValue?) : Bool
       return false unless value
       case raw = value.raw
@@ -351,6 +423,25 @@ module Krikri
           end
         end
         lookup_sequence(values, query_mode, kwargs)
+      when "fileglob"
+        # fileglob.py returns the existing files matching each pattern,
+        # concatenated, and an empty list when none match (never an
+        # error). A RELATIVE pattern is dwimmed against the role/play
+        # search stack rather than the process CWD: `<role>/files/`
+        # first, then the role root and its tasks/ dir, then the playbook
+        # dir, first root yielding matches wins per term (the same probe
+        # order ExpressionEvaluator#evaluate_lookup_fileglob was built
+        # from, live-verified against 2.19.4). Without this arm an
+        # engine-side lookup (every .j2 template) fell through to
+        # python_lookup and failed "The lookup plugin 'fileglob' was not
+        # found." (issue #2749).
+        values = [] of AnyValue
+        terms.each do |term|
+          fileglob_matches(text(term), role_path, scope_string(ctx, "playbook_dir")).each do |path|
+            values << AnyValue.new(path)
+          end
+        end
+        lookup_sequence(values, query_mode, kwargs)
       when "file"
         # Ansible's file lookup RAISES when the file cannot be found or
         # read ("Unable to access the file '<path>': File not found. Use
@@ -506,8 +597,26 @@ module Krikri
         end
         lookup_sequence(values, query_mode, kwargs)
       when "dict"
-        hash = first.raw.as?(Hash(String, AnyValue)) || {} of String => AnyValue
-        AnyValue.new(hash.map { |key, value| AnyValue.new({"key" => AnyValue.new(key), "value" => value}) })
+        # dict.py extends one {key:, value:} entry per top-level key of
+        # EVERY term and fails a term that is not a Mapping as a task
+        # failure ("the 'dict' lookup plugin expects a dictionary, got
+        # 'x' of type <class 'str'>"). This arm used to read terms[0]
+        # only and treat a non-dict as an empty dict, so
+        # `lookup('dict', 'x')` answered [] and succeeded where real
+        # fails (issue #2752).
+        rows = [] of AnyValue
+        terms.each do |term|
+          hash = term.raw.as?(Hash(String, AnyValue))
+          unless hash
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin '#{spelled_name || name}' failed: the 'dict' lookup plugin expects a dictionary, got '#{KrikriJinja.stringify(term)}' of type #{python_type(term)})"
+            )
+          end
+          hash.each do |key, value|
+            rows << AnyValue.new({"key" => KrikriJinja.decode_key(key), "value" => value})
+          end
+        end
+        AnyValue.new(rows)
       when "list"
         # list/items/flattened/varnames are the list-producing lookups:
         # their result goes through the same _invoke_lookup convention as
@@ -535,11 +644,17 @@ module Krikri
                     end
         list_form ? AnyValue.new(items) : AnyValue.new(items.map { |item| item.raw.as(String) }.join(","))
       when "together"
-        arrays = terms.map { |term| list(term) }
+        # together.py hands each TERM straight to zip_longest, so a term
+        # is iterated as Python iterates it: a list element-wise, a
+        # string one element per CHARACTER, a dict its keys. `list(term)`
+        # collapsed every non-list term to zero columns, so
+        # `query('together','x','y')` came back [] where real answers
+        # [["x","y"]] (issue #2753).
+        arrays = terms.map { |term| iterable_term(term, "together") }
         size = arrays.max_of?(&.size) || 0
         AnyValue.new((0...size).map { |i| AnyValue.new(arrays.map { |array| array[i]? || AnyValue.new(nil) }) })
       when "nested"
-        rows = terms.map { |term| list(term) }.reduce([[] of AnyValue]) do |acc, array|
+        rows = terms.map { |term| iterable_term(term, "nested") }.reduce([[] of AnyValue]) do |acc, array|
           acc.flat_map { |row| array.map { |item| row + [item] } }
         end
         AnyValue.new(rows.map { |row| AnyValue.new(row) })
@@ -552,8 +667,15 @@ module Krikri
       when "indexed_items"
         AnyValue.new(list(first).map_with_index { |item, i| AnyValue.new([AnyValue.new(i.to_i64), item]) })
       when "random_choice"
-        items = terms.flat_map { |term| term.raw.is_a?(Array) ? list(term) : [term] }
-        items.empty? ? AnyValue.new(nil) : items.sample
+        # random_choice.py returns `[secrets.choice(terms)]`: ONE whole
+        # TERM out of the term list, never an element of a flattened
+        # one, so a list term is a single choice -
+        # query('random_choice', ['one','two']) is [["one","two"]]. This
+        # arm flat_mapped the terms and sampled one of their ELEMENTS
+        # (issue #2754). An empty term list comes back as the empty
+        # sequence, which a plain lookup() renders as [] (verified vs
+        # 2.21.6).
+        terms.empty? ? AnyValue.new([] of AnyValue) : lookup_sequence([terms.sample], query_mode, kwargs)
       when "subelements"
         # The term shapes, error wording and the pop-the-subkey-out rows all
         # come from Krikri::SubelementsLookup, shared with the hand-rolled

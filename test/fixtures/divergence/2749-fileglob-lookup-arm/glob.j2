@@ -1,0 +1,2 @@
+lookup=[{{ lookup('ansible.builtin.fileglob', '*.conf') }}]
+query=[{{ query('ansible.builtin.fileglob', '*.conf') }}]

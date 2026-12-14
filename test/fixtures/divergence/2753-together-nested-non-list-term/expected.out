@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [together over string terms] **********************************************
+ok: [localhost] => {
+    "msg": "together=[['x', 'y']]"
+}
+
+TASK [nested over string terms] ************************************************
+ok: [localhost] => {
+    "msg": "nested=[['x']] [['x'], ['y']]"
+}
+
+TASK [render together and nested through a template] ***************************
+changed: [localhost]
+
+TASK [show the rendered file] **************************************************
+ok: [localhost] => {
+    "msg": "together=[[['x', 'y']]]\nnested=[[['x']]]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,21 @@
+# random_choice picks one whole TERM, so a list term is a single choice
+# (issue #2754). A task argument (the hand-rolled evaluator) and a .j2
+# template (the krikri-jinja engine) both have the arm.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    choices: [one, two]
+  tasks:
+    - name: a list variable is one choice
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.random_choice', choices) }}"
+    - name: a list literal is one choice
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.random_choice', ['one', 'two']) }}"
+    - name: render random_choice through a template
+      ansible.builtin.template:
+        src: choice.j2
+        dest: "{{ playbook_dir }}/rendered.txt"
+    - name: show the rendered file
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/rendered.txt') }}"

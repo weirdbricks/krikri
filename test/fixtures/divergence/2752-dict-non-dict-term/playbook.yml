@@ -1,0 +1,27 @@
+# ansible.builtin.dict must fail a non-dict term (issue #2752), both in a
+# task argument (the hand-rolled evaluator) and inside a .j2 template (the
+# krikri-jinja engine).
+- hosts: localhost
+  gather_facts: false
+  vars:
+    mydict: {a: 1, b: 2}
+  tasks:
+    - name: a string term fails
+      ansible.builtin.debug:
+        msg: "{{ lookup('dict', 'x') }}"
+      ignore_errors: true
+    - name: a valid dict still flattens to key/value rows
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.dict', mydict) | to_json }}"
+    - name: render a valid dict through a template
+      ansible.builtin.template:
+        src: dict_ok.j2
+        dest: "{{ playbook_dir }}/rendered.txt"
+    - name: show the rendered file
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/rendered.txt') }}"
+    - name: render a non-dict term through a template
+      ansible.builtin.template:
+        src: dict_bad.j2
+        dest: "{{ playbook_dir }}/bad.txt"
+      ignore_errors: true
