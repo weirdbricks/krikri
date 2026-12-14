@@ -339,10 +339,28 @@ module Krikri
     # `strict` defaults to false: real assumes a failed expression only
     # means the vars were missing, and skips that host/var.
     private def self.constructed_strict?(raw : YAML::Any?) : Bool
+      constructed_bool?(raw)
+    end
+
+    # A plugin option real parses as a boolean accepts the YAML boolean and
+    # the string spellings a config value may arrive as. An unset option is
+    # false, which is `use_vars_plugins`'s documented default.
+    private def self.constructed_bool?(raw : YAML::Any?) : Bool
       return false unless raw
       raw.as_bool? ||
         raw.as_s?.try { |text| %w[true yes on 1].includes?(text.downcase) } ||
         false
+    end
+
+    # `use_vars_plugins: true` makes real's constructed plugin re-run the
+    # enabled vars plugins (host_group_vars reads host_vars/ and
+    # group_vars/) against every inventory source processed before the
+    # constructed file, so compose/groups/keyed_groups can read those files
+    # (issue #2811). The default false deliberately does not, which is why
+    # the constructed expression view gets those files only here and never
+    # from the parse-time group_vars/host_vars pass.
+    def self.constructed_use_vars_plugins?(doc : YAML::Any) : Bool
+      constructed_bool?(doc["use_vars_plugins"]?)
     end
 
     # `filters`: every entry ("key=value", bare "key" existence check,
