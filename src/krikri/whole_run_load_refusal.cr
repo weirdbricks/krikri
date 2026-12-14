@@ -35,6 +35,7 @@ module Krikri
       when ConflictingActionStatementsError,
            InvalidTaskAttributeError,
            InvalidPlayAttributeError,
+           PlayHostsRequiredError,
            MetaActionTypeError,
            PlaybookParser::InvalidIncludeAttributeError,
            IncludeDirectiveError,
@@ -115,6 +116,7 @@ module Krikri
       case ex
       when ImportedPlaybookFileNotFoundError then ex.render
       when ImportedPlaybookUnreadableError   then ex.render
+      when PlayHostsRequiredError            then ex.render
       when EmptyPlaybookError                then ex.render
       when ImportPlaybookEntryError          then ex.render
       when ImportPlaybookRecursionError      then ex.render
