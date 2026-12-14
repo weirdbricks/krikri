@@ -1106,14 +1106,32 @@ module Krikri
       false
     end
 
-    private def self.collect_required_plugins(tasks : Array(Task), required : Set(String)) : Nil
+    # Returns true once *tasks* (in document order) reaches a task that
+    # waits for the connection, so the caller must stop collecting for
+    # the rest of that play.
+    #
+    # Ansible transfers each module lazily, at the task that runs it, so
+    # a `wait_for_connection:` (the "just booted a fresh server" idiom)
+    # gets to retry an unreachable host. This eager pass runs before ANY
+    # task, so collecting a module that appears AFTER the wait uploaded
+    # it up front and connected to the not-yet-reachable host, booking it
+    # UNREACHABLE before the wait could run - krikri failed in 0s where
+    # ansible-core 2.21.6 waited out `timeout:` and failed with "timed
+    # out waiting for ping module test" (issue #2794). Skip everything
+    # after the barrier (nested blocks and later tasks alike); those
+    # modules upload lazily on first dispatch (ensure_uploaded), exactly
+    # as ansible does. `reboot:` is the same barrier: it deliberately
+    # takes the connection down for the tasks that follow.
+    private def self.collect_required_plugins(tasks : Array(Task), required : Set(String)) : Bool
       tasks.each do |task|
         if task.block?
-          collect_required_plugins(task.block_tasks || [] of Task, required)
-          collect_required_plugins(task.rescue_tasks || [] of Task, required) if task.rescue_tasks
-          collect_required_plugins(task.always_tasks || [] of Task, required) if task.always_tasks
+          return true if collect_required_plugins(task.block_tasks || [] of Task, required)
+          return true if (rt = task.rescue_tasks) && collect_required_plugins(rt, required)
+          return true if (at = task.always_tasks) && collect_required_plugins(at, required)
           next
         end
+
+        return true if connection_wait_barrier?(task)
 
         # meta: (task.meta?) is another pseudo-module ("_meta", no
         # corresponding plugin binary) alongside the others already
@@ -1216,6 +1234,15 @@ module Krikri
 
         required.add(simple_plugin_name(task.module_name))
       end
+      false
+    end
+
+    # The modules that deliberately break the current connection (see
+    # collect_required_plugins' own comment): everything after one must
+    # upload lazily at its task, as ansible does.
+    private def self.connection_wait_barrier?(task : Task) : Bool
+      task.module_name.in?("wait_for_connection", "ansible.builtin.wait_for_connection",
+        "reboot", "ansible.builtin.reboot")
     end
 
     # Strips the FQCN collection prefix a module name may carry
