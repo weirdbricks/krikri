@@ -1108,12 +1108,18 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "items2dict raises on list elements that are not dicts or miss a field, like Ansible" do
-    # Live-verified against ansible-core 2.19: a malformed element fails
-    # the filter ("items2dict requires each dictionary in the list to
-    # contain the keys 'k' and 'v', got [...] instead.").
+    # Live-verified against ansible-core 2.21.6: real builds the dict with
+    # a generator, so a non-mapping element trips TypeError ("requires a
+    # list of dictionaries") while a mapping that misses a field trips
+    # KeyError ("requires each dictionary in the list to contain the keys
+    # ...") - two different messages.
     input = JSON.parse(%([{"key": "a", "value": 1}, "not a dict"]))
-    assert_raises_message(Exception, "items2dict requires each dictionary in the list to contain the keys 'key' and 'value'") do
+    assert_raises_message(Exception, "items2dict requires a list of dictionaries, got [{'key': 'a', 'value': 1}, 'not a dict'] instead.") do
       engine.apply(input, "items2dict")
+    end
+    missing = JSON.parse(%([{"other": 1}]))
+    assert_raises_message(Exception, "items2dict requires each dictionary in the list to contain the keys 'key' and 'value'") do
+      engine.apply(missing, "items2dict")
     end
   end
 

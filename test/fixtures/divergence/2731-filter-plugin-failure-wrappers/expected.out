@@ -1,0 +1,161 @@
+
+PLAY [filter plugin failure wrappers] ******************************************
+
+TASK [root on a string] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: must be real number, not str
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: root on a string
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   tasks:
+8     - name: root on a string
+9       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: must be real number, not str
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: root on a string
+ 9       debug:
+10         msg: "{{ '4' | root }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: must be real number, not str"}
+...ignoring
+
+TASK [items on a list] *********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.items' failed: Can only get item pairs from a mapping.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10         msg: "{{ '4' | root }}"
+11       ignore_errors: true
+12     - name: items on a list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       ignore_errors: true
+12     - name: items on a list
+13       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.items' failed: Can only get item pairs from a mapping.
+Origin: <WORK>/playbook.yml:14:14
+
+12     - name: items on a list
+13       debug:
+14         msg: "{{ [1, 2] | items }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.items' failed: Can only get item pairs from a mapping."}
+...ignoring
+
+TASK [wordwrap with an invalid width] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.wordwrap' failed: invalid width 0 (must be > 0)
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14         msg: "{{ [1, 2] | items }}"
+15       ignore_errors: true
+16     - name: wordwrap with an invalid width
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       ignore_errors: true
+16     - name: wordwrap with an invalid width
+17       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.wordwrap' failed: invalid width 0 (must be > 0)
+Origin: <WORK>/playbook.yml:18:14
+
+16     - name: wordwrap with an invalid width
+17       debug:
+18         msg: "{{ 'x' | wordwrap(0) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.wordwrap' failed: invalid width 0 (must be > 0)"}
+...ignoring
+
+TASK [dict2items on a list] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict2items requires a dictionary, got <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'> instead.
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18         msg: "{{ 'x' | wordwrap(0) }}"
+19       ignore_errors: true
+20     - name: dict2items on a list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20     - name: dict2items on a list
+21       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict2items requires a dictionary, got <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'> instead.
+Origin: <WORK>/playbook.yml:22:14
+
+20     - name: dict2items on a list
+21       debug:
+22         msg: "{{ [1] | dict2items }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dict2items' failed: dict2items requires a dictionary, got <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'> instead."}
+...ignoring
+
+TASK [root inside a template file] *********************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: must be real number, not str
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22         msg: "{{ [1] | dict2items }}"
+23       ignore_errors: true
+24     - name: root inside a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: must be real number, not str
+Origin: <WORK>/root_filter.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: must be real number, not str"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

@@ -245,6 +245,31 @@ module Krikri
       end
     end
 
+    # ansible's task-argument templating hands every collection operand to a
+    # filter as a lazy container, so a filter's own TypeError names that
+    # class where krikri's JSON model has only the plain collection:
+    # `[1] | dict2items` reports _AnsibleLazyTemplateList in 2.21.6, never
+    # list (issue #2731). Scalars keep their plain Python type name.
+    private def self.lazy_container_simple_name(value : JSON::Any) : String
+      case value.raw
+      when Array then "_AnsibleLazyTemplateList"
+      when Hash  then "_AnsibleLazyTemplateDict"
+      else            py_type_name(value)
+      end
+    end
+
+    # The qualified spelling the same message uses inside `<class '...'>`:
+    # dict2items/items2dict build it from `type(value)`, whose repr carries
+    # the class's module path, unlike root's TypeError which prints
+    # `__name__` alone.
+    private def self.lazy_container_qualified_name(value : JSON::Any) : String
+      case value.raw
+      when Array then "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList"
+      when Hash  then "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict"
+      else            py_type_name(value)
+      end
+    end
+
     # Ansible's `bool` filter (ansible/plugins/filter/core.py's to_bool):
     # strings are lowercased and ints stringified before matching the fixed
     # true/false keyword sets - bools are ints in Python, so `str(True)`
@@ -1646,13 +1671,18 @@ module Krikri
       # ansible's `root` is the math nth-root filter (mathstuff.inversepower:
       # math.sqrt when base==2, else x ** (1.0/base)), not a path helper;
       # its ValueError/TypeError wrapper reports "root() can only be used
-      # on numbers".
+      # on numbers" plus the underlying Python cause on the same line
+      # (2.21.6: "root() can only be used on numbers: must be real number,
+      # not str"). A bool is a Python int here, so math.sqrt accepts it.
       KrikriJinja.register_default_json_filter("root") do |value, args, kwargs|
         num = case raw = value.raw
               when Int64, Float64 then raw.to_f
+              when Bool           then raw ? 1.0 : 0.0
               else
                 # ansible rejects even numeric strings: math.sqrt("4") is a TypeError there.
-                raise KrikriJinja::TemplateError.new("root() can only be used on numbers", 0)
+                raise KrikriJinja::TemplateError.new(
+                  PluginFailure.message("filter", "ansible.builtin.root",
+                    "root() can only be used on numbers: must be real number, not #{lazy_container_simple_name(value)}"), 0)
               end
         base = (args[0]? || kwargs["base"]?).try do |arg|
           case arg_raw = arg.raw
@@ -1667,7 +1697,11 @@ module Krikri
                  else
                    num ** (1.0 / base)
                  end
-        raise KrikriJinja::TemplateError.new("root() can only be used on numbers", 0) if result.nan?
+        if result.nan?
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.root",
+              "root() can only be used on numbers: math domain error"), 0)
+        end
         JSON::Any.new(result)
       end
 
@@ -1676,7 +1710,11 @@ module Krikri
       # differs (see textwrap_wrap), so this registration replaces it.
       KrikriJinja.register_default_json_filter("wordwrap") do |value, args, kwargs|
         width = (args[0]? || kwargs["width"]?).try(&.raw.as?(Int64)) || 79_i64
-        raise KrikriJinja::TemplateError.new("invalid width #{width} (must be > 0)", 0) unless width > 0
+        unless width > 0
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.wordwrap",
+              "invalid width #{width} (must be > 0)"), 0)
+        end
         break_long_words = (arg = args[1]? || kwargs["break_long_words"]?) ? py_truthy(arg) : true
         wrapstring = (arg = args[2]? || kwargs["wrapstring"]?) ? py_str(arg) : ""
         wrapstring = "\n" if wrapstring.empty?
@@ -1690,7 +1728,9 @@ module Krikri
       KrikriJinja.register_default_json_filter("dict2items") do |value, args, kwargs|
         hash = value.as_h?
         unless hash
-          raise KrikriJinja::TemplateError.new("dict2items requires a dictionary, got <class '#{py_type_name(value)}'> instead.", 0)
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.dict2items",
+              "dict2items requires a dictionary, got <class '#{lazy_container_qualified_name(value)}'> instead."), 0)
         end
         key_name = (args[0]? || kwargs["key_name"]?).try(&.as_s?) || "key"
         value_name = (args[1]? || kwargs["value_name"]?).try(&.as_s?) || "value"
@@ -1721,16 +1761,29 @@ module Krikri
         key_name = (args[0]? || kwargs["key_name"]?).try(&.as_s?) || "key"
         value_name = (args[1]? || kwargs["value_name"]?).try(&.as_s?) || "value"
         unless items = value.as_a?
-          raise KrikriJinja::TemplateError.new("items2dict requires a list, got <class '#{py_type_name(value)}'> instead.", 0)
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.items2dict",
+              "items2dict requires a list, got <class '#{lazy_container_qualified_name(value)}'> instead."), 0)
         end
         result = {} of String => JSON::Any
         items.each do |entry|
+          # Real builds the dict with a generator, so a non-mapping entry
+          # trips TypeError ("requires a list of dictionaries") while a
+          # mapping that lacks a field trips KeyError ("requires each
+          # dictionary in the list to contain the keys ...") - two different
+          # messages for what krikri's model can see as one shape.
           pair = entry.as_h?
-          unless pair && (entry_key = pair[key_name]?) && (entry_value = pair[value_name]?)
+          unless pair
             raise KrikriJinja::TemplateError.new(
-              "items2dict requires each dictionary in the list to contain the keys '#{key_name}' and " \
-              "'#{value_name}', got #{ResultDisplay.python_repr(value)} instead.", 0
-            )
+              PluginFailure.message("filter", "ansible.builtin.items2dict",
+                "items2dict requires a list of dictionaries, got #{ResultDisplay.python_repr(value)} instead."), 0)
+          end
+          unless pair.has_key?(key_name) && (entry_key = pair[key_name]?) &&
+                 pair.has_key?(value_name) && (entry_value = pair[value_name]?)
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("filter", "ansible.builtin.items2dict",
+                "items2dict requires each dictionary in the list to contain the keys '#{key_name}' and " \
+                "'#{value_name}', got #{ResultDisplay.python_repr(value)} instead."), 0)
           end
           # A JSON object's keys are always strings, so the integer type
           # Python keeps for `{1: 'x'}` has to travel as the engine's key
@@ -1745,6 +1798,26 @@ module Krikri
           result[key_text] = entry_value
         end
         JSON::Any.new(result)
+      end
+
+      # jinja2 3.1's own `items` filter (do_items) is registered on the
+      # engine but words a non-mapping operand its own way, so the failure
+      # never carried Ansible's plugin wrapper and the task-argument
+      # evaluator fell back to the hand-rolled chain, which does not know
+      # the name and reported "No filter named 'items'." instead (issue
+      # #2731). Re-registered natively over the engine's own block so the
+      # mapping path (tuple pairs, decoded integer keys) stays untouched.
+      items_builtin = KrikriJinja.default_engine.filters["items"]
+      KrikriJinja.register_default_filter("items") do |value, args, kwargs, ctx|
+        raw = value.raw
+        # do_items answers an undefined input with None rather than raising.
+        next KrikriJinja::AnyValue.new(nil) if raw.is_a?(KrikriJinja::Undefined)
+        unless raw.is_a?(Hash)
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.items",
+              "Can only get item pairs from a mapping."), 0)
+        end
+        items_builtin.call(value, args, kwargs, ctx)
       end
 
       # Ansible's register-result tests (`{{ result_var is failed }}`): the
