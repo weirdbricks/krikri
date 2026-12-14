@@ -1,0 +1,29 @@
+# #2797 - fileglob resolves a term that carries a directory component
+# through the task's search stack: the FIRST existing directory wins and
+# only that one is globbed, so a files/sub directory that holds no match
+# must not fall through to sub/ at the role root. A bare filename keeps
+# the <p>/files then <p> walk over ansible_search_path.
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - fg
+  tasks:
+    - name: play dir term where files/sub exists but matches nothing
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.fileglob', 'sub/*.conf') | to_json }}"
+    - name: play dir term with no such directory on the stack
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.fileglob', 'nope/*.conf') | to_json }}"
+    - name: play bare pattern control
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.fileglob', '*.conf') | to_json }}"
+    - name: play absolute pattern control
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/sub/*.conf') | to_json }}"
+    - name: render both shapes through a template
+      ansible.builtin.template:
+        src: glob.j2
+        dest: "{{ playbook_dir }}/rendered.txt"
+    - name: show the rendered file
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/rendered.txt') }}"

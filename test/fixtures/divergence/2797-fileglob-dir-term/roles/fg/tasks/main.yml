@@ -1,0 +1,6 @@
+- name: role dir term where files/sub exists but matches nothing
+  ansible.builtin.debug:
+    msg: "{{ query('ansible.builtin.fileglob', 'sub/*.conf') | to_json }}"
+- name: role bare pattern control
+  ansible.builtin.debug:
+    msg: "{{ query('ansible.builtin.fileglob', '*.conf') | to_json }}"

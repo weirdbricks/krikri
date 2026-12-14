@@ -1,0 +1,2 @@
+dir=[{{ query('ansible.builtin.fileglob', 'sub/*.conf') | to_json }}]
+bare=[{{ query('ansible.builtin.fileglob', '*.conf') | to_json }}]

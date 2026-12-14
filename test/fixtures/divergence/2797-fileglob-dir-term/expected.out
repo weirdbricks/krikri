@@ -1,0 +1,45 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [fg : role dir term where files/sub exists but matches nothing] ***********
+ok: [localhost] => {
+    "msg": "[]"
+}
+
+TASK [fg : role bare pattern control] ******************************************
+ok: [localhost] => {
+    "msg": "[\"<WORK>/roles/fg/files/role-bare.conf\"]"
+}
+
+TASK [play dir term where files/sub exists but matches nothing] ****************
+ok: [localhost] => {
+    "msg": "[]"
+}
+
+TASK [play dir term with no such directory on the stack] ***********************
+ok: [localhost] => {
+    "msg": "[]"
+}
+
+TASK [play bare pattern control] ***********************************************
+ok: [localhost] => {
+    "msg": "[\"<WORK>/files/play-bare.conf\"]"
+}
+
+TASK [play absolute pattern control] *******************************************
+ok: [localhost] => {
+    "msg": "[\"<WORK>/sub/a.conf\"]"
+}
+
+TASK [render both shapes through a template] ***********************************
+changed: [localhost]
+
+TASK [show the rendered file] **************************************************
+ok: [localhost] => {
+    "msg": "dir=[[]]\nbare=[[\"<WORK>/files/play-bare.conf\"]]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Unable to find 'nope' in expected paths (use -vvvvv to see paths)
