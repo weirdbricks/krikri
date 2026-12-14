@@ -189,7 +189,15 @@ module Krikri
           end
           "#{key}=#{value}"
         end.join(" ")
-        return LoopResolver.with_sequence(unquoted)
+        begin
+          return LoopResolver.with_sequence(unquoted)
+        rescue ex : LoopResolver::SequenceSpecError
+          # The loop source is a query() over the sequence lookup, so its
+          # sanity_check refusal fails the task with the plugin's own
+          # [ERROR] block (Origin: <unknown> + invoke_lookup()) and a bare
+          # fatal msg, exactly like the lookup's own failure (issue #2798).
+          raise LoopLookupError.new("The lookup plugin 'sequence' failed: #{ex.message}")
+        end
       end
 
       value = begin

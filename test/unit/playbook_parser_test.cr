@@ -1738,6 +1738,23 @@ describe Krikri::PlaybookParser do
       task.loop_items.try(&.map(&.as_s)).must_equal(["1", "2", "3"])
     end
 
+    it "defers an impossible with_sequence: range to a runtime task failure" do
+      # The loop source is a query() over the sequence lookup, so the
+      # plugin's sanity_check refusal is a TASK failure at execution time
+      # with its Origin: <unknown> + invoke_lookup() block, never a
+      # parse-time error (issue #2798).
+      task = single_task(<<-YAML)
+        - name: t
+          ansible.builtin.debug:
+            msg: "{{ item }}"
+          with_sequence: start=1 end=0
+        YAML
+
+      task.loop_items.must_be_nil
+      task.loop_template_kind.must_equal("with_sequence")
+      task.loop_template.must_equal("start=1 end=0")
+    end
+
     it "defers a templated with_sequence: to runtime instead of dropping the task" do
       # Issue #55 (cloned_interfaces.yml): expanding the spec at parse time
       # fed LoopResolver the raw token `end="{{`, whose .to_i raised and

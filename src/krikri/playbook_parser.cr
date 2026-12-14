@@ -6862,6 +6862,14 @@ module Krikri
           # way a templated loop:/with_items: source defers.
           task.loop_template_kind = "with_sequence"
           task.loop_template = spec
+        elsif LoopResolver.sequence_spec_error(spec)
+          # An impossible range is a TASK failure in real, never a parse-time
+          # error: with_sequence: is a query() over the sequence lookup, so
+          # the plugin's sanity_check refusal surfaces at execution time with
+          # the lookup's Origin: <unknown> + invoke_lookup() block (issue
+          # #2798). Defer it so the executor reports that shape.
+          task.loop_template_kind = "with_sequence"
+          task.loop_template = spec
         else
           task.loop_items = LoopResolver.with_sequence(spec)
         end

@@ -1,4 +1,5 @@
 require "json"
+require "./lookup_plugins"
 
 module Krikri
   # LoopResolver - Turns Ansible's various with_* loop sources into a flat,
@@ -110,66 +111,54 @@ module Krikri
     end
 
     # with_sequence: Ansible-style numeric ranges.
-    # Accepts either a bare count ("5") or space-separated key=value pairs
-    # (start=1 end=10 stride=2 format=host%02d). Defaults: start=1, stride=1
-    # (or -1 when the range runs backwards), format="%d".
+    # Accepts the sequence lookup plugin's shortcut form ("5", "2-10/2",
+    # "4:host%02d") or space-separated key=value pairs (start=1 end=10
+    # stride=2 format=host%02d). Defaults: start=1, stride=1, format="%d".
+    #
+    # The loop source is a query() over the sequence lookup, so it runs that
+    # plugin's same sanity_check instead of inventing values real refuses. In
+    # particular a descending range is NOT walked backwards on its own: real
+    # fails it unless the caller makes the stride negative (issue #2798, the
+    # loop-source half of the rule #2756 added to the lookup itself).
     def self.with_sequence(spec : String) : Array(JSON::Any)
-      start, final_end, stride, format = parse_sequence_spec(spec)
-      sequence(start, final_end, stride).map { |num| JSON::Any.new(format % num) }
-    end
-
-    # Parse the "start=1 end=10 stride=2 format=host%02d" mini-syntax (or a
-    # bare count like "5") into a concrete (start, end, stride, format) tuple.
-    private def self.parse_sequence_spec(spec : String) : {Int32, Int32, Int32, String}
-      pairs = spec.strip.to_i? ? {"end" => spec.strip} : parse_key_value_pairs(spec)
-
-      start = pairs["start"]?.try(&.to_i) || 1
-      stride = pairs["stride"]?.try(&.to_i)
-      format = pairs["format"]? || "%d"
-
-      end_value = if count = pairs["count"]?.try(&.to_i)
-                    start + (count - 1) * (stride || 1)
-                  else
-                    pairs["end"]?.try(&.to_i)
-                  end
-
-      final_end = end_value || start
-      stride ||= final_end >= start ? 1 : -1
-
-      {start, final_end, stride, format}
-    end
-
-    # Split "start=1 end=10 stride=2" into {"start" => "1", "end" => "10", "stride" => "2"}.
-    private def self.parse_key_value_pairs(spec : String) : Hash(String, String)
-      pairs = Hash(String, String).new
-
-      spec.strip.split.each do |pair|
-        key, sep, value = pair.partition('=')
-        pairs[key] = value unless sep.empty?
+      if message = sequence_spec_error(spec)
+        raise SequenceSpecError.new(message)
       end
 
-      pairs
+      start, stride, count, finish, format = sequence_params(spec)
+      # sanity_check treats a zero stride as an empty result, never an error.
+      return [] of JSON::Any if stride == 0
+      total = LookupPlugins.sequence_total(start, stride, count, finish) || 0
+
+      (0...total).map do |i|
+        value = start + i * stride
+        JSON::Any.new(format ? ((format % value) rescue value.to_s) : value.to_s)
+      end
     end
 
-    # Walk start..end (inclusive) in steps of stride, in either direction.
-    private def self.sequence(start : Int32, final_end : Int32, stride : Int32) : Array(Int32)
-      values = [] of Int32
-      return values if stride == 0
+    # The spec is not a sequence real ansible would generate; the caller
+    # reports it through the loop-lookup failure channel, so the message is
+    # the sequence plugin's own sanity_check wording.
+    class SequenceSpecError < Exception
+    end
 
-      n = start
-      if stride > 0
-        while n <= final_end
-          values << n
-          n += stride
-        end
-      else
-        while n >= final_end
-          values << n
-          n += stride
-        end
-      end
+    # The sequence plugin's sanity_check refusal for *spec*, or nil when it
+    # is a range real generates (possibly an empty one: count=0/stride=0).
+    def self.sequence_spec_error(spec : String) : String?
+      start, stride, count, finish, format = sequence_params(spec)
+      LookupPlugins.sequence_sanity_error(start, stride, count, finish, format)
+    end
 
-      values
+    # The plugin's option values with its own defaults, parsed from either the
+    # shortcut form or the key=value form.
+    private def self.sequence_params(spec : String) : {Int32, Int32, Int32?, Int32?, String?}
+      opts = LookupPlugins.sequence_options(spec.strip.split(/\s+/))
+      start = opts["start"]?.try(&.to_i) || 1
+      stride = opts["stride"]?.try(&.to_i) || 1
+      count = opts["count"]?.try(&.to_i)
+      finish = opts["end"]?.try(&.to_i)
+      format = opts["format"]?
+      {start, stride, count, finish, format}
     end
   end
 end

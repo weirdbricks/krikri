@@ -1,0 +1,55 @@
+
+PLAY [with_sequence loop source range sanity] **********************************
+
+TASK [shortcut form with a stride still works] *********************************
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=4) => {
+    "msg": "4"
+}
+ok: [localhost] => (item=6) => {
+    "msg": "6"
+}
+ok: [localhost] => (item=8) => {
+    "msg": "8"
+}
+ok: [localhost] => (item=10) => {
+    "msg": "10"
+}
+
+TASK [descending range with a negative stride still works] *********************
+ok: [localhost] => (item=3) => {
+    "msg": "3"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=1) => {
+    "msg": "1"
+}
+
+TASK [start after end through the shortcut form] *******************************
+[ERROR]: The lookup plugin 'sequence' failed: to count backwards make stride negative
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: to count backwards make stride negative"}
+...ignoring
+
+TASK [count together with end] *************************************************
+[ERROR]: The lookup plugin 'sequence' failed: can't specify both count and end in with_sequence
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: can't specify both count and end in with_sequence"}
+...ignoring
+
+TASK [start after end without a negative stride] *******************************
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: to count backwards make stride negative"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=2   
+
