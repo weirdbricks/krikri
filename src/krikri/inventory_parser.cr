@@ -1423,7 +1423,7 @@ module Krikri
             raise "Invalid \"vars\" entry for \"#{group_name}\" group, requires a dict, found \"#{python_plain_type(value.raw)}\" instead."
           end
           vars_data.each do |var_key, var_value|
-            group.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value))
+            group.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true))
           end
         when "children"
           children_data = value.as_a?
@@ -1463,7 +1463,7 @@ module Krikri
                 host.port = entry_port
               end
               vars_data.each do |var_key, var_value|
-                host.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value))
+                host.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true))
               end
               group.add_host(host)
             end
@@ -1852,7 +1852,7 @@ module Krikri
             # Parse host vars
             if host_vars_hash = host_vars.as_h?
               host_vars_hash.each do |key, value|
-                host.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
+                host.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
                 if origin_path && source_map && (pos = source_map.at?("#{prefix}/hosts/#{host_key}/#{key}"))
                   host.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
                 end
@@ -1875,7 +1875,7 @@ module Krikri
       # Parse group vars
       if vars_yaml = group_data[YAML::Any.new("vars")]?.try(&.as_h?)
         vars_yaml.each do |key, value|
-          group.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
+          group.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
           if origin_path && source_map && (pos = source_map.at?("#{prefix}/vars/#{key}"))
             group.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
           end
@@ -2262,7 +2262,7 @@ module Krikri
       hosts.each do |host|
         hash.each do |key, value|
           key_str = key.to_s
-          host.vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
+          host.vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
           if pos = source_map.at?(key_str)
             host.var_origins[key_str] = FileVarOrigin.new(File.expand_path(path), pos[0], pos[1])
           else

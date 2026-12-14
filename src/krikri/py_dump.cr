@@ -61,10 +61,11 @@ module Krikri
       io << " " * (indent * level) << "]"
     end
 
-    # json.dumps stringifies a non-string dict key, so a marked integer
-    # key prints as quoted digits on the wire (issue #2770).
+    # json.dumps stringifies a non-string dict key, so a marked int/bool/
+    # None/float key prints as its Python text, still quoted (issues #2770,
+    # #2801).
     private def self.json_key_text(key : String) : String
-      Krikri.key_marker_int_digits(key) || key
+      Krikri.key_marker_str(key) || key
     end
 
     private def self.write_json_object(io : IO, raw : Hash(String, JSON::Any), indent : Int32?, sort_keys : Bool,
@@ -75,7 +76,9 @@ module Krikri
       end
 
       pairs = raw.to_a
-      pairs = pairs.sort_by { |(k, _)| k } if sort_keys
+      # json.dumps sorts the keys AFTER stringifying a non-string one, so a
+      # marked key orders by the text it prints as (issue #2801).
+      pairs = pairs.sort_by { |(k, _)| json_key_text(k) } if sort_keys
 
       unless indent
         io << "{"
@@ -285,24 +288,68 @@ module Krikri
         @indent = @indents.pop
       end
 
-      # PyYAML's yaml.dump represents a Python int key as an int scalar, so
-      # a marked integer key dumps bare, not quoted (issue #2770).
+      # PyYAML's yaml.dump represents a Python scalar key as its own scalar
+      # type, so a marked int/bool/None/float key dumps bare, not quoted
+      # (issues #2770, #2801).
       private def yaml_key_node(key : String) : JSON::Any
-        if digits = Krikri.key_marker_int_digits(key)
-          if n = digits.to_i64?
-            JSON::Any.new(n)
-          else
-            JSON::Any.new(Krikri.bigint_sentinel(digits))
-          end
+        Krikri.key_marker_yaml_node(key) || JSON::Any.new(key)
+      end
+
+      # PyYAML sorts by the Python keys themselves, so an all-int mapping
+      # orders numerically (2 before 10) and an all-string one
+      # lexicographically. Python 3 cannot compare a str with an int, and
+      # yaml.dump falls back to the mapping's own insertion order when that
+      # sort raises TypeError - live-verified against 2.21.6 with a mixed
+      # `{z: c, 10: a, 2: b}`, which dumps in exactly that written order.
+      private def pairs(hash : Hash(String, JSON::Any)) : Array({String, JSON::Any})
+        list = hash.to_a
+        return list unless @sort_keys
+        classes = list.map { |(key, _)| yaml_key_class(key) }
+        classes.uniq!
+        return list if classes.size > 1 || classes.empty?
+        case classes[0]
+        when :number
+          list.sort { |a, b| yaml_number_key_cmp(a[0], b[0]) }
+        when :string
+          list.sort_by { |(key, _)| key }
         else
-          JSON::Any.new(key)
+          list
         end
       end
 
-      private def pairs(hash : Hash(String, JSON::Any)) : Array({String, JSON::Any})
-        list = hash.to_a
-        list = list.sort_by { |(key, _)| key } if @sort_keys
-        list
+      # The Python comparison class of one key: :number (int, bool and
+      # float - bool is an int subclass and compares with both), :string,
+      # or :other (None, which no other type compares with).
+      private def yaml_key_class(key : String) : Symbol
+        parts = Krikri.key_marker_parts(key)
+        return :string unless parts
+        parts[0].in?('i', 'f', 'b') ? :number : :other
+      end
+
+      private def yaml_number_key_cmp(a : String, b : String) : Int32
+        av = yaml_number_key(a)
+        bv = yaml_number_key(b)
+        if av.is_a?(Float64) || bv.is_a?(Float64)
+          af = av.to_f
+          bf = bv.to_f
+          af < bf ? -1 : (af > bf ? 1 : 0)
+        else
+          Krikri.bigint_cmp(av.to_s, bv.to_s)
+        end
+      end
+
+      # A numeric key as an integer (digits) or a Float64 - big ints stay
+      # digit strings so the comparison never loses precision.
+      private def yaml_number_key(key : String) : Int64 | Float64 | String
+        parts = Krikri.key_marker_parts(key)
+        return key unless parts
+        kind, payload = parts
+        case kind
+        when 'b' then payload == "true" ? 1_i64 : 0_i64
+        when 'f' then payload.to_f64
+        else
+          payload.to_i64? || payload
+        end
       end
 
       # ---- scalars -------------------------------------------------------

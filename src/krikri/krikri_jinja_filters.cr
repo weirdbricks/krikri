@@ -80,7 +80,10 @@ module Krikri
     end
 
     # YAML documents carry no JSON typing, so convert structurally rather
-    # than round-tripping through JSON text.
+    # than round-tripping through JSON text. A mapping key keeps the Python
+    # type the YAML resolver gave it (from_yaml of `1: a` is a dict with the
+    # int key 1 in real ansible, so dict2items/to_yaml report an int), which
+    # the string-keyed JSON model carries as the engine's key marker.
     def self.yaml_to_json(node : YAML::Any) : JSON::Any
       case raw = node.raw
       when Nil     then JSON::Any.new(nil)
@@ -89,7 +92,7 @@ module Krikri
       when Float64 then JSON::Any.new(raw)
       when String  then JSON::Any.new(raw)
       when Array   then JSON::Any.new(raw.map { |item| yaml_to_json(item) })
-      when Hash    then JSON::Any.new(raw.to_h { |key, item| {key.to_s, yaml_to_json(item)} })
+      when Hash    then JSON::Any.new(raw.to_h { |key, item| {Krikri::Vault.yaml_key_text(key, true), yaml_to_json(item)} })
       else              JSON::Any.new(node.to_s)
       end
     end
@@ -1924,20 +1927,12 @@ module Krikri
         end
         key_name = (args[0]? || kwargs["key_name"]?).try(&.as_s?) || "key"
         value_name = (args[1]? || kwargs["value_name"]?).try(&.as_s?) || "value"
-        # YAML loading stringifies bare integer keys (`{300: [x]}`) and the
-        # JSON model cannot record that; ansible keeps them as ints here, so a
-        # dict whose keys are all canonical integers is taken to have had int keys.
-        # Dict literals built inside the engine carry int keys as a marker prefix.
-        marker = "#{KrikriJinja::KEY_MARKER}i:"
-        int_keys = !hash.empty? && hash.keys.all? { |k| k.matches?(/\A(0|-?[1-9][0-9]{0,17})\z/) }
+        # A non-string key reaches the string-keyed JSON model as the
+        # engine's type marker (a template dict literal, and any variable
+        # whose YAML mapping key was not a string, issue #2801), and
+        # ansible reports the Python key here - so decode it back.
         items = hash.map do |key, item|
-          key_any = if key.starts_with?(marker) && (n = key[marker.size..].to_i64?)
-                      JSON::Any.new(n)
-                    elsif int_keys
-                      JSON::Any.new(key.to_i64)
-                    else
-                      JSON::Any.new(key)
-                    end
+          key_any = Krikri.key_marker_value(key) || JSON::Any.new(key)
           JSON::Any.new({key_name => key_any, value_name => item})
         end
         JSON::Any.new(items)

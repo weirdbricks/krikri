@@ -4283,7 +4283,7 @@ module Krikri
       end
       if vars_yaml = yaml["vars"]?.try(&.as_h?)
         vars_yaml.each do |key, value|
-          play.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
+          play.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
           if source_map && source_file && (pos = source_map.at?("#{index}/vars/#{key}"))
             play.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(source_file), pos[0], pos[1])
           end
@@ -7723,7 +7723,7 @@ module Krikri
     private def self.yaml_vars_hash(yaml : YAML::Any?) : Hash(String, JSON::Any)
       result = Hash(String, JSON::Any).new
       if hash = yaml.try(&.as_h?)
-        hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value)) }
+        hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
       end
       result
     end
@@ -7996,7 +7996,7 @@ module Krikri
       end
       if vars_yaml = task_hash["vars"]?.try(&.as_h?)
         vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value)) }
+        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
         task.vars = vars
       end
 
@@ -8553,7 +8553,7 @@ module Krikri
       end
       if vars_yaml = task_hash["vars"]?.try(&.as_h?)
         vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value)) }
+        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
         task.vars = vars
       end
 
@@ -10237,7 +10237,7 @@ module Krikri
       task.include_apply_check_mode_expr = template_expression(args["check_mode"]?)
       if vars_yaml = args["vars"]?.try(&.as_h?)
         vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value)) }
+        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
         task.include_apply_vars = vars
       end
       task.include_apply_when = args["when"]?.try { |v| optional_condition_to_string(v) }
@@ -10278,7 +10278,7 @@ module Krikri
 
       if vars_yaml = task_hash["vars"]?.try(&.as_h?)
         vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value)) }
+        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
         task.include_vars = vars
         # Also into task.vars (build_vars_context's normal task-vars tier) -
         # Ansible's `vars:` on an include_tasks: is visible to the
@@ -10797,7 +10797,7 @@ module Krikri
 
       if vars_yaml = task_hash["vars"]?.try(&.as_h?)
         vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value)) }
+        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
         task.include_role_vars = vars
       end
 
@@ -11211,8 +11211,11 @@ module Krikri
             # saw a String (not an Array), failed to resolve any loop
             # items at all, and ran the task once with `item` undefined.
             # JSON-encoding here (like "that:") gives coerce's existing
-            # leading-bracket check something real to detect.
-            params[param_key] = value.to_json
+            # leading-bracket check something real to detect. The nested
+            # mapping keys keep their Python types (an int sub-key stays an
+            # int for dict2items/to_yaml, issue #2801) - plain `to_json`
+            # stringifies every key and crashes on a bool/null one anyway.
+            params[param_key] = Vault.yaml_value_to_json(value, typed_keys: true).to_json
           elsif module_name == "ansible.builtin.debug" && key.to_s == "msg" && (value.raw.is_a?(Int64) || value.raw.is_a?(Int32) || value.raw.is_a?(Float64) || value.raw.is_a?(Bool))
             # debug: msg: 1 / true / 1.5 prints the native YAML scalar (real
             # templates msg through the native-typing Templar); the strings-only

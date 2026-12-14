@@ -304,7 +304,7 @@ module Krikri
           raw.each do |key, item|
             io << ", " unless first
             first = false
-            key.to_s.to_json(io)
+            (Krikri.key_marker_str(key) || key).to_json(io)
             io << ": "
             python_json_dump(item, io)
           end

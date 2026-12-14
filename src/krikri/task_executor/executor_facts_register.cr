@@ -675,7 +675,7 @@ module Krikri
       # Fact gathering never runs under become: - this config carries no
       # become:/become_user: fields at all, which is exactly what
       # resolve_become used to read back out of it as {false, nil}.
-      result = PluginManager.execute_plugin("facts", config.to_json, host, vars_context, false, nil,
+      result = PluginManager.execute_plugin("facts", Krikri.unquote_key_marker_json(config.to_json), host, vars_context, false, nil,
         context_first: true)
 
       # The ssh transport's connection-level failure result carries ONLY the

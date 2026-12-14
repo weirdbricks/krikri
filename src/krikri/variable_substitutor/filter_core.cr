@@ -908,30 +908,29 @@ module Krikri
       # Ansible's exact byte output but structurally correct. The
       # BIGINT_SENTINEL_PREFIX-marked strings (integers too wide for
       # Int64 - see Krikri::BIGINT_SENTINEL_PREFIX) print as bare
-      # unquoted digits, the way json.dumps prints a Python int.
+      # unquoted digits, the way json.dumps prints a Python int, and a
+      # marked non-string dict key prints as its stringified text.
       def self.to_nice_json(value : JSON::Any, sort_keys : Bool = true) : String
         sorted = sort_keys ? sort_json_keys(value) : value
-        Krikri.unquote_bigint_json(sorted.to_pretty_json)
+        Krikri.wire_json(sorted.to_pretty_json)
       end
 
       # to_yaml() - a YAML dump (real PyYAML default: block style, keys
-      # sorted). Converts via PyDump.json -> YAML.parse -> to_yaml
-      # (JSON is a valid YAML flow-syntax subset, round-trips cleanly
-      # through Crystal's own YAML formatter; the PyDump bridge keeps a
-      # BIGINT_SENTINEL_PREFIX-marked wide integer a NUMBER into the
-      # YAML tree, where a bare value.to_json would carry it as a
-      # string), strips the leading
-      # document marker PyYAML's own output never has.
+      # sorted). The PyYAML replica writes the tree directly, so a marked
+      # int/bool/None/float key keeps its scalar type the way yaml.dump
+      # represents the Python key; the leading document marker PyYAML's
+      # own output never carries is stripped.
       def self.to_yaml(value : JSON::Any) : String
-        YAML.parse(Krikri::PyDump.json(sort_json_keys(value))).to_yaml.sub(/\A---[ \t]*\n?/, "").rstrip
+        Krikri::PyDump.yaml(value, 2, nil).rstrip
       end
 
-      # Recursively sorts dict keys - used by to_nice_json/to_yaml
-      # (Ansible's sort_keys=True defaults).
+      # Recursively sorts dict keys - used by to_nice_json (Ansible's
+      # sort_keys=True default). json.dumps sorts the keys AFTER
+      # stringifying them, so a marked int key orders by its digits.
       def self.sort_json_keys(value : JSON::Any) : JSON::Any
         case raw = value.raw
         when Hash
-          sorted = raw.to_a.sort_by { |(k, _)| k }
+          sorted = raw.to_a.sort_by { |(k, _)| Krikri.key_marker_str(k) || k }
           JSON::Any.new(sorted.to_h { |(k, v)| {k, sort_json_keys(v)} })
         when Array
           JSON::Any.new(raw.map { |v| sort_json_keys(v) })
@@ -948,10 +947,17 @@ module Krikri
       # empty list instead makes the subtraction silently do nothing.
       def self.to_set_items(value : JSON::Any) : Array(JSON::Any)
         if hash = value.as_h?
-          hash.keys.map { |key| JSON::Any.new(key) }
+          dict_key_items(hash)
         else
           value.as_a? || [] of JSON::Any
         end
+      end
+
+      # Python's iteration over a dict yields its keys with their real
+      # types, so a marked non-string mapping key is decoded here rather
+      # than leaking as marker text (issue #2801).
+      private def self.dict_key_items(hash : Hash(String, JSON::Any)) : Array(JSON::Any)
+        hash.keys.map { |key| Krikri.key_marker_value(key) || JSON::Any.new(key) }
       end
 
       # Set operations over JSON arrays - Ansible's own filters
@@ -1551,7 +1557,7 @@ module Krikri
         case raw = value.raw
         when Array  then raw
         when String then raw.chars.map { |char| JSON::Any.new(char.to_s) }
-        when Hash   then raw.keys.map { |key| JSON::Any.new(key) }
+        when Hash   then dict_key_items(raw)
         else             [] of JSON::Any
         end
       end

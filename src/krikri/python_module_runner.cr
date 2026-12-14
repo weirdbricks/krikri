@@ -881,9 +881,9 @@ module Krikri
       end
       # A bigint marker inside the args (a container param carrying a
       # wide int) must reach the module as a bare Python int, not the
-      # marked string - unquote_bigint_json rewrites ONLY the exact
+      # marked string - wire_json rewrites ONLY the exact
       # marked form, so a genuine user string is never altered.
-      Krikri.unquote_bigint_json(args.to_json)
+      Krikri.wire_json(args.to_json)
     end
 
     # The old-style key=value argv line (one entry per param).
@@ -963,7 +963,7 @@ module Krikri
       # `{{ big_var }}` arg the executor re-marked - see
       # bigint_typed_param_text) falls through to the string branch below
       # and ships AS the marked string: build_module_args and the action
-      # payload serialize through Krikri.unquote_bigint_json, so the
+      # payload serialize through Krikri.wire_json, so the
       # module/plugin receives a bare Python int the way Ansible passes
       # its own. There is deliberately NO bare-digits rule here: the
       # substituted text of a wide-int span and a LITERAL wide-digit
