@@ -1266,5 +1266,66 @@ describe Krikri::InventoryParser do
       failures.first.path.must_equal(missing)
       inventory.hosts.keys.must_equal(["a1"])
     end
+
+    it "applies a constructed source to the hosts earlier sources merged" do
+      hosts = File.join(root, "hosts.ini")
+      constr = File.join(root, "constr.yml")
+      write(hosts, "[app]\napp1\n")
+      write(constr, <<-YAML)
+        plugin: constructed
+        strict: false
+        compose:
+          tier: '"web"'
+        groups:
+          made: "true"
+        keyed_groups:
+          - key: tier
+            prefix: tier
+            separator: '_'
+        YAML
+
+      inventory, failures = Krikri::InventoryParser.parse_sources([hosts, constr])
+
+      failures.must_be_empty
+      inventory.hosts_in_group("made").map(&.name).must_equal(["app1"])
+      inventory.hosts_in_group("tier_web").map(&.name).must_equal(["app1"])
+      inventory.hosts["app1"].vars["tier"].as_s.must_equal("web")
+    end
+
+    it "leaves a constructed source before the hosts source with nothing to transform" do
+      hosts = File.join(root, "hosts.ini")
+      constr = File.join(root, "constr.yml")
+      write(hosts, "[app]\napp1\n")
+      write(constr, "plugin: constructed\nstrict: false\ngroups:\n  made: \"true\"\n")
+
+      inventory, _ = Krikri::InventoryParser.parse_sources([constr, hosts])
+
+      inventory.groups.keys.wont_include("made")
+      inventory.hosts.keys.must_equal(["app1"])
+    end
+
+    it "applies repeated constructed sources in source order" do
+      hosts = File.join(root, "hosts.ini")
+      composer = File.join(root, "compose.yml")
+      grouper = File.join(root, "groups.yml")
+      write(hosts, "[app]\napp1\n")
+      write(composer, "plugin: constructed\nstrict: false\ncompose:\n  tier: '\"web\"'\n")
+      write(grouper, "plugin: constructed\nstrict: false\ngroups:\n  second: \"tier == 'web'\"\n")
+
+      inventory, _ = Krikri::InventoryParser.parse_sources([hosts, composer, grouper])
+
+      inventory.hosts_in_group("second").map(&.name).must_equal(["app1"])
+    end
+
+    it "lets a constructed source read an earlier source's inline group vars" do
+      hosts = File.join(root, "hosts.ini")
+      constr = File.join(root, "constr.yml")
+      write(hosts, "[app]\napp1\n\n[app:vars]\nmyvar=fromgroup\n")
+      write(constr, "plugin: constructed\nstrict: false\ngroups:\n  hasvar: myvar == 'fromgroup'\n")
+
+      inventory, _ = Krikri::InventoryParser.parse_sources([hosts, constr])
+
+      inventory.hosts_in_group("hasvar").map(&.name).must_equal(["app1"])
+    end
   end
 end
