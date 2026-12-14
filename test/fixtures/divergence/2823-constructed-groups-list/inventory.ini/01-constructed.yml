@@ -1,0 +1,14 @@
+plugin: constructed
+strict: false
+groups:
+  from_list:
+    - true
+  from_list_of_strings:
+    - "inventory_hostname == 'app1'"
+  from_dict:
+    made: true
+  from_int: 5
+  from_bool: true
+  from_false: false
+  from_null:
+  from_string: "ansible_connection == 'local'"

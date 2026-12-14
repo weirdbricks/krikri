@@ -541,6 +541,66 @@ describe Krikri::InventoryPlugins do
       end
     end
 
+    it "skips a non-string groups entry under strict: false" do
+      # ansible-core 2.21.6 refuses a list (and a dict or number) outright
+      # instead of expanding it per item, so none of them may group a host
+      # under the default strict: false (issue #2823).
+      doc = yaml_doc("plugin: constructed\ngroups:\n  from_list: [true]\n  from_dict: {made: true}\n  from_int: 5\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      inventory.groups.keys.must_equal(["all", "ungrouped"])
+    end
+
+    it "fails a list-valued groups entry under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: [true]\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not add host web1 to group g1: Conditional expressions must be strings.") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "fails a condition string kept in a list under strict: true" do
+      # real no longer expands a list of conditions either, so this shape
+      # fails like any other list rather than evaluating its member.
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: [\"instance_type == 't3.micro'\"]\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not add host web1 to group g1: Conditional expressions must be strings.") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "fails a dict-valued groups entry under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: {made: true}\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not add host web1 to group g1: Conditional expressions must be strings.") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "fails an integer groups entry under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: 5\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not add host web1 to group g1: Conditional expressions must be strings.") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "fails a null groups entry as an empty conditional under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: null\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not add host web1 to group g1: Empty conditional expressions are not allowed.") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "uses a bare boolean groups entry as the condition's result" do
+      # real's evaluate_conditional returns a YAML bool as-is instead of
+      # treating it as a non-string conditional (issue #2823).
+      doc = yaml_doc("plugin: constructed\ngroups:\n  yes_group: true\n  no_group: false\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      inventory.hosts_in_group("yes_group").map(&.name).must_equal(["web1"])
+      inventory.groups.keys.wont_include("no_group")
+    end
+
     it "refuses a non-string scalar key the way real does" do
       inventory = inventory_with_host
       inventory.hosts["web1"].vars["num"] = JSON::Any.new(5_i64)
