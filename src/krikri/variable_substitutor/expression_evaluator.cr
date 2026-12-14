@@ -3276,6 +3276,22 @@ module Krikri
           error.cause_record = Krikri::MergeVariablesLookup.config_cause_record(detail)
           raise error
         end
+        # A consumed MISS the engine raised while a filter ran (groupby's
+        # missing group key, issue #2730) is real ansible's own failure, not
+        # a capability gap: the hand-rolled chain below does not implement
+        # groupby at all, so it came back as "No filter named 'groupby'."
+        # instead of the missing-attribute message. The strict probe decides
+        # and supplies the wording; only an undefined-consumption worded
+        # failure re-raises, so a filter's own empty-sequence/aggregate hint
+        # ("No first item, ...") keeps the fallback's filter-plugin failure.
+        if ex.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr)
+          if msg = Krikri.strict_undefined_probe_message(expr, @vars)
+            if msg.includes?("has no attribute") || msg.includes?("has no element") ||
+               msg.matches?(/\A'[^']+' is undefined\z/)
+              raise UndefinedVariableError.new(msg)
+            end
+          end
+        end
         # A filter's OWN runtime TypeError (Python's len(None) ->
         # "object of type ... has no length") is the CORRECT semantic
         # failure, not a Crinja capability gap - falling back to the

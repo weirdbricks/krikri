@@ -15,6 +15,32 @@ require "./task_executor/result_display"
 require "./krikri_jinja_lookups"
 require "./jinja_datetime"
 
+module Krikri
+  # Jinja2 3.x's do_groupby yields _GroupTuple namedtuples: each pair
+  # supports item.0/item.1, tuple unpacking and .grouper/.list, and
+  # renders as a Python tuple ("('a', [...])") where a list renders with
+  # brackets. A TupleValue subclass carries that shape: ansible's CONCAT
+  # finalization (rendered template text) converts only exact tuple types
+  # to lists, leaving a namedtuple alone, while a value reaching variable
+  # storage (task args) is converted to a list with ansible's "Type
+  # 'GroupTuple' is unsupported in variable storage" warning (issue
+  # #2730, live-verified against ansible-core 2.21.6).
+  class GroupTupleValue < KrikriJinja::TupleValue
+  end
+end
+
+module KrikriJinja
+  # The engine resolves tuple attribute access by numeric index only. Real
+  # Jinja's _GroupTuple also exposes its namedtuple field names, so resolve
+  # them for the pair type before falling back to the engine's own lookup.
+  def self.get_attr(obj : AnyValue, name : String?) : AnyValue?
+    if (raw = obj.raw).is_a?(::Krikri::GroupTupleValue) && (name == "grouper" || name == "list")
+      return raw.items[name == "grouper" ? 0 : 1]
+    end
+    previous_def
+  end
+end
+
 module KrikriJinja
   # ansible-core's AnsibleEnvironment is built WITH its None->'' finalize, so
   # every `{{ }}` node it compiles renders through it - a macro body's own
@@ -747,10 +773,14 @@ module Krikri
 
     # Ansible's finalize for rendered output: None renders as an empty
     # string and tuples as lists (live-verified: `a{{ none }}b` is "ab",
-    # `{{ d | dictsort }}` inside text is "[['a', 1]]").
+    # `{{ d | dictsort }}` inside text is "[['a', 1]]"). groupby's pairs
+    # are namedtuples, not plain tuples: ansible's concat finalization
+    # converts only exact tuple types, so the pair keeps its tuple repr in
+    # rendered text (issue #2730).
     def self.ansible_finalize(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
       case raw = value.raw
       when Nil                     then KrikriJinja::AnyValue.new("")
+      when GroupTupleValue         then value
       when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
       when Array, Hash             then tuples_to_lists(value)
       else                              value
@@ -759,6 +789,7 @@ module Krikri
 
     private def self.tuples_to_lists(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
       case raw = value.raw
+      when GroupTupleValue         then value
       when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
       when Array                   then KrikriJinja::AnyValue.new(raw.map { |item| tuples_to_lists(item) })
       when Hash                    then KrikriJinja::AnyValue.new(raw.transform_values { |item| tuples_to_lists(item) })
@@ -927,14 +958,17 @@ module Krikri
 
     # Python's comparison inside sorted(): an ordering failure names the
     # two operand types in comparison order, where the engine reports its
-    # Crystal class names ("cannot compare String and Int64").
-    private def self.sort_key_comparison(left : KrikriJinja::AnyValue, right : KrikriJinja::AnyValue) : Int32
+    # Crystal class names ("cannot compare String and Int64"). groupby sorts
+    # through the same Python machinery, so it names its own filter plugin
+    # in the wrapper (live-verified vs 2.21.6, issue #2730).
+    private def self.sort_key_comparison(left : KrikriJinja::AnyValue, right : KrikriJinja::AnyValue,
+                                         filter_name : String = "ansible.builtin.sort") : Int32
       KrikriJinja.compare_values(left, right)
     rescue ex : KrikriJinja::TemplateError
       detail = ex.raw_message.sub(/\Aline \d+: /, "")
       if match = detail.match(/\Acannot compare ([\w:]+) and ([\w:]+)\z/)
         raise KrikriJinja::TemplateError.new(
-          PluginFailure.message("filter", "ansible.builtin.sort",
+          PluginFailure.message("filter", filter_name,
             "'<' not supported between instances of '#{sort_comparison_type_name(match[1])}' and '#{sort_comparison_type_name(match[2])}'"), 0)
       end
       raise ex
@@ -947,7 +981,7 @@ module Krikri
       when "Float64"                       then "float"
       when "Bool"                          then "bool"
       when "Array"                         then "list"
-      when "TupleValue"                    then "tuple"
+      when "TupleValue", "GroupTupleValue" then "tuple"
       when "Hash"                          then "dict"
       when "Nil"                           then "NoneType"
       else                                      name
@@ -1202,6 +1236,111 @@ module Krikri
             "The filter plugin 'ansible.builtin.join' failed: " \
             "'#{KrikriJinja.type_label(value)}' object is not iterable", 0)
         end
+      end
+
+      # Jinja2's do_groupby (ansible.builtin.groupby is sync_do_groupby) is
+      # do_groupby(environment, value, attribute, default=None,
+      # case_sensitive=False): the pairs are _GroupTuple namedtuples and the
+      # attribute is a make_attrgetter path whose dot-separated segments each
+      # go through Environment.getitem. krikri-jinja's builtin emitted plain
+      # [grouper, list] lists and looked the attribute up literally, so a
+      # rendered pair read "[['a', ...]]" instead of "[('a', ...)]" and
+      # `groupby('n.x')` failed "'missing' is undefined" (issue #2730).
+      KrikriJinja.default_engine.register_filter("groupby") do |value, args, kwargs, context|
+        if unknown = kwargs.keys.find { |key| !{"attribute", "default", "case_sensitive"}.includes?(key) }
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.groupby",
+              "sync_do_groupby() got an unexpected keyword argument '#{unknown}'"), 0)
+        end
+        if args.size > 3
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.groupby",
+              "sync_do_groupby() takes from 3 to 5 positional arguments but #{args.size + 2} were given"), 0)
+        end
+        {"attribute" => 0, "default" => 1, "case_sensitive" => 2}.each do |name, position|
+          if args[position]? && kwargs[name]?
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("filter", "ansible.builtin.groupby",
+                "sync_do_groupby() got multiple values for argument '#{name}'"), 0)
+          end
+        end
+        attribute = args[0]? || kwargs["attribute"]?
+        unless attribute
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.groupby",
+              "sync_do_groupby() missing 1 required positional argument: 'attribute'"), 0)
+        end
+        attr = attribute.raw.is_a?(String) ? attribute.raw.as(String) : KrikriJinja.stringify(attribute)
+        # real's signature takes `default`, but ansible-core 2.21.6 never lets
+        # it rescue a missing attribute: the lazy marker the lookup returns is
+        # not a jinja2 Undefined instance, so make_attrgetter's default check
+        # misses it and consuming the marker fails the task (live-verified,
+        # both the positional and keyword forms raise "object of type 'dict'
+        # has no attribute 'n'").
+        case_sensitive = sort_flag(args[2]?, kwargs["case_sensitive"]?)
+        # A missing segment is Ansible's lazy STRICT marker: real fails the
+        # task when the key is consumed, whatever the render context's own
+        # undefined strictness (live-verified: "object of type 'dict' has no
+        # attribute 'n'").
+        groupby_attr = ->(item : KrikriJinja::AnyValue) do
+          found = attr_path_lookup.call(item, attr, context)
+          if (undefined = found.raw).is_a?(KrikriJinja::Undefined) && !undefined.strict?
+            strict = KrikriJinja::StrictUndefined.new(undefined.name, chainable: true)
+            strict.hint = undefined.hint
+            KrikriJinja::AnyValue.new(strict)
+          else
+            found
+          end
+        end
+        # ansible wraps the exceptions do_groupby's own body raises as "The
+        # filter plugin 'ansible.builtin.groupby' failed: ..." (its
+        # invocation wrapper does); only a missing attribute - an undefined
+        # MARKER - escapes unwrapped (live-verified vs 2.21.6, issue
+        # #2730). Iteration is where Python's own TypeError surfaces.
+        raw_items = value.raw
+        iterable = raw_items.is_a?(Array) || raw_items.is_a?(KrikriJinja::GeneratorValue) ||
+                   raw_items.is_a?(String) || raw_items.is_a?(KrikriJinja::Markup) ||
+                   raw_items.is_a?(KrikriJinja::TupleValue) || raw_items.is_a?(Hash) ||
+                   raw_items.is_a?(KrikriJinja::Undefined)
+        unless iterable
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.groupby",
+              "'#{py_raw_type_name(raw_items)}' object is not iterable"), 0)
+        end
+        items = KrikriJinja.to_iterable(value)
+        keys = items.map { |item| groupby_attr.call(item) }
+        group_keys = keys.map do |key|
+          if !case_sensitive && (text = key.raw.as?(String))
+            KrikriJinja::AnyValue.new(text.downcase)
+          else
+            key
+          end
+        end
+        # Python's sorted() probes items[1] < items[0] first, the comparison
+        # whose operand types its TypeError names.
+        sort_key_comparison(group_keys[1], group_keys[0], "ansible.builtin.groupby") if group_keys.size >= 2
+        decorated = items.map_with_index { |item, index| {group_keys[index], item, index} }
+        decorated.sort! do |left, right|
+          comparison = sort_key_comparison(left[0], right[0], "ansible.builtin.groupby")
+          comparison == 0 ? left[2] <=> right[2] : comparison
+        end
+        grouped_keys = [] of KrikriJinja::AnyValue
+        groups = [] of Array(KrikriJinja::AnyValue)
+        decorated.each do |key, item, _index|
+          if (last = grouped_keys.last?) && KrikriJinja.values_equal(last, key)
+            groups.last << item
+          else
+            grouped_keys << key
+            groups << [item]
+          end
+        end
+        grouped = groups.map_with_index do |members, index|
+          # The case-insensitive key is lowercase only for COMPARISON; the
+          # reported grouper keeps the case of the group's first member.
+          reported = case_sensitive ? grouped_keys[index] : groupby_attr.call(members[0])
+          KrikriJinja::AnyValue.new(GroupTupleValue.new([reported, KrikriJinja::AnyValue.new(members)]))
+        end
+        KrikriJinja::AnyValue.new(grouped)
       end
 
       KrikriJinja.register_default_json_filter("bool") do |value, _args, _kwargs|
