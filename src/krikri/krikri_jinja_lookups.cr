@@ -102,6 +102,24 @@ module Krikri
       end
     end
 
+    # One lookup TERM as Python iterates it for together/nested: a list
+    # yields its elements, a string one element per CHARACTER, a dict its
+    # keys (zip_longest/product take the term itself, never a listified
+    # copy). A non-iterable term fails like real instead of silently
+    # contributing zero columns (issue #2753).
+    private def self.iterable_term(value : AnyValue, plugin : String) : Array(AnyValue)
+      case raw = value.raw
+      when Array                   then raw
+      when KrikriJinja::TupleValue then raw.items
+      when String                  then raw.chars.map { |char| AnyValue.new(char.to_s) }
+      when Hash                    then raw.keys.map { |key| KrikriJinja.decode_key(key) }
+      else
+        raise Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin '#{plugin}' failed: '#{python_type_name(value)}' object is not iterable"
+        )
+      end
+    end
+
     # Files matching one fileglob term: an absolute pattern globs as
     # given, a relative one is probed against the role/play search stack
     # (see the fileglob arm's comment). No sort - real fileglob returns
@@ -626,11 +644,17 @@ module Krikri
                     end
         list_form ? AnyValue.new(items) : AnyValue.new(items.map { |item| item.raw.as(String) }.join(","))
       when "together"
-        arrays = terms.map { |term| list(term) }
+        # together.py hands each TERM straight to zip_longest, so a term
+        # is iterated as Python iterates it: a list element-wise, a
+        # string one element per CHARACTER, a dict its keys. `list(term)`
+        # collapsed every non-list term to zero columns, so
+        # `query('together','x','y')` came back [] where real answers
+        # [["x","y"]] (issue #2753).
+        arrays = terms.map { |term| iterable_term(term, "together") }
         size = arrays.max_of?(&.size) || 0
         AnyValue.new((0...size).map { |i| AnyValue.new(arrays.map { |array| array[i]? || AnyValue.new(nil) }) })
       when "nested"
-        rows = terms.map { |term| list(term) }.reduce([[] of AnyValue]) do |acc, array|
+        rows = terms.map { |term| iterable_term(term, "nested") }.reduce([[] of AnyValue]) do |acc, array|
           acc.flat_map { |row| array.map { |item| row + [item] } }
         end
         AnyValue.new(rows.map { |row| AnyValue.new(row) })

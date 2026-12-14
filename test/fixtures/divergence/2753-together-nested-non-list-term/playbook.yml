@@ -1,0 +1,19 @@
+# together/nested iterate each TERM as a sequence, so a string term is one
+# element per character (issue #2753). A task argument (the hand-rolled
+# evaluator) and a .j2 template (the krikri-jinja engine) both have the arm.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: together over string terms
+      ansible.builtin.debug:
+        msg: "together={{ query('ansible.builtin.together', 'x', 'y') }}"
+    - name: nested over string terms
+      ansible.builtin.debug:
+        msg: "nested={{ query('ansible.builtin.nested', 'x') }} {{ query('ansible.builtin.nested', 'xy') }}"
+    - name: render together and nested through a template
+      ansible.builtin.template:
+        src: seq.j2
+        dest: "{{ playbook_dir }}/rendered.txt"
+    - name: show the rendered file
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/rendered.txt') }}"
