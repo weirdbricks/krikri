@@ -1034,6 +1034,16 @@ module Krikri
       # gather left its `discovered_interpreter_python` behind and the next
       # gather skipped the discovery real would run again (issue #2551).
       return if facts_discarded?(result)
+      # `debug` and `include_vars` register an EMPTY cacheable-fact layer
+      # (their action plugins do, so their own `ansible_facts` never reach
+      # the fact cache), and a plain set_fact registers one to keep its
+      # value out of it. Real's strategy still applies that layer, and
+      # set_host_facts re-writes the host's entry for it - an empty
+      # `{"__payload__": "{}"}` one where there was none, the seeded facts
+      # re-written unchanged otherwise (issue #2840, live-verified vs
+      # 2.21.6). Actions returning no facts register NO layer, so a
+      # `command:`/`assert:`/... result leaves the cache untouched.
+      write_empty_cacheable_fact_layer(host) if registers_empty_cacheable_fact_layer?(result, task)
       return unless ansible_facts = result["ansible_facts"]?
       return unless facts_hash = ansible_facts.as_h?
 
@@ -1133,6 +1143,30 @@ module Krikri
       return true if Krikri.result_failed_flag(result)
       return true if result["skipped"]?.try(&.as_bool?) == true
       result["unreachable"]?.try(&.as_bool?) == true
+    end
+
+    # Whether *task*'s action plugin registers an empty cacheable-fact
+    # layer instead of the facts in *result* (see the call site in
+    # merge_ansible_facts). `debug` always does; `set_fact` does for a
+    # non-cacheable write, while a `cacheable: yes` one registers its own
+    # facts - a NON-empty layer this engine still does not persist, since
+    # real stores it with its tagged-value encoding. include_vars
+    # registers the empty layer too, but books its result outside
+    # merge_ansible_facts (its success paths call the writer directly).
+    private def registers_empty_cacheable_fact_layer?(result : JSON::Any, task : Task?) : Bool
+      return false unless task
+      case task.module_name.split('.').last
+      when "debug"    then true
+      when "set_fact" then result["_ansible_facts_cacheable"]?.try(&.as_bool?) != true
+      else                 false
+      end
+    end
+
+    # Applies the empty cacheable-fact layer described at its call site -
+    # include_vars books its own result without going through
+    # merge_ansible_facts, so its success paths call this directly.
+    private def write_empty_cacheable_fact_layer(host : Host) : Nil
+      FactCache.apply_layer(host.name, {} of String => JSON::Any)
     end
 
     # `register:` and `set_fact:` share ONE precedence tier in Ansible (its

@@ -231,6 +231,22 @@ module Krikri
       bytes
     end
 
+    # Applies *facts* as a cacheable-fact layer on *host_name*'s entry,
+    # the shape Ansible's VariableManager.set_host_facts gives every
+    # action result (`host_cache |= facts`, then `_fact_cache.set`). An
+    # EMPTY layer is meaningful there: it still rewrites the entry, and
+    # creates an empty `{"__payload__": "{}"}` one where the host had
+    # none. `debug`/`include_vars` register exactly that empty layer (so
+    # their own `ansible_facts` never reach the cache) and a
+    # non-cacheable `set_fact` does too (issue #2840, live-verified
+    # against ansible-core 2.21.6).
+    def self.apply_layer(host_name : String, facts : Hash(String, JSON::Any)) : Nil
+      return unless enabled?
+      merged = read(host_name) || Hash(String, JSON::Any).new
+      facts.each { |key, value| merged[key] = value }
+      write(host_name, merged)
+    end
+
     # Persists *facts* for *host_name*. Best-effort: a cache write
     # failure (unwritable connection dir, disk full, ...) must never
     # fail the play - Ansible's own fact-cache writes are equally
@@ -264,7 +280,16 @@ module Krikri
         # the envelope's payload string, which is where ansible keeps
         # them in its own entry.
         payload = Krikri.wire_json(facts.to_json)
-        write_atomically(path) { |io| io.write({PAYLOAD_KEY => payload}.to_json.to_slice) }
+        # The jsonfile plugin's `_dump` is `json.dumps(value)`, whose
+        # default separators are `", "`/`": "` - so an entry holding no
+        # facts is exactly `{"__payload__": "{}"}` (21 bytes, live-verified
+        # vs 2.21.6, issue #2840). The payload TEXT stays this engine's
+        # compact JSON (a separate, pre-existing difference from
+        # json.dumps), but the envelope's own separator is all an empty
+        # entry's bytes are made of, so it has to match: Crystal's
+        # Hash#to_json would write it without the space.
+        envelope = %({"__payload__": #{payload.to_json}})
+        write_atomically(path) { |io| io.write(envelope.to_slice) }
       end
     rescue
     end
