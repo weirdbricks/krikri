@@ -1304,12 +1304,15 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     result.map { |pair| {pair[0].as_i, pair[1].as_s} }.must_equal([{0, "a"}, {1, "b"}])
   end
 
-  it "evaluates lookup('random_choice', ...) returning one element from the combined lists" do
+  it "evaluates lookup('random_choice', ...) returning one whole term as the choice" do
     v = Hash(String, JSON::Any).new
     v["l"] = JSON.parse(%(["only"]))
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    evaluator.evaluate("lookup('random_choice', l)").must_equal("only")
+    # random_choice picks one TERM out of the term list, never one of its
+    # elements: a single list term is itself the choice (live-verified
+    # against ansible-core 2.21.6, issue #2754).
+    evaluator.evaluate("lookup('random_choice', l)").must_equal("['only']")
   end
 
   it "evaluates lookup('community.general.random_string', ...) generating a base64 secret" do

@@ -28,17 +28,19 @@ module Krikri
           return "undefined" unless source
           lookup_single_element_result(lookup_array(source).map_with_index { |item, i| JSON::Any.new([JSON::Any.new(i.to_i64), item]) }, kwargs, query_mode)
         when "random_choice"
-          # lookup('random_choice', list1, list2, ...) - Ansible's
-          # own random_choice lookup: every given term concatenated into
-          # one list, then a single random element returned.
-          # A single SCALAR result (unlike the always-array lookups
-          # above) - formatted via @lookup.format_value rather than
-          # .to_json, so a bare `{{ lookup('random_choice', l) }}`
-          # renders the plain value text ("only"), not a quoted JSON
-          # string literal ("\"only\"").
-          items = parts[1..].flat_map { |part| lookup_array(evaluate_lookup_term(part.strip)) }
-          return "undefined" if items.empty?
-          @lookup.format_value(items.sample)
+          # random_choice.py returns `[secrets.choice(terms)]`: ONE whole
+          # TERM out of the term list, never an element of a flattened
+          # one, so a list term is a single choice -
+          # query('random_choice', ['one','two']) is [["one","two"]].
+          # This arm flat_mapped the terms and sampled one of their
+          # ELEMENTS (issue #2754). An empty term list returns the empty
+          # sequence, which a plain lookup() renders as [] but a query()
+          # as [] too (live-verified vs 2.21.6). The result goes through
+          # #lookup_scalar_result so a scalar choice stays plain text
+          # ("only") while a list choice keeps Python repr form.
+          terms = parts[1..].map { |part| evaluate_lookup_term(part.strip) }
+          return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) if terms.empty?
+          lookup_scalar_result([terms.sample], kwargs, query_mode)
         when "subelements"
           lookup_subelements(parts, kwargs, query_mode)
         when "random_string"

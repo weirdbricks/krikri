@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [a list variable is one choice] *******************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "one",
+            "two"
+        ]
+    ]
+}
+
+TASK [a list literal is one choice] ********************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "one",
+            "two"
+        ]
+    ]
+}
+
+TASK [render random_choice through a template] *********************************
+changed: [localhost]
+
+TASK [show the rendered file] **************************************************
+ok: [localhost] => {
+    "msg": "choice=[[['one', 'two']]]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

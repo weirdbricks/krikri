@@ -667,8 +667,15 @@ module Krikri
       when "indexed_items"
         AnyValue.new(list(first).map_with_index { |item, i| AnyValue.new([AnyValue.new(i.to_i64), item]) })
       when "random_choice"
-        items = terms.flat_map { |term| term.raw.is_a?(Array) ? list(term) : [term] }
-        items.empty? ? AnyValue.new(nil) : items.sample
+        # random_choice.py returns `[secrets.choice(terms)]`: ONE whole
+        # TERM out of the term list, never an element of a flattened
+        # one, so a list term is a single choice -
+        # query('random_choice', ['one','two']) is [["one","two"]]. This
+        # arm flat_mapped the terms and sampled one of their ELEMENTS
+        # (issue #2754). An empty term list comes back as the empty
+        # sequence, which a plain lookup() renders as [] (verified vs
+        # 2.21.6).
+        terms.empty? ? AnyValue.new([] of AnyValue) : lookup_sequence([terms.sample], query_mode, kwargs)
       when "subelements"
         # The term shapes, error wording and the pop-the-subkey-out rows all
         # come from Krikri::SubelementsLookup, shared with the hand-rolled
