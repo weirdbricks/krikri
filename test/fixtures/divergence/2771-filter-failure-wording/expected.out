@@ -1,0 +1,241 @@
+
+PLAY [filter failure wording] **************************************************
+
+TASK [hash with an unsupported algorithm] **************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nope
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: hash with an unsupported algorithm
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: hash with an unsupported algorithm
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.hash' failed.
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: hash with an unsupported algorithm
+10       debug:
+11         msg: "{{ 'hello' | hash('nope') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+unsupported hash type nope
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nope"}
+...ignoring
+
+TASK [strftime with a non-epoch value] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.strftime' failed: Invalid value for epoch value (%Y)
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11         msg: "{{ 'hello' | hash('nope') }}"
+12       ignore_errors: true
+13     - name: strftime with a non-epoch value
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       ignore_errors: true
+13     - name: strftime with a non-epoch value
+14       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.strftime' failed.
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: strftime with a non-epoch value
+14       debug:
+15         msg: "{{ 0 | strftime('%Y') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value for epoch value (%Y)
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.strftime' failed: Invalid value for epoch value (%Y)"}
+...ignoring
+
+TASK [ternary without its false value] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.ternary' failed: ternary() missing 1 required positional argument: 'false_val'
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ 0 | strftime('%Y') }}"
+16       ignore_errors: true
+17     - name: ternary without its false value
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17     - name: ternary without its false value
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.ternary' failed: ternary() missing 1 required positional argument: 'false_val'
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: ternary without its false value
+18       debug:
+19         msg: "{{ true | ternary('a') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.ternary' failed: ternary() missing 1 required positional argument: 'false_val'"}
+...ignoring
+
+TASK [join on none] ************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19         msg: "{{ true | ternary('a') }}"
+20       ignore_errors: true
+21     - name: join on none
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21     - name: join on none
+22       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: join on none
+22       debug:
+23         msg: "{{ none | join(',') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable"}
+...ignoring
+
+TASK [mandatory with a custom msg keyword] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.mandatory' failed: custom
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23         msg: "{{ none | join(',') }}"
+24       ignore_errors: true
+25     - name: mandatory with a custom msg keyword
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       ignore_errors: true
+25     - name: mandatory with a custom msg keyword
+26       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.mandatory' failed: custom
+Origin: <WORK>/playbook.yml:27:14
+
+25     - name: mandatory with a custom msg keyword
+26       debug:
+27         msg: "{{ nosuch | mandatory(msg='custom') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.mandatory' failed: custom"}
+...ignoring
+
+TASK [ternary inside a template file] ******************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.ternary' failed: ternary() missing 1 required positional argument: 'false_val'
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27         msg: "{{ nosuch | mandatory(msg='custom') }}"
+28       ignore_errors: true
+29     - name: ternary inside a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.ternary' failed: ternary() missing 1 required positional argument: 'false_val'
+Origin: <WORK>/ternary.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.ternary' failed: ternary() missing 1 required positional argument: 'false_val'"}
+...ignoring
+
+TASK [join inside a template file] *********************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32         dest: "{{ playbook_dir }}/ternary.out"
+33       ignore_errors: true
+34     - name: join inside a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable
+Origin: <WORK>/join.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable"}
+...ignoring
+
+TASK [mandatory inside a template file] ****************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.mandatory' failed: custom
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         dest: "{{ playbook_dir }}/join.out"
+38       ignore_errors: true
+39     - name: mandatory inside a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.mandatory' failed: custom
+Origin: <WORK>/mandatory.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.mandatory' failed: custom"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+

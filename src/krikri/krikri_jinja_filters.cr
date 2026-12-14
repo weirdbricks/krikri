@@ -1169,12 +1169,25 @@ module Krikri
       # with motd_cowsay false). Registered as a NATIVE filter so the
       # AnyValue arguments (undefined ones included) pass through untouched;
       # only the CONDITION is consumed, exactly like real's bool(value).
-      KrikriJinja.register_default_filter("ternary") do |value, args, _kwargs, _ctx|
-        if args.size < 2
+      KrikriJinja.register_default_filter("ternary") do |value, args, kwargs, _ctx|
+        # CPython's own signature check, with the argument names and the
+        # plugin wrapper real prints: a filter that never ran is still a
+        # filter PLUGIN that failed, so the task-arg chain and a .j2 template
+        # alike report "The filter plugin 'ansible.builtin.ternary' failed:
+        # ternary() missing 1 required positional argument: 'false_val'"
+        # (issue #2771, live-verified vs 2.21.6).
+        missing = [] of String
+        {"true_val", "false_val"}.each_with_index do |name, index|
+          missing << "'#{name}'" if args.size <= index && !kwargs.has_key?(name)
+        end
+        unless missing.empty?
+          detail = if missing.size == 1
+                     "ternary() missing 1 required positional argument: #{missing[0]}"
+                   else
+                     "ternary() missing 2 required positional arguments: #{missing[0]} and #{missing[1]}"
+                   end
           raise KrikriJinja::TemplateError.new(
-            "ternary() missing #{2 - args.size} required positional " \
-            "#{(2 - args.size) == 1 ? "argument" : "arguments"}", 0
-          )
+            PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
         end
         # A LENIENT undefined condition keeps the old JSON-wrapper behavior
         # (it crossed into the filter as JSON null: the none_val branch won
@@ -1182,9 +1195,11 @@ module Krikri
         # real's bool(undefined) inside the filter.
         lenient_undefined = value.raw.is_a?(KrikriJinja::Undefined) &&
                             !value.raw.as(KrikriJinja::Undefined).strict?
+        true_val = args[0]? || kwargs["true_val"]? || KrikriJinja::AnyValue.new(nil)
+        false_val = args[1]? || kwargs["false_val"]? || KrikriJinja::AnyValue.new(nil)
         none_arg = args[2]?
         next none_arg if (value.raw.nil? || lenient_undefined) && none_arg
-        KrikriJinja.truthy?(value) ? args[0] : args[1]
+        KrikriJinja.truthy?(value) ? true_val : false_val
       end
 
       # Ansible's own `comment` filter: renders a shell/config comment block
@@ -1526,8 +1541,8 @@ module Krikri
         fileglob flatten
         regex_replace regex_search regex_findall regex_escape
         vault unvault splitlines
-        expandvars hash
-        map_format password_hash realpath strftime to_json
+        expandvars
+        map_format password_hash realpath to_json
       ).each do |filter_name|
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
           host = ctx.host_context
@@ -1539,6 +1554,31 @@ module Krikri
           json_kwargs.each { |key, arg| parts << "#{key}=#{arg.to_json}" }
           result = VariableSubstitutor::FilterEngine.new(vars)
             .apply(json_value, "#{filter_name}(#{parts.join(", ")})")
+          KrikriJinja.from_json_any(result)
+        end
+      end
+
+      # hash/strftime reach the same JSON-level implementations, but their
+      # own builtin exception is what real reports for a filter that RAN and
+      # raised, never the action plugin's "Failed to render template"
+      # wording: the wrapper (and, once PluginFailure.chained_cause? says so,
+      # its Python cause) is the crash shape a .j2 render prints (issue
+      # #2771, live-verified vs 2.21.6).
+      %w(hash strftime).each do |filter_name|
+        KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
+          host = ctx.host_context
+          vars = host.is_a?(Krikri::JinjaHostContext) ? host.vars : {} of String => JSON::Any
+          json_value = KrikriJinja.to_json_any(value)
+          json_args = args.map { |arg| KrikriJinja.to_json_any(arg) }
+          json_kwargs = kwargs.transform_values { |arg| KrikriJinja.to_json_any(arg) }
+          parts = json_args.map(&.to_json)
+          json_kwargs.each { |key, arg| parts << "#{key}=#{arg.to_json}" }
+          begin
+            result = VariableSubstitutor::FilterEngine.new(vars)
+              .apply(json_value, "#{filter_name}(#{parts.join(", ")})")
+          rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
+            raise KrikriJinja::TemplateError.new(ex.message.to_s, 0)
+          end
           KrikriJinja.from_json_any(result)
         end
       end
@@ -1585,6 +1625,34 @@ module Krikri
           else
             builtin.call(value, args, kwargs, ctx)
           end
+        end
+      end
+
+      # Jinja2's join, but with the TypeError wording ansible's filter plugin
+      # reports and the plugin wrapper around it. The engine's iteration
+      # guard names Crystal's class ("Nil object is not iterable") where
+      # CPython says "'NoneType' object is not iterable", and a .j2 render
+      # turned that into the generic "Failed to render template" instead of
+      # real's crash shape (issue #2771, live-verified vs 2.21.6). Only that
+      # guard is re-worded; attribute=/d= keep the engine builtin's handling.
+      join_builtin = KrikriJinja.default_engine.filters["join"]
+      KrikriJinja.register_default_filter("join") do |value, args, kwargs, ctx|
+        begin
+          join_builtin.call(value, args, kwargs, ctx)
+        rescue ex : KrikriJinja::TemplateError
+          unless (m = ex.raw_message.match(/\A'?([A-Za-z0-9]+)'? object is not iterable\z/))
+            raise ex
+          end
+          python_name = case m[1]
+                        when "Nil"     then "NoneType"
+                        when "Bool"    then "bool"
+                        when "Float64" then "float"
+                        when "Int64"   then "int"
+                        else                m[1]
+                        end
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.join",
+              "'#{python_name}' object is not iterable"), 0)
         end
       end
 

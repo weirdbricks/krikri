@@ -789,7 +789,7 @@ module Krikri
           unless epoch_arg.nil? || epoch_arg.raw == nil
             second_str = as_string(epoch_arg)
             seconds = second_str.to_i64? || second_str.to_f64?.try(&.to_i64)
-            raise "strftime: Invalid value for epoch value (#{second_str})" if seconds.nil?
+            raise "Invalid value for epoch value (#{second_str})" if seconds.nil?
           end
           unless value.raw.is_a?(String)
             raise "strftime: string_format must be a string (#{as_string(value).inspect})"
@@ -816,7 +816,7 @@ module Krikri
                 seconds = float_val.to_i64
               end
             end
-            raise "strftime: Invalid value for epoch value (#{epoch_txt})" if seconds.nil?
+            raise "Invalid value for epoch value (#{epoch_txt})" if seconds.nil?
             time = utc_truthy ? Time.unix(seconds) : Time.unix(seconds).to_local
           end
           JSON::Any.new(time.to_s(fmt))
@@ -1086,7 +1086,9 @@ module Krikri
           # bare `{{ x | hash('sha256') }}` task param would only ever
           # reach this one.
           args = split_top_level_args(filter_args)
-          algorithm = (args[0]?.try { |arg| as_string(resolve_expression(arg)) } || "sha1").downcase
+          # Spelled as written: hashlib's unsupported-algorithm text quotes
+          # the name it was handed, not a lowercased copy (issue #2771).
+          algorithm = args[0]?.try { |arg| as_string(resolve_expression(arg)) } || "sha1"
           container = value.raw.is_a?(Array) || value.raw.is_a?(Hash)
           hash_source = if container
                           # Ansible's filter hashes to_bytes(<the whole

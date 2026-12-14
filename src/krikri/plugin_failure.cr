@@ -25,10 +25,14 @@ module Krikri
     # becomes a separate innermost [ERROR] record, while a validation error
     # it raised directly stays inline on the wrapper's own line
     # (live-verified vs 2.21.6, issue #1365: the version test's comparison
-    # against the arguments it validates). Only the version test's
-    # comparison has been pinned as chained.
+    # against the arguments it validates). hash's hashlib ValueError and
+    # strftime's rejected epoch argument are the pinned FILTER cases: the
+    # core filter lets the builtin exception bubble, so its own text is a
+    # second, Origin-less stanza (issue #2771).
     def self.chained_cause?(cause : String) : Bool
-      cause.starts_with?("Version comparison failed: ")
+      cause.starts_with?("Version comparison failed: ") ||
+        cause.starts_with?("unsupported hash type ") ||
+        cause.starts_with?("Invalid value for epoch value (")
     end
 
     # Splits a wrapper's full text into the stanza real prints as its

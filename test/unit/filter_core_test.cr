@@ -133,7 +133,8 @@ describe Krikri::VariableSubstitutor::FilterCore do
       core.hash("abc", "sha1").must_equal("a9993e364706816aba3e25717850c26c9cd0d89d")
       core.hash("abc", "sha256").must_equal("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
       core.hash("abc", "SHA512").must_equal(core.hash("abc", "sha512"))
-      assert_raises_message(Exception, "unsupported algorithm") { core.hash("abc", "nope") }
+      assert_raises_message(Exception, "unsupported hash type nope") { core.hash("abc", "nope") }
+      assert_raises_message(Exception, "unsupported hash type NOPE") { core.hash("abc", "NOPE") }
     end
 
     it "checksum/md5/sha1 produce known hex digests" do

@@ -5809,11 +5809,19 @@ module Krikri
       # plugin wrapped an underlying Python exception; a validation error
       # it raised directly stays inline on the params stanza
       # (live-verified vs 2.21.6, issue #1365).
-      # The FILTER plugin case (mandatory) keeps the full text in
-      # the middle stanza with no extra level (live-captured 2.19.11).
+      # A FILTER plugin whose own builtin exception bubbled out of the core
+      # filter (hash's hashlib ValueError, strftime's rejected epoch
+      # argument) chains the same way; a filter that words its own failure
+      # directly (mandatory, join) keeps the full text in the middle stanza
+      # with no extra level (issue #2771, live-verified vs 2.21.6).
       test_plugin_pattern = /\A(Error while resolving value for '[^']+': The test plugin '[^']+' failed): (.*)\z/m
+      filter_plugin_pattern = /\A(Error while resolving value for '[^']+': The filter plugin '[^']+' failed): (.*)\z/m
       plugin_cause = nil
       if (m = msg.match(test_plugin_pattern)) && !m[2].empty? && PluginFailure.chained_cause?(m[2])
+        l3 = m[1] + "."
+        plugin_cause = m[2]
+      end
+      if plugin_cause.nil? && (m = msg.match(filter_plugin_pattern)) && PluginFailure.chained_cause?(m[2])
         l3 = m[1] + "."
         plugin_cause = m[2]
       end
