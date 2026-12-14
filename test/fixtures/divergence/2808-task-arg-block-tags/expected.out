@@ -1,0 +1,114 @@
+
+PLAY [task arguments with block tags] ******************************************
+
+TASK [a block tag mixed with span output] **************************************
+ok: [localhost] => {
+    "msg": "abc"
+}
+
+TASK [a block-only template] ***************************************************
+ok: [localhost] => {
+    "msg": "yes"
+}
+
+TASK [a block tag held in a variable] ******************************************
+ok: [localhost] => {
+    "msg": "abc"
+}
+
+TASK [a for loop producing text] ***********************************************
+ok: [localhost] => {
+    "msg": "1,2,3,"
+}
+
+TASK [a comment tag] ***********************************************************
+ok: [localhost] => {
+    "msg": "after"
+}
+
+TASK [a block tag rendering nothing] *******************************************
+ok: [localhost] => {}
+
+TASK [a block tag leaf inside a mapping] ***************************************
+ok: [localhost]
+
+TASK [the mapping kept its leaves] *********************************************
+ok: [localhost] => {
+    "deep": {
+        "a": "abc",
+        "b": null,
+        "c": 5
+    }
+}
+
+TASK [a failing filter inside a block tag] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'int' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34       debug:
+35         var: deep
+36     - name: a failing filter inside a block tag
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35         var: deep
+36     - name: a failing filter inside a block tag
+37       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'int' object is not iterable
+Origin: <WORK>/playbook.yml:38:14
+
+36     - name: a failing filter inside a block tag
+37       debug:
+38         msg: "{% set x = 5 %}{{ x | join(',') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'int' object is not iterable"}
+...ignoring
+
+TASK [a type error inside a block tag] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for +: 'int' and 'str'
+
+Task failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38         msg: "{% set x = 5 %}{{ x | join(',') }}"
+39       ignore_errors: true
+40     - name: a type error inside a block tag
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       ignore_errors: true
+40     - name: a type error inside a block tag
+41       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for +: 'int' and 'str'
+Origin: <WORK>/playbook.yml:42:14
+
+40     - name: a type error inside a block tag
+41       debug:
+42         msg: "{% set x = 1 %}{{ x + 'a' }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for +: 'int' and 'str'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
