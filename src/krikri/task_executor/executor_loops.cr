@@ -14,7 +14,79 @@ module Krikri
       !task.loop_items.nil? || !task.loop_fileglob.nil? || !task.loop_first_found.nil? ||
         !task.loop_template.nil? || !task.loop_flattened.nil? || !task.loop_subelements_list.nil? ||
         !task.loop_nested_sources.nil? || !task.loop_together_sources.nil? || !task.loop_filetree.nil? ||
-        !task.loop_lookup_plugin.nil?
+        !task.loop_lookup_plugin.nil? || !task.loop_sequence_terms.nil? || !task.loop_sequence_type_error.nil?
+    end
+
+    # with_sequence: is a query() over the sequence lookup, resolved per
+    # host during task finalization: real interpolates the terms, then the
+    # plugin's argument parsing, integer coercion and sanity_check decide
+    # the items. Its refusals fail the TASK with the lookup's own
+    # [ERROR] block (issue #2804), never the playbook at parse time.
+    private def resolve_loop_sequence(task : Task, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)
+      items = [] of JSON::Any
+      scalar = task.loop_sequence_scalar?
+      (task.loop_sequence_terms || [] of String).each do |term|
+        expand_sequence_term(term, vars_context, scalar).each do |text|
+          begin
+            items.concat(LoopResolver.with_sequence(text))
+          rescue ex : LookupPlugins::SequenceSpecError
+            raise LoopLookupError.new("The lookup plugin 'sequence' failed: #{ex.message}")
+          end
+        end
+      end
+      # A term that is not TEXT to the plugin, refused when real reaches it
+      # (after any earlier term ran). The wrapper composes real's two-part
+      # block: the headline names the plugin failure and the inner
+      # TypeError, then the caused-by record repeats the inner message.
+      if typed = task.loop_sequence_type_error
+        raise sequence_typed_lookup_error(typed)
+      end
+      items
+    end
+
+    # The terms real gets from ONE with_sequence source term. A whole
+    # `{{ }}` term is templated either way, but the result is then handled
+    # by the SOURCE SHAPE: a scalar source goes through
+    # resolve_to_container, so a rendered LIST becomes the plugin's whole
+    # term list (`{{ [] }}` iterates nothing) while an INT/float/bool/
+    # mapping stays itself (the plugin's TypeError, exactly like an
+    # unquoted YAML int); a YAML-list element is only templated, so a
+    # rendered list is still ONE list term and is refused as such. Mixed
+    # literal text (`start=1 end={{ n }}`) renders as a string.
+    private def expand_sequence_term(term : String, vars_context : Hash(String, JSON::Any), scalar : Bool) : Array(String)
+      stripped = term.strip
+      if stripped.includes?("{{") && !mixed_template_text?(stripped)
+        bare = stripped.size > 4 ? stripped[2..-3].strip : ""
+        if !bare.empty? && (structured = structured_loop_source_value(bare, vars_context))
+          if list = structured.as_a?
+            if scalar
+              return list.map do |element|
+                element.as_s? || raise sequence_typed_value_error(element)
+              end
+            end
+            raise sequence_typed_value_error(structured)
+          elsif text = structured.as_s?
+            return [text]
+          else
+            raise sequence_typed_value_error(structured)
+          end
+        end
+      end
+      [VarSubstitutor.new(vars: vars_context).substitute(term, strict: true)]
+    end
+
+    private def sequence_typed_lookup_error(parse_message : String) : LoopLookupError
+      LoopLookupError.new(
+        "The lookup plugin 'sequence' failed: #{parse_message}",
+        body_message: "The lookup plugin 'sequence' failed.",
+        cause_message: parse_message)
+    end
+
+    private def sequence_typed_value_error(value : JSON::Any) : LoopLookupError
+      sequence_typed_lookup_error(
+        LoopResolver.with_sequence_typed_term_error(
+          LoopResolver.sequence_term_repr(value),
+          LoopResolver.sequence_term_type_name(value)))
     end
 
     # Runs *tasks* against *hosts* as one shared batch: one "TASK [...]"
@@ -145,8 +217,16 @@ module Krikri
 
     private def resolve_loop_template(task : Task, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
       kind = task.loop_template_kind
+      return nil unless kind
+
+      # with_sequence: has no loop_template string: its term list (or the
+      # plugin's typed-term refusal) was carried from the parse instead.
+      if kind == "with_sequence"
+        return resolve_loop_sequence(task, vars_context)
+      end
+
       template = task.loop_template
-      return nil unless kind && template
+      return nil unless template
 
       # with_items:'s implicit one-level flatten must splice a nested-list
       # ELEMENT, but the raw source list's elements can still be unrendered
@@ -168,36 +248,6 @@ module Krikri
       # below would wrongly look the word up as a variable.
       if kind == "loop" && !template.includes?("{{")
         raise LoopTypeError.new("The `loop` value must resolve to a 'list', not 'str'.")
-      end
-
-      # A templated with_sequence spec (`start=0 end="{{ n | int - 1 }}"
-      # format=epair%d`) is mixed literal-plus-expression TEXT, not a bare
-      # variable reference, so it must be rendered as a whole string here
-      # (the same templating task params get) BEFORE LoopResolver parses
-      # it - the parser defers exactly this shape (it used to expand at
-      # parse time, where `end="{{` hit .to_i and silently dropped the
-      # task). Ansible's k=v parsing strips the quotes around a rendered
-      # `end="{{ ... }}"` value, so unquote each token's value too.
-      if kind == "with_sequence"
-        rendered = VarSubstitutor.new(vars: vars_context).substitute(template, strict: true)
-        unquoted = rendered.split.map do |token|
-          key, sep, value = token.partition('=')
-          next token if sep.empty?
-          value = value.strip
-          if value.size >= 2 && value[0] == value[-1] && (value[0] == '"' || value[0] == '\'')
-            value = value[1..-2]
-          end
-          "#{key}=#{value}"
-        end.join(" ")
-        begin
-          return LoopResolver.with_sequence(unquoted)
-        rescue ex : LoopResolver::SequenceSpecError
-          # The loop source is a query() over the sequence lookup, so its
-          # sanity_check refusal fails the task with the plugin's own
-          # [ERROR] block (Origin: <unknown> + invoke_lookup()) and a bare
-          # fatal msg, exactly like the lookup's own failure (issue #2798).
-          raise LoopLookupError.new("The lookup plugin 'sequence' failed: #{ex.message}")
-        end
       end
 
       value = begin
@@ -1677,10 +1727,23 @@ module Krikri
              elsif ex.is_a?(LoopLookupError)
                String.build do |io|
                  io << "[ERROR]: " << msg << "\n"
-                 io << "Origin: <unknown>\n"
-                 io << "\n"
-                 io << "invoke_lookup()\n"
-                 io << "\n"
+                 if body = ex.body_message
+                   io << "\n"
+                   io << body << "\n"
+                   io << "Origin: <unknown>\n"
+                   io << "\n"
+                   io << "invoke_lookup()\n"
+                   io << "\n"
+                   io << "<<< caused by >>>\n"
+                   io << "\n"
+                   io << ex.cause_message.to_s << "\n"
+                   io << "\n"
+                 else
+                   io << "Origin: <unknown>\n"
+                   io << "\n"
+                   io << "invoke_lookup()\n"
+                   io << "\n"
+                 end
                end
              elsif ex.is_a?(LoopTypeError)
                path = task.source_file || @playbook_file

@@ -217,5 +217,14 @@ describe Krikri::Vault do
       substitutor = Krikri::VarSubstitutor.new(vars: converted.as_h, host_name: "localhost")
       substitutor.substitute("{{ x }}").must_equal("inf")
     end
+
+    it "keeps a Python scalar mapping key's type for variable values (issue #2801)" do
+      yaml = YAML.parse("d:\n  1: a\n  true: b\n  ~: c\n  '2': d\n")
+      typed = Krikri::Vault.yaml_value_to_json(yaml, typed_keys: true).as_h["d"].as_h
+      typed.keys.must_equal(["\u0000i:1", "\u0000b:true", "\u0000n", "2"])
+      # Module arguments keep the plain string form json.dumps writes.
+      untyped = Krikri::Vault.yaml_value_to_json(yaml).as_h["d"].as_h
+      untyped.keys.must_equal(["1", "true", "", "2"])
+    end
   end
 end

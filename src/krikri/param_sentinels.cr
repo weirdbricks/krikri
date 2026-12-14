@@ -851,27 +851,122 @@ module Krikri
 
   # A Python dict's non-string key travels through the engine and the
   # host's string-keyed JSON model as a marked key string
-  # (KrikriJinja::KEY_MARKER, "\u0000"). Only the integer form is decoded
-  # here: the renderer shows it bare like Python's repr, while JSON keeps
-  # the key quoted because json.dumps stringifies non-string keys
-  # (issue #2770). Returns the key's digits, or nil for an unmarked or
-  # non-integer key.
-  KEY_MARKER_INT_PREFIX = "\u0000i:"
+  # (KrikriJinja::KEY_MARKER, "\u0000", duplicated here because the plugin
+  # binaries link neither the shard nor the engine). YAML resolves an
+  # unquoted scalar mapping key to a Python int/bool/None/float too, so the
+  # loader marks those keys the same way (issue #2801) the engine's own
+  # dict literals already carry. The payload after `<kind>:` is the
+  # Python/JSON text of the key: decimal digits for i, true/false for b,
+  # Python's float repr for f, empty for n.
+  KEY_MARKER = "\u0000"
 
-  def self.key_marker_int_digits(key : String) : String?
-    return nil unless key.starts_with?(KEY_MARKER_INT_PREFIX)
-    digits = key[KEY_MARKER_INT_PREFIX.size..]
-    digits.matches?(/\A-?(0|[1-9]\d*)\z/) ? digits : nil
+  # The parsed (kind, payload) of a marked key, or nil for an unmarked or
+  # malformed one. Kinds this model never produces (u, t, s) stay unmarked
+  # text: their Python form is not recoverable here.
+  def self.key_marker_parts(key : String) : {Char, String}?
+    return nil unless key.starts_with?(KEY_MARKER)
+    body = key[KEY_MARKER.size..]
+    return {body[0], ""} if body == "n"
+    kind = body[0]?
+    return nil unless kind && body[1]? == ':'
+    payload = body[2..]
+    valid_key_payload?(kind, payload) ? {kind, payload} : nil
   end
 
-  # The JSON/text form of a marked integer key: its digits, still a JSON
-  # string, exactly what Python's json.dumps writes for an int key. Serialized
-  # JSON escapes the marker character, so the pattern carries the `\u0000`
-  # escape text rather than the raw byte.
+  # Whether *payload* is the well-formed text of one marked-key kind.
+  private def self.valid_key_payload?(kind : Char, payload : String) : Bool
+    case kind
+    when 'i' then payload.matches?(/\A-?(0|[1-9]\d*)\z/)
+    when 'b' then payload == "true" || payload == "false"
+    when 'f' then !payload.to_f64?.nil?
+    when 'n' then payload.empty?
+    else          false
+    end
+  end
+
+  # The Python value a marked key stands for, as the JSON node a filter
+  # returns it in: a too-wide int becomes the bigint sentinel string, which
+  # every renderer prints as bare digits and the engine re-reads as an int.
+  def self.key_marker_value(key : String) : JSON::Any?
+    parts = key_marker_parts(key)
+    return nil unless parts
+    kind, payload = parts
+    case kind
+    when 'i'
+      if n = payload.to_i64?
+        JSON::Any.new(n)
+      else
+        JSON::Any.new(bigint_sentinel(payload))
+      end
+    when 'f' then JSON::Any.new(payload.to_f64)
+    when 'b' then JSON::Any.new(payload == "true")
+    else          JSON::Any.new(nil)
+    end
+  end
+
+  # A marked key's Python repr: digits bare, True/False/None spelled as
+  # repr does (unlike json.dumps, which lower-cases bool/null).
+  def self.key_marker_repr(key : String) : String?
+    parts = key_marker_parts(key)
+    return nil unless parts
+    kind, payload = parts
+    case kind
+    when 'i' then payload
+    when 'f' then payload
+    when 'b' then payload == "true" ? "True" : "False"
+    else          "None"
+    end
+  end
+
+  # A marked key's text as json.dumps writes it: every non-string key is
+  # stringified, so an int key becomes its digits and bool/null keep JSON's
+  # own lower-case spellings. That string is also what json.dumps sorts by.
+  def self.key_marker_str(key : String) : String?
+    parts = key_marker_parts(key)
+    return nil unless parts
+    kind, payload = parts
+    kind == 'n' ? "null" : payload
+  end
+
+  # The YAML scalar node a marked key represents, so a YAML emitter writes
+  # it bare (`1: a`, `true: t`, `null: n`) instead of quoting it.
+  def self.key_marker_yaml_node(key : String) : JSON::Any?
+    parts = key_marker_parts(key)
+    return nil unless parts
+    kind, payload = parts
+    case kind
+    when 'i'
+      if n = payload.to_i64?
+        JSON::Any.new(n)
+      else
+        JSON::Any.new(bigint_sentinel(payload))
+      end
+    when 'f' then JSON::Any.new(payload.to_f64)
+    when 'b' then JSON::Any.new(payload == "true")
+    else          JSON::Any.new(nil)
+    end
+  end
+
+  # The JSON/text form of marked keys: each marker string becomes the plain
+  # string json.dumps writes, still quoted, exactly as a Python non-string
+  # key is stringified on the wire and in a JSON dump. Serialized JSON
+  # escapes the marker character, so the patterns carry the `\u0000` escape
+  # text rather than the raw byte.
   def self.unquote_key_marker_json(text : String) : String
-    escaped = "\\u0000i:"
+    escaped = "\\u0000"
     return text unless text.includes?(escaped)
-    text.gsub(/"\\u0000i:(-?(?:0|[1-9]\d*))"/) { "\"#{$1}\"" }
+    text = text.gsub(/"\\u0000i:(-?(?:0|[1-9]\d*))"/) { "\"#{$1}\"" }
+    text = text.gsub(/"\\u0000f:([^"\\]*)"/) { "\"#{$1}\"" }
+    text = text.gsub(/"\\u0000b:(true|false)"/) { "\"#{$1}\"" }
+    text.gsub(/"\\u0000n"/) { "\"null\"" }
+  end
+
+  # Serialized JSON with both host markers resolved to the text real Python
+  # writes: a wide integer bare (a Python int is unquoted JSON) and a
+  # non-string dict key stringified. Every plugin/python wire and JSON dump
+  # applies this, so a marked key can never reach a module as marker text.
+  def self.wire_json(text : String) : String
+    unquote_key_marker_json(unquote_bigint_json(text))
   end
 
   # Ordering comparison of two signed decimal integer strings of

@@ -4593,9 +4593,9 @@ module Krikri
             JSON::Any.new(names.map { |name| JSON::Any.new(name) })
           end),
         })
-        config_hash.to_json
+        Krikri.unquote_key_marker_json(config_hash.to_json)
       else
-        config.to_json
+        Krikri.unquote_key_marker_json(config.to_json)
       end
     end
 

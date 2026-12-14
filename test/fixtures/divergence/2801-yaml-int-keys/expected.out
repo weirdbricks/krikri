@@ -1,0 +1,87 @@
+
+PLAY [YAML integer mapping keys] ***********************************************
+
+TASK [dict2items reports integer keys] *****************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "key": 1,
+            "value": "a"
+        },
+        {
+            "key": 2,
+            "value": "b"
+        }
+    ]
+}
+
+TASK [dict2items mixed integer and string keys] ********************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "key": 1,
+            "value": "a"
+        },
+        {
+            "key": "two",
+            "value": "b"
+        }
+    ]
+}
+
+TASK [quoted numeric keys stay strings] ****************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "key": "1",
+            "value": "a"
+        }
+    ]
+}
+
+TASK [nested integer key] ******************************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "key": 5,
+            "value": "five"
+        }
+    ]
+}
+
+TASK [to_json stringifies keys] ************************************************
+ok: [localhost] => {
+    "msg": "{\"1\": \"a\", \"two\": \"b\"}"
+}
+
+TASK [to_nice_json sorts stringified keys] *************************************
+ok: [localhost] => {
+    "msg": "{\n    \"1\": \"a\",\n    \"two\": \"b\"\n}"
+}
+
+TASK [to_yaml keeps integer keys bare] *****************************************
+ok: [localhost] => {
+    "msg": "{1: a, 2: b}\n"
+}
+
+TASK [to_yaml keeps mixed keys in written order] *******************************
+ok: [localhost] => {
+    "msg": "{1: a, two: b}\n"
+}
+
+TASK [to_nice_yaml keeps integer keys bare] ************************************
+ok: [localhost] => {
+    "msg": "1: a\n2: b\n"
+}
+
+TASK [var dump stringifies keys] ***********************************************
+ok: [localhost] => {
+    "mixed": {
+        "1": "a",
+        "two": "b"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

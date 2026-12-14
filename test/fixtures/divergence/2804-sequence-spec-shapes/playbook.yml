@@ -1,0 +1,90 @@
+# issue #2804: with_sequence: is the sequence lookup invoked through a
+# query(), so real resolves its term per host during task finalization. An
+# unquoted YAML int is a tagged int to the plugin (whose SHORTCUT.match
+# raises), and the shortcut form's hex/leading-zero numbers follow the
+# plugin's integer config grammar (Python's Decimal), not int() literals.
+- name: with_sequence spec shapes
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: unquoted YAML int is not text to the plugin
+      debug:
+        msg: "{{ item }}"
+      with_sequence: 5
+      ignore_errors: true
+
+    - name: list elements keep their YAML type
+      debug:
+        msg: "{{ item }}"
+      with_sequence: [1, 3]
+      ignore_errors: true
+
+    - name: quoted count
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "5"
+
+    - name: hex end is refused by the integer option
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "0x10"
+      ignore_errors: true
+
+    - name: hex start is refused by the integer option
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "0x10-12"
+      ignore_errors: true
+
+    - name: hex in key=value form is refused too
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "start=0x0f00 count=4 format=%04x"
+      ignore_errors: true
+
+    - name: leading-zero numbers are decimal
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "010-012"
+
+    - name: shortcut range with a stride
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "2-10/2"
+
+    - name: shortcut count with a format
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "4:host%02d"
+
+    - name: key=value count
+      debug:
+        msg: "{{ item }}"
+      with_sequence: count=3
+
+    - name: count=0 is an empty sequence, not an error
+      debug:
+        msg: "{{ item }}"
+      with_sequence: count=0
+
+    - name: descending range needs a negative stride
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "3-1"
+      ignore_errors: true
+
+    - name: negative numbers are not in the shortcut form
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "-3--1"
+      ignore_errors: true
+
+    - name: negative start and end in key=value form
+      debug:
+        msg: "{{ item }}"
+      with_sequence: "start=-3 end=-1"
+
+    - name: a list of terms generates every range in order
+      debug:
+        msg: "{{ item }}"
+      with_sequence: ["1-2", "4-5"]

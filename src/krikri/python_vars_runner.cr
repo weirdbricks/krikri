@@ -216,7 +216,7 @@ module Krikri
 
     private def run_wrapper(payload : Hash(String, JSON::Any)) : JSON::Any?
       captured = ControllerPython.run_wrapper(ControllerPython.executable, WRAPPER,
-        Krikri.unquote_bigint_json(payload.to_json))
+        Krikri.wire_json(payload.to_json))
       return nil unless captured
       return nil unless captured[:status].success?
       # A plugin is free to print during get_vars(), so only the last

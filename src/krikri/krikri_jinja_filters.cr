@@ -158,7 +158,10 @@ module Krikri
     end
 
     # YAML documents carry no JSON typing, so convert structurally rather
-    # than round-tripping through JSON text.
+    # than round-tripping through JSON text. A mapping key keeps the Python
+    # type the YAML resolver gave it (from_yaml of `1: a` is a dict with the
+    # int key 1 in real ansible, so dict2items/to_yaml report an int), which
+    # the string-keyed JSON model carries as the engine's key marker.
     def self.yaml_to_json(node : YAML::Any) : JSON::Any
       case raw = node.raw
       when Nil     then JSON::Any.new(nil)
@@ -167,7 +170,7 @@ module Krikri
       when Float64 then JSON::Any.new(raw)
       when String  then JSON::Any.new(raw)
       when Array   then JSON::Any.new(raw.map { |item| yaml_to_json(item) })
-      when Hash    then JSON::Any.new(raw.to_h { |key, item| {key.to_s, yaml_to_json(item)} })
+      when Hash    then JSON::Any.new(raw.to_h { |key, item| {Krikri::Vault.yaml_key_text(key, true), yaml_to_json(item)} })
       else              JSON::Any.new(node.to_s)
       end
     end
@@ -399,6 +402,21 @@ module Krikri
       when Hash                    then "dict"
       when KrikriJinja::TupleValue then "tuple"
       else                              raw.class.to_s
+      end
+    end
+
+    # The operand class name real's sum() TypeError reports: a template
+    # literal and a variable alike reach the filter as the controller's lazy
+    # wrapper (live-verified vs 2.21.6: a list operand says
+    # '_AnsibleLazyTemplateList', a dict operand '_AnsibleLazyTemplateDict'
+    # and a tuple literal '_AnsibleLazyAccessTuple'), while scalars keep the
+    # plain Python name.
+    private def self.sum_operand_type(raw) : String
+      case raw
+      when Array                   then "_AnsibleLazyTemplateList"
+      when Hash                    then "_AnsibleLazyTemplateDict"
+      when KrikriJinja::TupleValue then "_AnsibleLazyAccessTuple"
+      else                              py_raw_type_name(raw)
       end
     end
 
@@ -1247,26 +1265,64 @@ module Krikri
       # 2.21.6 reports "object of type 'dict' has no attribute 'n'" for
       # `[{'n': 1}, {'m': 2}] | sum(attribute='n')` where the engine
       # reduced a bare undefined and answered "unsupported operand
-      # type(s) for +" (issue #2772). The engine's builtin owns every
-      # other sum shape, start= included.
+      # type(s) for +" (issue #2772).
+      #
+      # The reduction itself is CPython's builtin sum(), i.e. operator.add
+      # from the start value, so a LIST start concatenates (the shape
+      # openstack.ansible-hardening's `sum(attribute='packages',
+      # start=[])` relies on), a STRING start is refused by sum() itself,
+      # and a DICT start has no + at all. The engine's implementation only
+      # adds numbers, so a container start fell through to the hand-rolled
+      # fallback and reached the task argument as JSON text where real keeps
+      # the list (issue #2803).
       builtin_sum = KrikriJinja.default_engine.filters["sum"]
       KrikriJinja.register_default_filter("sum") do |value, args, kwargs, context|
-        if attr = kwargs["attribute"]?
-          attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
-          resolved = KrikriJinja.to_iterable(value).map do |item|
-            found = attr_path_lookup.call(item, attr_s, context)
-            if (undefined = found.raw.as?(KrikriJinja::Undefined)) && (hint = undefined.hint)
-              raise KrikriJinja::TemplateError.new(hint, 0, kind: KrikriJinja::ErrorKind::Undefined)
+        attr = kwargs["attribute"]?
+        items = if attr
+                  attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
+                  KrikriJinja.to_iterable(value).map do |item|
+                    found = attr_path_lookup.call(item, attr_s, context)
+                    if (undefined = found.raw.as?(KrikriJinja::Undefined)) && (hint = undefined.hint)
+                      raise KrikriJinja::TemplateError.new(hint, 0, kind: KrikriJinja::ErrorKind::Undefined)
+                    end
+                    found
+                  end
+                else
+                  KrikriJinja.to_iterable(value)
+                end
+        reduction_kwargs = attr ? kwargs.reject { |key, _| key == "attribute" } : kwargs
+        start = reduction_kwargs["start"]? || args[0]?
+        if start
+          case start_raw = start.raw
+          when String, KrikriJinja::Markup
+            unless start_raw.is_a?(String) && Krikri.bigint_digits(start_raw)
+              raise KrikriJinja::TemplateError.new(
+                PluginFailure.message("filter", "ansible.builtin.sum",
+                  "sum() can't sum strings [use ''.join(seq) instead]"), 0)
             end
-            found
+          when Array
+            result = start_raw.dup
+            items.each do |item|
+              if item_array = item.raw.as?(Array)
+                result.concat(item_array)
+              else
+                raise KrikriJinja::TemplateError.new(
+                  PluginFailure.message("filter", "ansible.builtin.sum",
+                    "can only concatenate list (not \"#{sum_operand_type(item.raw)}\") to list"), 0)
+              end
+            end
+            next KrikriJinja::AnyValue.new(result)
+          when Hash
+            if item = items.first?
+              raise KrikriJinja::TemplateError.new(
+                PluginFailure.message("filter", "ansible.builtin.sum",
+                  "unsupported operand type(s) for +: " \
+                  "'_AnsibleLazyTemplateDict' and '#{sum_operand_type(item.raw)}'"), 0)
+            end
+            next start
           end
-          builtin_sum.call(
-            KrikriJinja::AnyValue.new(resolved), args,
-            kwargs.reject { |key, _| key == "attribute" }, context
-          )
-        else
-          builtin_sum.call(value, args, kwargs, context)
         end
+        builtin_sum.call(KrikriJinja::AnyValue.new(items), args, reduction_kwargs, context)
       end
 
       # Jinja2's do_join is `sep.join(map(str, value))`, so a non-iterable
@@ -2190,20 +2246,12 @@ module Krikri
         end
         key_name = (args[0]? || kwargs["key_name"]?).try(&.as_s?) || "key"
         value_name = (args[1]? || kwargs["value_name"]?).try(&.as_s?) || "value"
-        # YAML loading stringifies bare integer keys (`{300: [x]}`) and the
-        # JSON model cannot record that; ansible keeps them as ints here, so a
-        # dict whose keys are all canonical integers is taken to have had int keys.
-        # Dict literals built inside the engine carry int keys as a marker prefix.
-        marker = "#{KrikriJinja::KEY_MARKER}i:"
-        int_keys = !hash.empty? && hash.keys.all? { |k| k.matches?(/\A(0|-?[1-9][0-9]{0,17})\z/) }
+        # A non-string key reaches the string-keyed JSON model as the
+        # engine's type marker (a template dict literal, and any variable
+        # whose YAML mapping key was not a string, issue #2801), and
+        # ansible reports the Python key here - so decode it back.
         items = hash.map do |key, item|
-          key_any = if key.starts_with?(marker) && (n = key[marker.size..].to_i64?)
-                      JSON::Any.new(n)
-                    elsif int_keys
-                      JSON::Any.new(key.to_i64)
-                    else
-                      JSON::Any.new(key)
-                    end
+          key_any = Krikri.key_marker_value(key) || JSON::Any.new(key)
           JSON::Any.new({key_name => key_any, value_name => item})
         end
         JSON::Any.new(items)

@@ -394,7 +394,7 @@ module Krikri
       if vars_yaml = hash["vars"]?.try(&.as_h?)
         vars_yaml.each do |key, value|
           key_str = key.to_s
-          vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
+          vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
           if origin = entry_var_origin(origin_file, source_map, path_prefix, key_str, "vars")
             origins[key_str] = origin
           end
@@ -420,7 +420,7 @@ module Krikri
       hash.each do |key, value|
         key_str = key.to_s
         next if reserved.includes?(key_str)
-        vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
+        vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
         if origin = entry_var_origin(origin_file, source_map, path_prefix, key_str, nil)
           origins[key_str] = origin
         end
@@ -1783,7 +1783,7 @@ module Krikri
         end
       end
       if hash = yaml.as_h?
-        hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value)) }
+        hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
       end
 
       result

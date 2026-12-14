@@ -1738,29 +1738,23 @@ describe Krikri::PlaybookParser do
       task.loop_items.try(&.map(&.as_s)).must_equal(["1", "2", "3"])
     end
 
-    it "defers an impossible with_sequence: range to a runtime task failure" do
-      # The loop source is a query() over the sequence lookup, so the
-      # plugin's sanity_check refusal is a TASK failure at execution time
-      # with its Origin: <unknown> + invoke_lookup() block, never a
-      # parse-time error (issue #2798).
+    it "parses with_sequence: in the plugin's shortcut form" do
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
             msg: "{{ item }}"
-          with_sequence: start=1 end=0
+          with_sequence: "2-10/2"
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_template_kind.must_equal("with_sequence")
-      task.loop_template.must_equal("start=1 end=0")
+      task.loop_items.try(&.map(&.as_s)).must_equal(["2", "4", "6", "8", "10"])
     end
 
     it "defers a templated with_sequence: to runtime instead of dropping the task" do
       # Issue #55 (cloned_interfaces.yml): expanding the spec at parse time
       # fed LoopResolver the raw token `end="{{`, whose .to_i raised and
       # silently dropped the whole task - Ansible templates the spec per
-      # host at runtime instead, so it must defer via the loop_template
-      # machinery like a templated loop:/with_items: source.
+      # host at runtime instead, so it must defer like a templated
+      # loop:/with_items: source.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -1770,10 +1764,13 @@ describe Krikri::PlaybookParser do
 
       task.loop_items.must_be_nil
       task.loop_template_kind.must_equal("with_sequence")
-      task.loop_template.must_equal(%(start=0 end="{{ n | int - 1 }}" format=e%d))
+      task.loop_sequence_terms.must_equal([%(start=0 end="{{ n | int - 1 }}" format=e%d)])
     end
 
-    it "parses a bare numeric with_sequence:" do
+    it "defers an unquoted numeric with_sequence: as the plugin's typed-term failure" do
+      # Issue #2804: YAML types `3` before the loop source is text, and the
+      # plugin's SHORTCUT.match raises TypeError on an int. That is a TASK
+      # failure in real, so the parse defers it instead of expanding 1..3.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -1781,7 +1778,27 @@ describe Krikri::PlaybookParser do
           with_sequence: 3
         YAML
 
-      task.loop_items.try(&.map(&.as_s)).must_equal(["1", "2", "3"])
+      task.loop_items.must_be_nil
+      task.loop_template_kind.must_equal("with_sequence")
+      task.loop_sequence_type_error.must_equal(
+        "unknown error parsing with_sequence arguments: 3. " \
+        "Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'")
+    end
+
+    it "defers a with_sequence: the plugin's integer coercion refuses" do
+      # Issue #2804: the shortcut form accepts 0x-prefixed text but the
+      # plugin's config layer parses numbers with Decimal, which refuses
+      # it - a task failure, not a parse-time one.
+      task = single_task(<<-YAML)
+        - name: t
+          ansible.builtin.debug:
+            msg: "{{ item }}"
+          with_sequence: "0x10-12"
+        YAML
+
+      task.loop_items.must_be_nil
+      task.loop_template_kind.must_equal("with_sequence")
+      task.loop_sequence_terms.must_equal(["0x10-12"])
     end
 
     it "parses with_indexed_items: into [index, value] pairs" do

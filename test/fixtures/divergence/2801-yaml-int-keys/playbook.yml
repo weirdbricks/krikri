@@ -1,0 +1,46 @@
+- name: YAML integer mapping keys
+  hosts: localhost
+  gather_facts: false
+  vars:
+    d:
+      1: a
+      2: b
+    mixed:
+      1: a
+      two: b
+    quoted:
+      '1': a
+    nested:
+      outer:
+        5: five
+  tasks:
+    - name: dict2items reports integer keys
+      debug:
+        msg: "{{ d | dict2items }}"
+    - name: dict2items mixed integer and string keys
+      debug:
+        msg: "{{ mixed | dict2items }}"
+    - name: quoted numeric keys stay strings
+      debug:
+        msg: "{{ quoted | dict2items }}"
+    - name: nested integer key
+      debug:
+        msg: "{{ nested.outer | dict2items }}"
+    - name: to_json stringifies keys
+      debug:
+        msg: "{{ mixed | to_json }}"
+    - name: to_nice_json sorts stringified keys
+      debug:
+        msg: "{{ mixed | to_nice_json }}"
+    - name: to_yaml keeps integer keys bare
+      debug:
+        msg: "{{ d | to_yaml }}"
+    - name: to_yaml keeps mixed keys in written order
+      debug:
+        msg: "{{ mixed | to_yaml }}"
+    - name: to_nice_yaml keeps integer keys bare
+      debug:
+        msg: "{{ d | to_nice_yaml }}"
+    - name: var dump stringifies keys
+      debug:
+        var: mixed

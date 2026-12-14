@@ -1,5 +1,6 @@
 require "json"
 require "./lookup_plugins"
+require "./throttle_value"
 
 module Krikri
   # LoopResolver - Turns Ansible's various with_* loop sources into a flat,
@@ -110,55 +111,57 @@ module Krikri
       end
     end
 
-    # with_sequence: Ansible-style numeric ranges.
-    # Accepts the sequence lookup plugin's shortcut form ("5", "2-10/2",
-    # "4:host%02d") or space-separated key=value pairs (start=1 end=10
-    # stride=2 format=host%02d). Defaults: start=1, stride=1, format="%d".
-    #
-    # The loop source is a query() over the sequence lookup, so it runs that
-    # plugin's same sanity_check instead of inventing values real refuses. In
-    # particular a descending range is NOT walked backwards on its own: real
-    # fails it unless the caller makes the stride negative (issue #2798, the
-    # loop-source half of the rule #2756 added to the lookup itself).
+    # with_sequence: Ansible-style numeric ranges - the sequence lookup
+    # plugin invoked through a query(), so the loop source and
+    # lookup('sequence', ...) share one parser (LookupPlugins).
+    # Accepts the plugin's shortcut form ("5", "2-10/2", "4:host%02d") or
+    # its key=value form, with start=1, stride=1 and format="%d" by
+    # default. A descending range is refused, not walked backwards, unless
+    # the stride is made negative (live-verified vs 2.21.6; issues #2798,
+    # #2804).
     def self.with_sequence(spec : String) : Array(JSON::Any)
-      if message = sequence_spec_error(spec)
-        raise SequenceSpecError.new(message)
+      LookupPlugins.sequence_values(spec).map { |value| JSON::Any.new(value) }
+    end
+
+    # sequence.py's `SHORTCUT.match(term)` raises TypeError when the term
+    # is not TEXT (`with_sequence: 5` is a tagged int to real), and the
+    # plugin wraps it as "unknown error parsing with_sequence arguments:
+    # %r. Error was: ...". The class names are the ones ansible's templar
+    # puts on a YAML scalar/container (live-verified vs 2.21.6: an
+    # unquoted 5 is '_AnsibleTaggedInt', a YAML mapping
+    # '_AnsibleLazyTemplateDict', while a YAML bool is a plain 'bool').
+    def self.with_sequence_typed_term_error(repr : String, python_type : String) : String
+      "unknown error parsing with_sequence arguments: #{repr}. " \
+      "Error was: expected string or bytes-like object, got '#{python_type}'"
+    end
+
+    # Python repr() for a with_sequence source value, used in that
+    # TypeError's %r slot.
+    def self.sequence_term_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil              then "None"
+      when Bool             then raw ? "True" : "False"
+      when Int64            then raw.to_s
+      when Float64          then raw.to_s
+      when String           then ThrottleValue.python_repr(raw)
+      when Array(JSON::Any) then "[" + value.as_a.map { |item| sequence_term_repr(item) }.join(", ") + "]"
+      when Hash             then "{" + value.as_h.map { |key, item| "#{ThrottleValue.python_repr(key)}: #{sequence_term_repr(item)}" }.join(", ") + "}"
+      else                       raw.to_s
       end
+    end
 
-      start, stride, count, finish, format = sequence_params(spec)
-      # sanity_check treats a zero stride as an empty result, never an error.
-      return [] of JSON::Any if stride == 0
-      total = LookupPlugins.sequence_total(start, stride, count, finish) || 0
-
-      (0...total).map do |i|
-        value = start + i * stride
-        JSON::Any.new(format ? ((format % value) rescue value.to_s) : value.to_s)
+    # type(value).__name__ for the same types, as the plugin's TypeError
+    # reports it.
+    def self.sequence_term_type_name(value : JSON::Any) : String
+      case value.raw
+      when Nil              then "NoneType"
+      when Bool             then "bool"
+      when Int64            then "_AnsibleTaggedInt"
+      when Float64          then "_AnsibleTaggedFloat"
+      when Array(JSON::Any) then "_AnsibleLazyTemplateList"
+      when Hash             then "_AnsibleLazyTemplateDict"
+      else                       "_AnsibleTaggedStr"
       end
-    end
-
-    # The spec is not a sequence real ansible would generate; the caller
-    # reports it through the loop-lookup failure channel, so the message is
-    # the sequence plugin's own sanity_check wording.
-    class SequenceSpecError < Exception
-    end
-
-    # The sequence plugin's sanity_check refusal for *spec*, or nil when it
-    # is a range real generates (possibly an empty one: count=0/stride=0).
-    def self.sequence_spec_error(spec : String) : String?
-      start, stride, count, finish, format = sequence_params(spec)
-      LookupPlugins.sequence_sanity_error(start, stride, count, finish, format)
-    end
-
-    # The plugin's option values with its own defaults, parsed from either the
-    # shortcut form or the key=value form.
-    private def self.sequence_params(spec : String) : {Int32, Int32, Int32?, Int32?, String?}
-      opts = LookupPlugins.sequence_options(spec.strip.split(/\s+/))
-      start = opts["start"]?.try(&.to_i) || 1
-      stride = opts["stride"]?.try(&.to_i) || 1
-      count = opts["count"]?.try(&.to_i)
-      finish = opts["end"]?.try(&.to_i)
-      format = opts["format"]?
-      {start, stride, count, finish, format}
     end
   end
 end

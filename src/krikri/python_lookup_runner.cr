@@ -310,13 +310,13 @@ module Krikri
     # at all - LocalExecutor's #704 rule, so a wrapper that ran is never
     # reclassified as a spawn failure.
     private def run_wrapper(payload) : JSON::Any?
-      # unquote_bigint_json: a bigint marker must reach the lookup as a
+      # wire_json: a bigint marker must reach the lookup as a
       # real Python int, the way Ansible passes its own int objects.
       # ControllerPython retries an interpreter that answered "ansible is
       # not importable" under the one ansible-playbook itself runs under
       # (issue #778: the plain python3 on PATH need not have ansible).
       captured = ControllerPython.run_wrapper(python_executable, WRAPPER,
-        Krikri.unquote_bigint_json(payload.to_json))
+        Krikri.wire_json(payload.to_json))
       return nil unless captured
       return nil unless captured[:status].success?
 

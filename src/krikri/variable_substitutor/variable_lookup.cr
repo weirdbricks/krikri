@@ -1334,13 +1334,24 @@ module Krikri
         index_expr.each_char.any? { |char| COMPUTED_INDEX_CHARS.includes?(char) }
       end
 
+      # A YAML mapping key that was an int or float is stored under the
+      # engine's key marker (issue #2801), so a subscript needs that same
+      # encoding. Real Python matches dict keys by value: d[5] hits the int
+      # key 5, while d["5"] does not.
+      private def marked_key_lookup(current : JSON::Any, key : String | Int32 | Float64) : JSON::Any?
+        hash = current.as_h? || return nil
+        scalar = key.is_a?(Int32) ? JSON::Any.new(key.to_i64) : JSON::Any.new(key)
+        marker = KrikriJinja.dict_key(KrikriJinja.from_json_any(scalar))
+        marker == key.to_s ? nil : hash[marker]?
+      end
+
       private def index_into(current : JSON::Any, key : String | Int32 | Float64) : JSON::Any?
         case current.raw
         when Array
           idx = key.is_a?(Int32) ? key : key.to_s.to_i?
           idx ? current[idx]? : nil
         when Hash
-          fetched = current[key.to_s]?
+          fetched = current[key.to_s]? || marked_key_lookup(current, key)
           note_dict_read(current, key, fetched)
           fetched
         when String
@@ -1407,8 +1418,9 @@ module Krikri
         when Array
           "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
         when Hash
-          # A marked key is a Python int that the string-keyed JSON model
-          # had to encode; repr prints it bare, not quoted (issue #2770).
+          # A marked key is a Python scalar that the string-keyed JSON model
+          # had to encode; repr prints it bare, not quoted (issues #2770,
+          # #2801).
           "{" + raw.map { |key, item| "#{hash_key_repr(key)}: #{python_repr(item)}" }.join(", ") + "}"
         else
           format_value(value)
@@ -1418,7 +1430,7 @@ module Krikri
       # One dict key's repr: marked integer keys bare, everything else as a
       # Python string literal.
       private def hash_key_repr(key : String) : String
-        Krikri.key_marker_int_digits(key) || Krikri.bigint_digits(key) || python_repr_string(key)
+        Krikri.key_marker_repr(key) || Krikri.bigint_digits(key) || python_repr_string(key)
       end
 
       # Python's str repr escapes control characters (\n/\r/\t, \xNN for

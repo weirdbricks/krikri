@@ -1,0 +1,6 @@
+lists: {{ [[1, 2], [3]] | sum(start=[]) }}
+scalar-start: {{ [] | sum(start=['a']) }}
+repr: {{ [['x', 'y']] | sum(start=[]) }}
+empty: {{ [] | sum(start=[]) }}
+dict: {{ [] | sum(start={}) }}
+numeric: {{ [1, 2, 3] | sum }}

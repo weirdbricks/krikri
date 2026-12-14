@@ -134,8 +134,13 @@ describe Krikri::RoleLoader do
 
     defaults = tasks[0].role_defaults.as(Hash(String, JSON::Any))
     inner = defaults["my_dict"].as_h
-    inner["true"].as_s.must_equal("when true")
-    inner["false"].as_s.must_equal("when false")
+    # A YAML boolean key keeps its Python type through the engine as its key
+    # marker (the same encoding dict2items/dumps decode), so the stored key
+    # is the marked form rather than the text "true" (issue #2801).
+    truthy = KrikriJinja.dict_key(KrikriJinja.from_json_any(JSON.parse("true")))
+    falsy = KrikriJinja.dict_key(KrikriJinja.from_json_any(JSON.parse("false")))
+    inner[truthy].as_s.must_equal("when true")
+    inner[falsy].as_s.must_equal("when false")
   end
 
   it "sets role_vars from vars/main.yml, and invocation vars win over it" do

@@ -3319,8 +3319,14 @@ module Krikri
         # succeeds.
         if ex.kind == KrikriJinja::ErrorKind::Undefined
           cause = ex.raw_message
-          msg = Krikri.chain_failure_message(cause, @vars) || Krikri.jinja_attribute_miss_wording(cause)
-          raise UndefinedVariableError.new(msg)
+          # `first`/`last` on an empty sequence is an empty-sequence failure,
+          # not an undefined READ: real words it "No first item, sequence was
+          # empty." through the filter (and the conditional/loop wrappers
+          # keep that class), so it must keep the fallback's own handling.
+          unless cause.includes?("sequence was empty")
+            msg = Krikri.chain_failure_message(cause, @vars) || Krikri.jinja_attribute_miss_wording(cause)
+            raise UndefinedVariableError.new(msg)
+          end
         end
         # A filter's OWN runtime TypeError (Python's len(None) ->
         # "object of type ... has no length") is the CORRECT semantic
