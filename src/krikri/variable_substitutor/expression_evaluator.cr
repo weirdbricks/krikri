@@ -3505,6 +3505,16 @@ module Krikri
           # always undefined).
           return literal
         end
+        if literal = bool_literal(var_expr)
+          # A bare boolean literal as the chain's head (`{{ true |
+          # human_to_bytes }}`, issue #2765): without this the head falls
+          # to the plain-lookup else branch, treating "true" as a variable
+          # NAME (always undefined -> JSON null), so every filter saw None
+          # where real's Jinja2 literal is a Python bool - human_to_bytes
+          # reported "can't interpret following string: None" instead of
+          # "...: True", and split blamed a 'NoneType' instead of a 'bool'.
+          return literal
+        end
         if var_expr.includes?("[")
           # Array slicing (`list[0:2]`) and plain indexing
           # (`list[0]`) aren't resolved to JSON::Any directly here

@@ -1,0 +1,23 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    b: true
+  tasks:
+    - name: literal true into human_to_bytes
+      debug:
+        msg: "{{ true | human_to_bytes }}"
+      ignore_errors: true
+    - name: variable true into human_to_bytes
+      debug:
+        msg: "{{ b | human_to_bytes }}"
+      ignore_errors: true
+    - name: literal true into split
+      debug:
+        msg: "{{ true | split }}"
+      ignore_errors: true
+    - name: literal true type
+      debug:
+        msg: "{{ true | type_debug }}"
+    - name: literal true string
+      debug:
+        msg: "{{ true | string }}"

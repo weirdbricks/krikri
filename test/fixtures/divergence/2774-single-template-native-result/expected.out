@@ -1,0 +1,52 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [render single-expression bodies] *****************************************
+changed: [localhost] => (item=bool)
+changed: [localhost] => (item=string)
+changed: [localhost] => (item=list)
+changed: [localhost] => (item=none)
+changed: [localhost] => (item=dict)
+changed: [localhost] => (item=int)
+changed: [localhost] => (item=set)
+changed: [localhost] => (item=ifblock)
+
+TASK [read rendered files back] ************************************************
+ok: [localhost] => (item=bool)
+ok: [localhost] => (item=string)
+ok: [localhost] => (item=list)
+ok: [localhost] => (item=none)
+ok: [localhost] => (item=dict)
+ok: [localhost] => (item=int)
+ok: [localhost] => (item=set)
+ok: [localhost] => (item=ifblock)
+
+TASK [show rendered destination bytes] *****************************************
+ok: [localhost] => (item={'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'bool', 'content': 'VHJ1ZQ==', 'source': '<WORK>/rendered_bool.txt', 'encoding': 'base64'}) => {
+    "msg": "bool=\"True\""
+}
+ok: [localhost] => (item={'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'string', 'content': 'eAo=', 'source': '<WORK>/rendered_string.txt', 'encoding': 'base64'}) => {
+    "msg": "string=\"x\\n\""
+}
+ok: [localhost] => (item={'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'list', 'content': 'WzEsIDJd', 'source': '<WORK>/rendered_list.txt', 'encoding': 'base64'}) => {
+    "msg": "list=\"[1, 2]\""
+}
+ok: [localhost] => (item={'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'none', 'content': '', 'source': '<WORK>/rendered_none.txt', 'encoding': 'base64'}) => {
+    "msg": "none=\"\""
+}
+ok: [localhost] => (item={'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'dict', 'content': 'eydhJzogMX0=', 'source': '<WORK>/rendered_dict.txt', 'encoding': 'base64'}) => {
+    "msg": "dict=\"{'a': 1}\""
+}
+ok: [localhost] => (item={'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'int', 'content': 'NQ==', 'source': '<WORK>/rendered_int.txt', 'encoding': 'base64'}) => {
+    "msg": "int=\"5\""
+}
+ok: [localhost] => (item={'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'set', 'content': 'VHJ1ZQ==', 'source': '<WORK>/rendered_set.txt', 'encoding': 'base64'}) => {
+    "msg": "set=\"True\""
+}
+ok: [localhost] => (item={'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'ifblock', 'content': 'VHJ1ZQ==', 'source': '<WORK>/rendered_ifblock.txt', 'encoding': 'base64'}) => {
+    "msg": "ifblock=\"True\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

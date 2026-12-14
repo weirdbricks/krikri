@@ -1,0 +1,118 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [literal true into human_to_bytes] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: True
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4     b: true
+5   tasks:
+6     - name: literal true into human_to_bytes
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5   tasks:
+6     - name: literal true into human_to_bytes
+7       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: True
+Origin: <WORK>/playbook.yml:8:14
+
+6     - name: literal true into human_to_bytes
+7       debug:
+8         msg: "{{ true | human_to_bytes }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: True"}
+...ignoring
+
+TASK [variable true into human_to_bytes] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: True
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         msg: "{{ true | human_to_bytes }}"
+ 9       ignore_errors: true
+10     - name: variable true into human_to_bytes
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       ignore_errors: true
+10     - name: variable true into human_to_bytes
+11       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: True
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: variable true into human_to_bytes
+11       debug:
+12         msg: "{{ b | human_to_bytes }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: True"}
+...ignoring
+
+TASK [literal true into split] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'bool' object
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         msg: "{{ b | human_to_bytes }}"
+13       ignore_errors: true
+14     - name: literal true into split
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14     - name: literal true into split
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'bool' object
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: literal true into split
+15       debug:
+16         msg: "{{ true | split }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'bool' object"}
+...ignoring
+
+TASK [literal true type] *******************************************************
+ok: [localhost] => {
+    "msg": "bool"
+}
+
+TASK [literal true string] *****************************************************
+ok: [localhost] => {
+    "msg": "True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
