@@ -142,4 +142,28 @@ describe "task-level import_playbook fails like ansible's stub module" do
     output.must_include("[ERROR]: Task failed: module (ansible.builtin.import_playbook) is missing interpreter line")
     output.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: module (ansible.builtin.import_playbook) is missing interpreter line\"}")
   end
+
+  # A free-form string arg never reaches the stub module in 2.21: the
+  # task's args post-validation refuses it first (issue #2782), and the
+  # failure is an ordinary task result (ignore_errors:, register:).
+  it "refuses a free-form string arg as raw params, honoring ignore_errors and register" do
+    _status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+        - name: free form
+          import_playbook: child.yml
+          register: r1
+          ignore_errors: true
+        - name: show
+          ansible.builtin.debug:
+            msg: "failed={{ r1.failed | default('none') }} changed={{ r1.changed | default('none') }}"
+      YAML
+
+    output.must_include("[ERROR]: Task failed: Action 'ansible.builtin.import_playbook' does not support raw params.")
+    output.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: Action 'ansible.builtin.import_playbook' does not support raw params.\"}")
+    output.must_include("failed=True changed=False")
+    output.must_include("ignored=1")
+    output.wont_include("missing interpreter line")
+  end
 end

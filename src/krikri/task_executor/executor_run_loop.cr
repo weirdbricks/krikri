@@ -4433,6 +4433,9 @@ module Krikri
       # modules - the failure is the task's own, not the engine-limit
       # exit-4 accounting.
       if task.unavailable_import_playbook? && python_module_source_for(task).nil?
+        # A free-form string arg is refused before the stub module runs
+        # (issue #2782) - see import_playbook_raw_params_failure.
+        return import_playbook_raw_params_failure(task) if import_playbook_raw_params_failure?(task)
         return import_playbook_missing_interpreter_failure(task)
       end
 

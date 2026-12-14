@@ -1,0 +1,29 @@
+
+PLAY [free form import in tasks] ***********************************************
+
+TASK [try raw import] **********************************************************
+[ERROR]: Task failed: Action 'ansible.builtin.import_playbook' does not support raw params.
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: try raw import
+        ^ column 7
+
+<<< caused by >>>
+
+Action 'ansible.builtin.import_playbook' does not support raw params.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: try raw import
+6       import_playbook: child.yml
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Action 'ansible.builtin.import_playbook' does not support raw params."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

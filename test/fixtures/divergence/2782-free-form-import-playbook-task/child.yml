@@ -1,0 +1,7 @@
+- name: imported play
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: ok
+      debug:
+        msg: child
