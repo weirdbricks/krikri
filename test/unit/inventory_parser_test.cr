@@ -993,6 +993,39 @@ describe Krikri::InventoryParser do
       inventory.hosts["w1"].vars["a"].as_i.must_equal(1)
     end
 
+    it "rejects a source whose _meta has no hostvars dict" do
+      write_script(File.join(root, "dynamic-inventory"), <<-SH)
+        #!/bin/sh
+        [ "$1" = "--list" ] && echo '{"web": ["w1"], "_meta": {}}'
+        SH
+
+      assert_raises_message(Exception, "Value contains '_meta.hostvars' which is 'NoneType' instead of 'dict'.") do
+        Krikri::InventoryParser.parse(File.join(root, "dynamic-inventory"))
+      end
+    end
+
+    it "rejects a source whose _meta.hostvars is not a dict" do
+      write_script(File.join(root, "dynamic-inventory"), <<-SH)
+        #!/bin/sh
+        [ "$1" = "--list" ] && echo '{"web": ["w1"], "_meta": {"hostvars": []}}'
+        SH
+
+      assert_raises_message(Exception, "Value contains '_meta.hostvars' which is 'list' instead of 'dict'.") do
+        Krikri::InventoryParser.parse(File.join(root, "dynamic-inventory"))
+      end
+    end
+
+    it "rejects a source whose _meta is not a dict" do
+      write_script(File.join(root, "dynamic-inventory"), <<-SH)
+        #!/bin/sh
+        [ "$1" = "--list" ] && echo '{"web": ["w1"], "_meta": []}'
+        SH
+
+      assert_raises_message(Exception, "Unable to get JSON decoder for inventory script result: Value contains '_meta' which is 'list' instead of 'dict'.") do
+        Krikri::InventoryParser.parse(File.join(root, "dynamic-inventory"))
+      end
+    end
+
     it "raises a clear error when the script exits non-zero" do
       write_script(File.join(root, "dynamic-inventory"), <<-SH)
         #!/bin/sh

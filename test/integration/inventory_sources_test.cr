@@ -159,6 +159,25 @@ describe "inventory sources" do
     output.must_include("RAN=[localhost]")
   end
 
+  # Real's script plugin validates _meta before using it and rejects the
+  # WHOLE source when _meta.hostvars is not a dict, so even the hosts its
+  # groups listed stay unreachable (issue #2740); krikri silently kept them.
+  it "rejects a dynamic script whose _meta has no hostvars dict" do
+    script = PluginSpecHelper.tmp_path("bad-meta.sh")
+    File.write(script, <<-SH)
+      #!/bin/sh
+      [ "$1" = "--list" ] && echo '{"web": {"hosts": ["w1"]}, "_meta": {}}'
+      SH
+    File.chmod(script, 0o755)
+
+    status, output = run_playbook(REPORT, ["-i", script])
+
+    status.exit_code.must_equal(0)
+    output.must_include("Unable to parse #{script} as an inventory source: Value contains '_meta.hostvars' which is 'NoneType' instead of 'dict'.")
+    output.must_include("No inventory was parsed, only implicit localhost is available")
+    output.wont_include("HOST=[w1]")
+  end
+
   # The implicit localhost deliberately does not match 'all' -
   # Ansible skips the play and exits 0.
   it "matches no hosts for `hosts: all` with an empty inventory" do
