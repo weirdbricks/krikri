@@ -1,0 +1,78 @@
+
+PLAY [expr] ********************************************************************
+
+TASK [divide by zero] **********************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Error rendering expression: division by zero
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: divide by zero
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Error rendering expression: division by zero
+Origin: <WORK>/playbook.yml:6:20
+
+4   tasks:
+5     - name: divide by zero
+6       debug: {var: 1/0}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Error rendering expression: division by zero"}
+...ignoring
+
+TASK [missing lookup file] *****************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The lookup plugin 'file' failed: Unable to access the file '/nonexistent-xyz': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug: {var: 1/0}
+7       ignore_errors: true
+8     - name: missing lookup file
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The lookup plugin 'file' failed: Unable to access the file '/nonexistent-xyz': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:9:20
+
+7       ignore_errors: true
+8     - name: missing lookup file
+9       debug: {var: "lookup('file', '/nonexistent-xyz')"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The lookup plugin 'file' failed: Unable to access the file '/nonexistent-xyz': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [chunk after expression] **************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Syntax error in expression: chunk after expression
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       debug: {var: "lookup('file', '/nonexistent-xyz')"}
+10       ignore_errors: true
+11     - name: chunk after expression
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Syntax error in expression: chunk after expression
+Origin: <WORK>/playbook.yml:12:20
+
+10       ignore_errors: true
+11     - name: chunk after expression
+12       debug: {var: "[1,2]x"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Syntax error in expression: chunk after expression"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

@@ -1,0 +1,20 @@
+- name: lazy containers
+  hosts: localhost
+  gather_facts: false
+  vars:
+    d:
+      k: "{{ undef_leaf }}"
+    l:
+      - "{{ undef_leaf }}"
+      - ok
+  tasks:
+    - debug: {var: d}
+    - debug: {var: l}
+
+- name: json text var
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: list with undefined name
+      debug:
+        var: "[a]"

@@ -1,0 +1,9 @@
+- name: dict key undefined
+  hosts: localhost
+  gather_facts: false
+  vars:
+    b: bee
+  tasks:
+    - name: dict expr
+      debug:
+        var: "{a: b}"

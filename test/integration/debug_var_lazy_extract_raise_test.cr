@@ -7,18 +7,15 @@ private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 # Regression for the shape 21077616's fix didn't cover: the same
 # map('extract', hostvars, ...) raise, but reached through a
 # play-level `vars:` folded scalar (`>-`) whose lazy template value is
-# only rendered when a `debug: var:` displays it. The filter-level
-# raise (locked in by test/unit/filter_engine_test.cr and
-# test/unit/jinja_renderer_test.cr) fired correctly there, but the
-# debug action plugin stopped at the raw VariableLookup#resolve and
-# printed the unrendered `{{ ... }}` string as the var's value - the
-# templating error never surfaced, the task succeeded, and a
-# bad-inventory playbook ran on (ansible-playbook aborts the play,
-# exit 2). Real debug templates the looked-up value through the
-# Templar, so the error must fail the task; a lazy var that renders
+# only rendered when a `debug: var:` displays it. The debug action
+# plugin once stopped at the raw VariableLookup#resolve and printed the
+# unrendered `{{ ... }}` string as the var's value. ansible-core 2.21.6
+# evaluates `var:` under the replacing marker behavior, so the miss
+# renders as the inline error marker and the task succeeds
+# (live-verified; 2.19.11 failed the task here). A lazy var that renders
 # cleanly must still display its rendered value.
 describe "debug: var renders lazy template values (and surfaces their errors)" do
-  it "fails with the HostVarsVars message for the chained extract shape" do
+  it "replaces the chained extract miss with the HostVarsVars inline marker" do
     inventory = File.tempname("extract-inventory", ".ini")
     File.write(inventory, <<-INI)
       [backend_nodes]
@@ -45,9 +42,9 @@ describe "debug: var renders lazy template values (and surfaces their errors)" d
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", inventory, playbook], output: output, error: output)
 
-    status.success?.must_equal(false)
-    status.exit_code.must_equal(2)
-    output.to_s.must_include("object of type 'HostVarsVars' has no attribute 'ansible_host'")
+    status.success?.must_equal(true)
+    output.to_s.must_include("<< error 1 - object of type 'HostVarsVars' has no attribute 'ansible_host' >>")
+    output.to_s.must_include("[WARNING]: Encountered 1 template error.")
     output.to_s.wont_include("groups['backend_nodes']")
   ensure
     File.delete(inventory) if inventory && File.exists?(inventory)

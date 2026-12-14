@@ -1,0 +1,57 @@
+
+PLAY [lazy containers] *********************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "d": {
+        "k": "<< error 1 - 'undef_leaf' is undefined >>"
+    }
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "l": [
+        "<< error 1 - 'undef_leaf' is undefined >>",
+        "ok"
+    ]
+}
+
+PLAY [json text var] ***********************************************************
+
+TASK [list with undefined name] ************************************************
+ok: [localhost] => {
+    "[a]": [
+        "<< error 1 - 'a' is undefined >>"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'undef_leaf' is undefined
+Origin: <WORK>/playbook.yml:6:10
+
+4   vars:
+5     d:
+6       k: "{{ undef_leaf }}"
+           ^ column 10
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'undef_leaf' is undefined
+Origin: <WORK>/playbook.yml:8:9
+
+6       k: "{{ undef_leaf }}"
+7     l:
+8       - "{{ undef_leaf }}"
+          ^ column 9
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'a' is undefined
+Origin: <WORK>/playbook.yml:20:14
+
+18     - name: list with undefined name
+19       debug:
+20         var: "[a]"
+                ^ column 14
+

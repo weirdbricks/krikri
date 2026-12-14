@@ -4,6 +4,7 @@ require "../param_sentinels"
 require "../plugin_helpers/strict_bool_params"
 require "../conditional_evaluator"
 require "../variable_substitutor"
+require "../jinja_syntax_text"
 require "../krikri_jinja_filters"
 
 module Krikri
@@ -370,60 +371,7 @@ module Krikri
     # The Jinja-spelling translation of an engine parse detail, keyed on
     # the raw item's own shape (see the rescue above).
     private def jinja_syntax_detail(detail : String, raw : String) : String
-      case detail
-      when "unexpected token VarEnd"
-        raw.includes?("(") && !raw.includes?(")") ? "unexpected end of template, expected ')'." : "unexpected 'end of template'"
-      when /^unclosed/
-        "unexpected char \"'\" at 0\n  line 1"
-      when "unexpected token after expression"
-        raw.rstrip.ends_with?(")") && raw.count("(") < raw.count(")") ? "unexpected ')'" : "chunk after expression"
-      when /^unexpected character (.+)\z/
-        bad_char_detail($1, raw)
-      when /^expected test name after 'is'/
-        "unexpected end of template, expected 'name'."
-      when /^expected "(.+?)", got ".*"/
-        unexpected_token_detail($1)
-      when /^unexpected "(.*)"\z/
-        %(unexpected '#{$1}')
-      else
-        detail
-      end
-    end
-
-    private def bad_char_detail(ch : String, raw : String) : String
-      at = jinja_bad_char_offset(raw, ch)
-      at.zero? ? "unexpected char #{ch} at 0\n  line 1" : "unexpected char #{ch} at #{at}"
-    end
-
-    private def unexpected_token_detail(tok : String) : String
-      if tok == "}}" || tok == "}"
-        "unexpected end of template, expected ')'."
-      elsif tok == ")"
-        "unexpected ')'"
-      else
-        %(unexpected '#{tok}')
-      end
-    end
-
-    # The offset Jinja's lexer reports for a bad character: the first
-    # occurrence outside a string literal (a quote in the text is what
-    # makes Jinja append its line-1 suffix at offset 0 - the unterminated
-    # string probe).
-    private def jinja_bad_char_offset(raw : String, quoted_ch : String) : Int32
-      ch = quoted_ch.strip("'\"")
-      return 0 if ch.empty?
-      in_squote = false
-      in_dquote = false
-      raw.each_char_with_index do |cur, idx|
-        if cur == '\'' && !in_dquote
-          in_squote = !in_squote
-        elsif cur == '"' && !in_squote
-          in_dquote = !in_dquote
-        elsif cur.to_s == ch && !in_squote && !in_dquote
-          return idx
-        end
-      end
-      raw.index(ch) || 0
+      JinjaSyntaxText.detail(detail, raw)
     end
 
     # A RenderExpressionError may arrive with the "Error rendering

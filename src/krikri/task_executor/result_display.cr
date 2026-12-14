@@ -2275,8 +2275,12 @@ module Krikri
       # A raising changed_when:/failed_when: already printed its
       # clause-labelled chain (emit_conditional_clause_error_block).
       return if result["_ansible_conditional_clause_emitted"]?.try(&.as_bool?) == true
+      # A debug `var:` EXPRESSION compile failure also says "Syntax error
+      # in expression" but is not a when: failure: it keeps the two-segment
+      # action chain its own branch below builds (live-verified vs 2.21.6).
       return if msg.includes?("Conditional result") ||
-                msg.includes?("Syntax error in expression")
+                (msg.includes?("Syntax error in expression") &&
+                !msg.includes?(DEBUG_VAR_EXPRESSION_PREFIX))
 
       origin = error_origin_context(source_task)
       return unless origin
@@ -2586,27 +2590,88 @@ module Krikri
       # evaluates bar and blames foo's declaration); real's marker uses that,
       # not the var: render site.
       preferred_origin = hash["_ansible_debug_var_origin"]?.try(&.as_s?)
+      # A marked evaluation (the expression's containers, or a looked-up
+      # value's leaves) carries every replaced undefined with its own
+      # Origin, because the numbering and the per-Origin grouping real
+      # prints cannot be recovered from the marker text alone.
+      if errors = hash["_ansible_debug_var_errors"]?.try(&.as_a?)
+        emit_debug_marker_warnings(task, errors, preferred_origin, loop_item)
+        return
+      end
       hash.each_value do |value|
         next unless (text = value.as_s?) && (m = text.match(/\A<< error (\d+) - (.*) >>\z/))
-        path = task.source_file
-        next unless path && task.source_line > 0 && File.file?(path)
-        lines = File.read_lines(path)
-        origin = preferred_origin
-        if !origin && (item_text = loop_item.try(&.as_s?))
-          origin = loop_item_origin(path, lines, task.source_line - 1, item_text)
-        end
-        unless origin
-          ((task.source_line - 1)...Math.min(lines.size, task.source_line + 40)).each do |idx|
-            line = lines[idx]
-            next unless (at = line.index(/\bvar:\s*/))
-            rest = line[(at + 4)..]
-            origin = ErrorBlock.origin_context(path, idx + 1, at + 4 + (rest.size - rest.lstrip.size) + 1)
-            break
-          end
-        end
-        next unless origin
+        next unless origin = debug_var_warning_origin(task, preferred_origin, loop_item)
         warning = "[WARNING]: Encountered #{m[1]} template error.\nerror #{m[1]} - #{m[2]}\n#{origin}\n\n"
         STDERR.puts warning if @@warned_texts.add?(warning)
+      end
+    end
+
+    # The Origin block one debug `var:` marker is blamed on: the executor's
+    # captured value Origin, else the loop item's own list element, else
+    # the `var:` argument's value token.
+    private def self.debug_var_warning_origin(task : Task, preferred_origin : String?, loop_item : JSON::Any?) : String?
+      path = task.source_file
+      return nil unless path && task.source_line > 0 && File.file?(path)
+      lines = File.read_lines(path)
+      origin = preferred_origin
+      if !origin && (item_text = loop_item.try(&.as_s?))
+        origin = loop_item_origin(path, lines, task.source_line - 1, item_text)
+      end
+      unless origin
+        ((task.source_line - 1)...Math.min(lines.size, task.source_line + 40)).each do |idx|
+          line = lines[idx]
+          next unless (at = line.index(/\bvar:\s*/))
+          rest = line[(at + 4)..]
+          origin = ErrorBlock.origin_context(path, idx + 1, at + 4 + (rest.size - rest.lstrip.size) + 1)
+          break
+        end
+      end
+      origin
+    end
+
+    # One block per consecutive run of same-Origin replaced undefineds,
+    # with the error numbering running across the whole result - real's
+    # own grouping (live-verified vs 2.21.6: two leaves defined on
+    # different lines print two "Encountered 1 template error." blocks
+    # that still share the numbering, while two markers from one
+    # expression share the var: token and collapse into one
+    # "Encountered 2 template errors." block).
+    private def self.emit_debug_marker_warnings(task : Task, errors : Array(JSON::Any), preferred_origin : String?, loop_item : JSON::Any?) : Nil
+      fallback : String? = nil
+      fallback_resolved = false
+      resolved = errors.map do |entry|
+        fields = entry.as_h?
+        message = fields.try(&.["msg"]?.try(&.as_s?)) || ""
+        origin = fields.try(&.["origin"]?.try(&.as_s?))
+        if origin.nil?
+          unless fallback_resolved
+            fallback = debug_var_warning_origin(task, preferred_origin, loop_item)
+            fallback_resolved = true
+          end
+          origin = fallback
+        end
+        {message, origin}
+      end
+
+      group_start = 0
+      while group_start < resolved.size
+        group_end = group_start
+        while group_end + 1 < resolved.size && resolved[group_end + 1][1] == resolved[group_start][1]
+          group_end += 1
+        end
+        block = String.build do |io|
+          count = group_end - group_start + 1
+          io << "[WARNING]: Encountered " << count << " template error" << (count == 1 ? "" : "s") << ".\n"
+          (group_start..group_end).each do |index|
+            io << "error " << (index + 1) << " - " << resolved[index][0] << "\n"
+          end
+          if origin = resolved[group_start][1]
+            io << origin << "\n"
+          end
+          io << "\n"
+        end
+        STDERR.puts block if @@warned_texts.add?(block)
+        group_start = group_end + 1
       end
     end
 
@@ -3513,9 +3578,13 @@ module Krikri
         # A QUOTED key's own opening quote is the only thing before it
         # (`"{{ item }}":` - see #mapping_key_positions; the old
         # Char-vs-String set test never matched it, issue #1825).
+        # A FLOW-mapping argument (`- debug: {var: 1/0}`) puts the key
+        # inside the brace, so its prefix ends with `{` (first entry) or a
+        # comma separating entries; real still tags the value token there.
         next unless stripped.empty? || stripped == "\"" || stripped == "'" ||
                     stripped == "-" ||
-                    stripped.matches?(/\A(?:-\s+)?(?:[A-Za-z0-9_]+\.)+\z/)
+                    stripped.matches?(/\A(?:-\s+)?(?:[A-Za-z0-9_]+\.)+\z/) ||
+                    (stripped.ends_with?('{') || stripped.ends_with?(','))
         # The rendered-text match wins when several `key:` lines qualify:
         # a task's own `name:` opens the mapping while a module's `name:`
         # param sits deeper in it, and each read belongs to the one whose

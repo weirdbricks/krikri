@@ -540,6 +540,260 @@ module Krikri
       end
 
       private def evaluate_value_once_parsed!(expr : String) : JSON::Any?
+        value = evaluate_any!(expr)
+        return nil if value.raw.is_a?(KrikriJinja::Undefined)
+
+        structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))
+      end
+
+      # Real debug evaluates its `var:` argument under ansible's REPLACING
+      # marker behavior (action/debug.py's RoutingMarkerBehavior): every
+      # undefined leaf becomes the inline `<< error N - ... >>` marker and
+      # its message is recorded, while the evaluated container's shape is
+      # preserved (`[a]` stays a one-element list, a dict whose VALUE is
+      # undefined keeps its key). The markers are numbered in evaluation
+      # order across the whole result, which is the numbering real's
+      # warning block repeats.
+      def evaluate_value_with_undefined_markers!(expr : String, errors : Array(Tuple(String, String?))) : JSON::Any
+        VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
+          value = evaluate_any!(expr)
+          key_message = undefined_dict_key_message(expr)
+          if key_message.nil? && contains_undefined_dict_key?(value)
+            key_message = "'missing' is undefined"
+          end
+          result = if message = key_message
+                     # An undefined dict-literal KEY has no entry to carry
+                     # a marker in (real prints the marker in the KEY's
+                     # place, and the engine's \0u key has lost the name),
+                     # so the whole result collapses to that key's marker -
+                     # live-verified vs 2.21.6 on `{a: b}`, `{a: zzz}` and
+                     # `{c: {a: b}}`. Keys evaluate before values, so the
+                     # key's miss is the one real reports even when a value
+                     # is undefined too.
+                     errors << {message, nil}
+                     JSON::Any.new(undefined_marker(errors.size, message))
+                   else
+                     marked_value(value, errors)
+                   end
+          structured_result(JinjaRenderer.elide_omitted(result))
+        end
+      end
+
+      # The conversion + deprecation half every structured evaluation
+      # shares: a result that IS a value carrying the deprecated
+      # `skipped_reason` leaf is the whole-value read real warns for - see
+      # ResultDisplay.emit_skipped_reason_deprecation. A nested OPERAND of
+      # a condition is no templating operation of its own, so it stays
+      # silent - see ResultDisplay.suppress_container_read_deprecation.
+      private def structured_result(result : JSON::Any) : JSON::Any
+        if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
+           Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
+          Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
+        end
+        result
+      end
+
+      # ansible's inline marker for one replaced undefined leaf (see
+      # #evaluate_value_with_undefined_markers!). *number* is 1-based.
+      private def undefined_marker(number : Int32, message : String) : String
+        "<< error #{number} - #{message} >>"
+      end
+
+      # The marker conversion itself: undefined leaves become marker
+      # strings, containers keep their shape and their declaration order.
+      private def marked_value(value : KrikriJinja::AnyValue, errors : Array(Tuple(String, String?))) : JSON::Any
+        case raw = value.raw
+        when KrikriJinja::Undefined
+          message = KrikriJinja.undefined_message(raw)
+          errors << {message, nil}
+          JSON::Any.new(undefined_marker(errors.size, message))
+        when Array
+          JSON::Any.new(raw.map { |item| marked_value(item, errors) })
+        when KrikriJinja::TupleValue
+          JSON::Any.new(raw.items.map { |item| marked_value(item, errors) })
+        when KrikriJinja::GeneratorValue
+          JSON::Any.new(raw.materialize.map { |item| marked_value(item, errors) })
+        when Hash
+          JSON::Any.new(raw.transform_values { |item| marked_value(item, errors) })
+        else
+          KrikriJinja.to_json_any(value)
+        end
+      end
+
+      # Whether any dict literal in the result had an UNDEFINED key - the
+      # engine encodes that as its \0u dict-key marker (see
+      # KrikriJinja.dict_key), which no user value can produce.
+      private def contains_undefined_dict_key?(value : KrikriJinja::AnyValue) : Bool
+        undefined_key = "#{KrikriJinja::KEY_MARKER}u"
+        case raw = value.raw
+        when Hash
+          raw.each_key.any? { |key| key == undefined_key } ||
+            raw.each_value.any? { |item| contains_undefined_dict_key?(item) }
+        when Array
+          raw.any? { |item| contains_undefined_dict_key?(item) }
+        when KrikriJinja::TupleValue
+          raw.items.any? { |item| contains_undefined_dict_key?(item) }
+        when KrikriJinja::GeneratorValue
+          raw.items.any? { |item| contains_undefined_dict_key?(item) }
+        else
+          false
+        end
+      end
+
+      # Whether *expr* uses a bare (possibly dotted) name as a dict literal
+      # KEY that no variable defines - the shape whose undefined key
+      # collapses the whole result to a marker (see
+      # #evaluate_value_with_undefined_markers!). A text-level check, so a
+      # caller that already has a probe message can tell that collapse
+      # apart from an ordinary whole-value undefined.
+      def undefined_dict_literal_key?(expr : String) : Bool
+        dict_literal_key_texts(expr).any? do |key|
+          next false if key.empty? || key.includes?("(")
+          !@vars.has_key?(key.split(/[.[]/, 2).first)
+        end
+      end
+
+      # The name behind an undefined dict-literal key, recovered from the
+      # expression text because the engine's key marker dropped it, or nil
+      # when every key it can see resolves. A key expression with a call is
+      # never probed: it could have side effects, and the probe must not
+      # run one twice.
+      private def undefined_dict_key_message(expr : String) : String?
+        dict_literal_key_texts(expr).each do |key|
+          next if key.empty? || key.includes?("(")
+          begin
+            if message = Krikri.strict_undefined_probe_message(key, @vars)
+              return message
+            end
+          rescue
+            next
+          end
+        end
+        nil
+      end
+
+      # The KEY expression of every dict literal in *expr*, in document
+      # order (nested literals included). Quoted keys are skipped: their
+      # text can never be an undefined name.
+      private def dict_literal_key_texts(expr : String) : Array(String)
+        keys = [] of String
+        index = 0
+        while index < expr.size
+          case expr[index]
+          when '\'', '"'
+            index = skip_quoted(expr, index)
+          when '{'
+            if close = matching_delimiter(expr, index, '{', '}')
+              split_top_level(expr[(index + 1)...close], ',').each do |entry|
+                colon = top_level_index(entry, ':')
+                next unless colon
+                key = entry[0...colon].strip
+                keys << key unless key.empty? || key.starts_with?('\'') || key.starts_with?('"')
+              end
+            end
+            index += 1
+          else
+            index += 1
+          end
+        end
+        keys
+      end
+
+      # The index just past the string literal opening at *start*.
+      private def skip_quoted(text : String, start : Int32) : Int32
+        quote = text[start]
+        escaped = false
+        index = start + 1
+        while index < text.size
+          char = text[index]
+          if escaped
+            escaped = false
+          elsif char == '\\' && quote == '"'
+            escaped = true
+          elsif char == quote
+            return index + 1
+          end
+          index += 1
+        end
+        text.size
+      end
+
+      # The index of the delimiter closing the one at *start*, or nil when
+      # it is unbalanced.
+      private def matching_delimiter(text : String, start : Int32, open : Char, close : Char) : Int32?
+        depth = 0
+        index = start
+        while index < text.size
+          case text[index]
+          when '\'', '"'
+            index = skip_quoted(text, index)
+            next
+          when open
+            depth += 1
+          when close
+            depth -= 1
+            return index if depth == 0
+          end
+          index += 1
+        end
+        nil
+      end
+
+      # *text* split on *separator* where it sits outside quotes and
+      # brackets.
+      private def split_top_level(text : String, separator : Char) : Array(String)
+        parts = [] of String
+        start = 0
+        depth = 0
+        index = 0
+        while index < text.size
+          case text[index]
+          when '\'', '"'
+            index = skip_quoted(text, index)
+            next
+          when '{', '[', '('
+            depth += 1
+          when '}', ']', ')'
+            depth -= 1 if depth > 0
+          when separator
+            if depth == 0
+              parts << text[start...index]
+              start = index + 1
+            end
+          end
+          index += 1
+        end
+        parts << text[start..]
+        parts
+      end
+
+      # The index of the first *needle* outside quotes and brackets, or
+      # nil.
+      private def top_level_index(text : String, needle : Char) : Int32?
+        depth = 0
+        index = 0
+        while index < text.size
+          case text[index]
+          when '\'', '"'
+            index = skip_quoted(text, index)
+            next
+          when '{', '[', '('
+            depth += 1
+          when '}', ']', ')'
+            depth -= 1 if depth > 0
+          when needle
+            return index if depth == 0
+          end
+          index += 1
+        end
+        nil
+      end
+
+      # The evaluated AnyValue behind an expression, with every scope,
+      # deprecation and filter-plugin side effect the structured path owes
+      # (see #evaluate_value_once_parsed!, whose conversion half this
+      # deliberately leaves to its callers).
+      private def evaluate_any!(expr : String) : KrikriJinja::AnyValue
         cache = @decode ? @@jinja_decode_expression_cache : @@jinja_expression_cache
         node = cache[expr] ||= KrikriJinja.parse_expression(
           expr, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)
@@ -580,19 +834,7 @@ module Krikri
               undefined: KrikriJinja::Undefined.new(nil, chainable: true), host_context: jinja_host_context
             )
           end
-          return nil if value.raw.is_a?(KrikriJinja::Undefined)
-
-          result = JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value))
-          # A structured result that IS a result carrying the deprecated
-          # `skipped_reason` leaf is the whole-value read real warns for -
-          # see ResultDisplay.emit_skipped_reason_deprecation. A nested
-          # OPERAND of a condition is no templating operation of its own,
-          # so it stays silent - see ResultDisplay.suppress_container_read_deprecation.
-          if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
-             Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
-            Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
-          end
-          result
+          value
         ensure
           VarSubstitutor.pop_expression_op_scope if scoped
           VarSubstitutor.exit_expression_eval

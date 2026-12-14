@@ -1,0 +1,13 @@
+- name: expr
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: divide by zero
+      debug: {var: 1/0}
+      ignore_errors: true
+    - name: missing lookup file
+      debug: {var: "lookup('file', '/nonexistent-xyz')"}
+      ignore_errors: true
+    - name: chunk after expression
+      debug: {var: "[1,2]x"}
+      ignore_errors: true

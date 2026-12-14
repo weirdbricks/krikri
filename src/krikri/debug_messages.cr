@@ -11,4 +11,13 @@ module Krikri
   # inventory_parser -> python_vars_runner -> python_filter_runner ->
   # result_display), leaving ActionPlugin undefined mid-compile.
   DEBUG_VAR_EXPRESSION_PREFIX = "Error while resolving `var` expression: "
+
+  # The two wrappers ansible's expression evaluator puts around a `var:`
+  # failure (ansible._internal._templating._jinja_bits.create_template_error):
+  # a runtime failure renders "Error rendering expression.", a Jinja
+  # compile failure "Syntax error in expression.". They are the middle
+  # segment of the brief message (`... expression: Error rendering
+  # expression: division by zero`).
+  EXPRESSION_RENDER_PREFIX = "Error rendering expression: "
+  EXPRESSION_SYNTAX_PREFIX = "Syntax error in expression: "
 end

@@ -7,6 +7,7 @@ require "../task_executor/result_display"
 require "../variable_substitutor/variable_lookup"
 require "../template_syntax_error_text"
 require "../conditional_evaluator"
+require "../jinja_syntax_text"
 
 module Krikri
   # debug: (ansible.builtin.debug) as a controller-side action plugin -
@@ -21,6 +22,15 @@ module Krikri
   # `--async`/manual invocation, but the normal task-execution path never
   # reaches it anymore.
   class DebugActionPlugin < ActionPlugin
+    # One replaced undefined per ansible's marker behavior (see
+    # #render_lazy_templates and JinjaRenderer#evaluate_value_with_undefined_markers!):
+    # its message and, for a leaf inside a looked-up variable, that leaf's
+    # own definition Origin. The result carries these for the warning
+    # block; an expression's own markers leave the Origin nil because the
+    # display resolves the `var:` argument's token for them, exactly as
+    # real's evaluate_expression does.
+    @leaf_errors = [] of Tuple(String, String?)
+
     def execute : ActionResult
       msg = @params["msg"]?
       var_name = @params["var"]?
@@ -183,6 +193,7 @@ module Krikri
     end
 
     private def debug_var(var_name : String) : ActionResult
+      @leaf_errors.clear
       # ansible's task-arg finalizer templates `var:` before the action runs,
       # but only a bare reference to a trusted variable (or a literal) keeps
       # the result trusted. Anything the template BUILDS - a literal in the
@@ -210,18 +221,56 @@ module Krikri
       # handling below depends on having resolved a real variable.
       unless var_value
         begin
-          # The strict-undefined probe runs BEFORE the lenient evaluation:
-          # a chain over an undefined name renders to an empty string there
+          # The strict-undefined probe names the undefined a WHOLE-value
+          # result would print as its marker: a chain over an undefined name
+          # renders to an empty string in the lenient evaluation there
           # (`nosuch|upper` would print "" instead of real's inline marker),
-          # and a `mandatory` chain to a null result where real fails the
-          # task. Skipped for an expression that runs a lookup, so the
-          # probe's own second evaluation can never re-run a command.
+          # and a `mandatory` chain fails the task. Skipped for an
+          # expression that runs a lookup, so the probe's own second
+          # evaluation can never re-run a command.
+          undefined_msg = nil
           unless var_name.includes?("lookup(") || var_name.includes?("query(")
-            if (undefined_msg = Krikri.strict_undefined_probe_message(var_name, @vars))
+            undefined_msg = Krikri.strict_undefined_probe_message(var_name, @vars)
+          end
+          # The evaluation runs under ansible's replacing marker behavior:
+          # an undefined inside the expression's containers becomes the
+          # inline marker instead of failing, and every marker's message
+          # rides the result for the warning block (see #leaf_errors).
+          renderer = VariableSubstitutor::JinjaRenderer.new(@vars)
+          errors_before = @leaf_errors.size
+          marked = begin
+            renderer.evaluate_value_with_undefined_markers!(var_name, @leaf_errors)
+          rescue ex : KrikriJinja::TemplateError
+            # A consumed undefined inside the expression is ansible's
+            # MARKER, not a failure: real routes its UndefinedMarker to the
+            # replacing behavior, so `nosuch + 1` prints the marker while a
+            # non-undefined runtime failure (a filter plugin's own raise, a
+            # division by zero) still fails the task.
+            raise ex unless ex.kind == KrikriJinja::ErrorKind::Undefined
+            message = undefined_msg || Krikri.strict_undefined_message(var_name, @vars)
+            @leaf_errors << {message, nil}
+            JSON::Any.new("<< error #{@leaf_errors.size} - #{message} >>")
+          end
+          # The probe's message is the one real prints only when the whole
+          # expression resolves to nothing (`nosuch`, `nosuch|upper`, a
+          # `d.nope` miss); a container that still has a shape keeps its
+          # structure and every leaf's own marker instead (live-verified vs
+          # 2.21.6: `var: "[a]"` is a one-element list holding the marker),
+          # and a dict literal's undefined KEY beats both because keys
+          # evaluate before values (`{a: zzz}` reports 'a', not 'zzz').
+          if undefined_msg
+            if marked.raw.is_a?(Array) || marked.raw.is_a?(Hash)
+              var_value = marked
+            elsif renderer.undefined_dict_literal_key?(var_name) &&
+                  (marked_text = marked.as_s?) && marked_text.starts_with?("<< error ")
+              var_value = marked
+            else
+              @leaf_errors.pop(@leaf_errors.size - errors_before)
               return undefined_var_result(var_name, undefined_msg)
             end
+          else
+            var_value = marked
           end
-          var_value = VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_value!(var_name)
         rescue ex : Exception
           # A `var` expression that raises (division by zero, a failing
           # filter such as mandatory) fails the task in real debug with
@@ -229,7 +278,7 @@ module Krikri
           # exception out of the action plugin, so real's fatal msg carries
           # its "Task failed: " wrapper and the [ERROR] block is the
           # action-level two-segment chain.
-          return ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{ex.message}")
+          return expression_failure_result(ex, var_name)
         end
       end
       unless var_value
@@ -256,7 +305,7 @@ module Krikri
       unsafe = VarSubstitutor.unsafe_root?(@vars, var_name)
 
       begin
-        rendered = unsafe ? var_value : render_lazy_templates(var_value)
+        rendered = unsafe ? var_value : render_lazy_templates(var_value, var_name)
       rescue ex : VariableSubstitutor::TemplateSyntaxError
         # Ansible wraps a compile failure of the looked-up value in its
         # `var` expression framing (live-verified, issue #322), with the
@@ -295,10 +344,63 @@ module Krikri
       # not a quoted string. Only the unresolvable case is a string.
       # Ansible's registered debug var: result runs the VARIABLE-NAME key,
       # failed, changed (live-verified vs 2.19.11 via `{{ r | to_json }}`).
-      ActionResult.final(result_json(false, false, "", {
+      extra = {
         "_ansible_verbose_always" => JSON::Any.new(true),
         var_name                  => rendered,
-      }, key_order: [var_name, "failed", "changed"]))
+      }
+      unless @leaf_errors.empty?
+        extra["_ansible_debug_var_errors"] = JSON::Any.new(@leaf_errors.map do |(error_msg, error_origin)|
+          origin_json = error_origin ? JSON::Any.new(error_origin) : JSON::Any.new(nil)
+          JSON::Any.new({"msg" => JSON::Any.new(error_msg), "origin" => origin_json})
+        end)
+      end
+      ActionResult.final(result_json(false, false, "", extra, key_order: [var_name, "failed", "changed"]))
+    end
+
+    # A `var:` expression that raises fails the task with real's framing.
+    # See #expression_failure_detail for the three wrapper classes.
+    private def expression_failure_result(ex : Exception, var_name : String) : ActionResult
+      ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{expression_failure_detail(ex, var_name)}")
+    end
+
+    # ansible's `var:` evaluation failure classes (live-verified vs
+    # 2.21.6): a lookup/filter plugin that RAN and failed keeps its bare
+    # "The <kind> plugin 'x' failed: ..." wording; a Jinja compile failure
+    # is "Syntax error in expression: <detail>"; every other rendering
+    # failure is "Error rendering expression: <detail>". The engine's own
+    # "line N: " prefix is not part of ansible's framing.
+    private def expression_failure_detail(ex : Exception, var_name : String) : String
+      detail = (ex.message || "expression evaluation failed").sub(/\Aline \d+: /, "")
+      return detail if detail.starts_with?("The lookup plugin '") ||
+                       detail.starts_with?("The filter plugin '")
+      if ex.is_a?(KrikriJinja::TemplateError)
+        if (name = KrikriJinjaFilters.unknown_filter_name(ex))
+          return "#{Krikri::EXPRESSION_SYNTAX_PREFIX}No filter named '#{name}'."
+        end
+        if (name = KrikriJinjaFilters.unknown_test_name(ex))
+          return "#{Krikri::EXPRESSION_SYNTAX_PREFIX}No test named '#{name}'."
+        end
+      end
+      # ansible compiles the whole expression before evaluating any
+      # operand, so a shape the parser rejected is always the syntax-error
+      # class (the engine's TemplateError carries no distinct kind for a
+      # parse failure). The DETAIL is the original failure's own text: a
+      # second parse of the same source can name a different token.
+      if ex.is_a?(KrikriJinja::TemplateError) && expression_parse_failed?(var_name)
+        return "#{Krikri::EXPRESSION_SYNTAX_PREFIX}#{Krikri::JinjaSyntaxText.detail(ex.raw_message, var_name)}"
+      end
+      "#{Krikri::EXPRESSION_RENDER_PREFIX}#{detail}"
+    end
+
+    # Whether the engine's parser refuses *var_name* (see
+    # #expression_failure_detail).
+    private def expression_parse_failed?(var_name : String) : Bool
+      KrikriJinja.parse_expression(
+        var_name, KrikriJinja::LexerOptions.new(verbatim_expression_strings: true)
+      )
+      false
+    rescue KrikriJinja::TemplateError
+      true
     end
 
     # An unresolvable `var:` still SUCCEEDS, carrying 2.19.11's inline error
@@ -340,7 +442,15 @@ module Krikri
     # Untemplated strings pass through untouched; the render deliberately
     # lets exceptions propagate to the caller, which turns them into a
     # failed task.
-    private def render_lazy_templates(value : JSON::Any) : JSON::Any
+    #
+    # A leaf whose render CONSUMES an undefined value is ansible's inline
+    # marker instead (real debug evaluates `var:` under the replacing
+    # marker behavior, live-verified vs 2.21.6: `k: "{{ undef_leaf }}"`
+    # prints the marker and keeps the dict, never the literal "undefined"
+    # this path's lenient substitute used to produce). *path* is the
+    # leaf's own key/index trail inside *var_name*, which is what real's
+    # warning Origin points at.
+    private def render_lazy_templates(value : JSON::Any, var_name : String, path : Array(String) = [] of String) : JSON::Any
       case value.raw
       when String
         raw = value.as_s
@@ -366,6 +476,9 @@ module Krikri
         if structured
           structured
         else
+          if (undefined_msg = leaf_undefined_message(raw))
+            return JSON::Any.new(markerized_leaf(raw, undefined_msg, var_name, path))
+          end
           substituted = VarSubstitutor.new(vars: @vars, host_name: @host.name).substitute(raw)
           # A block-tag template that rendered NO output is a native None in
           # ansible (its Jinja concat returns None when the render produced
@@ -376,14 +489,90 @@ module Krikri
           JSON::Any.new(substituted)
         end
       when Array
-        JSON::Any.new(value.as_a.map { |item| render_lazy_templates(item) })
+        JSON::Any.new(value.as_a.map_with_index { |item, index| render_lazy_templates(item, var_name, path + [index.to_s]) })
       when Hash
         rendered = Hash(String, JSON::Any).new
-        value.as_h.each { |key, item| rendered[key] = render_lazy_templates(item) }
+        value.as_h.each { |key, item| rendered[key] = render_lazy_templates(item, var_name, path + [key]) }
         JSON::Any.new(rendered)
       else
         value
       end
+    end
+
+    # The undefined message a LEAF template's render consumed, or nil when
+    # it rendered cleanly (a tolerant `default()`/`is defined` shape
+    # included). The strict probe is the authority: the lenient substitute
+    # this path otherwise uses answers "undefined" for the same text
+    # without telling anyone.
+    private def leaf_undefined_message(raw : String) : String?
+      # Skipped for a leaf that runs a lookup, so the probe's own second
+      # render can never re-run a command (the same rule the whole-value
+      # probe follows).
+      return nil if raw.includes?("lookup(") || raw.includes?("query(")
+      VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(raw, @vars)
+    rescue
+      nil
+    end
+
+    # The marker text for one leaf that consumed an undefined: the whole
+    # leaf when it is one `{{ }}` span or contains block tags (whose
+    # consumed read this walk cannot place precisely), otherwise the leaf
+    # with EACH undefined span replaced in place, so mixed text keeps its
+    # literal parts around the markers (`"prefix {{ undef_leaf }} suffix"`,
+    # live-verified vs 2.21.6).
+    private def markerized_leaf(raw : String, undefined_msg : String, var_name : String, path : Array(String)) : String
+      source = VariableSubstitutor::Rerender.template_source(raw)
+      if VarSubstitutor.single_top_level_span?(source) ||
+         raw.includes?("{%") || raw.includes?("{#")
+        return record_leaf_marker(undefined_msg, var_name, path)
+      end
+      substituted = VarSubstitutor.new(vars: @vars, host_name: @host.name)
+      String.build do |io|
+        rest = raw
+        while (open = rest.index("{{"))
+          io << rest[0...open]
+          rest = rest[(open + 2)..]
+          close = rest.index("}}") || break
+          expression = rest[0...close]
+          rest = rest[(close + 2)..]
+          if (message = expression_undefined_message(expression))
+            io << record_leaf_marker(message, var_name, path)
+          else
+            io << substituted.substitute("{{ #{expression} }}")
+          end
+        end
+        io << rest
+      end
+    end
+
+    # The undefined message one `{{ }}` span's expression consumes, or nil
+    # (see #leaf_undefined_message; the span expression is the unit real's
+    # marker replaces).
+    private def expression_undefined_message(expression : String) : String?
+      Krikri.strict_undefined_probe_message(expression, @vars)
+    rescue
+      nil
+    end
+
+    # Records one replaced undefined and returns its marker text. The
+    # numbering is global across the whole result, matching the `error N`
+    # line real's warning block prints for each.
+    private def record_leaf_marker(message : String, var_name : String, path : Array(String)) : String
+      @leaf_errors << {message, leaf_marker_origin(var_name, path)}
+      "<< error #{@leaf_errors.size} - #{message} >>"
+    end
+
+    # The Origin block real blames for a replaced undefined inside a
+    # variable's value: that leaf's own defining position. Only a plain
+    # top-level variable name can be placed this way (the executor's
+    # per-host resolver walks the defining file's source map); an
+    # expression path leaves it nil and the display uses the `var:`
+    # argument's token instead.
+    private def leaf_marker_origin(var_name : String, path : Array(String)) : String?
+      return nil unless var_name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+      VarSubstitutor.published_var_origin(@host.name, var_name, path)
+    rescue
+      nil
     end
 
     # nil whenever the structured span evaluation does not apply or the

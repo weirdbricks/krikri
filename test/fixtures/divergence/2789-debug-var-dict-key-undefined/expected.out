@@ -1,0 +1,20 @@
+
+PLAY [dict key undefined] ******************************************************
+
+TASK [dict expr] ***************************************************************
+ok: [localhost] => {
+    "{a: b}": "<< error 1 - 'a' is undefined >>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'a' is undefined
+Origin: <WORK>/playbook.yml:9:14
+
+7     - name: dict expr
+8       debug:
+9         var: "{a: b}"
+               ^ column 14
+
