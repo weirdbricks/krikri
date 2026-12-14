@@ -73,6 +73,30 @@ describe "plugin host-state cache (item 6a)" do
     Krikri::PluginManager.missing_remote_binary_for_spec?(missing).must_equal(true)
   end
 
+  it "recognises a missing remote binary from a shell exec's \"not found\"" do
+    # A become wrapper script's `exec "$@"` (and `become_method: su`'s
+    # `/bin/sh -c`) report ENOENT as "<path>: not found" instead of bash's
+    # "No such file or directory". Issue #2843: the warm host-state entry
+    # outlived a wiped staging tree, and this shape never reached the
+    # re-upload, so a real `su`/wrapper-become play could fail the same way.
+    missing = JSON.parse({
+      "failed" => true,
+      "stdout" => "",
+      "stderr" => "/var/tmp/fakebin/sudo: 11: exec: #{Krikri::PluginManager.remote_plugin_dir(nil)}/shell: not found",
+    }.to_json)
+    Krikri::PluginManager.missing_remote_binary_for_spec?(missing).must_equal(true)
+  end
+
+  it "does not mistake someone else's \"not found\" for a missing binary" do
+    ordinary = JSON.parse({
+      "failed" => true,
+      "msg"    => "stat: /etc/nope.conf: not found",
+      "stdout" => "",
+      "stderr" => "",
+    }.to_json)
+    Krikri::PluginManager.missing_remote_binary_for_spec?(ordinary).must_equal(false)
+  end
+
   it "does not mistake an ordinary module failure for a missing binary" do
     # A real module reporting that the FILE IT WAS ASKED ABOUT is
     # missing says "No such file or directory" too. The difference is
