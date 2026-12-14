@@ -1,0 +1,48 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "marker": "from-vars-dir"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "marker": "from-vars-dir"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "marker": "<< error 1 - 'marker' is undefined >>"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "sub_marker": "from-sub-vars-dir"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "marker": "from-vars-dir-templated"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'marker' is undefined
+Origin: <WORK>/sub/child.yml:6:14
+
+4   tasks:
+5     - debug:
+6         var: marker
+               ^ column 14
+

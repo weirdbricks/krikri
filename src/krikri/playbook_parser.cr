@@ -3922,8 +3922,8 @@ module Krikri
         play.vars_files.each do |candidates|
           candidates.each do |candidate|
             next if candidate.includes?("{{")
-            path = File.expand_path(candidate, playbook_dir)
-            next unless File.file?(path)
+            path = vars_files_candidate_paths(candidate, playbook_dir).find { |candidate_path| File.file?(candidate_path) }
+            next unless path
             warn_reserved_toplevel_vars_file(path)
             break
           end
@@ -7332,6 +7332,28 @@ module Krikri
       vars
     end
 
+    # The candidate paths for one `vars_files:` entry, in ansible's
+    # path_dwim_relative_stack(play.get_search_path(), "vars", entry)
+    # order: <play dir>/vars/<entry> BEFORE <play dir>/<entry> (issue
+    # #2796 - a play whose vars file lives in a sibling vars/ directory
+    # left it unread, and a beside-the-playbook copy silently won over
+    # the vars/ one). Like path_dwim_relative_stack, the vars/ form is
+    # skipped when the entry's first path component already IS "vars",
+    # and an absolute or ~-rooted entry bypasses the search entirely. The
+    # loader basedir ansible appends afterwards is the play's OWN file
+    # directory for both a top-level and an import_playbook play
+    # (PlaybookExecutor sets it from play._included_path, live-verified
+    # 2.21.6), so it adds no candidate here. Every caller below must
+    # agree on this list, or a check and the read land on different
+    # files.
+    def self.vars_files_candidate_paths(rendered : String, dir : String) : Array(String)
+      return [File.expand_path(rendered)] if rendered.starts_with?("/") || rendered.starts_with?("~")
+      paths = [] of String
+      paths << File.expand_path(File.join("vars", rendered), dir) unless rendered.split('/')[0] == "vars"
+      paths << File.expand_path(rendered, dir)
+      paths
+    end
+
     # Loads the play's vars_files contents into *vars*, in ansible's
     # per-item first-existing-wins order. Each path is templated against
     # what is known so far plus extra-vars and magic (VariableManager
@@ -7349,17 +7371,7 @@ module Krikri
             candidate
           end
           next if rendered.includes?("{{")
-          paths = [] of String
-          if rendered.starts_with?("/") || rendered.starts_with?("~")
-            paths << File.expand_path(rendered)
-          else
-            # path_dwim_relative_stack(paths, "vars", source) tries
-            # <path>/vars/<source> before <path>/<source>, and skips the
-            # first when the source already starts with "vars/".
-            paths << File.expand_path(File.join("vars", rendered), dir) unless rendered.starts_with?("vars/")
-            paths << File.expand_path(rendered, dir)
-          end
-          found = paths.find { |path| File.file?(path) }
+          found = vars_files_candidate_paths(rendered, dir).find { |path| File.file?(path) }
           next unless found
           RoleLoader.load_vars_file(found).each { |key, value| vars[key] = value }
           break
@@ -7392,8 +7404,8 @@ module Krikri
             candidate
           end
           next if rendered.includes?("{{")
-          path = File.expand_path(rendered, playbook_dir)
-          next unless File.exists?(path)
+          path = vars_files_candidate_paths(rendered, playbook_dir).find { |candidate_path| File.exists?(candidate_path) }
+          next unless path
           check_vars_file_load(path)
           break
         end

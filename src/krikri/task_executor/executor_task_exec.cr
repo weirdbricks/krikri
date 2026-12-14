@@ -66,8 +66,12 @@ module Krikri
       @vars_files.each do |candidates|
         candidates.each do |raw|
           rendered = (substitutor.substitute(raw) rescue raw)
-          path = File.expand_path(rendered, @vars_files_dir)
-          next unless File.exists?(path)
+          # ansible searches <play dir>/vars/<entry> before
+          # <play dir>/<entry> (path_dwim_relative_stack, issue #2796) -
+          # same candidate list the parse-time checks use, so the file
+          # read here is the one real reads.
+          path = PlaybookParser.vars_files_candidate_paths(rendered, @vars_files_dir).find { |candidate| File.exists?(candidate) }
+          next unless path
 
           begin
             text = Vault.maybe_decrypt(File.read(path))
