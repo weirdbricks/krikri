@@ -5,6 +5,21 @@ require "../../src/krikri/divergence_transcript"
 # instead of editing this one, so concurrent branches never conflict here.
 require "./divergence_cases/*"
 
+# Cases that build a REAL virtualenv (`python3 -m venv` without
+# `--without-pip`, so ensurepip runs) live in this describe instead of the
+# ordinary corpus one, and it is serial! and shard_together!: one venv
+# creation at a time, on one shard, rather than up to one per fiber per
+# shard. A full suite's 48 fibers (six shards, eight workers each) holding
+# venv builds at the same moment pushed a 16 GB box into the OOM killer,
+# which SIGKILLed an ensurepip mid-build (`died with <Signals.SIGKILL: 9>`,
+# issue #2848). The cases and their expected transcripts are unchanged;
+# only how many of them can create a venv at once is. A new case whose
+# playbook builds a venv belongs in this describe too.
+describe "divergence corpus venv builders" do
+  serial!
+  shard_together!
+end
+
 # The divergence regression corpus: one `it` per case under
 # test/fixtures/divergence/<issue>-<slug>/, each asserting that
 # krikri-playbook's FULL transcript (stdout followed by stderr, after the
