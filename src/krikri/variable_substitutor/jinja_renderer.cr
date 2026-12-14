@@ -542,6 +542,14 @@ module Krikri
       private def evaluate_value_once_parsed!(expr : String) : JSON::Any?
         value = evaluate_any!(expr)
         return nil if value.raw.is_a?(KrikriJinja::Undefined)
+        # A bound method crossing into variable storage is a hard task
+        # failure in ansible, not a JSON-conversion gap: the chain's
+        # innermost record keeps "Type 'method' is unsupported for variable
+        # storage." and the method's repr (issue #2806, live-verified vs
+        # 2.21.6).
+        if (raw = value.raw).is_a?(Krikri::BoundMethodValue)
+          raise Krikri::MethodStorageError.new(raw.repr)
+        end
 
         structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))
       end

@@ -85,6 +85,11 @@ module Krikri
     # dispatched plugin load at all - the chain display then keeps its
     # historic split (see Executor#resolving_value_error).
     property lookup_load_chained : Bool?
+
+    # The bound method's Python repr for the storage refusal ansible raises
+    # when a `{{ }}` result is a method (issue #2806): real's chain prints
+    # it as the innermost record's value, after `Origin: <unknown>`.
+    property method_storage_repr : String?
   end
 
   # A `lookup('template', ...)` file that READS a variable nothing

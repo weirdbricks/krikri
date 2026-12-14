@@ -1,0 +1,166 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [render the bound method directly] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: Type 'method' is unsupported for variable storage.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: render the bound method directly
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   tasks:
+10     - name: render the bound method directly
+11       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template.
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: render the bound method directly
+11       debug:
+12         msg: "{{ {'a': 1} | attr('items') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Type 'method' is unsupported for variable storage.
+Origin: <unknown>
+
+<bound method _AnsibleLazyTemplateDict.items of {'a': 1}>
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: Type 'method' is unsupported for variable storage."}
+...ignoring
+
+TASK [store the bound method with set_fact] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'm': Error rendering template: Type 'method' is unsupported for variable storage.
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14
+15     - name: store the bound method with set_fact
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14
+15     - name: store the bound method with set_fact
+16       set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'm': Error rendering template.
+Origin: <WORK>/playbook.yml:17:12
+
+15     - name: store the bound method with set_fact
+16       set_fact:
+17         m: "{{ {'a': 1} | attr('items') }}"
+              ^ column 12
+
+<<< caused by >>>
+
+Type 'method' is unsupported for variable storage.
+Origin: <unknown>
+
+<bound method _AnsibleLazyTemplateDict.items of {'a': 1}>
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'm': Error rendering template: Type 'method' is unsupported for variable storage."}
+...ignoring
+
+TASK [string of the bound method] **********************************************
+ok: [localhost] => {
+    "msg": "<bound method _AnsibleLazyTemplateDict.items of {'a': 1}>"
+}
+
+TASK [to_json of the bound method] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type 'method' is not JSON serializable by the 'tagless' profile.
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: to_json of the bound method
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24
+25     - name: to_json of the bound method
+26       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type 'method' is not JSON serializable by the 'tagless' profile.
+Origin: <WORK>/playbook.yml:27:14
+
+25     - name: to_json of the bound method
+26       debug:
+27         msg: "{{ {'a': 1} | attr('items') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_json' failed: Object of type 'method' is not JSON serializable by the 'tagless' profile."}
+...ignoring
+
+TASK [extract the bound method then call it] ***********************************
+ok: [localhost]
+
+TASK [show the extracted method's pairs] ***************************************
+ok: [localhost] => {
+    "pair": [
+        [
+            "a",
+            1
+        ]
+    ]
+}
+
+TASK [the bound method through a template file] ********************************
+[ERROR]: Task failed: Error rendering template: Type 'method' is unsupported for variable storage.
+
+Task failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39
+40     - name: the bound method through a template file
+         ^ column 7
+
+<<< caused by >>>
+
+Error rendering template.
+Origin: <WORK>/method.j2
+
+<<< caused by >>>
+
+Type 'method' is unsupported for variable storage.
+Origin: <unknown>
+
+<bound method _AnsibleLazyTemplateDict.items of {'a': 1}>
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error rendering template: Type 'method' is unsupported for variable storage."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

@@ -4397,6 +4397,11 @@ module Krikri
       if cause.is_a?(TemplateRenderUndefinedError)
         err.template_origin = cause.template_path
       end
+      # The bound-method storage refusal's repr rides the wrapper so the
+      # chain's innermost record can print it (issue #2806).
+      if (method = cause.as?(UndefinedVariableError)) && (repr = method.method_storage_repr)
+        err.method_storage_repr = repr
+      end
       # A failed lookup plugin LOAD only splits its reason into an
       # Origin-less innermost stanza when the plugin's own load error
       # carried a cause ansible's Display can walk: a plugin file whose
@@ -5915,6 +5920,20 @@ module Krikri
                       origin_context_block(vault_origin.path, File.read_lines(vault_origin.path), vault_origin.line, vault_origin.column)
       end
 
+      # A bound method reaching variable storage fails the way ansible's
+      # conversion does, and real chains it one level deeper than the plain
+      # "Error rendering template: ..." shapes: the params stanza shortens
+      # to "Error while resolving value for 'K': Error rendering template."
+      # and the cause record is the storage message under a position-less
+      # `Origin: <unknown>` plus the method's repr (live-verified vs 2.21.6,
+      # issue #2806).
+      method_cause = nil
+      if (m = msg.match(/\AError while resolving value for '([^']+)': Error rendering template: Type 'method' is unsupported for variable storage\.\z/)) &&
+         (repr = ex.method_storage_repr)
+        l3 = "Error while resolving value for '#{m[1]}': Error rendering template."
+        method_cause = "Type 'method' is unsupported for variable storage.\nOrigin: <unknown>\n\n#{repr}"
+      end
+
       # A lookup('template') file that READ an undefined variable splits
       # the same way: real renders the file through its strict engine, so
       # the params stanza shortens to "Error while resolving value for
@@ -6065,7 +6084,7 @@ module Krikri
       # which the message alone cannot always name.
       mapping_key_pos : {Int32, Int32}? = nil
       mapping_val_stanza : String? = nil
-      if chain_stanza.nil? && template_miss_cause.nil? &&
+      if chain_stanza.nil? && template_miss_cause.nil? && method_cause.nil? &&
          (pm = msg.match(/\AError while resolving value for '([^']+)': (.*)\z/m))
         param_key = pm[1]
         inner_msg = pm[2]
@@ -6132,6 +6151,12 @@ module Krikri
           io << "\n<<< caused by >>>\n\n"
           io << vault_cause
           io << "\n"
+        elsif method_cause
+          io << "\n<<< caused by >>>\n\n"
+          io << method_cause
+          # The method's repr is the record's last line and real leaves a
+          # blank line before the fatal dump (issue #2806).
+          io << "\n\n"
         elsif template_miss_cause
           io << "\n<<< caused by >>>\n\n"
           io << template_miss_cause
