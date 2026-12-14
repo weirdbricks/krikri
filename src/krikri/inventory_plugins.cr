@@ -393,7 +393,13 @@ module Krikri
         hosts.each do |host|
           matched = condition_list.any? do |condition|
             begin
-              ConditionalEvaluator.evaluate(condition, host.vars, raise_undefined: strict)
+              constructed_group_condition(condition, host.vars, strict)
+            rescue ex : ConstructedError
+              # real's own message is the conditional rejection itself; its
+              # "Error while evaluating conditional" wrapper only covers a
+              # template that failed to render.
+              raise ConstructedError.new("Could not add host #{host.name} to group #{group_name}: #{ex.message}") if strict
+              false
             rescue ex
               if strict
                 raise ConstructedError.new(
@@ -406,6 +412,27 @@ module Krikri
           inventory.get_or_create_group(group_name).add_host(host) if matched
         end
       end
+    end
+
+    # One `groups` clause through real's evaluate_conditional, which rejects
+    # the shapes this plugin must never render away (issue #2807): an empty
+    # clause, a condition whose delimiters span the WHOLE value (real renders
+    # it, then refuses the untrusted rendered string as an expression), and
+    # delimiters anywhere else (real compiles the raw text as a Jinja
+    # expression, so it is a syntax error). A one-span `{{ ... }}` clause is
+    # left to ConditionalEvaluator, which renders it without re-evaluating
+    # the rendered string as an expression.
+    private def self.constructed_group_condition(condition : String, vars : Hash(String, JSON::Any), strict : Bool) : Bool
+      if ConditionalEvaluator.empty_conditional?(condition)
+        raise ConstructedError.new(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
+      end
+      if ConditionalEvaluator.multi_span_template_conditional?(condition)
+        raise ConstructedError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+      end
+      if message = ConditionalEvaluator.template_delimiter_error(condition)
+        raise ConstructedError.new(message)
+      end
+      ConditionalEvaluator.evaluate(condition, vars, raise_undefined: strict)
     end
 
     # One `keyed_groups` entry with its options already defaulted.
@@ -516,6 +543,12 @@ module Krikri
     # skipped for that host.
     private def self.keyed_group_key(host : Host, key_expr : String?) : JSON::Any?
       return nil unless key_expr
+      # Real evaluates the key as a bare Jinja expression (_compose), so a
+      # `{{ ... }}` wrapper is the delimiter syntax error, never a template
+      # to render (issue #2807).
+      if message = ConditionalEvaluator.expression_template_delimiter_error(key_expr)
+        raise ConstructedError.new(message)
+      end
       if found = resolve_var_path(host.vars, key_expr)
         return found
       end
@@ -663,7 +696,8 @@ module Krikri
     # `compose`: map of host var name to a Jinja-like expression (string,
     # or list - rendered element-wise). A failing expression skips the var
     # under the default strict: false and fails the source under
-    # strict: true, which is what real's _set_composite_vars does.
+    # strict: true, which is what real's _set_composite_vars does; an
+    # expression wrapped in template delimiters is one of those failures.
     private def self.apply_compose(hosts : Array(Host), compose : YAML::Any, strict : Bool) : Nil
       return unless compose_hash = compose.as_h?
 
@@ -674,6 +708,14 @@ module Krikri
                         else
                           [expression.as_s?]
                         end
+          # Real's _compose hands the value to Templar.evaluate_expression,
+          # which parses a bare Jinja expression: a `{{ ... }}` wrapper is a
+          # syntax error there, never a template to render, so the var is
+          # skipped (strict: false) or the source fails (issue #2807).
+          if rejected = expressions.compact_map { |item| item.try { |text| ConditionalEvaluator.expression_template_delimiter_error(text) } }.first?
+            raise ConstructedError.new("Could not set #{var_name} for host #{host.name}: #{rejected}") if strict
+            next
+          end
           rendered_values = expressions.map { |item| render_compose_value(host, item) }
           if strict && (failed = rendered_values.index(&.nil?))
             raise ConstructedError.new(

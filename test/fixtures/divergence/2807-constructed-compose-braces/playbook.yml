@@ -1,0 +1,8 @@
+- hosts: all
+  gather_facts: false
+  order: sorted
+  tasks:
+    - debug:
+        var: made
+    - debug:
+        var: group_names

@@ -303,6 +303,28 @@ module Krikri
       "Syntax error in expression. Template delimiters are not supported in expressions: #{suffix}"
     end
 
+    # The composed message for an expression compiled as a bare Jinja
+    # EXPRESSION rather than as a conditional: the inventory `constructed`
+    # plugin's compose values and keyed_groups `key` go through
+    # Templar.evaluate_expression (_compose), which never takes the
+    # conditional all-template path - so even a value that is ONE whole
+    # `{{ }}` template is the same delimiter syntax error there (issue
+    # #2807). Same Jinja parse tail as #template_delimiter_error, whose
+    # all-template exclusion must not apply here. `{% %}`/`{# #}` are
+    # rejected with the sentence alone: their parse message is
+    # position/content-dependent and not emulated.
+    def self.expression_template_delimiter_error(expression : String) : String?
+      stripped = expression.strip
+      if start = outside_quotes_open_braces_index(stripped)
+        suffix = stripped.index("}}", start) ? "expected token ':', got '}'" : "unexpected end of template, expected ':'."
+        return "Syntax error in expression. Template delimiters are not supported in expressions: #{suffix}"
+      end
+      if stripped.includes?("{%") || stripped.includes?("{#")
+        return "Syntax error in expression. Template delimiters are not supported in expressions"
+      end
+      nil
+    end
+
     # Ansible's create_template_error appends the delimiter sentence to
     # EVERY expression syntax error whose raw expression merely CONTAINS a
     # template start string: its gate is is_possibly_template, a

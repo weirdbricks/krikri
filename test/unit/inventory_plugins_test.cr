@@ -475,6 +475,72 @@ describe Krikri::InventoryPlugins do
       end
     end
 
+    it "skips a compose value wrapped in template delimiters under strict: false" do
+      doc = yaml_doc("plugin: constructed\ncompose:\n  made: '{{ instance_type }}'\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      inventory.hosts["web1"].vars.has_key?("made").must_equal(false)
+    end
+
+    it "fails a compose value wrapped in template delimiters under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ncompose:\n  made: '{{ instance_type }}'\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not set made for host web1: Syntax error in expression. Template delimiters are not supported in expressions") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "skips a keyed_group key wrapped in template delimiters under strict: false" do
+      doc = yaml_doc("plugin: constructed\nkeyed_groups:\n  - key: '{{ instance_type }}'\n    prefix: k\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      inventory.groups.keys.must_equal(["all", "ungrouped"])
+    end
+
+    it "fails a keyed_group key wrapped in template delimiters under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\nkeyed_groups:\n  - key: '{{ instance_type }}'\n    prefix: k\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not generate group for host web1 from {{ instance_type }} entry: " \
+        "Syntax error in expression. Template delimiters are not supported in expressions") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "skips a whole-template groups condition under strict: false" do
+      doc = yaml_doc("plugin: constructed\ngroups:\n  g1: '{{ instance_type }}'\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      inventory.groups.keys.must_equal(["all", "ungrouped"])
+    end
+
+    it "skips a groups condition mixing delimiters with a bare expression" do
+      doc = yaml_doc("plugin: constructed\ngroups:\n  g1: \"{{ instance_type }} == 't3.micro'\"\n")
+      inventory = Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      inventory.groups.keys.must_equal(["all", "ungrouped"])
+    end
+
+    it "fails a groups condition mixing delimiters with a bare expression under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: \"{{ instance_type }} == 't3.micro'\"\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not add host web1 to group g1: Syntax error in expression. Template delimiters are not supported in expressions: " \
+        "expected token ':', got '}'") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "fails a multi-span groups condition as an untrusted expression" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: \"{{ 'a' }}{{ 'b' }}\"\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not add host web1 to group g1: Encountered untrusted template or expression.") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
+    it "fails an empty groups condition under strict: true" do
+      doc = yaml_doc("plugin: constructed\nstrict: true\ngroups:\n  g1: ''\n")
+      assert_raises_message(Krikri::InventoryPlugins::ConstructedError,
+        "Could not add host web1 to group g1: Empty conditional expressions are not allowed.") do
+        Krikri::InventoryPlugins.apply_constructed_options(inventory_with_host, doc)
+      end
+    end
+
     it "refuses a non-string scalar key the way real does" do
       inventory = inventory_with_host
       inventory.hosts["web1"].vars["num"] = JSON::Any.new(5_i64)
