@@ -4495,10 +4495,10 @@ module Krikri
     # _dump_results(indent=4, sort_keys=True) - real minimal-callback JSON
     # dump shape.
     private def self.dump_pretty(result : JSON::Any) : String
-      text = Krikri.unquote_bigint_json(VariableSubstitutor::FilterCore.sort_json_keys(result).to_pretty_json("    "))
-      # json.dumps stringifies a non-string dict key, so a marked integer
-      # key prints quoted on the wire (issue #2770).
-      Krikri.unquote_key_marker_json(text)
+      # A bigint marker prints bare, and json.dumps stringifies a non-string
+      # dict key, so a marked int/bool/None/float key prints quoted
+      # (issues #2770, #2801).
+      Krikri.wire_json(VariableSubstitutor::FilterCore.sort_json_keys(result).to_pretty_json("    "))
     end
 
     # Python json.dumps' compact shapes: separators (", "/": ") when no
@@ -4542,7 +4542,7 @@ module Krikri
         io << '{'
         raw.each_with_index do |(key, item), index|
           io << item_sep if index > 0
-          (Krikri.key_marker_int_digits(key) || key).to_json(io)
+          (Krikri.key_marker_str(key) || key).to_json(io)
           io << ": "
           dump_compact_io(item, io, item_sep)
         end
@@ -4683,7 +4683,7 @@ module Krikri
         end
         io << "{\n"
         raw.keys.sort.each_with_index do |key, idx|
-          io << pad << (Krikri.key_marker_int_digits(key) || key).to_json << ": "
+          io << pad << (Krikri.key_marker_str(key) || key).to_json << ": "
           pretty_json_write(raw[key], io, depth + 1)
           io << ",\n" if idx < raw.size - 1
         end
@@ -4859,7 +4859,10 @@ module Krikri
     def self.python_repr(value : JSON::Any) : String
       case raw = value.raw
       when Hash(String, JSON::Any)
-        inner = raw.map { |k, v| "#{python_repr_string(k)}: #{python_repr(v)}" }.join(", ")
+        # A marked key is a Python scalar the string-keyed model had to
+        # encode - repr prints it bare (1, True, None), not quoted
+        # (issues #2770, #2801).
+        inner = raw.map { |k, v| "#{Krikri.key_marker_repr(k) || Krikri.bigint_digits(k) || python_repr_string(k)}: #{python_repr(v)}" }.join(", ")
         "{#{inner}}"
       when Array(JSON::Any)
         "[" + raw.map { |v| python_repr(v) }.join(", ") + "]"
@@ -4938,7 +4941,10 @@ module Krikri
     private def self.python_json_value(value : JSON::Any) : String
       case raw = value.raw
       when Hash(String, JSON::Any)
-        "{#{raw.to_a.sort_by(&.[0]).map { |k, v| %("#{k}": #{python_json_value(v)}) }.join(", ")}}"
+        # json.dumps stringifies a non-string dict key before sorting, so a
+        # marked key orders and prints by its Python text (issue #2801).
+        pairs = raw.to_a.sort_by { |(k, _)| Krikri.key_marker_str(k) || k }
+        "{#{pairs.map { |k, v| %("#{Krikri.key_marker_str(k) || k}": #{python_json_value(v)}) }.join(", ")}}"
       when Array(JSON::Any)
         "[#{raw.map { |item| python_json_value(item) }.join(", ")}]"
       when Nil

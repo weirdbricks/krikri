@@ -217,13 +217,13 @@ module Krikri
     # at all - LocalExecutor's #704 rule, so a wrapper that ran is never
     # reclassified as a spawn failure.
     private def run_wrapper(payload : Hash(String, JSON::Any)) : JSON::Any?
-      # unquote_bigint_json: a bigint marker must reach the plugin as a
+      # wire_json: a bigint marker must reach the plugin as a
       # real Python int, the way Ansible passes its own int objects.
       # ControllerPython retries an interpreter that answered "ansible is
       # not importable" under the one ansible-playbook itself runs under
       # (issue #778: the plain python3 on PATH need not have ansible).
       captured = ControllerPython.run_wrapper(python_executable, WRAPPER,
-        Krikri.unquote_bigint_json(payload.to_json))
+        Krikri.wire_json(payload.to_json))
       return nil unless captured
       return nil unless captured[:status].success?
 
@@ -275,9 +275,9 @@ module Krikri
       end
       begin
         input = process.input.as(IO)
-        # unquote_bigint_json, same rationale as run_wrapper: the task
+        # wire_json, same rationale as run_wrapper: the task
         # args the plugin receives must carry real ints, not markers.
-        input.puts(Krikri.unquote_bigint_json(payload.to_json))
+        input.puts(Krikri.wire_json(payload.to_json))
         input.flush
         while (line = process.output.gets)
           # BigJson, not JSON.parse: a protocol line carrying an integer
@@ -314,10 +314,10 @@ module Krikri
       rescue ex
         {"error" => JSON::Any.new(ex.message.to_s)}
       end
-      # unquote_bigint_json: the dispatched module's result (a JSON::Any
+      # wire_json: the dispatched module's result (a JSON::Any
       # tree that can carry bigint-marked strings from its own wide-int
       # output) must reach the waiting plugin as real Python ints.
-      Krikri.unquote_bigint_json(({"__krikri__" => JSON::Any.new(true)}.merge(reply)).to_json)
+      Krikri.wire_json(({"__krikri__" => JSON::Any.new(true)}.merge(reply)).to_json)
     end
 
     # The controller-side wrapper: imports the plugin file, finds its

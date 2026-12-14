@@ -1019,6 +1019,10 @@ module Krikri
       # round trip; the controller's parse would mangle them into U+FFFD
       # instead, so twin-encode the finished wire text itself too (valid
       # text is untouched - issue #1811).
+      # Deliberately NOT wire_json: a marker key in this result is a
+      # controller-side action plugin's own Python dict (set_fact's fact
+      # value), which real ansible keeps typed; the display/filter
+      # renderers decode it, so stringifying it here would lose the type.
       json = Krikri.unquote_bigint_json(run_and_capture_result)
       json.valid_encoding? ? json : Krikri::SurrogateEscape.decode(json.to_slice)
     end

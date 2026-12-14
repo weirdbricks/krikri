@@ -263,7 +263,7 @@ module Krikri
         # marker through the bigint-aware parse. The digits land inside
         # the envelope's payload string, which is where ansible keeps
         # them in its own entry.
-        payload = Krikri.unquote_bigint_json(facts.to_json).to_s
+        payload = Krikri.wire_json(facts.to_json)
         write_atomically(path) { |io| io.write({PAYLOAD_KEY => payload}.to_json.to_slice) }
       end
     rescue

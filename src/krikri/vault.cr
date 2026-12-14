@@ -2,6 +2,7 @@ require "openssl"
 require "openssl/hmac"
 require "json"
 require "yaml"
+require "krikri-jinja/krikri_jinja"
 
 module Krikri
   # Vault - Ansible Vault (AES256) encrypt/decrypt.
@@ -190,22 +191,28 @@ module Krikri
     # happily parses as a bool-keyed dict and Jinja2 happily indexes with
     # `dict[some_bool_expression]`. JSON has no non-string-key concept at
     # all, so krikri-playbook's own JSON::Any-based variable
-    # representation stringifies the key ("true"/"false") instead -
-    # meaning a role that then indexes such a dict with a boolean
-    # expression needs that same "true"/"false" stringification applied
-    # at lookup time too (see VariableLookup's own dotted/bracket-index
-    # handling). Found benchmarking robertdebock.tailscale's own
-    # `tailscale_sysctl_file`/`tailscale_command` vars, both keyed by a
-    # bare boolean - the crash happened at PARSE time, before any task
-    # ran, taking down the entire playbook.
-    def self.yaml_value_to_json(value : YAML::Any) : JSON::Any
+    # representation encodes the key instead. Found benchmarking
+    # robertdebock.tailscale's own `tailscale_sysctl_file`/
+    # `tailscale_command` vars, both keyed by a bare boolean - the crash
+    # happened at PARSE time, before any task ran, taking down the entire
+    # playbook.
+    #
+    # *typed_keys* keeps a Python scalar key's type the way the engine
+    # encodes a dict literal's non-string key (issue #2801): Python's
+    # loader turns an unquoted `1:` into an int and `true:` into True, so
+    # dict2items reports the int and to_yaml dumps it bare. Variable values
+    # ask for that; module arguments keep plain strings, the same JSON text
+    # json.dumps writes for a non-string key.
+    def self.yaml_value_to_json(value : YAML::Any, typed_keys : Bool = false) : JSON::Any
       case raw = value.raw
       when Hash
         result = Hash(String, JSON::Any).new
-        raw.each { |k, v| result[stringify_yaml_key(k)] = yaml_value_to_json(v) }
+        raw.each do |k, v|
+          result[yaml_key_text(k, typed_keys)] = yaml_value_to_json(v, typed_keys)
+        end
         JSON::Any.new(result)
       when Array
-        JSON::Any.new(raw.map { |item| yaml_value_to_json(item) })
+        JSON::Any.new(raw.map { |item| yaml_value_to_json(item, typed_keys) })
       when Float64
         # Crystal's Float64#to_json raises JSON::Error for NaN/infinite
         # floats ("Infinity not allowed in JSON"), which aborted the whole
@@ -226,6 +233,27 @@ module Krikri
       else
         key.to_s
       end
+    end
+
+    # A variable mapping key as the engine's key marker: the Python scalar
+    # types YAML resolves (int, bool, None, float, and a too-wide int
+    # literal from yaml_bigint.cr) keep their type the way a dict literal
+    # in a template does (KrikriJinja.dict_key is that same encoding, so
+    # `d[1]` and `{% for %}` see one convention). Dates and containers have
+    # no Python JSON key form here and keep their previous text. Public
+    # because the from_yaml filter loads documents into the same variable
+    # world and must type their keys the same way.
+    def self.yaml_key_text(key : YAML::Any, typed_keys : Bool) : String
+      return stringify_yaml_key(key) unless typed_keys
+      scalar = case raw = key.raw
+               when Nil     then JSON::Any.new(nil)
+               when Bool    then JSON::Any.new(raw)
+               when Int64   then JSON::Any.new(raw)
+               when Float64 then JSON::Any.new(raw)
+               when String  then JSON::Any.new(raw)
+               else              return stringify_yaml_key(key)
+               end
+      KrikriJinja.dict_key(KrikriJinja.from_json_any(scalar))
     end
 
     def self.decrypt(content : String, password : String) : String
