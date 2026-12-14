@@ -1,0 +1,108 @@
+
+PLAY [config lookup for an undefined option] ***********************************
+
+TASK [unknown global option] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_NOT_A_SETTING'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: unknown global option
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: unknown global option
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_NOT_A_SETTING'.
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: unknown global option
+10       debug:
+11         msg: "{{ lookup('config', 'NOPE_NOT_A_SETTING') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_NOT_A_SETTING'."}
+...ignoring
+
+TASK [plugin-scoped option without the plugin kwargs] **************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'remote_tmp'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       ignore_errors: true
+13
+14     - name: plugin-scoped option without the plugin kwargs
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13
+14     - name: plugin-scoped option without the plugin kwargs
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'remote_tmp'.
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: plugin-scoped option without the plugin kwargs
+15       debug:
+16         msg: "{{ lookup('config', 'remote_tmp') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'remote_tmp'."}
+...ignoring
+
+TASK [every term is validated before any value is returned] ********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_X'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18
+19     - name: every term is validated before any value is returned
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18
+19     - name: every term is validated before any value is returned
+20       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_X'.
+Origin: <WORK>/playbook.yml:21:14
+
+19     - name: every term is validated before any value is returned
+20       debug:
+21         msg: "{{ lookup('config', 'COLOR_OK', 'NOPE_X', wantlist=True) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_X'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

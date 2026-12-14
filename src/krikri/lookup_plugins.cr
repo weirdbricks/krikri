@@ -68,25 +68,51 @@ module Krikri
     # string. *plugin_kwargs carries the call's `key=value`
     # keyword arguments (strings already unquoted) - `remote_tmp` is only
     # resolvable as a plugin-scoped option (plugin_type/plugin_name), so a
-    # bare `lookup('config', 'remote_tmp')` with no plugin kwargs stays on
-    # the unknown-option "" fallback rather than inventing a value real
-    # rejects with "No config definition exists".
+    # bare `lookup('config', 'remote_tmp')` with no plugin kwargs fails with
+    # real's own "No config definition exists" (issue #2755) rather than
+    # inventing a value.
     def self.ansible_config_typed_value(name : String, plugin_kwargs : Hash(String, String) = {} of String => String) : JSON::Any
       key = name.upcase
-      if key == "REMOTE_TMP" && !plugin_kwargs.empty?
+      plugin_type = plugin_kwargs["plugin_type"]?.try(&.strip).presence
+      plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
+      # Real's plugin-scoped lookup refuses half a plugin identity before it
+      # looks anything up ("Both plugin_type and plugin_name are required,
+      # cannot use one without the other.").
+      if plugin_type.nil? != plugin_name.nil?
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'config' failed: Both plugin_type and plugin_name are required, cannot use one without the other."
+        )
+      end
+      if key == "REMOTE_TMP" && plugin_type
         # 'remote_tmp' is NOT a global ansible.cfg option (real's config
         # lookup fails with "No config definition exists for 'remote_tmp'"
-        # when no plugin kwargs are given) - it only exists per
+        # unless plugin_type/plugin_name are given) - it only exists per
         # connection/shell plugin, and every shell plugin's default is the
         # same unexpanded '~/.ansible/tmp' (buluma.multi queries the sh
-        # shell plugin's). Resolved only when the call carries plugin
-        # kwargs, so the bare form keeps the unknown-option "" fallback;
-        # same resolution the shell plugin's own option follows (env >
-        # default; krikri has no ansible.cfg parser to consult the ini key
-        # in between).
+        # shell plugin's). Same resolution the shell plugin's own option
+        # follows (env > default; krikri has no ansible.cfg parser to
+        # consult the ini key in between).
         return JSON::Any.new(ENV["ANSIBLE_REMOTE_TMP"]? || ENV["ANSIBLE_REMOTE_TEMP"]? || "~/.ansible/tmp")
       end
-      raw = (default_colors[key]? || default_general[key]?) || ENV["ANSIBLE_#{key}"]? || ""
+      # A name the tables know but whose value is unset is still a real
+      # definition (BOOLEAN_CONFIG_DEFAULTS' HOST_KEY_CHECKING has no raw
+      # value and answers its declared default).
+      raw = default_colors[key]? || default_general[key]? || ENV["ANSIBLE_#{key}"]?
+      known = !raw.nil? || PATHSPEC_CONFIG_OPTIONS.includes?(key) ||
+              BOOLEAN_CONFIG_DEFAULTS.has_key?(key) || INTEGER_CONFIG_OPTIONS.includes?(key)
+      unless known
+        # Real's config manager raises AnsibleUndefinedConfigEntry for a name
+        # no config definition covers, which the plugin's wrapper reports as
+        # "The lookup plugin 'config' failed: No config definition exists for
+        # '<name>'." (issue #2755: krikri answered "" for a typo'd option, a
+        # value indistinguishable from a defined empty setting). Only the
+        # option subset modeled above is a definition here, so anything else
+        # fails exactly like real.
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'config' failed: No config definition exists for #{config_option_label(name, plugin_kwargs)}."
+        )
+      end
+      raw ||= ""
       if PATHSPEC_CONFIG_OPTIONS.includes?(key)
         JSON::Any.new(raw.split(':').reject(&.empty?).map { |part| JSON::Any.new(expand_home(part.strip)) })
       elsif (boolean_default = BOOLEAN_CONFIG_DEFAULTS[key]?)
@@ -96,6 +122,21 @@ module Krikri
       else
         JSON::Any.new(raw)
       end
+    end
+
+    # ansible-core's own config label (config/manager.py's _get_config_label):
+    # the option name repr, plus the plugin's name and type when the lookup
+    # carried plugin_type/plugin_name kwargs. The unknown-option failure
+    # names exactly this, so a plugin-scoped typo keeps real's wording.
+    private def self.config_option_label(name : String, plugin_kwargs : Hash(String, String)) : String
+      label = "'#{name}'"
+      plugin_type = plugin_kwargs["plugin_type"]?.try(&.strip).presence
+      return label unless plugin_type
+      label += " for"
+      if plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
+        label += " '#{plugin_name}'"
+      end
+      label + " #{plugin_type} plugin"
     end
 
     # Ansible's file-family lookups run the term through os.path.expanduser

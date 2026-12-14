@@ -1,0 +1,22 @@
+# issue #2755: a config lookup for a name no config definition covers
+# (NOPE_NOT_A_SETTING, and 'remote_tmp' without plugin kwargs, which is not
+# a global ansible.cfg option either) must fail the task, where krikri
+# answered "" (indistinguishable from a defined empty setting).
+- name: config lookup for an undefined option
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: unknown global option
+      debug:
+        msg: "{{ lookup('config', 'NOPE_NOT_A_SETTING') }}"
+      ignore_errors: true
+
+    - name: plugin-scoped option without the plugin kwargs
+      debug:
+        msg: "{{ lookup('config', 'remote_tmp') }}"
+      ignore_errors: true
+
+    - name: every term is validated before any value is returned
+      debug:
+        msg: "{{ lookup('config', 'COLOR_OK', 'NOPE_X', wantlist=True) }}"
+      ignore_errors: true
