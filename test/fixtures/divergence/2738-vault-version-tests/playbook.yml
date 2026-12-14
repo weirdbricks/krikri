@@ -1,0 +1,51 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    anone: null
+    adict: {"a": 1}
+  tasks:
+    # A header prefix alone is not an armored envelope.
+    - name: vault_encrypted on a trailing garbage header
+      ansible.builtin.debug:
+        msg: "{{ '$ANSIBLE_VAULT;1.1;AES256;x' is vault_encrypted }}"
+
+    - name: vault_encrypted on a bare header
+      ansible.builtin.debug:
+        msg: "{{ '$ANSIBLE_VAULT;1.1;AES256' is vault_encrypted }}"
+
+    - name: vault_encrypted on the bare prefix
+      ansible.builtin.debug:
+        msg: "{{ '$ANSIBLE_VAULT' is vault_encrypted }}"
+
+    # The task-argument shape.
+    - name: version test on a null operand in a task argument
+      ansible.builtin.debug:
+        msg: "{{ anone is version('1') }}"
+      ignore_errors: true
+
+    - name: version test on a container operand in a task argument
+      ansible.builtin.debug:
+        msg: "{{ adict is version('1') }}"
+      ignore_errors: true
+
+    # The .j2 template shape.
+    - name: version test on a null operand in a template file
+      ansible.builtin.template:
+        src: t_none.j2
+        dest: out_none.txt
+      ignore_errors: true
+
+    - name: version test on a container operand in a template file
+      ansible.builtin.template:
+        src: t_dict.j2
+        dest: out_dict.txt
+      ignore_errors: true
+
+    - name: vault_encrypted in a template file
+      ansible.builtin.template:
+        src: t_vault.j2
+        dest: out_vault.txt
+
+    - name: rendered vault_encrypted template result
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', 'out_vault.txt') | trim }}"

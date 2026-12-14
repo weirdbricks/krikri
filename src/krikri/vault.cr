@@ -92,11 +92,18 @@ module Krikri
       @@password
     end
 
-    # True if `content` looks like an Ansible Vault-armored file/string
-    # (starts with the "$ANSIBLE_VAULT;" header), independent of whether
-    # its cipher/version are ones we actually support.
+    # A whole armored envelope, not merely a leading prefix: the
+    # "$ANSIBLE_VAULT;<major>.<minor>;<cipher>" header line (1.2 may also
+    # carry a vault id after the cipher), a newline, then nothing but hex
+    # body lines. ansible-core 2.21.6's vault_encrypted test full-matches
+    # the envelope, so `$ANSIBLE_VAULT;1.1;AES256;x` is False there while a
+    # prefix check called it True - the divergence pinned by issue #2738.
+    ENVELOPE_PATTERN = /\A\$ANSIBLE_VAULT;\d+\.\d+;[A-Z0-9]+(?:;[^\r\n;]*)?\r?\n[0-9a-fA-F\r\n]*\z/
+
+    # True if `content` is an Ansible Vault-armored file/string, whatever
+    # its cipher/version are (decrypt() is what validates those).
     def self.encrypted?(content : String) : Bool
-      content.starts_with?(HEADER_PREFIX)
+      !!(content =~ ENVELOPE_PATTERN)
     end
 
     # Decrypts `content` if it's vault-encrypted (using the configured
