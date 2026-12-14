@@ -14,35 +14,46 @@ require "digest/md5"
 # then answers "Shared connection ... closed." instead of dialing. That
 # is reproduced here with a stub `ansible_ssh_executable` (no sshd, no
 # network): the invocation shape that fails FIRST prints the real connect
-# error, the ones after it the mux notice. Both masking layers are
-# covered because they are two separate first dials:
+# error, the ones after it the mux notice. A module task's first remote
+# operation is a plugin-staging round trip, so the masking has two
+# separate first dials:
 #
-# - cold: the plugin-staging listing (`bash -s`) is the first dial, and
-#   the upload's rsync/scp retries used to supply the masked text.
+# - cold: the staging listing (`bash -s`) is the first dial, and the
+#   upload's rsync/scp retries used to supply the masked text.
 # - warm: a plugin-state record makes the resident daemon's spawn the
 #   first dial; its stderr used to be closed, so the one-shot fallback's
 #   mux notice stood in for the real error.
+#
+# `raw:` needs its own case: since issue #2795 it runs its command over
+# the connection instead of staging a plugin, so the command dial is its
+# first and only one - and ssh's own error still has to come through
+# rather than any later dial's notice.
 private TRANSPORT_DETAIL_PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private TRANSPORT_DETAIL_BINARY       = File.join(TRANSPORT_DETAIL_PROJECT_ROOT, "bin", "krikri-playbook")
-private TRANSPORT_DETAIL_PLUGIN       = File.join(TRANSPORT_DETAIL_PROJECT_ROOT, "bin", "plugins", "shell")
+private TRANSPORT_DETAIL_PLUGIN       = File.join(TRANSPORT_DETAIL_PROJECT_ROOT, "bin", "plugins", "command")
 private TRANSPORT_DETAIL_HOST         = "192.0.2.1"
 private TRANSPORT_DETAIL_ERROR        = "ssh: connect to host #{TRANSPORT_DETAIL_HOST} port 22: Connection refused"
 private TRANSPORT_DETAIL_MUX          = "Shared connection to #{TRANSPORT_DETAIL_HOST} closed."
+private TRANSPORT_DETAIL_MODULE_TASK  = "ansible.builtin.command: \"true\""
+private TRANSPORT_DETAIL_RAW_COMMAND  = "echo hi"
 
 # The transfer stubs plus an ssh stub: `--daemon` spawns answer
-# *daemon_stderr*, the staging listing (`bash -s`) answers
-# *list_stderr*, and everything else (rsync's/scp's child ssh) answers
-# the mux notice a dead master leaves behind. Returns the ssh stub path.
-private def transport_detail_stubs(dir : String, daemon_stderr : String, list_stderr : String) : String
+# *daemon_stderr*, the staging listing (`bash -s`) answers *list_stderr*,
+# a raw command dial answers *raw_stderr* when one is given, and anything
+# else (a later dial over a dead master's socket) answers the mux notice.
+# Returns the ssh stub path.
+private def transport_detail_stubs(dir : String, daemon_stderr : String, list_stderr : String,
+                                   raw_stderr : String? = nil) : String
   ssh = File.join(dir, "ssh-stub")
-  File.write(ssh, <<-SH)
-    #!/bin/sh
-    case "$*" in
-      *--daemon*) echo "#{daemon_stderr}" >&2; exit 255 ;;
-      *"bash -s"*) echo "#{list_stderr}" >&2; exit 255 ;;
-      *) echo "#{TRANSPORT_DETAIL_MUX}" >&2; exit 255 ;;
-    esac
-    SH
+  branches = [
+    "*--daemon*) echo \"#{daemon_stderr}\" >&2; exit 255 ;;",
+    "*\"bash -s\"*) echo \"#{list_stderr}\" >&2; exit 255 ;;",
+  ]
+  if raw_stderr
+    branches << "*\"#{TRANSPORT_DETAIL_RAW_COMMAND}\"*) echo \"#{raw_stderr}\" >&2; exit 255 ;;"
+  end
+  branches << "*) echo \"#{TRANSPORT_DETAIL_MUX}\" >&2; exit 255 ;;"
+  File.write(ssh, "#!/bin/sh\ncase \"$*\" in\n  #{branches.join("\n  ")}\nesac\n")
   File.chmod(ssh, 0o755)
   {"rsync", "scp"}.each do |name|
     path = File.join(dir, name)
@@ -52,7 +63,8 @@ private def transport_detail_stubs(dir : String, daemon_stderr : String, list_st
   ssh
 end
 
-private def transport_detail_case(dir : String, ssh : String) : Nil
+private def transport_detail_case(dir : String, ssh : String,
+                                  task : String = TRANSPORT_DETAIL_MODULE_TASK) : Nil
   File.write(File.join(dir, "inventory.ini"), <<-INI)
     local ansible_connection=local
     target ansible_connection=ssh ansible_host=#{TRANSPORT_DETAIL_HOST} ansible_user=root ansible_ssh_executable=#{ssh} ansible_ssh_common_args='-o ConnectTimeout=1'
@@ -61,7 +73,7 @@ private def transport_detail_case(dir : String, ssh : String) : Nil
     - hosts: local
       gather_facts: false
       tasks:
-        - raw: echo hi
+        - #{task}
           delegate_to: target
     YAML
 end
@@ -117,13 +129,28 @@ describe "ssh transport failure detail (issue #1697)" do
     Dir.mkdir_p(File.join(cache, "krikri-playbook"))
     state = {
       "root@#{TRANSPORT_DETAIL_HOST}:" => {
-        "shell"        => Digest::MD5.new.file(TRANSPORT_DETAIL_PLUGIN).hexfinal,
+        "command"      => Digest::MD5.new.file(TRANSPORT_DETAIL_PLUGIN).hexfinal,
         "_verified_at" => Time.utc.to_unix.to_s,
       },
     }
     File.write(File.join(cache, "krikri-playbook", "plugin-state.json"), state.to_json)
 
     text, exit_code = run_transport_detail_case(dir, dir, cache)
+    assert_transport_detail(text, exit_code)
+  end
+
+  it "reports a raw command dial's ssh error, not a later dial's mux close notice" do
+    skip "bin/krikri-playbook and plugin binaries not built (run ./build.sh first)" unless File.exists?(TRANSPORT_DETAIL_BINARY) && File.exists?(TRANSPORT_DETAIL_PLUGIN)
+    dir = PluginSpecHelper.tmp_path("transport-detail-raw")
+    FileUtils.rm_rf(dir)
+    Dir.mkdir_p(File.join(dir, "home"))
+    # raw stages nothing, so its command dial is the first and only one;
+    # the listing and daemon branches answer the mux notice so a
+    # regression that reintroduced staging for raw fails this case.
+    ssh = transport_detail_stubs(dir, TRANSPORT_DETAIL_MUX, TRANSPORT_DETAIL_MUX, TRANSPORT_DETAIL_ERROR)
+    transport_detail_case(dir, ssh, "raw: #{TRANSPORT_DETAIL_RAW_COMMAND}")
+
+    text, exit_code = run_transport_detail_case(dir, dir, File.join(dir, "cache"))
     assert_transport_detail(text, exit_code)
   end
 end

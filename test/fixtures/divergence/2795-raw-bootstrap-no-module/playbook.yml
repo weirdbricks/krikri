@@ -1,0 +1,5 @@
+- name: raw bootstrap
+  hosts: all
+  gather_facts: false
+  tasks:
+    - ansible.builtin.raw: apt-get update -qq && apt-get install -y -qq libyaml-0-2 libgmp10

@@ -701,6 +701,20 @@ module Krikri
       "ansible.windows.win_command", "ansible.windows.win_shell",
     }
 
+    # raw: is an ACTION plugin with no module side - its run() hands the
+    # command straight to the CONNECTION (ansible/plugins/action/raw.py's
+    # _low_level_execute_command), so real transfers no module and
+    # requires nothing runnable on the target. That is what raw exists
+    # for: bootstrapping a host that cannot run modules yet, e.g.
+    # `raw: apt-get install -y python3` on a bare image (issue #2795).
+    # TaskExecutor dispatches these names over the transport directly
+    # (execute_raw_direct); the MODULE_ALIASES entry below only keeps
+    # name resolution and the shell-shaped argspec working, and
+    # PluginManager's pre-upload pass skips them.
+    RAW_ACTION_MODULES = {
+      "raw", "ansible.builtin.raw", "ansible.legacy.raw",
+    }
+
     # Ansible module aliases - a second FQCN (or bare name) that
     # resolves to the exact same module, not merely a similarly-named
     # one. `systemd_service` was added in ansible-core 2.12 as the
@@ -717,16 +731,12 @@ module Krikri
       "systemd_service"                 => "ansible.builtin.systemd",
       "ansible.builtin.systemd_service" => "ansible.builtin.systemd",
       "ansible.legacy.systemd_service"  => "ansible.builtin.systemd",
-      # raw: has no Ansible-module counterpart of its own in this
-      # codebase - unlike Ansible (whose raw: exists specifically to
-      # run on hosts with no Python interpreter at all, executed straight
-      # over the connection plugin with zero module machinery),
-      # krikri-playbook never ships Python modules to begin with, so
-      # raw:'s only real distinguishing behavior (module-arg-free command
-      # text, same free-form parsing as shell:/command:, already covered
-      # by RAW_COMMAND_MODULES) is already identical to shell:'s. Aliased
-      # straight to the existing shell plugin binary rather than shipping
-      # a near-duplicate one.
+      # raw: has no krikri plugin binary of its own: TaskExecutor runs it
+      # over the connection itself (see RAW_ACTION_MODULES). The alias
+      # keeps the shell-shaped argspec and name resolution working for
+      # the parts of the engine that never reach that dispatch - but a
+      # raw task must never actually upload or execute this binary, or
+      # bootstrapping a host that cannot run modules fails (issue #2795).
       "raw"                 => "ansible.builtin.shell",
       "ansible.builtin.raw" => "ansible.builtin.shell",
       "ansible.legacy.raw"  => "ansible.builtin.shell",

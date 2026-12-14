@@ -3870,7 +3870,9 @@ module Krikri
       # segment at the task's Origin - no "Action failed." middle and no
       # caused-by section (live-verified vs 2.21.6 on debug/assert/
       # template/set_fact/fail/add_host/pause and ansible.posix's
-      # synchronize, issue #2790).
+      # synchronize, issue #2790). Keyed on the message alone, so raw:
+      # (whose action_name is raw while module_name resolved to the shell
+      # alias) renders it the same way (issue #2795).
       if msg.starts_with?("This action (") && msg.ends_with?(") does not support async.")
         return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg))
       end

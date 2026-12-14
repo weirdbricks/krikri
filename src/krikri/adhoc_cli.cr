@@ -462,7 +462,18 @@ module Krikri::AdhocCli
     # to): real's generated ad-hoc task carries the -m key verbatim, and
     # messages naming the action (the async refusal, "Invalid options for
     # ...") print it that way (live-verified vs 2.21.6, issue #2790).
+    # raw: keys on the same as-written name - the alias moved module_name
+    # to ansible.builtin.shell, and both the pre-upload pass and
+    # TaskExecutor's direct raw dispatch use it to keep raw off any plugin
+    # binary (issue #2795).
     task.action_name = module_name
+    # parse_adhoc_params stores a free-form command under `cmd` (the aliased
+    # shell shape), while real's ad-hoc raw puts the whole -a string in
+    # `_raw_params`. This is the same bare-string shape a playbook task gets
+    # (Task#module_args_string_form), so raw's missing-_raw_params crash gate
+    # lets it through and execute_raw_direct reads `cmd`.
+    raw_action = Krikri::PlaybookParser::RAW_ACTION_MODULES.includes?(module_name)
+    task.module_args_string_form = true if raw_action
     task.params = Krikri::PlaybookParser.parse_adhoc_params(resolved_module, module_args)
     task.become = become
     task.become_user = become_user

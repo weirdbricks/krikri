@@ -1,0 +1,17 @@
+
+PLAY [raw bootstrap] ***********************************************************
+
+TASK [ansible.builtin.raw] *****************************************************
+[ERROR]: Task failed: Action failed: non-zero return code
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - ansible.builtin.raw: apt-get update -qq && apt-get install -y -qq libyaml-0-2 libgmp10
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": true, "msg": "non-zero return code", "rc": 100, "stderr": "E: krikri raw bootstrap probe refuses to install anything\n", "stderr_lines": ["E: krikri raw bootstrap probe refuses to install anything"], "stdout": "stub apt-get: update -qq\n", "stdout_lines": ["stub apt-get: update -qq"]}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

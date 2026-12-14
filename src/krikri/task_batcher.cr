@@ -196,27 +196,29 @@ module Krikri
         raw_task?(task)
     end
 
-    # The raw: spellings (bare and qualified) - the one definition of the
-    # set, shared with TaskExecutor's own raw handling. A task's
-    # `action_name` keeps the name as written (raw) while `module_name` is
-    # the alias-resolution target (ansible.builtin.shell), so callers check
+    # The raw: spellings (bare and qualified) - one definition of the set,
+    # owned by the parser and shared with TaskExecutor's own raw handling.
+    # A task's `action_name` keeps the name as written (raw) while
+    # `module_name` is the alias-resolution target
+    # (ansible.builtin.shell), so callers check
     # `action_name || module_name`.
-    RAW_MODULES = {"raw", "ansible.builtin.raw", "ansible.legacy.raw"}
+    RAW_MODULES = PlaybookParser::RAW_ACTION_MODULES
 
     # raw: is an ACTION plugin in real Ansible, not a module: it hands the
     # command text to the connection with a pty and returns the connection's
     # own capture - {rc, stdout, stdout_lines, stderr, stderr_lines} with no
     # command-module keys, failing with "non-zero return code" rather than a
-    # module msg. TaskExecutor::execute_task_once rebuilds exactly that
-    # (shape_raw_result, raw_remote_pty_shape, raw_spawn_failure_shape) for a
-    # solo raw task; a batch script has no pty to capture through and its
-    # members skip that shaping entirely, so a grouped raw reported the shell
-    # plugin's own cmd/start/end/delta result and "Module failed: The command
-    # exited with a non-zero return code." where real printed "Action failed:
-    # non-zero return code" (issue #960, adarnimrod.openwrt-bootstrap's
-    # `raw: opkg update`). Every other raw fidelity fix (issues #490/#631/
-    # #775/#820 - pty stream merge, CRLF, the ssh close notice, TERM) lives
-    # on that solo path too, so raw keeps its own group and always takes it.
+    # module msg. TaskExecutor::execute_task_once runs that over the
+    # transport itself (execute_raw_direct), so no plugin binary is
+    # involved at all - a batch script cannot reproduce the command's own
+    # return code and pty capture through a plugin stub, so a grouped raw
+    # reported the shell plugin's own cmd/start/end/delta result and
+    # "Module failed: The command exited with a non-zero return code."
+    # where real printed "Action failed: non-zero return code" (issue
+    # #960, adarnimrod.openwrt-bootstrap's `raw: opkg update`), and
+    # bootstrapping a host without a runnable plugin failed outright
+    # (issue #2795). raw keeps its own group and always takes the solo
+    # direct path.
     def self.raw_task?(task : Task) : Bool
       RAW_MODULES.includes?(task.action_name || task.module_name)
     end

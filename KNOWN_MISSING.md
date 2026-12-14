@@ -1404,8 +1404,9 @@ because anyone intends to fix them.
   status shapes rather than just the percentages. The task's in-process transcript - which is what
   the real host's pty is emulating - is pinned by the corpus case
   `test/fixtures/divergence/1728-ddilts-change-password-raw-apt/`; krikri's own half of this, giving
-  a remote run a real pty and forwarding its bytes untouched, is what
-  `test/unit/task_executor_raw_pty_shape_test.cr` pins. That case also exposed a local-connection
+  a remote run ssh's real `-tt` pty and forwarding its bytes untouched, is what
+  `test/integration/raw_direct_dispatch_test.cr` pins (the pty primitives the script/shell paths
+  still use live in `test/unit/task_executor_raw_pty_shape_test.cr`). That case also exposed a local-connection
   divergence this issue fixed: the spawned plugins manufactured a controlling terminal for a local
   run, where real keeps only the terminal ansible-playbook itself inherited, so `sudo`'s password
   prompt blocked forever instead of failing - `test/unit/controlling_tty_test.cr` pins both sides.

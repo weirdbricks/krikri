@@ -1146,6 +1146,15 @@ module Krikri
         # the whole run before a single task executed.
         next if task.include_tasks? || task.include_role? || task.include_vars? || task.validate_argument_spec? || task.meta?
 
+        # raw: runs over the connection itself (TaskExecutor's
+        # execute_raw_direct), so it needs no plugin binary on the target
+        # - and uploading one is exactly what breaks its purpose: a host
+        # that cannot run modules yet must still accept
+        # `raw: apt-get install -y python3` (issue #2795). The alias
+        # resolution would otherwise collect the shell binary here and
+        # fail the whole pre-upload pass before any task ran.
+        next if PlaybookParser::RAW_ACTION_MODULES.includes?(task.action_name || task.module_name)
+
         # unavailable_module (see Task's own doc) has no plugin binary by
         # definition - it's unconditionally skipped at run time via
         # when_passes?, so pre-uploading it would crash the same way the

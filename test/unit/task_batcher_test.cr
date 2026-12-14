@@ -615,10 +615,11 @@ describe Krikri::TaskBatcher do
     # adarnimrod.openwrt-bootstrap: a grouped raw printed the shell
     # plugin's own cmd/start/end/delta result as "Module failed: The
     # command exited with a non-zero return code." where real printed
-    # "Action failed: non-zero return code"). execute_task_once rebuilds
-    # that capture for a solo raw task (raw_remote_pty_shape,
-    # raw_spawn_failure_shape), and a batch script has no pty to capture
-    # through - so a raw member must never take the batch transport.
+    # "Action failed: non-zero return code"). execute_task_once runs that
+    # command over the connection itself (execute_raw_direct, issue
+    # #2795), and a batch script cannot reproduce the connection's own
+    # capture or its pty - so a raw member must never take the batch
+    # transport.
     groups = plan_play(<<-YAML)
       - hosts: all
         gather_facts: false
