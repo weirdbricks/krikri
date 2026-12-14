@@ -66,6 +66,76 @@ module Krikri
       merge(inventory, result)
     end
 
+    # One host's two vars-plugin tiers at constructed time: the values the
+    # plugins returned for the host's groups, and the values they returned
+    # for the host itself.
+    alias ConstructedTiers = Hash(String, Tuple(Hash(String, JSON::Any), Hash(String, JSON::Any)))
+
+    # `use_vars_plugins: true` makes real's constructed plugin call the vars
+    # plugins itself - get_vars_from_inventory_sources over
+    # inventory.processed_sources with stage 'all' - while it builds the
+    # variables its compose/groups/keyed_groups expressions read. Only the
+    # plugins whose own `stage` option admits 'all' take part there, so a
+    # plugin pinned to the 'inventory' or 'task' stage contributes nothing to
+    # the expressions (issue #2822). host_group_vars is skipped like every
+    # other pass here: the caller emulates it natively, and it runs AFTER a
+    # legacy plugin inside one source.
+    #
+    # *host_groups* is real's mid-parse host.get_groups() (see
+    # InventoryParser.constructed_host_groups), and only the sources
+    # processed before the constructed file are handed to the plugins.
+    def constructed_tiers(inventory : Inventory,
+                          host_groups : Hash(String, Array(String)),
+                          source_dirs : Array(String),
+                          playbook_dir : String?) : ConstructedTiers?
+      return if inventory.hosts.empty? || source_dirs.empty?
+      files = sources(playbook_dir)
+      return if files.empty?
+
+      # real hands the plugins the directories of absolute
+      # processed_sources paths; a relative `-i` on the command line must
+      # reach them the same way.
+      plugin_dirs = source_dirs.map { |dir| File.expand_path(dir) }
+      result = run_wrapper(payload(files, plugin_dirs, [] of String, inventory, playbook_dir,
+        groups_by_host: host_groups, constructed: true))
+      return unless result
+      return emit_failure(result) unless result["ok"]?.try(&.as_bool?)
+      emit_skip_warnings(result)
+
+      tiers = ConstructedTiers.new
+      result["hosts"]?.try(&.as_h?).try do |per_host|
+        per_host.each do |host_name, pair|
+          group_tier = pair["groups"]?.try(&.as_h?)
+          host_tier = pair["host"]?.try(&.as_h?)
+          next unless group_tier || host_tier
+          tiers[host_name.to_s] = {group_tier || Hash(String, JSON::Any).new, host_tier || Hash(String, JSON::Any).new}
+        end
+      end
+      tiers
+    end
+
+    # Real's constructed get_vars_from_inventory_sources(groups) layers the
+    # plugins' group-tier values under the group_vars files, because
+    # host_group_vars runs after a legacy plugin within one source.
+    def apply_constructed_group_tier(inventory : Inventory, tiers : ConstructedTiers?) : Nil
+      return unless tiers
+      tiers.each do |host_name, pair|
+        host = inventory.hosts[host_name]? || next
+        pair[0].each { |key, value| merge_plugin_var(host, key, value) }
+      end
+    end
+
+    # The host half: the plugins' host-tier values beat the host's inline
+    # vars but sit under its host_vars file, which host_group_vars supplies
+    # afterwards (live-verified against 2.21.6, issue #2822).
+    def apply_constructed_host_tier(inventory : Inventory, tiers : ConstructedTiers?) : Nil
+      return unless tiers
+      tiers.each do |host_name, pair|
+        host = inventory.hosts[host_name]? || next
+        pair[1].each { |key, value| merge_plugin_var(host, key, value, sync_connection_vars: true) }
+      end
+    end
+
     # The inventory source's own plugin path - ansible's
     # get_vars_from_inventory_sources skips host lists (`-i
     # web1,web2,`) and passes a source FILE's directory, a source
@@ -98,12 +168,14 @@ module Krikri
 
     private def payload(files : Array(String), inventory_paths : Array(String),
                         play_paths : Array(String), inventory : Inventory,
-                        playbook_dir : String?) : Hash(String, JSON::Any)
+                        playbook_dir : String?, groups_by_host : Hash(String, Array(String))? = nil,
+                        constructed : Bool = false) : Hash(String, JSON::Any)
       hosts = inventory.hosts.each_value.map do |host|
+        group_names = groups_by_host ? (groups_by_host[host.name]? || [] of String) : inventory.groups_for(host.name)
         JSON::Any.new({
           "name"   => JSON::Any.new(host.name),
           "vars"   => JSON::Any.new(host.vars),
-          "groups" => JSON::Any.new(inventory.groups_for(host.name).map { |group| JSON::Any.new(group) }),
+          "groups" => JSON::Any.new(group_names.map { |group| JSON::Any.new(group) }),
         })
       end.to_a
 
@@ -123,9 +195,10 @@ module Krikri
           "play"      => JSON::Any.new(play_paths.map { |path| JSON::Any.new(path) }),
           "basedir"   => JSON::Any.new(playbook_dir ? File.expand_path(playbook_dir) : nil),
         }),
-        "enabled" => JSON::Any.new(enabled_plugin_names.map { |name| JSON::Any.new(name) }),
-        "hosts"   => JSON::Any.new(hosts),
-        "groups"  => JSON::Any.new(groups),
+        "enabled"     => JSON::Any.new(enabled_plugin_names.map { |name| JSON::Any.new(name) }),
+        "hosts"       => JSON::Any.new(hosts),
+        "groups"      => JSON::Any.new(groups),
+        "constructed" => JSON::Any.new(constructed),
       }
     end
 
@@ -304,6 +377,18 @@ module Krikri
           return instance
 
 
+      def _runs_at_constructed(plugin):
+          # constructed asks for stage 'all'; a plugin that pins its own stage
+          # to inventory/task contributes nothing to its expressions.
+          try:
+              allowed = plugin.get_option('stage')
+          except (AttributeError, KeyError):
+              allowed = None
+          if allowed:
+              return allowed == 'all'
+          return True
+
+
       def _build_entities(payload):
           groups = {}
           specs = payload.get("groups") or []
@@ -330,13 +415,17 @@ module Krikri
               host.vars = spec.get("vars") or {}
               hosts[spec["name"]] = host
           all_group = groups.get("all")
+          explicit_groups = payload.get("constructed")
           for spec in host_specs:
               host = hosts[spec["name"]]
               for group_name in spec.get("groups") or []:
                   group = groups.get(group_name)
                   if group is not None:
                       group.add_host(host)
-              if all_group is not None:
+              # The constructed view carries the mid-parse group list itself:
+              # `all` is a member only when an earlier source really declared
+              # the host under it, so it must not be added implicitly here.
+              if all_group is not None and not explicit_groups:
                   all_group.add_host(host)
           if all_group is not None:
               for name, group in groups.items():
@@ -368,6 +457,7 @@ module Krikri
                         "error": "ansible is not importable by the controller python3: %s" % _unavailable})
               return
           enabled = set(payload.get("enabled") or [])
+          constructed = bool(payload.get("constructed"))
           plugins = []
           skipped = []
           for path in payload.get("plugins") or []:
@@ -397,6 +487,8 @@ module Krikri
               except BaseException as exc:
                   skipped.append({"path": path, "error": "%s" % exc})
                   continue
+              if constructed and not _runs_at_constructed(plugin):
+                  continue
               plugins.append((path, plugin))
           paths = payload.get("paths") or {}
           inventory_paths = paths.get("inventory") or []
@@ -412,9 +504,22 @@ module Krikri
                   pass
           hosts, groups = _build_entities(payload)
           all_group = groups.get("all")
+          explicit_groups = {}
+          if constructed:
+              for spec in payload.get("hosts") or []:
+                  explicit_groups[spec["name"]] = spec.get("groups") or []
           result = {}
           try:
               for host_name, host in hosts.items():
+                  if constructed:
+                      # constructed hands the plugins the host's own
+                      # host.get_groups() in ONE call for the group tier and
+                      # the host alone for the host tier.
+                      entities = [groups[name] for name in explicit_groups.get(host_name) or [] if name in groups]
+                      group_data = _entity_vars(loader, plugins, inventory_paths, entities)
+                      host_data = _entity_vars(loader, plugins, inventory_paths, [host])
+                      result[host_name] = {"groups": group_data, "host": host_data}
+                      continue
                   host_groups = []
                   if all_group is not None:
                       host_groups = [g for g in host.get_groups() if g.name != "all"]

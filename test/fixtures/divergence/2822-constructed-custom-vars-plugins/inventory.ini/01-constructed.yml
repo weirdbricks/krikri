@@ -1,0 +1,9 @@
+plugin: constructed
+use_vars_plugins: true
+compose:
+  made_custom: custom_host_only | default("MISSING")
+  made_seen_dir: custom_seen_dir | default("MISSING")
+  made_conflict_group: conflict_group | default("MISSING")
+  made_conflict_host: conflict_host | default("MISSING")
+  made_group_seen: custom_group_seen | default("MISSING")
+  made_task_stage: task_stage_var | default("MISSING")

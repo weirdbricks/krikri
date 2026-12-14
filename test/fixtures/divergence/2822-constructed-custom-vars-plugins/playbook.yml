@@ -1,0 +1,6 @@
+- hosts: all
+  gather_facts: false
+  order: sorted
+  tasks:
+    - debug:
+        msg: "made_custom={{ made_custom }} made_seen_dir={{ made_seen_dir }} made_conflict_group={{ made_conflict_group }} made_conflict_host={{ made_conflict_host }} made_group_seen={{ made_group_seen }} made_task_stage={{ made_task_stage }} custom_host_only={{ custom_host_only | default('UNDEF') }} task_stage_var={{ task_stage_var | default('UNDEF') }}"
