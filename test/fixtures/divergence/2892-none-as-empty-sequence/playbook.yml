@@ -1,0 +1,29 @@
+# Issue #2892: a filter that ITERATES its operand raises Python's TypeError
+# on None ("'NoneType' object is not iterable"), which real ansible reports
+# through the filter plugin's own failure wrapper and fails the task on,
+# while Jinja's GENERATOR filters (select/map/selectattr/rejectattr/reject)
+# open with `if value:` and answer an empty list. The tasks are the issue's
+# own repros, ignore_errors so every one is compared in a single run.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    v: "{{ none }}"
+  tasks:
+    - debug: msg="{{ none | unique }}"
+      ignore_errors: true
+    - debug: msg="{{ none | list }}"
+      ignore_errors: true
+    - debug: msg="{{ v | join(',') }}"
+      ignore_errors: true
+    - debug: msg="{{ v | first }}"
+      ignore_errors: true
+    - debug: msg="{{ none | select('equalto', 1) | list }}"
+      ignore_errors: true
+    - debug: msg="{{ none | map(attribute='a') | list }}"
+      ignore_errors: true
+    - debug: msg="{{ none | selectattr('a') | list }}"
+      ignore_errors: true
+    - debug: msg="{{ none | rejectattr('a') | list }}"
+      ignore_errors: true
+    - debug: msg="{{ none | reject('equalto', 1) | list }}"
+      ignore_errors: true

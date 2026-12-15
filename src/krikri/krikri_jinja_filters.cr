@@ -1231,6 +1231,62 @@ module Krikri
       end
     end
 
+    # The operand shapes jinja's non-generator iterable filters (list,
+    # unique, ...) accept: a string per character, a dict over its keys,
+    # and the engine's lazy generators. Anything else is Python's
+    # TypeError, which ansible reports as the filter plugin's own failure.
+    private def self.iterable_filter_operand?(value : KrikriJinja::AnyValue) : Bool
+      case value.raw
+      when Array, KrikriJinja::GeneratorValue, String, KrikriJinja::Markup,
+           KrikriJinja::TupleValue, Hash, KrikriJinja::Undefined
+        true
+      else
+        false
+      end
+    end
+
+    # Jinja2's GENERATOR filters (select/reject/selectattr/rejectattr and
+    # map) open with `if value:` and only then iterate, so a FALSY operand
+    # yields nothing instead of Python's TypeError: real 2.21.6 answers
+    # `[]` for `{{ none | select('equalto', 1) | list }}` (and even skips
+    # an unknown test name) where iterating would have raised (issue
+    # #2892, live-verified). Only concrete falsy scalars qualify - an
+    # Undefined must keep flowing so a strict marker still fails.
+    private def self.falsy_filter_operand?(value : KrikriJinja::AnyValue) : Bool
+      case raw = value.raw
+      when Nil                      then true
+      when Bool                     then !raw
+      when Int64                    then raw == 0
+      when Float64                  then raw == 0.0
+      when KrikriJinja::BigIntValue then raw.value == "0"
+      else                               false
+      end
+    end
+
+    private def self.empty_generator : KrikriJinja::AnyValue
+      KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new([] of KrikriJinja::AnyValue))
+    end
+
+    # Python's TypeError for a non-iterable operand, already carrying the
+    # filter plugin's own failure wrapper the way real ansible reports a
+    # filter that RAN and raised.
+    private def self.iterable_filter_failure(filter_name : String, value : KrikriJinja::AnyValue) : KrikriJinja::TemplateError
+      KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", "ansible.builtin.#{filter_name}",
+          "'#{KrikriJinja.type_label(value)}' object is not iterable"), 0)
+    end
+
+    # The result a GENERATOR filter owes a non-iterable operand: nothing for
+    # a falsy one (`if value:`), Python's TypeError for the rest. nil means
+    # the operand IS iterable and the filter's own implementation runs.
+    private def self.non_iterable_generator_result(filter_name : String, value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue?
+      if falsy_filter_operand?(value)
+        empty_generator
+      elsif !iterable_filter_operand?(value)
+        raise iterable_filter_failure(filter_name, value)
+      end
+    end
+
     def self.register : Nil
       KrikriJinja.default_engine.finalize = ->(value : KrikriJinja::AnyValue) { ansible_finalize(value) }
       # Jinja2 has no `strip` filter (only `trim`), but the engine also
@@ -1389,7 +1445,9 @@ module Krikri
       original_map = KrikriJinja::BUILTIN_FILTERS["map"]
       KrikriJinja.default_engine.register_filter("map") do |value, args, kwargs, context|
         attr = kwargs["attribute"]?
-        if attr
+        if shortcut = non_iterable_generator_result("map", value)
+          shortcut
+        elsif attr
           attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
           default = kwargs["default"]? || KrikriJinja::AnyValue.new(nil)
           has_default = !default.raw.nil? && !default.raw.is_a?(KrikriJinja::Undefined)
@@ -1446,11 +1504,26 @@ module Krikri
           end
         end
       end
-      KrikriJinja.default_engine.register_filter("selectattr") do |value, args, kwargs, context|
-        KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, true)))
+      {"selectattr" => true, "rejectattr" => false}.each do |filter_name, keep|
+        KrikriJinja.default_engine.register_filter(filter_name) do |value, args, kwargs, context|
+          if shortcut = non_iterable_generator_result(filter_name, value)
+            shortcut
+          else
+            KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, keep)))
+          end
+        end
       end
-      KrikriJinja.default_engine.register_filter("rejectattr") do |value, args, kwargs, context|
-        KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, false)))
+      # select/reject need the same operand guard (see
+      # non_iterable_generator_result); the engine builtins iterate eagerly.
+      {"select", "reject"}.each do |filter_name|
+        select_builtin = KrikriJinja.default_engine.filters[filter_name]
+        KrikriJinja.default_engine.register_filter(filter_name) do |value, args, kwargs, context|
+          if shortcut = non_iterable_generator_result(filter_name, value)
+            shortcut
+          else
+            select_builtin.call(value, args, kwargs, context)
+          end
+        end
       end
 
       # sum(attribute=) resolves each item's attribute through Jinja2's
@@ -2252,6 +2325,24 @@ module Krikri
           else
             builtin.call(value, args, kwargs, ctx)
           end
+        end
+      end
+
+      # Python's list()/set() raise TypeError for a NON-ITERABLE operand, so
+      # real 2.21.6 fails `{{ none | list }}` and `{{ none | unique }}` with
+      # "The filter plugin 'ansible.builtin.<name>' failed: 'NoneType'
+      # object is not iterable". The engine's list raised a bare
+      # Crystal-classed error and its unique answered an EMPTY sequence
+      # (lazily, through a failing generator), both of which the task-arg
+      # render's lenient retry turned into a value where real fails the
+      # task (issue #2892, live-verified).
+      {"list", "unique"}.each do |filter_name|
+        iterable_builtin = KrikriJinja.default_engine.filters[filter_name]
+        KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
+          unless iterable_filter_operand?(value)
+            raise iterable_filter_failure(filter_name, value)
+          end
+          iterable_builtin.call(value, args, kwargs, ctx)
         end
       end
 

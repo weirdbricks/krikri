@@ -2454,11 +2454,17 @@ module Krikri
                      (ws.split("{{").size - 1) == 1 && (ws.split("}}").size - 1) == 1
         if VarSubstitutor.strict_span_active? && whole_span
           rendered = VarSubstitutor.new(vars: render_vars).substitute(raw, strict: true)
+          if none = none_whole_span_value(render_vars, raw, rendered)
+            return none
+          end
           return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
         end
         if whole_span
           inner = ws[2..-3].strip
           rendered = render_vars.same?(@vars) ? evaluate(inner) : ExpressionEvaluator.new(render_vars, @decode).evaluate(inner)
+          if none = none_whole_span_value(render_vars, raw, rendered)
+            return none
+          end
           return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
         end
         # A value that is NOT one whole `{{ }}` span (literal text around
@@ -2476,6 +2482,29 @@ module Krikri
         # multi-span shape).
         rendered = VarSubstitutor.new(vars: render_vars).substitute(raw)
         (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+      end
+
+      # The None a whole-span variable value's own template evaluates to,
+      # for the read paths above. `v: "{{ none }}"` IS None in real
+      # ansible (native typing keeps the expression's type), but a TEXT
+      # render prints Python's None as "", so a filter chain reading the
+      # value treated it as an EMPTY sequence: `v | join(',')` rendered ""
+      # and `v | first` reported "No first item, sequence was empty."
+      # where real 2.21.6 fails both with "'NoneType' object is not
+      # iterable" (issue #2892, live-verified). Only a render that came
+      # out EMPTY is re-checked - every other shape keeps the
+      # render-then-retype behavior of the paths above byte-identical -
+      # and the structured probe is skipped for a value whose own template
+      # runs a lookup, so it can never re-run a side-effecting call.
+      private def none_whole_span_value(render_vars : Hash(String, JSON::Any), raw : String, rendered : String) : JSON::Any?
+        return nil unless rendered.empty?
+        return nil if Krikri.probe_has_side_effecting_call?(raw)
+        structured = begin
+          Rerender.whole_span_structured(render_vars, raw)
+        rescue
+          nil
+        end
+        structured if structured && structured.raw.nil?
       end
 
       # Splits *expr* on every top-level `~` (outside quotes/brackets),
@@ -3404,6 +3433,17 @@ module Krikri
             # retrying only reports "No filter named 'attr'." - the plugin
             # wrapper is real's whole failure and must escape unchanged.
             if name == "to_json" && detail.starts_with?("Object of type 'method' is not JSON serializable")
+              raise Krikri::FilterPluginError.new(cause, detail)
+            end
+            # A filter that ITERATES its operand raises Python's TypeError
+            # for a non-iterable one, and real reports that as the filter
+            # plugin's own failure (2.21.6: `{{ none | unique }}` fails
+            # "The filter plugin 'ansible.builtin.unique' failed:
+            # 'NoneType' object is not iterable"). The hand-rolled chain
+            # implements list/unique LENIENTLY - it reduces the operand to
+            # an empty sequence - so retrying there rendered `[]` where real
+            # fails the task (issue #2892).
+            if detail.matches?(/\A'[A-Za-z0-9_]+' object is not iterable\z/)
               raise Krikri::FilterPluginError.new(cause, detail)
             end
             unless FilterEngine::KNOWN_FILTER_NAMES.includes?(name)
