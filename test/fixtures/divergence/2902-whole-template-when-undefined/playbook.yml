@@ -1,0 +1,8 @@
+# The issue's own repro: a task `when:` that is one whole `{{ }}` span
+# whose name nothing defines.
+---
+- hosts: testhost
+  gather_facts: false
+  tasks:
+    - debug: msg="ran"
+      when: "{{ nope }}"

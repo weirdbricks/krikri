@@ -1968,6 +1968,22 @@ module Krikri
         emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
 
         begin
+          # A whole-`{{ }}` clause is a TEMPLATE in real, rendered under
+          # its strict undefined environment: a name that bottoms out
+          # missing fails there naming THAT name. The lenient span render
+          # above instead hands back the "undefined" sentinel string,
+          # which the expression evaluation below would blame on a
+          # variable literally named `undefined` (issue #2902). The strict
+          # probe names the real miss; when it declines because the span
+          # merely RENDERS TO the trusted text "undefined" (a defined
+          # value, `default('undefined')`), the sentinel is
+          # indistinguishable from real's rendered string and the
+          # re-evaluation below is what real does with it.
+          if substituted_condition == "undefined" && ConditionalEvaluator.all_template_conditional?(when_condition.strip)
+            if msg = Krikri.strict_undefined_probe_message(when_condition.strip[2...-2], vars_context)
+              raise ConditionalEvaluator::UndefinedVariableError.new(msg)
+            end
+          end
           # strict: true - a task `when:` must end in a real boolean on
           # ansible-core 2.19 (see ConditionalEvaluator#evaluate_truthiness);
           # ANSIBLE_ALLOW_BROKEN_CONDITIONALS relaxes it there and here.
