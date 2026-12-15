@@ -110,10 +110,11 @@ module Krikri
 
       private def convert(name : String) : KrikriJinja::AnyValue
         raw = @raw_vars[name]
+        boxed_cell = [] of KrikriJinja::AnyValue?
         prepared = if name == "hostvars"
                      JinjaRenderer.prepare_hostvars(raw, @substitutor)
                    else
-                     JinjaRenderer.prepare_var(raw, @substitutor, name)
+                     JinjaRenderer.prepare_var(raw, @substitutor, name, boxed_cell)
                    end
         if @strict
           return KrikriJinja::AnyValue.new(KrikriJinja::StrictUndefined.new(name, chainable: true)) unless prepared
@@ -125,6 +126,11 @@ module Krikri
         # is this variable's - or a nested leaf's - defining position (see
         # VarSubstitutor#opaque_value_origin).
         VarSubstitutor.note_prepared_value(@substitutor.host_name, name, raw, prepared)
+        # The Python object real's templar would hand this read (a tuple from
+        # dictsort, a Markup from safe) when the JSON store could not keep it.
+        if (boxed = boxed_cell.first?)
+          return boxed
+        end
         KrikriJinja.from_json_any(prepared)
       end
 

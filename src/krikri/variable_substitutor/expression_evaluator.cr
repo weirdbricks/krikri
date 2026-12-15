@@ -118,10 +118,15 @@ module Krikri
       # (verified via extensive empirical probing during their own
       # convergence - none produce a container result).
       private def render_via_jinja_value(expr : String) : JSON::Any?
+        delegate_to_jinja { jinja_renderer.evaluate_value!(expr) }
+      end
+
+      # The shared depth guard around one delegation into the Jinja engine.
+      private def delegate_to_jinja(& : -> T) : T forall T
         raise "crinja delegation depth exceeded" if @@crinja_delegation_depth >= MAX_CRINJA_DELEGATION_DEPTH
         @@crinja_delegation_depth += 1
         begin
-          jinja_renderer.evaluate_value!(expr)
+          yield
         ensure
           @@crinja_delegation_depth -= 1
         end
@@ -136,6 +141,14 @@ module Krikri
       # Crinja failure means on its own path.
       def evaluate_structured(expr : String) : JSON::Any?
         render_via_jinja_value(expr)
+      end
+
+      # #evaluate_structured's boxed twin (see
+      # JinjaRenderer#evaluate_value_typed!): the engine's own value next to
+      # its JSON form, for a caller that must keep the Python type the JSON
+      # form demotes.
+      def evaluate_structured_typed(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        delegate_to_jinja { jinja_renderer.evaluate_value_typed!(expr) }
       end
 
       # #render_via_jinja_value, formatted through this codebase's own

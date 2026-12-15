@@ -512,6 +512,45 @@ module Krikri
       end
     end
 
+    # PyYAML's dumper has no representer for markupsafe's Markup, and
+    # ansible's to_yaml/to_nice_yaml hand the value straight to yaml.dump:
+    # the task fails inside the filter with the RepresenterError's own
+    # two-argument repr, so `{{ '<b>' | safe | to_nice_yaml }}` never
+    # renders. A Markup nested anywhere in the structure fails the same way
+    # (live-verified vs 2.21.6, issue #2890), which is why the whole boxed
+    # value is walked - the JSON-level registration could only ever see the
+    # demoted plain str.
+    private def self.reject_markup_for_yaml(value : KrikriJinja::AnyValue, name : String) : Nil
+      markup = first_markup(value) || return
+      raise KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", default_plugin_name(name),
+          "('cannot represent an object', Markup(#{Krikri::PythonRepr.string(markup.value)}))"), 0)
+    end
+
+    private def self.first_markup(value : KrikriJinja::AnyValue) : KrikriJinja::Markup?
+      case raw = value.raw
+      when KrikriJinja::Markup then raw
+      when Array
+        raw.each do |item|
+          found = first_markup(item)
+          return found if found
+        end
+        nil
+      when KrikriJinja::TupleValue
+        raw.items.each do |item|
+          found = first_markup(item)
+          return found if found
+        end
+        nil
+      when Hash
+        raw.each_value do |item|
+          found = first_markup(item)
+          return found if found
+        end
+        nil
+      end
+    end
+
     # Jinja2's do_filesizeformat body: `float(value)` is done by the caller
     # (string operands), and ints keep the operand's own text there. The
     # byte count is compared as a float, so `1.5` reports "1 Bytes" while a
@@ -2360,10 +2399,15 @@ module Krikri
         VariableSubstitutor::FilterCore.product([value] + args)
       end
 
-      KrikriJinja.register_default_json_filter("to_nice_yaml") do |value, _args, kwargs|
-        sort_keys = kwargs["sort_keys"]?.try { |flag| py_truthy(flag) }
-        indent = kwargs["indent"]?.try(&.as_i?) || 4
-        JSON::Any.new(Krikri::PyDump.yaml(value, indent, false, sort_keys.nil? ? true : sort_keys))
+      # Native, not JSON-level: the conversion would hand yaml.dump a plain
+      # str where real refuses markupsafe's Markup (see
+      # #reject_markup_for_yaml, issue #2890).
+      KrikriJinja.register_default_filter("to_nice_yaml") do |value, _args, kwargs, _context|
+        native = KrikriJinja.to_json_any(value)
+        sort_keys = kwargs["sort_keys"]?.try { |flag| py_truthy(KrikriJinja.to_json_any(flag)) }
+        indent = kwargs["indent"]?.try { |arg| KrikriJinja.to_json_any(arg).as_i? } || 4
+        reject_markup_for_yaml(value, "to_nice_yaml")
+        KrikriJinja::AnyValue.new(Krikri::PyDump.yaml(native, indent, false, sort_keys.nil? ? true : sort_keys))
       end
 
       KrikriJinja.register_default_json_filter("relpath") do |value, args, kwargs|
@@ -2769,8 +2813,10 @@ module Krikri
         Krikri::JMESPath.evaluate_json_query(expression, value)
       end
 
-      KrikriJinja.register_default_json_filter("to_yaml") do |value, _args, _kwargs|
-        JSON::Any.new(Krikri::PyDump.yaml(value, 2, nil))
+      # Native for the same reason as to_nice_yaml above (issue #2890).
+      KrikriJinja.register_default_filter("to_yaml") do |value, _args, _kwargs, _context|
+        reject_markup_for_yaml(value, "to_yaml")
+        KrikriJinja::AnyValue.new(Krikri::PyDump.yaml(KrikriJinja.to_json_any(value), 2, nil))
       end
 
       KrikriJinja.register_default_json_filter("from_json") do |value, _args, _kwargs|

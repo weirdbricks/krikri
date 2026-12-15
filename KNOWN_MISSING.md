@@ -1210,13 +1210,11 @@ The other six came back, each because a live role showed the skip was wrong:
 
 ### Templating
 
-- **A tuple-bearing value stored in a var, then `| string`'d later, renders as a bracketed list
-  instead of a parenthesized tuple.** Ansible's native-types finalization converts a Python tuple to a
-  list at every rendered-output position EXCEPT when `| string` applies Python's own `str()` first;
-  krikri replicates that for the inline case (`{{ d1 | dictsort | string }}`), but a tuple crossing
-  INTO a var first (`t1: "{{ (1, 2) }}"`) loses its tuple-ness when stored, since krikri's vars
-  world is JSON. Recovering that means carrying a real tuple type through the whole vars pipeline,
-  for a shape nothing in the role corpus hits.
+- **A `Markup` piped through a JSON-level string filter comes back a plain str.** Real keeps
+  markupsafe's subclass through `trim`/`upper`/... (`soft_str` returns a Markup unchanged), so
+  `{{ ('<b>' | safe) | trim | type_debug }}` says `Markup` there and `str` here. A variable read and
+  the filters that report a value's own type (`type_debug`, `string`, `splitext`, `tojson`) do keep
+  the type (issue #2890); the remaining gap is the string filters' own return class.
 
 ### `replace:` pattern syntax is checked by a targeted Python-re scanner, not a full re._parser port
 

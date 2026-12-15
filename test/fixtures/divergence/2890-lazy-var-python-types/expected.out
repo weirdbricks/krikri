@@ -1,0 +1,44 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [debug] *******************************************************************
+ok: [testhost] => {
+    "msg": "tuple"
+}
+
+TASK [debug] *******************************************************************
+ok: [testhost] => {
+    "msg": "('a', 1)"
+}
+
+TASK [debug] *******************************************************************
+ok: [testhost] => {
+    "msg": "Markup"
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', Markup('<b>'))
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13     - debug: msg="{{ t | string }}"
+14     - debug: msg="{{ m | type_debug }}"
+15     - debug: msg="{{ m | to_nice_yaml }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', Markup('<b>'))
+Origin: <WORK>/playbook.yml:15:14
+
+13     - debug: msg="{{ t | string }}"
+14     - debug: msg="{{ m | type_debug }}"
+15     - debug: msg="{{ m | to_nice_yaml }}"
+                ^ column 14
+
+fatal: [testhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_nice_yaml' failed: ('cannot represent an object', Markup('<b>'))"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=3    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

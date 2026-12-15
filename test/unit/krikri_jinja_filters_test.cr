@@ -229,6 +229,26 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ {'a': 1} | to_yaml }}").must_equal("{a: 1}\n")
   end
 
+  it "refuses a Markup in to_yaml/to_nice_yaml like PyYAML's dumper" do
+    # ansible's to_yaml/to_nice_yaml hand the value straight to yaml.dump,
+    # whose AnsibleDumper has no representer for markupsafe's Markup: the
+    # filter fails with the RepresenterError's own two-argument repr, at
+    # any nesting depth (live-verified vs 2.21.6, issue #2890).
+    yaml_error = "The filter plugin 'ansible.builtin.to_yaml' failed: " \
+                 "('cannot represent an object', Markup('<b>'))"
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ ('<b>' | safe) | to_yaml }}") }
+    ex.raw_message.must_equal(yaml_error)
+
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ [('<b>' | safe)] | to_nice_yaml }}") }
+    ex.raw_message.must_equal(yaml_error.sub("to_yaml", "to_nice_yaml"))
+
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ {'k': ('<b>' | safe)} | to_nice_yaml }}") }
+    ex.raw_message.must_equal(yaml_error.sub("to_yaml", "to_nice_yaml"))
+
+    # A tuple is not a refusal: YAML dumps it as a sequence, like real.
+    render("{{ (1, 2) | to_nice_yaml }}").must_equal("- 1\n- 2\n")
+  end
+
   it "passes a non-string from_yaml/from_yaml_all input through, with the deprecation" do
     # ansible-core 2.21 returns the value untouched for a non-string input
     # and deprecates the input itself; `None` is the empty document list for
