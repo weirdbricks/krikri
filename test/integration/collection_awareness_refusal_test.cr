@@ -10,9 +10,9 @@ require "file_utils"
 # skips cleanly (round 811000), a genuinely reached one is reported and the
 # run exit(4)s at the end. A load-time refusal is kept only where the miss is
 # decidable from those tables - an FQCN under a collection the capture never
-# saw at all (issue #1909), or a BARE name ansible-core's runtime data
-# redirects into one (issue #2476) - because real's loader cannot import that
-# collection either and refuses the whole playbook.
+# saw at all (issue #1909), a BARE name ansible-core's runtime data redirects
+# into one (issue #2476), or any other name the tables prove nothing resolves
+# (issue #2895) - because real's loader refuses the whole playbook there too.
 #
 # The earlier "controller collection-set awareness" refused the whole run
 # (rc=4, zero tasks) whenever real's installed set would have, which made
@@ -75,7 +75,13 @@ describe "unresolvable module names keep only the decidable load-time refusals" 
     stderr.wont_include("Error loading plugin")
   end
 
-  it "does the same for a bare name real cannot resolve either (docker)" do
+  it "refuses at load for a bare name real cannot resolve either (docker)" do
+    # community.docker's captured release ships no `docker` module (the
+    # spelling went away with docker_compose v1), so nothing on real's search
+    # path answers it: real refuses the whole playbook at load -
+    # live-verified vs 2.21.6, rc=4, no PLAY output, the couldn't-resolve line
+    # plus the task's Origin (issue #2895). This used to run the play and
+    # report the task as an unimplemented plugin after a full recap.
     status, stdout, stderr = run_playbook(<<-YAML)
       - hosts: localhost
         connection: local
@@ -86,9 +92,9 @@ describe "unresolvable module names keep only the decidable load-time refusals" 
               state: present
       YAML
     status.exit_code.must_equal(4, "stderr:\n#{stderr}")
-    stdout.must_include("PLAY RECAP")
-    stdout.must_include("uses unimplemented plugin: docker")
-    stderr.wont_include("couldn't resolve module/action")
+    stderr.must_include("couldn't resolve module/action 'docker'")
+    stdout.wont_include("PLAY RECAP")
+    stdout.wont_include("TASK [")
   end
 
   it "refuses at load for a bare name whose builtin redirect lands in an uncaptured collection" do
@@ -138,8 +144,16 @@ describe "unresolvable module names keep only the decidable load-time refusals" 
   it "answers identically with the collection env pointed at a fixture tree" do
     # The fixture ships a module file the old index would have resolved
     # (community.docker.added_by_fixture) and helm_repository for
-    # kubernetes.core. Neither may change a single line of output.
-    playbook = <<-YAML
+    # kubernetes.core. The baked tables decide either way: community.docker's
+    # captured release ships no added_by_fixture, and krikri's answers never
+    # read COLLECTIONS_PATHS (issue #2831), so the playbook is refused at load
+    # in both runs - real refuses it too wherever its own copy of the release
+    # ships no such file (live-verified vs 2.21.6 without the fixture tree,
+    # issue #2895) - and not one line of output may differ.
+    dir = PluginSpecHelper.tmp_path("collection-awareness-env")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "playbook.yml")
+    File.write(playbook, <<-YAML)
       - hosts: localhost
         connection: local
         gather_facts: false
@@ -153,15 +167,24 @@ describe "unresolvable module names keep only the decidable load-time refusals" 
               repo_name: foo
             when: false
       YAML
-    plain_status, plain_out, plain_err = run_playbook(playbook)
-    fixture_status, fixture_out, fixture_err = run_playbook(playbook,
-      {"ANSIBLE_COLLECTIONS_PATH" => fixture_collections_root})
+    runs = [nil, {"ANSIBLE_COLLECTIONS_PATH" => fixture_collections_root}].map do |env|
+      stdout = IO::Memory.new
+      stderr = IO::Memory.new
+      status = Process.run(BINARY, ["-i", INVENTORY, playbook],
+        output: stdout, error: stderr, env: env)
+      {status.exit_code, stdout.to_s, stderr.to_s}
+    end
+    plain_status, plain_out, plain_err = runs[0]
+    fixture_status, fixture_out, fixture_err = runs[1]
 
-    fixture_status.exit_code.must_equal(plain_status.exit_code)
-    fixture_status.exit_code.must_equal(4)
+    fixture_status.must_equal(plain_status)
+    fixture_status.must_equal(4)
     fixture_out.must_equal(plain_out)
     fixture_err.must_equal(plain_err)
-    plain_out.must_include("uses unimplemented plugin: community.docker.added_by_fixture")
+    plain_err.must_include("couldn't resolve module/action 'community.docker.added_by_fixture'")
+    plain_out.wont_include("PLAY RECAP")
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
   end
 
   it "resolves a bare module name through the play's collections: keyword" do

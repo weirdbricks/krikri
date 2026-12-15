@@ -3118,6 +3118,34 @@ module Krikri
         CollectionIndex.library_module?(name, role_path, playbook_dir)
     end
 
+    # Whether a name krikri's tables call unresolvable is answered by
+    # something this engine does not model as a collection plugin: a role's
+    # or playbook's own `library/` source (which shadows a collection), an
+    # external module plugin (issue #1755), or the PLAYBOOK-ADJACENT
+    # `collections/` tree a round hard-links beside its entry playbook. Real's
+    # loader searches all of those, so none of them is the load-time miss its
+    # couldn't-resolve refusal is for.
+    private def self.unresolved_name_escape?(module_name : String, role_path : String?,
+                                             playbook_dir : String?, adjacent_root : String?) : Bool
+      return true if bare_name_with_library_source?(module_name, role_path, playbook_dir)
+      return true if RuntimePluginRegistry.registered?(module_name)
+
+      adjacent_collection_answers?(module_name, adjacent_root)
+    end
+
+    # Whether that adjacent tree answers the name: the collection itself for an
+    # FQCN, or - for a bare name - a release shipping the module/action file or
+    # the redirect target's own collection. The last half is the presence-only
+    # test the redirect refusals above use, whose comment covers the accepted
+    # release-version limit.
+    private def self.adjacent_collection_answers?(module_name : String, adjacent_root : String?) : Bool
+      parts = module_name.split('.')
+      return CollectionIndex.playbook_collection?(parts[0], parts[1], adjacent_root) if parts.size >= 3
+      return true if CollectionIndex.playbook_tree_provides_module?(module_name, adjacent_root)
+      return false unless target = CollectionIndex.builtin_module_redirect(module_name)
+      CollectionIndex.playbook_collection_provides?(target, adjacent_root)
+    end
+
     # Ansible validates `register:`'s value as a variable-name
     # identifier at task-load time and refuses the whole run for anything
     # else - see InvalidRegisterError's own comment. The value is checked
@@ -7346,6 +7374,28 @@ module Krikri
               raise_unresolved_module_refusal(module_name, source_file, source_map,
                 task_source_prefix(source_prefix, index))
             end
+          end
+          # Every name krikri's baked tables prove real's loader cannot
+          # resolve is a playbook-LOAD refusal there, not a per-task skip:
+          # real resolves each task's action while it loads the playbook and
+          # aborts the whole run at that point (rc=4, zero task output, the
+          # couldn't-resolve line plus the task's Origin) - a misspelled
+          # `ansible.builtin.setupp:` behind a `when: false` included, and as
+          # much for bare `bogus_module_xyz:` (live-verified vs 2.21.6).
+          # Deferring that verdict to task execution ran plays, and reported
+          # modules, real never gets to.
+          #
+          # The escapes are the ones the refusals above use: the role's or
+          # playbook's own `library/` source, an external module plugin
+          # (issue #1755), and the PLAYBOOK-ADJACENT `collections/` tree -
+          # real's loader searches it for an FQCN and a bare name alike, and
+          # it is play INPUT, not controller state. An `action:`/
+          # `local_action:` directive stays lazy (real resolves that shape per
+          # host at run time), as does every undecidable name.
+          if !action_directive_form && resolution[:resolves] == false &&
+             !unresolved_name_escape?(module_name, role_path, playbook_dir, adjacent_root)
+            raise_unresolved_module_refusal(module_name, source_file, source_map,
+              task_source_prefix(source_prefix, index))
           end
         end
       end

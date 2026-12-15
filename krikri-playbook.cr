@@ -1181,18 +1181,17 @@ rescue ex : Krikri::RemovedModuleError
   end
   exit 1
 rescue ex : Krikri::UnresolvedModuleError
-  # A module/action name that resolves to nothing this engine can run:
-  # a tombstoned-removed module (ec2_remote_facts and friends -
-  # Ansible's own playbook-load refusal, verified against
-  # ansible-core 2.19.4, same "[ERROR]: couldn't resolve module/action
-  # '...'" message), and since 0.9.903 ANY module krikri hasn't
-  # implemented ("krikri does not yet have module 'x' implemented") -
-  # an unconditional hard-stop, because a silently-skipped task with
-  # real consequences (a firewall rule, a security config) is worse
-  # than refusing to run. NOT the same exit code path as the
-  # parser-error rescues below merely by
-  # accident - 4 is here because that's what Ansible exits with
-  # for exactly this error. See UnresolvedModuleError's own comment.
+  # A module/action name ansible's own loader cannot resolve: a
+  # tombstoned-removed module (ec2_remote_facts and friends), or any
+  # other name krikri's baked tables prove absent (issue #2895).
+  # Ansible refuses the whole playbook at load for those, with the same
+  # "[ERROR]: couldn't resolve module/action '...'" message and the
+  # task's Origin block, and krikri refuses it at the same point - a
+  # play real never starts must not run here. A module krikri simply has
+  # not ported does NOT reach this rescue (0.9.1050): it takes the
+  # executor's unavailable-module flow. 4 is Ansible's exit status for
+  # exactly this error, so it is not shared with the parser-error
+  # rescues below by accident. See UnresolvedModuleError's own comment.
   Krikri::WholeRunLoadRefusal.exit_with(ex)
 rescue ex : Krikri::RemovedActionError
   # A removed action plugin (`include:`) is Ansible's own rc=1

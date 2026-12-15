@@ -779,35 +779,30 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   here: real resolves the role/module, krikri reports role-not-found or an unresolvable module.
   Live case tracked as issue #2831.
 - Consequences, all accepted:
-  - **Refusal parity is gone where real's own installed set decides.** Real refuses a whole
-    playbook at load (rc=4, zero tasks) for a module name it cannot resolve on the controller it
-    runs on; krikri no longer does that. Two carve-outs remain, both only where the miss is
-    decidable from krikri's own tables. (1) A BARE spelling ansible-core's own runtime data
-    redirects into a collection whose captured release ships no such module, when neither the
-    playbook-adjacent `collections/` tree nor the task's `collections:` names that collection:
-    real's loader cannot resolve it anywhere and krikri refuses the playbook at load with real's
-    own `[ERROR]` line and Origin block (issue #1763). (2) A BARE spelling whose redirect target is
-    a collection the capture never saw AT ALL (bare `dellos9_config:` -> `dellemc.os9.os9_config`,
-    with nothing on the controller holding `dellemc.os9`): real follows that routing entry, cannot
-    import the collection and refuses the load, so krikri does too, with the same
-    playbook-adjacent-tree escape (issue #2476). A redirect target the capture DID record - even
-    with routing/version data only - stays undecidable, because a controller with that collection
-    installed resolves it (issue #1744); by the same token krikri does refuse such a bare spelling
-    on a controller carrying a collection no capture ever saw, which is the controller-version
-    limit the unknown-namespace FQCN refusal already accepts (issue #1909). Any other unresolvable
-    name takes the
-    executor's
-    unavailable-module flow instead: a `when:`-gated task skips cleanly and a genuinely reached one
-    is reported with a `uses unimplemented plugin` line and the run exits 4 at the end (except under
-    `--check` for the unported modules real itself skips there - the ones whose Ansible module
-    declares `supports_check_mode=False`: real does no work either, so krikri reports nothing and
-    keeps real's exit 0, issues #1647 and #1744; that covers every mutating google.cloud `gcp_*`
-    module, whose generator never opts in, while the collection's `_info` readers do and keep the
-    report). So a playbook using a collection nobody has installed, or a
-    name real cannot resolve either, runs
-    (and usually skips) under krikri where real refuses it at load - unless it is one of those
-    two bare-redirect spellings. This also means the
-    `ansible.mariadb.mariadb_db`-style aliases are unconditional (real resolves those only where
+  - **A load-time refusal needs a decidable miss.** Real refuses a whole playbook at load (rc=4,
+    zero tasks) for a module name it cannot resolve on the controller it runs on. krikri refuses
+    the same way wherever its own tables prove the miss (issue #2895): a BARE spelling
+    ansible-core's runtime data redirects into a collection whose captured release ships no such
+    module, or into a collection the capture never saw AT ALL (issues #1763, #2476); an FQCN under
+    a collection no capture ever saw, an FQCR whose subdir package is absent, or a name the pinned
+    release was probed and found absent (issues #1909, #2246, #2497); an `ansible.builtin.`/
+    `ansible.legacy.` leaf ansible-core ships neither as a module, an action plugin, nor a redirect
+    for; and any bare name no captured collection's module tree ships. The refusal carries real's
+    own `[ERROR]` line and Origin block, and the escapes real's loader has stay: a role's or
+    playbook's own `library/` source, an external module plugin, and the playbook-adjacent
+    `collections/` tree. A legacy `action:`/`local_action:` directive stays lazy (real resolves
+    that shape per host at run time, issues #666, #2836), as does a redirect target the capture DID
+    record with routing/version data only (issue #1744). Any other unresolvable name takes the
+    executor's unavailable-module flow instead: a `when:`-gated task skips cleanly and a genuinely
+    reached one is reported with a `uses unimplemented plugin` line and the run exits 4 at the end
+    (except under `--check` for the unported modules real itself skips there - the ones whose
+    Ansible module declares `supports_check_mode=False`: real does no work either, so krikri
+    reports nothing and keeps real's exit 0, issues #1647 and #1744; that covers every mutating
+    google.cloud `gcp_*` module, whose generator never opts in, while the collection's `_info`
+    readers do and keep the report). So a name that resolves only through a collection installed on
+    the controller and absent from the capture still diverges - the controller-version limit the
+    unknown-namespace FQCN refusal already accepts (issue #1909) - and the
+    `ansible.mariadb.mariadb_db`-style aliases stay unconditional (real resolves those only where
     the collection is installed, issue #499).
   - **Version-gated behavior uses the pinned snapshot, not the controller's collections.** The
     plugin wire's `collection_version` and the 2.1.x-vs-2.2.x deprecation gate follow the captured
