@@ -209,6 +209,8 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/crystal.tar.gz" \
             "https://github.com/crystal-lang/crystal/releases/download/1.22.3/crystal-1.22.3-1-darwin-universal.tar.gz"
           tar -xzf "$RUNNER_TEMP/crystal.tar.gz" -C "$RUNNER_TEMP"
+          ln -s "$RUNNER_TEMP/crystal-1.22.3-1/embedded/bin/shards" \
+            "$RUNNER_TEMP/crystal-1.22.3-1/bin/shards"
           echo "$RUNNER_TEMP/crystal-1.22.3-1/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/crystal-1.22.3-1/bin/crystal" --version
 
