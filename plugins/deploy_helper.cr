@@ -5,6 +5,7 @@ require "file_utils"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/file_attrs"
+require "../src/krikri/plugin_helpers/rmtree_errors"
 
 module Krikri
   # community.general.deploy_helper - the release-directory/symlink/fact
@@ -433,6 +434,9 @@ module Krikri
       unless check_mode
         begin
           FileUtils.rm_r(path)
+        rescue ex : File::Error
+          return {false, PluginResult.new(changed: false, failed: true,
+            msg: "rmtree failed: #{RmtreeErrors.oserror_text(path, ex, RmtreeErrors.target_python_minor(@vars))}")}
         rescue ex
           return {false, PluginResult.new(changed: false, failed: true, msg: "rmtree failed: #{ex.message}")}
         end

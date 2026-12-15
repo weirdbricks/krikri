@@ -262,4 +262,42 @@ describe "deploy_helper plugin" do
       "Unsupported parameters for (deploy_helper) module: shraed_path.")
     result["msg"].as_s.wont_include("(community.general.deploy_helper)")
   end
+
+  # community.general.deploy_helper's state=absent removes the deploy root
+  # through shutil.rmtree and reports "rmtree failed: <OSError>", so the
+  # failing entry's name follows the target interpreter exactly like
+  # ansible.builtin.file's state=absent (issue #2942): 3.12's fd-relative
+  # syscall sees the bare name, 3.13 names the failing frame's path.
+  it "names the failing rmtree entry the way the target's Python does" do
+    skip "root unlinks inside a 0555 parent" if PluginSpecHelper.running_as_root?
+
+    deploy_root = root("absent-locked")
+    Dir.mkdir_p(deploy_root)
+    File.write(File.join(deploy_root, "authorized_keys"), "x")
+
+    begin
+      File.chmod(deploy_root, 0o555)
+
+      {"12" => "authorized_keys", "13" => deploy_root}.each do |minor, reported|
+        result = PluginSpecHelper.run("deploy_helper", {
+          "path"  => deploy_root,
+          "state" => "absent",
+        }, {"ansible_python_interpreter" => fake_python(minor)})
+
+        result["failed"].as_bool.must_equal(true)
+        result["changed"].as_bool.must_equal(false)
+        result["msg"].as_s.must_equal(
+          "rmtree failed: [Errno 13] Permission denied: '#{reported}'")
+      end
+    ensure
+      File.chmod(deploy_root, 0o755)
+    end
+  end
+
+  private def fake_python(minor : String) : String
+    path = PluginSpecHelper.tmp_path("python3-#{minor}-fake")
+    File.write(path, "#!/bin/sh\nprintf '3 #{minor}\\n'\n")
+    File.chmod(path, 0o755)
+    path
+  end
 end

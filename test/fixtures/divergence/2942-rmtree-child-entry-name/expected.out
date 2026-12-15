@@ -1,0 +1,26 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Staged /root/.ssh] *******************************************************
+changed: [localhost]
+
+TASK [Staged authorized_keys] **************************************************
+changed: [localhost]
+
+TASK [Make authorized_keys unremovable] ****************************************
+changed: [localhost]
+
+TASK [Remove Root SSH Configuration] *******************************************
+[ERROR]: Task failed: Module failed: rmtree failed: [Errno 13] Permission denied: '<WORK>/root/.ssh'
+Origin: <WORK>/playbook.yml:25:7
+
+23         path: "{{ playbook_dir }}/root/.ssh"
+24         mode: 0555
+25     - name: Remove Root SSH Configuration
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "rmtree failed: [Errno 13] Permission denied: '<WORK>/root/.ssh'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=3    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
