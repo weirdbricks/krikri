@@ -2930,7 +2930,7 @@ module Krikri
         end
         JSON::Any.new(rendered_members)
       when String
-        return item if UnsafeValues.unsafe_text?(raw)
+        return UnsafeValues.with_native_type(item) if UnsafeValues.unsafe_text?(raw)
         # A block-tag-only item (`"{% if x %}a{% else %}[]{% endif %}"`,
         # wangsha.ansible_role_lynis) is templated by Ansible like any
         # other loop-source string, so it must reach the renderer too.

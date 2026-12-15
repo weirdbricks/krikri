@@ -2466,7 +2466,7 @@ module Krikri
       parts.each do |part|
         hash = current.as_h?
         return nil unless hash
-        current = hash[part]?
+        current = hash[part]?.try { |member| UnsafeValues.with_native_type(member) }
         return nil unless current
       end
       current

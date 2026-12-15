@@ -494,6 +494,34 @@ describe "!unsafe-tagged YAML values are never templated" do
     File.delete(canary) if canary && File.exists?(canary)
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  it "keeps the tagged scalar's native YAML type for filters and tests" do
+    playbook = File.tempname("unsafe-native-type", ".yml")
+    File.write(playbook, <<-YAML)
+      - name: unsafe native type
+        hosts: all
+        gather_facts: false
+        vars:
+          b: !unsafe "true"
+          c: !unsafe "1"
+        tasks:
+          - name: types
+            ansible.builtin.debug: msg="{{ b | type_debug }} {{ c | type_debug }}"
+          - name: tests
+            ansible.builtin.debug: msg="{{ b is string }}/{{ b is boolean }}"
+          - name: filters
+            ansible.builtin.debug: msg="{{ b | int }}|{{ b | string }}|{{ b | to_json }}"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status.success?.must_equal(true, output.to_s)
+    output.to_s.must_include(%("msg": "bool int"))
+    output.to_s.must_include(%("msg": "False/True"))
+    output.to_s.must_include(%("msg": "1|True|true"))
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
 
 describe "author-defined template vars still render recursively (legitimate behavior preserved)" do

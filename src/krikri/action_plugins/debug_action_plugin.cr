@@ -492,7 +492,7 @@ module Krikri
       case value.raw
       when String
         raw = value.as_s
-        return value if UnsafeValues.unsafe_text?(raw)
+        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_text?(raw)
         # A `{% do %}` tag fails ansible's compile of the value even when
         # the text has no `{{ }}` span, so the lazy-render gate below must
         # not let it through.

@@ -293,6 +293,13 @@ module Krikri
 
         if @vars.has_key?(name)
           value = @vars[name]
+          # An `!unsafe` scalar keeps its native YAML type (ansible-core
+          # re-resolves the tagged node's implicit tag at load time), so a
+          # comparison against it must use that type, not the text -
+          # `!unsafe "1" == 1` is true in real.
+          if (text = value.as_s?) && (native = UnsafeValues.native_value?(text))
+            return native
+          end
           case raw = value.raw
           when String
             if raw.includes?("{%") || raw.includes?("{#")
@@ -542,7 +549,7 @@ module Krikri
       private def resolve_json(expr : String) : JSON::Any?
         expr = expr.strip
         parts = expr.split(".")
-        base = @vars[parts[0]]?
+        base = @vars[parts[0]]?.try { |value| UnsafeValues.with_native_type(value) }
         return nil unless base
 
         current = VariableSubstitutor.walk_dotted_path(base, parts[1..])
