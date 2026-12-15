@@ -51,15 +51,17 @@ jobs:
       # network fetch of this same commit.
       - name: Tap this checkout and install
         run: |
-          # The macOS runner images ship a stale Homebrew index that
-          # resolves openssl@3 below the version already installed, so
-          # brew "upgrades" backwards, source-builds it, and then trips
-          # over the image's leftover openssl@1.1 link (macos-15-intel,
-          # v0.9.3868's formula test). Refresh the index (before tapping
-          # this checkout, so it never tries to update the local tap) and
-          # clear that stale link first.
-          brew update
-          brew unlink openssl@1.1 || true
+          # The Intel macOS image keeps leftover openssl@1.1 symlinks
+          # that Homebrew no longer tracks ("brew unlink openssl@1.1"
+          # removes 0 symlinks), so its openssl@3 link step fails on
+          # /usr/local/bin/openssl and takes the whole install down with
+          # it, even though krikri itself built fine (v0.9.3868's formula
+          # test). Delete those stale links before installing.
+          for link in /usr/local/bin/*; do
+            case "$(readlink "$link")" in
+              *openssl@1.1*) rm -f "$link" ;;
+            esac
+          done
           brew tap weirdbricks/krikri "$GITHUB_WORKSPACE"
           brew install weirdbricks/krikri/krikri
 
