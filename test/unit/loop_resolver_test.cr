@@ -32,6 +32,21 @@ describe Krikri::LoopResolver do
     end
   end
 
+  describe ".source_terms" do
+    it "splits a list source into its elements" do
+      list = JSON::Any.new([s("a"), s("b")])
+      Krikri::LoopResolver.source_terms(list).must_equal([s("a"), s("b")])
+    end
+
+    it "keeps a mapping source as one term" do
+      # ansible's listify_lookup_plugin_terms passes a list through but wraps
+      # every other value as a single lookup term, so a mapping source is one
+      # term (whose keys are then iterated), never one term per key.
+      hash = JSON::Any.new({"a" => s("1"), "b" => s("2")})
+      Krikri::LoopResolver.source_terms(hash).must_equal([hash])
+    end
+  end
+
   describe ".source_term_elements" do
     it "splits a string term into one element per character" do
       # Ansible's nested/together lookups iterate each term directly
@@ -45,6 +60,21 @@ describe Krikri::LoopResolver do
     it "returns a list term's own elements unchanged" do
       list = JSON::Any.new([s("a"), s("b")])
       Krikri::LoopResolver.source_term_elements(list).must_equal([s("a"), s("b")])
+    end
+
+    it "splits a mapping term into its keys" do
+      # Python iterates a dict's keys, so a mapping term contributes one
+      # element per key, in declaration order (live-verified against
+      # ansible-core 2.21.6: `with_together: [{p: 1, q: 2}, [x]]` yields
+      # ['p', 'x'] then ['q', None]).
+      hash = JSON::Any.new({"p" => JSON::Any.new(1_i64), "q" => JSON::Any.new(2_i64)})
+      Krikri::LoopResolver.source_term_elements(hash).map(&.as_s).must_equal(["p", "q"])
+    end
+
+    it "contributes no elements for an empty mapping term" do
+      # fourforbusiness.mysql-prepare-db defaults its dump vars to `{ }`, so
+      # zip_longest pads that column with None (issue #2884).
+      Krikri::LoopResolver.source_term_elements(JSON::Any.new({} of String => JSON::Any)).must_be_empty
     end
 
     it "wraps a non-string scalar term as a single element" do
