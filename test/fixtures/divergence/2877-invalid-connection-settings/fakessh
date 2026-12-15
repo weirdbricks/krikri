@@ -1,0 +1,28 @@
+#!/bin/sh
+# Prints the effective SSH endpoint as a deterministic line, whatever
+# spelling the client used for it: real ansible passes `-o User="..."` and
+# `-o Port=N` with the host as a positional, krikri a `user@host` positional
+# and `-p N`.
+user=
+port=
+host=
+want_port=0
+for a in "$@"; do
+  if [ "$want_port" = 1 ]; then port=$a; want_port=0; fi
+  case "$a" in
+    User=*) user=${a#User=}; user=${user#\"}; user=${user%\"} ;;
+    Port=*) port=${a#Port=} ;;
+    -p) want_port=1 ;;
+    -o) ;;
+    *192.0.2.*)
+      case "$a" in *=*) ;; *)
+        case "$a" in *@*) [ -n "$user" ] || user=${a%%@*} ;; esac
+        host=${a#*@}
+        host=${host%%:*}
+        ;;
+      esac
+      ;;
+  esac
+done
+echo "dial=${user}@${host}:${port}" >&2
+exit 255

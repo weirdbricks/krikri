@@ -3470,7 +3470,7 @@ module Krikri
       # Issue #735: ansible post-validates the diff:/check_mode: bool
       # keywords the same way, so a value boolean() refuses fails the
       # task with its own keyword error before any arg templating.
-      if error = boolean_keyword_invalid_error(task, vars_context)
+      if error = boolean_keyword_invalid_error(task, host, vars_context)
         return keyword_failure_json(error, task)
       end
 
@@ -4366,7 +4366,7 @@ module Krikri
 
       # Issue #735: same diff:/check_mode: keyword post-validation as
       # prepare_batch_step.
-      if error = boolean_keyword_invalid_error(task, vars_context)
+      if error = boolean_keyword_invalid_error(task, host, vars_context)
         return keyword_failure_json(error, task)
       end
 

@@ -1,0 +1,36 @@
+# Issue #2877: a connection setting whose value real refuses fails the task
+# with real's own wording - ansible_port/ansible_timeout are int
+# PlayContext fields, ansible_become_method must name a loadable become
+# plugin, and ansible_ssh_transfer_method must be one of the ssh plugin's
+# choices. ignore_errors: keeps the play (and the next one) running so one
+# transcript pins all four shapes.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: invalid port
+      ping:
+      ignore_errors: true
+      vars:
+        ansible_port: abc
+
+    - name: invalid timeout
+      ping:
+      ignore_errors: true
+      vars:
+        ansible_timeout: abc
+
+    - name: invalid become method
+      ping:
+      become: true
+      ignore_errors: true
+      vars:
+        ansible_become_method: nosuch
+
+- hosts: targets
+  gather_facts: false
+  tasks:
+    - name: invalid ssh transfer method
+      raw: whoami
+      ignore_errors: true
+      vars:
+        ansible_ssh_transfer_method: weird

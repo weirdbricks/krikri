@@ -1,0 +1,10 @@
+# Issue #2878: a task whose ansible_connection names no connection plugin
+# fails with real's single controller-side segment - "Task failed: the
+# connection plugin 'X' was not found" at the task's Origin, with no
+# "Module failed." middle segment (no module ever ran).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - ping:
+      vars:
+        ansible_connection: nosuch_conn

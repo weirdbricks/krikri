@@ -352,10 +352,14 @@ module Krikri
       # _calculate_delegate_to ever runs, so it sees none of this.
       seed_delegated_connection_vars(task, vars_context) if include_legacy_ssh_aliases
 
-      # Synthesized here (not in the cached baseA below) so the legacy
-      # spellings can be withheld from loop-source resolution - see
-      # #synthesize_legacy_ssh_aliases and #loop_source_vars_context.
-      synthesize_legacy_ssh_aliases(vars_context) if include_legacy_ssh_aliases
+      # The legacy aliases are synthesized at the END of the merge (see the
+      # PlayContext.update_vars comment there): real fills them from the
+      # RESOLVED remote_user/remote_addr/port AFTER VariableManager.get_vars
+      # assembled every layer, so a task-level `ansible_user` must reach the
+      # alias too. Synthesizing here - before vars_files/role/task vars -
+      # left ansible_ssh_user holding the inventory's stale value, which the
+      # connection's legacy-spelling-first rule then dialed (issue #2875).
+      #
       # vars_files: sit ABOVE play vars and below role/task vars -
       # Ansible's documented order, verified live: a name set in both
       # `vars:` and a vars_file resolves to the FILE's value, and a later
@@ -549,22 +553,32 @@ module Krikri
       # variable supplies either - verified 2.21.6: with only
       # ANSIBLE_REMOTE_USER=root in the environment (issue #1067),
       # `{{ ansible_user }}` and `{{ ansible_ssh_user }}` both render
-      # root, and with no user anywhere both stay undefined. The same
-      # holds for `[defaults] remote_user` in ansible.cfg, which
-      # ConnectionSettings.configured_remote_user also reports. Filled
-      # after every variable layer so inventory/play/task/extra-vars
-      # values all outrank it - the exact slot the remote_user setting
-      # holds in ansible's own resolution (vars before config).
+      # root, and with no user anywhere both stay undefined. -u resolves
+      # there too (issue #2876: `-u cliuser` renders cliuser when no
+      # variable names one, while an inventory ansible_user still wins).
+      # The same holds for `[defaults]
+      # remote_user` in ansible.cfg. Filled after every variable layer so
+      # inventory/play/task/extra-vars values all outrank it - the exact
+      # slot the remote_user setting holds in ansible's own resolution
+      # (vars before keyword default before config).
       # Withheld from the alias-free snapshots (the
       # include_legacy_ssh_aliases: false rebuilds) like the synthesized
       # aliases themselves: ansible's fill is the same task-arg-only
       # magic surface, never a real variable a loop source can read.
       if include_legacy_ssh_aliases &&
          !(vars_context.has_key?("ansible_user") || vars_context.has_key?("ansible_ssh_user")) &&
-         (env_user = ConnectionSettings.configured_remote_user)
+         (env_user = ConnectionSettings.cli_remote_user || ConnectionSettings.configured_remote_user)
         vars_context["ansible_user"] = JSON::Any.new(env_user)
         vars_context["ansible_ssh_user"] = JSON::Any.new(env_user)
       end
+
+      # PlayContext.update_vars fills each legacy alias from the attribute
+      # the MAGIC_VARIABLE_MAPPING walk just resolved against the FINAL
+      # variable dict, so this must run after every layer above (the task's
+      # own `vars:` included). See #synthesize_legacy_ssh_aliases, and
+      # #loop_source_vars_context for why the loop-source snapshot
+      # rebuilds without them.
+      synthesize_legacy_ssh_aliases(vars_context) if include_legacy_ssh_aliases
 
       # A templated delegate_to: is named here, once every variable layer
       # is merged. Withheld from the alias-free loop-source snapshot for
@@ -3304,7 +3318,7 @@ module Krikri
     # fallback the deferred resolvers above apply, rather than turning an
     # evaluator limitation into a conversion error real reports
     # differently.
-    private def boolean_keyword_invalid_error(task : Task, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+    private def boolean_keyword_invalid_error(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : UndefinedVariableError?
       # A task with several unconvertible keywords reports the FIRST one
       # real validates: check_mode:/diff: run in PlayContext.post_validate
       # (check_mode before diff - its fattribute order), ahead of the
@@ -3332,6 +3346,13 @@ module Krikri
       # any_errors_fatal: (live-verified vs 2.21.6: port loses to
       # check_mode/diff/become, beats run_once/any_errors_fatal). The
       # value can come from the task, an enclosing block or the play.
+      # The ansible_port/ansible_timeout VARIABLES land in the same
+      # PlayContext attributes, so they are validated in the same slot -
+      # before the port: keyword the variables then override (issue
+      # #2877).
+      if error = connection_play_context_invalid_error(task, host, vars_context)
+        return error
+      end
       if error = port_keyword_invalid_error(task, vars_context)
         return error
       end
@@ -3353,6 +3374,130 @@ module Krikri
       end
       if (expr = task.diff_mode_expr) && (error = templated_bool_keyword_error("diff", expr, vars_context))
         return error
+      end
+      # Everything above rides PlayContext/Task post_validate, which real
+      # runs before it loads the connection and become plugins. These two
+      # settings are only read when those plugins load, so they lose to
+      # every keyword conversion and to a connection plugin that does not
+      # resolve at all (issues #2877, #2878).
+      connection_plugin_option_invalid_error(task, host, vars_context)
+    end
+
+    # The ansible_port/ansible_ssh_port and ansible_timeout/ansible_ssh_timeout
+    # MAGIC variables land in PlayContext's `port`/`timeout` attributes
+    # (MAGIC_VARIABLE_MAPPING: the legacy spelling is the first entry the walk
+    # tries, so it wins when both are set), and post_validate converts them
+    # to int through Base._get_validated_value - BEFORE the module runs and
+    # whatever the connection type is, `connection: local` included
+    # (live-verified vs 2.21.6, issue #2877). The conversion message and the
+    # chain's two lower links point at the variable's own definition site,
+    # which ConnectionKeywordError already renders as real's two-link chain
+    # (the same shape issue #1419's password gate uses).
+    private def connection_play_context_invalid_error(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      {"port"    => {"ansible_ssh_port", "ansible_port"},
+       "timeout" => {"ansible_ssh_timeout", "ansible_timeout"}}.each do |keyword, names|
+        key = names.find { |name| vars_context.has_key?(name) }
+        next unless key
+        next if vars_context[key].raw.nil?
+        # A template this engine could not render stays literal here; real
+        # would report the render failure itself, so never turn it into a
+        # conversion error it does not print.
+        next if templated_setting?(vars_context[key])
+        _number, invalid = PortKeyword.from_json(vars_context[key])
+        next unless invalid
+        # The winning key may be the alias #synthesize_legacy_ssh_aliases
+        # filled from the canonical one; real reports the ORIGINAL variable's
+        # definition site (its tagged origin survives the alias fill), so
+        # fall back to the synonym carrying the same value.
+        origin_key = names.find do |name|
+          vars_context[name]? == vars_context[key] && !var_origin_for(task, host, name).nil?
+        end || key
+        return ConnectionKeywordError.new(keyword,
+          "The value #{invalid} could not be converted to 'int'.",
+          var_origin_error_context(var_origin_for(task, host, origin_key)))
+      end
+      nil
+    end
+
+    # The ssh plugin's transfer_method `choices` check and the become
+    # plugin loader's own lookup. Both run only when the respective plugin
+    # loads: the ssh one after the connection resolved (a name that resolves
+    # nowhere fails first, and a local/SSM connection never reads it), the
+    # become one only when become is enabled (live-verified vs 2.21.6,
+    # issue #2877).
+    private def connection_plugin_option_invalid_error(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : UndefinedVariableError?
+      conn_type = vars_context["ansible_connection"]?.try(&.as_s?)
+      playbook_dir = PluginManager.playbook_dir_from(vars_context)
+      if conn_type && (PluginManager.connection_plugin_not_found?(conn_type, playbook_dir) ||
+         PluginManager.connection_plugin_unsupported?(conn_type, playbook_dir))
+        return nil
+      end
+      substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
+      if ansible_become_enabled?(task, vars_context, substitutor)
+        if (method = become_method_setting(task, vars_context, substitutor)) &&
+           !valid_become_method?(method)
+          return ConnectionPluginOptionError.new(
+            "Invalid become method specified, could not find matching plugin: '#{method}'. " \
+            "Use `ansible-doc -t become -l` to list available plugins.")
+        end
+      end
+      transport = conn_type ? ConnectionTypes.transport(conn_type, playbook_dir) : (PluginManager.local_connection?(host, vars_context) ? "local" : "ssh")
+      if transport == "ssh" && (raw = vars_context["ansible_ssh_transfer_method"]?)
+        if (method = raw.as_s?) && !templated_setting?(raw) && !SSH_TRANSFER_METHODS.includes?(method)
+          return ConnectionPluginOptionError.new(
+            "Invalid value '#{method}' for config 'ssh_transfer_method' for 'ssh' connection plugin.",
+            "Valid values are: #{SSH_TRANSFER_METHODS.join(", ")}")
+        end
+      end
+      nil
+    end
+
+    # ssh.py's transfer_method choices, in the plugin option's own order -
+    # the help_text real appends under the caused-by segment.
+    SSH_TRANSFER_METHODS = %w[sftp scp piped smart]
+
+    # ansible-core 2.21's ansible.builtin become plugins. A dotted name is
+    # taken as a collection plugin: this engine has no become-plugin loader
+    # to prove the collection exists, so refusing one could fail a task real
+    # runs (a missing collection is its own error path).
+    BECOME_METHOD_NAMES = %w[sudo su runas doas dzdo ksu machinectl pfexec pmrun sesu]
+
+    private def valid_become_method?(method : String) : Bool
+      method.includes?('.') || BECOME_METHOD_NAMES.includes?(method)
+    end
+
+    # TaskExecutor._set_become_plugin's gate: the ansible_become VARIABLE
+    # when it is set, otherwise the task's (play/block-inherited) become:
+    # keyword. A templated become: that cannot render here is not this
+    # check's failure - its own keyword gate reports it.
+    private def ansible_become_enabled?(task : Task, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Bool
+      if raw = vars_context["ansible_become"]?
+        decided = ansible_become_var_boolean(raw, substitutor)
+        return decided unless decided.nil?
+      end
+      task.become?
+    end
+
+    # A setting still carrying template markers could not be rendered here
+    # (the render loop leaves a failing template raw): real reports that
+    # render failure, so a value this engine cannot read must not be
+    # validated as if it were a literal.
+    private def templated_setting?(value : JSON::Any) : Bool
+      text = value.as_s?
+      !text.nil? && (text.includes?("{{") || text.includes?("{%"))
+    end
+
+    # The method _set_become_plugin would load: the ansible_become_method
+    # variable first, then the become_method: keyword. A templated value is
+    # left to the keyword-templating gate (see templated_setting?).
+    private def become_method_setting(task : Task, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
+      if raw = vars_context["ansible_become_method"]?
+        return nil if templated_setting?(raw)
+        return ansible_become_var_string(raw, substitutor)
+      end
+      if written = task.become_method
+        return nil if written.includes?("{{") || written.includes?("{%")
+        return substitutor.substitute(written)
       end
       nil
     end
@@ -5480,11 +5625,26 @@ module Krikri
       result
     end
 
+    # A connection/become plugin setting real refuses while loading the
+    # plugin (issue #2877): the fatal msg is the collapsed brief, and the
+    # marker carries the pieces of real's own event chain, which differ
+    # between the two settings (one folds into a single segment, the other
+    # keeps the choices help_text under a caused-by link).
+    private def connection_plugin_option_failure_json(ex : ConnectionPluginOptionError, task : Task) : JSON::Any
+      result = finalization_failure_json(ex, task)
+      result.as_h["_ansible_connection_plugin_option"] = JSON.parse({
+        "detail" => ex.detail,
+        "help"   => ex.help_text,
+      }.to_json)
+      result
+    end
+
     # Routes a task-keyword rescue to the right failure shape: a boolean
     # conversion failure carries the chain marker, everything else keeps
     # the plain finalization shape.
     private def keyword_failure_json(ex : UndefinedVariableError, task : Task) : JSON::Any
       return become_conversion_failure_json(ex, task) if ex.is_a?(KeywordBooleanError)
+      return connection_plugin_option_failure_json(ex, task) if ex.is_a?(ConnectionPluginOptionError)
       # Every keyword-templating failure shares become:'s chain shapes
       # (issue #694): a direct undefined reference collapses to real's
       # two-link chain (conversion_origin nil, the display path folds the
