@@ -1,0 +1,10 @@
+---
+# loop_with: is on real's TaskInclude allowlist but declared isa='string'
+# (the legacy `loop_with: <lookup name>` spelling), so a list value fails
+# Base.validate at load time.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - include_tasks: a.yml
+      loop_with: [1]

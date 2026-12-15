@@ -1,0 +1,9 @@
+---
+# The issue's own repro: a dynamic include_tasks: carrying delegate_to:, a
+# keyword a plain Task accepts but TaskInclude's allowlist does not.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - include_tasks: a.yml
+      delegate_to: localhost

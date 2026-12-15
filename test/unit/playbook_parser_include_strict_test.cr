@@ -303,4 +303,178 @@ describe "Krikri::PlaybookParser (playbook_parser_include_strict_test.cr)" do
       pb.plays[0].handlers[1].block_tasks.try(&.size).must_equal(1)
     end
   end
+
+  # Issue #2893: the allowlist had grown 17 keywords past ansible-core's
+  # TaskInclude.VALID_INCLUDE_KEYWORDS, so an include line carrying one of
+  # them ran where real aborts the whole run at load time (rc=4).
+  describe "include-family allowlist matches ansible-core (issue #2893)" do
+    it "rejects every plain-task keyword real's TaskInclude allowlist omits" do
+      %w[listen environment changed_when failed_when until retries delay
+        check_mode diff delegate_to delegate_facts connection
+        ignore_unreachable throttle remote_user module_defaults port].each do |key|
+        assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /'#{key}' is not a valid attribute for a TaskInclude/) do
+          Krikri::PlaybookParser.parse_string(<<-YAML)
+            - name: t
+              hosts: all
+              gather_facts: false
+              tasks:
+                - include_tasks: /dev/null
+                  #{key}: x
+            YAML
+        end
+      end
+    end
+
+    it "still accepts a resolvable with_<lookup>: loop keyword" do
+      # real rewrites any with_* the lookup loader can resolve into
+      # loop:/loop_with: during Task.preprocess_data, before the include
+      # allowlist is consulted, so it never appears in the set difference.
+      pb = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - name: t
+          hosts: all
+          gather_facts: false
+          tasks:
+            - include_tasks: "{{ item }}"
+              with_items: [a.yml, b.yml]
+        YAML
+      pb.plays[0].tasks[0].module_name.must_equal("_include_tasks")
+    end
+
+    it "keeps listen: valid on a handler's include_tasks: only" do
+      # HandlerTaskInclude.VALID_INCLUDE_KEYWORDS is TaskInclude's union
+      # ('listen',), so a handler include may be notified by topic.
+      pb = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - name: t
+          hosts: all
+          gather_facts: false
+          handlers:
+            - include_tasks: /dev/null
+              listen: topic one
+          tasks:
+            - ansible.builtin.debug: {msg: hi}
+        YAML
+      pb.plays[0].handlers.size.must_equal(1)
+
+      assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /'listen' is not a valid attribute for a TaskInclude/) do
+        Krikri::PlaybookParser.parse_string(<<-YAML)
+          - name: t
+            hosts: all
+            gather_facts: false
+            tasks:
+              - include_tasks: /dev/null
+                listen: topic one
+          YAML
+      end
+    end
+
+    it "names HandlerTaskInclude for a disallowed key on a handler include_tasks:" do
+      assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /'delegate_to' is not a valid attribute for a HandlerTaskInclude/) do
+        Krikri::PlaybookParser.parse_string(<<-YAML)
+          - name: t
+            hosts: all
+            gather_facts: false
+            handlers:
+              - include_tasks: /dev/null
+                delegate_to: localhost
+            tasks:
+              - ansible.builtin.debug: {msg: hi}
+          YAML
+      end
+    end
+
+    it "refuses a list loop_with: on include_tasks: with real's type error" do
+      # loop_with: is on real's include allowlist but declared
+      # isa='string' (the legacy `loop_with: <lookup>` spelling), so a
+      # container value fails Base.validate at load time.
+      assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /The field 'loop_with' is supposed to be a string type, however the incoming data structure is a <class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'>/) do
+        Krikri::PlaybookParser.parse_string(<<-YAML)
+          - name: t
+            hosts: all
+            gather_facts: false
+            tasks:
+              - include_tasks: /dev/null
+                loop_with: [1]
+          YAML
+      end
+    end
+
+    it "refuses a dict loop_with: on include_role: and on import_tasks:" do
+      assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /_AnsibleTaggedDict/) do
+        Krikri::PlaybookParser.parse_string(<<-YAML)
+          - name: t
+            hosts: all
+            gather_facts: false
+            tasks:
+              - include_role:
+                  name: bogus
+                loop_with: {a: b}
+          YAML
+      end
+
+      assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /_AnsibleTaggedList/) do
+        Krikri::PlaybookParser.parse_string(<<-YAML)
+          - name: t
+            hosts: all
+            gather_facts: false
+            tasks:
+              - import_tasks: /dev/null
+                loop_with: [1]
+          YAML
+      end
+    end
+
+    it "still accepts the scalar loop_with: spelling (it names a lookup)" do
+      pb = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - name: t
+          hosts: all
+          gather_facts: false
+          tasks:
+            - include_tasks: /dev/null
+              loop_with: items
+        YAML
+      pb.plays[0].tasks[0].module_name.must_equal("_include_tasks")
+    end
+
+    it "reports an invalid vars: before the loop_with: type, like real's loaders" do
+      # Base.validate runs after every field loader, so a non-mapping
+      # vars: on the same line wins (live-verified vs 2.21.6).
+      assert_raises_message(Krikri::PlaybookParser::NonDictVarsError, /Vars in a TaskInclude must be specified as a dictionary/) do
+        Krikri::PlaybookParser.parse_string(<<-YAML)
+          - name: t
+            hosts: all
+            gather_facts: false
+            tasks:
+              - include_tasks: /dev/null
+                vars: [1]
+                loop_with: [1]
+          YAML
+      end
+    end
+
+    it "renders the type refusal's Origin at the loop_with: value" do
+      # real points at the VALUE (the list's own token), not the key -
+      # live-verified vs 2.21.6, unlike the attribute refusal's
+      # task-start Origin.
+      root = PluginSpecHelper.tmp_path("include_loop_with_type_origin")
+      FileUtils.rm_rf(root) if Dir.exists?(root)
+      Dir.mkdir_p(root)
+      path = File.join(root, "site.yml")
+      File.write(path, <<-YAML)
+        - name: t
+          hosts: all
+          gather_facts: false
+          tasks:
+            - include_tasks: a.yml
+              loop_with: [1]
+        YAML
+
+      ex = assert_raises(Krikri::PlaybookParser::InvalidIncludeAttributeError) do
+        Krikri::PlaybookParser.parse(File.expand_path(path))
+      end
+      render = ex.render.as(String)
+      render.must_include("[ERROR]: The field 'loop_with' is supposed to be a string type")
+      render.must_include("Origin: #{File.expand_path(path)}:6:18\n")
+      render.must_include("^ column 18\n")
+    end
+  end
 end

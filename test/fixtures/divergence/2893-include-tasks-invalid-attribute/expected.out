@@ -1,0 +1,8 @@
+[ERROR]: 'delegate_to' is not a valid attribute for a TaskInclude
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - include_tasks: a.yml
+        ^ column 7
+
