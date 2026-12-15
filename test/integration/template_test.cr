@@ -1045,6 +1045,101 @@ describe "template vars holding a side-effecting lookup" do
   end
 end
 
+describe "template vars a lookup reads by name" do
+  # Live-verified against ansible-core 2.21.6 (issue #2945): a lookup in the
+  # template makes the render reach stored names by STRING, but real still
+  # templates only the name that lookup actually reads - every other variable
+  # stays lazy, so a lookup held by one of them never runs.
+  it "does not run a lookup held by a variable only lookup('vars') could reach" do
+    src = tmp_path("vars_lookup_unread.j2")
+    dest = tmp_path("vars_lookup_unread.out")
+    marker = tmp_path("vars_lookup_unread.marker")
+    File.write(src, "{{ lookup('ansible.builtin.vars', 'b_value', default=false) }}\n")
+
+    playbook = File.tempname("template-param-spec", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          a_unused: "{{ lookup('pipe', 'printf ran > #{marker}') }}"
+        tasks:
+          - name: render
+            ansible.builtin.template:
+              src: #{src}
+              dest: #{dest}
+      YAML
+    output = run_playbook(playbook)
+
+    File.read(dest).must_equal("False")
+    output.must_include("changed: [localhost]")
+    File.exists?(marker).must_equal(false)
+  ensure
+    File.delete(src) if src && File.exists?(src)
+    File.delete(dest) if dest && File.exists?(dest)
+    File.delete(marker) if marker && File.exists?(marker)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "renders the stored value the lookup reads by name" do
+    src = tmp_path("vars_lookup_named.j2")
+    dest = tmp_path("vars_lookup_named.out")
+    File.write(src, "{{ lookup('ansible.builtin.vars', 'named_tmpl') }}\n")
+
+    playbook = File.tempname("template-param-spec", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          named_tmpl: "{{ 'a' ~ 'b' }}"
+        tasks:
+          - name: render
+            ansible.builtin.template:
+              src: #{src}
+              dest: #{dest}
+      YAML
+    run_playbook(playbook)
+
+    File.read(dest).must_equal("ab\n")
+  ensure
+    File.delete(src) if src && File.exists?(src)
+    File.delete(dest) if dest && File.exists?(dest)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "templates the value again on a second read, like real" do
+    src = tmp_path("vars_lookup_twice.j2")
+    dest = tmp_path("vars_lookup_twice.out")
+    marker = tmp_path("vars_lookup_twice.marker")
+    File.write(src, "{{ lookup('ansible.builtin.vars', 'named_pipe') }}-" \
+                    "{{ lookup('ansible.builtin.vars', 'named_pipe') }}\n")
+
+    playbook = File.tempname("template-param-spec", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          named_pipe: "{{ lookup('pipe', 'printf x >> #{marker}; printf val') }}"
+        tasks:
+          - name: render
+            ansible.builtin.template:
+              src: #{src}
+              dest: #{dest}
+      YAML
+    run_playbook(playbook)
+
+    File.read(dest).must_equal("val-val\n")
+    File.read(marker).must_equal("xx")
+  ensure
+    File.delete(src) if src && File.exists?(src)
+    File.delete(dest) if dest && File.exists?(dest)
+    File.delete(marker) if marker && File.exists?(marker)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+end
+
 describe "template file that does not compile" do
   # Real hands the source to its Jinja environment before any of it runs, so
   # a syntax error is an uncaught TemplateSyntaxError - Jinja2's own wording

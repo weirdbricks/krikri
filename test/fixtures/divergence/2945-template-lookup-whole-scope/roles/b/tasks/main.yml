@@ -1,0 +1,5 @@
+---
+- name: b template
+  ansible.builtin.template:
+    src: t.j2
+    dest: "{{ playbook_dir }}/out.txt"

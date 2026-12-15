@@ -1,0 +1,2 @@
+---
+a_unused: "{{ lookup('file', '/nonexistent-krikri-audit-2945') }}"

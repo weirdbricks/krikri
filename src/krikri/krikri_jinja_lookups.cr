@@ -414,11 +414,14 @@ module Krikri
     # constant: the calling template's own local scopes layered over the
     # host's whole variable scope - the same order render_nested resolves
     # names in, so a local scope shadowing a host variable is not
-    # misreported as undefined.
+    # misreported as undefined. #all_vars, not #vars: a name the render left
+    # unprepared for laziness (issue #2945) is still a defined variable the
+    # looked-up file may read, and probing without it would call the file's
+    # read undefined where real renders the value.
     private def self.term_probe_vars(ctx : KrikriJinja::Context) : Hash(String, JSON::Any)
       vars = {} of String => JSON::Any
       if host = ctx.host_context.as?(JinjaHostContext)
-        vars.merge!(host.vars)
+        vars.merge!(host.all_vars)
       end
       ctx.scopes.each do |scope|
         scope.each { |key, value| vars[key] = KrikriJinja.to_json_any(value) }

@@ -1,0 +1,11 @@
+# Issue #2945's own repro, verbatim: role `a` holds a variable nothing reads
+# whose value is a controller-side lookup, and role `b` renders a template
+# that merely calls lookup('ansible.builtin.vars', ...) - the shape
+# amtega.epel's epel.fact.j2 uses. Real ansible never templates `a_unused`,
+# so its failing `file` lookup never runs.
+- name: test
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - a
+    - b
