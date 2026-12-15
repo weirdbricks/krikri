@@ -1,4 +1,5 @@
 require "json"
+require "../ansible_config"
 require "../collection_index"
 require "../aws_secret_lookup"
 require "../onepassword_lookup"
@@ -73,6 +74,7 @@ module Krikri
       # whole-span route set_fact values and debug msgs take) renders the
       # same constants the same way and must warn the same way.
       def self.emit_jinja_const_template_warning : Nil
+        return unless AnsibleConfig.embedded_templates_enabled?
         return unless site = VarSubstitutor.current_task_param
         return unless origin = ResultDisplay.param_value_origin(site.source_file, site.source_line, site.key)
         JINJA_CONST_TEMPLATE_WARN_MUTEX.synchronize do
@@ -118,6 +120,9 @@ module Krikri
       end
 
       private def rerender_double_templated_literal(part : String, null_carry_file_lookup : Bool = false) : String
+        # ALLOW_EMBEDDED_TEMPLATES off: the constant reaches the plugin as
+        # written - no re-render, no warning (issue #2948).
+        return part unless AnsibleConfig.embedded_templates_enabled?
         stripped = part.strip
         return part unless literal = sole_quoted_literal?(stripped)
         return part unless literal.includes?("{{") && literal.includes?("}}")
@@ -654,7 +659,7 @@ module Krikri
       private def evaluate_lookup_term(part : String) : JSON::Any
         value = evaluate_lookup_term_value(part)
         case value.raw
-        when Array, Hash then render_lookup_term_leaves(value)
+        when Array, Hash then render_lookup_term_leaves(value, literal: LookupTerms.templated_leaf?(part))
         else                  value
         end
       end
@@ -664,9 +669,19 @@ module Krikri
       # substitution evaluate_first_found already applies to a candidate
       # entry, so an undefined read fails the templating instead of losing
       # to the plugin's own `errors=`/`skip:` tolerance.
-      private def render_lookup_term_leaves(value : JSON::Any) : JSON::Any
+      #
+      # *literal* says the term's braces were WRITTEN in the lookup call (a
+      # container literal constant), which is the only shape real tags and
+      # warns for: a term that merely NAMES a variable carrying those leaves
+      # is lazy data there, never a compiled constant, so it renders silently
+      # (miteshget.satellite_installation's loop term, issue #2309).
+      private def render_lookup_term_leaves(value : JSON::Any, literal : Bool = false) : JSON::Any
         any = KrikriJinja.from_json_any(value)
         return value unless LookupTerms.templated_leaves?(any)
+        # With ALLOW_EMBEDDED_TEMPLATES off nothing is tagged, so the leaves
+        # reach the plugin raw (issue #2948).
+        return value unless AnsibleConfig.embedded_templates_enabled?
+        warn_jinja_const_embedded_template if literal
         renderer = VarSubstitutor.new(vars: @vars)
         rendered = LookupTerms.deep_render(any) do |leaf|
           KrikriJinja.from_json_any(Krikri.parse_json_or_python_literal(renderer.substitute(leaf, strict: true)))
@@ -684,6 +699,9 @@ module Krikri
         return JSON::Any.new(nil) if stripped.in?("none", "None")
         if literal = sole_quoted_literal?(stripped)
           if literal.includes?("{{") || literal.includes?("{%")
+            # With embedded templates disabled the literal is the term, not
+            # template source (issue #2948).
+            return JSON::Any.new(literal) unless AnsibleConfig.embedded_templates_enabled?
             # The double-templated quoted term (`query('flattened',
             # '{{ snmpd_debian_packages }}')`, rhaamo.snmpd round 5460199)
             # that #rerender_double_templated_literal deliberately left

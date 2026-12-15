@@ -1887,7 +1887,11 @@ module Krikri
       begin
         sub = substitutor || VarSubstitutor.new(vars: vars_context, host_name: host.name)
         begin
-          substituted_condition = sub.substitute(when_condition)
+          substituted_condition = if ConditionalEvaluator.render_embedded_constants?(when_condition)
+                                    sub.substitute(when_condition)
+                                  else
+                                    when_condition
+                                  end
         rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
           # A filter that RAN and failed mid-render (first/last on an empty
           # sequence) is a conditional-evaluation failure in real, not the
@@ -6192,6 +6196,10 @@ module Krikri
     # braced-render rescue) - tagging the render-phase raise lets the
     # shared rescue word each phase like real does.
     private def substitute_conditional_rendering_errors(substitutor : VarSubstitutor, clause : String) : String
+      # ALLOW_EMBEDDED_TEMPLATES off: no embedded constant renders, so the
+      # clause reaches the expression evaluator exactly as written
+      # (issue #2948).
+      return clause unless ConditionalEvaluator.render_embedded_constants?(clause)
       begin
         # strict: real ansible renders the clause's embedded `{{ }}` spans
         # with its ordinary strict templar before evaluating the expression

@@ -225,7 +225,15 @@ module Krikri
       condition = item.as_s
       reject_multi_span_template_conditional(condition, substitutor)
       reject_template_delimiter(condition)
-      substituted = whole_template_substituted(condition, substitutor) || substitutor.substitute(condition)
+      substituted = if whole = whole_template_substituted(condition, substitutor)
+                      whole
+                    elsif ConditionalEvaluator.render_embedded_constants?(condition)
+                      substitutor.substitute(condition)
+                    else
+                      # ALLOW_EMBEDDED_TEMPLATES off: the item's embedded
+                      # constants stay verbatim (issue #2948).
+                      condition
+                    end
       evaluate_that(substituted, condition)
     end
 

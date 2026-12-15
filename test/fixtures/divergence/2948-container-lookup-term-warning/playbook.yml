@@ -1,0 +1,19 @@
+# The issue's own repro: a container lookup term whose leaves carry their
+# own `{{ }}`, plus a conditional whose quoted string constant does too.
+# Both are Jinja constants real re-renders (and warns about) only while
+# ALLOW_EMBEDDED_TEMPLATES is on.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pkgs: [aa, bb]
+    other: aa
+  tasks:
+    - name: container lookup term
+      command: echo "{{ lookup('items', ['{{ pkgs }}', 'x']) }}"
+
+    - name: enclosed conditional
+      debug:
+        msg: enclosed-ran
+      when: '"{{ other }}" == "aa"'

@@ -26,6 +26,7 @@ private ANSIBLE_ENV_KEYS = %w[
   ANSIBLE_FORKS
   ANSIBLE_POLL_INTERVAL
   ANSIBLE_DEPRECATION_WARNINGS
+  ANSIBLE_ALLOW_EMBEDDED_TEMPLATES
   ANSIBLE_COLLECTIONS_PATH
   ANSIBLE_COLLECTIONS_PATHS
   ANSIBLE_HOME
@@ -280,6 +281,32 @@ describe "ansible.cfg reading" do
 
     with_ansible_cfg("") do
       Krikri::AnsibleConfig.deprecation_warnings_enabled?.must_equal(true)
+    end
+  end
+
+  # ALLOW_EMBEDDED_TEMPLATES (ansible-core 2.19's temporary opt-out,
+  # issue #2948): the env form outranks [defaults] allow_embedded_templates,
+  # both default to true, and - like the real config manager - an empty or
+  # unparsable value reads as False rather than falling back (live-verified
+  # vs 2.21.6: a play with `when: '"{{ x }}" == "a"'` skips under
+  # `ANSIBLE_ALLOW_EMBEDDED_TEMPLATES=`).
+  it "reads [defaults] allow_embedded_templates below ANSIBLE_ALLOW_EMBEDDED_TEMPLATES" do
+    with_ansible_cfg("[defaults]\nallow_embedded_templates = False\n") do
+      Krikri::AnsibleConfig.embedded_templates_enabled?.must_equal(false)
+
+      ENV["ANSIBLE_ALLOW_EMBEDDED_TEMPLATES"] = "True"
+      Krikri::AnsibleConfig.embedded_templates_enabled?.must_equal(true)
+
+      ENV["ANSIBLE_ALLOW_EMBEDDED_TEMPLATES"] = ""
+      Krikri::AnsibleConfig.embedded_templates_enabled?.must_equal(false)
+    end
+
+    with_ansible_cfg("[defaults]\nallow_embedded_templates = yes\n") do
+      Krikri::AnsibleConfig.embedded_templates_enabled?.must_equal(true)
+    end
+
+    with_ansible_cfg("") do
+      Krikri::AnsibleConfig.embedded_templates_enabled?.must_equal(true)
     end
   end
 end

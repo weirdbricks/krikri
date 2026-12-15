@@ -8504,7 +8504,10 @@ module Krikri
       whole_delimiters_span = conditional.size > 4 &&
                               conditional.starts_with?("{{") && conditional.ends_with?("}}") &&
                               !conditional[2...-2].includes?("{{")
-      if !whole_delimiters_span && conditional_quoted_template_const?(conditional)
+      # With ALLOW_EMBEDDED_TEMPLATES off real neither re-renders the
+      # constant nor warns about it (issue #2948).
+      if !whole_delimiters_span && ConditionalEvaluator.render_embedded_constants?(conditional) &&
+         conditional_quoted_template_const?(conditional)
         # Real's constant warning fires from the Jinja RENDER of the
         # conditional, so an expression Jinja rejects while COMPILING it
         # (an unresolvable filter/test name) fails the task before any

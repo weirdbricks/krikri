@@ -21,7 +21,7 @@ module Krikri
         # own position in the role's vars (see
         # #with_lookup_params_container, l3d.ntp's ntp__vars case).
         VarSubstitutor.with_lookup_params_container(part.strip, @vars) do
-          render_lookup_term_leaves(first_found_params_value(part))
+          render_lookup_term_leaves(first_found_params_value(part), literal: LookupTerms.templated_leaf?(part))
         end
       end
 

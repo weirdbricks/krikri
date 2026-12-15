@@ -24,6 +24,27 @@ private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-ex
 private WARNING_LINE = "[WARNING]: Jinja constant strings should not contain embedded templates. This feature will be disabled by default in ansible-core 2.23."
 private HELP_LINE    = "Use inline expressions, for example: `msg: \"{{ lookup('env', '{{ a_var }}') }}\"` becomes `msg: \"{{ lookup('env', a_var) }}\"`"
 
+# The issue's playbook verbatim (issue #2948): a container lookup term whose
+# leaf carries its own `{{ }}`, and a conditional whose quoted string
+# constant does too.
+private ISSUE_2948_PLAYBOOK = <<-YAML
+  ---
+  - hosts: localhost
+    connection: local
+    gather_facts: false
+    vars:
+      pkgs: [aa, bb]
+      other: aa
+    tasks:
+      - name: container lookup term
+        command: echo "{{ lookup('items', ['{{ pkgs }}', 'x']) }}"
+
+      - name: enclosed conditional
+        debug:
+          msg: enclosed-ran
+        when: '"{{ other }}" == "aa"'
+  YAML
+
 describe "jinja constant embedded-template warning blocks" do
   it "warns at the authorized_key key param's value position (issue #259)" do
     src_dir = File.tempname("jinja-const-warn-ak")
@@ -272,6 +293,67 @@ describe "jinja constant embedded-template warning blocks" do
     # Last-value-wins means only the version condition was evaluated -
     # the family check never ran, like ansible's assert.
     stdout.to_s.must_include("All assertions passed")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
+
+  # Issue #2948: a container lookup term carried its templated leaves in a
+  # LIST. Real's _trust_jinja_constants walks the term's containers
+  # (_jinja_plugins.py), so every tagged leaf warns like a sole string term
+  # does, at the param's own value position - krikri's leaf walk rendered
+  # them silently (live-verified vs 2.21.6).
+  it "warns for a container lookup term's templated leaf (issue #2948)" do
+    src_dir = File.tempname("jinja-const-warn-container")
+    Dir.mkdir_p(src_dir)
+    File.write(File.join(src_dir, "pb.yml"), ISSUE_2948_PLAYBOOK)
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: stdout, error: stderr, chdir: src_dir)
+
+    lines = File.read_lines(File.join(src_dir, "pb.yml"))
+    pb_path = File.expand_path(File.join(src_dir, "pb.yml"))
+    # `command:`'s value (the `echo` word) on line 10, column 16; the
+    # conditional's `when:` value on line 15, column 13.
+    stderr.to_s.must_include("#{WARNING_LINE}\n" \
+                             "Origin: #{pb_path}:10:16\n\n" \
+                             " 8 #{lines[7]}\n" \
+                             " 9 #{lines[8]}\n" \
+                             "10 #{lines[9]}\n" \
+                             "#{" " * 18}^ column 16\n\n" \
+                             "#{HELP_LINE}\n\n")
+    stderr.to_s.must_include("Origin: #{pb_path}:15:13\n")
+    stderr.to_s.scan(WARNING_LINE).size.must_equal(2)
+    stdout.to_s.wont_include("Jinja constant strings")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
+
+  # Issue #2948: with ALLOW_EMBEDDED_TEMPLATES off, real skips both the
+  # re-render and the warning entirely (_jinja_plugins.py's else branch
+  # hands the terms over tagged), so the container's leaves reach the
+  # plugin verbatim and the conditional's quoted constant stays literal -
+  # which reads as unequal, so the task SKIPS instead of running.
+  it "renders no embedded constant and warns nothing with ALLOW_EMBEDDED_TEMPLATES off (issue #2948)" do
+    src_dir = File.tempname("jinja-const-warn-disabled")
+    Dir.mkdir_p(src_dir)
+    File.write(File.join(src_dir, "pb.yml"), ISSUE_2948_PLAYBOOK +
+                                             "\n    - name: container term as a debug msg\n" \
+                                             "      debug:\n" \
+                                             "        msg: \"{{ lookup('items', ['{{ pkgs }}', 'x']) }}\"\n")
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: stdout, error: stderr, chdir: src_dir,
+      env: {"ANSIBLE_ALLOW_EMBEDDED_TEMPLATES" => "false"})
+
+    # The leaves stay raw: the items lookup flattens the literal first
+    # term instead of the two packages it would have rendered to.
+    stdout.to_s.must_include(%("msg": "{{ pkgs }},x"))
+    stdout.to_s.must_include("skipping: [localhost]")
+    stdout.to_s.must_include("ok=2")
+    stdout.to_s.must_include("skipped=1")
+    stderr.to_s.wont_include(WARNING_LINE)
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
