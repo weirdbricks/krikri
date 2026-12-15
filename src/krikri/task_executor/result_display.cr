@@ -158,12 +158,17 @@ module Krikri
     end
 
     # A loop whose source resolved to ZERO items skips with its own dump
-    # shape - {"skipped_reason": "No items in the list"} - distinct from
-    # both the false_condition skip and the All items skipped aggregate
-    # (live-verified vs 2.19.11).
-    def self.skip_line_suffix_empty_loop : String
+    # shape, distinct from both the false_condition skip and the All items
+    # skipped aggregate: every module except debug carries changed: false,
+    # skip_reason and skipped_reason, while real's _hide_in_debug trims a
+    # debug: skip back to skipped_reason alone (live-verified vs 2.21.6).
+    def self.skip_line_suffix_empty_loop(changed : Bool = true) : String
       return "" unless RunOptions.verbosity >= 1
       dump = {"skipped_reason" => JSON::Any.new("No items in the list")} of String => JSON::Any
+      if changed
+        dump["changed"] = JSON::Any.new(false)
+        dump["skip_reason"] = JSON::Any.new("No items in the list")
+      end
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(dump))}"
     end
 

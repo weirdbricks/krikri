@@ -3791,7 +3791,7 @@ module Krikri
         trailing_suffix = if all_skipped
                             Krikri::ResultDisplay.skip_line_suffix_all_skipped(changed: !debug_module?(task))
                           elsif loop_items.empty?
-                            Krikri::ResultDisplay.skip_line_suffix_empty_loop
+                            Krikri::ResultDisplay.skip_line_suffix_empty_loop(changed: !debug_module?(task))
                           else
                             ""
                           end

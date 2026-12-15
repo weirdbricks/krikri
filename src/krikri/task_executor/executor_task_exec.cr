@@ -2519,7 +2519,7 @@ module Krikri
       end
 
       if loop_items.empty?
-        puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop).colorize(:cyan)
+        puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop(changed: !debug_module?(task))).colorize(:cyan)
         register_skipped_loop_aggregate(task, host, [] of JSON::Any, inherited_when)
         return SkippedLoopedOutcome::Registered
       end
@@ -2561,7 +2561,7 @@ module Krikri
       if task.loop_items_needs_flatten?
         rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
         if rendered_items.empty?
-          puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop).colorize(:cyan)
+          puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop(changed: !debug_module?(task))).colorize(:cyan)
           register_skipped_loop_aggregate(task, host, [] of JSON::Any, inherited_when)
           return SkippedLoopedOutcome::Registered
         end

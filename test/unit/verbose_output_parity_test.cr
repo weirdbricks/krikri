@@ -39,6 +39,28 @@ describe "verbose output parity" do
     Krikri::Host.new("localhost")
   end
 
+  describe ".skip_line_suffix_empty_loop" do
+    # issue #2925: real's empty-loop skip dump for every module except
+    # debug carries changed and skip_reason alongside skipped_reason
+    # (live-verified vs 2.21.6).
+    it "dumps changed, skip_reason and skipped_reason for a non-debug module at -v" do
+      Krikri::RunOptions.verbosity = 1
+      Krikri::ResultDisplay.skip_line_suffix_empty_loop.must_equal(
+        %( => {"changed": false, "skip_reason": "No items in the list", "skipped_reason": "No items in the list"}))
+    end
+
+    it "dumps only skipped_reason for debug at -v" do
+      Krikri::RunOptions.verbosity = 1
+      Krikri::ResultDisplay.skip_line_suffix_empty_loop(changed: false).must_equal(
+        %( => {"skipped_reason": "No items in the list"}))
+    end
+
+    it "returns nothing at default verbosity" do
+      Krikri::RunOptions.verbosity = 0
+      Krikri::ResultDisplay.skip_line_suffix_empty_loop.must_equal("")
+    end
+  end
+
   describe ".skip_line_suffix" do
     it "returns nothing at default verbosity" do
       Krikri::RunOptions.verbosity = 0
