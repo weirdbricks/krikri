@@ -43,7 +43,7 @@ private SLI_IMPORTED_CHILDREN = <<-YAML
     when: grp.state == 'present'
   YAML
 
-private def run_skip_line_playbook(playbook_yaml : String, files = {} of String => String) : String
+private def run_skip_line_playbook(playbook_yaml : String, files = {} of String => String, flags = [] of String) : String
   src_dir = File.tempname("skipped-include-item-line")
   Dir.mkdir_p(src_dir)
   files.each do |name, body|
@@ -54,7 +54,7 @@ private def run_skip_line_playbook(playbook_yaml : String, files = {} of String 
   playbook = File.join(src_dir, "pb.yml")
   File.write(playbook, playbook_yaml)
   output = IO::Memory.new
-  Process.run(SLI_BIN, ["-i", SLI_INV, playbook], output: output, error: output, chdir: src_dir)
+  Process.run(SLI_BIN, ["-i", SLI_INV, playbook] + flags, output: output, error: output, chdir: src_dir)
   output.to_s
 ensure
   FileUtils.rm_rf(src_dir) if src_dir
@@ -124,5 +124,74 @@ describe "a skipped include's line carries an item only for a per-item skip" do
       YAML
 
     output.must_include("skipping: [localhost] => (item=(censored due to no_log))")
+  end
+end
+
+# Issue #2894: real's callback dumps a skipped include's result at -v like
+# any other module's, so the line carries the full cleaned skip result -
+# the per-item line its loop bindings, the all-skipped aggregate its own
+# msg. krikri printed a bare line (solo, aggregate) or the debug-shaped
+# {false_condition} one (items) because the include display sites bypassed
+# the module-keyed dump rule.
+describe "a skipped include's -v dump carries its cleaned result" do
+  it "dumps changed/false_condition/skip_reason for a plain and a looped include_tasks" do
+    output = run_skip_line_playbook(<<-YAML, {"inc.yml" => SLI_STUB_INCLUDE}, ["-v"])
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: plain include skipped
+            ansible.builtin.include_tasks: inc.yml
+            when: false
+          - name: looped include skipped
+            ansible.builtin.include_tasks: inc.yml
+            loop: [1]
+            when: false
+      YAML
+
+    output.must_include(%(skipping: [localhost] => {"changed": false, "false_condition": false, "skip_reason": "Conditional result was False"}))
+    output.must_include(%(skipping: [localhost] => (item=1)  => {"ansible_loop_var": "item", "changed": false, "false_condition": false, "item": 1, "skip_reason": "Conditional result was False"}))
+    output.must_include(%(skipping: [localhost] => {"changed": false, "msg": "All items skipped"}))
+  end
+
+  it "dumps the same shape for a skipped include_role" do
+    output = run_skip_line_playbook(<<-YAML, {"roles/stubrole/tasks/main.yml" => SLI_STUB_ROLE_TASKS}, ["-v"])
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: plain role included skipped
+            ansible.builtin.include_role:
+              name: stubrole
+            when: false
+          - name: looped role include skipped
+            ansible.builtin.include_role:
+              name: stubrole
+            loop: [1]
+            when: false
+      YAML
+
+    output.must_include(%(skipping: [localhost] => {"changed": false, "false_condition": false, "skip_reason": "Conditional result was False"}))
+    output.must_include(%(skipping: [localhost] => (item=1)  => {"ansible_loop_var": "item", "changed": false, "false_condition": false, "item": 1, "skip_reason": "Conditional result was False"}))
+    output.must_include(%(skipping: [localhost] => {"changed": false, "msg": "All items skipped"}))
+  end
+
+  it "keeps loop_control's loop_var/index_var bindings in a skipped item's dump" do
+    output = run_skip_line_playbook(<<-YAML, {"inc.yml" => SLI_STUB_INCLUDE}, ["-v"])
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: looped include skipped per item
+            ansible.builtin.include_tasks: inc.yml
+            loop: [a]
+            loop_control:
+              loop_var: thing
+              index_var: pos
+              label: "x{{ thing }}"
+            when: false
+      YAML
+
+    output.must_include(%(skipping: [localhost] => (item=xa)  => {"ansible_index_var": "pos", "ansible_loop_var": "thing", "changed": false, "false_condition": false, "pos": 0, "skip_reason": "Conditional result was False", "thing": "a"}))
   end
 end

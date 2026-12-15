@@ -2640,13 +2640,17 @@ module Krikri
     # command/include_tasks/include_role). A meta: child gets real's own
     # meta dump - msg/skip_reason naming the action and what was NOT done
     # (see meta_skip_dump).
-    private def skipped_line_suffix_for(task : Task, host : Host, inherited_when : String?, item : JSON::Any? = nil) : String
+    #
+    # *index_var_name*/*index* are the caller's loop position, when it has
+    # one: real's per-item export adds loop_control.index_var's pair, which
+    # starts with ansible_index_var (live-verified vs 2.21.6).
+    private def skipped_line_suffix_for(task : Task, host : Host, inherited_when : String?, item : JSON::Any? = nil, index_var_name : String? = nil, index : Int32? = nil) : String
       if task.module_name == "_meta"
         meta_skip_dump(task, host)
       elsif debug_module?(task)
         Krikri::ResultDisplay.skip_line_suffix(inherited_when, item)
       else
-        Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(inherited_when), item, task.loop_var)
+        Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(inherited_when), item, task.loop_var, index_var_name, index)
       end
     end
 

@@ -251,7 +251,13 @@ module Krikri
         rescue VariableSubstitutor::FilterEngine::UnknownFilterError
           false
         end
-        puts Krikri::Oneline.skip_line(host.name).colorize(:cyan) unless dropped
+        # Real's callback dumps a skipped include's cleaned result at -v
+        # like any other module's, so it takes the same module-keyed suffix
+        # rule as the general task path (issue #2894).
+        unless dropped
+          puts Krikri::Oneline.skip_line(host.name,
+            skipped_line_suffix_for(task, host, skip_conditions[host.name]?)).colorize(:cyan)
+        end
         @results[host.name]["skipped"] += 1
         # A skipped include still registers its skip result (issue #888):
         # Ansible's register fires for the skipped include too, so a later
@@ -3267,7 +3273,11 @@ module Krikri
           # - matching real's rule that the keyword's post-validation does
           # not run for it.
           unless skipped_result_callback_dropped?(task, item_level: false, vars_context: base_vars_context)
-            puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+            # The aggregate is a looped task's own result, so real dumps it
+            # module-keyed too - and an include is never debug:, so the
+            # "changed" key stays (issue #2894).
+            puts Krikri::Oneline.skip_line(host.name,
+              Krikri::ResultDisplay.skip_line_suffix_all_skipped).colorize(:cyan)
           end
           @results[host.name]["skipped"] += 1
         end
@@ -3477,7 +3487,13 @@ module Krikri
           # `host | SKIPPED` shape. Real's callback prints nothing either
           # when exporting this skip raises (issue #2378).
           unless (Krikri::Oneline.enabled? && item_label) || !displayed
-            puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(task.when_condition)}").colorize(:cyan)
+            # Same module-keyed -v dump rule as the general task path
+            # (issue #2894): include_tasks: is never debug:, so the item's
+            # line carries the full cleaned skip result with its loop
+            # bindings, not the debug-shaped {false_condition} dump.
+            item = vars_context[task.loop_var || "item"]?
+            puts Krikri::Oneline.skip_line(connection_host,
+              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index)}").colorize(:cyan)
           end
           # defer_when_stats (the looped caller): the per-item skip must NOT
           # bump the recap per iteration - Ansible recaps a looped
@@ -4488,7 +4504,11 @@ module Krikri
           shown = skipped_include_item_label(task, item_label, vars_context, !loop_index.nil?)
           suffix = shown ? " => (item=#{shown}) " : ""
           if displayed
-            puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(task.when_condition)}").colorize(:cyan)
+            # The include_role: sibling of the include_tasks: line above -
+            # real dumps its skip module-keyed too (issue #2894).
+            item = vars_context[task.loop_var || "item"]?
+            puts Krikri::Oneline.skip_line(connection_host,
+              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index)}").colorize(:cyan)
           end
           # defer_when_stats (the looped caller): a per-item skip must not
           # bump the recap - real recaps a looped task ONCE, as skipped only

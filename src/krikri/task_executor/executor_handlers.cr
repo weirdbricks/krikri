@@ -482,7 +482,8 @@ module Krikri
                  # the conditional before templating the loop list, so this
                  # is a plain skip (the same rule execute_looped_task's nil
                  # return takes), never a failure.
-                 puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+                 puts Krikri::Oneline.skip_line(host.name,
+                   skipped_line_suffix_for(handler, host, handler.when_condition)).colorize(:cyan)
                  JSON.parse({
                    "changed" => false,
                    "failed"  => false,
@@ -960,7 +961,11 @@ module Krikri
                     include_item_display_label(handler, item, vars_context, host)
             suffix = " => (item=#{shown}) "
             unless Krikri::Oneline.enabled?
-              puts "skipping: [#{host.name}]#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(handler.when_condition, item)}".colorize(:cyan)
+              # Real dumps a handler's skipped item module-keyed just like a
+              # task's, so an include handler's line carries the full cleaned
+              # skip result instead of the debug-shaped {false_condition}
+              # (issue #2894).
+              puts "skipping: [#{host.name}]#{suffix}#{skipped_line_suffix_for(handler, host, handler.when_condition, item, handler.index_var, idx)}".colorize(:cyan)
             end
             next
           end
@@ -999,7 +1004,10 @@ module Krikri
           @results[host.name]["failed"] += 1
         end
       elsif !any_iteration_ran
-        puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+        # A looped handler's all-items-skipped aggregate is display-dumped
+        # like any looped task's (issue #2894).
+        puts Krikri::Oneline.skip_line(host.name,
+          Krikri::ResultDisplay.skip_line_suffix_all_skipped).colorize(:cyan)
         @results[host.name]["skipped"] += 1
       end
 
@@ -1253,7 +1261,13 @@ module Krikri
                   end
           suffix = shown ? " => (item=#{shown}) " : ""
           unless Krikri::Oneline.enabled? && item
-            puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(handler.when_condition, item)}").colorize(:cyan)
+            # Module-keyed like a regular task's own skip line - a handler
+            # include_tasks: reaches this site too (see #execute_handler_
+            # plugin_once's own include dispatch below), and real prints its
+            # full cleaned skip result at -v (issue #2894). The iteration
+            # leaves its index_var binding in vars_context.
+            index = handler.index_var.try { |name| vars_context[name]?.try(&.as_i?).try(&.to_i32) }
+            puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{skipped_line_suffix_for(handler, host, handler.when_condition, item, handler.index_var, index)}").colorize(:cyan)
           end
           return JSON.parse({
             "changed" => false,
