@@ -2789,6 +2789,71 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
+  # Python's `+` keeps a tuple a tuple and refuses to mix it with any other
+  # sequence class, and ansible inherits both (live-verified vs 2.21.6,
+  # issue #2917). This evaluator's JSON store can only carry a tuple as the
+  # array of its items, so the operand's own SOURCE shape is what decides.
+  describe "tuple operands of `+`" do
+    private def evaluator
+      v = Hash(String, JSON::Any).new
+      v["host"] = JSON::Any.new("web1")
+      v["list1"] = JSON.parse(%([1, 2]))
+      Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    end
+
+    it "concatenates two tuple literals, also through extra grouping parens" do
+      evaluator.evaluate("(1, 2) + (3, 4)").must_equal("[1,2,3,4]")
+      evaluator.evaluate("((1, 2)) + ((3, 4))").must_equal("[1,2,3,4]")
+    end
+
+    it "keeps the tuple's own type through filters and structured evaluation" do
+      value = evaluator.evaluate_structured("(1, 2) + (3, 4)")
+      if value.nil?
+        flunk("(1, 2) + (3, 4) evaluated to nothing")
+      else
+        value.to_json.must_equal("[1,2,3,4]")
+      end
+      evaluator.evaluate("((1, 2) + (3, 4)) | string").must_equal("(1, 2, 3, 4)")
+      evaluator.evaluate("((1, 2) + (3, 4)) | default('x') | type_debug").must_equal("tuple")
+    end
+
+    it "concatenates single-element and empty tuple literals" do
+      evaluator.evaluate("() + (1,)").must_equal("[1]")
+    end
+
+    it "raises Python's tuple/int TypeError for a tuple plus an int" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        %(can only concatenate tuple (not "int") to tuple)) do
+        evaluator.evaluate("((1, 2) + (3))")
+      end
+    end
+
+    it "raises Python's tuple/list TypeError for a tuple plus a list" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        %(can only concatenate tuple (not "list") to tuple)) do
+        evaluator.evaluate("((1, 2)) + ['z']")
+      end
+    end
+
+    it "raises Python's list/tuple TypeError for a list plus a tuple" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        %(can only concatenate list (not "tuple") to list)) do
+        evaluator.evaluate("list1 + (3, 4)")
+      end
+    end
+
+    it "raises Python's str/tuple TypeError for a string plus a tuple" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        %(can only concatenate str (not "tuple") to str)) do
+        evaluator.evaluate("host + (3, 4)")
+      end
+    end
+
+    it "still treats a parenthesized scalar as a scalar" do
+      evaluator.evaluate("(host) + 'x'").must_equal("web1x")
+    end
+  end
+
   # Jinja2 binds `~` tighter than `+`/`-` (parser.parse_math1 -> parse_concat,
   # parser.py 3.1.6): `a ~ b + c` is `(a ~ b) + c`. The dispatch splits the
   # `+`/`-` first, so each operand may itself carry a top-level `~` - that

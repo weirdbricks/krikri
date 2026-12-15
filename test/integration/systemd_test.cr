@@ -405,9 +405,12 @@ end
 # 2.19.11: force → "/usr/bin/systemctl --force", no_block+force →
 # "/usr/bin/systemctl --no-block --force", scope user+force →
 # "/usr/bin/systemctl --user --force").
+# A synthetic unit name, absent from /etc/init.d on every host: the
+# plugin's is_initd check short-circuits the systemctl probe for names
+# like ssh.service when openssh-server is installed.
 describe "systemd plugin - no-service-manager failure cmd" do
   it "echoes --force in the failure cmd, with Ansible's run_command result shape" do
-    result = with_fake_systemctl({"name" => "ssh.service", "force" => "true"})
+    result = with_fake_systemctl({"name" => "krikri-test.service", "force" => "true"})
     result["failed"].as_bool.must_equal(true)
     normalize_systemctl(result["cmd"].as_s).must_equal("/usr/bin/systemctl --force")
     result["rc"].as_i.must_equal(1)
@@ -421,19 +424,19 @@ describe "systemd plugin - no-service-manager failure cmd" do
   end
 
   it "echoes --no-block before --force" do
-    result = with_fake_systemctl({"name" => "ssh.service", "force" => "true", "no_block" => "true"})
+    result = with_fake_systemctl({"name" => "krikri-test.service", "force" => "true", "no_block" => "true"})
     normalize_systemctl(result["cmd"].as_s).must_equal("/usr/bin/systemctl --no-block --force")
   end
 
   it "echoes the scope flag first for scope: user (with the user-bus failure msg)" do
-    result = with_fake_systemctl({"name" => "ssh.service", "scope" => "user", "force" => "true"})
+    result = with_fake_systemctl({"name" => "krikri-test.service", "scope" => "user", "force" => "true"})
     result["failed"].as_bool.must_equal(true)
     normalize_systemctl(result["cmd"].as_s).must_equal("/usr/bin/systemctl --user --force")
     result["msg"].as_s.must_equal("Failed to connect to user scope bus via local transport: No such file or directory")
   end
 
   it "fails scope: global with systemctl's own --global rejection and the prefix in cmd" do
-    result = with_fake_systemctl({"name" => "ssh.service", "scope" => "global", "no_block" => "true"})
+    result = with_fake_systemctl({"name" => "krikri-test.service", "scope" => "global", "no_block" => "true"})
     result["failed"].as_bool.must_equal(true)
     normalize_systemctl(result["cmd"].as_s).must_equal("/usr/bin/systemctl --global --no-block")
     result["msg"].as_s.must_equal("--global is not supported for this operation.")
@@ -441,7 +444,7 @@ describe "systemd plugin - no-service-manager failure cmd" do
   end
 
   it "keeps the state-management failure on the same failure path (cmd carries --force)" do
-    result = with_fake_systemctl({"name" => "ssh.service", "state" => "started", "force" => "true"})
+    result = with_fake_systemctl({"name" => "krikri-test.service", "state" => "started", "force" => "true"})
     result["failed"].as_bool.must_equal(true)
     normalize_systemctl(result["cmd"].as_s).must_equal("/usr/bin/systemctl --force")
   end

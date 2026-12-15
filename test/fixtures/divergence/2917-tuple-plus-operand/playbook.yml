@@ -1,0 +1,11 @@
+# #2917 - a tuple produced by a top-level `+` stays a tuple, and a tuple
+# operand that cannot concatenate fails the task. The issue's own repros,
+# successes first because a real run stops at the first failing task.
+- hosts: testhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ (1, 2) + (3, 4) }}"
+    - debug: msg="{{ ((1, 2) + (3, 4)) | string }}"
+    - debug: msg="{{ ((1, 2) + (3, 4)) | default('x') | type_debug }}"
+    - debug: msg="{{ [1, 2] + [3, 4] }}"
+    - debug: msg="{{ ((1, 2)) + ['z'] }}"

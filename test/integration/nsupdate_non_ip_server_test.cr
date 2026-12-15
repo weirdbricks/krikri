@@ -12,13 +12,25 @@ require "file_utils"
 # __context__ off that exception, its [ERROR] block splits into a second
 # segment plus an empty "<<< caused by >>>" leaf (kpg
 # 000015-multi-pam_limits-chaos, live-verified vs ansible-core 2.21.6).
+# The dnspython import gate runs before the module body, so a target whose
+# interpreter cannot import it stops there instead of reaching the crash
+# these cases pin. Point the gate at a stub interpreter that imports cleanly,
+# the way real's respawn does on a host without the library.
+private def nsupdate_stub_python : String
+  stub = PluginSpecHelper.tmp_path("nsupdate-python")
+  File.write(stub, "#!/bin/sh\nexit 0\n")
+  File.chmod(stub, 0o755)
+  stub
+end
+
 describe "nsupdate non-IP server crash" do
   it "fails like dnspython's literal-only server check, without a msg" do
     result = PluginSpecHelper.run("nsupdate", {
       "server" => "localhost", "record" => "33", "zone" => "kpg-test.zone",
       "state" => "absent", "ttl" => "60", "type" => "A", "protocol" => "udp",
       "value" => "szvmty", "_ansible_check_mode" => "true",
-    }, collection_version: "11.2.1")
+    }, vars: {"ansible_python_interpreter" => nsupdate_stub_python},
+      collection_version: "11.2.1")
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Task failed: Module failed.")
@@ -29,7 +41,8 @@ describe "nsupdate non-IP server crash" do
   it "crashes the same way when the zone has to be looked up first" do
     result = PluginSpecHelper.run("nsupdate", {
       "server" => "19", "record" => "host.example.com.", "value" => "192.168.1.9",
-    }, collection_version: "11.2.1")
+    }, vars: {"ansible_python_interpreter" => nsupdate_stub_python},
+      collection_version: "11.2.1")
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Task failed: Module failed.")

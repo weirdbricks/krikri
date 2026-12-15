@@ -1,0 +1,59 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2,
+        3,
+        4
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "(1, 2, 3, 4)"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "tuple"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2,
+        3,
+        4
+    ]
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can only concatenate tuple (not "list") to tuple
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     - debug: msg="{{ ((1, 2) + (3, 4)) | default('x') | type_debug }}"
+10     - debug: msg="{{ [1, 2] + [3, 4] }}"
+11     - debug: msg="{{ ((1, 2)) + ['z'] }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: can only concatenate tuple (not "list") to tuple
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - debug: msg="{{ ((1, 2) + (3, 4)) | default('x') | type_debug }}"
+10     - debug: msg="{{ [1, 2] + [3, 4] }}"
+11     - debug: msg="{{ ((1, 2)) + ['z'] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can only concatenate tuple (not \"list\") to tuple"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

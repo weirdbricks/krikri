@@ -17,14 +17,31 @@ require "../../src/krikri/plugin_helpers/python_lib_gate"
 # before the runtime branch - real respawns onto a system interpreter
 # there, so the plugin must not fail on the gate alone. Point the
 # gate's interpreter probe at a stub python that imports cleanly.
-private def selinux_gate_env : Hash(String, String)
-  return {} of String => String if selinux_bindings_importable?
+private def selinux_gate_stub_dir : String
   scratch = File.join(Dir.tempdir, "krikri-selinux-gate-#{Process.pid}")
   Dir.mkdir_p(scratch)
-  stub = File.join(scratch, "python3")
-  File.write(stub, "#!/bin/sh\nexit 0\n")
-  File.chmod(stub, 0o755)
-  {"PATH" => "#{scratch}:#{ENV["PATH"]? || "/usr/bin:/bin"}"}
+  # Discovery walks INTERPRETER_FALLBACK in order and picks python3.13
+  # first, so shadowing only `python3` still reaches a real versioned
+  # interpreter on hosts where that interpreter lacks the bindings.
+  %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python3].each do |name|
+    stub = File.join(scratch, name)
+    File.write(stub, "#!/bin/sh\nexit 0\n") unless File.exists?(stub)
+    File.chmod(stub, 0o755)
+  end
+  scratch
+end
+
+private def selinux_gate_env : Hash(String, String)
+  return {} of String => String if selinux_bindings_importable?
+  {"PATH" => "#{selinux_gate_stub_dir}:#{ENV["PATH"]? || "/usr/bin:/bin"}"}
+end
+
+# A PATH override in a test (grubby absent/present) replaces the stubbed
+# PATH discovery would read, so pin the gate's interpreter through the
+# task vars too.
+private def selinux_gate_vars : Hash(String, String)
+  return {} of String => String if selinux_bindings_importable?
+  {"ansible_python_interpreter" => File.join(selinux_gate_stub_dir, "python3.13")}
 end
 
 # Both probe paths ride the plugin's env overrides, so each scenario
@@ -55,6 +72,7 @@ describe "selinux plugin runtime-state warning" do
     File.write(enforce_file, enforce_content) if enforce_content
 
     PluginSpecHelper.run("selinux", params,
+      vars: selinux_gate_vars,
       env: selinux_gate_env.merge({"KRIKRI_SELINUX_CONFIG_PATH"    => config_file,
                                    "KRIKRI_SELINUX_ENFORCE_PATH"   => enforce_file,
                                    "KRIKRI_SELINUX_RUNTIME_POLICY" => "targeted"}))
@@ -233,6 +251,7 @@ describe "selinux plugin runtime-state warning" do
 
     result = PluginSpecHelper.run("selinux",
       {"state" => "permissive", "policy" => "sikvti", "configfile" => absent},
+      vars: selinux_gate_vars,
       env: selinux_gate_env.merge({"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce"), "KRIKRI_SELINUX_RUNTIME_POLICY" => "targeted"}))
 
     result["failed"].as_bool.must_equal(true)
@@ -249,6 +268,7 @@ describe "selinux plugin runtime-state warning" do
 
     result = PluginSpecHelper.run("selinux",
       {"state" => "permissive", "policy" => "targeted", "configfile" => custom_config},
+      vars: selinux_gate_vars,
       env: selinux_gate_env.merge({"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce"), "KRIKRI_SELINUX_RUNTIME_POLICY" => "targeted"}))
 
     result["changed"].as_bool.must_equal(true)
@@ -264,6 +284,7 @@ describe "selinux plugin runtime-state warning" do
     result = PluginSpecHelper.run("selinux",
       {"state" => "permissive", "policy" => "sikvti", "conf" => alias_path,
        "configfile" => File.join(scratch, "ignored-config")},
+      vars: selinux_gate_vars,
       env: selinux_gate_env.merge({"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce"), "KRIKRI_SELINUX_RUNTIME_POLICY" => "targeted"}))
 
     result["failed"].as_bool.must_equal(true)
@@ -279,7 +300,8 @@ end
 describe "selinux plugin configfile argument (kpg 000029)" do
   it "names the requested configfile before the policy-required rule" do
     result = PluginSpecHelper.run("selinux",
-      {"configfile" => "kpg-000029-nosuch-config", "state" => "enforcing", "update_kernel_param" => "true"})
+      {"configfile" => "kpg-000029-nosuch-config", "state" => "enforcing", "update_kernel_param" => "true"},
+      vars: selinux_gate_vars)
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Unable to find file kpg-000029-nosuch-config")
@@ -307,7 +329,7 @@ describe "selinux plugin result shape and policy branches (issue 2572)" do
       env["KRIKRI_SELINUX_CONFIG_PATH"] = config_file
     end
     File.write(File.join(scratch, "enforce"), enforce_content) if enforce_content
-    PluginSpecHelper.run("selinux", params, env: env)
+    PluginSpecHelper.run("selinux", params, vars: selinux_gate_vars, env: env)
   end
 
   private def scratch2572(name : String) : String
