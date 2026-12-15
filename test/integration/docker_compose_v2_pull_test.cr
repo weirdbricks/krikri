@@ -203,6 +203,32 @@ describe "docker_compose_v2_pull plugin" do
     compose_pull_argv_log(dir).last.must_include(" pull --")
   end
 
+  # Issue #2885: under `--progress json` the pull events are typed "Image
+  # <ref>" rather than "Service <name>", and real's has_changes ignores
+  # them by STATUS alone. A pull denied by the registry emits those events
+  # and then fails before any image layer starts, so real reports changed
+  # false while a type-scoped ignore counted the image event as a change.
+  it "ignores image-typed pull events too, so a denied JSON pull reports no change" do
+    dir = PluginSpecHelper.tmp_path("dcv2p-json-denied")
+    FileUtils.mkdir_p(dir)
+    proj = compose_pull_project(dir)
+    stderr = [
+      %({"id":"Image nginx:1.25.3","status":"Working","text":"Pulling"}),
+      %({"id":"Image nginx:1.25.3","status":"Error","text":"Error","details":"pull access denied"}),
+      %({"error":true,"message":"Error response from daemon: pull access denied"}),
+    ].join("\n") + "\n"
+    stub = compose_pull_stub(dir, stderr, 1, compose_version: "2.30.0")
+
+    result = PluginSpecHelper.run("docker_compose_v2_pull", {
+      "project_src" => proj,
+      "docker_cli"  => stub,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["actions"].as_a.map(&.as_h["status"].as_s).must_equal(["Pulling"])
+  end
+
   it "turns a message-carrying image event into real's compose warning" do
     dir = PluginSpecHelper.tmp_path("dcv2p-warn")
     FileUtils.mkdir_p(dir)
