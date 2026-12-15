@@ -928,6 +928,62 @@ describe Krikri::RoleLoader do
     tasks.map(&.name).must_equal(["install entry"])
   end
 
+  it "refuses a role tasks file that is not a list, naming the role and file like ansible" do
+    build_role("scalar_tasks") do |role|
+      role.tasks("hello\n")
+    end
+
+    error = assert_raises(Krikri::RoleTasksNotListError) do
+      Krikri::RoleLoader.load_roles(roles_yaml("- scalar_tasks"), fresh_play, roles_root)
+    end
+    error.render.starts_with?(
+      "[ERROR]: The tasks/main.yml file for role 'scalar_tasks' must contain a list of tasks: " \
+      "hello should be a list or None but is <class 'ansible.module_utils._internal._datatag._AnsibleTaggedStr'>\n"
+    ).must_equal(true)
+    error.render.includes?("Origin: #{File.expand_path(File.join(roles_root, "roles", "scalar_tasks", "tasks", "main.yml"))}:1:1").must_equal(true)
+    error.render.includes?("1 hello").must_equal(true)
+  end
+
+  it "refuses a role handlers file that is not a list, naming handlers/main.yml" do
+    build_role("scalar_handlers") do |role|
+      role.tasks("- name: t\n  ansible.builtin.debug:\n    msg: hi\n")
+      role.handlers("hello\n")
+    end
+
+    error = assert_raises(Krikri::RoleTasksNotListError) do
+      Krikri::RoleLoader.load_roles(roles_yaml("- scalar_handlers"), fresh_play, roles_root)
+    end
+    error.render.includes?(
+      "The handlers/main.yml file for role 'scalar_handlers' must contain a list of tasks: hello"
+    ).must_equal(true)
+  end
+
+  it "names tasks/main.yml in a tasks_from: refusal but points Origin at the loaded file" do
+    build_role("multi_entry_scalar") do |role|
+      role.tasks("- name: t\n  ansible.builtin.debug:\n    msg: hi\n")
+      write(File.join(roles_root, "roles", "multi_entry_scalar", "tasks", "other.yml"), "hello\n")
+    end
+
+    error = assert_raises(Krikri::RoleTasksNotListError) do
+      Krikri::RoleLoader.load_single_role(
+        "multi_entry_scalar", Hash(String, JSON::Any).new, [] of String, fresh_play, roles_root, "other.yml"
+      )
+    end
+    error.render.includes?("The tasks/main.yml file for role 'multi_entry_scalar' must contain a list of tasks: hello").must_equal(true)
+    error.render.includes?("Origin: #{File.expand_path(File.join(roles_root, "roles", "multi_entry_scalar", "tasks", "other.yml"))}:1:1").must_equal(true)
+  end
+
+  it "keeps accepting a falsy role tasks document, which real skips" do
+    build_role("zero_tasks") do |role|
+      role.tasks("0\n")
+    end
+
+    tasks, handlers = Krikri::RoleLoader.load_roles(roles_yaml("- zero_tasks"), fresh_play, roles_root)
+
+    tasks.must_be_empty
+    handlers.must_be_empty
+  end
+
   it "refuses a removed include: behind a STATIC import_role: chain at parse time, when:-guarded or not" do
     # Real ansible compiles the whole static import tree at playbook load
     # time, ignoring when:, so a removed bare `include:` inside a role

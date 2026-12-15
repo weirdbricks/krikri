@@ -2656,6 +2656,21 @@ module Krikri
     end
   end
 
+  # A role whose tasks/handlers entry file holds a truthy non-list
+  # document. Real reaches it through the SAME assertion a static import
+  # does, but Role._load_role_data wraps it in a parser error naming the
+  # role and its default entry file, so the message differs even though
+  # the origin block is identical - rc=4 with no play output for a
+  # `roles:` entry, and after the include's TASK banner for
+  # include_role: (live-verified vs 2.21.6). A falsy document is not
+  # refused (real skips it with `if task_data:`), so only a truthy
+  # non-list reaches this class.
+  class RoleTasksNotListError < IncludeDirectiveError
+    def initialize(render : String)
+      super(render)
+    end
+  end
+
   # A static import whose list contains a non-mapping entry (a bare scalar
   # or a nested list). ansible-core's load_list_of_tasks asserts on it,
   # Block._load wraps that assertion into the "A malformed block was
@@ -5502,14 +5517,14 @@ module Krikri
       # the empty string all warn "file ... is empty and had no tasks to
       # include" and continue. Only truthy non-lists are refused below
       # (live-verified vs 2.21.6).
-      if imported_tasks_falsy?(imported_yaml)
+      if tasks_document_falsy?(imported_yaml)
         warn_empty_import(resolved_path)
         return [] of Task
       end
       imported_task_list = imported_yaml.as_a?
       unless imported_task_list
         raise ImportedTasksNotListError.new(
-          imported_tasks_not_list_render(resolved_path, imported_yaml, imported_source_map))
+          tasks_document_not_list_render("included task files must contain a list of tasks", resolved_path, imported_yaml, imported_source_map))
       end
       # ansible-core's load_list_of_tasks asserts on any non-mapping
       # entry (nil entries are skipped by load_list_of_blocks before that
@@ -9468,10 +9483,11 @@ module Krikri
 
     # ansible-core's own `if not data` test on a loaded tasks document.
     # Python truthiness, not "is the document nil": an empty sequence or
-    # mapping, False, 0/0.0 and "" are all falsy and produce the
-    # "empty and had no tasks to include" warning instead of the
-    # non-list parser refusal.
-    private def self.imported_tasks_falsy?(yaml : YAML::Any) : Bool
+    # mapping, False, 0/0.0 and "" are all falsy, so both a static import
+    # (where they warn "file ... is empty and had no tasks to include")
+    # and a role's own entry file (RoleLoader) skip them instead of
+    # raising the non-list parser refusal.
+    def self.tasks_document_falsy?(yaml : YAML::Any) : Bool
       case raw = yaml.raw
       when Nil, Bool
         !raw
@@ -9490,15 +9506,16 @@ module Krikri
       end
     end
 
-    # The stderr block for a static import whose file holds a truthy
-    # non-list document. `obj=data` makes real's parser error print the
-    # DataLoader's own origin for the document: a str/mapping keeps its
-    # libyaml line/column and excerpt, an int/float carries only the
-    # file tag, and a bool (unrepresentable as a tagged Python scalar)
-    # has no origin at all and falls back to the value's repr under
-    # "<unknown>" - live-verified vs 2.21.6 for each shape.
-    private def self.imported_tasks_not_list_render(resolved_path : String, yaml : YAML::Any, source_map : YamlSourceMap?) : String
-      message = "included task files must contain a list of tasks"
+    # The stderr block for a tasks document that is a truthy non-list -
+    # a static import's target, or a role's own tasks/handlers entry file
+    # (whose message names the role, see `role_tasks_not_list_message`).
+    # `obj=data` makes real's parser error print the DataLoader's own
+    # origin for the document: a str/mapping/date keeps its libyaml
+    # line/column and excerpt, an int/float carries only the file tag,
+    # and a bool (unrepresentable as a tagged Python scalar) has no
+    # origin at all and falls back to the value's repr under "<unknown>"
+    # - live-verified vs 2.21.6 for each shape.
+    def self.tasks_document_not_list_render(message : String, resolved_path : String, yaml : YAML::Any, source_map : YamlSourceMap?) : String
       case raw = yaml.raw
       when Bool
         "[ERROR]: #{message}\nOrigin: <unknown>\n\n#{raw ? "True" : "False"}\n\n"
@@ -9506,6 +9523,46 @@ module Krikri
         "[ERROR]: #{message}\nOrigin: #{File.expand_path(resolved_path)}\n\n"
       else
         origin_error_render_at(message, resolved_path, source_map, source_map.try(&.at?("")))
+      end
+    end
+
+    # Real's message for a role entry file that is a truthy non-list:
+    # Role._load_role_data catches the assertion helpers.py's
+    # load_list_of_blocks raises and wraps it in a parser error naming
+    # the role, so the document's Python `str()` and `type()` spellings
+    # follow the base sentence after ": ". The file label stays the
+    # role's DEFAULT entry filename even when tasks_from:/handlers_from:
+    # selected another file, because real hard-codes it in that message
+    # (live-verified vs 2.21.6).
+    def self.role_tasks_not_list_message(role_name : String, handler : Bool, yaml : YAML::Any) : String
+      entry_file = handler ? "handlers/main.yml" : "tasks/main.yml"
+      "The #{entry_file} file for role '#{role_name}' must contain a list of tasks: " \
+      "#{tasks_document_str(yaml)} should be a list or None but is <class '#{tasks_document_python_class(yaml)}'>"
+    end
+
+    # Python's str() of a YAML scalar/document - a bare string stays
+    # unquoted, a container comes out in its repr form (str(dict) IS
+    # repr(dict)), and a date prints as its ISO day.
+    private def self.tasks_document_str(yaml : YAML::Any) : String
+      case raw = yaml.raw
+      when String         then raw
+      when Bool           then raw ? "True" : "False"
+      when Int64, Float64 then raw.to_s
+      when Time           then raw.to_s("%Y-%m-%d")
+      else                     RoleBoolKeywords.python_repr(yaml)
+      end
+    end
+
+    # Python's type() of the same document, as the DataLoader tags it -
+    # bool is Python's own and carries no _AnsibleTagged subclass.
+    private def self.tasks_document_python_class(yaml : YAML::Any) : String
+      case yaml.raw
+      when String  then "ansible.module_utils._internal._datatag._AnsibleTaggedStr"
+      when Bool    then "bool"
+      when Int64   then "ansible.module_utils._internal._datatag._AnsibleTaggedInt"
+      when Float64 then "ansible.module_utils._internal._datatag._AnsibleTaggedFloat"
+      when Time    then "ansible.module_utils._internal._datatag._AnsibleTaggedDate"
+      else              "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
       end
     end
 
@@ -11415,9 +11472,17 @@ module Krikri
           # vars_from: travels so the preload sees exactly the vars file
           # the import names (see its own comment for why that matters
           # beyond the refusal check).
-          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from, role_args["vars_from"]?.try(&.as_s), role_args["defaults_from"]?.try(&.as_s), static_import_public(role_args, play))
+          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from,
+            handlers_from: role_args["handlers_from"]?.try(&.as_s),
+            vars_from: role_args["vars_from"]?.try(&.as_s),
+            defaults_from: role_args["defaults_from"]?.try(&.as_s),
+            public: static_import_public(role_args, play))
         elsif static_tasks_from.nil?
-          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil, role_args["vars_from"]?.try(&.as_s), role_args["defaults_from"]?.try(&.as_s), static_import_public(role_args, play))
+          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil,
+            handlers_from: role_args["handlers_from"]?.try(&.as_s),
+            vars_from: role_args["vars_from"]?.try(&.as_s),
+            defaults_from: role_args["defaults_from"]?.try(&.as_s),
+            public: static_import_public(role_args, play))
         end
       end
 
