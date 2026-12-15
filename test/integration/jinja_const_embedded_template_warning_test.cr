@@ -357,4 +357,46 @@ describe "jinja constant embedded-template warning blocks" do
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
+
+  # Issue #2943: when the module param being templated is itself named
+  # `name:`, the warning's Origin must point at that param's value token,
+  # not the task's own `name:` line above it (sorrowless.mariadb's apt
+  # task with a multiline query flattened value).
+  it "points a module name param's warning origin at the param value, not the task name (issue #2943)" do
+    src_dir = File.tempname("jinja-const-warn-name-param")
+    Dir.mkdir_p(src_dir)
+    File.write(File.join(src_dir, "pb.yml"), <<-YAML)
+      ---
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          base_packages: [bash]
+          extra_packages: [coreutils]
+        tasks:
+          - name: Install packages
+            apt:
+              name: "{{ query('flattened', ['{{ base_packages }}',
+                                            '{{ extra_packages }}']) }}"
+              state: present
+      YAML
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, "pb.yml", "--check"], output: stdout, error: stderr, chdir: src_dir)
+
+    lines = File.read_lines(File.join(src_dir, "pb.yml"))
+    pb_path = File.expand_path(File.join(src_dir, "pb.yml"))
+    stderr.to_s.must_include("#{WARNING_LINE}\n" \
+                             "Origin: #{pb_path}:11:15\n\n" \
+                             " 9 #{lines[8]}\n" \
+                             "10 #{lines[9]}\n" \
+                             "11 #{lines[10]}\n" \
+                             "#{" " * 17}^ column 15\n\n" \
+                             "#{HELP_LINE}\n\n")
+    stderr.to_s.wont_include("Origin: #{pb_path}:9:")
+    stdout.to_s.wont_include("Jinja constant strings")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
 end

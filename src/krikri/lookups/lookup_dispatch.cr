@@ -76,7 +76,7 @@ module Krikri
       def self.emit_jinja_const_template_warning : Nil
         return unless AnsibleConfig.embedded_templates_enabled?
         return unless site = VarSubstitutor.current_task_param
-        return unless origin = ResultDisplay.param_value_origin(site.source_file, site.source_line, site.key)
+        return unless origin = ResultDisplay.param_value_origin(site.source_file, site.source_line, site.key, site.text)
         JINJA_CONST_TEMPLATE_WARN_MUTEX.synchronize do
           return if @@jinja_const_template_warned.includes?(origin)
           @@jinja_const_template_warned << origin

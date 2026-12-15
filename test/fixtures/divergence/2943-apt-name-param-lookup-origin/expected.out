@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [(Install Debian) Install MariaDB packages] *******************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Jinja constant strings should not contain embedded templates. This feature will be disabled by default in ansible-core 2.23.
+Origin: <WORK>/playbook.yml:17:15
+
+15     - name: (Install Debian) Install MariaDB packages
+16       apt:
+17         name: "{{ query('flattened', ['{{ mariadb_base_packages }}',
+                 ^ column 15
+
+Use inline expressions, for example: `msg: "{{ lookup('env', '{{ a_var }}') }}"` becomes `msg: "{{ lookup('env', a_var) }}"`
+
