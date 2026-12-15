@@ -5076,6 +5076,18 @@ module Krikri
     end
 
     private def self.parse_tasks_uncollected(tasks_yaml : Array(YAML::Any), play : Play, context : String, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", handler : Bool = false) : Array(Task)
+      # ansible-core's load_list_of_tasks asserts on any non-mapping entry
+      # (null entries are dropped by load_list_of_blocks before reaching
+      # it), and Block._load wraps that assertion into the malformed-block
+      # parser error that refuses the whole run (rc=4). Every task-list
+      # entry point - play sections, block children, role files and
+      # runtime includes - comes through here, so check the whole list
+      # once before per-task parsing turns it into a warning.
+      if first_malformed_imported_list(YAML::Any.new(tasks_yaml))
+        raise MalformedImportedTasksError.new(
+          malformed_imported_tasks_render(source_file, YAML::Any.new(tasks_yaml), source_map, source_prefix))
+      end
+
       tasks = [] of Task
 
       tasks_yaml.each_with_index do |task_yaml, index|
@@ -9697,7 +9709,8 @@ module Krikri
     record MalformedImportedList,
       repr : String,
       tagged : Bool,
-      origin_path : String?
+      origin_path : String?,
+      section : String = "block"
 
     private def self.explicit_block_entry?(yaml : YAML::Any) : Bool
       hash = yaml.as_h? || return false
@@ -9746,10 +9759,10 @@ module Krikri
       hash = block.as_h? || return nil
       {"block", "rescue", "always"}.each do |attr|
         list = hash[YAML::Any.new(attr)]?.try(&.as_a?) || next
-        if list.any? { |entry| entry.as_h?.nil? }
-          return MalformedImportedList.new(RoleBoolKeywords.python_repr(YAML::Any.new(list)), true, path)
-        end
         list.each_with_index do |child, index|
+          if child.as_h?.nil?
+            return MalformedImportedList.new(RoleBoolKeywords.python_repr(YAML::Any.new(list)), true, path, attr)
+          end
           next unless explicit_block_entry?(child)
           if failure = malformed_explicit_block(child, "#{path}/#{attr}/#{index}")
             return failure
@@ -9765,14 +9778,15 @@ module Krikri
     # under "<unknown>", while an explicit block's assertion is labeled
     # with that block's own Origin and no extra repr - live-verified vs
     # 2.21.6.
-    private def self.malformed_imported_tasks_render(resolved_path : String, yaml : YAML::Any, source_map : YamlSourceMap?) : String
+    private def self.malformed_imported_tasks_render(resolved_path : String?, yaml : YAML::Any, source_map : YamlSourceMap?, source_prefix : String = "") : String
       failure = first_malformed_imported_list(yaml)
       return "[ERROR]: A malformed block was encountered while loading block\n" unless failure
       class_name = failure.tagged ? "ansible.module_utils._internal._datatag._AnsibleTaggedList" : "list"
-      message = "A malformed block was encountered while loading block: " \
+      message = "A malformed block was encountered while loading #{failure.section}: " \
                 "The ds (#{failure.repr}) should be a dict but was a <class '#{class_name}'>"
       if origin_path = failure.origin_path
-        origin_error_render_at(message, resolved_path, source_map, source_map.try(&.at?(origin_path)))
+        key = source_prefix.empty? ? origin_path : "#{source_prefix}/#{origin_path}"
+        origin_error_render_at(message, resolved_path, source_map, source_map.try(&.at?(key)))
       else
         "[ERROR]: #{message}\nOrigin: <unknown>\n\n#{failure.repr}\n\n"
       end
