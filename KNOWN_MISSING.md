@@ -68,10 +68,14 @@ that fails cleanly instead of half-working.
   privileges, matching Ansible's own plugin note.
 - **Linux shells only, and Windows will not be added (not planned, issue #1695).** A PowerShell
   `ansible_shell_type` or Windows `ansible_os_family`/`ansible_system` fails before a session is
-  opened; krikri has no winrm/psrp transport either. The reference plugin needs a separate
-  PowerShell command executor, S3 staging to avoid pty echo, and a Windows module set - a
-  transport-sized feature with no Linux-fleet user behind it, so it is out of scope rather than
-  pending.
+  opened; krikri has no winrm/psrp transport either. Those two names (bare, `ansible.builtin.` or
+  `ansible.legacy.` spelling) are refused as unsupported connection plugins - `Task failed: the
+  connection plugin 'winrm' cannot be executed by krikri-playbook (Python connection plugins are
+  not supported)` - instead of being mapped onto ssh, which dialled the Windows host over a
+  protocol it does not speak and surfaced a misleading ssh error (issue #2881). The reference
+  plugin needs a separate PowerShell command executor, S3 staging to avoid pty echo, and a
+  Windows module set - a transport-sized feature with no Linux-fleet user behind it, so it is
+  out of scope rather than pending.
 - **No port forwarding, no SSH-over-SSM (`AWS-StartSSHSession`), no smux** - non-goals, not
   missing branches.
 - **`async:` works, with the session as the job's lifetime.** A launched worker is detached
@@ -935,6 +939,9 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   is the deliberate choice until running the plugin itself is implemented, which means reimplementing
   Ansible's whole connection lifecycle. `containers.podman.podman` and other resolvable collection
   connection plugins take the same failure (they too are Python plugins this engine cannot execute).
+  ansible-core's own `winrm`/`psrp` names do as well: no Windows transport exists here, so they are
+  refused with this failure instead of being dialled over ssh (issue #2881; see the SSM/Windows
+  note above).
 
 ### Unimplemented community.general filter long tail (usage-audited, watchlist not backlog)
 

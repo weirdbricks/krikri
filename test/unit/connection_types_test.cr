@@ -50,7 +50,23 @@ describe Krikri::ConnectionTypes do
     Krikri::ConnectionTypes.transport("ansible.builtin.local").must_equal("local")
     Krikri::ConnectionTypes.transport("ssh").must_equal("ssh")
     Krikri::ConnectionTypes.transport("smart").must_equal("ssh")
-    Krikri::ConnectionTypes.transport("winrm").must_equal("ssh")
+  end
+
+  # ansible-core ships winrm/psrp, so Ansible's loader resolves them, but
+  # this engine has no Windows transport (KNOWN_MISSING.md). They used to
+  # be mapped onto ssh, which dialled a winrm host over a protocol it does
+  # not speak and reported a misleading ssh error (issue #2881).
+  it "refuses the Windows connection plugins instead of substituting ssh" do
+    Krikri::ConnectionTypes::UNSUPPORTED_CONNECTION_TYPES.each do |name|
+      Krikri::ConnectionTypes.transport(name).must_be_nil
+      Krikri::ConnectionTypes.unsupported_transport?(name).must_equal(true)
+      Krikri::ConnectionTypes.builtin?(name).must_equal(true)
+      Krikri::ConnectionTypes.not_found?(name).must_equal(false)
+      Krikri::ConnectionTypes.unsupported?(name).must_equal(true)
+      Krikri::PluginManager.connection_plugin_transport(name).must_be_nil
+      Krikri::PluginManager.connection_plugin_not_found?(name).must_equal(false)
+      Krikri::PluginManager.connection_plugin_unsupported?(name).must_equal(true)
+    end
   end
 
   it "lets the rendered vars context win over inventory for the connection type" do

@@ -893,7 +893,17 @@ module Krikri
           # upload would reach the host over SSH - the transport the
           # failing task must not use - and could pre-mark it UNREACHABLE
           # before the per-task check reported the real failure.
-          next if [host.vars["ansible_connection"]?.try(&.as_s?),
+          #
+          # `conn.connection_type` is the PLAY's effective value (extra
+          # vars > play vars > inventory host vars), so a connection name
+          # set in the play's own `vars:` - a play-var ansible_connection
+          # is the ordinary way to pin a Windows play to winrm - takes
+          # the skip too. Without it that name was not in this list, the
+          # eager upload dialled ssh anyway and pre-marked the host
+          # UNREACHABLE before the gather could report the refusal
+          # (issue #2881).
+          next if [conn.connection_type,
+                   host.vars["ansible_connection"]?.try(&.as_s?),
                    role_default_conn,
                    play.connection,
                    RunOptions.extra_vars["ansible_connection"]?.try(&.as_s?)].compact.any? { |conn_type| connection_plugin_not_found?(conn_type, playbook_dir) || connection_plugin_unsupported?(conn_type, playbook_dir) }
@@ -4119,10 +4129,10 @@ module Krikri
     # Ansible's connection-plugin loader (and its role/playbook parser)
     # into every plugin binary. These aliases keep the existing
     # PluginManager spelling for callers and specs.
-    LOCAL_CONNECTION_TYPES                    = ConnectionTypes::LOCAL_CONNECTION_TYPES
-    SSH_CONNECTION_TYPES                      = ConnectionTypes::SSH_CONNECTION_TYPES
-    RESOLVABLE_UNIMPLEMENTED_CONNECTION_TYPES = ConnectionTypes::RESOLVABLE_UNIMPLEMENTED_CONNECTION_TYPES
-    SSM_CONNECTION_TYPES                      = ConnectionTypes::SSM_CONNECTION_TYPES
+    LOCAL_CONNECTION_TYPES       = ConnectionTypes::LOCAL_CONNECTION_TYPES
+    SSH_CONNECTION_TYPES         = ConnectionTypes::SSH_CONNECTION_TYPES
+    UNSUPPORTED_CONNECTION_TYPES = ConnectionTypes::UNSUPPORTED_CONNECTION_TYPES
+    SSM_CONNECTION_TYPES         = ConnectionTypes::SSM_CONNECTION_TYPES
 
     # Whether *raw* (the effective connection type: an inventory/role/
     # task-level ansible_connection value, or a task's own `connection:`
@@ -4135,10 +4145,12 @@ module Krikri
     end
 
     # This engine's transport for *raw*: "local", "ssh" or "ssm", or nil
-    # when Ansible's loader would not resolve the name either. A built-in
-    # name keeps its fixed transport; in particular the three SSM aliases
-    # return "ssm" BEFORE ConnectionPluginLoader is consulted, so an
-    # installed amazon.aws/community.aws collection cannot turn aws_ssm
+    # when this engine has none - Ansible's loader would not resolve the
+    # name either, or it names a deliberately unsupported built-in plugin
+    # (winrm/psrp). A built-in name keeps its fixed transport; in
+    # particular the three SSM aliases return "ssm" BEFORE
+    # ConnectionPluginLoader is consulted, so an installed
+    # amazon.aws/community.aws collection cannot turn aws_ssm
     # back into the "resolved but not executable" failure. Any other
     # resolvable plugin resolves to the transport its own class implies
     # (ConnectionPluginLoader).
@@ -4148,7 +4160,9 @@ module Krikri
 
     # Whether *raw* names a connection plugin Ansible itself WOULD load
     # and execute but this engine cannot: a Python connection plugin
-    # found on one of Ansible's loader paths.
+    # found on one of Ansible's loader paths, or ansible-core's own
+    # Windows transports (winrm/psrp), which this engine refuses instead
+    # of dialling over ssh (ConnectionTypes.unsupported_transport?).
     def self.connection_plugin_unsupported?(raw : String, playbook_dir : String? = nil) : Bool
       ConnectionTypes.unsupported?(raw, playbook_dir)
     end
