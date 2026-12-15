@@ -128,6 +128,25 @@ def fail_play_keyword(play : Krikri::Play, failure : Krikri::PlayKeywords::Failu
   exit 4
 end
 
+# Real Play.post_validate walks the play's fattributes in declaration
+# order: gather_facts (a PlayKeywords failure) comes before
+# validate_argspec, which comes before force_handlers and
+# max_fail_percentage (the other PlayKeywords failures).
+def fail_play_post_validation(play : Krikri::Play) : Nil
+  if keyword_failure = play.keyword_failure
+    if keyword_failure.keyword == "gather_facts"
+      fail_play_keyword(play, keyword_failure)
+    end
+  end
+  if validate_argspec_failure = play.validate_argspec_failure
+    Krikri::ErrorBlock.emit_stderr(validate_argspec_failure)
+    exit 4
+  end
+  if keyword_failure = play.keyword_failure
+    fail_play_keyword(play, keyword_failure)
+  end
+end
+
 # The value ansible records for one `-i`/`--inventory` in
 # ansible_inventory_sources (and names in its per-source warnings): a path
 # is made absolute against the invocation directory, while a host-list
@@ -1383,9 +1402,7 @@ if quiet_listing_mode
     # unconvertible keyword refuses the whole listing (rc=4, not even the
     # "playbook:" line) - the same refusal a real run makes before that
     # play's banner.
-    if failure = play.keyword_failure
-      fail_play_keyword(play, failure)
-    end
+    fail_play_post_validation(play)
   end
 
   if syntax_check_only
@@ -1654,9 +1671,7 @@ playbook.plays.each_with_index do |play, _play_index|
   # Real post-validates the play's always_post_validate keywords here,
   # before the banner and before the play's hosts are matched, and a
   # value its boolean()/float() refuses aborts the whole run.
-  if failure = play.keyword_failure
-    fail_play_keyword(play, failure)
-  end
+  fail_play_post_validation(play)
   Krikri::RunOptions.play_name = play.name
 
   # Get hosts for this play from inventory, excluding any host that

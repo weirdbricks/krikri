@@ -609,4 +609,47 @@ describe "validate_argument_spec output parity" do
     status.exit_code.must_equal(0)
     output.must_include(%q{ok: [localhost] => {"changed": false, "msg": "The arg spec validation passed", "validate_args_context": {}}})
   end
+
+  it "runs the implicit play-level validation task before the play's tasks (issue #2930)" do
+    status, output = run_playbook("site.yml", {
+      "site.meta.yml" => "argument_specs:\n  min:\n    options:\n      foo:\n        type: int\n        required: false\n",
+      "site.yml"      => "- hosts: all\n  gather_facts: false\n  validate_argspec: min\n  tasks:\n    - debug: msg=\"task\"\n",
+    })
+
+    status.exit_code.must_equal(0)
+    output.must_include("TASK [Validating arguments against arg spec min]")
+    output.must_include("TASK [debug]")
+    output.must_include("ok=2")
+    validation_at = output.index("TASK [Validating arguments against arg spec min]") || 0
+    debug_at = output.index("TASK [debug]") || 0
+    (validation_at < debug_at).must_equal(true)
+  end
+
+  it "fails the play with the play validate_args_context when a required option is missing (issue #2930)" do
+    status, output = run_playbook("site.yml", {
+      "site.meta.yml" => "argument_specs:\n  req:\n    options:\n      foo:\n        type: int\n        required: true\n",
+      "site.yml"      => "- hosts: all\n  gather_facts: false\n  validate_argspec: req\n  tasks:\n    - debug: msg=\"task\"\n",
+    })
+
+    status.exit_code.must_equal(2)
+    output.must_include("TASK [Validating arguments against arg spec req]")
+    output.must_include("missing required arguments: foo")
+    output.must_include(%q("validate_args_context": {"argument_spec_name": "req", "name": "req", "path": ))
+    output.must_include(%q("type": "play"}))
+    output.wont_include("TASK [debug]")
+  end
+
+  it "refuses a play-level validate_argspec with no playbook meta file (issue #2930)" do
+    status, output = run_playbook("site.yml", {
+      "site.yml" => "- hosts: all\n  gather_facts: false\n  validate_argspec: min\n  tasks:\n    - debug: msg=\"task\"\n",
+    })
+
+    status.exit_code.must_equal(4)
+    output.must_include("Error processing keyword 'validate_argspec': A playbook meta file is required. Considered:")
+    output.must_include("site.meta.yml")
+    output.must_include("site.meta.yaml")
+    output.must_include("site.meta.json")
+    output.must_include("site.meta\n")
+    output.wont_include("TASK [debug]")
+  end
 end

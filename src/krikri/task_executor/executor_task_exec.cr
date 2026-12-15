@@ -399,8 +399,9 @@ module Krikri
       else
         # Same file resolution as the role loader (issue #603), shared
         # through RoleLoader.argument_spec_file so the origin lines name
-        # the real spec file, whatever extension it ships.
-        spec_file = task.role_path.try { |dir| RoleLoader.argument_spec_file(dir) }
+        # the real spec file, whatever extension it ships. A play-level
+        # validate_argspec: task carries the playbook meta path directly.
+        spec_file = task.validate_argument_spec_spec_file || task.role_path.try { |dir| RoleLoader.argument_spec_file(dir) }
         if spec_file.is_a?(String) && File.file?(spec_file)
           spec_lines = File.read_lines(spec_file)
           failed_role_spec_leaf : {String, String}? = nil
@@ -1302,6 +1303,16 @@ module Krikri
     # context is {} for the inline (user-written) form - real injects the
     # role context into the SYNTHESIZED task's args only.
     private def validate_args_action_repr(task : Task, options : Hash(String, JSON::Any)) : String
+      if task.validate_argument_spec_play?
+        return ResultDisplay.python_repr(JSON::Any.new({
+          "name"   => JSON::Any.new(task.name),
+          "action" => JSON::Any.new("ansible.builtin.validate_argument_spec"),
+          "args"   => JSON::Any.new({
+            "argument_spec"         => JSON::Any.new(options),
+            "validate_args_context" => JSON::Any.new(validate_args_context_hash(task)),
+          } of String => JSON::Any),
+        } of String => JSON::Any))
+      end
       ResultDisplay.python_repr(JSON::Any.new({
         "action" => JSON::Any.new("ansible.builtin.validate_argument_spec"),
         "args"   => JSON::Any.new({
@@ -1313,12 +1324,14 @@ module Krikri
     end
 
     # The validate_args_context the failing result (and repr) carries:
-    # the role machinery's context for the synthesized task, {} for the
-    # inline form (real's action reads it from the task args, which only
-    # the role invocation populates).
+    # the play or role machinery's context for the synthesized task, {} for
+    # the inline form (real's action reads it from the task args, which
+    # only the play iterator or role invocation populates).
     private def validate_args_context_hash(task : Task) : Hash(String, JSON::Any)
       if task.validate_argument_spec_inline?
         {} of String => JSON::Any
+      elsif context = task.validate_argument_spec_context
+        context
       else
         {
           "type"               => JSON::Any.new("role"),
