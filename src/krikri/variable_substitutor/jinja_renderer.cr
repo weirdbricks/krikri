@@ -1143,7 +1143,11 @@ module Krikri
           return raw_value
         end
         if (raw_unsafe = raw_value.raw).is_a?(String) && UnsafeValues.unsafe_text?(raw_unsafe)
-          return raw_value
+          # The value is never re-rendered, but it keeps the native YAML
+          # type ansible-core gave the tagged scalar (see
+          # UnsafeValues.native_value?) - the engine and every filter must
+          # see a bool/int/float/null, not its text.
+          return UnsafeValues.with_native_type(raw_value)
         end
 
         # Register this value as the one being re-rendered on the fiber, so
@@ -1423,7 +1427,7 @@ module Krikri
         # the template action plugin's whole-scope preparation,
         # prepare_template_vars_json) was still re-rendered into an
         # executed lookup on the controller.
-        return value if UnsafeValues.unsafe_text?(raw)
+        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_text?(raw)
 
         if merged = update_then_reread_merge(raw, substitutor)
           return merged

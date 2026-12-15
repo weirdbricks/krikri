@@ -169,7 +169,7 @@ module Krikri
       case value.raw
       when String
         raw = value.as_s
-        return value if UnsafeValues.unsafe_text?(raw)
+        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_text?(raw)
         return value unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
         substituted = VarSubstitutor.new(vars: @vars, host_name: @host.name).substitute(raw)
         # A block-tag template that rendered NO output is a native None in

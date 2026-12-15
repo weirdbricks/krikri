@@ -1,0 +1,23 @@
+---
+# Issue #2891: the `!unsafe` tag suppresses TEMPLATING, never the scalar's
+# native YAML type - ansible-core re-resolves the tagged node's implicit tag
+# and constructs the resulting type before tainting it, so `!unsafe "true"`
+# is a bool and `!unsafe "1"` an int. The reporter's own repro: krikri used
+# to print `str str`, `True/False` and 0 here, because every filter and test
+# saw the scalar's text instead of its type.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    b: !unsafe "true"
+    c: !unsafe "1"
+  tasks:
+    - name: types
+      debug: msg="{{ b | type_debug }} {{ c | type_debug }}"
+    - name: tests
+      debug: msg="{{ b is string }}/{{ b is boolean }}"
+    - name: int filter
+      debug: msg="{{ b | int }}"
+    - name: string and json filters
+      debug: msg="{{ b | string }}|{{ b | to_json }}"
+    - name: container
+      debug: msg="{{ [b, c] }}"

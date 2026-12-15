@@ -37,6 +37,27 @@ module Krikri
   module UnsafeValues
     @@texts = Set(String).new
 
+    # The native YAML type of each tagged scalar, by its text. The
+    # `!unsafe` tag suppresses TEMPLATING, never the scalar's implicit
+    # type: ansible-core's construct_yaml_unsafe re-resolves the node's
+    # implicit tag and constructs the resulting type before tainting it
+    # (`_internal/_yaml/_constructor.py:152-206`), so `!unsafe "true"` is a
+    # bool and `!unsafe "1"` an int - live-verified vs 2.21.6 (`type_debug`
+    # says `bool int`, `b | int` is 1, `b | string` is `True`, `b | to_json`
+    # is `true`). Only non-string resolutions are stored: every other
+    # scalar already IS its own text, and text-keyed storage inherits the
+    # same value-identity limitation as @@texts (issue #2918).
+    @@native_types = Hash(String, JSON::Any).new
+
+    # Type-like texts that some document spells as an ordinary QUOTED
+    # string (`plain: "true"` next to `raw: !unsafe "true"`). ansible keeps
+    # the hand-written string a string and types only the tagged value, a
+    # distinction this text-keyed registry cannot make (issue #2918), so an
+    # ambiguous text is left alone rather than silently retyping the
+    # author's own string - the pre-typing behavior, never a new
+    # divergence.
+    @@quoted_texts = Set(String).new
+
     # Scans *text* (a YAML document about to be parsed) for `!unsafe`
     # -tagged scalars and records their values. Cheap when the document
     # contains no tag at all; a malformed document must never fail the
@@ -69,6 +90,23 @@ module Krikri
     # set_fact) that contains Jinja markers.
     def self.unsafe_text?(raw : String) : Bool
       @@texts.includes?(raw)
+    end
+
+    # The value ansible-core holds for a variable whose stored text is
+    # *raw*, when that text was a `!unsafe` scalar of a non-string YAML
+    # type - nil for every string-typed or untagged text.
+    def self.native_value?(raw : String) : JSON::Any?
+      return nil if @@quoted_texts.includes?(raw)
+      @@native_types[raw]?
+    end
+
+    # *value* with its `!unsafe` scalar's native YAML type restored (a
+    # string whose exact text is a registered tagged bool/int/float/null
+    # becomes that value), or *value* unchanged.
+    def self.with_native_type(value : JSON::Any) : JSON::Any
+      raw = value.raw
+      return value unless raw.is_a?(String)
+      native_value?(raw) || value
     end
 
     # Whether *text* embeds any registered hostile text as a substring -
@@ -152,13 +190,47 @@ module Krikri
       @@texts.add(text) if derived
     end
 
+    # A scalar's text resolved the way ansible-core's unsafe constructor
+    # does (implicit YAML resolution, ignoring the scalar's quoting
+    # style), or nil when it resolves to a string. Timestamps stay
+    # strings: krikri carries a plain timestamp as text too, so typing
+    # only the tagged spelling would be the divergence.
+    private def self.implicit_type(value : String) : JSON::Any?
+      case resolved = YAML::Schema::Core.parse_scalar(value)
+      when Bool
+        JSON::Any.new(resolved)
+      when Int64
+        JSON::Any.new(resolved)
+      when Float64
+        JSON::Any.new(resolved)
+      when Nil
+        JSON::Any.new(nil)
+      end
+    end
+
+    private def self.register_native_type(value : String) : Nil
+      if typed = implicit_type(value)
+        @@native_types[value] = typed
+      end
+    end
+
+    private def self.note_quoted_scalar(value : String) : Nil
+      @@quoted_texts.add(value) if implicit_type(value)
+    end
+
     private def self.walk(parser : YAML::PullParser) : Nil
       loop do
         case parser.kind
         when .scalar?
           tag = parser.tag
+          quoted = !parser.scalar_style.plain?
           value = parser.read_scalar
-          @@texts.add(value) if tag == "!unsafe"
+          if tag == "!unsafe"
+            @@texts.add(value)
+            register_native_type(value)
+          elsif quoted && (tag.nil? || tag == "tag:yaml.org,2002:str")
+            note_quoted_scalar(value)
+          end
         when .sequence_start?
           parser.read_sequence_start
           walk(parser)

@@ -361,7 +361,17 @@ module Krikri
         # The read's own provenance, for a filter that deprecates its INPUT
         # (see VarSubstitutor#opaque_value_origin).
         VarSubstitutor.note_prepared_value(VarSubstitutor.host_from_vars(@vars), name.strip, value, value) if value
-        value
+        typed(value)
+      end
+
+      # A value fetched from the vars structure, with an `!unsafe` scalar's
+      # native YAML type restored (see UnsafeValues#with_native_type):
+      # ansible-core types the tagged value at load time, so every read -
+      # a filter chain head, a comparison operand, a nested member - must
+      # see the bool/int/float/null it holds, not the text it was written
+      # as.
+      private def typed(value : JSON::Any?) : JSON::Any?
+        value.try { |resolved| UnsafeValues.with_native_type(resolved) }
       end
 
       # ansible-core 2.21's INJECT_FACTS_AS_VARS deprecation fires when a
@@ -621,7 +631,7 @@ module Krikri
             # #1028) - the base name resolution is the tagged dict access.
             VarSubstitutor.emit_vars_dict_deprecation(VarSubstitutor.vars_dict_read_origin) if part == "vars"
           end
-          @vars[part]?
+          typed(@vars[part]?)
         end
       end
 
@@ -709,7 +719,7 @@ module Krikri
         return nil unless index
         index += raw.size if index < 0
         return nil unless index >= 0 && index < raw.size
-        raw[index]
+        typed(raw[index])
       end
 
       # One dotted step of #apply_dotted_parts: the next value, or nil on
@@ -733,7 +743,7 @@ module Krikri
           return nil unless fetched
           emit_skipped_reason_leaf_read(current, part)
           enter_hostvars_origin(current, part)
-          fetched
+          typed(fetched)
         when Array
           apply_list_dotted_part(raw, part)
         else
@@ -1351,11 +1361,11 @@ module Krikri
         case current.raw
         when Array
           idx = key.is_a?(Int32) ? key : key.to_s.to_i?
-          idx ? current[idx]? : nil
+          idx ? typed(current[idx]?) : nil
         when Hash
           fetched = current[key.to_s]? || marked_key_lookup(current, key)
           note_dict_read(current, key, fetched)
-          fetched
+          typed(fetched)
         when String
           # Jinja2/Python character indexing (`elasticsearch_version[0]`
           # on a plain "7.x" string) - real bug found benchmarking
