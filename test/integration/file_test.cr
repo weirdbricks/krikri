@@ -753,17 +753,18 @@ describe "file plugin" do
       (File.info(nested).permissions.value & 0o777).must_equal(0o755)
     end
 
-    it "reports changed for a symlink inside an otherwise converged recursed directory, check mode included (issue #1152)" do
+    it "reports changed for a symlink inside an otherwise converged recursed directory in check mode only (issues #1152, #2883)" do
       # kurron.php-developer: the JDK tarballs leave ~200 symlinks (lstat
       # 0777) inside /usr/lib/jvm, so on the check phase against the
       # converged host ansible's "Create privileged folders" (mode: 0755,
       # recurse: yes) reports changed - the walk hands the link's own path
       # to set_fs_attributes_if_different, whose set_mode_if_different
       # compares the link's own lstat bits and returns changed BEFORE any
-      # chmod. The real run is equally non-idempotent: its chmod follows
-      # the link, then restores the target, a net no-op that still reports
-      # changed. Verified against ansible-playbook 2.21.6 before being
-      # encoded here.
+      # chmod. The real run says ok instead: basic.py:928-933 reports
+      # changed only when the lstat mode AFTER its chmod attempt differs
+      # from the one before it, and the chmod dance (basic.py:899-912)
+      # restores the target while the link's own 0777 bits never move.
+      # Verified against ansible-playbook 2.21.6 before being encoded here.
       path = tmp_path("recurse-link-mode-dir")
       Dir.mkdir_p(path)
       File.chmod(path, 0o755)
@@ -779,7 +780,7 @@ describe "file plugin" do
 
       real = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0755", "recurse" => "yes"})
       falsey?(real["failed"]?.try(&.as_bool)).must_equal(true)
-      real["changed"].as_bool.must_equal(true)
+      real["changed"].as_bool.must_equal(false)
       (File.info(link, follow_symlinks: false).permissions.value & 0o777).must_equal(0o777)
     end
   end

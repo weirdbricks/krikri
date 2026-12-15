@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Converged man directories] ***********************************************
+changed: [localhost] => (item=<WORK>/man1)
+changed: [localhost] => (item=<WORK>/alternatives)
+
+TASK [Man page alternatives chain] *********************************************
+changed: [localhost] => (item={'path': '<WORK>/alternatives/foo.1.gz', 'src': '<WORK>/jvm/foo.1.gz'})
+changed: [localhost] => (item={'path': '<WORK>/man1/foo.1.gz', 'src': '<WORK>/alternatives/foo.1.gz'})
+
+TASK [Ensure 'man' directory exists.] ******************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
