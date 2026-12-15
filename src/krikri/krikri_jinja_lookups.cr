@@ -140,6 +140,20 @@ module Krikri
       end
     end
 
+    # LookupBase._flatten applied to ONE product row: a list/tuple member is
+    # spliced into the row, every other member stays an element. Deliberately
+    # one level only (unlike the `flattened` lookup's recursive flatten), so
+    # a list nested inside a member survives.
+    private def self.flatten_product_row(row : Array(AnyValue)) : Array(AnyValue)
+      row.flat_map do |item|
+        case raw = item.raw
+        when Array                   then raw
+        when KrikriJinja::TupleValue then raw.items
+        else                              [item]
+        end
+      end
+    end
+
     # One engine-scope list variable as the strings real's fileglob hands
     # path_dwim_relative_stack (ansible_search_path).
     private def self.scope_string_list(ctx : KrikriJinja::Context, name : String) : Array(String)
@@ -278,6 +292,50 @@ module Krikri
       KrikriJinja.default_engine.render_parsed(
         parsed, variables, resolver: ctx.resolver, undefined: ctx.undefined, host_context: ctx.host_context
       )
+    end
+
+    # Real's template lookup hands back the render's NATIVE value when the
+    # whole file is a single Jinja expression (`{{ 1 + 1 }}` is the int 2,
+    # `{{ [1,2] }}` a list, `{{ true }}` a bool, `{{ none }}` None), and only
+    # a string result keeps a trailing newline (issue #2859). nil keeps the
+    # text render the caller already made - which is also what a template
+    # whose expression calls a lookup/query must use, since the strict probe
+    # and that render have ALREADY run the call.
+    private def self.template_native_value(ctx : KrikriJinja::Context, content : String,
+                                           extra : Hash(String, AnyValue)) : AnyValue?
+      return nil if content.includes?("lookup(") || content.includes?("query(")
+      return nil unless VariableSubstitutor::Rerender.whole_span_exact?(content)
+      native = render_nested_value(ctx, content, extra)
+      return nil unless native
+      raw = native.raw
+      # A lenient undefined keeps the pre-existing empty/string rendering;
+      # only a real typed value replaces the text.
+      return nil if raw.is_a?(String) || raw.is_a?(KrikriJinja::Markup) || raw.is_a?(KrikriJinja::Undefined)
+      native
+    end
+
+    # The NATIVE value of a template whose whole source is one `{{ expr }}`
+    # span: the expression is evaluated through the engine's typed evaluation
+    # (the same one every `{{ }}` span uses) instead of being stringified,
+    # which is what real's Jinja concat hands a one-output template back.
+    # nil when the span is not evaluable that way, so callers keep the text.
+    private def self.render_nested_value(ctx : KrikriJinja::Context, source : String,
+                                         extra : Hash(String, AnyValue) = {} of String => AnyValue) : AnyValue?
+      variables = {} of String => AnyValue
+      ctx.scopes.each { |scope| scope.each { |key, value| variables[key] = value } }
+      extra.each { |key, value| variables[key] = value }
+      inner = VariableSubstitutor::Rerender.template_source(source)[2..-3]
+      # Jinja's whitespace-control markers (`{{- x -}}`) sit inside the
+      # delimiters but are not part of the expression. Checked before
+      # stripping so a spaced unary minus (`{{ -1 }}`) survives.
+      inner = inner[1..] if inner.starts_with?('-') || inner.starts_with?('+')
+      inner = inner[0..-2] if inner.ends_with?('-') || inner.ends_with?('+')
+      parsed = KrikriJinja.default_engine.parsed_expression(inner.strip)
+      KrikriJinja.default_engine.evaluate_parsed(
+        parsed, variables, resolver: ctx.resolver, undefined: ctx.undefined, host_context: ctx.host_context
+      )
+    rescue
+      nil
     end
 
     # Ansible's listify_lookup_plugin_terms: every lookup TERM that is a
@@ -604,11 +662,20 @@ module Krikri
         end
         lookup_sequence(values, query_mode, kwargs)
       when "unvault"
+        # unvault.py only reads the controller-side file and hands back its
+        # text; a file that is not vault-armored needs no secret at all
+        # (issue #2861). Requiring a password up front made a plain file
+        # yield nothing, where real renders `plain\n` verbatim.
         password = Krikri::Vault.password
         values = terms.map do |term|
           path = text(term)
           begin
-            (password && File.exists?(path)) ? AnyValue.new(Krikri::Vault.decrypt(File.read(path), password).chomp) : AnyValue.new(nil)
+            content = File.read(LookupPlugins.resolve_lookup_path(path, role_path))
+            if Krikri::Vault.encrypted?(content)
+              password ? AnyValue.new(Krikri::Vault.decrypt(content, password)) : AnyValue.new(nil)
+            else
+              AnyValue.new(content)
+            end
           rescue
             AnyValue.new(nil)
           end
@@ -668,14 +735,23 @@ module Krikri
         # collapsed every non-list term to zero columns, so
         # `query('together','x','y')` came back [] where real answers
         # [["x","y"]] (issue #2753).
+        #
+        # Every zip row then goes through LookupBase._flatten, which
+        # splices a list/tuple member into the row: `together([['a','b'],
+        # [1]])` is real's `[["a","b"],[1]]`, not `[[["a","b"]],[[1]]]`
+        # (issue #2863).
         arrays = terms.map { |term| iterable_term(term, "together") }
         size = arrays.max_of?(&.size) || 0
-        AnyValue.new((0...size).map { |i| AnyValue.new(arrays.map { |array| array[i]? || AnyValue.new(nil) }) })
+        rows = (0...size).map { |i| arrays.map { |array| array[i]? || AnyValue.new(nil) } }
+        AnyValue.new(rows.map { |row| AnyValue.new(flatten_product_row(row)) })
       when "nested"
         rows = terms.map { |term| iterable_term(term, "nested") }.reduce([[] of AnyValue]) do |acc, array|
           acc.flat_map { |row| array.map { |item| row + [item] } }
         end
-        AnyValue.new(rows.map { |row| AnyValue.new(row) })
+        # Same per-row LookupBase._flatten as together above: real's
+        # `nested([[1,2],[3]], ['a'])` is `[[1,2,"a"],[3,"a"]]`
+        # (issue #2863).
+        AnyValue.new(rows.map { |row| AnyValue.new(flatten_product_row(row)) })
       when "cartesian"
         lookup_cartesian(terms)
       when "varnames"
@@ -780,7 +856,14 @@ module Krikri
         end
         lookup_sequence(lines.map { |line| AnyValue.new(line) }, query_mode, kwargs)
       when "first_found"
-        lookup_first_found(ctx, first, kwargs, role_path, spelled_name)
+        # The plugin hands back a one-element LIST; lookup()/query() then
+        # _invoke_lookup it, so wantlist=True and query() keep that list
+        # (`['/abs/path']`) while a plain lookup() comma-joins it to the
+        # bare path. Returning the path itself ignored wantlist and made
+        # query() wrap the scalar as a JSON string (issue #2862).
+        found = lookup_first_found(ctx, first, kwargs, role_path, spelled_name)
+        return found if found.raw.is_a?(Array)
+        lookup_sequence([found], query_mode, kwargs)
       when "sequence"
         # A list of strings: a plain lookup() comma-joins it, query()/
         # wantlist=True keep the list.
@@ -1030,6 +1113,9 @@ module Krikri
       ensure
         VarSubstitutor.pop_current_template_file
       end
+      if native = template_native_value(ctx, content, extra)
+        return native
+      end
       missing = (content.size - content.rstrip('\n').size) - (rendered.size - rendered.rstrip('\n').size)
       rendered += "\n" * missing if !rendered.empty? && missing > 0
       # Ansible's template lookup yields None, not "", when the render
@@ -1080,8 +1166,17 @@ module Krikri
     # other than 'ignore' keeps the raise (Ansible re-raises there).
     private def self.lookup_first_found(ctx : KrikriJinja::Context, term : AnyValue, kwargs : Hash(String, AnyValue), role_path : String?, spelled_name : String? = nil) : AnyValue
       hash = term.raw.as?(Hash(String, AnyValue))
-      files = first_found_param(ctx, hash.try(&.["files"]?)) || [] of String
-      paths = first_found_param(ctx, hash.try(&.["paths"]?)) || ["files", "templates", "vars", "."]
+      # first_found accepts three term shapes: the {files:, paths:, skip:}
+      # dict, a plain LIST of candidate filenames (recursively flattened by
+      # _process_terms) and a single STRING filename. Only the dict was
+      # handled here, so `lookup('first_found', ['files/a.txt'])` found
+      # nothing and failed where real returns the path (issue #2862).
+      files = if hash
+                first_found_param(ctx, hash["files"]?) || [] of String
+              else
+                first_found_files(term)
+              end
+      paths = (hash ? first_found_param(ctx, hash["paths"]?) : nil) || ["files", "templates", "vars", "."]
       roots = paths.flat_map { |path| LookupPlugins.resolve_first_found_roots(render_nested(ctx, path), role_path) }
       files.each do |file|
         rendered = render_nested(ctx, file)
@@ -1091,7 +1186,11 @@ module Krikri
         # issue #1847).
         candidates = rendered.starts_with?("/") ? [rendered] : roots.map { |root| File.join(root, rendered) }
         candidates.each do |candidate|
-          return AnyValue.new(candidate) if File.exists?(candidate)
+          # Real returns unfrackpath(found) - always absolute - so a found
+          # path never depends on the caller's cwd spelling (issue #2862:
+          # the plain-list term found './files/a.txt' where real reported
+          # '<work>/files/a.txt').
+          return AnyValue.new(File.expand_path(candidate)) if File.exists?(candidate)
         end
       end
       return AnyValue.new([] of AnyValue) if truthy?(hash.try(&.["skip"]?))
@@ -1111,6 +1210,24 @@ module Krikri
       when String
         rendered = Krikri.parse_json_or_python_literal(render_nested(ctx, raw))
         (rendered.as_a? || [rendered]).map { |item| item.as_s? || item.to_s }
+      end
+    end
+
+    # first_found's plain LIST/STRING term form as the candidate filenames
+    # real's _process_terms produces: a nested Sequence recurses into its
+    # entries (only the dict's `files:` option has a different shape), a
+    # string is one candidate.
+    private def self.first_found_files(term : AnyValue) : Array(String)
+      case raw = term.raw
+      when Array
+        raw.flat_map { |item| first_found_files(item) }
+      when String
+        [raw]
+      else
+        # A term real's _process_terms rejects ("Invalid term supplied").
+        raise Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'first_found' failed: Invalid term supplied. A string, dict or list is required, not '#{python_type_name(term)}')."
+        )
       end
     end
 

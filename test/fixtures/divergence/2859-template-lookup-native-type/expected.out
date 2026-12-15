@@ -1,0 +1,42 @@
+
+PLAY [template lookup native value] ********************************************
+
+TASK [int expression] **********************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [int type] ****************************************************************
+ok: [localhost] => {
+    "msg": "int"
+}
+
+TASK [int arithmetic] **********************************************************
+ok: [localhost] => {
+    "msg": 3
+}
+
+TASK [list expression] *********************************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2
+    ]
+}
+
+TASK [bool expression] *********************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [none expression] *********************************************************
+ok: [localhost] => {}
+
+TASK [plain text keeps its trailing newline] ***********************************
+ok: [localhost] => {
+    "msg": "plain text\n"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

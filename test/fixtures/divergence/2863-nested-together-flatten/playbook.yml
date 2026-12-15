@@ -1,0 +1,19 @@
+---
+# Issue #2863's own repro: real runs every product/zip row of nested and
+# together through LookupBase._flatten, which SPLICES a list member into the
+# row instead of nesting it.
+- name: nested and together rows are flattened
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: nested product rows
+      debug:
+        msg: "{{ lookup('nested', [[1,2],[3]], ['a']) }}"
+
+    - name: together zip rows
+      debug:
+        msg: "{{ lookup('together', [['a','b'],[1]]) }}"
+
+    - name: query keeps the same rows
+      debug:
+        msg: "{{ query('nested', [[1,2],[3]], ['a']) }}"

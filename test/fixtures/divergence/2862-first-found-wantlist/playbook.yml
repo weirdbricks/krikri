@@ -1,0 +1,23 @@
+---
+# Issue #2862's own repro: first_found's plugin returns a one-element LIST,
+# so wantlist=True and query() keep that list while a plain lookup() joins it
+# to the bare path.
+- name: first_found list forms
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: wantlist result held in a fact
+      set_fact:
+        wl: "{{ lookup('first_found', ['files/a.txt'], wantlist=True) }}"
+
+    - name: wantlist type and value
+      debug:
+        msg: "{{ wl | type_debug }} {{ wl }}"
+
+    - name: query result
+      debug:
+        msg: "{{ query('first_found', ['files/a.txt']) }} {{ query('first_found', ['files/a.txt']) | type_debug }}"
+
+    - name: plain lookup stays the bare path
+      debug:
+        msg: "{{ lookup('first_found', ['files/a.txt']) }} {{ lookup('first_found', ['files/a.txt']) | type_debug }}"

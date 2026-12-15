@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Bake ansible-core's config DEFINITIONS for krikri's `config` lookup.
+
+Real's `config` lookup resolves any name `ansible-config list` knows (208
+global definitions in 2.21.6), each cast through the type its definition
+declares (a pathspec option comes back as a list of expanded paths, a
+boolean as a real bool, ...). krikri cannot consult an installed
+ansible-core at run time (see AGENTS.md), so the definition set, its
+declared types, its env-var names and its resolved default values are baked
+into `src/krikri/ansible_config_definitions_data.cr` here.
+
+The RESOLVED defaults are taken from the installed ansible's own config
+manager (run against a scratch HOME with every ANSIBLE_* variable cleared),
+so `{{ ANSIBLE_HOME ~ "/roles:..." }}`, the REJECT_EXTS-derived list
+defaults and every declared type come straight from the release instead of
+being re-implemented. The scratch home is written back as `~` so a replay
+with a different HOME expands it the way real does.
+
+    python3 scripts/gen_ansible_config_definitions.py
+    python3 scripts/gen_ansible_config_definitions.py --check
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import ChainMap
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+TARGET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "src", "krikri", "ansible_config_definitions_data.cr")
+
+# Definitions whose default real resolves per process (a mkdtemp under the
+# configured parent); the parent directory is what a replay can honour.
+TEMP_PATH_TYPES = {"temppath", "tmppath", "tmp"}
+
+
+def jsonable(value):
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [jsonable(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): jsonable(item) for key, item in value.items()}
+    return str(value)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true",
+                        help="exit 1 when the tracked data file differs from a fresh render")
+    args = parser.parse_args()
+
+    # Pin HOME and clear every ANSIBLE_* variable BEFORE ansible's constants
+    # module is imported: its defaults (ANSIBLE_HOME above all) are computed
+    # at import time from this process's environment.
+    gen_home = tempfile.mkdtemp(prefix="krikri-configgen-")
+    os.environ["HOME"] = gen_home
+    for key in [key for key in os.environ if key.startswith("ANSIBLE_")]:
+        del os.environ[key]
+    os.environ.pop("ANSIBLE_CONFIG", None)
+
+    import ansible  # noqa: E402 - see the environment pin above
+    import yaml  # noqa: E402
+    from ansible import constants as C  # noqa: E402
+
+    ansible_dir = os.path.dirname(os.path.abspath(ansible.__file__))
+    base_yml = os.path.join(ansible_dir, "config", "base.yml")
+
+    with open(base_yml) as handle:
+        raw_definitions = yaml.safe_load(handle)
+
+    def scrub(value):
+        if isinstance(value, str):
+            return value.replace(gen_home, "~")
+        if isinstance(value, list):
+            return [scrub(item) for item in value]
+        if isinstance(value, dict):
+            return {key: scrub(item) for key, item in value.items()}
+        return value
+
+    defs = {}
+    for name in sorted(raw_definitions):
+        raw = raw_definitions[name]
+        declared_type = raw.get("type")
+        if "env" in raw:
+            env_names = [entry["name"] for entry in (raw.get("env") or [])]
+            env = env_names
+        else:
+            env = ["ANSIBLE_" + name.upper()]
+        try:
+            # The same variables real's own config lookup passes: the
+            # templated defaults (`{{ ANSIBLE_HOME ~ "/roles:..." }}`) render
+            # against ansible's constants, and the declared type is applied.
+            value, _origin = C.config.get_config_value_and_origin(
+                name, variables=ChainMap({}, vars(C)))
+        except Exception:
+            value = raw.get("default")
+        value = jsonable(value)
+        if declared_type and declared_type.lower() in TEMP_PATH_TYPES and isinstance(value, str):
+            value = os.path.dirname(value)
+        defs[name] = {"type": declared_type, "env": env, "default": scrub(value)}
+
+    shutil.rmtree(gen_home, ignore_errors=True)
+
+    data = json.dumps(defs, indent=2, sort_keys=True)
+    # Crystal's `<<-JSON` strips the closing delimiter's indent (4) from
+    # every content line; the payload sits one level deeper so ameba's
+    # Style/HeredocIndent is satisfied (JSON tolerates the leading spaces).
+    data = "\n".join("      " + line for line in data.splitlines())
+    header = f"""require "json"
+
+module Krikri
+  # The ansible-core {ansible.__version__} config DEFINITION set: every global
+  # name ansible-config knows, its declared type, the env vars it reads and
+  # its resolved default value. Real's `config` lookup resolves any of these
+  # and casts the value through the declared type; krikri has no ansible-core
+  # at run time (see AGENTS.md), so the table is baked here.
+  #
+  # Generated by scripts/gen_ansible_config_definitions.py - do not hand-edit;
+  # run it after a target ansible-core bump (--check verifies this file).
+  # Defaults came from that release's own config manager under a scratch
+  # HOME, written back as `~` so a replay's HOME expands the way real does.
+  module AnsibleConfigDefinitions
+    DATA_JSON = <<-JSON
+"""
+    footer = """
+      JSON
+
+    TABLE = JSON.parse(DATA_JSON).as_h
+  end
+end
+"""
+    rendered = header + data + footer
+
+    if args.check:
+        try:
+            with open(TARGET) as handle:
+                current = handle.read()
+        except FileNotFoundError:
+            current = ""
+        if current != rendered:
+            print(f"{TARGET} is stale; run scripts/gen_ansible_config_definitions.py", file=sys.stderr)
+            return 1
+        return 0
+
+    with open(TARGET, "w") as handle:
+        handle.write(rendered)
+    print(f"wrote {TARGET} ({len(defs)} definitions)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

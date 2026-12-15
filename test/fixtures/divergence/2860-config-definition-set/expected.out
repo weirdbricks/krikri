@@ -1,0 +1,24 @@
+
+PLAY [config definitions resolve] **********************************************
+
+TASK [a definition whose value is None] ****************************************
+ok: [localhost] => {}
+
+TASK [its type] ****************************************************************
+ok: [localhost] => {
+    "msg": "NoneType"
+}
+
+TASK [the issue's common definitions] ******************************************
+ok: [localhost] => {
+    "msg": "default|5|10"
+}
+
+TASK [declared types are kept] *************************************************
+ok: [localhost] => {
+    "msg": "int|['<WORK>/home/.ansible/roles', '/usr/share/ansible/roles', '/etc/ansible/roles']|str"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

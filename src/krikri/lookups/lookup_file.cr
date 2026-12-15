@@ -243,7 +243,7 @@ module Krikri
           ensure
             VarSubstitutor.pop_current_template_file
           end
-          missing = (template_content.size - template_content.rstrip('\n').size) - (rendered.size - rendered.rstrip('\n').size)
+          missing = template_lookup_trailing_newlines(render_vars, template_content, rendered)
           rendered += "\n" * missing if !rendered.empty? && missing > 0
           rendered
         rescue e : UndefinedVariableError
@@ -259,6 +259,23 @@ module Krikri
         rescue
           "undefined"
         end
+      end
+
+      # How many trailing newlines the rendered template still needs. Real's
+      # template lookup returns the render's NATIVE value when the whole file
+      # is a single Jinja expression (`{{ 1 + 1 }}` is the int 2,
+      # `{{ [1,2] }}` a list, `{{ true }}` a bool, `{{ none }}` None), and
+      # only a STRING result keeps the source's trailing newline (issue
+      # #2859). whole_span_structured is the same single-expression
+      # native-value path set_fact values take; a template whose span calls a
+      # lookup/query is left to the text render so the call never runs twice.
+      private def template_lookup_trailing_newlines(render_vars : Hash(String, JSON::Any),
+                                                    template_content : String, rendered : String) : Int32
+        unless template_content.includes?("lookup(") || template_content.includes?("query(")
+          native = VariableSubstitutor::Rerender.whole_span_structured(render_vars, template_content)
+          return 0 if native && !native.as_s?
+        end
+        (template_content.size - template_content.rstrip('\n').size) - (rendered.size - rendered.rstrip('\n').size)
       end
 
       # The template lookup's engine is STRICT-undefined (ansible-core
@@ -517,11 +534,23 @@ module Krikri
           # --ask-vault-pass) - distinct from the `unvault` FILTER
           # above, which takes an explicit secret as a filter argument
           # instead.
+          #
+          # The plugin only READS the file (`get_text_file_contents`), so
+          # a file that is not vault-armored comes back verbatim even with
+          # no secret configured at all; demanding a password up front
+          # made `lookup('unvault', 'files/plain.yml')` answer nothing
+          # where real renders the file's text unchanged (issue #2861).
           path = parts[1]?.try { |part| evaluate(part.strip) }
-          password = Vault.password
-          return "undefined" unless path && password
+          return "undefined" unless path
           begin
-            Vault.decrypt(File.read(path), password)
+            content = File.read(resolve_lookup_path(path))
+            if Vault.encrypted?(content)
+              password = Vault.password
+              return "undefined" unless password
+              Vault.decrypt(content, password)
+            else
+              content
+            end
           rescue
             "undefined"
           end

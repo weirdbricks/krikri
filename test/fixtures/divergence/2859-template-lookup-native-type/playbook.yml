@@ -1,0 +1,36 @@
+---
+# Issue #2859's own repro: real's template lookup returns the render's NATIVE
+# value when the whole template file is a single Jinja expression (int 2 for
+# `{{ 1 + 1 }}`, a list, a bool, None), and only a string result keeps the
+# template's trailing newline.
+- name: template lookup native value
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: int expression
+      debug:
+        msg: "{{ lookup('template', 'files/int.j2') }}"
+
+    - name: int type
+      debug:
+        msg: "{{ lookup('template', 'files/int.j2') | type_debug }}"
+
+    - name: int arithmetic
+      debug:
+        msg: "{{ lookup('template', 'files/int.j2') + 1 }}"
+
+    - name: list expression
+      debug:
+        msg: "{{ lookup('template', 'files/list.j2') }}"
+
+    - name: bool expression
+      debug:
+        msg: "{{ lookup('template', 'files/bool.j2') }}"
+
+    - name: none expression
+      debug:
+        msg: "{{ lookup('template', 'files/none.j2') }}"
+
+    - name: plain text keeps its trailing newline
+      debug:
+        msg: "{{ lookup('template', 'files/plain.j2') }}"

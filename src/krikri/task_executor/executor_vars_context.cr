@@ -1782,6 +1782,23 @@ module Krikri
       # while ansible-playbook renders the host list.
       vars_context["play_hosts"] = JSON::Any.new(play_host_names)
       vars_context["ansible_version"] = ANSIBLE_VERSION_MAGIC_VAR
+      # ansible_failed_hosts / ansible_module_compression - Ansible magic
+      # vars that were simply never bound, so `| default('UNDEF')` rendered
+      # UNDEF and lookup('varnames', ...) could not see them (issue #2864).
+      # Real keeps ansible_failed_hosts as an empty list (live-verified vs
+      # 2.21.6 both outside and inside a single-host block's rescue: this
+      # engine does not track a rescue's failed-host list, and real showed
+      # [] for the same play), and ansible_module_compression is the
+      # constant PlayContext stores from DEFAULT_MODULE_COMPRESSION.
+      #
+      # Neither reaches a delegate's ansible_delegated_vars: real adds
+      # failed_hosts at the TQM (strategy add_tqm_variables, a task-job var
+      # merged after the delegate's set exists) and module_compression in
+      # PlayContext.update_vars, so the flags that already keep
+      # ansible_search_path and the connection defaults out of that set keep
+      # these out too (the #2660 key list is pinned by its own case).
+      vars_context["ansible_failed_hosts"] = JSON::Any.new([] of JSON::Any) if task_job_vars
+      vars_context["ansible_module_compression"] = JSON::Any.new("ZIP_DEFLATED") if connection_default
       # ansible_check_mode - Ansible magic var (true under --check,
       # false on a real run), entirely unimplemented before.
       # ansible-role idioms reference it directly (`when: not ansible_

@@ -1,0 +1,24 @@
+
+PLAY [first_found list forms] **************************************************
+
+TASK [wantlist result held in a fact] ******************************************
+ok: [localhost]
+
+TASK [wantlist type and value] *************************************************
+ok: [localhost] => {
+    "msg": "list ['<WORK>/files/a.txt']"
+}
+
+TASK [query result] ************************************************************
+ok: [localhost] => {
+    "msg": "['<WORK>/files/a.txt'] list"
+}
+
+TASK [plain lookup stays the bare path] ****************************************
+ok: [localhost] => {
+    "msg": "<WORK>/files/a.txt str"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
