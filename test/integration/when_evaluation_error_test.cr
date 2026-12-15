@@ -117,6 +117,32 @@ describe "when: evaluation raising an exception" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  # A whole-`{{ }}` clause is rendered strictly in real, so the missing
+  # name - not krikri's internal "undefined" sentinel string, which the
+  # expression re-evaluation used to blame - is what the failure names
+  # (issue #2902, live-verified vs 2.21.6).
+  it "names the missing variable of a whole-template when, not the sentinel" do
+    playbook = File.tempname("when-all-template-undefined", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - debug: msg="ran"
+            when: "{{ nope }}"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.exit_code.must_equal(2)
+    output.to_s.must_include("Error while evaluating conditional: 'nope' is undefined")
+    output.to_s.wont_include("'undefined' is undefined")
+    output.to_s.must_include("failed=1")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
 
 describe "ignore_errors: on an ordinary (non-when-related) task failure" do
