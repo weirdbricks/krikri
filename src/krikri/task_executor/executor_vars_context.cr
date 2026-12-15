@@ -4180,7 +4180,14 @@ module Krikri
     # fall back to the plain substitution; multi-span/mixed text and
     # block-tag values never enter this branch (whole_single_span),
     # matching Ansible's one-output-node rule.
-    private def native_typed_value(substitutor : VarSubstitutor, stripped_value : String) : String?
+    #
+    # An omit result normally returns nil so the caller falls back to the
+    # plain substitution, which owns the whole-param drop. A CONTAINER
+    # leaf is different: ansible drops just that member and keeps the
+    # container, so the container walkers ask for omit_as_sentinel and
+    # get the sentinel back to elide the leaf with.
+    private def native_typed_value(substitutor : VarSubstitutor, stripped_value : String,
+                                   omit_as_sentinel : Bool = false) : String?
       expr = stripped_value[2..-3].strip
       # evaluate_structured is lenient about undefined names
       # (`undefined_var['key'] | list` yields []), so the strict check
@@ -4230,7 +4237,9 @@ module Krikri
       # set_fact params - native_containers - so module params keep their
       # own explicit-None NONE_SENTINEL argspec flow untouched.)
       return Krikri::NATIVE_TYPED_PREFIX + "null" if raw.nil?
-      return nil if raw.is_a?(String) && raw == OMIT_SENTINEL
+      if raw.is_a?(String) && raw == OMIT_SENTINEL
+        return omit_as_sentinel ? OMIT_SENTINEL : nil
+      end
       Krikri::NATIVE_TYPED_PREFIX + native_value.to_json
     end
 
@@ -4384,16 +4393,24 @@ module Krikri
       Krikri::NATIVE_TYPED_PREFIX + render_json_container_leaves(substitutor, node).to_json
     end
 
+    # ansible's template finalizer drops any container member that is
+    # `Omit` outright (_finalize_dict/_finalize_list in _jinja_bits.py,
+    # "Other occurrences of Omit will simply drop out of containers"), so
+    # a leaf that resolved to omit must leave the mapping key / list
+    # member absent - never an empty string or the internal sentinel.
+    # JinjaRenderer.elide_omitted is the same rule the engine's own
+    # containers already apply.
     private def render_json_container_leaves(substitutor : VarSubstitutor, node : JSON::Any) : JSON::Any
       case raw = node.raw
       when String
         msg_leaf_rendered(substitutor, raw)
       when Array
-        JSON::Any.new(raw.map { |item| render_json_container_leaves(substitutor, item) })
+        VariableSubstitutor::JinjaRenderer.elide_omitted(
+          JSON::Any.new(raw.map { |item| render_json_container_leaves(substitutor, item) }))
       when Hash
         rendered = Hash(String, JSON::Any).new
         raw.each { |k, v| rendered[k] = render_json_container_leaves(substitutor, v) }
-        JSON::Any.new(rendered)
+        VariableSubstitutor::JinjaRenderer.elide_omitted(JSON::Any.new(rendered))
       else
         node
       end
@@ -4415,6 +4432,13 @@ module Krikri
         return structured
       end
       rendered = substitutor.substitute(raw, strict: true, output: true)
+      # A leaf whose whole render is omit drops out of the container; one
+      # that only contains an omit span beside literal text keeps the
+      # text, with the omit contributing nothing (Ansible's concat drops
+      # the Omit output node - live-verified vs 2.21.6: "pre {{ omit }}
+      # post" prints "pre  post").
+      return JSON::Any.new(OMIT_SENTINEL) if rendered == OMIT_SENTINEL
+      rendered = rendered.gsub(OMIT_SENTINEL, "") if rendered.includes?(OMIT_SENTINEL)
       # Real ansible renders a msg element that produces ZERO output nodes
       # (block tags or comments only, no literal text, no `{{ }}` spans) to
       # None, so a list msg dumps `null` there, not "". Same gate as the
@@ -4428,9 +4452,11 @@ module Krikri
 
     # Whole-single-span template leaves of a JSON-container set_fact
     # param evaluate structurally (same semantics as #native_typed_value,
-    # per leaf); any leaf that isn't a clean whole-single-span template,
-    # or whose native evaluation yields omit, bails the whole param back
-    # to the flat string substitution.
+    # per leaf); a leaf that isn't a clean whole-single-span template
+    # bails the whole param back to the flat string substitution. An omit
+    # leaf is not such a bail: ansible drops the member and keeps the
+    # container, so the leaf is elided the same way the engine's own
+    # containers elide it.
     private def native_typed_container_value(substitutor : VarSubstitutor, stripped_value : String) : String?
       return nil unless stripped_value.starts_with?('{') || stripped_value.starts_with?('[')
       parsed = begin
@@ -4512,7 +4538,8 @@ module Krikri
       when String
         stripped = raw.strip
         if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
-          typed = native_typed_value(substitutor, stripped)
+          typed = native_typed_value(substitutor, stripped, omit_as_sentinel: true)
+          return JSON::Any.new(OMIT_SENTINEL) if typed == OMIT_SENTINEL
           return nil unless typed && typed.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
           begin
             JSON.parse(typed[Krikri::NATIVE_TYPED_PREFIX.size..])
@@ -4529,7 +4556,10 @@ module Krikri
           # text (issue #2808: `deep: {a: "{% set x = 'abc' %}{{ x }}"}`
           # stored the string `{"a":"abc"}` instead of the mapping).
           rendered = substitutor.substitute(raw, strict: true, native: true)
-          return nil if rendered.includes?(OMIT_SENTINEL)
+          # A block tag whose render IS omit drops the member; an omit span
+          # beside block-tag text contributes nothing and the text stays.
+          return JSON::Any.new(OMIT_SENTINEL) if rendered == OMIT_SENTINEL
+          rendered = rendered.gsub(OMIT_SENTINEL, "") if rendered.includes?(OMIT_SENTINEL)
           # A block tag emitting nothing is a real None, the same whole-value
           # rule substitute_task_params applies (see its own comment).
           return JSON::Any.new(nil) if rendered.empty?
@@ -4547,7 +4577,11 @@ module Krikri
           # (`env: "{{ envv }}"`) from staying a native dict; bailing here
           # stringified that sibling into Python-repr text.
           rendered = substitutor.substitute(raw, strict: true, output: true)
-          return nil if rendered.includes?(OMIT_SENTINEL)
+          # An omit span beside literal text renders nothing and keeps the
+          # surrounding text (live-verified vs 2.21.6: "pre {{ omit }} post"
+          # stores "pre  post").
+          return JSON::Any.new(OMIT_SENTINEL) if rendered == OMIT_SENTINEL
+          rendered = rendered.gsub(OMIT_SENTINEL, "") if rendered.includes?(OMIT_SENTINEL)
           JSON::Any.new(rendered)
         else
           node
@@ -4559,7 +4593,7 @@ module Krikri
           return nil unless typed
           items << typed
         end
-        JSON::Any.new(items)
+        VariableSubstitutor::JinjaRenderer.elide_omitted(JSON::Any.new(items))
       when Hash
         result = JSON::Any.new(Hash(String, JSON::Any).new)
         hash = result.as_h
@@ -4568,7 +4602,7 @@ module Krikri
           return nil unless typed
           hash[key.to_s] = typed
         end
-        result
+        VariableSubstitutor::JinjaRenderer.elide_omitted(result)
       else
         node
       end
@@ -4639,6 +4673,19 @@ module Krikri
         err.lookup_load_chained = cause.chained?
       end
       err
+    end
+
+    # The parse-time member texts of a flat scalar list argument (see
+    # LiteralParam#members), or nil when this param is not one - a string
+    # argument carrying the same comma-joined text included. The wire
+    # comparison rejects a param the executor replaced after parsing
+    # (module_defaults), exactly like the typed-plugin copy's own guard.
+    private def literal_list_members(task : Task?, key : String,
+                                     params : Hash(String, String)) : Array(String)?
+      return nil unless task
+      literal = task.literal_params.try(&.[key]?)
+      return nil unless literal && literal.wire == params[key]?
+      literal.members
     end
 
     private def substitute_task_params(
@@ -5259,6 +5306,30 @@ module Krikri
             if native && (raw = native.raw).is_a?(Int64)
               substituted_value = raw.to_s(8).rjust(4, '0')
             end
+          end
+        end
+
+        # A whole member of a flat scalar LIST argument drops out of the
+        # list the same way as a parameter whose whole value is omit
+        # (ansible's _finalize_list skips an Omit entry), so the
+        # comma-joined wire must lose the member too: leaving the
+        # separator behind hands a module whose option is `type: list`
+        # Python's own empty split member - a member real never had (the
+        # `find: paths: [/tmp, "{{ omit }}"]` warning in issue #2906).
+        # Only a literal list takes this - the parse-time member record
+        # is what tells it apart from a STRING argument carrying the
+        # identical comma-joined text, which keeps real's empty split
+        # member. A one-member list is the shape that MUST be handled
+        # before the whole-value drop below: its wire is that member's
+        # own template, so the substitution can equal the omit sentinel
+        # while the argument itself is a present empty LIST. A list whose
+        # every member went is the empty list, the same wire a literal
+        # `[]` uses.
+        if substituted_value.includes?(OMIT_SENTINEL) && literal_list_members(task, key, params)
+          parts = substituted_value.split(',', remove_empty: false)
+          kept = parts.reject { |part| part == OMIT_SENTINEL }
+          if kept.size < parts.size
+            substituted_value = kept.empty? ? "[]" : kept.join(",")
           end
         end
 

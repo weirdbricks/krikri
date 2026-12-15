@@ -1,0 +1,42 @@
+# Issue #2906: ansible drops an `omit` member out of every CONTAINER it
+# lands in (`_finalize_dict`/`_finalize_list` in ansible's jinja bits,
+# "Other occurrences of Omit will simply drop out of containers"), not
+# only out of a task argument whose whole value is omit. krikri kept the
+# internal sentinel in a mapping value, turned a list member into "",
+# degraded a set_fact mapping to the JSON string its sentinel forced, and
+# sent a list-typed argument's omitted member as an empty path.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: omit leaf in a msg container
+      debug:
+        msg:
+          kept: yes
+          dropped: "{{ omit }}"
+    - name: omit leaf in a set_fact container
+      set_fact:
+        cfg:
+          kept: yes
+          dropped: "{{ omit }}"
+    - debug:
+        var: cfg
+    - name: omit member in a msg list
+      debug:
+        msg:
+          - a
+          - "{{ omit }}"
+    - name: omit member beside literal text
+      set_fact:
+        txt: "pre {{ omit }} post"
+    - debug:
+        var: txt
+    - name: omit member of a list-typed module argument
+      find:
+        paths:
+          - /tmp
+          - "{{ omit }}"
+        patterns: krikri-2906-no-such-file
+      register: found
+    - debug:
+        var: found.matched

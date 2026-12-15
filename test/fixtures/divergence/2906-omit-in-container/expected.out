@@ -1,0 +1,46 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [omit leaf in a msg container] ********************************************
+ok: [localhost] => {
+    "msg": {
+        "kept": true
+    }
+}
+
+TASK [omit leaf in a set_fact container] ***************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "cfg": {
+        "kept": true
+    }
+}
+
+TASK [omit member in a msg list] ***********************************************
+ok: [localhost] => {
+    "msg": [
+        "a"
+    ]
+}
+
+TASK [omit member beside literal text] *****************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "txt": "pre  post"
+}
+
+TASK [omit member of a list-typed module argument] *****************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "found.matched": 0
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
