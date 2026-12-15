@@ -1,0 +1,8 @@
+# The issue's repro, verbatim: the play declares no tags of its own, so
+# real ansible-playbook tags the implicit "Gathering Facts" task `always`
+# and gathers under an unrelated --tags (issue #2903).
+- hosts: testhost
+  gather_facts: true
+  tasks:
+    - debug: msg="task"
+      tags: one

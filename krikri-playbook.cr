@@ -1742,7 +1742,6 @@ playbook.plays.each_with_index do |play, _play_index|
     end
   end
 
-  tasks_before_tag_filter = tasks_to_run.size
   # keep_static_imports: a static import_role: statement is transparent
   # when running (real Ansible selects its loaded tasks individually) -
   # see TagFilter's own comment.
@@ -1760,11 +1759,6 @@ playbook.plays.each_with_index do |play, _play_index|
     next if tasks_to_run.empty?
   end
 
-  if tasks_to_run.empty? && tasks_before_tag_filter > 0
-    # Ansible prints nothing between the PLAY banner and the recap here
-    next
-  end
-
   # A task-less play still isn't a full no-op in Ansible: fact
   # gathering is a synthetic step ansible-playbook always runs
   # (unless gather_facts: false), independent of the play's own task
@@ -1776,6 +1770,14 @@ playbook.plays.each_with_index do |play, _play_index|
   # construction entirely and recapping `ok=0` - a real, if narrow,
   # divergence for any play with zero tasks and facts left enabled.
   effective_gather_facts = gathering == "explicit" ? (play.gather_facts_set? && play.gather_facts?) : play.gather_facts?
+  # --tags/--skip-tags reach fact gathering too: real builds the implicit
+  # "Gathering Facts" as a synthetic task tagged with the play's own tags -
+  # or `always` when the play declares none - and filters it exactly like a
+  # play task (executor/play_iterator.py:157-159, taggable.py's
+  # evaluate_tags). Facts are therefore gathered when every play task was
+  # selected out, and skipped when the gather task itself was (issue
+  # #2903); a play with nothing left after that prints only its recap.
+  effective_gather_facts &&= Krikri::TagFilter.implicit_gather_selected?(play.tags, tags, skip_tags)
 
   if tasks_to_run.empty? && !effective_gather_facts
     next

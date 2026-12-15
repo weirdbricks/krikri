@@ -46,6 +46,69 @@ describe "tag filter play-tag inheritance" do
   end
 end
 
+# ansible-playbook's implicit "Gathering Facts" task is a real, taggable
+# task built by the play iterator: tagged `always` when the play declares
+# no tags, otherwise carrying the play's tags. Verified live against
+# ansible-core 2.21.6 (issue #2903): an untagged play still gathers under
+# `--tags other`, while a play tagged `[x]` does not.
+describe "tag filter implicit gather selection" do
+  it "keeps gathering for an untagged play under an unrelated --tags" do
+    Krikri::TagFilter.implicit_gather_selected?([] of String, ["other"], [] of String).must_equal(true)
+  end
+
+  it "drops gathering for an untagged play under --skip-tags always" do
+    Krikri::TagFilter.implicit_gather_selected?([] of String, [] of String, ["always"]).must_equal(false)
+  end
+
+  it "keeps gathering for an untagged play under a bare --skip-tags all" do
+    Krikri::TagFilter.implicit_gather_selected?([] of String, [] of String, ["all"]).must_equal(true)
+  end
+
+  it "tags the gather task with the play's own tags" do
+    Krikri::TagFilter.implicit_gather_selected?(["x"], ["other"], [] of String).must_equal(false)
+    Krikri::TagFilter.implicit_gather_selected?(["x"], [] of String, ["x"]).must_equal(false)
+    Krikri::TagFilter.implicit_gather_selected?(["x"], ["x"], [] of String).must_equal(true)
+  end
+end
+
+describe "tag filter --skip-tags all and the always tag" do
+  # Verified live against ansible-core 2.21.6: `--skip-tags all` drops
+  # every ordinary task but keeps the always-tagged one.
+  it "keeps an always-tagged task while dropping the rest" do
+    content = <<-YAML
+      ---
+      - name: p
+        hosts: web1
+        tasks:
+          - name: kept
+            ansible.builtin.debug:
+              msg: x
+            tags: always
+          - name: dropped
+            ansible.builtin.debug:
+              msg: y
+      YAML
+    play = Krikri::PlaybookParser.parse_string(content).plays[0]
+    kept = Krikri::TagFilter.apply(play.tasks, [] of String, ["all"])
+    kept.map(&.name).must_equal(["kept"])
+  end
+
+  it "drops an always-tagged task when always is skipped too" do
+    content = <<-YAML
+      ---
+      - name: p
+        hosts: web1
+        tasks:
+          - name: always_task
+            ansible.builtin.debug:
+              msg: x
+            tags: always
+      YAML
+    play = Krikri::PlaybookParser.parse_string(content).plays[0]
+    Krikri::TagFilter.apply(play.tasks, [] of String, ["all", "always"]).must_be_empty
+  end
+end
+
 # What TagFilter hands to the RUN-time include paths (#filter_runtime_loaded
 # in the executor): the statement's inherited context (everything outside
 # the statement, never its own tags), plus the two selection quirks a
