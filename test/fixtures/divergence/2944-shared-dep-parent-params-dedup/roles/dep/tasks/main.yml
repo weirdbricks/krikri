@@ -1,0 +1,4 @@
+---
+- name: dep task
+  ansible.builtin.debug:
+    msg: "dep tag={{ tag | default('none') }}"

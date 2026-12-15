@@ -574,6 +574,12 @@ module Krikri
       dyn_public_tree || (role_public == true && !dedup_via_play)
     end
 
+    # The vars a load's dedup identity is formed from - see load_role's
+    # `dedup_vars` comment.
+    private def self.dedup_identity_vars(dedup_vars : Hash(String, JSON::Any)?, invocation_vars : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+      dedup_vars || invocation_vars
+    end
+
     private def self.load_role(
       name : String,
       invocation_vars : Hash(String, JSON::Any),
@@ -593,6 +599,17 @@ module Krikri
       parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new,
       # Origins for invocation_vars.
       invocation_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new,
+      # The vars that form this invocation's #role_dedup_key identity, when
+      # they are not `invocation_vars` itself. A meta/main.yml dependency's
+      # identity is its own declared params alone: Ansible hashes
+      # `Role#_get_hash_dict` -> `get_role_params()` with no dep chain, which
+      # combines only this role's own `_role_params`, never the declaring
+      # role's. `invocation_vars` DOES carry the declaring role's params
+      # merged in (a dependency genuinely sees them, see
+      # load_meta_dependencies), so deduping on it would make one shared
+      # dependency reached through two parents with different params look
+      # like two invocations and run twice (issue #2944).
+      dedup_vars : Hash(String, JSON::Any)? = nil,
       # When non-nil, receives this role's merged defaults origins
       # (mirroring the `defaults` return value) - load_meta_dependencies
       # collects them alongside the dependency defaults.
@@ -696,7 +713,7 @@ module Krikri
       # decision (issue #320) - the seen-set bookkeeping and the
       # per-occurrence tagging that decision needs live in
       # #role_dedup_tags.
-      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, invocation_vars, invocation_tags, role_when, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
+      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, dedup_identity_vars(dedup_vars, invocation_vars), invocation_tags, role_when, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
       # A play-level `roles:` entry that is a straight duplicate of an
       # earlier identical load is the ONE place real still collapses at
       # load time: nothing in such a play would ever re-enter the role's
@@ -1311,6 +1328,14 @@ module Krikri
 
       deps.each_with_index do |dep, dep_index|
         dep_name, dep_version, dep_vars, dep_tags, dep_when, dep_origins, _dep_timeout, dep_when_origin, dep_source = parse_role_entry(dep, meta_path, cached_source_map(meta_path), "dependencies/#{dep_index}")
+        # The declaring role's params reach this dependency's variables (a
+        # dependency does see them, e.g. `roles: [- role: mid, vars: {p: hello}]`
+        # with mid depending on dep prints p=hello inside dep), but they are
+        # NOT part of its invocation identity: ansible dedups on the
+        # dependency entry's own params only, so two parents with different
+        # params still collapse a shared, identically-declared dependency to
+        # one run (issue #2944).
+        dep_entry_vars = dep_vars
         dep_vars = parent_invocation_vars.merge(dep_vars)
         before_count = tasks.size
         dep_default_origins = Hash(String, VarOrigin).new
@@ -1318,7 +1343,7 @@ module Krikri
         # parent_paths handed in - see load_role's dependency comment for
         # the Names-by-chain distinction and the ansible behaviour above).
         dep_defaults = begin
-          load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree)
+          load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree, dedup_vars: dep_entry_vars)
         rescue ex : RoleNotFoundError
           # A missing DEPENDENCY reports its Origin at the dependency
           # entry inside the declaring role's own meta/main.yml (issue #12,

@@ -1,0 +1,6 @@
+---
+- name: test
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - wrapper

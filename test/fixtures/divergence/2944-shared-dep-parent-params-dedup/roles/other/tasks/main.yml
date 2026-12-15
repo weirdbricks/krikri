@@ -1,0 +1,4 @@
+---
+- name: other task
+  ansible.builtin.debug:
+    msg: other ran

@@ -1,0 +1,8 @@
+---
+dependencies:
+  - role: mid
+    vars:
+      midvar: uno
+  - role: other
+    vars:
+      othervar: dos
