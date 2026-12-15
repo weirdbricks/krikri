@@ -1,0 +1,15 @@
+# Issue #2874: os.path.splitext's pair is a TUPLE, and escape/safe/tojson
+# return markupsafe's Markup, not a plain str - both visible only through
+# type_debug (and the tuple's repr from `| string`).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ 'x.txt' | splitext | type_debug }}"
+    - debug: msg="{{ 'x.txt' | splitext | string }}"
+    - debug: msg="{{ 'x.txt' | splitext | list | type_debug }}"
+    - debug: msg="{{ '<b>hi</b>' | escape | type_debug }}"
+    - debug: msg="{{ '<b>hi</b>' | e | type_debug }}"
+    - debug: msg="{{ '<b>hi</b>' | forceescape | type_debug }}"
+    - debug: msg="{{ '<b>hi</b>' | safe | type_debug }}"
+    - debug: msg="{{ 'x.txt' | tojson | type_debug }}"
+    - debug: msg="{{ [][1] | type_debug }}"

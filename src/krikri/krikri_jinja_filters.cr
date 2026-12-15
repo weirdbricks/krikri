@@ -452,6 +452,51 @@ module Krikri
       end
     end
 
+    # `type_debug` reports `type(value).__name__`, so it has to look at the
+    # BOXED value: a JSON conversion first erases exactly the types the
+    # filter exists to show. A safe string is markupsafe's Markup subclass,
+    # os.path.splitext's pair is a tuple, and an undefined is Ansible's
+    # UndefinedMarker, never str/list/NoneType (live-verified vs 2.21.6,
+    # issue #2874). A lazy generator reports 'list' because that is what
+    # real's own lazy container reports for the map/select family.
+    #
+    # Jinja's own objects are named the way Python names them too - a macro
+    # is a Macro, the loop variable a LoopContext, a Python-defined
+    # container method a plain bound method, and a global callable its own
+    # __name__ (likewise live-verified vs 2.21.6).
+    private def self.type_debug_name(raw) : String
+      case raw
+      when Nil                             then "NoneType"
+      when Bool                            then "bool"
+      when Int64, KrikriJinja::BigIntValue then "int"
+      when Float64                         then "float"
+      when KrikriJinja::Markup             then "Markup"
+      when Array                           then "list"
+      when Hash                            then "dict"
+      when KrikriJinja::TupleValue         then "tuple"
+      when KrikriJinja::GeneratorValue     then "list"
+      when KrikriJinja::Undefined          then "UndefinedMarker"
+      when KrikriJinja::MacroCallable      then "Macro"
+      when KrikriJinja::LoopObject         then "LoopContext"
+      when BoundMethodValue                then "method"
+      when KrikriJinja::SimpleCallable     then raw.name
+      when JinjaDateTime::DateTime         then "datetime"
+      when String
+        # The two string-shaped storage encodings: a BIGINT_SENTINEL_PREFIX
+        # value IS the integer it stands for, UNDEFINED_MARKER_SENTINEL IS
+        # an undefined.
+        if Krikri.bigint_digits(raw)
+          "int"
+        elsif raw == UNDEFINED_MARKER_SENTINEL
+          "UndefinedMarker"
+        else
+          "str"
+        end
+      else
+        raw.class.name.split("::").last
+      end
+    end
+
     # The operand class name real's sum() TypeError reports: a template
     # literal and a variable alike reach the filter as the controller's lazy
     # wrapper (live-verified vs 2.21.6: a list operand says
@@ -1206,6 +1251,19 @@ module Krikri
       # pass on it in practice (jtyr.motd, jtyr.nsswitch) reach this form
       # with values Ansible keeps as pairs; keep it working.
       KrikriJinja.default_engine.dict_pair_unpacking = true
+      # Jinja2's do_tojson returns Markup (its htmlsafe_json_dumps wraps the
+      # dump in markupsafe), which is what real reports through type_debug
+      # and why the result is exempt from further escaping. Ansible passes
+      # Jinja's filter straight through; the engine's builtin answers a
+      # plain String, so the Markup wrapper is restored here (live-verified
+      # vs 2.21.6, issue #2874). Ansible's own to_json/to_nice_json stay
+      # plain str, so they are deliberately not wrapped.
+      tojson_builtin = KrikriJinja::BUILTIN_FILTERS["tojson"]
+      KrikriJinja.register_default_filter("tojson") do |value, args, kwargs, context|
+        result = tojson_builtin.call(value, args, kwargs, context)
+        raw = result.raw
+        raw.is_a?(KrikriJinja::Markup) ? result : KrikriJinja::AnyValue.new(KrikriJinja::Markup.new(raw.to_s))
+      end
       KrikriJinja.register_default_json_filter("pytruthy") do |value, _args, _kwargs|
         JSON::Any.new(py_truthy(value))
       end
@@ -1917,9 +1975,16 @@ module Krikri
         JSON::Any.new(VariableSubstitutor::FilterCore.commonpath(value.as_a.map(&.to_s)))
       end
 
-      KrikriJinja.register_default_json_filter("splitext") do |value, _args, _kwargs|
-        root, ext = VariableSubstitutor::FilterCore.splitext(value.to_s)
-        JSON::Any.new([JSON::Any.new(root), JSON::Any.new(ext)])
+      # os.path.splitext returns a Python TUPLE: real reports it as 'tuple'
+      # through type_debug and prints "('root', '.ext')" from `| string`,
+      # where a JSON-level registration could only ever hand back a list
+      # (live-verified vs 2.21.6, issue #2874).
+      KrikriJinja.register_default_filter("splitext") do |value, _args, _kwargs, _context|
+        root, ext = VariableSubstitutor::FilterCore.splitext(KrikriJinja.to_json_any(value).to_s)
+        KrikriJinja::AnyValue.new(KrikriJinja::TupleValue.new([
+          KrikriJinja::AnyValue.new(root),
+          KrikriJinja::AnyValue.new(ext),
+        ]))
       end
 
       # Third batch: collection filters plus Ansible's omit/mandatory/type_debug.
@@ -1960,21 +2025,12 @@ module Krikri
         value
       end
 
-      KrikriJinja.register_default_json_filter("type_debug") do |value, _args, _kwargs|
-        raw = value.raw
-        JSON::Any.new(case raw
-        when Nil     then "NoneType"
-        when Bool    then "bool"
-        when Int64   then "int"
-        when Float64 then "float"
-          # A BIGINT_SENTINEL_PREFIX-marked string arrives when the engine's
-          # BigIntValue round-tripped through to_json_any (see
-          # KrikriJinja::BIGINT_SENTINEL_PREFIX) - it IS an int.
-        when String then Krikri.bigint_digits(raw) ? "int" : "str"
-        when Array  then "list"
-        when Hash   then "dict"
-        else             value.raw.class.name
-        end)
+      # Native, not JSON-level: type_debug exists to name the value's own
+      # type, and the JSON conversion a json filter runs would erase it
+      # (Markup -> str, tuple -> list) and fail outright on a strict
+      # undefined where real answers "UndefinedMarker" (issue #2874).
+      KrikriJinja.register_default_filter("type_debug") do |value, _args, _kwargs, _context|
+        KrikriJinja::AnyValue.new(type_debug_name(value.raw))
       end
 
       # Set filters keep element types and first-seen order (Ansible's own
