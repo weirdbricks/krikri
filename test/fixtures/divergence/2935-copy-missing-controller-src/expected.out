@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Copy package to Server] **************************************************
+[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access '/tmp/ansible-cmk-source/check-mk-agent_2.0.0p17-1_all.deb' on the Ansible Controller.
+
+Task failed: Unexpected AnsibleActionFail error.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   gather_facts: false
+10   tasks:
+11     - name: Copy package to Server
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '/tmp/ansible-cmk-source/check-mk-agent_2.0.0p17-1_all.deb' on the Ansible Controller. If you are using a module and expect the file to exist on the remote, see the remote_src option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unexpected AnsibleActionFail error: Could not find or access '/tmp/ansible-cmk-source/check-mk-agent_2.0.0p17-1_all.deb' on the Ansible Controller."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

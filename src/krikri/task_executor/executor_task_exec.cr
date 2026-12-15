@@ -3379,7 +3379,7 @@ module Krikri
         "msg"     => NeedleLookup.action_fail_message(src, candidates),
       }.to_json)
       Krikri.mark_failed_key_order(result, FAILED_KEY_ORDER_MSG_FIRST)
-      result
+      Krikri.mark_raised_action_exception(result)
     end
 
     # copy:'s decrypt: param (Ansible default true): only an
@@ -3731,7 +3731,7 @@ module Krikri
         "msg"     => "Task failed: #{NeedleLookup.not_found_message(src, candidates)}",
       }.to_json)
       Krikri.mark_failed_key_order(result, FAILED_KEY_ORDER_EXCEPTION_FIRST)
-      result
+      Krikri.mark_raised_action_exception(result)
     end
 
     private def unarchive_candidates(task : Task, src : String) : Array(String)
@@ -3851,13 +3851,13 @@ module Krikri
         # Python's shlex.split raises ValueError inside the action plugin,
         # so real reports it as an uncaught controller exception rather
         # than a loader lookup failure (issue #2559).
-        return Krikri.mark_failed_key_order(JSON.parse({
+        return Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(JSON.parse({
           "changed"               => false,
           "failed"                => true,
           "msg"                   => "Task failed: No closing quotation",
           "_ansible_error_detail" => "No closing quotation",
           "_ansible_action_level" => true,
-        }.to_json), FAILED_KEY_ORDER_MSG_FIRST)
+        }.to_json), FAILED_KEY_ORDER_MSG_FIRST))
       end
       local_path = parts[0]?
       return params if local_path.nil? || local_path.empty?
@@ -3878,11 +3878,11 @@ module Krikri
                          NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task)),
                          File.expand_path(@playbook_dir), "files", local_path)
                      end
-        return JSON.parse({
+        return Krikri.mark_raised_action_exception(JSON.parse({
           "changed" => false,
           "failed"  => true,
           "msg"     => NeedleLookup.not_found_message(local_path, candidates),
-        }.to_json)
+        }.to_json))
       end
 
       if PluginManager.local_connection?(host, vars_context, context_first: context_first)
@@ -4134,13 +4134,13 @@ module Krikri
       if src && !src.empty? && src != Krikri::NONE_SENTINEL && !File.exists?(src)
         candidates = assemble_candidates(task, src)
         bare = NeedleLookup.not_found_message(src, candidates)
-        return JSON.parse({
+        return Krikri.mark_raised_action_exception(JSON.parse({
           "changed"               => false,
           "failed"                => true,
           "msg"                   => "Task failed: #{bare}",
           "_ansible_error_detail" => bare,
           "_ansible_action_level" => true,
-        }.to_json)
+        }.to_json))
       end
       return params unless src && Dir.exists?(src)
 
@@ -4905,14 +4905,14 @@ module Krikri
     # cause carries the failing param VALUE's own Origin
     # (emit_task_error_block's _ansible_fail_param branch).
     private def groups_must_be_a_list_failure(group_key : String) : JSON::Any
-      Krikri.mark_failed_key_order(JSON.parse({
+      Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(JSON.parse({
         "changed"               => false,
         "failed"                => true,
         "msg"                   => "Groups must be specified as a list.",
         "_ansible_action_level" => true,
         "_ansible_error_detail" => "Groups must be specified as a list.",
         "_ansible_fail_param"   => group_key,
-      }.to_json), FAILED_KEY_ORDER_MSG_FIRST)
+      }.to_json), FAILED_KEY_ORDER_MSG_FIRST))
     end
 
     # Whether *raw* is a JSON mapping with no keys - the wire form
@@ -5077,12 +5077,12 @@ module Krikri
       end
 
       if effective_name.nil? || effective_name == Krikri::NONE_SENTINEL
-        return Krikri.mark_failed_key_order(JSON.parse({
+        return Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(JSON.parse({
           "changed"               => false,
           "failed"                => true,
           "msg"                   => "name, host or hostname needs to be provided",
           "_ansible_action_level" => true,
-        }.to_json), FAILED_KEY_ORDER_MSG_FIRST)
+        }.to_json), FAILED_KEY_ORDER_MSG_FIRST))
       end
 
       group_key : String? = nil
@@ -5172,11 +5172,11 @@ module Krikri
       # module-count default and never reaches the conversion.
       return nil if native.nil? || native.raw.nil?
       return nil unless error = strict_boolean_error(native)
-      Krikri.mark_failed_key_order(JSON.parse({
+      Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(JSON.parse({
         "changed" => false,
         "failed"  => true,
         "msg"     => "Task failed: #{error}",
-      }.to_json), FAILED_KEY_ORDER_EXCEPTION_FIRST)
+      }.to_json), FAILED_KEY_ORDER_EXCEPTION_FIRST))
     end
 
     # The gather_facts action resolves its fact modules from FACTS_MODULES
@@ -5193,13 +5193,13 @@ module Krikri
       return nil unless task.module_name.split(".").last == "gather_facts"
       _, message = FactsModules.resolve(params, vars_context, task.role_path, source_root)
       return nil unless message
-      Krikri.mark_failed_key_order(JSON.parse({
+      Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(JSON.parse({
         "changed"               => false,
         "failed"                => true,
         "msg"                   => "Task failed: #{message}",
         "_ansible_error_detail" => message,
         "_ansible_action_level" => true,
-      }.to_json), FAILED_KEY_ORDER_CHANGED_FIRST)
+      }.to_json), FAILED_KEY_ORDER_CHANGED_FIRST))
     end
 
     # The `parallel` value's native JSON::Any, decoded from the strings-only
@@ -5540,7 +5540,14 @@ module Krikri
           result["_ansible_core_deprecations"] = JSON::Any.new(texts.map { |text| JSON::Any.new(text) })
         end
       end
-      JSON.parse(result.to_json)
+      built = JSON.parse(result.to_json)
+      # An action-plugin-level rejection is a RAISED AnsibleActionFail
+      # (ActionBase.run's _VALID_ARGS/async checks, uri's controller-side src
+      # probe, template's arg checks): real never reaches its changed_when:/
+      # failed_when: evaluation for it (see
+      # Krikri::RAISED_ACTION_EXCEPTION_KEY).
+      Krikri.mark_raised_action_exception(built) if failure.action_level?
+      built
     end
 
     # Ansible-core 2.21's deprecated ansible.module_utils import warnings for
@@ -5637,12 +5644,12 @@ module Krikri
     # backfilled changed and "(traceback unavailable)" marker (the same
     # shape the argument-spec rejection tail builds below).
     private def action_failure_result(msg : String) : JSON::Any
-      JSON.parse({
+      Krikri.mark_raised_action_exception(JSON.parse({
         "failed"    => true,
         "msg"       => msg,
         "changed"   => false,
         "exception" => "(traceback unavailable)",
-      }.to_json)
+      }.to_json))
     end
 
     # Whether Ansible's copy ACTION plugin leaves the copy MODULE unexecuted

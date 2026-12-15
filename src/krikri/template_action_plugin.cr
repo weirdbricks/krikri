@@ -208,20 +208,20 @@ module Krikri
       when "\\r\\n" then newline_sequence = "\r\n"
       end
       unless ["\n", "\r", "\r\n"].includes?(newline_sequence)
-        return ActionResult.failure("newline_sequence needs to be one of: \n, \r or")
+        return ActionResult.failure("newline_sequence needs to be one of: \n, \r or", raised_exception: true)
       end
 
       # Get source template path
       src = @params["src"]?
       unless src
-        return ActionResult.failure("Missing required parameter: src")
+        return ActionResult.failure("Missing required parameter: src", raised_exception: true)
       end
 
       # An EMPTY src skips Ansible's search entirely (its `source and ...`
       # branch never runs, so no candidate list is built) and fails with
       # the bare not-found wording.
       if src.empty?
-        return ActionResult.failure(Krikri::NeedleLookup.not_found_message(src, [] of String))
+        return ActionResult.failure(Krikri::NeedleLookup.not_found_message(src, [] of String), raised_exception: true)
       end
 
       # A non-string YAML literal src (`src: true`) is coerced through
@@ -240,7 +240,7 @@ module Krikri
       # never populates one) - both live-verified against 2.19.11.
       resolved_src, candidates = resolve_controller_src(src)
       unless resolved_src
-        return ActionResult.failure(Krikri::NeedleLookup.not_found_message(src, candidates))
+        return ActionResult.failure(Krikri::NeedleLookup.not_found_message(src, candidates), raised_exception: true)
       end
       src = resolved_src
 
@@ -256,7 +256,7 @@ module Krikri
           detail = "An error occurred while trying to read the file '#{src}': [Errno 21] Is a directory: '#{src}'"
           return ActionResult.crash_failure(detail)
         end
-        return ActionResult.failure("Failed to read template file: #{ex.message}")
+        return ActionResult.failure("Failed to read template file: #{ex.message}", raised_exception: true)
       end
 
       # A source that is not valid UTF-8 is not a failure in real: its
