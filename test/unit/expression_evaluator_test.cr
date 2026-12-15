@@ -139,6 +139,65 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
+  it "fails a filter that iterates none with the filter plugin's own wording" do
+    # Real 2.21.6 fails `{{ none | unique }}` / `{{ none | list }}` with
+    # "The filter plugin 'ansible.builtin.<name>' failed: 'NoneType' object
+    # is not iterable". The hand-rolled chain reduces a non-iterable operand
+    # to an EMPTY sequence ([] / ""), so retrying the engine's failure there
+    # made the task succeed where real fails it (issue #2892).
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.unique' failed: 'NoneType' object is not iterable") do
+      evaluator.evaluate("none | unique")
+    end
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.list' failed: 'NoneType' object is not iterable") do
+      evaluator.evaluate("none | list")
+    end
+    # A TRUTHY non-iterable is Python's TypeError in every one of these
+    # filters too, under the same wrapper (live-verified vs 2.21.6).
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.select' failed: 'int' object is not iterable") do
+      evaluator.evaluate("5 | select('equalto', 1) | list")
+    end
+  end
+
+  it "answers an empty LIST for jinja's generator filters over none" do
+    # do_select/do_map/do_selectattr/do_rejectattr/do_reject open with
+    # `if value:`, so a falsy None yields nothing and real 2.21.6 answers
+    # the list [] - not the string "[]" the engine's text fallback rendered
+    # for every one of these chains (issue #2892).
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    ["none | select('equalto', 1) | list",
+     "none | map(attribute='a') | list",
+     "none | selectattr('a') | list",
+     "none | rejectattr('a') | list",
+     "none | reject('equalto', 1) | list"].each do |expr|
+      value = evaluator.evaluate_structured(expr)
+      if value.nil?
+        flunk("#{expr} evaluated to nothing")
+      else
+        value.raw.must_equal([] of JSON::Any)
+      end
+    end
+  end
+
+  it "keeps none's native type when a variable's own value is one span" do
+    # `v: "{{ none }}"` IS None in real ansible, so `v | join(',')` fails
+    # "'NoneType' object is not iterable" there. Re-rendering the value as
+    # TEXT printed None as "", which read as an empty sequence and let the
+    # chain succeed (issue #2892).
+    v = Hash(String, JSON::Any).new
+    v["v"] = JSON::Any.new("{{ none }}")
+    sub = Krikri::VarSubstitutor.new(vars: v)
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable") do
+      sub.substitute("{{ v | join(',') }}", strict: true)
+    end
+  end
+
   it "evaluates range(stop) with the | list filter, matching Python's range()" do
     # Real bug found benchmarking a perf playbook: `loop: "{{ range(1, 11)
     # | list }}"` silently resolved to nil (fell through to plain variable

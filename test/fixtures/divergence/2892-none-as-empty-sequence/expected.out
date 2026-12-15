@@ -1,0 +1,127 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.unique' failed: 'NoneType' object is not iterable
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     v: "{{ none }}"
+11   tasks:
+12     - debug: msg="{{ none | unique }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.unique' failed: 'NoneType' object is not iterable
+Origin: <WORK>/playbook.yml:12:14
+
+10     v: "{{ none }}"
+11   tasks:
+12     - debug: msg="{{ none | unique }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.unique' failed: 'NoneType' object is not iterable"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.list' failed: 'NoneType' object is not iterable
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12     - debug: msg="{{ none | unique }}"
+13       ignore_errors: true
+14     - debug: msg="{{ none | list }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.list' failed: 'NoneType' object is not iterable
+Origin: <WORK>/playbook.yml:14:14
+
+12     - debug: msg="{{ none | unique }}"
+13       ignore_errors: true
+14     - debug: msg="{{ none | list }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.list' failed: 'NoneType' object is not iterable"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14     - debug: msg="{{ none | list }}"
+15       ignore_errors: true
+16     - debug: msg="{{ v | join(',') }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable
+Origin: <WORK>/playbook.yml:16:14
+
+14     - debug: msg="{{ none | list }}"
+15       ignore_errors: true
+16     - debug: msg="{{ v | join(',') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.join' failed: 'NoneType' object is not iterable"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.first' failed: 'NoneType' object is not iterable
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16     - debug: msg="{{ v | join(',') }}"
+17       ignore_errors: true
+18     - debug: msg="{{ v | first }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.first' failed: 'NoneType' object is not iterable
+Origin: <WORK>/playbook.yml:18:14
+
+16     - debug: msg="{{ v | join(',') }}"
+17       ignore_errors: true
+18     - debug: msg="{{ v | first }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.first' failed: 'NoneType' object is not iterable"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
