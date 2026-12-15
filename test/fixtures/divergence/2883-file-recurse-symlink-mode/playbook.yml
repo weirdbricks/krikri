@@ -1,0 +1,30 @@
+# baztian.java's "Ensure 'man' directory exists." verbatim except for the
+# path, preceded by the shape apt's openjdk-11 man pages leave behind: a
+# converged man1 directory whose entries are symlinks into an
+# alternatives-style chain (man1/x -> alternatives/x -> jvm/x).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Converged man directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: 0755
+      loop:
+        - "{{ playbook_dir }}/man1"
+        - "{{ playbook_dir }}/alternatives"
+    - name: Man page alternatives chain
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        src: "{{ item.src }}"
+        state: link
+      loop:
+        - {path: "{{ playbook_dir }}/alternatives/foo.1.gz", src: "{{ playbook_dir }}/jvm/foo.1.gz"}
+        - {path: "{{ playbook_dir }}/man1/foo.1.gz", src: "{{ playbook_dir }}/alternatives/foo.1.gz"}
+    - name: Ensure 'man' directory exists.
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/man1"
+        state: directory
+        recurse: true
+        mode: 0755

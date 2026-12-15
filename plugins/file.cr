@@ -2051,10 +2051,11 @@ module Krikri
     # to set_fs_attributes_if_different, whose set_mode_if_different compares
     # os.lstat's always-0777 link bits against the requested mode and returns
     # changed in check mode BEFORE any chmod (basic.py:894). The real run's
-    # chmod dance follows the link and then restores the target, a net
-    # no-op that still reports changed - so any requested mode other than
-    # 0777 marks every symlink entry changed on EVERY run, check mode
-    # included. Found benchmarking kurron.php-developer (issue #1152): the
+    # chmod dance follows the link and then restores the target
+    # (basic.py:899-912), and basic.py:928-933 only reports changed when the
+    # link's own lstat bits moved after that attempt - they never do, so a
+    # real run says ok and only --check says changed on a symlink entry.
+    # Found benchmarking kurron.php-developer (issue #1152): the
     # JDK tarballs leave ~200 symlinks inside /usr/lib/jvm, so ansible's
     # check-mode "Create privileged folders" (mode: 0755, recurse: yes) says
     # changed on the converged host while this engine, skipping the link's
@@ -2184,7 +2185,7 @@ module Krikri
       # converge - dev-sec os_hardening's PAM `system-auth`/`password-auth`
       # symlinks are set up exactly this way).
       if mode = @params["mode"]?
-        changed = true if mode_param_changed?(info.st_mode.to_i32, mode, skip_mode)
+        changed = true if mode_param_changed?(info.st_mode.to_i32, mode, mode_compare_skipped?(path, follow, skip_mode))
       end
 
       # attr:/attributes: - see attr_changed? below for why this mirrors
@@ -2203,6 +2204,19 @@ module Krikri
     private def mode_param_changed?(current_mode_bits : Int32, mode : String, skip_mode : Bool) : Bool
       return false if skip_mode
       mode_changed?(current_mode_bits, mode)
+    end
+
+    # basic.py's set_mode_if_different only reports changed when the lstat mode
+    # after its chmod attempt differs from the one before it (basic.py:928-933);
+    # Linux has no os.lchmod, so the chmod follows to the target and the
+    # underlying_stat dance restores it (basic.py:899-912), leaving a link's own
+    # 0777 bits untouched and a real run reporting ok. --check returns changed
+    # before that chmod (basic.py:894). Found in round29955127: baztian.java's
+    # "Ensure 'man' directory exists." (state: directory, recurse: true,
+    # mode: 0755 on /usr/share/man/man1) reported changed on the warm run once
+    # apt's openjdk-11 had added man-page symlink entries.
+    private def mode_compare_skipped?(path : String, follow : Bool, skip_mode : Bool) : Bool
+      skip_mode || (!follow && !@check_mode && File.symlink?(path))
     end
 
     private def owner_changed?(uid : LibC::UidT, owner : String) : Bool
@@ -2670,6 +2684,12 @@ module Krikri
     # set_mode_if_different, so real always chmods one; only a numeric
     # mode can already match and skip the syscall.
     private def mode_apply_needed?(path : String, mode : String, follow : Bool) : Bool
+      # basic.py chmods a symlink path following to its target and then
+      # RESTORES the target's previous mode (basic.py:899-912), so applying
+      # the mode here would leave the target changed where real leaves it
+      # alone - the same round29955127 shape: a recursed symlink entry in a
+      # tree that also holds a genuinely stale file.
+      return false if !follow && File.symlink?(path)
       numeric = parse_numeric_mode(mode)
       return true unless numeric
       current = follow ? stat_follow(path) : lstat(path)
