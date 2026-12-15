@@ -589,7 +589,19 @@ module Krikri
             "The filter plugin '#{default_plugin_name(name)}' failed: " \
             "#{default_boolean_failure(boolean.raw)}", 0)
         end
-        builtin.call(value, args, kwargs, ctx)
+        # ansible's ansible_default replaces jinja2's default entirely and
+        # coalesces only its classic undefined marker - the undefined an
+        # unresolvable name yields. A false else-less inline conditional
+        # is jinja's raw base Undefined instead, so it passes through
+        # unconsumed (rendering as "" at the text boundary, and failing
+        # variable storage), while the boolean form still replaces its
+        # falsy value (plugins/filter/core.py's ansible_default,
+        # live-verified vs ansible-core 2.21.6).
+        if value.raw.is_a?(KrikriJinja::CondExprUndefined)
+          boolean.raw == true ? (args[0]? || KrikriJinja::AnyValue.new("")) : value
+        else
+          builtin.call(value, args, kwargs, ctx)
+        end
       end
     end
 

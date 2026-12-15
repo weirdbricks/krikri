@@ -6202,11 +6202,15 @@ module Krikri
       # for 'K': Error rendering template." and the cause record is the
       # storage message under a position-less `Origin: <unknown>` plus the
       # object's repr (live-verified vs 2.21.6, issues #2806 and #2815).
+      # A false else-less inline conditional is the same refusal WITHOUT a
+      # repr: real's record is just the storage message and `<unknown>`
+      # (issue #2916).
       storage_cause = nil
-      if (m = msg.match(/\AError while resolving value for '([^']+)': Error rendering template: Type '(method|function)' is unsupported for variable storage\.\z/)) &&
+      if (m = msg.match(/\AError while resolving value for '([^']+)': Error rendering template: Type '(method|function|Undefined)' is unsupported for variable storage\.\z/)) &&
          (repr = ex.storage_refusal_repr)
         l3 = "Error while resolving value for '#{m[1]}': Error rendering template."
-        storage_cause = "Type '#{m[2]}' is unsupported for variable storage.\nOrigin: <unknown>\n\n#{repr}"
+        storage_cause = "Type '#{m[2]}' is unsupported for variable storage.\nOrigin: <unknown>"
+        storage_cause += "\n\n#{repr}" unless repr.empty?
       end
 
       # A lookup('template') file that READ an undefined variable splits

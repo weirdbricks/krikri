@@ -642,6 +642,20 @@ module Krikri
         retrying_unknown_filter(expr) { |source| evaluate_value_once_typed!(source) }
       end
 
+      # The expression's own engine value when it is UNDEFINED, else nil.
+      # Both value entry points above deliberately report every undefined
+      # result as nil, but a storage seam must tell the one undefined that
+      # cannot be stored (a false else-less inline conditional) from the
+      # marker an unresolved name yields, which fails with its own message
+      # instead (issue #2916, live-verified vs ansible-core 2.21.6). Only
+      # ever called from an error/empty-render path, so the second
+      # evaluation costs nothing on the common shapes.
+      def evaluate_undefined!(expr : String) : KrikriJinja::Undefined?
+        retrying_unknown_filter(expr) do |source|
+          evaluate_any!(source).raw.as?(KrikriJinja::Undefined)
+        end
+      end
+
       # The one-chance role-local filter/test registration retry both
       # evaluation entry points share.
       private def retrying_unknown_filter(expr : String, & : String -> T) : T forall T
