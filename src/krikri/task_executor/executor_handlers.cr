@@ -1388,7 +1388,7 @@ module Krikri
 
       # Issue #735: same diff:/check_mode: keyword post-validation as
       # execute_task_once/prepare_batch_step.
-      if error = boolean_keyword_invalid_error(handler, vars_context)
+      if error = boolean_keyword_invalid_error(handler, host, vars_context)
         result = keyword_failure_json(error, handler)
         if register_name = handler.register
           register_result(host, register_name, result) unless register_name.empty?

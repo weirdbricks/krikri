@@ -2210,6 +2210,24 @@ module Krikri
         end
         return
       end
+      # A connection/become plugin SETTING real refuses while loading the
+      # plugin (issue #2877). Both are controller-side AnsibleErrors raised
+      # below the task, so the block starts at the task's Origin; a setting
+      # carrying a help_text (ssh_transfer_method's choices) keeps its own
+      # caused-by segment with the help appended, a bare one
+      # (become_method's plugin lookup) collapses into the header segment.
+      if spec = result["_ansible_connection_plugin_option"]?.try(&.as_h?)
+        if origin = error_origin_context(source_task)
+          detail = spec["detail"]?.try(&.as_s?) || msg.sub(/\ATask failed: /, "")
+          cause = ErrorBlock::Node.new(detail)
+          if help = spec["help"]?.try(&.as_s?)
+            cause = ErrorBlock::Node.new(detail, help_text: help)
+          end
+          ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
+            .with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
+        end
+        return
+      end
       # A KEYWORD conversion failure (a templated `become:` that rendered
       # to a non-boolean - issue #143) is not an action-plugin failure:
       # real's chain is the three-link keyword shape - "Task failed." at
@@ -2343,6 +2361,18 @@ module Krikri
       # "Module failed: <detail>").
       if (plain = result["_ansible_error_detail_plain"]?.try(&.as_s?)) && plain
         msg = plain
+      end
+      # TaskExecutor._get_connection's own AnsibleError ("the connection
+      # plugin 'X' was not found") is raised on the CONTROLLER before any
+      # module/action exists, so real's block is the single task-level
+      # segment at the task's Origin - no "Module failed." middle segment.
+      # The executor's fatal msg is already that collapsed brief (issue
+      # #2878: the generic module chain printed it twice).
+      if msg.starts_with?(CONNECTION_NOT_FOUND_PREFIX) && msg.ends_with?(CONNECTION_NOT_FOUND_SUFFIX)
+        if origin = error_origin_context(source_task)
+          ErrorBlock.emit(ErrorBlock::Node.new(msg, source_context: origin))
+        end
+        return
       end
       # failed_when: turned an otherwise successful module result into a
       # failure: real replaces the result's exception with a fixed event, so
@@ -3823,6 +3853,11 @@ module Krikri
     # builds passes through this one factory, so no branch can drift from
     # the others - the divergence corpus compares the block byte for byte.
     MODULE_FAILED_SEGMENT = "Module failed."
+
+    # TaskExecutor._get_connection's controller-side failure wording (see
+    # the emit branch): its fatal msg is the whole collapsed brief.
+    CONNECTION_NOT_FOUND_PREFIX = "Task failed: the connection plugin '"
+    CONNECTION_NOT_FOUND_SUFFIX = "' was not found"
 
     private def self.module_failed_node : ErrorBlock::Node
       ErrorBlock::Node.new(MODULE_FAILED_SEGMENT)

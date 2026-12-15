@@ -1,0 +1,44 @@
+
+PLAY [withuser,nouser] *********************************************************
+
+TASK [raw] *********************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: dial=root@192.0.2.11:
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - raw: whoami
+        ^ column 7
+
+fatal: [withuser]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: dial=root@192.0.2.11:", "unreachable": true}
+...ignoring
+[ERROR]: Task failed: Failed to connect to the host via ssh: dial=cliuser@192.0.2.12:
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - raw: whoami
+        ^ column 7
+
+fatal: [nouser]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: dial=cliuser@192.0.2.12:", "unreachable": true}
+...ignoring
+
+PLAY [playuser] ****************************************************************
+
+TASK [raw] *********************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: dial=playuser2@192.0.2.13:
+Origin: <WORK>/playbook.yml:17:7
+
+15     ansible_user: playuser2
+16   tasks:
+17     - raw: whoami
+         ^ column 7
+
+fatal: [playuser]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: dial=playuser2@192.0.2.13:", "unreachable": true}
+...ignoring
+
+PLAY RECAP *********************************************************************
+nouser                     : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+playuser                   : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+withuser                   : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

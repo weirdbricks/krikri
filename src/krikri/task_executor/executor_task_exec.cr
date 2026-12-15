@@ -309,7 +309,7 @@ module Krikri
       # become:/run_once:/check_mode:/diff: keywords are post-validated
       # right after the conditional (live-verified vs 2.21.6, issues
       # #1467 and #1505).
-      if error = boolean_keyword_invalid_error(task, vars_context)
+      if error = boolean_keyword_invalid_error(task, host, vars_context)
         finish_single_task(task, host, keyword_failure_json(error, task), vars_context: vars_context,
           delegate_target: delegate_display_target(task, host, vars_context))
         return

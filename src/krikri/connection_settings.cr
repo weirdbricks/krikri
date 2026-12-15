@@ -105,6 +105,12 @@ module Krikri
       # validates it like every other connection setting, so a task-level
       # entry must render, tier and solo exactly like the rest.
       "ansible_shell_type",
+      # The ssh plugin's timeout/transfer_method options. Real resolves them
+      # from the task vars like every other connection option, so a templated
+      # value must be rendered before the conversion/choices validation reads
+      # it, and TaskBatcher solos a task that changes them (issue #2877).
+      "ansible_timeout", "ansible_ssh_timeout",
+      "ansible_ssh_transfer_method",
       "ansible_host_key_checking", "ansible_ssh_host_key_checking",
       "ansible_become", "ansible_become_user",
       "ansible_become_password", "ansible_become_pass", "ansible_sudo_pass",
@@ -171,10 +177,13 @@ module Krikri
       # per-site reads did.
       # Legacy spelling first across both tiers, then the canonical one -
       # see the deprecated-alias comment on the struct for why (ansible's
-      # last-entry-wins var chain, issue #887).
+      # last-entry-wins var chain, issue #887). -u is not a variable: it is
+      # only the remote_user keyword's default, so every variable (the
+      # inventory user included) outranks it and the local-uid / configured
+      # default sits below (issues #2876, #1067).
       user = tiered_var(vars, host, "ansible_ssh_user") ||
              tiered_var(vars, host, "ansible_user") ||
-             host.user || default_connection_user
+             host.user || cli_remote_user || default_connection_user
       port = connection_port(vars, host)
       conn_host = tiered_var(vars, host, "ansible_ssh_host") ||
                   tiered_var(vars, host, "ansible_host") ||
@@ -293,6 +302,14 @@ module Krikri
 
     def self.configured_private_key_file : String?
       ENV["ANSIBLE_PRIVATE_KEY_FILE"]?.presence
+    end
+
+    # -u's value, which ansible resolves through the ssh plugin's `cli` entry
+    # for remote_user - ABOVE the ANSIBLE_REMOTE_USER/[defaults] remote_user
+    # fallbacks (ConfigManager checks cli before env and ini) yet below every
+    # variable.
+    def self.cli_remote_user : String?
+      RunOptions.remote_user.presence
     end
 
     def self.configured_ssh_executable : String?

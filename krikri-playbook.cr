@@ -1437,14 +1437,14 @@ callback_plugins_enabled.each do |callback|
   end
 end
 
-# The connection/become flags are, in Ansible, exactly "set this
-# connection variable for every host" - so that is how they are applied,
-# on top of whatever the inventory said. A play/task that sets the same
-# thing explicitly still wins for become:, matching Ansible's own
-# precedence (the CLI only supplies the default).
-if user = remote_user
-  inventory.hosts.each_value { |host| host.vars["ansible_user"] = JSON::Any.new(user) }
-end
+# -u is NOT a connection variable in Ansible: it supplies only the DEFAULT
+# of the remote_user keyword, so an inventory/play/task ansible_user wins
+# over it (live-verified vs 2.21.6: `-u cliuser` against an inventory
+# `ansible_user=root` dials root, issue #2876). Writing it into
+# host.vars["ansible_user"] here clobbered that variable; RunOptions carries
+# it to ConnectionSettings (below the variable ladder) and to the executor's
+# alias synthesis instead.
+Krikri::RunOptions.remote_user = remote_user if remote_user
 if key_file = private_key_file
   inventory.hosts.each_value { |host| host.vars["ansible_ssh_private_key_file"] = JSON::Any.new(key_file) }
 end

@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ping] ********************************************************************
+[ERROR]: Task failed: the connection plugin 'nosuch_conn' was not found
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - ping:
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: the connection plugin 'nosuch_conn' was not found"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

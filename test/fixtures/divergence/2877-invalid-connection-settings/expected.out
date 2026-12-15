@@ -1,0 +1,107 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [invalid port] ************************************************************
+[ERROR]: Task failed: Error processing keyword 'port': The value 'abc' could not be converted to 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: invalid port
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'port'.
+Origin: <WORK>/playbook.yml:14:23
+
+12       ignore_errors: true
+13       vars:
+14         ansible_port: abc
+                         ^ column 23
+
+<<< caused by >>>
+
+The value 'abc' could not be converted to 'int'.
+Origin: <WORK>/playbook.yml:14:23
+
+12       ignore_errors: true
+13       vars:
+14         ansible_port: abc
+                         ^ column 23
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'port': The value 'abc' could not be converted to 'int'."}
+...ignoring
+
+TASK [invalid timeout] *********************************************************
+[ERROR]: Task failed: Error processing keyword 'timeout': The value 'abc' could not be converted to 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14         ansible_port: abc
+15
+16     - name: invalid timeout
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'timeout'.
+Origin: <WORK>/playbook.yml:20:26
+
+18       ignore_errors: true
+19       vars:
+20         ansible_timeout: abc
+                            ^ column 26
+
+<<< caused by >>>
+
+The value 'abc' could not be converted to 'int'.
+Origin: <WORK>/playbook.yml:20:26
+
+18       ignore_errors: true
+19       vars:
+20         ansible_timeout: abc
+                            ^ column 26
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'timeout': The value 'abc' could not be converted to 'int'."}
+...ignoring
+
+TASK [invalid become method] ***************************************************
+[ERROR]: Task failed: Invalid become method specified, could not find matching plugin: 'nosuch'. Use `ansible-doc -t become -l` to list available plugins.
+Origin: <WORK>/playbook.yml:22:7
+
+20         ansible_timeout: abc
+21
+22     - name: invalid become method
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid become method specified, could not find matching plugin: 'nosuch'. Use `ansible-doc -t become -l` to list available plugins."}
+...ignoring
+
+PLAY [targets] *****************************************************************
+
+TASK [invalid ssh transfer method] *********************************************
+[ERROR]: Task failed: Invalid value 'weird' for config 'ssh_transfer_method' for 'ssh' connection plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30   gather_facts: false
+31   tasks:
+32     - name: invalid ssh transfer method
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid value 'weird' for config 'ssh_transfer_method' for 'ssh' connection plugin. Valid values are: sftp, scp, piped, smart
+
+fatal: [sshtarget]: FAILED! => {"changed": false, "msg": "Task failed: Invalid value 'weird' for config 'ssh_transfer_method' for 'ssh' connection plugin."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+sshtarget                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

@@ -1,0 +1,18 @@
+# Issue #2876: -u supplies only the remote_user keyword's DEFAULT, so an
+# inventory ansible_user still wins (first play: root, not cliuser), a host
+# with no user of its own dials it (second host: cliuser), and a play-level
+# ansible_user beats it too (second play). The stub transport echoes the
+# user ssh was told to reach.
+- hosts: withuser,nouser
+  gather_facts: false
+  tasks:
+    - raw: whoami
+      ignore_unreachable: true
+
+- hosts: playuser
+  gather_facts: false
+  vars:
+    ansible_user: playuser2
+  tasks:
+    - raw: whoami
+      ignore_unreachable: true

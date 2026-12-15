@@ -1,0 +1,35 @@
+# Issue #2875: connection settings written in a task's or a block's `vars:`
+# change the connection that task actually dials. The stub transport echoes
+# the endpoint ssh was told to reach, so each task's line pins what was
+# dialed rather than what templated.
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: task-level connection settings
+      raw: whoami
+      ignore_unreachable: true
+      vars:
+        ansible_user: taskuser
+        ansible_host: 192.0.2.21
+        ansible_port: 2222
+
+    - name: task-level legacy spelling
+      raw: whoami
+      ignore_unreachable: true
+      vars:
+        ansible_ssh_user: legacyuser
+        ansible_host: 192.0.2.23
+        ansible_port: 2224
+
+    - name: block-level connection settings
+      ignore_unreachable: true
+      vars:
+        ansible_user: blockuser
+        ansible_host: 192.0.2.22
+        ansible_port: 2223
+      block:
+        - raw: whoami
+
+    - name: inventory connection settings
+      raw: whoami
+      ignore_unreachable: true

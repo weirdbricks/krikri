@@ -19,5 +19,14 @@ module Krikri
     # `-e ansible_connection=...` would be invisible there and the pass
     # could dial SSH at an SSM/local target.
     class_property extra_vars : Hash(String, JSON::Any) = {} of String => JSON::Any
+    # The parsed -u/--user value. Ansible treats it as only the DEFAULT of
+    # the remote_user keyword (playbook/base.py's
+    # `context.cliargs_deferred_get('remote_user')`), so every variable -
+    # the inventory's ansible_user included - wins over it (live-verified vs
+    # 2.21.6, issue #2876). ConnectionSettings consults it after the
+    # variable ladder, and the executor's legacy-alias synthesis fills
+    # `{{ ansible_user }}`/`{{ ansible_ssh_user }}` from it when no variable
+    # defines a user, exactly like PlayContext.update_vars.
+    class_property remote_user : String? = nil
   end
 end

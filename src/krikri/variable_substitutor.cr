@@ -241,6 +241,29 @@ module Krikri
     end
   end
 
+  # A connection-plugin SETTING that real refuses when it loads the plugin -
+  # not a keyword conversion. Two shapes exist (live-verified vs 2.21.6,
+  # issue #2877):
+  #
+  #   * `ansible_ssh_transfer_method: weird` on an ssh connection: the
+  #     option's `choices` check raises with a help_text, so real prints
+  #     "Task failed: Invalid value ... plugin." plus a caused-by segment
+  #     carrying "Valid values are: sftp, scp, piped, smart".
+  #   * `ansible_become_method: nosuch` with become enabled: loading the
+  #     become plugin fails, and the block is the single collapsed
+  #     "Task failed: Invalid become method ..." segment.
+  #
+  # The message is the fatal msg's own collapsed brief; the block pieces
+  # ride along so the display can build real's chain.
+  class ConnectionPluginOptionError < UndefinedVariableError
+    getter detail : String
+    getter help_text : String?
+
+    def initialize(@detail : String, @help_text : String? = nil)
+      super("Task failed: #{detail}")
+    end
+  end
+
   # A Python list-method call's runtime failure ("'z' is not in list",
   # "pop from empty list", ...) surfacing through a STRICT render: real
   # 2.19.11 words the when:-side failure "Task failed: Error rendering

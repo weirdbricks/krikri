@@ -1,0 +1,54 @@
+
+PLAY [target] ******************************************************************
+
+TASK [task-level connection settings] ******************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: dial=taskuser@192.0.2.21:2222
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: task-level connection settings
+        ^ column 7
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: dial=taskuser@192.0.2.21:2222", "unreachable": true}
+...ignoring
+
+TASK [task-level legacy spelling] **********************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: dial=legacyuser@192.0.2.23:2224
+Origin: <WORK>/playbook.yml:16:7
+
+14         ansible_port: 2222
+15
+16     - name: task-level legacy spelling
+         ^ column 7
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: dial=legacyuser@192.0.2.23:2224", "unreachable": true}
+...ignoring
+
+TASK [raw] *********************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: dial=blockuser@192.0.2.22:2223
+Origin: <WORK>/playbook.yml:31:11
+
+29         ansible_port: 2223
+30       block:
+31         - raw: whoami
+             ^ column 11
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: dial=blockuser@192.0.2.22:2223", "unreachable": true}
+...ignoring
+
+TASK [inventory connection settings] *******************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: dial=invuser@192.0.2.20:2022
+Origin: <WORK>/playbook.yml:33:7
+
+31         - raw: whoami
+32
+33     - name: inventory connection settings
+         ^ column 7
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: dial=invuser@192.0.2.20:2022", "unreachable": true}
+...ignoring
+
+PLAY RECAP *********************************************************************
+target                     : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
