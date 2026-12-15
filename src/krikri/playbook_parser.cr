@@ -1350,6 +1350,16 @@ module Krikri
     # action plugin raises '"argument_spec" arg is required in args: <dict
     # repr>' for that shape; the executor reproduces the repr from here.
     property validate_argument_spec_missing_args : Hash(String, JSON::Any)?
+    # The play-level validate_argspec: keyword's implicit task, set on the
+    # synthetic task the parser inserts at the front of the play's tasks.
+    property validate_argument_spec_context : Hash(String, JSON::Any)?
+    property validate_argument_spec_spec_file : String?
+    # True only for the task PlayIterator synthesizes from a play's
+    # validate_argspec: keyword: its banner is built in Python (so never
+    # templated), its error repr carries a leading name key, and
+    # --list-tasks/--list-tags never list it (real lists Play.tasks, before
+    # the iterator builds the setup block).
+    property? validate_argument_spec_play : Bool = false
 
     def initialize(@name : String, @module_name : String)
       @params = Hash(String, String).new
@@ -1454,6 +1464,9 @@ module Krikri
       @validate_argument_spec_non_dict_provided_type = nil
       @validate_argument_spec_non_dict_type = nil
       @validate_argument_spec_missing_args = nil
+      @validate_argument_spec_context = nil
+      @validate_argument_spec_spec_file = nil
+      @validate_argument_spec_play = false
     end
 
     def block? : Bool
@@ -1561,6 +1574,11 @@ module Krikri
     # before its banner, so the executor reports this instead of running
     # the play.
     property keyword_failure : PlayKeywords::Failure? = nil
+    # A play-level validate_argspec: whose Play.post_validate resolution
+    # failed (bad type, no play name for `true`, missing meta file, or a
+    # meta file without that argument spec): real aborts the whole run
+    # (rc=4) when the play is reached, after earlier plays already ran.
+    property validate_argspec_failure : ErrorBlock::Node? = nil
     property tags : Array(String)
     property handlers : Array(Task)
     # `force_handlers: true` play keyword - run notified handlers even
@@ -4359,6 +4377,9 @@ module Krikri
           end
         end
         play.tags = (play.tags + entry_tags).uniq unless entry_tags.empty?
+        if validation = play.tasks.find { |task| task.validate_argument_spec_play? }
+          validation.tags = play.tags.empty? ? ["always"] : [] of String
+        end
         render_imported_play_hosts(play, imported.path)
         next unless parent_items
         play.tasks.each do |task|
@@ -4517,6 +4538,7 @@ module Krikri
       # the whole run (issue #2694). Runs before the parse below so a bad
       # key can never be silently dropped.
       validate_play_attributes(yaml, source_file, source_map, index)
+      validate_play_validate_argspec_type(yaml, source_file, source_map, index)
 
       # Get play name
       # `name:` present but empty (nil) must behave like a MISSING name,
@@ -4869,7 +4891,9 @@ module Krikri
         post_tasks = parse_tasks(post_tasks_yaml, play, "post_task in play '#{name}'", playbook_dir, post_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/post_tasks")
       end
 
+      validation_task = build_play_validate_argspec_task(play, yaml["validate_argspec"]?, explicit_name, source_file, source_map, index, playbook_dir)
       play.tasks = pre_tasks + role_tasks + own_tasks + post_tasks
+      play.tasks.unshift(validation_task) if validation_task
       apply_module_defaults(play.tasks, play.module_defaults)
       apply_module_defaults(play.handlers, play.module_defaults)
 
@@ -10382,6 +10406,178 @@ module Krikri
         end
         raise InvalidPlayAttributeError.new("'#{key_str}' is not a valid attribute for a Play", render)
       end
+    end
+
+    # Base.validate's load-time string-type check (called from
+    # Play.load_data before any post-validation) refuses a list/dict
+    # validate_argspec: with the field's isa type name, before the play
+    # ever reaches run time (live-verified vs 2.21.6).
+    private def self.validate_play_validate_argspec_type(yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, index : Int32) : Nil
+      value = yaml["validate_argspec"]? || return
+      class_name = if value.raw.is_a?(Array(YAML::Any))
+                     "ansible.module_utils._internal._datatag._AnsibleTaggedList"
+                   elsif value.raw.is_a?(Hash(YAML::Any, YAML::Any))
+                     "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
+                   else
+                     return
+                   end
+      message = "The field 'validate_argspec' is supposed to be a string type, however the incoming data structure is a <class '#{class_name}'>"
+      render = origin_error_render_at(message, source_file, source_map, source_map.try(&.at?("#{index}/validate_argspec")))
+      raise InvalidPlayAttributeError.new(message, render)
+    end
+
+    # Play._post_validate_validate_argspec's work, done at parse time and
+    # deferred to the play loop like the other Play.post_validate failures:
+    # resolve the boolean/string keyword to an argument-spec name, require
+    # a playbook meta file beside the playbook (Play.<playbook>.meta.yml/
+    # .yaml/.json/.meta), load the named spec's options, and synthesize
+    # the "Validating arguments against arg spec <name>" task PlayIterator
+    # prepends to the setup block.
+    private def self.build_play_validate_argspec_task(play : Play, value_yaml : YAML::Any?, explicit_name : String?, source_file : String?, source_map : YamlSourceMap?, index : Int32, playbook_dir : String) : Task?
+      return nil unless value_yaml
+      raw = value_yaml.raw
+      return nil if raw.nil?
+
+      argspec_name : String? = nil
+      case raw
+      when String
+        text = raw
+        if text.includes?("{{") || text.includes?("{%")
+          vars = parse_time_vars(play, playbook_dir)
+          text = VarSubstitutor.new(vars: vars).substitute(text)
+        end
+        return nil if text.empty?
+        argspec_name = text
+      when Bool
+        return nil unless raw
+        argspec_name = play.name if explicit_name && !explicit_name.empty?
+      else
+        type_name = include_arg_type_name(value_yaml)
+        set_validate_argspec_failure(play,
+          "validate_argspec must be a boolean or string, not <class '#{type_name}'>",
+          value_yaml, source_file, source_map, index)
+        return nil
+      end
+
+      source_path = source_file
+      return nil unless source_path
+      candidates = play_meta_candidate_paths(source_path)
+      metadata_path = candidates.find { |candidate| File.file?(candidate) }
+      argspec_err = argspec_name ? "" : "A play name is required when validate_argspec is True. Alternatively, set validate_argspec to the name of an argument spec."
+      metadata_err = metadata_path ? "" : "A playbook meta file is required. Considered:\n  - " + candidates.join("\n  - ")
+      unless argspec_err.empty? && metadata_err.empty?
+        message = "#{argspec_err}#{argspec_err.empty? ? "" : " "}#{metadata_err}"
+        set_validate_argspec_failure(play, message, value_yaml, source_file, source_map, index)
+        return nil
+      end
+
+      meta_path = metadata_path
+      return nil unless meta_path
+      spec_name = argspec_name
+      return nil unless spec_name
+      meta_yaml, meta_source_map = read_play_meta_yaml(meta_path)
+      options_yaml = nil.as(YAML::Any?)
+      metadata_context = play_meta_context(meta_path, meta_source_map, nil)
+      if meta_map = meta_yaml.as_h?
+        if specs = meta_map["argument_specs"]?
+          metadata_context = play_meta_context(meta_path, meta_source_map, "argument_specs")
+          if specs_h = specs.as_h?
+            if spec = specs_h[spec_name]?
+              if spec_h = spec.as_h?
+                metadata_context = play_meta_context(meta_path, meta_source_map, "argument_specs/#{spec_name}")
+                options_yaml = spec_h["options"]?
+              end
+            end
+          end
+        end
+      end
+
+      options_hash = options_yaml.try(&.as_h?)
+      unless options_hash
+        message = "No argument spec named '#{spec_name}' in #{meta_path}. Minimally expected:\nargument_specs:\n  #{spec_name}:\n    options: {}\n"
+        set_validate_argspec_failure(play, message, value_yaml, source_file, source_map, index, metadata_context)
+        return nil
+      end
+
+      options = Hash(String, JSON::Any).new
+      options_hash.each { |key, value| options[key.to_s] = Vault.yaml_value_to_json(value) }
+      context = {
+        "type"               => JSON::Any.new("play"),
+        "name"               => JSON::Any.new(spec_name),
+        "argument_spec_name" => JSON::Any.new(spec_name),
+        "path"               => JSON::Any.new(meta_path),
+      } of String => JSON::Any
+
+      task = Task.new("Validating arguments against arg spec #{spec_name}", "_validate_argument_spec")
+      task.has_explicit_name = true
+      task.validate_argument_spec_auto_name = true
+      task.validate_argument_spec_options = options
+      task.validate_argument_spec_context = context
+      task.validate_argument_spec_spec_file = meta_path
+      task.validate_argument_spec_play = true
+      # PlayIterator gives the implicit task `always` only when the play
+      # itself carries no tags; otherwise its own tags are empty and the
+      # play's tags extend onto it (Taggable's extend=True).
+      task.tags = play.tags.empty? ? ["always"] : [] of String
+      task
+    end
+
+    private def self.play_meta_candidate_paths(source_file : String) : Array(String)
+      path = File.expand_path(source_file)
+      has_yaml_ext = path.ends_with?(".yml") || path.ends_with?(".yaml") || path.ends_with?(".json")
+      base = if has_yaml_ext && (dot = path.rindex('.'))
+               path[0...dot]
+             else
+               path
+             end
+      [".yml", ".yaml", ".json", ""].map { |ext| "#{base}.meta#{ext}" }
+    end
+
+    private def self.read_play_meta_yaml(path : String) : {YAML::Any, YamlSourceMap}
+      text = begin
+        Vault.maybe_decrypt(File.read(path))
+      rescue Vault::NoSecretsError
+        raise VaultFileError.new(path, "Attempting to decrypt but no vault secrets found.")
+      rescue Vault::Error
+        raise VaultFileError.new(path, "Decryption failed (no vault secrets were found that could decrypt).")
+      end
+      UnsafeValues.mark_yaml_text(text)
+      begin
+        {YAML.parse(text), YamlSourceMap.scan(text)}
+      rescue ex : YAML::ParseException
+        raise YamlSyntaxError.new(path, text, ex)
+      end
+    end
+
+    private def self.play_meta_context(meta_path : String, source_map : YamlSourceMap, key : String?) : String
+      pos = key.try { |name| source_map.at?(name) }
+      pos ||= source_map.nodes_under("argument_specs").first?.try(&.[1])
+      if pos
+        ErrorBlock.origin_context(File.expand_path(meta_path), pos[0], pos[1])
+      else
+        ErrorBlock.origin_context(File.expand_path(meta_path), 1, 1)
+      end
+    end
+
+    private def self.set_validate_argspec_failure(play : Play, message : String, value_yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, index : Int32, inner_context : String? = nil) : Nil
+      raw = value_yaml.raw
+      outer_context = if raw.is_a?(Bool)
+                        "Origin: <unknown>\n\n#{raw ? "True" : "False"}"
+                      elsif source_file && (pos = source_map.try(&.at?("#{index}/validate_argspec")))
+                        ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1])
+                      else
+                        "Origin: <unknown>\n\n#{RoleBoolKeywords.python_repr(value_yaml)}"
+                      end
+      inner_context ||= begin
+        if source_file && (pos = source_map.try(&.at?(index.to_s)))
+          ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1])
+        else
+          "Origin: <unknown>"
+        end
+      end
+      outer = ErrorBlock::Node.new("Error processing keyword 'validate_argspec'.", outer_context)
+      inner = ErrorBlock::Node.new(message.strip, inner_context)
+      play.validate_argspec_failure = outer.with_chain(ErrorBlock::DIRECT_CAUSE, true, inner)
     end
 
     # A block:/rescue:/always: wrapper's keys must be Block fields -

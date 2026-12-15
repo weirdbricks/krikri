@@ -1,0 +1,6 @@
+argument_specs:
+  min:
+    options:
+      foo:
+        type: int
+        required: false

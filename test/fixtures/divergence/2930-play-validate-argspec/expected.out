@@ -1,0 +1,14 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Validating arguments against arg spec min] *******************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "task"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

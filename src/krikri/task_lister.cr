@@ -42,6 +42,7 @@ module Krikri
         puts "    tasks:"
 
         TagFilter.apply(expand_static_imports(play.tasks, play, File.dirname(playbook.path)), only, skip).each do |task|
+          next if task.validate_argument_spec_play?
           emit(task, play.tags)
         end
       end
@@ -66,6 +67,7 @@ module Krikri
         # Without --tags/--skip-tags real lists every tag, `never` included.
         selected = only.empty? && skip.empty? ? selected : TagFilter.apply(selected, only, skip)
         selected.each do |task|
+          next if task.validate_argument_spec_play?
           collect_tags(task, play.tags, tags)
         end
         puts "      TASK TAGS: [#{tags.uniq.sort!.join(", ")}]"

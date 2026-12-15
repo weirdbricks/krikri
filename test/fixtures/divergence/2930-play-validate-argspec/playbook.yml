@@ -1,0 +1,5 @@
+- hosts: testhost
+  gather_facts: false
+  validate_argspec: min
+  tasks:
+    - debug: msg="task"
