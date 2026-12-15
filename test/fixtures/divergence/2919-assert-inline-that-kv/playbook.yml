@@ -1,0 +1,8 @@
+# The issue's own repros: assert's free-form `that=` shorthand, which
+# ansible's parse_kv leaves a bare string (its action wraps a non-list
+# that as one condition).
+- hosts: testhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: that="{{ 1 == 1 }}"
+    - ansible.builtin.assert: that=hi

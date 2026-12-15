@@ -69,6 +69,25 @@ describe "assert plugin" do
     result["changed"].as_bool.must_equal(false)
   end
 
+  describe "a that: wire that is not an array" do
+    # A free-form `assert: that=...` value is one bare condition in
+    # ansible, whose action wraps a non-list `that` (`that = [that]`)
+    # instead of rejecting it - live-verified vs 2.21.6. Decoding such a
+    # wire as an array raised out of the action and killed the whole run
+    # (issue #2919).
+    it "evaluates a bare string wire as one condition" do
+      result = PluginSpecHelper.run("assert", {"that" => "1 == 1"})
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["msg"].as_s.must_equal("All assertions passed")
+    end
+
+    it "fails an undefined bare string wire with the conditional wording" do
+      result = PluginSpecHelper.run("assert", {"that" => "hi"})
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Task failed: Error while evaluating conditional: 'hi' is undefined")
+    end
+  end
+
   describe "quiet:" do
     # ansible-core 2.19.4, live-verified: quiet: is display-only. A
     # passing assert with quiet: true still carries msg in its

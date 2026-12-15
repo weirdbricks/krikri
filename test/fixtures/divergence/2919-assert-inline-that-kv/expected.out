@@ -1,0 +1,44 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [ansible.builtin.assert] **************************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [ansible.builtin.assert] **************************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'hi' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   tasks:
+7     - ansible.builtin.assert: that="{{ 1 == 1 }}"
+8     - ansible.builtin.assert: that=hi
+        ^ column 7
+
+<<< caused by >>>
+
+Error while evaluating conditional: 'hi' is undefined
+Origin: <WORK>/playbook.yml:8:31
+
+6   tasks:
+7     - ansible.builtin.assert: that="{{ 1 == 1 }}"
+8     - ansible.builtin.assert: that=hi
+                                ^ column 31
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'hi' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:7:31
+
+5   gather_facts: false
+6   tasks:
+7     - ansible.builtin.assert: that="{{ 1 == 1 }}"
+                                ^ column 31
+
