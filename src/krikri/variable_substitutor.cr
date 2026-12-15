@@ -2472,6 +2472,11 @@ module Krikri
       current
     end
 
+    # One memoized whole-span evaluation: the JSON form every caller stores,
+    # plus the engine's own value when the JSON form cannot carry its Python
+    # type (see Rerender.whole_span_typed).
+    record SpanEvaluation, json : JSON::Any, boxed : KrikriJinja::AnyValue?
+
     module Rerender
       # Process-wide, not per-instance: every recursion level constructs
       # fresh evaluator/substitutor objects, exactly like the block-tag
@@ -2643,6 +2648,19 @@ module Krikri
       # double), and a strict-undefined failure still fires from the
       # fallback's own strict substitute.
       def self.whole_span_structured(vars : Hash(String, JSON::Any), raw : String) : JSON::Any?
+        whole_span_evaluation(vars, raw).try(&.json)
+      end
+
+      # #whole_span_structured plus the engine's own value when the JSON
+      # form cannot carry its Python type: ansible hands a variable's
+      # consumer the object the template produced, so a `dictsort | first`
+      # pair stays a tuple and `safe`'s string a Markup for whatever reads
+      # the name afterwards (live-verified vs 2.21.6, issue #2890).
+      def self.whole_span_typed(vars : Hash(String, JSON::Any), raw : String) : Tuple(JSON::Any, KrikriJinja::AnyValue?)?
+        whole_span_evaluation(vars, raw).try { |evaluation| {evaluation.json, evaluation.boxed} }
+      end
+
+      private def self.whole_span_evaluation(vars : Hash(String, JSON::Any), raw : String) : SpanEvaluation?
         return nil unless whole_span_exact?(raw)
         inner = raw.strip
         memo = VarSubstitutor.span_memo
@@ -2659,7 +2677,7 @@ module Krikri
         value = with_depth_guard do
           signal_before = KrikriJinja.miss_count
           inner_expr = inner[2..-3].strip
-          structured = ExpressionEvaluator.new(vars).evaluate_structured(inner_expr)
+          typed = ExpressionEvaluator.new(vars).evaluate_structured_typed(inner_expr)
           # Strict-span propagation (see VarSubstitutor.strict_span_active?):
           # a templated variable VALUE re-rendered inside a strict
           # templating operation is rendered strictly in real ansible-core
@@ -2691,7 +2709,7 @@ module Krikri
             end
             raise UndefinedVariableError.new(msg)
           end
-          structured
+          typed.try { |pair| SpanEvaluation.new(pair[1], boxed_span_value(pair[0])) }
         end
         memo[memo_key] = value if memo && memoizable && value
         value
@@ -2737,6 +2755,16 @@ module Krikri
           raise failure
         end
         nil
+      end
+
+      # The value classes a JSON form cannot express: real's filters report
+      # these by name (`type_debug` says tuple/Markup) and their reprs differ
+      # from a list's/plain str's. A container keeps its JSON round trip,
+      # since its own consumers read the structure, not the Python class.
+      private def self.boxed_span_value(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue?
+        case value.raw
+        when KrikriJinja::Markup, KrikriJinja::TupleValue then value
+        end
       end
 
       # The pure, single-level bare indirection (`x: "{{ y }}"` - no
@@ -2894,14 +2922,14 @@ module Krikri
     # Keyed by the variable's raw template text; entries are only written
     # for evaluations that produced a real value (nil results are not
     # cached, so a strict-undefined fallback still runs its own probe).
-    @@span_memo = {} of Fiber => Hash(String, JSON::Any)
+    @@span_memo = {} of Fiber => Hash(String, VariableSubstitutor::SpanEvaluation)
     @@span_memo_depth = {} of Fiber => Int32
 
     def self.enter_span_memo_scope : Nil
       fiber = Fiber.current
       depth = @@span_memo_depth[fiber]? || 0
       @@span_memo_depth[fiber] = depth + 1
-      @@span_memo[fiber] = Hash(String, JSON::Any).new if depth == 0
+      @@span_memo[fiber] = Hash(String, VariableSubstitutor::SpanEvaluation).new if depth == 0
     end
 
     def self.exit_span_memo_scope : Nil
@@ -2920,7 +2948,7 @@ module Krikri
       "#{vars.object_id}\u0000#{raw}"
     end
 
-    def self.span_memo : Hash(String, JSON::Any)?
+    def self.span_memo : Hash(String, VariableSubstitutor::SpanEvaluation)?
       @@span_memo[Fiber.current]?
     end
 

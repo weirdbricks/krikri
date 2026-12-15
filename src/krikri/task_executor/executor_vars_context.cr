@@ -4201,6 +4201,17 @@ module Krikri
         # `{{ d.missing is none }}`, a ternary over one) must fail the
         # task like ansible-core 2.19, not finalize natively.
         substitutor.evaluate_structured_strict(expr)
+      rescue e : KrikriJinja::TemplateError
+        # A filter plugin that RAN and failed is real's own task failure, so
+        # the plain-substitution fallback below would run where real stops
+        # and hand the param the engine's demoted value (the yaml dumpers'
+        # Markup refusal, issue #2890). Every other engine failure keeps
+        # this path's pre-existing "not applicable" verdict.
+        if detail = PluginFailure.executed_filter_detail(e.raw_message)
+          cause = detail.sub(/\AThe filter plugin '[^']+' failed: /m, "")
+          raise Krikri::FilterPluginError.new(detail, cause)
+        end
+        nil
       rescue
         nil
       end

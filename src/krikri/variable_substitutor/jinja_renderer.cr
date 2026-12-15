@@ -629,7 +629,23 @@ module Krikri
       # sort_versions.py) rendered the literal string "undefined" into a
       # download URL while ansible-playbook resolved 2.4.3.
       def evaluate_value!(expr : String) : JSON::Any?
-        evaluate_value_once!(expr)
+        retrying_unknown_filter(expr) { |source| evaluate_value_once!(source) }
+      end
+
+      # #evaluate_value!'s boxed twin: the same evaluation, side effects and
+      # errors, handing back the engine's own value next to the JSON form.
+      # The JSON conversion demotes exactly the Python types ansible's own
+      # filters report (a dictsort pair becomes a list, `safe`'s string a
+      # plain str), so a caller that stores the value must keep the boxed
+      # one (issue #2890).
+      def evaluate_value_typed!(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed!(source) }
+      end
+
+      # The one-chance role-local filter/test registration retry both
+      # evaluation entry points share.
+      private def retrying_unknown_filter(expr : String, & : String -> T) : T forall T
+        yield expr
       rescue e : KrikriJinja::TemplateError
         # The engine wraps a nested prepare_var's TemplateRecursionError
         # (a mutual-template cycle detected by the shared depth guard)
@@ -645,7 +661,7 @@ module Krikri
         else
           raise e
         end
-        evaluate_value_once!(expr)
+        yield expr
       end
 
       # Parsed once per distinct expression source (task-param template
@@ -677,22 +693,28 @@ module Krikri
       end
 
       private def evaluate_value_once_parsed!(expr : String) : JSON::Any?
-        value = evaluate_any!(expr)
-        return nil if value.raw.is_a?(KrikriJinja::Undefined)
-        # A bound method crossing into variable storage is a hard task
-        # failure in ansible, not a JSON-conversion gap: the chain's
-        # innermost record keeps "Type 'method' is unsupported for variable
-        # storage." and the method's repr (issue #2806, live-verified vs
-        # 2.21.6). The bare `undef` name is the same refusal with the
-        # function type (issue #2815).
-        case raw = value.raw
-        when Krikri::BoundMethodValue
-          raise Krikri::MethodStorageError.new(raw.repr)
-        when Krikri::UndefFunction
-          raise Krikri::FunctionStorageError.new(raw.repr)
-        end
+        evaluate_value_once_typed!(expr).try(&.[1])
+      end
 
-        structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))
+      private def evaluate_value_once_typed!(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
+          value = evaluate_any!(expr)
+          next nil if value.raw.is_a?(KrikriJinja::Undefined)
+          # A bound method crossing into variable storage is a hard task
+          # failure in ansible, not a JSON-conversion gap: the chain's
+          # innermost record keeps "Type 'method' is unsupported for variable
+          # storage." and the method's repr (issue #2806, live-verified vs
+          # 2.21.6). The bare `undef` name is the same refusal with the
+          # function type (issue #2815).
+          case raw = value.raw
+          when Krikri::BoundMethodValue
+            raise Krikri::MethodStorageError.new(raw.repr)
+          when Krikri::UndefFunction
+            raise Krikri::FunctionStorageError.new(raw.repr)
+          end
+
+          {value, structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))}
+        end
       end
 
       # Real debug evaluates its `var:` argument under ansible's REPLACING
@@ -1129,7 +1151,11 @@ module Krikri
 
       # A variable's value after recursive re-templating, or nil when it is
       # undefined - what JinjaVarResolver hands the engine for *name*.
-      def self.prepare_var(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String = "") : JSON::Any?
+      # *boxed_cell* receives the boxed value when the leaf's JSON form cannot
+      # carry its Python type (see Rerender.whole_span_typed): the reading
+      # filter gets the object real's templar produced, not its JSON
+      # reduction.
+      def self.prepare_var(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String = "", boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any?
         # Resolved-value carve-out (0.9.1267 gap, same one
         # re_template_from_variable?/raise_if_strict_undefined apply):
         # a name published by build_vars_context as execution-resolved
@@ -1195,7 +1221,7 @@ module Krikri
           begin
             # The strict-span nested-leaf deferral (see
             # #prepare_rerender_walk).
-            rendered = prepare_rerender_walk(raw_value, substitutor)
+            rendered = prepare_rerender_walk(raw_value, substitutor, boxed_cell)
             # Ansible 2.19.11 turns a variable whose stored text uses block
             # tags (`{% for %}`/`{% if %}`) and renders to nothing into None,
             # while `{{ "" }}` and a literal '' stay "" - so
@@ -1245,7 +1271,7 @@ module Krikri
       # fail on the untouched sibling). Outside those contexts the walk
       # stays EAGER, exactly as the lenient
       # hand-rolled callers that never deferred have always relied on.
-      private def self.prepare_rerender_walk(raw_value : JSON::Any, substitutor : VarSubstitutor) : JSON::Any
+      private def self.prepare_rerender_walk(raw_value : JSON::Any, substitutor : VarSubstitutor, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any
         # A dict2items loop source hands this container's members to the loop
         # UNRENDERED (see VarSubstitutor#member_copying_loop_source?): real
         # finalizes them when the items it built are templated, and that item
@@ -1261,7 +1287,7 @@ module Krikri
            VarSubstitutor.deferred_walk_active?)
           rerender_nested_templates(raw_value, substitutor, true)
         else
-          rerender_nested_templates(raw_value, substitutor)
+          rerender_nested_templates(raw_value, substitutor, boxed_cell: boxed_cell)
         end
       end
 
@@ -1416,7 +1442,7 @@ module Krikri
       # per-span re-template in VarSubstitutor#substitute_impl,
       # FilterEngine's map/selectattr attribute extraction), restoring
       # fail-on-access semantics there.
-      private def self.rerender_string_value(raw : String, value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil) : JSON::Any
+      private def self.rerender_string_value(raw : String, value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any
         # Unsafe gate (UnsafeValues.unsafe_text?, the shared value-level
         # registry): a leaf whose exact text was recorded from an execution
         # result (module result / fact / set_fact write) is verbatim
@@ -1477,7 +1503,7 @@ module Krikri
           # moment a fact inside it is read - registered so the
           # INJECT_FACTS_AS_VARS deprecation points at the leaf's own
           # declaration (issue #1030).
-          VarSubstitutor.with_preparing_leaf(raw) { render_leaf_value(raw, value, substitutor) }
+          VarSubstitutor.with_preparing_leaf(raw) { render_leaf_value(raw, value, substitutor, boxed_cell) }
         rescue e : Krikri::UndefinedVariableError
           # The defer_unresolved carve-out (see the cheat-sheet comment on
           # #rerender_nested_templates below): out of a strict render that
@@ -1506,9 +1532,18 @@ module Krikri
       # which only re-runs the evaluation for a value that just resolved
       # to nothing, so a side-effecting lookup in a whole-span value still
       # runs exactly once.
-      private def self.render_leaf_value(raw : String, value : JSON::Any, substitutor : VarSubstitutor) : JSON::Any
-        structured = Rerender.whole_span_structured(substitutor.vars, raw)
-        return structured if structured
+      private def self.render_leaf_value(raw : String, value : JSON::Any, substitutor : VarSubstitutor, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any
+        # A caller that must keep the Python type asks for it in the same
+        # evaluation, never a second one: a side-effecting lookup in the
+        # value runs once either way.
+        if boxed_cell
+          if evaluation = Rerender.whole_span_typed(substitutor.vars, raw)
+            boxed_cell << evaluation[1]
+            return evaluation[0]
+          end
+        elsif structured = Rerender.whole_span_structured(substitutor.vars, raw)
+          return structured
+        end
 
         # The whole-span fast path needs ONE top-level `{{` spanning the
         # whole value, which is exactly the definition
@@ -1743,10 +1778,10 @@ module Krikri
         end
       end
 
-      def self.rerender_nested_templates(value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil) : JSON::Any
+      def self.rerender_nested_templates(value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any
         case raw = value.raw
         when String
-          rerender_string_value(raw, value, substitutor, defer_unresolved, deferred_leaves)
+          rerender_string_value(raw, value, substitutor, defer_unresolved, deferred_leaves, boxed_cell)
         when Array
           rerender_array_items(raw, substitutor, defer_unresolved, deferred_leaves)
         when Hash

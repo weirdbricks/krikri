@@ -111,4 +111,22 @@ describe Krikri::VariableSubstitutor::JinjaVarResolver do
     renderer.evaluate_value!("d2[10]").must_be_nil
     renderer.evaluate_value!("d2['a']").must_equal(JSON::Any.new("b"))
   end
+
+  it "keeps the Python type a whole-span var's JSON form cannot carry" do
+    # ansible hands the reading filter the object its template produced, so
+    # a lazy var whose value is `{{ d | dictsort | first }}` stays a TUPLE
+    # and `{{ '<b>' | safe }}` a Markup - type_debug and `| string` report
+    # them that way (live-verified vs 2.21.6, issue #2890). Only the top
+    # level keeps the boxed value: a container's own consumers read its
+    # structure, not its Python class.
+    resolver = resolver_for({
+      "d" => JSON.parse(%({"a": 1})),
+      "t" => JSON::Any.new("{{ d | dictsort | first }}"),
+      "m" => JSON::Any.new("{{ '<b>' | safe }}"),
+      "c" => JSON::Any.new("{{ [1, 2] }}"),
+    })
+    resolver.resolve("t").not_nil!.raw.must_be_instance_of(KrikriJinja::TupleValue)
+    resolver.resolve("m").not_nil!.raw.must_be_instance_of(KrikriJinja::Markup)
+    resolver.resolve("c").not_nil!.raw.as(Array(KrikriJinja::AnyValue)).map(&.raw).must_equal([1_i64, 2_i64])
+  end
 end

@@ -1,0 +1,15 @@
+# Issue #2890: a filter's input keeps the Python type the template produced,
+# even when the value came out of a lazy `vars:` entry - the dictsort pair
+# stays a `tuple` and `safe` a markupsafe `Markup`, which PyYAML's dumper
+# then refuses outright (the last task fails the play in real ansible).
+- hosts: testhost
+  gather_facts: false
+  vars:
+    d: {a: 1}
+    t: "{{ d | dictsort | first }}"
+    m: "{{ '<b>' | safe }}"
+  tasks:
+    - debug: msg="{{ t | type_debug }}"
+    - debug: msg="{{ t | string }}"
+    - debug: msg="{{ m | type_debug }}"
+    - debug: msg="{{ m | to_nice_yaml }}"
