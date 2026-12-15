@@ -14,23 +14,7 @@ module Krikri
                                          spelled_name : String? = nil) : String?
         case lookup_type
         when "first_found"
-          term = parts[1]?
-          params = term.try { |part| first_found_params(part) }
-          return "undefined" unless params
-          begin
-            # The params variable's own leaves carry their declarations
-            # into this render (see #with_lookup_params_container).
-            VarSubstitutor.with_lookup_params_container(term, @vars) do
-              evaluate_first_found(params, spelled_name)
-            end
-          rescue ex : FirstFoundLookupError | UndefinedVariableError
-            # The generic lookup `errors='ignore'` option: same
-            # empty-result tolerance the query()/with_ path already
-            # honors (Ansible swallows the lookup error - a plain
-            # lookup renders EMPTY, not "[]").
-            return "" if first_found_errors_ignore?(kwargs)
-            raise ex
-          end
+          lookup_first_found_term(parts, kwargs, spelled_name)
         when "env"
           lookup_env(parts, kwargs, query_mode)
         when "config"
@@ -58,6 +42,36 @@ module Krikri
       # in; "undefined" is a non-empty string, so default() never
       # replaced it, leaving the literal text "undefined" as the
       # real Vault version used to build the download URL.
+      # The scalar evaluator's `lookup('first_found', ...)` arm (see
+      # #evaluate_lookup_scalar's own dispatch).
+      private def lookup_first_found_term(parts : Array(String), kwargs : Array(String), spelled_name : String?) : String
+        term = parts[1]?
+        params = term.try { |part| first_found_params(part) }
+        return "undefined" unless params
+        begin
+          # The params variable's own leaves carry their declarations
+          # into this render (see #with_lookup_params_container).
+          result = VarSubstitutor.with_lookup_params_container(term, @vars) do
+            evaluate_first_found(params, spelled_name)
+          end
+        rescue ex : FirstFoundLookupError | UndefinedVariableError
+          # The generic lookup `errors='ignore'` option: same
+          # empty-result tolerance the query()/with_ path already
+          # honors (Ansible swallows the lookup error - a plain
+          # lookup renders EMPTY, not "[]").
+          return "" if first_found_errors_ignore?(kwargs)
+          raise ex
+        end
+        # first_found returns a one-element LIST; wantlist=True keeps it.
+        # Ignoring the option made `lookup(..., wantlist=True)` a bare
+        # path string where real hands back `['/abs/path']` (issue #2862).
+        if result != "undefined" && result != "[]" &&
+           kwargs.any? { |kwarg| kwarg.strip.downcase.starts_with?("wantlist=true") }
+          return [result].to_json
+        end
+        result
+      end
+
       private def lookup_env(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         default_kwarg = kwargs.find(&.strip.downcase.starts_with?("default="))
         lookup_terms_sequence(parts, kwargs, query_mode) do |term|
@@ -128,7 +142,11 @@ module Krikri
         if wantlist || names.size > 1
           values.to_json
         else
-          values[0].as_s? || values[0].to_json
+          # A definition whose value is None (DEFAULT_REMOTE_USER with no
+          # remote_user set) has no text in a concatenation: real's Jinja
+          # renders it as the empty string, so JSON's "null" must not leak
+          # into the span (issue #2860).
+          values[0].as_s? || (values[0].raw.nil? ? "" : values[0].to_json)
         end
       end
 

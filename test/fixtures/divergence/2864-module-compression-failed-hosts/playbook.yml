@@ -1,0 +1,19 @@
+---
+# Issue #2864's own repro: real binds ansible_module_compression
+# (DEFAULT_MODULE_COMPRESSION) and ansible_failed_hosts ([] outside a rescue)
+# as magic variables, and lookup('varnames') sees both.
+- name: module compression and failed hosts magic vars
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: module compression value
+      debug:
+        msg: "{{ ansible_module_compression | default('UNDEF') }}"
+
+    - name: failed hosts value
+      debug:
+        msg: "{{ ansible_failed_hosts | default('UNDEF') }}"
+
+    - name: varnames sees both
+      debug:
+        msg: "{{ lookup('varnames', '^ansible_(module_compression|failed_hosts)$') }}"

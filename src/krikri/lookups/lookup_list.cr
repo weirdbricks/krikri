@@ -47,16 +47,30 @@ module Krikri
           # nested lookup: a nested-loop Cartesian product of the given
           # lists (same shape as the `product` filter, but as lookup
           # terms rather than a piped value) - the classic with_nested:
-          # source.
+          # source. Each product row then goes through LookupBase._flatten,
+          # which EXTENDS a list/tuple member into the row instead of
+          # nesting it: `nested([[1,2],[3]], ['a'])` is real's
+          # `[[1, 2, "a"], [3, "a"]]`, not `[[[1,2],"a"], [[3],"a"]]`
+          # (issue #2863).
           lists = parts[1..].map { |part| lookup_iterable_term(evaluate_lookup_term(part.strip), "nested") }
           result = lists.reduce([[] of JSON::Any]) { |acc, list| acc.flat_map { |row| list.map { |item| row + [item] } } }
-          lookup_single_element_result(result.map { |row| JSON::Any.new(row) }, kwargs, query_mode)
+          lookup_single_element_result(result.map { |row| JSON::Any.new(flatten_lookup_row(row)) }, kwargs, query_mode)
         when "lines"
           lookup_lines(parts, kwargs, query_mode)
         when "varnames"
           evaluate_lookup_varnames(parts, kwargs, query_mode)
         when "fileglob"
           evaluate_lookup_fileglob(parts, kwargs, query_mode)
+        end
+      end
+
+      # LookupBase._flatten applied to ONE product row: every list/tuple
+      # member is spliced into the row, everything else stays an element.
+      # Applied only to the row, never recursively - a list nested inside a
+      # member survives as an element.
+      private def flatten_lookup_row(row : Array(JSON::Any)) : Array(JSON::Any)
+        row.flat_map do |item|
+          item.as_a? || [item]
         end
       end
 
@@ -70,7 +84,11 @@ module Krikri
       private def evaluate_lookup_together(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         lists = parts[1..].map { |part| lookup_iterable_term(evaluate_lookup_term(part.strip), "together") }
         size = lists.max_of?(&.size) || 0
-        lookup_single_element_result((0...size).map { |i| lists.map { |list| list[i]? || JSON::Any.new(nil) } }.map { |row| JSON::Any.new(row) }, kwargs, query_mode)
+        # Same per-row LookupBase._flatten as nested: together.py's rows
+        # are zip_longest tuples and `together([['a','b'],[1]])` is real's
+        # `[["a", "b"], [1]]`, not `[[["a","b"]], [[1]]]` (issue #2863).
+        rows = (0...size).map { |i| lists.map { |list| list[i]? || JSON::Any.new(nil) } }
+        lookup_single_element_result(rows.map { |row| JSON::Any.new(flatten_lookup_row(row)) }, kwargs, query_mode)
       end
 
       # Ansible's own flattened lookup runs every term through

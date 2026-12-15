@@ -1,0 +1,24 @@
+---
+# Issue #2860's own repro, with DEFAULT_LOCAL_TMP pinned by its TYPE instead
+# of its value (real resolves it to a per-process mkdtemp path): real's config
+# lookup resolves every definition `ansible-config list` knows, casting the
+# value through the option's declared type.
+- name: config definitions resolve
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: a definition whose value is None
+      debug:
+        msg: "{{ lookup('config', 'DEFAULT_REMOTE_USER') }}"
+
+    - name: its type
+      debug:
+        msg: "{{ lookup('config', 'DEFAULT_REMOTE_USER') | type_debug }}"
+
+    - name: the issue's common definitions
+      debug:
+        msg: "{{ lookup('config', 'DEFAULT_VAULT_IDENTITY') }}|{{ lookup('config', 'DEFAULT_FORKS') }}|{{ lookup('config', 'DEFAULT_TIMEOUT') }}"
+
+    - name: declared types are kept
+      debug:
+        msg: "{{ lookup('config', 'DEFAULT_FORKS') | type_debug }}|{{ lookup('config', 'DEFAULT_ROLES_PATH') }}|{{ lookup('config', 'DEFAULT_LOCAL_TMP') | type_debug }}"

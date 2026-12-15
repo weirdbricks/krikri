@@ -1,0 +1,21 @@
+
+PLAY [module compression and failed hosts magic vars] **************************
+
+TASK [module compression value] ************************************************
+ok: [localhost] => {
+    "msg": "ZIP_DEFLATED"
+}
+
+TASK [failed hosts value] ******************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [varnames sees both] ******************************************************
+ok: [localhost] => {
+    "msg": "ansible_failed_hosts,ansible_module_compression"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

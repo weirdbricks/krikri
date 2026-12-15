@@ -1,0 +1,11 @@
+---
+# Issue #2861's own repro: real's unvault lookup only reads the file text, so
+# a file that is not vault-armored comes back verbatim with no vault password
+# configured at all.
+- name: unvault a plain file
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: plain file content
+      debug:
+        msg: "{{ lookup('unvault', 'files/plain.yml') }}"

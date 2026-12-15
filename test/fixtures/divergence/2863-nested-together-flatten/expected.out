@@ -1,0 +1,49 @@
+
+PLAY [nested and together rows are flattened] **********************************
+
+TASK [nested product rows] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1,
+            2,
+            "a"
+        ],
+        [
+            3,
+            "a"
+        ]
+    ]
+}
+
+TASK [together zip rows] *******************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "a",
+            "b"
+        ],
+        [
+            1
+        ]
+    ]
+}
+
+TASK [query keeps the same rows] ***********************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1,
+            2,
+            "a"
+        ],
+        [
+            3,
+            "a"
+        ]
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
