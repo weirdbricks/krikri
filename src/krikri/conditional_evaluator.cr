@@ -1,5 +1,6 @@
 require "json"
 require "./python_re_error"
+require "./attribute_miss_wording"
 require "./unsafe_values"
 require "./plugin_failure"
 require "krikri-jinja/krikri_jinja"
@@ -4641,7 +4642,7 @@ module Krikri
         attr = expr[(idx + 1)..]
         if attr.matches?(/\A\w+\z/)
           parent = VariableSubstitutor::VariableLookup.new(vars).resolve(expr[0...idx])
-          return "object of type 'dict' has no attribute '#{attr}'" if parent && parent.as_h?
+          return Krikri::AttributeMissWording.attribute_miss_wording("dict", attr) if parent && parent.as_h?
         end
       end
       # The shared walker extends the same real-Ansible wording to the

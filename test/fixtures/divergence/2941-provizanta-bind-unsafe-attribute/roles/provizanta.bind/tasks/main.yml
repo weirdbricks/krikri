@@ -1,0 +1,12 @@
+---
+
+- name: configure zones
+  loop:
+    - src: named.conf.options.j2
+      dest: named.conf.options
+    - src: named.conf.local.j2
+      dest: named.conf.local
+  template:
+    src: "{{ item.src }}"
+    dest: "{{ dns_config_dir }}/{{ item.dest }}"
+    mode: "u=rw,go=r"

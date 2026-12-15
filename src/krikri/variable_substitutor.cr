@@ -1,5 +1,6 @@
 require "json"
 require "./plugin_failure"
+require "./attribute_miss_wording"
 require "./variable_substitutor/templated_origin_span"
 require "./unsafe_values"
 require "./param_sentinels"
@@ -1148,13 +1149,10 @@ module Krikri
   # miss types this table predates (HostVarsVars).
   private def self.miss_lazy_label(miss_type : String) : String
     case miss_type
-    when "list"     then LAZY_TEMPLATE_LIST_TYPE
-    when "str"      then TAGGED_STR_TYPE
-    when "int"      then TAGGED_INT_TYPE
-    when "float"    then TAGGED_FLOAT_TYPE
-    when "bool"     then "bool"
-    when "NoneType" then "None"
-    else                 LAZY_TEMPLATE_DICT_TYPE
+    when "str", "int", "float", "list" then AttributeMissWording.qualified_type_name(miss_type)
+    when "bool"                        then "bool"
+    when "NoneType"                    then "None"
+    else                                    LAZY_TEMPLATE_DICT_TYPE
     end
   end
 
@@ -1210,22 +1208,31 @@ module Krikri
       if python_falsy?(key)
         return "#{miss_lazy_label(miss_type)} object has no element #{shown}"
       end
-      return "object of type '#{miss_type}' has no attribute #{shown}"
+      return AttributeMissWording.attribute_miss_repr_wording(miss_type, shown)
     end
     if missing_key.empty?
       "'#{miss_lazy_label(miss_type)} object' has no attribute ''"
     else
-      "object of type '#{miss_type}' has no attribute '#{missing_key}'"
+      # A string key or a `.name` step both end at jinja's getattr - a
+      # missing key falls back to it - so a name the owner's type carries
+      # but the sandbox refuses is the refusal, not a miss.
+      AttributeMissWording.attribute_miss_wording(miss_type, missing_key)
     end
   end
 
   # The engine's own attribute-miss wording ("'dict object' has no
   # attribute 'k'") rewritten into ansible-core's, including the
-  # empty-string-key exception dict_attribute_miss_message covers.
+  # empty-string-key exception dict_attribute_miss_message covers and the
+  # sandbox refusal a denied dunder read raises instead.
   def self.jinja_attribute_miss_wording(engine_message : String) : String
+    if m = engine_message.match(/'([A-Za-z_]\w*) object' has no attribute '([^']*)'/)
+      if unsafe = AttributeMissWording.unsafe_wording(m[1], m[2])
+        return engine_message.sub(m[0], unsafe)
+      end
+    end
     engine_message
-      .gsub(/'(\w+) object' has no attribute ''\z/, "'#{LAZY_TEMPLATE_DICT_TYPE} object' has no attribute ''")
-      .gsub(/'(\w+) object' has no attribute/, "object of type '\\1' has no attribute")
+      .gsub(/'([A-Za-z_]\w*) object' has no attribute ''\z/, "'#{LAZY_TEMPLATE_DICT_TYPE} object' has no attribute ''")
+      .gsub(/'([A-Za-z_]\w*) object' has no attribute/, "object of type '\\1' has no attribute")
   end
 
   # The one grammar dict_attribute_miss_name can walk: a root identifier
@@ -1801,7 +1808,7 @@ module Krikri
           # (issues #582 and #515).
           return "#{LAZY_TEMPLATE_LIST_TYPE} object has no element 0"
         end
-        return "object of type 'list' has no attribute #{index}" unless in_range
+        return AttributeMissWording.attribute_miss_repr_wording("list", index.to_s) unless in_range
         current = list[index]
       else
         return nil
@@ -1890,7 +1897,7 @@ module Krikri
       next unless list.is_a?(Array) || list.is_a?(String)
       in_range = index.negative? ? index >= -list.size : index < list.size
       next if in_range || index == 0
-      return "object of type '#{list.is_a?(Array) ? "list" : "str"}' has no attribute #{index}"
+      return AttributeMissWording.attribute_miss_repr_wording(list.is_a?(Array) ? "list" : "str", index.to_s)
     end
     nil
   end

@@ -547,4 +547,57 @@ describe "strict missing-attribute matrix (ansible-core 2.19 semantics)" do
         value, "expected {{ #{expr} }} to tolerate the miss and render #{value.inspect}")
     end
   end
+
+  # Issue #2941 (provizanta.bind, live-verified vs 2.21.6): ansible renders
+  # through jinja's sandbox, whose getattr asks `getattr(obj, name)` first
+  # and refuses an existing name only afterwards. A dunder read on a
+  # variable's value therefore fails with the sandbox wording, naming the
+  # class ansible's templating gave the value ('_AnsibleTaggedStr' for a YAML
+  # scalar, the lazy container for a collection) - not with jinja's
+  # missing-attribute wording. A string subscript misses into the same
+  # getattr fallback, so it takes the refusal too, while a name the type
+  # really lacks (`__dict__` on a str, `__len__` on an int) keeps the miss
+  # wording.
+  it "reports a sandbox-refused dunder read as unsafe, and only that read" do
+    vars = matrix_vars_hash
+
+    refused = {
+      "s.__class__"                             => "access to attribute '__class__' of '_AnsibleTaggedStr' object is unsafe.",
+      "s['__class__']"                          => "access to attribute '__class__' of '_AnsibleTaggedStr' object is unsafe.",
+      "n.__class__"                             => "access to attribute '__class__' of '_AnsibleTaggedInt' object is unsafe.",
+      "lst.__len__"                             => "access to attribute '__len__' of '_AnsibleLazyTemplateList' object is unsafe.",
+      "d.__class__"                             => "access to attribute '__class__' of '_AnsibleLazyTemplateDict' object is unsafe.",
+      "d['__len__']"                            => "access to attribute '__len__' of '_AnsibleLazyTemplateDict' object is unsafe.",
+      "nested.a.__class__"                      => "access to attribute '__class__' of '_AnsibleLazyTemplateDict' object is unsafe.",
+      "d | attr('__class__')"                   => "access to attribute '__class__' of '_AnsibleLazyTemplateDict' object is unsafe.",
+      "[d] | map(attribute='__class__') | list" => "access to attribute '__class__' of '_AnsibleLazyTemplateDict' object is unsafe.",
+    }
+    refused.each do |expr, message|
+      error = assert_raises(Krikri::UndefinedVariableError, "expected {{ #{expr} }} to fail") do
+        Krikri::VarSubstitutor.new(vars: vars).substitute("{{ #{expr} }}", strict: true)
+      end
+      error.message.must_equal(message)
+    end
+
+    misses = {
+      "s._private"    => "object of type 'str' has no attribute '_private'",
+      "s.__dict__"    => "object of type 'str' has no attribute '__dict__'",
+      "n.__len__"     => "object of type 'int' has no attribute '__len__'",
+      "d['__dict__']" => "object of type 'dict' has no attribute '__dict__'",
+      "s.x"           => "object of type 'str' has no attribute 'x'",
+    }
+    misses.each do |expr, message|
+      error = assert_raises(Krikri::UndefinedVariableError, "expected {{ #{expr} }} to fail") do
+        Krikri::VarSubstitutor.new(vars: vars).substitute("{{ #{expr} }}", strict: true)
+      end
+      error.message.must_equal(message)
+    end
+
+    # The refusal is a lazy undefined in real too, so the guarded idioms keep
+    # answering.
+    Krikri::VarSubstitutor.new(vars: vars).substitute(
+      "{{ s.__class__ | default('dflt') }}", strict: true).must_equal("dflt")
+    Krikri::VarSubstitutor.new(vars: vars).substitute(
+      "{{ s.__class__ is defined }}", strict: true).must_equal("False")
+  end
 end
