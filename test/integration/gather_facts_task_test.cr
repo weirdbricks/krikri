@@ -16,11 +16,11 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-private def run_playbook(yaml : String) : {Process::Status, String}
+private def run_playbook(yaml : String, env : Hash(String, String?)? = nil) : {Process::Status, String}
   playbook = File.tempname("gather-facts-task", ".yml")
   File.write(playbook, yaml)
   output = IO::Memory.new
-  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, env: env)
   {status, output.to_s}
 ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
@@ -188,5 +188,101 @@ describe "task-level gather_facts" do
     status.success?.must_equal(true, output)
     output.wont_include("unavailable modules", output)
     output.wont_include("got=MISSING", output)
+  end
+
+  # ansible-core's gather_facts action builds the module list it runs from
+  # FACTS_MODULES (the `ansible_facts_modules` variable outranks
+  # ANSIBLE_FACTS_MODULES, default ['smart'] -> ansible.legacy.setup) and
+  # dispatches every name. A name that resolves to no module fails the whole
+  # task with the loader's own message - it never falls back to setup.
+  # krikri read the setting nowhere and always ran setup (issue #2898).
+  it "fails when ansible_facts_modules names a module no module path answers" do
+    status, output = run_playbook(<<-YAML)
+      - name: bogus fact module
+        hosts: localhost
+        gather_facts: false
+        vars:
+          ansible_facts_modules: [bogus_facts_module]
+        tasks:
+          - gather_facts:
+      YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("[ERROR]: Task failed: The module bogus_facts_module was not found in configured module paths")
+    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The module bogus_facts_module was not found in configured module paths"}))
+    output.must_include("failed=1")
+    output.wont_include("ok: [localhost]")
+  end
+
+  it "fails the implicit Gathering Facts task for an unresolvable fact module" do
+    clean_env = {
+      "ANSIBLE_GATHERING"               => nil,
+      "ANSIBLE_CACHE_PLUGIN"            => nil,
+      "ANSIBLE_CACHE_PLUGIN_CONNECTION" => nil,
+    } of String => String?
+    status, output = run_playbook(<<-YAML, env: clean_env)
+      - name: bogus fact module
+        hosts: localhost
+        vars:
+          ansible_facts_modules: [bogus_facts_module]
+        tasks:
+          - ansible.builtin.debug:
+              msg: done
+      YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("TASK [Gathering Facts]")
+    output.must_include("[ERROR]: Task failed: The module bogus_facts_module was not found in configured module paths")
+    # The implicit task has no source position of its own, so real prints no
+    # Origin block for it.
+    output.wont_include("Origin:")
+    output.must_include("failed=1")
+  end
+
+  it "reads the module list from ANSIBLE_FACTS_MODULES too" do
+    status, output = run_playbook(<<-YAML, env: {"ANSIBLE_FACTS_MODULES" => "bogus_facts_module"})
+      - name: bogus fact module from the environment
+        hosts: localhost
+        gather_facts: false
+        tasks:
+          - gather_facts:
+      YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("The module bogus_facts_module was not found in configured module paths")
+  end
+
+  it "still gathers when ansible_facts_modules names setup" do
+    status, output = run_playbook(<<-YAML)
+      - name: setup in the list
+        hosts: localhost
+        gather_facts: false
+        vars:
+          ansible_facts_modules: [ansible.builtin.setup]
+        tasks:
+          - gather_facts:
+            register: result
+          - ansible.builtin.debug:
+              msg: "h={{ result.ansible_facts.ansible_hostname | default('MISSING') }}"
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.wont_include("h=MISSING", output)
+  end
+
+  it "leaves a setup: task alone (the list belongs to the gather_facts action)" do
+    status, output = run_playbook(<<-YAML)
+      - name: setup ignores the list
+        hosts: localhost
+        gather_facts: false
+        vars:
+          ansible_facts_modules: [bogus_facts_module]
+        tasks:
+          - setup:
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_include("ok: [localhost]")
+    output.wont_include("was not found in configured module paths")
   end
 end

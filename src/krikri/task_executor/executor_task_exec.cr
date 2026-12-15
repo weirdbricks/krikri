@@ -5179,6 +5179,29 @@ module Krikri
       }.to_json), FAILED_KEY_ORDER_EXCEPTION_FIRST)
     end
 
+    # The gather_facts action resolves its fact modules from FACTS_MODULES
+    # (the `ansible_facts_modules` variable outranks ANSIBLE_FACTS_MODULES,
+    # whose default is ['smart']) and dispatches every one of them. A name
+    # that resolves to no module fails the task with the loader's own "The
+    # module <name> was not found in configured module paths" instead of
+    # gathering with setup - krikri only ever ran setup, so a bogus
+    # configured module reported ok (issue #2898). The failure is raised on
+    # the CONTROLLER inside the action plugin, which is why its [ERROR]
+    # block is the single collapsed "Task failed: <message>" segment (see
+    # ResultDisplay's _ansible_action_level route).
+    private def gather_facts_modules_failure(task : Task, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      return nil unless task.module_name.split(".").last == "gather_facts"
+      _, message = FactsModules.resolve(params, vars_context, task.role_path, source_root)
+      return nil unless message
+      Krikri.mark_failed_key_order(JSON.parse({
+        "changed"               => false,
+        "failed"                => true,
+        "msg"                   => "Task failed: #{message}",
+        "_ansible_error_detail" => message,
+        "_ansible_action_level" => true,
+      }.to_json), FAILED_KEY_ORDER_CHANGED_FIRST)
+    end
+
     # The `parallel` value's native JSON::Any, decoded from the strings-only
     # param wire exactly like SetFactActionPlugin#cacheable_native does for
     # `cacheable:` (same three wire shapes: the literal-null sentinel, the
