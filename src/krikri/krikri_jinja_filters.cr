@@ -228,8 +228,12 @@ module Krikri
     # run time, so they are resolved per render (the rendering scope decides
     # which role's plugin directory applies) and registered on that render's
     # own engine.
+    # *scope_source* supplies the scope a template render left names out of
+    # for laziness (issue #2945): a filter that reads a play variable gets the
+    # whole scope, prepared only when the plugin actually runs.
     def self.ensure_python_filter(name : String, vars : Hash(String, JSON::Any),
-                                  engine : KrikriJinja::Engine) : Bool
+                                  engine : KrikriJinja::Engine,
+                                  scope_source : Proc(Hash(String, JSON::Any))? = nil) : Bool
       role_path = vars["role_path"]?.try(&.as_s?)
       playbook_dir = vars["playbook_dir"]?.try(&.as_s?)
       return false unless PythonFilterRunner.defines_filter?(name, PythonFilterRunner.find_sources(role_path, playbook_dir))
@@ -241,7 +245,7 @@ module Krikri
         if sources.empty? || !PythonFilterRunner.defines_filter?(name, sources)
           raise KrikriJinja::TemplateError.new("No filter named '#{name}'.", 0)
         end
-        PythonFilterRunner.call_filter(name, sources, value, args, kwargs, vars)
+        PythonFilterRunner.call_filter(name, sources, value, args, kwargs, scope_source.try(&.call) || vars)
       end
       true
     end
@@ -251,8 +255,11 @@ module Krikri
     # which role's plugin directory applies) and registered on that render's
     # own engine - the test-side twin of #ensure_python_filter (Aisbergg.
     # networkmanager's `value is list`, round 2300110).
+    # *scope_source* is the same lazy whole-scope supplier as
+    # #ensure_python_filter's.
     def self.ensure_python_test(name : String, vars : Hash(String, JSON::Any),
-                                engine : KrikriJinja::Engine) : Bool
+                                engine : KrikriJinja::Engine,
+                                scope_source : Proc(Hash(String, JSON::Any))? = nil) : Bool
       role_path = vars["role_path"]?.try(&.as_s?)
       playbook_dir = vars["playbook_dir"]?.try(&.as_s?)
       return false unless PythonTestRunner.defines_test?(name, PythonTestRunner.find_sources(role_path, playbook_dir))
@@ -264,7 +271,7 @@ module Krikri
         if sources.empty? || !PythonTestRunner.defines_test?(name, sources)
           raise KrikriJinja::TemplateError.new("No test named '#{name}'.", 0)
         end
-        py_truthy(PythonTestRunner.call_test(name, sources, value, args, kwargs, vars))
+        py_truthy(PythonTestRunner.call_test(name, sources, value, args, kwargs, scope_source.try(&.call) || vars))
       end
       true
     end

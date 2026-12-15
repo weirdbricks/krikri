@@ -517,7 +517,8 @@ module Krikri
         nil
       end
 
-      template_vars = prepare_template_vars_json(template_path, parsed_template)
+      template_scope = prepare_template_vars_json(template_path, parsed_template)
+      template_vars = template_scope.vars
 
       # The read deprecations this file's AST names trip are emitted once
       # the render outcome is known (see
@@ -529,7 +530,8 @@ module Krikri
       @loaded_template_files = template_loader.try(&.resolved_templates) || [] of String
       engine = KrikriJinja.derive_engine(
         template_loader, options,
-        KrikriJinja.ansible_strict_undefined, JinjaHostContext.new(template_vars)
+        KrikriJinja.ansible_strict_undefined,
+        JinjaHostContext.new(template_vars, template_scope.whole_scope_source)
       )
       if template = parsed_template
         prepare_frame_gate(engine, template_vars, template)
@@ -557,7 +559,7 @@ module Krikri
         end
         @template_render_compile_checked = true
         @template_render_attempted = true
-        rendered = render_once(engine, content, template_vars)
+        rendered = render_once(engine, content, template_scope, parsed_template)
       rescue ex : KrikriJinja::TemplateError
         # A role-local `filter_plugins/*.py` filter is resolved on demand
         # and registered on this render's own engine, then the render is
@@ -567,8 +569,8 @@ module Krikri
         # loads on the controller at template-compile time the same way
         # (Aisbergg.networkmanager's `value is list`, round 2300110).
         filter_name = KrikriJinjaFilters.unknown_filter_name(ex)
-        if filter_name && KrikriJinjaFilters.ensure_python_filter(filter_name, template_vars, engine)
-          rendered = render_once(engine, content, template_vars)
+        if filter_name && KrikriJinjaFilters.ensure_python_filter(filter_name, template_vars, engine, template_scope.whole_scope_source)
+          rendered = render_once(engine, content, template_scope, parsed_template)
         elsif filter_name
           # Still unknown after the role-local plugin chance: real fails
           # at compile time with the uncaught TemplateAssertionError
@@ -587,8 +589,8 @@ module Krikri
                                          end
           raise ex
         elsif test_name = KrikriJinjaFilters.unknown_test_name(ex)
-          if KrikriJinjaFilters.ensure_python_test(test_name, template_vars, engine)
-            rendered = render_once(engine, content, template_vars)
+          if KrikriJinjaFilters.ensure_python_test(test_name, template_vars, engine, template_scope.whole_scope_source)
+            rendered = render_once(engine, content, template_scope, parsed_template)
           else
             raise ex
           end
@@ -682,7 +684,8 @@ module Krikri
     # never "" - for a body that emitted nothing, and that None only becomes
     # "" after the trailing-newline top-up #render_once applies (see there).
     private def render_tracking_output(engine : KrikriJinja::Engine, content : String,
-                                       template_vars : Hash(String, JSON::Any)) : {String, Int32, KrikriJinja::AnyValue?, Bool}
+                                       template_scope : TemplateRenderScope,
+                                       template : KrikriJinja::Nodes::TemplateNode?) : {String, Int32, KrikriJinja::AnyValue?, Bool}
       output_count = 0
       native_value : KrikriJinja::AnyValue? = nil
       native_none = false
@@ -703,10 +706,15 @@ module Krikri
         finalized
       end
       begin
-        rendered = engine.render_string(
-          content,
-          template_vars.transform_values { |value| engine_scope_value(value) }
-        )
+        scope = template_scope.engine_vars.transform_values { |value| engine_scope_value(value) }
+        # The engine scope leaves out the names this file can only reach by
+        # string; the resolver prepares one at its read, the way real
+        # templates a variable where a template uses it (issue #2945).
+        rendered = if (resolver = template_scope.resolver) && (node = template)
+                     engine.render_parsed(node, scope, resolver: resolver)
+                   else
+                     engine.render_string(content, scope)
+                   end
         # A marker embedded in the rendered TEXT (`d | list | join`, a
         # `{% for %}` body concatenating keys) never reached an output node
         # as a value, so decode it here (issue #2824).
@@ -720,8 +728,10 @@ module Krikri
     # Renders through the engine once and applies Ansible's own
     # trailing-newline convention to the result.
     private def render_once(engine : KrikriJinja::Engine, content : String,
-                            template_vars : Hash(String, JSON::Any)) : String
-      rendered, output_count, native_value, native_none = render_tracking_output(engine, content, template_vars)
+                            template_scope : TemplateRenderScope,
+                            template : KrikriJinja::Nodes::TemplateNode?) : String
+      template_vars = template_scope.vars
+      rendered, output_count, native_value, native_none = render_tracking_output(engine, content, template_scope, template)
       # Ansible's Jinja concat returns the native value (a bool, list, dict,
       # None, ...) when the render emitted exactly ONE item - `{{ true }}\n`
       # qualifies because Jinja's lexer chomps the trailing newline, and so do
@@ -2114,10 +2124,28 @@ module Krikri
       names.any? { |name| FULL_SCOPE_NAMES.includes?(name) } ? nil : names
     end
 
-    # Names whose read reaches the whole stored scope: the `vars` dict itself,
-    # and the controller-side lookup entry points - a lookup plugin is handed
-    # every stored name, and `lookup('vars', 'x')` reads one by string.
-    FULL_SCOPE_NAMES = Set{"vars", "lookup", "query"}
+    # Names whose read needs the whole stored scope prepared up front. Only
+    # the `vars` dict: it reaches every stored name through one plain JSON
+    # snapshot, so a template that names it must see a complete one.
+    # `lookup`/`query` reach stored names by string too, but those reads
+    # resolve lazily instead (see #lazily_scoped?) - preparing the whole
+    # scope for them ran controller-side lookups the render never needed
+    # (issue #2945).
+    FULL_SCOPE_NAMES = Set{"vars"}
+
+    # Names whose read reaches stored variables BY STRING, so the file can
+    # read one its AST does not mention: `lookup('vars', name)`, or a lookup
+    # plugin handed the whole scope. Such a file keeps the unread names out
+    # of the engine scope and resolves one when it is actually read, the way
+    # real templates a variable where a template uses it (issue #2945).
+    LAZY_SCOPE_NAMES = Set{"lookup", "query", "q"}
+
+    private def lazily_scoped?(template : KrikriJinja::Nodes::TemplateNode?) : Bool
+      return false unless template
+      names = Set(String).new
+      collect_template_names(template, names)
+      names.any? { |name| LAZY_SCOPE_NAMES.includes?(name) }
+    end
 
     # Whether this file hands its render to another template file (include,
     # import, extends). The walk runs with no gate armed so a macro body in
@@ -2141,6 +2169,46 @@ module Krikri
       end
     end
 
+    # The scope one template render resolves against. #vars is every stored
+    # name with the ones the AST does not read left RAW (what the file's
+    # deprecation probes, the frame gate and Ansible's formatting consult);
+    # #engine_vars is only the names the AST reads, prepared, because real
+    # ansible-core templates a variable only where a template uses it -
+    # preparing the whole scope up front ran controller-side lookups the
+    # render never needed (issue #2945).
+    private class TemplateRenderScope
+      getter vars : Hash(String, JSON::Any)
+      getter engine_vars : Hash(String, JSON::Any)
+      # Supplied for the names #engine_vars leaves out.
+      getter resolver : KrikriJinja::VariableResolver?
+      # The whole stored scope, with the deferred names prepared on the spot,
+      # for a reader that can touch any name (a lookup plugin, a nested
+      # template). nil when the eager walk already prepared everything.
+      getter whole_scope_source : Proc(Hash(String, JSON::Any))?
+
+      def initialize(@vars : Hash(String, JSON::Any),
+                     @engine_vars : Hash(String, JSON::Any),
+                     @resolver : KrikriJinja::VariableResolver? = nil,
+                     @whole_scope_source : Proc(Hash(String, JSON::Any))? = nil)
+      end
+    end
+
+    # Supplies a stored name the template reaches only by string: the render
+    # leaves it out of the scope and this prepares it at the read, the way
+    # real templates a variable where a template uses it (issue #2945). No
+    # cache: real templates the value again on a second read, so a
+    # side-effecting value's lookup runs once per read there too
+    # (live-verified vs 2.21.6: a `lookup('vars', name)` printed twice ran
+    # its `pipe` lookup twice).
+    private class DeferredTemplateVars < KrikriJinja::VariableResolver
+      def initialize(&@preparation : String -> KrikriJinja::AnyValue?)
+      end
+
+      def resolve(name : String) : KrikriJinja::AnyValue?
+        @preparation.call(name)
+      end
+    end
+
     # *template* is this render's parsed file; nil when it did not parse, in
     # which case the whole scope is prepared as before - the render never gets
     # far enough to read any of it.
@@ -2151,9 +2219,11 @@ module Krikri
     # this template never reads: a play var holding
     # `{{ lookup('kpg_sideeffect') }}` beside a plain template wrote the
     # lookup's side-effect file on krikri's host and left real ansible's
-    # clean (kpg issue #2049).
+    # clean (kpg issue #2049). A lookup/query in the file reaches stored
+    # names BY NAME, and those resolve lazily instead of widening the eager
+    # preparation back to the whole scope (issue #2945).
     private def prepare_template_vars_json(template_path : String,
-                                           template : KrikriJinja::Nodes::TemplateNode? = nil) : Hash(String, JSON::Any)
+                                           template : KrikriJinja::Nodes::TemplateNode? = nil) : TemplateRenderScope
       prepared_names = prepared_var_names(template)
       substitutor = VarSubstitutor.new(vars: @vars)
       # Strict-undefined COLLECTION for this render's walk (defer_unresolved
@@ -2178,77 +2248,27 @@ module Krikri
       # JinjaRenderer.rerender_string_value itself) stops the same text
       # when it surfaces under an author-defined key or nested deeper.
       host_name = @vars["inventory_hostname"]?.try(&.as_s?) || @host.name
+      # Only a file that reaches variables BY STRING needs the split scope:
+      # every other template keeps every stored name (unread ones RAW), the
+      # way issue #2049 left it.
+      lazy = !prepared_names.nil? && lazily_scoped?(template)
       vars = {} of String => JSON::Any
-      @vars.each do |key, value|
-        unless prepared_names.nil? || prepared_names.includes?(key)
-          # Unread by this file: real never templates it, so its own text is
-          # kept verbatim - a lookup or an unresolvable name in there must not
-          # run (issue #2049).
-          vars[key] = value
+      engine_vars = lazy ? ({} of String => JSON::Any) : vars
+      unread_names = [] of String
+      @vars.each do |key, stored|
+        if prepared_names && !prepared_names.includes?(key)
+          # Unread by the AST: real never templates it for this file, so its
+          # own text is kept verbatim - a lookup or an unresolvable name in
+          # there must not run (issue #2049). A file that reaches names by
+          # string leaves it out of the engine scope entirely and prepares
+          # it on the read instead (issue #2945).
+          vars[key] = stored
+          unread_names << key if lazy
           next
         end
-        if key == "hostvars"
-          # The hostvars magic is NOT one host's value: each entry must
-          # re-render in ITS OWN host's scope (Ansible's HostVarsVars
-          # templar). The generic re-render below would have rendered
-          # every entry with THIS host's vars.
-          # The re-renders are EAGER (every value, up front) while
-          # ansible-core templates a variable's value lazily at its USE:
-          # a `vars`-dict or top-level fact read inside a value this
-          # template never touches prints no deprecation in real (live-
-          # verified vs 2.21.6), so those reads are silenced here and
-          # re-detected on the parsed template for the names it actually
-          # reads (see #re_rendered_var_fact_origin /
-          # #re_rendered_var_vars_origin).
-          prepared_hostvars = VarSubstitutor.suppress_eager_scope_deprecations do
-            VariableSubstitutor::JinjaRenderer.prepare_hostvars(value, substitutor, defer_unresolved: true, deferred_leaves: deferred_leaves)
-          end
-          vars[key] = prepared_hostvars
-          next
-        end
-        unless VarSubstitutor.resolved_var_name?(host_name, key)
-          begin
-            value = VarSubstitutor.suppress_eager_scope_deprecations do
-              VariableSubstitutor::JinjaRenderer.rerender_nested_templates(value, substitutor, defer_unresolved: true, deferred_leaves: deferred_leaves)
-            end
-          rescue Krikri::UndefinedVariableError
-            # A role default that references an undefined variable stays raw;
-            # only a template that actually uses it fails, like Ansible.
-          rescue ex : Krikri::PythonLookupRunner::LookupError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError
-            # Real templates a variable's value only when the template
-            # reads it, so a lookup this host cannot resolve is invisible
-            # to a render that never touches the variable (kpg issue
-            # #1531: a play-level `kpg_lookup_value: "{{ query('kpg_list') }}"`
-            # beside an ordinary template). The leaf still loads into the
-            # engine scope as a strict Undefined carrying the lookup's own
-            # message (see #engine_scope_value), so a template that DOES
-            # read it fails with real's wording instead of rendering the
-            # raw expression.
-            value = JSON::Any.new(UNDEFINED_LEAF_MARKER_OPEN + (ex.message || "lookup failed") + UNDEFINED_LEAF_MARKER_CLOSE)
-          rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
-            # Same laziness for an unknown filter in a variable's value
-            # (issue #1619: a play-level
-            # `kpg_expr_value: "{{ 'x' | kpg_multi('a', 'b') }}"`
-            # beside an ordinary template): real compiles the value only
-            # when the template reads it, so an untouched var can never
-            # fail the render. A read var still fails exactly as issue
-            # #709 pins - the marker's "Syntax error in template: ..."
-            # body becomes the strict Undefined's message in
-            # #engine_scope_value, which drives the same crash shape and
-            # var-definition Origin the eager path used to.
-            if (msg = ex.message) && msg.starts_with?("No filter named '")
-              value = JSON::Any.new(UNDEFINED_LEAF_MARKER_OPEN + TemplateSyntaxErrorText.wrap(msg) + UNDEFINED_LEAF_MARKER_CLOSE)
-            else
-              raise ex
-            end
-          end
-        end
-        vars[key] = value
-        # The scope value's own provenance: real tags every YAML-sourced
-        # value with its defining node, and a filter that deprecates its
-        # INPUT (from_yaml/from_yaml_all) prints that tag (see
-        # VarSubstitutor#opaque_value_origin).
-        VarSubstitutor.note_prepared_value(host_name, key, @vars[key], value)
+        prepared_values = prepared_scope_value(key, stored, substitutor, deferred_leaves, host_name)
+        vars[key] = prepared_values
+        engine_vars[key] = prepared_values unless lazy
       end
 
       # Real ansible's observed behaviour (issue #727): delegate_to
@@ -2266,7 +2286,113 @@ module Krikri
       vars["environment"] = JSON::Any.new(ENV.to_h.transform_values { |value| JSON::Any.new(value) })
       vars["template_destpath"] = JSON::Any.new(@params["dest"]) if @params["dest"]?
       vars["vars"] = JSON::Any.new(vars.dup)
-      vars
+      return TemplateRenderScope.new(vars, vars) if unread_names.empty?
+      engine_vars["inventory_hostname"] = vars["inventory_hostname"]
+      engine_vars["ansible_host"] = vars["ansible_host"]
+      engine_vars["ansible_managed"] = vars["ansible_managed"]
+      engine_vars["template_host"] = vars["template_host"]
+      engine_vars["template_path"] = vars["template_path"]
+      engine_vars["template_fullpath"] = vars["template_fullpath"]
+      engine_vars["template_run_date"] = vars["template_run_date"]
+      engine_vars["environment"] = vars["environment"]
+      if destpath = vars["template_destpath"]?
+        engine_vars["template_destpath"] = destpath
+      end
+      engine_vars["vars"] = JSON::Any.new(engine_vars.dup)
+
+      prepare_lazily = ->(name : String) : JSON::Any do
+        prepared_scope_value(name, @vars[name], substitutor, deferred_leaves, host_name)
+      end
+      resolver = DeferredTemplateVars.new do |name|
+        if @vars.has_key?(name)
+          engine_scope_value(prepare_lazily.call(name))
+        end
+      end
+      # The whole-scope materialization prepares each name ONCE per call,
+      # unlike the resolver (see DeferredTemplateVars).
+      deferred_values = {} of String => JSON::Any
+      whole_scope = -> {
+        whole = vars.dup
+        whole.delete("vars")
+        unread_names.each do |name|
+          whole[name] = deferred_values.fetch(name) do
+            deferred_values[name] = prepare_lazily.call(name)
+          end
+        end
+        whole["vars"] = JSON::Any.new(whole.dup)
+        whole
+      }
+      TemplateRenderScope.new(vars, engine_vars, resolver, whole_scope)
+    end
+
+    # Prepares one stored value for the engine scope: the hostvars magic per
+    # host, an execution-resolved name verbatim, and every other value's
+    # template levels re-rendered recursively. Shared by the eager walk (the
+    # names this file's AST reads) and the deferred reads (the names it only
+    # reaches by string), so both prepare a value the same way.
+    private def prepared_scope_value(key : String, stored : JSON::Any, substitutor : VarSubstitutor,
+                                     deferred_leaves : Hash(String, String), host_name : String) : JSON::Any
+      if key == "hostvars"
+        # The hostvars magic is NOT one host's value: each entry must
+        # re-render in ITS OWN host's scope (Ansible's HostVarsVars
+        # templar). The generic re-render below would have rendered
+        # every entry with THIS host's vars.
+        # The re-renders are EAGER (every value, up front) while
+        # ansible-core templates a variable's value lazily at its USE:
+        # a `vars`-dict or top-level fact read inside a value this
+        # template never touches prints no deprecation in real (live-
+        # verified vs 2.21.6), so those reads are silenced here and
+        # re-detected on the parsed template for the names it actually
+        # reads (see #re_rendered_var_fact_origin /
+        # #re_rendered_var_vars_origin).
+        return VarSubstitutor.suppress_eager_scope_deprecations do
+          VariableSubstitutor::JinjaRenderer.prepare_hostvars(stored, substitutor, defer_unresolved: true, deferred_leaves: deferred_leaves)
+        end
+      end
+      value = stored
+      unless VarSubstitutor.resolved_var_name?(host_name, key)
+        begin
+          value = VarSubstitutor.suppress_eager_scope_deprecations do
+            VariableSubstitutor::JinjaRenderer.rerender_nested_templates(value, substitutor, defer_unresolved: true, deferred_leaves: deferred_leaves)
+          end
+        rescue Krikri::UndefinedVariableError
+          # A role default that references an undefined variable stays raw;
+          # only a template that actually uses it fails, like Ansible.
+        rescue ex : Krikri::PythonLookupRunner::LookupError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError
+          # Real templates a variable's value only when the template
+          # reads it, so a lookup this host cannot resolve is invisible
+          # to a render that never touches the variable (kpg issue
+          # #1531: a play-level `kpg_lookup_value: "{{ query('kpg_list') }}"`
+          # beside an ordinary template). The leaf still loads into the
+          # engine scope as a strict Undefined carrying the lookup's own
+          # message (see #engine_scope_value), so a template that DOES
+          # read it fails with real's wording instead of rendering the
+          # raw expression.
+          value = JSON::Any.new(UNDEFINED_LEAF_MARKER_OPEN + (ex.message || "lookup failed") + UNDEFINED_LEAF_MARKER_CLOSE)
+        rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
+          # Same laziness for an unknown filter in a variable's value
+          # (issue #1619: a play-level
+          # `kpg_expr_value: "{{ 'x' | kpg_multi('a', 'b') }}"`
+          # beside an ordinary template): real compiles the value only
+          # when the template reads it, so an untouched var can never
+          # fail the render. A read var still fails exactly as issue
+          # #709 pins - the marker's "Syntax error in template: ..."
+          # body becomes the strict Undefined's message in
+          # #engine_scope_value, which drives the same crash shape and
+          # var-definition Origin the eager path used to.
+          if (msg = ex.message) && msg.starts_with?("No filter named '")
+            value = JSON::Any.new(UNDEFINED_LEAF_MARKER_OPEN + TemplateSyntaxErrorText.wrap(msg) + UNDEFINED_LEAF_MARKER_CLOSE)
+          else
+            raise ex
+          end
+        end
+      end
+      # The scope value's own provenance: real tags every YAML-sourced
+      # value with its defining node, and a filter that deprecates its
+      # INPUT (from_yaml/from_yaml_all) prints that tag (see
+      # VarSubstitutor#opaque_value_origin).
+      VarSubstitutor.note_prepared_value(host_name, key, stored, value)
+      value
     end
 
     # Method-call `.join(` form that Jinja2 permits but Crinja's
