@@ -1,0 +1,28 @@
+# ryanlelek.sshd's "Remove Root SSH Configuration" (tasks/main.yml:11)
+# verbatim except for its path: the round host ran it with
+# /root/.ssh/authorized_keys bind-mounted by the benchmark harness, so the
+# recursive delete could not unlink that entry (EBUSY). A 0555 parent
+# produces the same failing syscall - an unlink of authorized_keys - without
+# needing a mount.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Staged /root/.ssh
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/root/.ssh"
+        state: directory
+        mode: 0755
+    - name: Staged authorized_keys
+      ansible.builtin.copy:
+        content: "ssh-ed25519 AAAA bench\n"
+        dest: "{{ playbook_dir }}/root/.ssh/authorized_keys"
+        mode: 0644
+    - name: Make authorized_keys unremovable
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/root/.ssh"
+        mode: 0555
+    - name: Remove Root SSH Configuration
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/root/.ssh"
+        state: absent

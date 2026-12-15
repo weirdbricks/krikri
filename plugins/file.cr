@@ -7,6 +7,7 @@ require "system/group"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/stat_fields"
 require "../src/krikri/plugin_helpers/file_attrs"
+require "../src/krikri/plugin_helpers/rmtree_errors"
 
 module Krikri
   # File plugin - manages files and file properties
@@ -1905,7 +1906,7 @@ module Krikri
           return PluginResult.new(
             changed: false,
             failed: true,
-            msg: "rmtree failed: #{rmtree_oserror_text(path, ex)}"
+            msg: "rmtree failed: #{RmtreeErrors.oserror_text(path, ex, RmtreeErrors.target_python_minor(@vars))}"
           )
         end
       else
@@ -2011,16 +2012,6 @@ module Krikri
       # os.walk's followlinks=False guard never recurses; treating an
       # unprobeable entry as a link keeps that guarantee.
       true
-    end
-
-    # shutil.rmtree's OSError text carries a plain (non-bytes) path repr,
-    # unlike os.unlink's b'...' one - live-verified vs ansible-core
-    # 2.21.5: "rmtree failed: [Errno 13] Permission denied: '/path'".
-    private def rmtree_oserror_text(path : String, ex : File::Error) : String
-      failing_path = ex.file || path
-      error = ex.os_error
-      return ex.message || "OSError" unless error
-      "[Errno #{error.value}] #{error.message}: '#{failing_path}'"
     end
 
     # Check if attributes need updating. Uses a raw `lstat` (not

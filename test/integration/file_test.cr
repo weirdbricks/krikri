@@ -1319,6 +1319,46 @@ describe "file plugin" do
         File.chmod(locked, 0o755)
       end
     end
+
+    # shutil.rmtree removes children relative to a directory descriptor, and
+    # the filename in its OSError comes from the TARGET interpreter's
+    # standard library: 3.12 hands the bare entry name to the syscall (issue
+    # #2942's real ubuntu 24.04 run reported 'authorized_keys'), while 3.13
+    # rewrites it to the failing frame's path (the parent directory here).
+    # A fake interpreter pins each shape without needing both Pythons.
+    it "names the failing rmtree entry the way the target's Python does" do
+      skip "root unlinks inside a 0555 parent" if PluginSpecHelper.running_as_root?
+
+      locked = tmp_path("rmtree-entry-locked")
+      path = File.join(locked, "ssh")
+      Dir.mkdir_p(path)
+      File.write(File.join(path, "authorized_keys"), "x")
+
+      begin
+        File.chmod(path, 0o555)
+
+        {"12" => "authorized_keys", "13" => path}.each do |minor, reported|
+          result = PluginSpecHelper.run("file", {"path" => path, "state" => "absent"},
+            {"ansible_python_interpreter" => fake_python(minor)})
+
+          result["failed"].as_bool.must_equal(true)
+          result["changed"].as_bool.must_equal(false)
+          result["msg"].as_s.must_equal(
+            "rmtree failed: [Errno 13] Permission denied: '#{reported}'")
+        end
+
+        File.exists?(File.join(path, "authorized_keys")).must_equal(true)
+      ensure
+        File.chmod(path, 0o755)
+      end
+    end
+
+    private def fake_python(minor : String) : String
+      path = tmp_path("python3-#{minor}-fake")
+      File.write(path, "#!/bin/sh\nprintf '3 #{minor}\\n'\n")
+      File.chmod(path, 0o755)
+      path
+    end
   end
 
   describe "owner/group" do
