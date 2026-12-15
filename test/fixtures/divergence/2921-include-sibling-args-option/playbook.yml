@@ -1,0 +1,8 @@
+# #2921 - an option supplied through a sibling `args:` on an include
+# directive is validated as part of the include's merged argument set, so
+# the unsupported `chdir` aborts the load exactly like an inline one.
+- hosts: testhost
+  gather_facts: false
+  tasks:
+    - include_tasks: a.yml
+      args: {chdir: /tmp}

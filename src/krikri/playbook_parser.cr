@@ -5385,6 +5385,7 @@ module Krikri
       # an "[ERROR]: ..." + Origin block and rc=4 before any play banner).
       file_rel = validate_task_include_options(
         written_directive_key(hash, "import_tasks"), import_value,
+        include_merged_args(import_value, hash, source_file, source_map, source_prefix, source_index),
         source_file, source_map, source_prefix, source_index)
       raise "import_tasks: missing a file path" unless file_rel
 
@@ -6444,12 +6445,15 @@ module Krikri
       # itself is only read at run time.
       if include_tasks_value = directive(task_hash, "include_tasks")
         include_tasks_written = written_directive_key(task_hash, "include_tasks")
+        include_tasks_args = include_merged_args(
+          include_tasks_value, task_hash, source_file, source_map, source_prefix, index)
         include_tasks_file = validate_task_include_options(
-          include_tasks_written, include_tasks_value,
+          include_tasks_written, include_tasks_value, include_tasks_args,
           source_file, source_map, source_prefix, index)
         raise "include_tasks: missing a file path" unless include_tasks_file
         include_tasks_task = parse_include_tasks(name || include_tasks_written, task_hash, include_tasks_file, play, file_dir,
-          include_file_native_value(include_tasks_value), source_file, source_map, source_prefix, index, handler)
+          include_file_native_value(include_tasks_args), source_file, source_map, source_prefix, index, handler,
+          include_tasks_args)
         include_tasks_task.has_explicit_name = !name.nil?
         include_tasks_task.written_action = include_tasks_written
         if source_map
@@ -6471,7 +6475,9 @@ module Krikri
       end
 
       if include_role_value = directive(task_hash, "include_role")
-        include_role_args = normalize_include_role_args(include_role_value, source_file, source_map, source_prefix, index)
+        include_role_args = include_role_merged_args(
+          normalize_include_role_args(include_role_value, source_file, source_map, source_prefix, index),
+          task_hash, source_file, source_map, source_prefix, index)
         include_role_task = parse_include_role(name, task_hash, written_directive_key(task_hash, "include_role"), include_role_args, play, file_dir, source_file: source_file, source_map: source_map, source_prefix: source_prefix, source_index: index, playbook_dir: playbook_dir)
         return include_role_task
       end
@@ -6501,7 +6507,9 @@ module Krikri
       end
 
       if import_role_value = directive(task_hash, "import_role")
-        import_role_args = normalize_include_role_args(import_role_value, source_file, source_map, source_prefix, index)
+        import_role_args = include_role_merged_args(
+          normalize_include_role_args(import_role_value, source_file, source_map, source_prefix, index),
+          task_hash, source_file, source_map, source_prefix, index)
         # Ansible's IncludeRole.load argument validation runs at playbook
         # load, BEFORE the static role-name resolution below (a bad
         # option or a missing name aborts the run with rc=4 even when
@@ -9867,12 +9875,88 @@ module Krikri
     # way to the fatal dump it prints when the file is missing
     # (`"include": 21`), so the value has to survive alongside the
     # stringified path the file is actually resolved from.
-    private def self.include_file_native_value(value : YAML::Any) : JSON::Any?
-      file_yaml = value.as_h? ? (value.as_h["_raw_params"]? || value.as_h["file"]?) : value
+    private def self.include_file_native_value(merged : Hash(String, YAML::Any)) : JSON::Any?
+      file_yaml = merged["_raw_params"]? || merged["file"]?
       return nil unless file_yaml
       case file_yaml.raw
       when Int64, Float64, Bool then JSON::Any.new(file_yaml.raw.as(Int64 | Float64 | Bool))
       end
+    end
+
+    # Ansible's ModuleArgsParser folds a task's sibling `args:` mapping into
+    # the directive's own argument set before ANY load-time validation reads
+    # it: `_normalize_parameters` seeds the result with the sibling's keys
+    # and then overwrites them with the directive's, so the directive wins
+    # and every other sibling key reaches TaskInclude.check_options /
+    # IncludeRole.load exactly as if it had been written inline. Without the
+    # merge krikri accepted options real refuses at load (`args: {chdir:
+    # ...}`) and reported "No file specified" for an include whose file came
+    # from `args:` (issue #2921, live-verified vs 2.21.6).
+    #
+    # The sibling's own shape is validated here too, because real parses it
+    # before the directive: a whole-template string becomes the
+    # `_variable_params` placeholder (which an include then refuses as an
+    # unknown option), an empty `args:` only deprecates, and anything else
+    # that is not a mapping fails the args keyword.
+    private def self.sibling_include_args(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Hash(String, YAML::Any)
+      merged = Hash(String, YAML::Any).new
+      sibling = task_hash["args"]?
+      return merged unless sibling
+      if dict = sibling.as_h?
+        dict.each { |key, value| merged[key.to_s] = value }
+      elsif sibling.raw.nil?
+        # Real warns "Ignoring empty task `args` keyword." (a deprecation,
+        # cosmetic tier) and loads as if the key were absent.
+      elsif (string_value = sibling.as_s?) && starts_and_ends_with_jinja_delimiters?(string_value)
+        merged["_variable_params"] = sibling
+      else
+        raise_include_args_keyword_error(source_file, source_map, source_prefix, source_index)
+      end
+      merged
+    end
+
+    # The directive's own arguments with the sibling `args:` folded in, for
+    # include_tasks:/import_tasks: (whose argument set is a plain mapping).
+    private def self.include_merged_args(value : YAML::Any, task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Hash(String, YAML::Any)
+      merged = sibling_include_args(task_hash, source_file, source_map, source_prefix, source_index)
+      if dict = value.as_h?
+        dict.each { |key, item| merged[key.to_s] = item }
+      elsif value.as_s?
+        # A free-form include's whole value is its `_raw_params` file.
+        merged["_raw_params"] = value
+      end
+      merged
+    end
+
+    # The same merge for include_role:/import_role:, whose arguments were
+    # already normalized into a mapping by normalize_include_role_args.
+    private def self.include_role_merged_args(role_args : Hash(YAML::Any, YAML::Any), task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Hash(YAML::Any, YAML::Any)
+      sibling = sibling_include_args(task_hash, source_file, source_map, source_prefix, source_index)
+      return role_args if sibling.empty?
+      merged = role_args.dup
+      sibling.each do |key, item|
+        yaml_key = YAML::Any.new(key)
+        merged[yaml_key] = item unless merged.has_key?(yaml_key)
+      end
+      merged
+    end
+
+    # Real's mod_args refusal for a sibling `args:` that is neither a
+    # mapping nor a whole template: the args VALUE's own Origin, then the
+    # exception's help text after a blank line (live-verified vs 2.21.6).
+    private def self.raise_include_args_keyword_error(source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
+      context = if (path = source_file) && (pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, source_index)}/args"))) && File.file?(path)
+                  if json_source_without_positions?(path)
+                    "Origin: #{File.expand_path(path)}"
+                  else
+                    ErrorBlock.origin_context(File.expand_path(path), pos[0], pos[1])
+                  end
+                end
+      node = ErrorBlock::Node.new(
+        "The value of the task `args` keyword is invalid.",
+        source_context: context,
+        help_text: "A mapping or template which resolves to a mapping is required.")
+      raise IncludeDirectiveError.new("[ERROR]: " + ErrorBlock.format_event(node))
     end
 
     # Ansible's TaskInclude.check_options (task_include.py), run at
@@ -9880,11 +9964,15 @@ module Krikri
     # Order mirrors the source exactly: unknown options, then the
     # file/_raw_params presence check, then `apply:` - so
     # `include_tasks: {apply: x}` reports "No file specified" first
-    # (live-verified). Returns the file path as a string, or nil when the
+    # (live-verified). `merged` is the directive's own argument set with the
+    # task's sibling `args:` already folded in (see #include_merged_args),
+    # because real validates THAT set: an option written through `args:` is
+    # refused exactly like an inline one, and a file supplied there counts
+    # (issue #2921). Returns the file path as a string, or nil when the
     # `file:` value is a non-scalar (list/mapping), which keeps this
     # engine's legacy soft-skipped path (real stringifies those into its
     # own file-not-found error; unmirrored).
-    private def self.validate_task_include_options(action : String, value : YAML::Any, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : String?
+    private def self.validate_task_include_options(action : String, value : YAML::Any, merged : Hash(String, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : String?
       # mod_args refuses a non-string, non-mapping free-form value
       # outright (`import_tasks: 5` - live-verified vs 2.19.11, rc=4).
       unless value.as_h? || value.as_s? || value.raw.nil?
@@ -9895,57 +9983,43 @@ module Krikri
         end
       end
 
-      file_yaml = nil
-      if dict = value.as_h?
-        arg_keys = dict.keys.map(&.to_s)
-        bad_opts = arg_keys.reject { |key| {"file", "_raw_params", "apply"}.includes?(key) }
-        unless bad_opts.empty?
-          raise_include_directive_error(
-            "Invalid options for #{action}: #{bad_opts.join(",")}",
-            true, source_file, source_map, source_prefix, source_index)
-        end
+      bad_opts = merged.keys.reject { |key| {"file", "_raw_params", "apply"}.includes?(key) }
+      unless bad_opts.empty?
+        raise_include_directive_error(
+          "Invalid options for #{action}: #{bad_opts.join(",")}",
+          true, source_file, source_map, source_prefix, source_index)
+      end
 
-        # Real: `task.args.get('_raw_params') || task.args.pop('file')` -
-        # an explicit _raw_params wins over file:.
-        file_yaml = dict["_raw_params"]? || dict["file"]?
-        unless include_arg_truthy?(file_yaml)
-          raise_include_directive_error(
-            "No file specified for #{action}",
-            true, source_file, source_map, source_prefix, source_index)
-        end
-
-        apply_yaml = dict["apply"]?
-        if apply_yaml
-          # Real: `apply_attrs and task.action not in C._ACTION_INCLUDE_
-          # TASKS` - that set contains only include_tasks variants, so
-          # apply: on import_tasks is refused outright even when it IS a
-          # dict (live-verified vs 2.19.11).
-          is_tasks_include = action.ends_with?("include_tasks")
-          if include_arg_truthy?(apply_yaml) && !is_tasks_include
-            raise_include_directive_error(
-              "Invalid options for #{action}: apply",
-              true, source_file, source_map, source_prefix, source_index)
-          elsif !apply_yaml.as_h?
-            raise_include_directive_error(
-              "Expected a dict for apply but got <class '#{include_arg_type_name(apply_yaml)}'> instead",
-              true, source_file, source_map, source_prefix, source_index)
-          end
-        end
-      elsif string_value = value.as_s?
-        if string_value.empty?
-          raise_include_directive_error(
-            "No file specified for #{action}",
-            true, source_file, source_map, source_prefix, source_index)
-        end
-        return string_value
-      else
-        # null free-form value: args = {} - "No file specified".
+      # Real: `if not task.args.get('_raw_params'): task.args['_raw_params']
+      # = task.args.pop('file', None)` - an explicit _raw_params wins over
+      # file:, and a falsy one (the empty string) falls through to the one
+      # the sibling `args:` supplied.
+      file_yaml = merged["_raw_params"]?
+      file_yaml = nil unless include_arg_truthy?(file_yaml)
+      file_yaml ||= merged["file"]?
+      unless file_yaml && include_arg_truthy?(file_yaml)
         raise_include_directive_error(
           "No file specified for #{action}",
           true, source_file, source_map, source_prefix, source_index)
       end
 
-      return nil unless file_yaml
+      if apply_yaml = merged["apply"]?
+        # Real: `apply_attrs and task.action not in C._ACTION_INCLUDE_
+        # TASKS` - that set contains only include_tasks variants, so
+        # apply: on import_tasks is refused outright even when it IS a
+        # dict (live-verified vs 2.19.11).
+        is_tasks_include = action.ends_with?("include_tasks")
+        if include_arg_truthy?(apply_yaml) && !is_tasks_include
+          raise_include_directive_error(
+            "Invalid options for #{action}: apply",
+            true, source_file, source_map, source_prefix, source_index)
+        elsif !apply_yaml.as_h?
+          raise_include_directive_error(
+            "Expected a dict for apply but got <class '#{include_arg_type_name(apply_yaml)}'> instead",
+            true, source_file, source_map, source_prefix, source_index)
+        end
+      end
+
       case raw = file_yaml.raw
       when String  then raw
       when Int64   then raw.to_s
@@ -11052,7 +11126,7 @@ module Krikri
       end
     end
 
-    private def self.parse_include_tasks(name : String, task_hash : Hash(YAML::Any, YAML::Any), file_rel : String, play : Play, file_dir : String, include_file_native : JSON::Any? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false) : Task
+    private def self.parse_include_tasks(name : String, task_hash : Hash(YAML::Any, YAML::Any), file_rel : String, play : Play, file_dir : String, include_file_native : JSON::Any? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false, merged_args : Hash(String, YAML::Any)? = nil) : Task
       # A handler's include_tasks: is real's HandlerTaskInclude, so its
       # attribute refusals name that class (live-verified vs 2.21.6:
       # `static:` on a handler include_tasks: prints
@@ -11063,7 +11137,10 @@ module Krikri
       task.include_file = file_rel
       task.include_file_native = include_file_native
       task.include_file_dir = file_dir
-      parse_include_apply(task, directive(task_hash, "include_tasks").try(&.as_h?).try(&.["apply"]?), source_file, source_map, source_prefix, source_index, written_directive_key(task_hash, "include_tasks"))
+      # The apply: real honors is the merged one: a sibling
+      # `args: {apply: ...}` takes effect on the included tasks exactly
+      # like an inline apply: (issue #2921).
+      parse_include_apply(task, merged_args.try(&.["apply"]?), source_file, source_map, source_prefix, source_index, written_directive_key(task_hash, "include_tasks"))
 
       parse_common_task_attributes(task, task_hash, play, handler ? "HandlerTaskInclude" : "TaskInclude", source_file, source_map, source_prefix, source_index)
       apply_become_keywords(task, task_hash, play)
