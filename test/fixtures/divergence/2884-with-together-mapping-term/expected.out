@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [get file stat of local sql-dump file to be able to perform a check in the following task] ***
+skipping: [localhost] => (item={}) 
+skipping: [localhost]
+
+TASK [Copy database dump file] *************************************************
+skipping: [localhost] => (item=[None, {'changed': False, 'failed': False, 'skipped': True, 'skip_reason': 'Conditional result was False', 'false_condition': 'mysql_import_dumps | length > 0', 'ansible_loop_var': 'item', 'item': {}}]) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+

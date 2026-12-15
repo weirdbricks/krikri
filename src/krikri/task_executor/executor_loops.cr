@@ -789,16 +789,18 @@ module Krikri
         # Only the DIRECT scalar forms (`with_nested: "{{ var }}"` /
         # `with_together: "{{ var }}"`) still reach here - the array forms
         # are routed to resolve_loop_nested/resolve_loop_together by the
-        # parser. Each resolved TERM is itself the sequence that gets
+        # parser. LoopResolver.source_terms splits the rendered source into
+        # lookup TERMS, and each term is itself the sequence that gets
         # iterated (see LoopResolver.source_term_elements): a string term
         # contributes one element per CHARACTER, live-verified against
         # ansible-core 2.19.11 (`with_nested: "{{ combos }}"` and
         # `with_together: "{{ combos }}"` over ["cd", [1]] yield [c,1]/[d,1]
-        # and [c,1]/[d,None], same as the literal array form).
-        lists = loop_source_terms(value).map { |entry| loop_source_terms(entry) }
+        # and [c,1]/[d,None], same as the literal array form), and a mapping
+        # term contributes its keys (issue #2884).
+        lists = LoopResolver.source_terms(value).map { |entry| loop_source_terms(entry) }
         LoopResolver.with_nested(lists)
       when "with_together"
-        lists = loop_source_terms(value).map { |entry| loop_source_terms(entry) }
+        lists = LoopResolver.source_terms(value).map { |entry| loop_source_terms(entry) }
         LoopResolver.with_together(lists)
       when "with_indexed_items"
         list = value.as_a?

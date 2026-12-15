@@ -1,0 +1,41 @@
+---
+# Issue #2884: a with_together:/with_nested: term that is a MAPPING iterates
+# its KEYS. fourforbusiness.mysql-prepare-db defaults both dump variables to
+# `{ }`, so these dump-file tasks' with_together: sources are one empty
+# mapping and the previous task's registered `results` list. Real iterates the
+# mapping's keys (an empty mapping contributes no elements at all), so
+# zip_longest pads that column with None and the task skips with
+# `item=[None, {...}]`; this engine used to hand the mapping itself over as one
+# element and print `item=[{}, {...}]`. The tasks and vars are the role's,
+# verbatim.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    remote_tmp_folder: /tmp
+    local_dump_folder: dumps/
+    mysql_import_dumps: { }
+  tasks:
+    # get file stats
+    - name: get file stat of local sql-dump file to be able to perform a check in the following task
+      stat:
+        path: "{{ local_dump_folder }}{{ item.filename }}"
+      register: db_dump_files_local
+      with_items: "{{ mysql_import_dumps }}"
+      when:
+        - mysql_import_dumps | length > 0
+      tags: mysql-import
+
+    # Copy database dump file to remote host
+    - name: Copy database dump file
+      copy:
+        src: "{{ local_dump_folder }}{{ item.0.filename }}"
+        dest: "{{ remote_tmp_folder }}"
+        force: false
+      with_together:
+        - "{{ mysql_import_dumps }}"
+        - "{{ db_dump_files_local.results }}"
+      when:
+        - mysql_import_dumps | length > 0
+        - item.1.stat.exists
+      register: copy_sql_dumps
+      tags: mysql-import

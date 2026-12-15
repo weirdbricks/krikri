@@ -19,18 +19,38 @@ module Krikri
       end
     end
 
+    # The lookup TERMS one with_nested:/with_together: source contributes:
+    # a list source is already its own term sequence, because ansible's
+    # listify_lookup_plugin_terms hands a list through unchanged, while
+    # every other value is ONE term that source_term_elements below then
+    # iterates. A mapping source is therefore one term (whose keys are its
+    # elements), not one term per key.
+    def self.source_terms(value : JSON::Any) : Array(JSON::Any)
+      if list = value.as_a?
+        list
+      else
+        [value]
+      end
+    end
+
     # The element list ONE with_nested:/with_together: term contributes:
-    # a list term contributes its own elements, a STRING term contributes
-    # one element per CHARACTER (Ansible's nested/together lookups
-    # iterate each term directly as a sequence, live-verified against
-    # ansible-core 2.19.11: `with_nested: [cd, [1]]` yields [c,1] then
-    # [d,1], `with_together: [cd, [1]]` yields [c,1] then [d,None]), and
-    # any other scalar contributes itself once. Non-string scalars are a
-    # deliberate divergence: real hard-fails them ("'_AnsibleTaggedInt'
-    # object is not iterable"), kept here as a one-element list.
+    # a list term contributes its own elements, a MAPPING term contributes
+    # its KEYS (Python iterates a dict's keys, so an empty mapping - the
+    # `mysql_import_dumps: { }` default of fourforbusiness.mysql-prepare-
+    # db - contributes NO elements and zip_longest pads it with None,
+    # live-verified against ansible-core 2.21.6: `with_together: [{a: 1,
+    # b: 2}, [x, y]]` yields [a,x] then [b,y]), a STRING term contributes
+    # one element per CHARACTER (the same live run: `with_nested: [cd,
+    # [1]]` yields [c,1] then [d,1], `with_together: [cd, [1]]` yields
+    # [c,1] then [d,None]), and any other scalar contributes itself once.
+    # Non-string scalars are a deliberate divergence: real hard-fails them
+    # ("'_AnsibleTaggedInt' object is not iterable"), kept here as a
+    # one-element list.
     def self.source_term_elements(value : JSON::Any) : Array(JSON::Any)
       if list = value.as_a?
         list
+      elsif hash = value.as_h?
+        hash.keys.map { |key| JSON::Any.new(key) }
       elsif str = value.as_s?
         str.chars.map { |char| JSON::Any.new(char.to_s) }
       else
