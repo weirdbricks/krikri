@@ -1,0 +1,25 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [provizanta.bind : configure zones] ***************************************
+[ERROR]: Task failed: access to attribute '__class__' of '_AnsibleTaggedStr' object is unsafe.
+
+Task failed.
+Origin: <WORK>/roles/provizanta.bind/tasks/main.yml:3:3
+
+1 ---
+2
+3 - name: configure zones
+    ^ column 3
+
+<<< caused by >>>
+
+access to attribute '__class__' of '_AnsibleTaggedStr' object is unsafe.
+Origin: <WORK>/roles/provizanta.bind/templates/named.conf.options.j2
+
+failed: [localhost] (item={'src': 'named.conf.options.j2', 'dest': 'named.conf.options'}) => {"ansible_loop_var": "item", "changed": false, "item": {"dest": "named.conf.options", "src": "named.conf.options.j2"}, "msg": "Task failed: access to attribute '__class__' of '_AnsibleTaggedStr' object is unsafe."}
+changed: [localhost] => (item={'src': 'named.conf.local.j2', 'dest': 'named.conf.local'})
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

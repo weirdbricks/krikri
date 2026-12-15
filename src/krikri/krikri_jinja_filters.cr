@@ -1,5 +1,6 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
+require "./attribute_miss_wording"
 require "./plugin_failure"
 require "./variable_substitutor/filter_core"
 require "./ipaddr_core"
@@ -3076,7 +3077,7 @@ module Krikri
           next found
         end
         missing = KrikriJinja::StrictUndefined.new(name, chainable: true)
-        missing.hint = "object of type '#{attr_operand_type_name(operand_raw)}' has no attribute '#{name}'"
+        missing.hint = Krikri::AttributeMissWording.attribute_miss_wording(attr_operand_type_name(operand_raw), name)
         KrikriJinja::AnyValue.new(missing)
       end
     end

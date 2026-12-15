@@ -1,4 +1,5 @@
 require "json"
+require "../attribute_miss_wording"
 require "../bigint_json"
 require "../param_sentinels"
 require "../py_dump"
@@ -1358,7 +1359,7 @@ module Krikri
       # Crystal's own `{"a" => JSON::Any(1)}` inspect form. The marker
       # surfaces the text verbatim.
       def self.extract_miss_message(label : String, key : JSON::Any) : String
-        "object of type '#{label}' has no attribute #{ResultDisplay.python_repr(key)}"
+        AttributeMissWording.attribute_miss_repr_wording(label, ResultDisplay.python_repr(key))
       end
 
       # Python type name of a JSON node, for the miss wording.

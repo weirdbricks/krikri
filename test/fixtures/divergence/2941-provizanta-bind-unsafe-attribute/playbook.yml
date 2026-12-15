@@ -1,0 +1,13 @@
+---
+# provizanta.bind's `configure zones` task verbatim (become/notify/group/
+# validate stripped: they are host state the scratch replay has none of). The
+# role's own defaults are kept; the two directories they name are pointed at
+# the scratch tree so the loop's file writes stay inside it.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    dns_zone_dir: "{{ playbook_dir }}/zones"
+    dns_config_dir: "{{ playbook_dir }}"
+  roles:
+    - provizanta.bind
