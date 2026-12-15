@@ -110,6 +110,68 @@ describe "omit" do
     output.must_include("\"msg\": {\n        \"a\": 1\n    }")
   end
 
+  it "drops an omit member out of a literal container and keeps the container typed" do
+    # ansible's template finalizer drops every container member that is
+    # the Omit singleton (_finalize_dict/_finalize_list in _jinja_bits.py,
+    # "Other occurrences of Omit will simply drop out of containers"), so
+    # the key/member vanishes and the container keeps its type. krikri
+    # used to leave `dropped: ""` inside a debug msg container, degrade
+    # the set_fact mapping to the flat JSON STRING (the sentinel forced
+    # the whole param back to plain substitution) and keep the "" in a
+    # msg list (issue #2906).
+    code, output = run_omit(<<-YAML)
+        - name: msg container
+          ansible.builtin.debug:
+            msg:
+              kept: yes
+              dropped: "{{ v_omit }}"
+        - name: fact container
+          ansible.builtin.set_fact:
+            cfg:
+              kept: yes
+              dropped: "{{ v_omit }}"
+        - ansible.builtin.debug:
+            var: cfg
+        - name: msg list
+          ansible.builtin.debug:
+            msg:
+              - a
+              - "{{ v_omit }}"
+      YAML
+    code.must_equal(0)
+    output.wont_include("__crystal_ansible_omit__")
+    output.wont_include("\"dropped\"")
+    output.must_include("\"msg\": {\n        \"kept\": true\n    }")
+    # A real mapping, not the JSON text the sentinel used to force.
+    output.must_include("\"cfg\": {\n        \"kept\": true\n    }")
+    output.must_include("\"msg\": [\n        \"a\"\n    ]")
+  end
+
+  it "removes an omit member from a list-typed module argument" do
+    # A flat scalar list travels the comma-joined wire, so an omitted
+    # member used to leave an empty token that Python's `str.split(',')`
+    # turned into a real (invalid) member - the `find` warning about the
+    # '' path, which real never prints. The parse-time member record
+    # (LiteralParam#members) is what lets the executor drop just the
+    # member; a STRING argument carrying the same text keeps real's empty
+    # split member (issue #2906).
+    code, output = run_omit(<<-YAML)
+        - name: list argument
+          ansible.builtin.find:
+            paths:
+              - /tmp
+              - "{{ v_omit }}"
+            patterns: krikri-omit-2906-no-such-file
+          register: found
+        - ansible.builtin.debug:
+            var: found.matched
+      YAML
+    code.must_equal(0)
+    output.wont_include("__crystal_ansible_omit__")
+    output.wont_include("is not a directory")
+    output.must_include("\"found.matched\": 0")
+  end
+
   it "does not swallow genuinely falsy values alongside it" do
     # "", 0 and false are real values Ansible keeps - only omit
     # goes. A reject that tested truthiness instead of identity would
