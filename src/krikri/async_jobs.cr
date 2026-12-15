@@ -1,5 +1,11 @@
 require "json"
 require "./ansible_config"
+# AsyncJobs#python_repr_string delegates the escaping to ResultDisplay, so
+# the dependency has to be declared here: ResultDisplay requires this file,
+# and an entry point that reaches async_jobs first (a spec requiring one
+# plugin helper, a bare `crystal build plugins/...`) would otherwise fail
+# to compile with "undefined constant ResultDisplay".
+require "./task_executor/result_display"
 
 module Krikri
   # AsyncJobs - shared job-status-file conventions for async:/poll:/

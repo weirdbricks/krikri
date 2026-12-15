@@ -1,0 +1,31 @@
+# Every gather_subset element is validated, including the empty token
+# `check_type_list` keeps (issue #2897): "" / [""] / "network," all reach
+# get_collector_names as the empty subset and fail the fact module.
+- name: setup rejects an empty gather_subset token
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: gather with an empty subset string
+      setup:
+        gather_subset: ""
+      register: empty_string
+      ignore_errors: true
+    - name: show the empty-string result
+      ansible.builtin.debug:
+        var: empty_string
+    - name: gather with an empty subset list element
+      setup:
+        gather_subset: [""]
+      register: empty_element
+      ignore_errors: true
+    - name: show the empty-element result
+      ansible.builtin.debug:
+        var: empty_element
+    - name: gather with a trailing empty field
+      setup:
+        gather_subset: "network,"
+      register: trailing_comma
+      ignore_errors: true
+    - name: show the trailing-comma result
+      ansible.builtin.debug:
+        var: trailing_comma
