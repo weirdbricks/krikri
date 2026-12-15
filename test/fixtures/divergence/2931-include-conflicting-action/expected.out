@@ -1,0 +1,8 @@
+[ERROR]: conflicting action statements: include_tasks, apply
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - include_tasks: a.yml
+        ^ column 7
+

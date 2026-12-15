@@ -2897,6 +2897,26 @@ module Krikri
       keys
     end
 
+    # Keys ansible's ModuleArgsParser treats as task attributes even though
+    # SPECIAL_KEYS does not list them: mod_args adds `static:` (the pre-2.0
+    # include hint) and both directive keys to Task/Handler's own field
+    # attributes, and `loop_with:` is a Task field attribute too.
+    NON_ACTION_TASK_KEYS = Set{"static", "loop_with", "action", "local_action"}
+
+    # The include/import family's own directive keys, in every spelling
+    # #directive accepts. Unlike every other SPECIAL_KEYS entry these ARE the
+    # task's action for ansible's ModuleArgsParser, so a stray sibling key
+    # beside one of them is that parser's "conflicting action statements"
+    # rather than the include class's own attribute refusal (issue #2931).
+    INCLUDE_DIRECTIVE_KEYS = begin
+      keys = Set{"include_tasks", "include_role", "import_tasks", "import_role"}
+      keys.to_a.each do |k|
+        keys.add("ansible.builtin.#{k}")
+        keys.add("ansible.legacy.#{k}")
+      end
+      keys
+    end
+
     # Raises UnresolvedModuleError for the tombstoned-removed hard-stop
     # shape - with Ansible's own exact wording for that name (the
     # generic couldn't-resolve text, or the collection's own specific
@@ -4996,6 +5016,7 @@ module Krikri
         # non-mapping stays a parse failure exactly as before.
         next if task_yaml.raw.nil?
         begin
+          raise_include_conflicting_action(task_yaml, source_file, source_map, source_prefix, index)
           if imported = try_parse_import_tasks(task_yaml, play, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, index, handler)
             tasks.concat(imported)
           else
@@ -10764,6 +10785,82 @@ module Krikri
           source_file, source_map, pos)
       end
       raise InvalidIncludeAttributeError.new(key_str, kind, render)
+    end
+
+    # ansible's load_list_of_tasks runs
+    # `ModuleArgsParser(task_ds).parse(skip_action_validation=True)` on every
+    # non-block task BEFORE it builds the include/import class
+    # (helpers.py:118-121, live-verified vs 2.21.6, issue #2931). With that
+    # flag every key that is not a Task/Handler field attribute and does not
+    # start with `with_` is an action candidate, so a second one beside an
+    # include_tasks:/include_role:/import_tasks:/import_role: is
+    # "conflicting action statements: <first>, <second>" in task-key order -
+    # never that directive's own "'x' is not a valid attribute for a
+    # TaskInclude" refusal, and never a silently ignored extra key. It also
+    # runs before TaskInclude.check_options and the static:/loop_with: field
+    # validation, so `import_tasks:` + `static:`/`loop_with:`/`chdir:` +
+    # `apply:` reports the CONFLICT.
+    #
+    # krikri dispatches the include family before #parse_task's generic module
+    # walk (which is this same conflict check for ordinary tasks), so the
+    # family needs this replay of it.
+    private def self.raise_include_conflicting_action(yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : Nil
+      hash = yaml.as_h?
+      return unless hash
+      # A block dict never reaches mod_args - helpers.py hands it straight to
+      # Block.load, whose own attribute validation answers for stray keys.
+      return if hash.has_key?("block")
+      return unless hash.each_key.any? { |key| INCLUDE_DIRECTIVE_KEYS.includes?(key.to_s) }
+
+      # mod_args resolves an action:/local_action: directive BEFORE walking the
+      # keys, so it leads the message by its MODULE name, not `action`
+      # (real: "conflicting action statements: debug, include_tasks").
+      action = hash["action"]?.try { |value| old_style_directive_action(value) } ||
+               hash["local_action"]?.try { |value| old_style_directive_action(value) }
+
+      hash.each do |key, value|
+        key_str = key.to_s
+        # Field attributes are never action candidates; with_* keys are loop
+        # keywords.
+        next if NON_ACTION_TASK_KEYS.includes?(key_str)
+        include_directive = INCLUDE_DIRECTIVE_KEYS.includes?(key_str)
+        next unless include_directive || (!SPECIAL_KEYS.includes?(key_str) && !key_str.starts_with?("with_"))
+        if chosen = action
+          message = "conflicting action statements: #{chosen}, #{key_str}"
+          raise ConflictingActionStatementsError.new(message,
+            origin_error_render(message, source_file, source_map,
+              task_source_prefix(source_prefix, index)))
+        end
+        # A stray key written BEFORE the directive is the action itself, so
+        # mod_args type-checks its value: `foo: yes` is "unexpected parameter
+        # type in action: <class 'bool'>", not a conflict (#parse_task's module
+        # walk has the same rule). The directive's own value is left to the
+        # include argument validation.
+        if !include_directive && (class_name = unexpected_meta_param_type(value))
+          message = "unexpected parameter type in action: <class '#{class_name}'>"
+          raise MetaActionTypeError.new(origin_error_render(message, source_file, source_map,
+            task_source_prefix(source_prefix, index)))
+        end
+        action = key_str
+      end
+    end
+
+    # An old-style action:/local_action: directive's module name as mod_args
+    # splits it (`<module> [k=v ...]`, or the mapping form's module:), which
+    # is what a conflict message names. The raw string is split, never
+    # rendered, so a templated name stays literal there too.
+    private def self.old_style_directive_action(value : YAML::Any) : String?
+      text = value.as_s?
+      if text.nil? && (mapping = value.as_h?)
+        text = mapping["module"]?.try(&.as_s?)
+      end
+      return nil unless text
+      stripped = text.strip
+      return nil if stripped.empty?
+      token = stripped[/\A(?:[^\s{]|\{\{.*?\}\})+/]?
+      return token if token && !token.empty?
+      first = stripped.split(/\s+/, 2)[0]?
+      first && !first.empty? ? first : nil
     end
 
     private def self.allowed_include_key?(key_str : String, directive_key : String, kind : String) : Bool

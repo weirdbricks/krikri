@@ -110,4 +110,83 @@ describe "conflicting action statement detection" do
     play.tasks[0].module_name.must_equal("ansible.builtin.uri")
     play.tasks[0].params["timeout"].to_s.includes?("5").must_equal(true)
   end
+
+  # Issue #2931: ansible's helpers.load_list_of_tasks runs
+  # ModuleArgsParser(skip_action_validation=True) on every task BEFORE it
+  # builds the include/import class, so a stray sibling key beside one is
+  # this SAME conflict - never the include's own "'x' is not a valid
+  # attribute for a TaskInclude" refusal, and never a silently ignored key.
+  describe "on include and import tasks (issue #2931)" do
+    it "refuses a sibling apply: on include_tasks:" do
+      content = "---\n- name: p\n  hosts: web1\n  tasks:\n    - include_tasks: a.yml\n      apply:\n        tags: applied\n"
+      ex = assert_raises(Krikri::ConflictingActionStatementsError) do
+        Krikri::PlaybookParser.parse_string(content)
+      end
+      ex.message.must_equal("conflicting action statements: include_tasks, apply")
+    end
+
+    it "refuses a sibling apply: on import_tasks: instead of running the import" do
+      content = "---\n- name: p\n  hosts: web1\n  tasks:\n    - import_tasks: a.yml\n      apply:\n        tags: applied\n"
+      ex = assert_raises(Krikri::ConflictingActionStatementsError) do
+        Krikri::PlaybookParser.parse_string(content)
+      end
+      ex.message.must_equal("conflicting action statements: import_tasks, apply")
+    end
+
+    it "refuses an unknown sibling key on import_role:" do
+      content = "---\n- name: p\n  hosts: web1\n  tasks:\n    - import_role:\n        name: r1\n      foo: bar\n"
+      ex = assert_raises(Krikri::ConflictingActionStatementsError) do
+        Krikri::PlaybookParser.parse_string(content)
+      end
+      ex.message.must_equal("conflicting action statements: import_role, foo")
+    end
+
+    it "refuses a second include directive, named in task-key order" do
+      content = "---\n- name: p\n  hosts: web1\n  tasks:\n    - include_tasks: a.yml\n      import_tasks: a.yml\n"
+      ex = assert_raises(Krikri::ConflictingActionStatementsError) do
+        Krikri::PlaybookParser.parse_string(content)
+      end
+      ex.message.must_equal("conflicting action statements: include_tasks, import_tasks")
+    end
+
+    it "names a legacy local_action: by its module, ahead of the include" do
+      content = "---\n- name: p\n  hosts: web1\n  tasks:\n    - include_tasks: a.yml\n      local_action: debug msg=x\n"
+      ex = assert_raises(Krikri::ConflictingActionStatementsError) do
+        Krikri::PlaybookParser.parse_string(content)
+      end
+      ex.message.must_equal("conflicting action statements: debug, include_tasks")
+    end
+
+    it "reports the conflict before the static: attribute refusal" do
+      content = "---\n- name: p\n  hosts: web1\n  tasks:\n    - import_tasks: a.yml\n      static: no\n      apply:\n        tags: applied\n"
+      ex = assert_raises(Krikri::ConflictingActionStatementsError) do
+        Krikri::PlaybookParser.parse_string(content)
+      end
+      ex.message.must_equal("conflicting action statements: import_tasks, apply")
+    end
+
+    it "reports the conflict before the loop_with: type check" do
+      content = "---\n- name: p\n  hosts: web1\n  tasks:\n    - import_tasks: a.yml\n      loop_with:\n        - 1\n      apply:\n        tags: applied\n"
+      ex = assert_raises(Krikri::ConflictingActionStatementsError) do
+        Krikri::PlaybookParser.parse_string(content)
+      end
+      ex.message.must_equal("conflicting action statements: import_tasks, apply")
+    end
+
+    it "refuses a sibling apply: on a handler's include_tasks:" do
+      content = "---\n- name: p\n  hosts: web1\n  gather_facts: false\n  handlers:\n    - include_tasks: a.yml\n      apply:\n        tags: applied\n  tasks:\n    - debug: msg=hi\n"
+      ex = assert_raises(Krikri::ConflictingActionStatementsError) do
+        Krikri::PlaybookParser.parse_string(content)
+      end
+      ex.message.must_equal("conflicting action statements: include_tasks, apply")
+    end
+
+    it "keeps the supported mapping spelling of apply: on include_tasks:" do
+      # include_tasks: {file: ..., apply: ...} is the form real accepts - the
+      # apply: is an option of the directive, not a task-key sibling.
+      content = "---\n- name: p\n  hosts: web1\n  tasks:\n    - include_tasks:\n        file: a.yml\n        apply:\n          tags: applied\n"
+      task = Krikri::PlaybookParser.parse_string(content).plays[0].tasks[0]
+      task.module_name.must_equal("_include_tasks")
+    end
+  end
 end
