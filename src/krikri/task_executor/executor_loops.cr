@@ -11,11 +11,17 @@ module Krikri
     # VarSubstitutor#emit_loop_item_fact_deprecation).
     WHOLE_ITEM_PATH = [] of String
 
+    # with_file: (its contents are the items) and a deferred with_dict:
+    # source carry their loop in fields of their own, so a `with_file:`/
+    # `with_dict: <scalar>` include_tasks: must count as looped here too or
+    # the linear dispatcher routes it to the one-shot include path (issue
+    # #2920).
     private def task_has_loop?(task : Task) : Bool
       !task.loop_items.nil? || !task.loop_fileglob.nil? || !task.loop_first_found.nil? ||
         !task.loop_template.nil? || !task.loop_flattened.nil? || !task.loop_subelements_list.nil? ||
         !task.loop_nested_sources.nil? || !task.loop_together_sources.nil? || !task.loop_filetree.nil? ||
-        !task.loop_lookup_plugin.nil? || !task.loop_sequence_terms.nil? || !task.loop_sequence_type_error.nil?
+        !task.loop_lookup_plugin.nil? || !task.loop_sequence_terms.nil? || !task.loop_sequence_type_error.nil? ||
+        !task.loop_file.nil? || !task.loop_dict_terms.nil?
     end
 
     # with_sequence: is a query() over the sequence lookup, resolved per

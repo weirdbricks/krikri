@@ -1,0 +1,9 @@
+# The issue's own repro: a dynamic include_tasks: line carrying a legacy
+# with_dict: keyword must loop once per lookup result, the way ansible's
+# TaskInclude (a Task) does - krikri used to run the include once with
+# `item` unbound.
+- hosts: testhost
+  gather_facts: false
+  tasks:
+    - include_tasks: a.yml
+      with_dict: {a: b, c: d}

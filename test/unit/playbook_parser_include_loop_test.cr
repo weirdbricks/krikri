@@ -1,0 +1,92 @@
+require "../minitest_helper"
+require "../../src/krikri/playbook_parser"
+
+# Issue #2920: a dynamic include_tasks:/include_role: line carrying a
+# legacy with_<lookup>: keyword loops once per lookup result in real
+# ansible, exactly like a module task does (TaskInclude/IncludeRole ARE
+# Tasks there, so they carry the same loop attributes). krikri's include
+# parsers used to know only loop:/with_items:/with_list:/with_first_found:/
+# with_subelements: and silently dropped every other keyword, running the
+# include ONCE with `item` unbound.
+describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
+  private def include_task(task_yaml : String) : Krikri::Task
+    body = task_yaml.strip.lines.map { |line| "      #{line}" }.join("\n")
+    playbook = Krikri::PlaybookParser.parse_string(
+      "- name: include loop play\n  hosts: all\n  gather_facts: false\n  tasks:\n#{body}\n")
+    playbook.plays[0].tasks[0]
+  end
+
+  it "loops include_tasks over with_dict" do
+    task = include_task(<<-YAML)
+      - include_tasks: a.yml
+        with_dict: {a: b, c: d}
+      YAML
+    (task.loop_items || [] of JSON::Any).map(&.to_json).must_equal([
+      %({"key":"a","value":"b"}),
+      %({"key":"c","value":"d"}),
+    ])
+  end
+
+  it "keeps with_file on include_tasks" do
+    task = include_task(<<-YAML)
+      - include_tasks: a.yml
+        with_file: /tmp/one.txt
+      YAML
+    task.loop_file.must_equal(["/tmp/one.txt"])
+  end
+
+  it "keeps with_fileglob on include_tasks" do
+    task = include_task(<<-YAML)
+      - include_tasks: a.yml
+        with_fileglob: /tmp/*.txt
+      YAML
+    task.loop_fileglob.must_equal(["/tmp/*.txt"])
+  end
+
+  it "loops include_tasks over with_together" do
+    task = include_task(<<-YAML)
+      - include_tasks: a.yml
+        with_together:
+          - [1, 2]
+          - [3, 4]
+      YAML
+    (task.loop_items || [] of JSON::Any).map(&.to_json).must_equal(["[1,3]", "[2,4]"])
+  end
+
+  it "keeps with_flattened sources on include_tasks" do
+    task = include_task(<<-YAML)
+      - include_tasks: a.yml
+        with_flattened:
+          - [1, 2]
+          - [3]
+      YAML
+    (task.loop_flattened || [] of JSON::Any).map(&.to_json).must_equal(["[1,2]", "[3]"])
+  end
+
+  it "keeps with_filetree on include_tasks" do
+    task = include_task(<<-YAML)
+      - include_tasks: a.yml
+        with_filetree: /tmp/tree
+      YAML
+    task.loop_filetree.must_equal(["/tmp/tree"])
+  end
+
+  it "loops include_role over with_dict" do
+    task = include_task(<<-YAML)
+      - include_role:
+          name: r1
+        with_dict: {a: b}
+      YAML
+    (task.loop_items || [] of JSON::Any).map(&.to_json).must_equal([%({"key":"a","value":"b"})])
+  end
+
+  it "keeps with_first_found on include_role" do
+    task = include_task(<<-YAML)
+      - include_role:
+          name: r1
+        with_first_found:
+          - a.yml
+      YAML
+    task.loop_first_found.must_equal(["a.yml"])
+  end
+end
