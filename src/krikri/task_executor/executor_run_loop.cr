@@ -6,6 +6,7 @@ require "../plugin_helpers/module_crash_wording"
 require "../plugin_helpers/script_pty_capture"
 require "../module_utils_deprecations"
 require "../connection_types"
+require "../shell_type_setting"
 require "../interpreter_not_found"
 require "../unknown_error_refill"
 require "../template_syntax_error_text"
@@ -1664,6 +1665,20 @@ module Krikri
     # its daemon, exactly as it scopes its fiber.
     private def daemon_scope_for(host : Host, exec_host : Host) : String?
       exec_host.name == host.name ? nil : host.name
+    end
+
+    # The task failure a bad effective `ansible_shell_type` produces, or nil
+    # when the connection can be built. Real resolves the type through its
+    # shell plugin loader for EVERY connection (see ShellTypeSetting), so this
+    # is transport-independent - only "sh" is something this engine can run.
+    #
+    # SSM is excluded deliberately: its own Windows gate
+    # (SsmSettings#windows_target?) already refuses a powershell/cmd shell
+    # with the documented AWS-SSM message, and a second, different failure
+    # for the same setting would replace that message for no gain.
+    private def shell_plugin_failure_message(dispatch_vars : Hash(String, JSON::Any)) : String?
+      return nil if ConnectionTypes.ssm?(dispatch_vars["ansible_connection"]?.try(&.as_s?) || "")
+      ShellTypeSetting.refusal_message(dispatch_vars["ansible_shell_type"]?)
     end
 
     # The vars that select the Python a module runs under (issue #1005):
@@ -3589,6 +3604,15 @@ module Krikri
         return keyword_failure_json(ex, task)
       end
 
+      # Same connection-time shell-plugin failure the solo path reports
+      # (see execute_task_once): a batched member whose ansible_shell_type
+      # names no plugin must fail like real's connection construction
+      # instead of being shipped over the batch script's ssh transport
+      # (issue #2879).
+      if message = shell_plugin_failure_message(vars_context)
+        return JSON.parse({"changed" => false, "failed" => true, "msg" => message}.to_json)
+      end
+
       # The gather_facts action's own `parallel:` conversion runs inside the
       # action plugin, i.e. after the become: keyword check and before any
       # fact module - see gather_facts_parallel_failure.
@@ -4646,6 +4670,21 @@ module Krikri
         resolve_task_become(task, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
         return keyword_failure_json(ex, task)
+      end
+
+      # Real builds a shell plugin for every task's connection before the
+      # action plugin is even resolved (ansible/plugins/connection/
+      # __init__.py -> get_shell_plugin), so an ansible_shell_type naming
+      # no plugin fails the task - a debug: task included, since it makes
+      # a connection too - while arg finalization's failure above still
+      # comes first. This engine's modules are compiled binaries exec'd
+      # directly, so there is no shell plugin layer and the value used to
+      # be silently ignored (issue #2879). Deliberately NOT routed through
+      # apply_changed_failed_when: real raises before a result exists, so
+      # `failed_when: false` cannot rescue it (verified 2.21.6) while
+      # `ignore_errors: true` still can.
+      if message = shell_plugin_failure_message(dispatch_vars)
+        return JSON.parse({"changed" => false, "failed" => true, "msg" => message}.to_json)
       end
 
       # The gather_facts action's own `parallel:` conversion runs inside the

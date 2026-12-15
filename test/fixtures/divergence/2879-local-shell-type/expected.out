@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansible.builtin.command] *************************************************
+[ERROR]: Task failed: Could not find the shell plugin required (nonsense).
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   gather_facts: false
+10   tasks:
+11     - ansible.builtin.command: echo hi
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Could not find the shell plugin required (nonsense)."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

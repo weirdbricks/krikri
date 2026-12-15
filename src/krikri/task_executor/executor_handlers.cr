@@ -1121,6 +1121,13 @@ module Krikri
         }.to_json)
       end
 
+      # A fired handler makes a connection just like a regular task, so the
+      # same connection-time shell-plugin failure applies (see
+      # execute_task_once, issue #2879).
+      if message = shell_plugin_failure_message(dispatch_vars)
+        return JSON.parse({"changed" => false, "failed" => true, "msg" => message}.to_json)
+      end
+
       # An unavailable-module handler (see Task#unavailable_module - a
       # module this engine hasn't implemented, e.g. a role's
       # kubernetes.core.helm_repository handler) skips exactly like a

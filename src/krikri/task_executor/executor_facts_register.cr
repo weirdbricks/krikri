@@ -278,12 +278,13 @@ module Krikri
             ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
               .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(PluginManager::BECOME_METHOD_EMPTY)))
             puts "fatal: [#{host.name}]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: #{PluginManager::BECOME_METHOD_EMPTY}\"}".colorize(:red)
-          elsif error_message && connection_resolution_gather_message?(error_message)
-            # Ansible's gather-time connection-resolution failure is a
-            # plain one-line [ERROR] with no Origin and no cause chain,
-            # then the standard fatal line (live-verified vs 2.19.11 for
-            # an inventory-set ansible_connection, a play `connection:`
-            # keyword and a leaked role default alike) - not the generic
+          elsif error_message && gather_resolution_failure_message?(error_message)
+            # Ansible's gather-time connection/shell-plugin resolution
+            # failure is a plain one-line [ERROR] with no Origin and no
+            # cause chain, then the standard fatal line (live-verified vs
+            # 2.19.11 for an inventory-set ansible_connection, a play
+            # `connection:` keyword and a leaked role default alike; 2.21.6
+            # for an unknown ansible_shell_type) - not the generic
             # "failed: / Error gathering facts:" pair.
             ErrorBlock.emit(ErrorBlock::Node.new(error_message))
             puts "fatal: [#{host.name}]: FAILED! => {\"changed\": false, \"msg\": \"#{error_message}\"}".colorize(:red)
@@ -320,34 +321,40 @@ module Krikri
     # PluginManager.connection_plugin_not_found?) or to a Python plugin
     # this engine cannot execute (connection_plugin_unsupported? -
     # ansible-core's winrm/psrp included, which are never dialled over
-    # ssh), or nil when the connection is one of this engine's own
-    # transports - including "unset", which the executor's local/ssh
-    # default covers.
+    # ssh), or whose connection cannot be built because ansible_shell_type
+    # names no shell plugin (see ShellTypeSetting), or nil when the
+    # connection is one of this engine's own transports - including
+    # "unset", which the executor's local/ssh default covers.
     private def connection_resolution_failure_message(host : Host, vars_context : Hash(String, JSON::Any)) : String?
       conn_type = vars_context["ansible_connection"]?.try(&.as_s?)
-      return nil unless conn_type
-      # The gather's own vars_context is the host's vars plus the play's
-      # role layers, so it carries no `playbook_dir` magic var the way a
-      # task's does: without the fallback the playbook-adjacent
-      # `connection_plugins/` is never searched here and a plugin Ansible
-      # resolves reads as "was not found" (issue #1658: a plugin in the
-      # playbook's own connection_plugins/ must fail as unexecutable, not
-      # as missing, before the first task ever runs).
-      dir = PluginManager.playbook_dir_from(vars_context)
-      dir = @playbook_dir if dir.nil? && @playbook_dir != "."
-      return PluginManager.connection_plugin_execution_failure(conn_type) if PluginManager.connection_plugin_unsupported?(conn_type, dir)
-      return nil unless PluginManager.connection_plugin_not_found?(conn_type, dir)
+      if conn_type
+        # The gather's own vars_context is the host's vars plus the play's
+        # role layers, so it carries no `playbook_dir` magic var the way a
+        # task's does: without the fallback the playbook-adjacent
+        # `connection_plugins/` is never searched here and a plugin Ansible
+        # resolves reads as "was not found" (issue #1658: a plugin in the
+        # playbook's own connection_plugins/ must fail as unexecutable, not
+        # as missing, before the first task ever runs).
+        dir = PluginManager.playbook_dir_from(vars_context)
+        dir = @playbook_dir if dir.nil? && @playbook_dir != "."
+        return PluginManager.connection_plugin_execution_failure(conn_type) if PluginManager.connection_plugin_unsupported?(conn_type, dir)
+        return "Task failed: the connection plugin '#{conn_type}' was not found" if PluginManager.connection_plugin_not_found?(conn_type, dir)
+      end
 
-      "Task failed: the connection plugin '#{conn_type}' was not found"
+      # Real resolves the shell plugin while building the connection, i.e.
+      # AFTER the connection plugin itself resolved - so an unrecognized
+      # ansible_shell_type fails even the implicit setup task (issue #2879).
+      shell_plugin_failure_message(vars_context)
     end
 
     # Whether *message* is the gather failure
-    # connection_resolution_failure_message produced - either "Task failed:
-    # the connection plugin 'X' was not found" or its cannot-be-executed
-    # sibling. Both print in the one-line [ERROR] shape (no Origin, no
-    # cause chain) Ansible's own gather-time resolution failure uses.
-    private def connection_resolution_gather_message?(message : String) : Bool
-      message.starts_with?("Task failed: the connection plugin '")
+    # connection_resolution_failure_message produced - a "Task failed: the
+    # connection plugin 'X' ..." wording or the shell-plugin refusal. All
+    # print in the one-line [ERROR] shape (no Origin, no cause chain)
+    # Ansible's own gather-time resolution failure uses.
+    private def gather_resolution_failure_message?(message : String) : Bool
+      message.starts_with?("Task failed: the connection plugin '") ||
+        ShellTypeSetting.refusal_message?(message)
     end
 
     # The effective ansible_python_interpreter for the implicit setup
