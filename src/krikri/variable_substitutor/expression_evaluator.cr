@@ -152,6 +152,13 @@ module Krikri
         delegate_to_jinja { jinja_renderer.evaluate_value_typed!(expr) }
       end
 
+      # #evaluate_structured_typed for a stored variable value: a false
+      # else-less inline conditional comes back as its engine value instead
+      # of nil, so the variable keeps Jinja's Undefined (issue #2889).
+      def evaluate_structured_typed_preserving_cond_undefined(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        delegate_to_jinja { jinja_renderer.evaluate_value_typed_preserving_cond_undefined!(expr) }
+      end
+
       # #render_via_jinja_value, formatted through this codebase's own
       # `VariableLookup#format_value` (not Crinja's `Finalizer`) - the
       # convenience form for a call site that ultimately wants a String
@@ -1317,7 +1324,7 @@ module Krikri
         # Simple variable lookup
         begin
           value = render_via_jinja_value(expr)
-          value ? @lookup.format_value(value) : "undefined"
+          value ? @lookup.format_value(value) : undefined_render(expr)
         rescue e
           # A mutual-template cycle's recursion error is not an unknown
           # construct - re-raised (unwrapped from the engine's TemplateError
@@ -3452,7 +3459,9 @@ module Krikri
             # serializer can never accept a bound method (issue #2806), so
             # retrying only reports "No filter named 'attr'." - the plugin
             # wrapper is real's whole failure and must escape unchanged.
-            if name == "to_json" && detail.starts_with?("Object of type 'method' is not JSON serializable")
+            if name == "to_json" &&
+               (detail.starts_with?("Object of type 'method' is not JSON serializable") ||
+               detail.starts_with?("Object of type 'Undefined' is not JSON serializable"))
               raise Krikri::FilterPluginError.new(cause, detail)
             end
             # A filter that ITERATES its operand raises Python's TypeError

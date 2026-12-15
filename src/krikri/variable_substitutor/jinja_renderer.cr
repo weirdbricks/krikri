@@ -639,7 +639,16 @@ module Krikri
       # plain str), so a caller that stores the value must keep the boxed
       # one (issue #2890).
       def evaluate_value_typed!(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
-        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed!(source) }
+        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed(source) }
+      end
+
+      # #evaluate_value_typed!'s twin for a stored variable value: keeps a
+      # false else-less inline conditional as its own engine value instead
+      # of discarding it as undefined (issue #2889, live-verified vs
+      # ansible-core 2.21.6). The JSON form of that value is null, so
+      # callers that only need the JSON still see undefined's nil-like form.
+      def evaluate_value_typed_preserving_cond_undefined!(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed(source, preserve_cond_undefined: true) }
       end
 
       # The expression's own engine value when it is UNDEFINED, else nil.
@@ -707,13 +716,18 @@ module Krikri
       end
 
       private def evaluate_value_once_parsed!(expr : String) : JSON::Any?
-        evaluate_value_once_typed!(expr).try(&.[1])
+        evaluate_value_once_typed(expr).try(&.[1])
       end
 
-      private def evaluate_value_once_typed!(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+      private def evaluate_value_once_typed(expr : String, preserve_cond_undefined : Bool = false) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
         VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
           value = evaluate_any!(expr)
-          next nil if value.raw.is_a?(KrikriJinja::Undefined)
+          if value.raw.is_a?(KrikriJinja::Undefined)
+            if preserve_cond_undefined && value.raw.is_a?(KrikriJinja::CondExprUndefined)
+              next {value, JSON::Any.new(nil)}
+            end
+            next nil
+          end
           # A bound method crossing into variable storage is a hard task
           # failure in ansible, not a JSON-conversion gap: the chain's
           # innermost record keeps "Type 'method' is unsupported for variable
@@ -1202,6 +1216,7 @@ module Krikri
         # template that merely read the variable.
         base_name = name.split(/[\.\[]/, 2)[0]
         VarSubstitutor.push_preparing_var(substitutor.host_name, base_name, raw_value.raw.as?(String), raw_value)
+        VarSubstitutor.enter_stored_value_render
         begin
           # A variable whose own stored value is `{{ }}` text bottoming out
           # at a name set nowhere (`phpmyadmin_mysql_password: "{{
@@ -1254,6 +1269,7 @@ module Krikri
           end
         ensure
           VarSubstitutor.pop_preparing_var
+          VarSubstitutor.exit_stored_value_render
         end
       end
 
@@ -1517,7 +1533,9 @@ module Krikri
           # moment a fact inside it is read - registered so the
           # INJECT_FACTS_AS_VARS deprecation points at the leaf's own
           # declaration (issue #1030).
-          VarSubstitutor.with_preparing_leaf(raw) { render_leaf_value(raw, value, substitutor, boxed_cell) }
+          VarSubstitutor.with_preparing_leaf(raw) do
+            VarSubstitutor.with_stored_value_render { render_leaf_value(raw, value, substitutor, boxed_cell) }
+          end
         rescue e : Krikri::UndefinedVariableError
           # The defer_unresolved carve-out (see the cheat-sheet comment on
           # #rerender_nested_templates below): out of a strict render that

@@ -49,3 +49,58 @@ describe "A false else-less inline conditional (issue #2916)" do
     end
   end
 end
+
+# A variable whose STORED value is a false else-less inline conditional stays
+# Jinja's Undefined at its use site, not the empty string its text render
+# produces (issue #2889, live-verified vs ansible-core 2.21.6).
+describe "A stored variable holding a false else-less inline conditional (issue #2889)" do
+  it "stays undefined and reports its base Undefined type" do
+    sub = stored_cond_expr_substitutor
+    sub.substitute("{{ v is defined }}", strict: true).must_equal("False")
+    sub.substitute("{{ v | type_debug }}", strict: true).must_equal("Undefined")
+  end
+
+  it "renders as empty inside mixed text" do
+    sub = stored_cond_expr_substitutor
+    sub.substitute("pre{{ v }}post", strict: true).must_equal("prepost")
+  end
+
+  it "fails a converting filter with the filter plugin wrapper" do
+    sub = stored_cond_expr_substitutor
+    error = assert_raises(Krikri::FilterPluginError) do
+      sub.substitute("{{ v | int }}", strict: true)
+    end
+    error.message.to_s.must_equal(
+      "The filter plugin 'ansible.builtin.int' failed: the inline if-expression " \
+      "on line 1 evaluated to false and no else section was defined.")
+  end
+
+  it "fails to_json with the tagless profile rejection" do
+    sub = stored_cond_expr_substitutor
+    error = assert_raises(Krikri::FilterPluginError) do
+      sub.substitute("{{ v | to_json }}", strict: true)
+    end
+    error.message.to_s.must_equal(
+      "The filter plugin 'ansible.builtin.to_json' failed: Object of type 'Undefined' " \
+      "is not JSON serializable by the 'tagless' profile.")
+  end
+
+  it "refuses variable storage through default()" do
+    sub = stored_cond_expr_substitutor
+    error = assert_raises(Krikri::UndefinedVariableError) do
+      sub.substitute("{{ v | default('x') }}", strict: true)
+    end
+    error.message.to_s.must_equal(
+      "Error rendering template: Type 'Undefined' is unsupported for variable storage.")
+  end
+
+  it "keeps the bool filter's false result" do
+    sub = stored_cond_expr_substitutor
+    sub.substitute("{{ v | bool }}", strict: true).must_equal("False")
+  end
+end
+
+private def stored_cond_expr_substitutor
+  vars = {"v" => JSON::Any.new("{{ Missing_Enabled if Missing_Enabled|default('')|length > 0 }}")}
+  Krikri::VarSubstitutor.new(vars: vars)
+end
