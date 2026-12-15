@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [include_role : r1] *******************************************************
+included: r1 for localhost => (item=(censored due to no_log))
+
+TASK [r1 : debug] **************************************************************
+ok: [localhost] => {
+    "msg": "r1"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

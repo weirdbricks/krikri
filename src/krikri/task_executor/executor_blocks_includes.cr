@@ -4913,15 +4913,13 @@ module Krikri
       deferred_label : String? = nil
       unless task.is_static_import?
         connection_name = host.name
-        # The ` => (item=...)` suffix follows the include callback's
-        # `if label:` truthiness gate - a falsy loop item ({}, 0, "",
-        # None) prints the role's included: line bare (live-verified vs
-        # 2.19.11; the same v2_playbook_on_include callback as the
-        # include_tasks lines above).
-        shown_label = item_label
-        if (label_obj = included_line_label_value(task, item_label, vars_context)) && Krikri.python_falsy?(label_obj)
-          shown_label = nil
-        end
+        # Same label rule as the include_tasks: lines above, because real
+        # renders both through the one v2_playbook_on_include callback:
+        # a no_log include_role's IncludedFile special vars carry
+        # _ansible_no_log even without a loop item, so its included: line
+        # prints ` => (item=(censored due to no_log))` where krikri used
+        # to drop the suffix entirely (issue #2923).
+        shown_label = included_line_item_label(task, item_label, included_line_label_value(task, item_label, vars_context), vars_context)
         deferred_label = shown_label
         unless deferred
           suffix = shown_label ? " => (item=#{shown_label})" : ""

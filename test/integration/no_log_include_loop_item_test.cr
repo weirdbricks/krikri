@@ -344,3 +344,68 @@ describe "include skip labels under a no_log that renders to omit" do
     output.wont_include("Callback dispatch")
   end
 end
+
+# Issue #2923: real renders an include_role's included: line through the
+# same v2_playbook_on_include callback as include_tasks, reading the label
+# off IncludedFile's special vars - which process_include_results fills
+# from original_task.no_log for ANY include, loop or not. So a non-looped
+# no_log include_role prints ` => (item=(censored due to no_log))` too;
+# krikri printed the line bare because this path only ever had a loop
+# item to show.
+describe "no_log include_role included line" do
+  it "prints the censored item suffix on a non-looped no_log include_role" do
+    _status, output = run_include_role_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: no_log include role without loop
+            include_role:
+              name: no_log_stub
+            no_log: True
+      YAML
+
+    included_line = output.lines.find!(&.starts_with?("included: "))
+    included_line.must_match(%r{^included: no_log_stub for localhost => \(item=\(censored due to no_log\)\)$})
+  end
+
+  it "prints the included line bare for a templated no_log resolving false" do
+    _status, output = run_include_role_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          secret_flag: false
+        tasks:
+          - name: templated-false include role without loop
+            include_role:
+              name: no_log_stub
+            no_log: "{{ secret_flag }}"
+      YAML
+
+    included_line = output.lines.find!(&.starts_with?("included: "))
+    included_line.must_match(%r{^included: no_log_stub for localhost$})
+    output.wont_include("censored due to no_log")
+  end
+
+  # A loop item that is falsy in Python ({}) cannot hide the censored
+  # label: real's _get_item_label returns the no_log string before it
+  # ever looks at the item, so the suffix prints.
+  it "censors the label for a falsy loop item under a no_log include_role" do
+    _status, output = run_include_role_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: falsy item no_log include role
+            include_role:
+              name: no_log_stub
+            no_log: True
+            loop:
+              - {}
+      YAML
+
+    included_line = output.lines.find!(&.starts_with?("included: "))
+    included_line.must_match(%r{^included: no_log_stub for localhost => \(item=\(censored due to no_log\)\)$})
+  end
+end
