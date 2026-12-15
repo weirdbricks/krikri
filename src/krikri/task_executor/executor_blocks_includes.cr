@@ -3036,7 +3036,10 @@ module Krikri
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
         loop_vars_context = loop_source_vars_context(task, host, base_vars_context)
         loop_items = resolve_loop_items_or_raise(task, host, loop_vars_context) do
-          task.loop_items || resolve_first_found(task, host, loop_vars_context) ||
+          task.loop_items || resolve_loop_dict_terms(task) ||
+            resolve_first_found(task, host, loop_vars_context) ||
+            resolve_fileglob(task, host, loop_vars_context) ||
+            resolve_with_file(task, host, loop_vars_context) ||
             resolve_loop_template(task, loop_vars_context) ||
             resolve_loop_nested(task, loop_vars_context, host.name) ||
             resolve_loop_together(task, loop_vars_context, host.name) ||
@@ -4322,7 +4325,10 @@ module Krikri
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
         loop_vars_context = loop_source_vars_context(task, host, base_vars_context)
         loop_items = resolve_loop_items_or_raise(task, host, loop_vars_context) do
-          task.loop_items ||
+          task.loop_items || resolve_loop_dict_terms(task) ||
+            resolve_first_found(task, host, loop_vars_context) ||
+            resolve_fileglob(task, host, loop_vars_context) ||
+            resolve_with_file(task, host, loop_vars_context) ||
             resolve_loop_template(task, loop_vars_context) ||
             resolve_loop_nested(task, loop_vars_context, host.name) ||
             resolve_loop_together(task, loop_vars_context, host.name) ||

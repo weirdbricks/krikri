@@ -6133,6 +6133,220 @@ module Krikri
       end
     end
 
+    # Every legacy loop keyword whose items are resolved through a
+    # dedicated parser - shared by the ordinary task parser and both
+    # dynamic include parsers. Ansible's TaskInclude/IncludeRole ARE Tasks
+    # carrying the same loop attributes, so a with_dict:/with_nested:/etc.
+    # on an include_tasks:/include_role: line loops once per lookup result
+    # exactly like it does on a module task (live-verified vs ansible-core
+    # 2.21.6, issue #2920). The include parsers previously knew only
+    # loop:/with_items:/with_list:/with_first_found:/with_subelements:, so
+    # every other keyword was silently dropped and the include ran ONCE
+    # with `item` unbound.
+    #
+    # Returns true when a keyword matched. A caller's chain falls through
+    # to its generic lookup fallback otherwise, so nothing here may swallow
+    # a with_<lookup>: that only the generic path can resolve - see
+    # GENERIC_LOOKUP_LOOP_SKIP.
+    private def self.parse_native_loop_keywords(task : Task, task_hash : Hash(YAML::Any, YAML::Any)) : Bool
+      if with_dict = task_hash["with_dict"]?.try(&.as_h?)
+        hash = Hash(String, JSON::Any).new
+        with_dict.each { |k, v| hash[k.to_s] = JSON.parse(v.to_json) }
+        task.loop_items = LoopResolver.with_dict(hash)
+      elsif with_dict_terms = task_hash["with_dict"]?.try(&.as_a?)
+        # with_dict: given as a LIST (damianlewis.octobercms's own
+        # configure-app.yml): the list goes to the dict LOOKUP plugin as its
+        # terms, so each element is one dictionary whose entries each become
+        # a {'key','value'} item (live-verified vs ansible-core 2.21.6: a
+        # list of single-key dicts iterates one item per element, a
+        # multi-key dict one item per entry). The old parse only recognized
+        # the hash form, so the list form fell through every branch and the
+        # task ran ONCE with `item` unbound ("'item' is undefined" at arg
+        # finalization) where real iterates the elements.
+        if with_dict_terms.all?(&.as_h?)
+          task.loop_items = with_dict_terms.flat_map do |term|
+            entries = Hash(String, JSON::Any).new
+            term.as_h.each { |k, v| entries[k.to_s] = JSON.parse(v.to_json) }
+            LoopResolver.with_dict(entries)
+          end
+        else
+          # A non-dictionary term fails the WHOLE task at the dict lookup's
+          # own type refusal - the lookup validates every term before any
+          # item is produced, so the task never runs partially, and the
+          # error's bodyless Origin: <unknown> block is executor-shaped.
+          # Keep the raw terms and defer, like loop_nested_sources above.
+          task.loop_dict_terms = JSON.parse(with_dict_terms.to_json)
+        end
+      elsif with_dict_term = scalar_with_dict_value(task_hash)
+        # A BARE scalar with_dict: source is one literal lookup TERM, never
+        # a variable name - see scalar_with_dict_value. Deferred to the
+        # executor so the dict lookup's own refusal channel prints the
+        # bodyless Origin: <unknown> block and bare registered msg; the
+        # old parse matched no branch at all, so the task ran ONCE with
+        # `item` unbound ("'item' is undefined" at arg finalization) where
+        # real fails the lookup (issue #1597).
+        task.loop_dict_terms = JSON::Any.new([with_dict_term])
+      elsif with_nested = task_hash["with_nested"]?.try(&.as_a?)
+        # A scalar entry containing {{ }} is a templated SOURCE (usually a
+        # whole-list variable reference), not a literal one-item list - its
+        # real size is only knowable once the variable context exists, so
+        # defer the whole cartesian product to the executor
+        # (resolve_loop_nested). Only a fully-literal array resolves at
+        # parse time below; an embedded-template literal defers too, and
+        # its substituted string is iterated per character by the
+        # executor, exactly like the literal string terms handled here.
+        if with_nested.any? { |entry| (str = entry.as_s?) && str.includes?("{{") }
+          task.loop_nested_sources = with_nested.map do |entry|
+            if entry.as_a?
+              JSON.parse(entry.to_json).to_json
+            else
+              safe_yaml_to_string(entry)
+            end
+          end
+        else
+          lists = with_nested.map do |entry|
+            if sub = entry.as_a?
+              sub.map { |item| JSON.parse(item.to_json) }
+            else
+              # A literal STRING term is itself the sequence Ansible
+              # iterates - one element per CHARACTER (`with_nested: [cd,
+              # [1]]` yields [c,1] then [d,1], live-verified against
+              # ansible-core 2.19.11), not the whole string as one element.
+              LoopResolver.source_term_elements(JSON.parse(entry.to_json))
+            end
+          end
+          task.loop_items = LoopResolver.with_nested(lists)
+        end
+      elsif with_nested_scalar = scalar_loop_source_value(task_hash, ["with_nested"])
+        # A BARE scalar with_nested: source is ONE literal lookup term and
+        # the nested lookup iterates a term as a sequence, so a string
+        # contributes one character per product: `with_nested: cd` yields
+        # item=['c'] then ['d'] (live-verified against ansible-core
+        # 2.21.6). The old parse matched no branch at all, so the task ran
+        # ONCE with `item` unbound.
+        task.loop_items = LoopResolver.with_nested([LoopResolver.source_term_elements(with_nested_scalar)])
+      elsif with_together = task_hash["with_together"]?.try(&.as_a?)
+        # Same templated-source test as with_nested above: a `{{ var }}`
+        # scalar entry is a whole-list SOURCE whose real size (including
+        # zero - manala.accounts defaults its lists to []) is only knowable
+        # once the variable context exists, so defer the whole elementwise
+        # zip to the executor (resolve_loop_together); a fully-literal
+        # array resolves at parse time.
+        if with_together.any? { |entry| (str = entry.as_s?) && str.includes?("{{") }
+          task.loop_together_sources = with_together.map do |entry|
+            if entry.as_a?
+              JSON.parse(entry.to_json).to_json
+            else
+              safe_yaml_to_string(entry)
+            end
+          end
+        else
+          lists = with_together.map do |entry|
+            if sub = entry.as_a?
+              sub.map { |item| JSON.parse(item.to_json) }
+            else
+              # Same per-CHARACTER string-term iteration as with_nested
+              # above (`with_together: [cd, [1]]` yields [c,1] then
+              # [d,None], live-verified against ansible-core 2.19.11).
+              LoopResolver.source_term_elements(JSON.parse(entry.to_json))
+            end
+          end
+          task.loop_items = LoopResolver.with_together(lists)
+        end
+      elsif with_together_scalar = scalar_loop_source_value(task_hash, ["with_together"])
+        # Same single-literal-term handling as the with_nested: scalar
+        # branch above: `with_together: cd` zips one character per row,
+        # yielding item=['c'] then ['d'] (live-verified against
+        # ansible-core 2.21.6).
+        task.loop_items = LoopResolver.with_together([LoopResolver.source_term_elements(with_together_scalar)])
+      elsif with_sequence = task_hash["with_sequence"]?
+        parse_with_sequence(task, with_sequence)
+      elsif with_indexed_items = task_hash["with_indexed_items"]?.try(&.as_a?)
+        items = with_indexed_items.map { |item| JSON.parse(item.to_json) }
+        task.loop_items = LoopResolver.with_indexed_items(items)
+      elsif with_indexed_scalar = scalar_loop_source_value(task_hash, ["with_indexed_items"])
+        # A BARE scalar with_indexed_items: source is ONE lookup term, so
+        # the indexed_items lookup enumerates that single term and yields
+        # [0, "my_list"] (live-verified against ansible-core 2.21.6) - one
+        # item, not one pair per character. The old parse matched no
+        # branch, so the task ran ONCE with `item` unbound.
+        task.loop_items = LoopResolver.with_indexed_items([with_indexed_scalar])
+      elsif with_first_found = task_hash["with_first_found"]?
+        task.loop_first_found = parse_first_found(with_first_found)
+        task.loop_first_found_skip = first_found_skip?(with_first_found)
+        task.loop_first_found_string_form = with_first_found.as_a?.nil?
+        task.loop_first_found_paths = parse_first_found_paths(with_first_found)
+      elsif with_fileglob = task_hash["with_fileglob"]?
+        task.loop_fileglob = if with_fileglob.as_a?
+                               with_fileglob.as_a.map(&.as_s)
+                             else
+                               [with_fileglob.as_s]
+                             end
+      elsif with_file = task_hash["with_file"]?
+        task.loop_file = if with_file.as_a?
+                           with_file.as_a.map(&.as_s)
+                         else
+                           [with_file.as_s]
+                         end
+      elsif with_flattened = (task_hash["with_flattened"]? || task_hash["with_community.general.flattened"]?)
+        # `with_flattened:` (the short lookup-plugin-name alias real
+        # playbooks actually write - confirmed via dev-sec.os-hardening's
+        # own "find files with write-permissions for group" task, which
+        # uses exactly this spelling, never the FQCN form) was entirely
+        # unrecognized before - only `with_community.general.flattened:`
+        # matched, so the whole `with_flattened:` keyword silently fell
+        # through as an unrecognized task key. The task then ran exactly
+        # ONCE, not looped at all, with `item` completely unbound -
+        # `{{ item }}` rendered the literal string "undefined" into the
+        # shell command, which then genuinely failed
+        # ("find: 'undefined': No such file or directory").
+        #
+        # Each source is normally a `{{ var }}` reference to a list, so store
+        # them verbatim and let TaskExecutor resolve + flatten at execution
+        # time once the variable context exists (see resolve_loop_flattened).
+        #
+        # A single-source scalar form (`with_community.general.flattened:
+        # "{{ some_list_var }}"`, no square brackets - round174 matrix
+        # scenario 6/6b's own shape) was previously invisible here at all
+        # (only `.as_a?` was checked), so task.loop_flattened stayed nil
+        # and the task fell all the way through to a non-looped run with
+        # no `item` bound - the SAME silent bug as an unrecognized `with_*`
+        # keyword, just for a real, spelled-correctly one. One templated
+        # source is still exactly one source, so it's wrapped in a
+        # one-element array rather than needing a separate code path.
+        # Sources keep their parsed YAML shape (a string, or a literal
+        # nested list/dict the flattened lookup recurses into) - only the
+        # shape, never a re-rendered value, so the executor can still tell
+        # a template string from literal data.
+        task.loop_flattened = if arr = with_flattened.as_a?
+                                arr.map { |item| JSON.parse(item.to_json) }
+                              else
+                                [JSON.parse(with_flattened.to_json)]
+                              end
+      elsif with_subelements = task_hash["with_subelements"]?
+        parse_subelements_source(task, with_subelements)
+      elsif with_filetree = task_hash["with_community.general.filetree"]? || task_hash["with_filetree"]?
+        # Both spellings of the filetree loop keyword: the collection-qualified
+        # form and the bare legacy one (Ansible resolves a bare `with_filetree:`
+        # to community.general's filetree lookup through the collections search
+        # path - ipr-cnrs.xymon_server spells it bare and previously died with
+        # "The lookup plugin 'filetree' was not found.", issue #1137).
+        # The directories to walk - an array of sources, or one scalar
+        # source (real filetree accepts both, mirroring
+        # with_community.general.flattened's own scalar form). Sources are
+        # kept as raw strings and resolved at execution time; see
+        # TaskExecutor#resolve_loop_filetree.
+        task.loop_filetree = if arr = with_filetree.as_a?
+                               arr.map { |item| safe_yaml_to_string(item) }
+                             else
+                               [safe_yaml_to_string(with_filetree)]
+                             end
+      else
+        return false
+      end
+      true
+    end
+
     # Loop keywords consumed by their own dedicated parser branches above
     # (plus loop: itself) - a with_-prefixed key on this list never reaches
     # the generic lookup-loop fallback below.
@@ -7331,198 +7545,12 @@ module Krikri
         # once with 'item' undefined.
         task.loop = [with_items_scalar]
         task.loop_items = task.loop
-      elsif with_dict = task_hash["with_dict"]?.try(&.as_h?)
-        hash = Hash(String, JSON::Any).new
-        with_dict.each { |k, v| hash[k.to_s] = JSON.parse(v.to_json) }
-        task.loop_items = LoopResolver.with_dict(hash)
-      elsif with_dict_terms = task_hash["with_dict"]?.try(&.as_a?)
-        # with_dict: given as a LIST (damianlewis.octobercms's own
-        # configure-app.yml): the list goes to the dict LOOKUP plugin as its
-        # terms, so each element is one dictionary whose entries each become
-        # a {'key','value'} item (live-verified vs ansible-core 2.21.6: a
-        # list of single-key dicts iterates one item per element, a
-        # multi-key dict one item per entry). The old parse only recognized
-        # the hash form, so the list form fell through every branch and the
-        # task ran ONCE with `item` unbound ("'item' is undefined" at arg
-        # finalization) where real iterates the elements.
-        if with_dict_terms.all?(&.as_h?)
-          task.loop_items = with_dict_terms.flat_map do |term|
-            entries = Hash(String, JSON::Any).new
-            term.as_h.each { |k, v| entries[k.to_s] = JSON.parse(v.to_json) }
-            LoopResolver.with_dict(entries)
-          end
-        else
-          # A non-dictionary term fails the WHOLE task at the dict lookup's
-          # own type refusal - the lookup validates every term before any
-          # item is produced, so the task never runs partially, and the
-          # error's bodyless Origin: <unknown> block is executor-shaped.
-          # Keep the raw terms and defer, like loop_nested_sources above.
-          task.loop_dict_terms = JSON.parse(with_dict_terms.to_json)
-        end
-      elsif with_dict_term = scalar_with_dict_value(task_hash)
-        # A BARE scalar with_dict: source is one literal lookup TERM, never
-        # a variable name - see scalar_with_dict_value. Deferred to the
-        # executor so the dict lookup's own refusal channel prints the
-        # bodyless Origin: <unknown> block and bare registered msg; the
-        # old parse matched no branch at all, so the task ran ONCE with
-        # `item` unbound ("'item' is undefined" at arg finalization) where
-        # real fails the lookup (issue #1597).
-        task.loop_dict_terms = JSON::Any.new([with_dict_term])
-      elsif with_nested = task_hash["with_nested"]?.try(&.as_a?)
-        # A scalar entry containing {{ }} is a templated SOURCE (usually a
-        # whole-list variable reference), not a literal one-item list - its
-        # real size is only knowable once the variable context exists, so
-        # defer the whole cartesian product to the executor
-        # (resolve_loop_nested). Only a fully-literal array resolves at
-        # parse time below; an embedded-template literal defers too, and
-        # its substituted string is iterated per character by the
-        # executor, exactly like the literal string terms handled here.
-        if with_nested.any? { |entry| (str = entry.as_s?) && str.includes?("{{") }
-          task.loop_nested_sources = with_nested.map do |entry|
-            if entry.as_a?
-              JSON.parse(entry.to_json).to_json
-            else
-              safe_yaml_to_string(entry)
-            end
-          end
-        else
-          lists = with_nested.map do |entry|
-            if sub = entry.as_a?
-              sub.map { |item| JSON.parse(item.to_json) }
-            else
-              # A literal STRING term is itself the sequence Ansible
-              # iterates - one element per CHARACTER (`with_nested: [cd,
-              # [1]]` yields [c,1] then [d,1], live-verified against
-              # ansible-core 2.19.11), not the whole string as one element.
-              LoopResolver.source_term_elements(JSON.parse(entry.to_json))
-            end
-          end
-          task.loop_items = LoopResolver.with_nested(lists)
-        end
-      elsif with_nested_scalar = scalar_loop_source_value(task_hash, ["with_nested"])
-        # A BARE scalar with_nested: source is ONE literal lookup term and
-        # the nested lookup iterates a term as a sequence, so a string
-        # contributes one character per product: `with_nested: cd` yields
-        # item=['c'] then ['d'] (live-verified against ansible-core
-        # 2.21.6). The old parse matched no branch at all, so the task ran
-        # ONCE with `item` unbound.
-        task.loop_items = LoopResolver.with_nested([LoopResolver.source_term_elements(with_nested_scalar)])
-      elsif with_together = task_hash["with_together"]?.try(&.as_a?)
-        # Same templated-source test as with_nested above: a `{{ var }}`
-        # scalar entry is a whole-list SOURCE whose real size (including
-        # zero - manala.accounts defaults its lists to []) is only knowable
-        # once the variable context exists, so defer the whole elementwise
-        # zip to the executor (resolve_loop_together); a fully-literal
-        # array resolves at parse time.
-        if with_together.any? { |entry| (str = entry.as_s?) && str.includes?("{{") }
-          task.loop_together_sources = with_together.map do |entry|
-            if entry.as_a?
-              JSON.parse(entry.to_json).to_json
-            else
-              safe_yaml_to_string(entry)
-            end
-          end
-        else
-          lists = with_together.map do |entry|
-            if sub = entry.as_a?
-              sub.map { |item| JSON.parse(item.to_json) }
-            else
-              # Same per-CHARACTER string-term iteration as with_nested
-              # above (`with_together: [cd, [1]]` yields [c,1] then
-              # [d,None], live-verified against ansible-core 2.19.11).
-              LoopResolver.source_term_elements(JSON.parse(entry.to_json))
-            end
-          end
-          task.loop_items = LoopResolver.with_together(lists)
-        end
-      elsif with_together_scalar = scalar_loop_source_value(task_hash, ["with_together"])
-        # Same single-literal-term handling as the with_nested: scalar
-        # branch above: `with_together: cd` zips one character per row,
-        # yielding item=['c'] then ['d'] (live-verified against
-        # ansible-core 2.21.6).
-        task.loop_items = LoopResolver.with_together([LoopResolver.source_term_elements(with_together_scalar)])
-      elsif with_sequence = task_hash["with_sequence"]?
-        parse_with_sequence(task, with_sequence)
-      elsif with_indexed_items = task_hash["with_indexed_items"]?.try(&.as_a?)
-        items = with_indexed_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_items = LoopResolver.with_indexed_items(items)
-      elsif with_indexed_scalar = scalar_loop_source_value(task_hash, ["with_indexed_items"])
-        # A BARE scalar with_indexed_items: source is ONE lookup term, so
-        # the indexed_items lookup enumerates that single term and yields
-        # [0, "my_list"] (live-verified against ansible-core 2.21.6) - one
-        # item, not one pair per character. The old parse matched no
-        # branch, so the task ran ONCE with `item` unbound.
-        task.loop_items = LoopResolver.with_indexed_items([with_indexed_scalar])
-      elsif with_first_found = task_hash["with_first_found"]?
-        task.loop_first_found = parse_first_found(with_first_found)
-        task.loop_first_found_skip = first_found_skip?(with_first_found)
-        task.loop_first_found_string_form = with_first_found.as_a?.nil?
-        task.loop_first_found_paths = parse_first_found_paths(with_first_found)
-      elsif with_fileglob = task_hash["with_fileglob"]?
-        task.loop_fileglob = if with_fileglob.as_a?
-                               with_fileglob.as_a.map(&.as_s)
-                             else
-                               [with_fileglob.as_s]
-                             end
-      elsif with_file = task_hash["with_file"]?
-        task.loop_file = if with_file.as_a?
-                           with_file.as_a.map(&.as_s)
-                         else
-                           [with_file.as_s]
-                         end
-      elsif with_flattened = (task_hash["with_flattened"]? || task_hash["with_community.general.flattened"]?)
-        # `with_flattened:` (the short lookup-plugin-name alias real
-        # playbooks actually write - confirmed via dev-sec.os-hardening's
-        # own "find files with write-permissions for group" task, which
-        # uses exactly this spelling, never the FQCN form) was entirely
-        # unrecognized before - only `with_community.general.flattened:`
-        # matched, so the whole `with_flattened:` keyword silently fell
-        # through as an unrecognized task key. The task then ran exactly
-        # ONCE, not looped at all, with `item` completely unbound -
-        # `{{ item }}` rendered the literal string "undefined" into the
-        # shell command, which then genuinely failed
-        # ("find: 'undefined': No such file or directory").
-        #
-        # Each source is normally a `{{ var }}` reference to a list, so store
-        # them verbatim and let TaskExecutor resolve + flatten at execution
-        # time once the variable context exists (see resolve_loop_flattened).
-        #
-        # A single-source scalar form (`with_community.general.flattened:
-        # "{{ some_list_var }}"`, no square brackets - round174 matrix
-        # scenario 6/6b's own shape) was previously invisible here at all
-        # (only `.as_a?` was checked), so task.loop_flattened stayed nil
-        # and the task fell all the way through to a non-looped run with
-        # no `item` bound - the SAME silent bug as an unrecognized `with_*`
-        # keyword, just for a real, spelled-correctly one. One templated
-        # source is still exactly one source, so it's wrapped in a
-        # one-element array rather than needing a separate code path.
-        # Sources keep their parsed YAML shape (a string, or a literal
-        # nested list/dict the flattened lookup recurses into) - only the
-        # shape, never a re-rendered value, so the executor can still tell
-        # a template string from literal data.
-        task.loop_flattened = if arr = with_flattened.as_a?
-                                arr.map { |item| JSON.parse(item.to_json) }
-                              else
-                                [JSON.parse(with_flattened.to_json)]
-                              end
-      elsif with_subelements = task_hash["with_subelements"]?
-        parse_subelements_source(task, with_subelements)
-        # Both spellings of the filetree loop keyword: the collection-qualified
-        # form and the bare legacy one (Ansible resolves a bare `with_filetree:`
-        # to community.general's filetree lookup through the collections search
-        # path - ipr-cnrs.xymon_server spells it bare and previously died with
-        # "The lookup plugin 'filetree' was not found.", issue #1137).
-      elsif with_filetree = task_hash["with_community.general.filetree"]? || task_hash["with_filetree"]?
-        # The directories to walk - an array of sources, or one scalar
-        # source (real filetree accepts both, mirroring
-        # with_community.general.flattened's own scalar form). Sources are
-        # kept as raw strings and resolved at execution time; see
-        # TaskExecutor#resolve_loop_filetree.
-        task.loop_filetree = if arr = with_filetree.as_a?
-                               arr.map { |item| safe_yaml_to_string(item) }
-                             else
-                               [safe_yaml_to_string(with_filetree)]
-                             end
+      elsif parse_native_loop_keywords(task, task_hash)
+        # Every dedicated legacy lookup keyword (with_dict:, with_nested:,
+        # with_together:, with_sequence:, with_indexed_items:,
+        # with_first_found:, with_fileglob:, with_file:, with_flattened:,
+        # with_subelements:, with_filetree:) - see that method for the
+        # per-keyword parse rules.
       elsif template_source = find_loop_template(task_hash)
         # loop:/with_items:/with_dict:/with_nested:/with_indexed_items: given
         # as a "{{ variable }}" reference: not a literal array/hash at parse
@@ -11120,22 +11148,14 @@ module Krikri
         # once with 'item' undefined.
         task.loop = [with_items_scalar]
         task.loop_items = task.loop
-      elsif with_first_found = task_hash["with_first_found"]?
-        task.loop_first_found = parse_first_found(with_first_found)
-        task.loop_first_found_skip = first_found_skip?(with_first_found)
-        task.loop_first_found_string_form = with_first_found.as_a?.nil?
-        task.loop_first_found_paths = parse_first_found_paths(with_first_found)
-      elsif with_subelements = task_hash["with_subelements"]?
-        # f5devcentral.bigiq_move_app_dashboard/.bigiq_pinning_deploy_
-        # objects's own "Run task to move or merge and AS3 app in
-        # BIG-IQ dashboard" (`include_tasks: move-merge.yaml` looped
-        # over `with_subelements: [apps, pin]`) - now that
-        # TASK_INCLUDE_VALID_KEYWORDS accepts the key at all (see
-        # above), it still needs actually parsing here, the same way
-        # with_first_found does just above, or `item` stays unbound
-        # throughout the included file exactly like the with_first_found
-        # bug this mirrors.
-        parse_subelements_source(task, with_subelements)
+      elsif parse_native_loop_keywords(task, task_hash)
+        # Every other dedicated legacy lookup keyword (with_first_found:,
+        # with_subelements: - f5devcentral.bigiq_move_app_dashboard's own
+        # `include_tasks: ... with_subelements: [apps, pin]` - and the
+        # full with_dict:/with_nested:/with_together:/with_sequence:/
+        # with_indexed_items:/with_fileglob:/with_file:/with_flattened:/
+        # with_filetree: set). Issue #2920: before this they were dropped
+        # entirely, so the include ran once with `item` unbound.
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
         # Any other with_<lookup>: source (with_url:, with_lines:, ...):
         # Ansible runs the include once per lookup result, same as
@@ -11683,6 +11703,13 @@ module Krikri
         # once with 'item' undefined.
         task.loop = [with_items_scalar]
         task.loop_items = task.loop
+      elsif parse_native_loop_keywords(task, task_hash)
+        # with_dict:/with_nested:/with_together:/with_sequence:/
+        # with_indexed_items:/with_first_found:/with_fileglob:/with_file:/
+        # with_flattened:/with_subelements:/with_filetree: - IncludeRole is
+        # a Task in Ansible, so all of them loop the role once per lookup
+        # result exactly as they do on a module task (issue #2920). Before
+        # this only loop:/with_items:/with_list: looped an include_role:.
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
         task.loop_lookup_plugin = generic_lookup[0]
         task.loop_lookup_terms = generic_lookup[1]
