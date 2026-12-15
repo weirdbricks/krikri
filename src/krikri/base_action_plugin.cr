@@ -46,6 +46,37 @@ module Krikri
     result
   end
 
+  # Real evaluates changed_when:/failed_when: only for a result its action
+  # handler RETURNED. task_executor.py runs that evaluation after the
+  # `with UnifiedTaskResult.create_and_record(self._handler.run(...))`
+  # body, and the code's own comment there reads "FUTURE: exceptions raised
+  # anywhere here bypass failed_when, `until` retries, intra-loop
+  # register/register-projections": an AnsibleActionFail (or any other
+  # controller-side exception) escapes _execute_internal before the
+  # evaluation block, so the fatal result carries NO
+  # changed_when_result/failed_when_result and `failed_when: false` cannot
+  # rescue it (live-verified vs 2.21.6 on copy's controller-side src miss,
+  # unarchive's, template's, script's, uri's, include_vars' own argument
+  # validation and debug's invalid option: every one still fails the play
+  # under failed_when: false, and its register holds only
+  # changed/failed/exception/msg).
+  #
+  # Every result krikri builds to mirror such a raise carries this private
+  # marker, which apply_changed_failed_when reads to skip both clauses.
+  # NOT the same thing as "_ansible_action_level", which several RETURNED
+  # failed results also set for their [ERROR] block shape (group_by's
+  # missing key, raw's non-zero rc) and which therefore stays evaluated.
+  RAISED_ACTION_EXCEPTION_KEY = "_ansible_raised_action_exception"
+
+  def self.mark_raised_action_exception(result : JSON::Any) : JSON::Any
+    result.as_h[RAISED_ACTION_EXCEPTION_KEY] = JSON::Any.new(true)
+    result
+  end
+
+  def self.raised_action_exception?(result : JSON::Any) : Bool
+    result.as_h?.try(&.[RAISED_ACTION_EXCEPTION_KEY]?.try(&.as_bool?)) == true
+  end
+
   # The task failure Ansible's INVENTORY layer produces when an action
   # plugin hands it an unusable name - add_host's empty host name
   # (InventoryData.add_host) and its empty group name
@@ -62,13 +93,13 @@ module Krikri
   # provided:"}` - and does so after the host is already in 'all' with
   # its vars merged).
   def self.add_host_inventory_failure(bare : String) : JSON::Any
-    JSON.parse({
+    mark_raised_action_exception(JSON.parse({
       "changed"               => false,
       "failed"                => true,
       "msg"                   => "Task failed: #{bare}",
       "_ansible_error_detail" => bare,
       "_ansible_action_level" => true,
-    }.to_json)
+    }.to_json))
   end
 
   # Base class for Action Plugins
@@ -237,6 +268,14 @@ module Krikri
     # scan finds no unique answer).
     property? undef_chain : Bool
 
+    # A failure that mirrors a RAISED controller-side exception rather than
+    # a returned failed result (see Krikri::RAISED_ACTION_EXCEPTION_KEY).
+    # action_level? already implies one; this flag exists for the failures
+    # whose [ERROR] block keeps a returned-result shape while the exception
+    # itself is real (template's re-raised _find_needle AnsibleFileNotFound,
+    # the one the display renders with its "while handling" chain).
+    property? raised_exception : Bool
+
     def initialize(@success : Bool, @modified_params : Hash(String, String)? = nil,
                    @error_message : String? = nil, @changed : Bool = false,
                    @final_result : JSON::Any? = nil, @action_level : Bool = false,
@@ -244,7 +283,8 @@ module Krikri
                    @error_origin_line : Int32? = nil,
                    @error_cause : String? = nil,
                    @error_cause_origin : String? = nil,
-                   @undef_chain : Bool = false)
+                   @undef_chain : Bool = false,
+                   @raised_exception : Bool = false)
     end
 
     # Create success result
@@ -253,8 +293,8 @@ module Krikri
     end
 
     # Create failure result
-    def self.failure(error_message : String) : ActionResult
-      new(success: false, error_message: error_message)
+    def self.failure(error_message : String, raised_exception : Bool = false) : ActionResult
+      new(success: false, error_message: error_message, raised_exception: raised_exception)
     end
 
     # Create a failure result raised by the ACTION plugin itself (a bare
@@ -262,7 +302,7 @@ module Krikri
     # provided"): rendered action-level, not module-level (see
     # #action_level).
     def self.action_failure(error_message : String) : ActionResult
-      new(success: false, error_message: error_message, action_level: true)
+      new(success: false, error_message: error_message, action_level: true, raised_exception: true)
     end
 
     # Create a failure raised by an UNCAUGHT Python exception inside the
@@ -283,7 +323,8 @@ module Krikri
       new(success: false,
         error_message: "Task failed: #{error_message}",
         action_level: true, error_detail: error_message, error_origin: origin,
-        error_origin_line: origin_line, undef_chain: undef_chain)
+        error_origin_line: origin_line, undef_chain: undef_chain,
+        raised_exception: true)
     end
 
     # Create pass-through result (no modifications)

@@ -1,0 +1,18 @@
+# Issue #2935: boredomwontgetus.cmkclient's "Copy package to Server"
+# (tasks/install_pkg.yml) copies a package the role expects an earlier
+# download to have left on the controller. With that file absent, real's
+# copy ACTION plugin raises AnsibleActionFail on the controller, so the
+# fatal result carries only changed/msg - `changed_when: False` is never
+# evaluated (the exception escapes the task executor's changed_when/
+# failed_when block). Adapted only to run against localhost.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Copy package to Server
+      copy:
+        src: /tmp/ansible-cmk-source/check-mk-agent_2.0.0p17-1_all.deb
+        dest: /tmp/
+        owner: root
+        group: root
+        mode: 0755
+      changed_when: False

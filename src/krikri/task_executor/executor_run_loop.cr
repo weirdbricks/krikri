@@ -3699,6 +3699,10 @@ module Krikri
           end
           result_json = JSON.parse(failed.to_json)
           Krikri.mark_failed_key_order(result_json, FAILED_KEY_ORDER_MSG_FIRST)
+          # A bare AnsibleActionFail or an uncaught crash in the action
+          # plugin never reaches real's changed_when:/failed_when:
+          # evaluation - see Krikri::RAISED_ACTION_EXCEPTION_KEY.
+          Krikri.mark_raised_action_exception(result_json) if action_result.action_level? || action_result.raised_exception?
           shape_debug_var_expression_failure(task, result_json)
           return apply_batch_build_changed_failed_when(task, result_json, vars_context, host)
         end
@@ -4803,6 +4807,10 @@ module Krikri
           end
           result_json = JSON.parse(failed.to_json)
           Krikri.mark_failed_key_order(result_json, FAILED_KEY_ORDER_MSG_FIRST)
+          # A bare AnsibleActionFail or an uncaught crash in the action
+          # plugin never reaches real's changed_when:/failed_when:
+          # evaluation - see Krikri::RAISED_ACTION_EXCEPTION_KEY.
+          Krikri.mark_raised_action_exception(result_json) if action_result.action_level? || action_result.raised_exception?
           shape_debug_var_expression_failure(task, result_json)
           return apply_changed_failed_when(task, result_json, vars_context, host)
         end
@@ -6447,6 +6455,18 @@ module Krikri
       # check_mk_agent installer (deb)" task (`delegate_to: localhost,
       # failed_when: false`, inheriting the play's `become: true`).
       return refill_unknown_error_msg(task, result) if result.as_h?.try(&.["_connection_failure"]?.try(&.as_bool?))
+
+      # A result that mirrors a RAISED controller-side exception (a bare
+      # AnsibleActionFail or an uncaught action-plugin crash - see
+      # Krikri::RAISED_ACTION_EXCEPTION_KEY) never reaches ansible's
+      # changed_when:/failed_when: evaluation: the exception escapes
+      # _execute_internal before that block, so the fatal result carries
+      # neither verdict and `failed_when: false` cannot rescue it. Found via
+      # boredomwontgetus.cmkclient's `copy:` on a controller-side src the
+      # playbook did not ship: real's register holds only
+      # changed/failed/exception/msg, this engine added changed_when_result
+      # (issue #2935).
+      return refill_unknown_error_msg(task, result) if Krikri.raised_action_exception?(result)
 
       # A GENUINELY-skipped result (a module returning `skipped: true` -
       # check-mode skip markers, module-side conditional skips) never

@@ -77,8 +77,8 @@ module Krikri
         native = Krikri.varname_key_native(key)
         text = Krikri.varname_key_text(key)
         unless native || valid_variable_name?(key)
-          return ActionResult.final(Krikri.mark_failed_key_order(
-            ActionResult.plugin_result_json(false, true, "Task failed: Invalid variable name '#{key}'."), FAILED_KEY_ORDER_EXCEPTION_FIRST))
+          return ActionResult.final(Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(
+            ActionResult.plugin_result_json(false, true, "Task failed: Invalid variable name '#{key}'."), FAILED_KEY_ORDER_EXCEPTION_FIRST)))
         end
         if native
           return native_key_failure(key, native, text)
@@ -89,8 +89,8 @@ module Krikri
       if facts.empty?
         # real: AnsibleActionFail - a result-CONTRIBUTING action failure,
         # so the fatal msg carries NO "Task failed: " prefix.
-        return ActionResult.final(Krikri.mark_failed_key_order(
-          ActionResult.plugin_result_json(false, true, "No key/value pairs provided, at least one is required for this action to succeed"), FAILED_KEY_ORDER_EXCEPTION_FIRST))
+        return ActionResult.final(Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(
+          ActionResult.plugin_result_json(false, true, "No key/value pairs provided, at least one is required for this action to succeed"), FAILED_KEY_ORDER_EXCEPTION_FIRST)))
       end
 
       extra = {"ansible_facts" => JSON::Any.new(facts)}
@@ -146,8 +146,8 @@ module Krikri
         "_ansible_varname_text"    => JSON::Any.new(display),
         "_ansible_varname_written" => JSON::Any.new(Krikri.varname_key_written(key) || text),
       }
-      ActionResult.final(Krikri.mark_failed_key_order(
-        ActionResult.plugin_result_json(false, true, "Task failed: #{invalid}", extra), FAILED_KEY_ORDER_EXCEPTION_FIRST))
+      ActionResult.final(Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(
+        ActionResult.plugin_result_json(false, true, "Task failed: #{invalid}", extra), FAILED_KEY_ORDER_EXCEPTION_FIRST)))
     end
 
     # boolean(..., strict=True)'s verdict for a value #strict_boolean_error

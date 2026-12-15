@@ -2228,13 +2228,13 @@ module Krikri
     # [ERROR] block is the single-level chain over the unwrapped text,
     # and failed_when:/ignore_errors: apply as to any task failure.
     private def finish_include_vars_arg_failure(task : Task, host : Host, message : String) : Nil
-      result_json = JSON::Any.new({
+      result_json = Krikri.mark_raised_action_exception(JSON::Any.new({
         "changed"               => JSON::Any.new(false),
         "failed"                => JSON::Any.new(true),
         "msg"                   => JSON::Any.new("Task failed: #{message}"),
         "_ansible_action_level" => JSON::Any.new(true),
         "_ansible_error_detail" => JSON::Any.new(message),
-      } of String => JSON::Any)
+      } of String => JSON::Any))
       suppressed = begin
         vars_context = build_vars_context(task, host)
         result = apply_changed_failed_when(task, result_json, vars_context, host)

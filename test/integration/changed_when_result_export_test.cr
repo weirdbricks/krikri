@@ -65,4 +65,48 @@ describe "changed_when_result is exported on every changed_when: verdict" do
     output.must_include(%("msg": "aggregate: True"))
     output.must_include(%("msg": "ok: True"))
   end
+
+  # A controller-side exception raised out of the action plugin (here copy's
+  # missing src, an AnsibleActionFail) escapes ansible's _execute_internal
+  # before its changed_when:/failed_when: block, so real's fatal result
+  # carries neither verdict - and `failed_when: false` cannot rescue it
+  # (live-verified vs 2.21.6, issue #2935: the register holds only
+  # changed/failed/exception/msg and the play still fails).
+  it "omits the verdict for a raised controller-side action exception" do
+    output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: copy from a src the controller does not have
+            copy:
+              src: /nonexistent/issue-2935/package.deb
+              dest: /tmp/
+            changed_when: False
+      YAML
+
+    output.must_include(%({"changed": false, "msg": "Unexpected AnsibleActionFail error: Could not find or access '/nonexistent/issue-2935/package.deb' on the Ansible Controller."}))
+    output.wont_include("changed_when_result")
+  end
+
+  it "keeps a raised controller-side action exception fatal under failed_when: false" do
+    output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: copy from a src the controller does not have
+            copy:
+              src: /nonexistent/issue-2935/package.deb
+              dest: /tmp/
+            failed_when: False
+          - name: the play must never reach this
+            debug:
+              msg: issue-2935-after-the-failure
+      YAML
+
+    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unexpected AnsibleActionFail error:))
+    output.wont_include("issue-2935-after-the-failure")
+    output.must_include("failed=1")
+  end
 end
