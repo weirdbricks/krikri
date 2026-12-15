@@ -1,0 +1,7 @@
+# Issue #2870: real's comment calls str.replace on its operand, so a list
+# fails instead of being stringified into internal representations.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ ['a','b'] | comment }}"
+      ignore_errors: true

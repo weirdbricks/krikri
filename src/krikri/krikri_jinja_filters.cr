@@ -467,6 +467,25 @@ module Krikri
       end
     end
 
+    # Jinja2's do_filesizeformat body: `float(value)` is done by the caller
+    # (string operands), and ints keep the operand's own text there. The
+    # byte count is compared as a float, so `1.5` reports "1 Bytes" while a
+    # literal `1` reports "1 Byte" - the exact split real has.
+    private def self.filesizeformat_text(bytes : Float64, binary : Bool) : String
+      base = binary ? 1024.0 : 1000.0
+      prefixes = binary ? ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"] : ["kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
+      return "1 Byte" if bytes == 1
+      return "#{bytes.to_i64} Bytes" if bytes < base
+
+      index = 0
+      while index < prefixes.size
+        unit = base ** (index + 2)
+        return sprintf("%.1f %s", base * bytes / unit, prefixes[index]) if bytes < unit
+        index += 1
+      end
+      sprintf("%.1f %s", base * bytes / (base ** (prefixes.size + 1)), prefixes.last)
+    end
+
     # jinja2's default()/d() take (value, default_value, boolean): ansible
     # validates that THIRD parameter as a real bool before doing anything
     # else (`validate_arg_type('boolean', boolean, bool)` is ansible_default's
@@ -857,8 +876,18 @@ module Krikri
 
       KrikriJinja.register_default_json_test("vault_encrypted") { |value, _args, _kwargs| Krikri::Vault.encrypted?(py_str(value)) }
       KrikriJinja.register_default_json_test("vaulted_file") do |value, _args, _kwargs|
-        content = File.read(py_str(value)) rescue nil
-        content ? Krikri::Vault.encrypted?(content) : false
+        # Real opens the file and re-raises any OSError as its filter error
+        # ("Cannot test if the file ... is a vault"), so a missing path is a
+        # task failure rather than `false` (issue #2873).
+        path = py_str(value)
+        begin
+          Krikri::Vault.encrypted?(File.read(path))
+        rescue File::NotFoundError
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("test", "ansible.builtin.vaulted_file",
+              "Cannot test if the file '#{path}' is a vault: " \
+              "[Errno 2] No such file or directory: b'#{path}'"), 0)
+        end
       end
 
       KrikriJinja.register_default_json_test("urn") { |value, _args, _kwargs| !!(py_str(value) =~ URN_PATTERN) }
@@ -1472,6 +1501,15 @@ module Krikri
                     # 2.21.6, issue #2805).
                     context.undefined_named(index.to_s,
                       "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict object has no element #{index}")
+                  elsif integer_attr.nil? && !attribute.raw.is_a?(String)
+                    # A non-string attribute (a list, say) is ONE getitem
+                    # segment whose own repr goes into the miss hint unquoted:
+                    # `groupby(['a','b'])` on a dict fails "object of type
+                    # 'dict' has no attribute ['a', 'b']" in real, never with
+                    # a second quote pair around the list (issue #2872).
+                    found_item = item.raw.as?(Hash).try { |hash| KrikriJinja.dict_lookup(hash, attribute) }
+                    found_item || context.undefined_named(
+                      attr, "'#{KrikriJinja.type_label(item)} object' has no attribute #{attr}")
                   else
                     attr_path_lookup.call(item, attr, context)
                   end
@@ -1603,6 +1641,12 @@ module Krikri
       # into the rendered output, per the chosen style (os_hardening's
       # `{{ ansible_managed | comment }}` headers are the common case).
       KrikriJinja.register_default_json_filter("comment") do |value, args, kwargs|
+        # Real's comment calls str.replace on its operand, so a container
+        # fails with the operand's own class rather than being stringified
+        # into this engine's internals (issue #2870).
+        text = value.as_s? || raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", "ansible.builtin.comment",
+            "'#{lazy_container_simple_name(value)}' object has no attribute 'replace'"), 0)
         style = (args[0]? || kwargs["style"]? || JSON::Any.new("plain")).as_s
         beginning, decoration, ending = case style
                                         when "erlang" then {"", "% ", ""}
@@ -1621,11 +1665,38 @@ module Krikri
 
         str_beginning = beginning.empty? ? "" : "#{beginning}\n"
         str_prefix = prefix.empty? ? "" : (["#{prefix}"] * prefix_count).join('\n') + "\n"
-        lines = value.to_s.split('\n')
+        lines = text.split('\n')
         str_text = lines.map { |line| line.empty? ? decoration.rstrip : "#{decoration}#{line}" }.join('\n')
         str_postfix = postfix_count > 0 ? ("\n" + (["#{postfix}"] * postfix_count).join('\n')) : ""
         str_end = ending.empty? ? "" : "\n#{ending}"
         JSON::Any.new("#{str_beginning}#{str_prefix}#{str_text}#{str_postfix}#{str_end}")
+      end
+
+      # xmlattr is Jinja2's do_xmlattr (ansible.builtin.xmlattr): every value
+      # that is neither None nor undefined becomes ` key="escaped"`, joined
+      # by spaces and prefixed with one space unless autospace is false.
+      # Never registered before, so the engine's own builtin leaked AnyValue
+      # reprs as the attribute values (issue #2871).
+      KrikriJinja.register_default_filter("xmlattr") do |value, args, kwargs, _ctx|
+        autospace_arg = args[0]? || kwargs["autospace"]?
+        autospace = autospace_arg.nil? ? true : KrikriJinja.truthy?(autospace_arg)
+        pairs = value.raw.as?(Hash) || raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", "ansible.builtin.xmlattr",
+            "'#{py_raw_type_name(value.raw)}' object has no attribute 'items'"), 0)
+        items = [] of String
+        pairs.each do |raw_key, item|
+          next if item.raw.nil? || item.raw.is_a?(KrikriJinja::Undefined)
+          key = KrikriJinja.stringify(KrikriJinja.decode_key(raw_key))
+          if key.matches?(/[\s\/>=]/)
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("filter", "ansible.builtin.xmlattr",
+                "Invalid character in attribute name: #{KrikriJinja.py_repr_string(key)}"), 0)
+          end
+          items << "#{KrikriJinja.escape_html(key)}=\"#{KrikriJinja.escape_html(KrikriJinja.stringify(item))}\""
+        end
+        rendered = items.join(" ")
+        rendered = " #{rendered}" if autospace && !rendered.empty?
+        KrikriJinja::AnyValue.new(rendered)
       end
 
       KrikriJinja.register_default_json_filter("to_nice_json") do |value, _args, kwargs|
@@ -1720,6 +1791,55 @@ module Krikri
             JSON::Any.new(handler.call(py_str(value)))
           end
         end
+      end
+
+      # filesizeformat/dictsort/round are Jinja2 builtins registered for
+      # their natural operand type only: a string filesizeformat or a
+      # wrong-type dictsort/round made the engine raise, and the hand-rolled
+      # fallback then reported "No filter named 'X'" instead of real's value
+      # or plugin failure (issue #2869). Each is wrapped: filesizeformat
+      # accepts a float-convertible string (Jinja's `float(value)`), while
+      # dictsort/round keep the builtin for valid operands and raise real's
+      # own plugin error for the rest.
+      filesizeformat_builtin = KrikriJinja::BUILTIN_FILTERS["filesizeformat"]
+      KrikriJinja.register_default_filter("filesizeformat") do |value, args, kwargs, context|
+        if (text = value.raw.as?(String))
+          bytes = text.strip.to_f64? || raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.filesizeformat",
+              "could not convert string to float: #{KrikriJinja.py_repr_string(text)}"), 0)
+          binary = (kwargs["binary"]? || args[0]?).try { |flag| KrikriJinja.truthy?(flag) } || false
+          KrikriJinja::AnyValue.new(filesizeformat_text(bytes, binary))
+        else
+          filesizeformat_builtin.call(value, args, kwargs, context)
+        end
+      end
+
+      dictsort_builtin = KrikriJinja::BUILTIN_FILTERS["dictsort"]
+      KrikriJinja.register_default_filter("dictsort") do |value, args, kwargs, context|
+        unless value.raw.is_a?(Hash)
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.dictsort",
+              "'#{sum_operand_type(value.raw)}' object has no attribute 'items'"), 0)
+        end
+        dictsort_builtin.call(value, args, kwargs, context)
+      end
+
+      round_builtin = KrikriJinja::BUILTIN_FILTERS["round"]
+      KrikriJinja.register_default_filter("round") do |value, args, kwargs, context|
+        method = (args[1]? || kwargs["method"]?).try { |arg| KrikriJinja.stringify(arg) } || "common"
+        unless {"common", "ceil", "floor"}.includes?(method)
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.round",
+              "method must be common, ceil or floor"), 0)
+        end
+        if value.raw.is_a?(String)
+          # common goes through Python's round(), which words a str operand
+          # differently from math.floor/ceil's "must be real number" check.
+          detail = method == "common" ? "type str doesn't define __round__ method" : "must be real number, not str"
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.round", detail), 0)
+        end
+        round_builtin.call(value, args, kwargs, context)
       end
 
       # checksum's second parameter is a CALLABLE (secure_hash_s' hash_func,
@@ -1889,7 +2009,14 @@ module Krikri
       # the attribute miss instead. A LIST literal keeps the old behavior on
       # purpose: real consumes a list literal's elements before the filter
       # runs, so there the attribute miss IS the message (also live-verified).
-      KrikriJinja.register_default_filter("path_join") do |value, _args, _kwargs, _ctx|
+      KrikriJinja.register_default_filter("path_join") do |value, args, _kwargs, _ctx|
+        # 2.21's path_join(paths) takes only the piped value; the removed
+        # variadic form is Python's own arity TypeError (issue #2867).
+        unless args.empty?
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.path_join",
+              "path_join() takes 1 positional argument but #{1 + args.size} were given"), 0)
+        end
         if (tuple = value.raw.as?(KrikriJinja::TupleValue)) &&
            tuple.items.any? { |part| part.raw.as?(KrikriJinja::Undefined).try(&.strict?) }
           raise KrikriJinja::TemplateError.new(

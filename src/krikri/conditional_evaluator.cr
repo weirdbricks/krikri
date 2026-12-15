@@ -3104,8 +3104,20 @@ module Krikri
       value = resolve_test_operand(var_expr, vars).try(&.as_s?)
       return false unless value
 
-      content = test_name == "vaulted_file" ? (File.read(value) rescue nil) : value
-      content ? Vault.encrypted?(content) : false
+      if test_name == "vaulted_file"
+        begin
+          return Vault.encrypted?(File.read(value))
+        rescue File::NotFoundError
+          # Real's vaulted_file re-raises the open() OSError as its own
+          # failure, so a missing path fails the task instead of reading as
+          # "not vaulted" (issue #2873).
+          raise TestPluginError.new(
+            PluginFailure.message("test", "ansible.builtin.vaulted_file",
+              "Cannot test if the file '#{value}' is a vault: " \
+              "[Errno 2] No such file or directory: b'#{value}'"))
+        end
+      end
+      Vault.encrypted?(value)
     end
 
     URN_PATTERN = /^urn:[a-zA-Z0-9][a-zA-Z0-9-]{0,31}:[a-zA-Z0-9()+,\-.:=@;$_!*'%\/?#]+$/i

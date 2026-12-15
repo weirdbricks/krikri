@@ -1,0 +1,7 @@
+# Issue #2872: a list attribute is one getitem segment, so the miss hint
+# carries its repr unquoted.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ [{'a':1},{'a':2}] | groupby(['a','b']) }}"
+      ignore_errors: true

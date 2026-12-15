@@ -1448,13 +1448,14 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result["b"].as_h["v"].as_i.must_equal(2)
   end
 
-  it "rekey_on_member stringifies a non-string member value into the key" do
-    # Live-verified against ansible-core 2.19.11: a numeric member
-    # rekeys to the STRING key ("5"), it is not silently skipped (the
-    # retired hand-rolled copy dropped such items on the floor).
+  it "rekey_on_member keeps a non-string member's native key type" do
+    # Real builds a Python dict, so an int member stays an int key (its
+    # marked-key encoding here) and only a string lookup misses.
     input = JSON.parse(%([{"id": 5, "v": 1}]))
     result = engine.apply(input, "rekey_on_member('id')").as_h
-    result["5"].as_h["v"].as_i.must_equal(1)
+    key = result.keys.first
+    Krikri.key_marker_value(key).try(&.as_i).must_equal(5)
+    result[key].as_h["v"].as_i.must_equal(1)
   end
 
   it "rekey_on_member accepts duplicates= as a kwarg" do

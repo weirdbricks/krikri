@@ -1,0 +1,10 @@
+# Issue #2869: filesizeformat accepts a numeric string, and dictsort/round on
+# the wrong operand fail with real's plugin error, never "No filter named".
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ '3600' | filesizeformat }}"
+    - debug: msg="{{ [['a',2]] | dictsort }}"
+      ignore_errors: true
+    - debug: msg="{{ '3.6' | round(0, 'floor') }}"
+      ignore_errors: true

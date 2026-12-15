@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed: '_AnsibleLazyTemplateList' object has no attribute 'replace'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - debug: msg="{{ ['a','b'] | comment }}"
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed: '_AnsibleLazyTemplateList' object has no attribute 'replace'
+Origin: <WORK>/playbook.yml:6:14
+
+4   gather_facts: false
+5   tasks:
+6     - debug: msg="{{ ['a','b'] | comment }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed: '_AnsibleLazyTemplateList' object has no attribute 'replace'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

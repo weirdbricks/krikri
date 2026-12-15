@@ -1,0 +1,7 @@
+# Issue #2868: rekey_on_member builds a Python dict, so an int member stays
+# an int key and a string lookup ('1') misses.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ ([{'id':1},{'id':2}] | rekey_on_member('id')).keys() | list }}"
+    - debug: msg="{{ ([{'id':1},{'id':2}] | rekey_on_member('id'))['1'] | default('MISS') }}"
