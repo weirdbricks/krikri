@@ -1,0 +1,9 @@
+# The issue's own repro: a task `when:` whose entire value is one quoted
+# string literal, so the conditional's result is that str, not a bool.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - debug: msg="ran"
+      when: "'a'"
