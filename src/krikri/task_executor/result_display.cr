@@ -27,6 +27,7 @@ require "../plugin_helpers/file_attrs"
 require "../plugin_helpers/module_crash_wording"
 require "./error_block"
 require "../conditional_undefined_cause"
+require "../flow_sequence_source"
 # The become-failure key-rejection below reads the shared become message
 # constants. They live in a leaf file (plugin_manager.cr re-exports them
 # under its own names) rather than here requiring plugin_manager.cr
@@ -3013,7 +3014,16 @@ module Krikri
         next unless key_at && line[0...key_at].strip.empty?
         rest = line[(key_at + 5)..]
         unless rest.strip.empty?
-          column = key_at + 5 + (rest.size - rest.lstrip.size) + 1
+          value_start = key_at + 5 + (rest.size - rest.lstrip.size)
+          # A FLOW sequence (`that: ["a", false]`) is ONE node, while real
+          # labels the failing ITEM's own token - the value token is the
+          # `[` one column left of it (live-verified vs 2.21.6, issue
+          # #2901).
+          if rest.lstrip.starts_with?('[')
+            items = FlowSequenceSource.items(lines, idx, value_start)
+            return {items[index][0] + 1, items[index][1]} if index < items.size
+          end
+          column = value_start + 1
           return {idx + 1, column}
         end
 
@@ -3034,6 +3044,13 @@ module Krikri
           # following task (issue #2273, metno.chrony's preflight assert).
           unless stripped.starts_with?("- ")
             break if indent <= key_indent
+            # A flow sequence opening on a CONTINUATION line (`that:` then
+            # `  ["a", false]`) is still located by item index - real
+            # labels that item's own token, not the `[`.
+            if stripped.starts_with?('[')
+              items = FlowSequenceSource.items(lines, item_idx, indent)
+              return {items[index][0] + 1, items[index][1]} if index < items.size
+            end
             # No "- " item at all: the whole `that:` value is ONE folded
             # plain scalar, so its first line IS item 0's own position -
             # real pins the caret on that line's first character
