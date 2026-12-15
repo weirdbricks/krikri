@@ -318,9 +318,11 @@ module Krikri
     # `connection:` keyword - the same merged context the implicit gather
     # runs under) resolves to no connection plugin (see
     # PluginManager.connection_plugin_not_found?) or to a Python plugin
-    # this engine cannot execute (connection_plugin_unsupported?), or nil
-    # when the connection is one of this engine's own transports -
-    # including "unset", which the executor's local/ssh default covers.
+    # this engine cannot execute (connection_plugin_unsupported? -
+    # ansible-core's winrm/psrp included, which are never dialled over
+    # ssh), or nil when the connection is one of this engine's own
+    # transports - including "unset", which the executor's local/ssh
+    # default covers.
     private def connection_resolution_failure_message(host : Host, vars_context : Hash(String, JSON::Any)) : String?
       conn_type = vars_context["ansible_connection"]?.try(&.as_s?)
       return nil unless conn_type
