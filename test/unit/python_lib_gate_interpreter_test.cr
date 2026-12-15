@@ -108,4 +108,17 @@ describe "python library gate interpreter discovery" do
       FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
     end
   end
+
+  # basic.py's missing_required_lib appends the dependency's url after the
+  # first sentence ("See <url> for more info."), which is real's whole
+  # wording for community.general.nsupdate's dnspython gate.
+  it "appends missing_required_lib's url suffix before the generic advice" do
+    Krikri.missing_required_lib_message("dnspython", "/usr/bin/python3",
+      url: "https://github.com/rthalley/dnspython").must_equal(
+      "Failed to import the required Python library (dnspython) on #{System.hostname}'s Python /usr/bin/python3. " \
+      "See https://github.com/rthalley/dnspython for more info. " \
+      "Please read the module documentation and install it in the appropriate location. " \
+      "If the required library is installed, but Ansible is using the wrong Python interpreter, " \
+      "please consult the documentation on ansible_python_interpreter")
+  end
 end

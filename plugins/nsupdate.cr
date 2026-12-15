@@ -111,6 +111,16 @@ module Krikri
       return PluginResult.new(changed: false, failed: true,
         msg: "value of key_algorithm must be one of: #{known_algorithms.join(", ")}, got: #{key_algorithm}") unless known_algorithms.includes?(key_algorithm)
 
+      # Real's deps.validate(module, "dnspython") sits between AnsibleModule's
+      # argument checks and the module body's own empty-record check, so a
+      # target whose interpreter cannot import dnspython fails here - before
+      # RecordManager exists and before a single DNS packet is sent. This
+      # implementation speaks the wire format itself and never needs the
+      # library, which is why the gate has to be reproduced explicitly.
+      if gate = dnspython_missing_message
+        return PluginResult.new(changed: false, failed: true, msg: gate)
+      end
+
       return PluginResult.new(changed: false, failed: true,
         msg: "record cannot be empty.") if record.empty?
 
@@ -597,6 +607,22 @@ module Krikri
 
       algorithm = key_algorithm == "hmac-md5" ? "HMAC-MD5.SIG-ALG.REG.INT" : key_algorithm
       PluginHelpers::NsupdateMessage::Tsig.new(key_name, secret.to_slice, algorithm)
+    end
+
+    # Real's dnspython gate wording, or nil when the target interpreter can
+    # import the six modules the module's own deps.declare block imports.
+    # No ImportError detail: real hands fail_json a traceback STRING as
+    # `exception`, which its display never folds into the [ERROR] header
+    # (issue #2909's shape), so the message stands alone.
+    private def dnspython_missing_message : String?
+      if failure = Krikri.missing_python_library("dnspython",
+           "dns.message, dns.query, dns.rdtypes.ANY.TKEY, dns.resolver, dns.tsigkeyring, dns.update",
+           Krikri.interpreter_from_vars(@vars), url: "https://github.com/rthalley/dnspython")
+        return failure[:msg]
+      end
+      nil
+    rescue
+      nil
     end
 
     # The gssapi missing-library wording, or nil when the target

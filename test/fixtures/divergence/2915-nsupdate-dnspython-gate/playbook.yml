@@ -1,0 +1,22 @@
+---
+- name: 'Repro issue 2915: community.general.nsupdate dnspython gate before any DNS traffic'
+  hosts: local
+  gather_facts: false
+  # A stub `dns` package that raises ImportError puts EVERY interpreter in the
+  # "no dnspython" state, the same dead end a target without the library
+  # offers - the module imports dns.message from its own deps.declare block
+  # before it does anything else.
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/poison"
+  tasks:
+    - name: nsupdate without dnspython
+      community.general.nsupdate:
+        server: 127.0.0.1
+        zone: example.invalid
+        record: test
+        type: A
+        value: 192.0.2.1
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug:
+        var: r

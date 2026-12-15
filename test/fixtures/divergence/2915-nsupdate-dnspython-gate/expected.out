@@ -1,0 +1,28 @@
+
+PLAY [Repro issue 2915: community.general.nsupdate dnspython gate before any DNS traffic] ***
+
+TASK [nsupdate without dnspython] **********************************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (dnspython) on <HOST>'s Python /usr/bin/python3. See https://github.com/rthalley/dnspython for more info. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter
+Origin: <WORK>/playbook.yml:12:7
+
+10     PYTHONPATH: "{{ playbook_dir }}/poison"
+11   tasks:
+12     - name: nsupdate without dnspython
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to import the required Python library (dnspython) on <HOST>'s Python /usr/bin/python3. See https://github.com/rthalley/dnspython for more info. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Failed to import the required Python library (dnspython) on <HOST>'s Python /usr/bin/python3. See https://github.com/rthalley/dnspython for more info. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
