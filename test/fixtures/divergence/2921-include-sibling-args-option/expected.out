@@ -1,0 +1,8 @@
+[ERROR]: Invalid options for include_tasks: chdir
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - include_tasks: a.yml
+        ^ column 7
+

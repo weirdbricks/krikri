@@ -598,6 +598,83 @@ describe "PlaybookParser include directive argument validation" do
       "The role 'zzznope' was not found in: #{File.expand_path(root)}/roles:#{ansible_home}/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:#{File.expand_path(root)}")
     ex.render.as(String).must_include("Origin: #{File.expand_path(path)}:")
   end
+
+  it "refuses an include_tasks option supplied through the sibling args mapping" do
+    path = write_playbook(PluginSpecHelper.tmp_path("incdir_sibling_args_bad"), <<-YAML)
+        - name: t1
+          ansible.builtin.include_tasks: inner.yml
+          args: {chdir: /tmp}
+      YAML
+
+    ex = assert_raises(Krikri::IncludeDirectiveError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal("Invalid options for ansible.builtin.include_tasks: chdir")
+    ex.render.must_include("Origin: #{File.expand_path(path)}:")
+  end
+
+  it "refuses an include_role option supplied through the sibling args mapping" do
+    path = write_playbook(PluginSpecHelper.tmp_path("incdir_sibling_role_args_bad"), <<-YAML)
+        - name: t1
+          ansible.builtin.include_role:
+            name: whatever
+          args: {chdir: /tmp}
+      YAML
+
+    ex = assert_raises(Krikri::IncludeDirectiveError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal("Invalid options for ansible.builtin.include_role: chdir")
+    ex.render.must_include("Origin: #{File.expand_path(path)}:")
+  end
+
+  it "takes the include_tasks file from the sibling args mapping" do
+    playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
+      - name: play
+        hosts: all
+        gather_facts: false
+        tasks:
+          - ansible.builtin.include_tasks:
+            args: {file: inner.yml}
+      YAML
+
+    task = playbook.plays[0].tasks[0]
+    task.module_name.must_equal("_include_tasks")
+    task.include_file.must_equal("inner.yml")
+  end
+
+  it "applies a sibling args apply mapping, letting the directive's own apply win whole" do
+    playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
+      - name: play
+        hosts: all
+        gather_facts: false
+        tasks:
+          - ansible.builtin.include_tasks:
+              file: inner.yml
+              apply: {become_user: root}
+            args: {apply: {become: true, become_user: nobody}}
+      YAML
+
+    task = playbook.plays[0].tasks[0]
+    task.include_apply_become.must_be_nil
+    task.include_apply_become_user.must_equal("root")
+  end
+
+  it "refuses a non-mapping sibling args with real's args-keyword error and help text" do
+    path = write_playbook(PluginSpecHelper.tmp_path("incdir_sibling_args_list"), <<-YAML)
+        - name: t1
+          ansible.builtin.include_tasks: inner.yml
+          args: [1]
+      YAML
+
+    ex = assert_raises(Krikri::IncludeDirectiveError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal("The value of the task `args` keyword is invalid.")
+    ex.render.must_include("Origin: #{File.expand_path(path)}:7:15")
+    ex.render.must_include("^ column 15")
+    ex.render.must_include("A mapping or template which resolves to a mapping is required.")
+  end
 end
 
 describe "PlaybookParser import_role loop and dict-name validation (issue #2587)" do
