@@ -1,0 +1,5 @@
+- hosts: all
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "x={{ x | type_debug }}:{{ x }}|y={{ y | type_debug }}:{{ y }}|esc=[{{ esc }}]|hex={{ hex }}|bin={{ bin }}|tuple={{ tuple }}|bytesv={{ bytesv }}|setv={{ setv | type_debug }}:{{ setv }}|oneset={{ oneset | type_debug }}:{{ oneset }}|emptyset={{ emptyset | type_debug }}:{{ emptyset }}"

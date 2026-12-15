@@ -26,6 +26,11 @@ module Krikri
       # Create default groups
       @groups["all"] = HostGroup.new("all")
       @groups["ungrouped"] = HostGroup.new("ungrouped")
+      # InventoryData's __init__ makes `ungrouped` `all`'s FIRST child, so
+      # every enumeration rooted at `all` lists an ungrouped host before a
+      # named-group one - which is the host order a `hosts: all` play runs
+      # in under serial/`-f 1`/run_once (issue #2853).
+      @groups["all"].add_child("ungrouped")
     end
 
     # Ansible's host-pattern language: terms separated by `:` or
@@ -124,7 +129,7 @@ module Krikri
 
       case pattern
       when "all", "*"
-        @hosts.values
+        all_group_hosts
       when "localhost"
         # Special case for localhost
         if host = @hosts["localhost"]?
@@ -168,6 +173,47 @@ module Krikri
           [] of Host
         end
       end
+    end
+
+    # Every host, in the order real's own `all` group enumerates them:
+    # Group#_get_hosts walks get_descendants(include_self=True,
+    # preserve_ordering=True), i.e. `all`'s own members first, then its
+    # child groups in insertion order (ungrouped, then every top-level
+    # group in creation order - see #link_top_level_groups!), then deeper
+    # descendants. A `hosts: all` play iterates in this order, so this is
+    # what puts an ungrouped host ahead of a named-group one under
+    # serial/`-f 1`/run_once (issue #2853; live-verified vs 2.21.6).
+    private def all_group_hosts : Array(Host)
+      ordered = ["all"]
+      ordered.concat(@groups["all"]?.try(&.children) || [] of String)
+      visited = Set(String).new(ordered)
+
+      # Breadth-first over the child edges, the way real's
+      # preserve_ordering walk extends its list a level at a time.
+      level = ordered[1..]
+      until level.empty?
+        next_level = [] of String
+        level.each do |name|
+          next unless group = @groups[name]?
+          group.children.each do |child|
+            next unless visited.add?(child)
+            ordered << child
+            next_level << child
+          end
+        end
+        level = next_level
+      end
+
+      hosts = [] of Host
+      seen_hosts = Set(String).new
+      ordered.each do |name|
+        next unless group = @groups[name]?
+        group.hosts.each do |host_name, host|
+          next unless seen_hosts.add?(host_name)
+          hosts << host
+        end
+      end
+      hosts
     end
 
     # A `~regex` term's matches, in Ansible's order (manager.py's
@@ -314,6 +360,7 @@ module Krikri
     # Runs after every source is merged, never per source: a host ungrouped
     # in one source may gain a real group from a later one.
     def reconcile_ungrouped! : Nil
+      link_top_level_groups!
       return if @hosts.empty?
 
       grouped = Set(String).new
@@ -325,6 +372,27 @@ module Krikri
       ungrouped = get_or_create_group("ungrouped")
       @hosts.each_value do |host|
         ungrouped.add_host(host) unless grouped.includes?(host.name)
+      end
+      @groups_by_host_cache = nil
+    end
+
+    # real's reconcile_inventory also makes every group with no parent a
+    # child of `all`, in group-creation order and after the `ungrouped`
+    # edge #initialize already wrote. That child list - not the host
+    # insertion order - is what orders a `hosts: all` play, so leaving it
+    # unbuilt ran a named group's hosts BEFORE the ungrouped ones
+    # (issue #2853). A nested group is skipped here on purpose: real
+    # reaches it through its parent, one level deeper.
+    private def link_top_level_groups! : Nil
+      parented = Set(String).new
+      @groups.each_value do |group|
+        group.children.each { |child| parented.add?(child) }
+      end
+
+      all = get_or_create_group("all")
+      @groups.each_key do |name|
+        next if name == "all"
+        all.add_child(name) unless parented.includes?(name)
       end
       @groups_by_host_cache = nil
     end
@@ -513,12 +581,24 @@ module Krikri
     # roll a failed source back: a source that fails after declaring
     # hosts or groups leaves them in the inventory for the rest of the
     # run (live-verified against 2.21.6), and the caller merges them.
-    class IniInventoryError < Exception
-      getter source : String
+    #
+    # Every file plugin shares that: real hands each one the ONE
+    # InventoryData and mutates it as it walks the document, so the YAML
+    # and TOML plugins leave the groups they already declared behind too
+    # when a later entry is invalid (issue #2854).
+    class PartialInventoryError < Exception
       getter inventory : Inventory?
 
-      def initialize(@source : String, message : String, @inventory : Inventory? = nil)
+      def initialize(message : String, @inventory : Inventory? = nil)
         super(message)
+      end
+    end
+
+    class IniInventoryError < PartialInventoryError
+      getter source : String
+
+      def initialize(@source : String, message : String, @inventory : Inventory? = nil)
+        super(message, @inventory)
       end
     end
 
@@ -663,7 +743,11 @@ module Krikri
           return {inventory, failures}
         rescue ex
           attempts << inventory_plugin_failure(plugin, source, ex)
-          if (target = partial_target) && ex.is_a?(IniInventoryError) && (partial = ex.inventory)
+          # Every file plugin leaves whatever it had already declared in
+          # the run (see PartialInventoryError) - the ini plugin's own
+          # partial parse, and the groups a YAML/TOML document declared
+          # before the bad entry (issue #2854).
+          if (target = partial_target) && ex.is_a?(PartialInventoryError) && (partial = ex.inventory)
             merge_inventory(target, partial)
           end
         end
@@ -1533,8 +1617,18 @@ module Krikri
       # warned about and skipped; both are handled by parse_yaml_group
       # (issue #2717).
       if root = yaml.as_h?
-        root.each do |group_name, group_def|
-          parse_yaml_group(group_name.to_s, group_def, inventory, path, source_map, group_name.to_s)
+        # Real's plugin adds each group as it reaches it and never rolls
+        # back, so a document whose SECOND entry is invalid still leaves
+        # the first one (and the failing group itself) in the run
+        # (issue #2854).
+        begin
+          root.each do |group_name, group_def|
+            parse_yaml_group(group_name.to_s, group_def, inventory, path, source_map, group_name.to_s)
+          end
+        rescue ex : PartialInventoryError
+          raise ex
+        rescue ex
+          raise PartialInventoryError.new(ex.message || ex.class.name, inventory)
         end
       elsif yaml.raw.nil?
         raise "Parsed empty YAML file"
@@ -1575,7 +1669,17 @@ module Krikri
       raise "Plugin configuration TOML file, not TOML inventory" if root.has_key?(YAML::Any.new("plugin"))
 
       root.each do |group_name, group_def|
-        parse_toml_group(group_name.as_s? || group_name.to_s, group_def, inventory, path)
+        # Real's plugin adds each group as it reaches it and never rolls
+        # back, so a document whose later entry is invalid still leaves
+        # the earlier ones (and the failing group itself) in the run
+        # (issue #2854).
+        begin
+          parse_toml_group(group_name.as_s? || group_name.to_s, group_def, inventory, path)
+        rescue ex : PartialInventoryError
+          raise ex
+        rescue ex
+          raise PartialInventoryError.new(ex.message || ex.class.name, inventory)
+        end
       end
 
       unless defer_vars
@@ -2553,17 +2657,18 @@ module Krikri
       tokens
     end
 
-    # An INI inventory value, typed exactly as Ansible types it -
-    # by running the raw text through Python's `ast.literal_eval` and
-    # keeping the string when that raises. That is a narrower rule than
-    # it looks, and the difference is not cosmetic:
+    # An INI inventory value, typed exactly as Ansible types it - by
+    # running the raw text through Python's `ast.literal_eval` and keeping
+    # the string when that raises. That is a narrower rule than it looks,
+    # and the difference is not cosmetic:
     #
     #   True / False        -> bool        true / false / TRUE -> STRING
     #   None                -> null        none / null / ~     -> STRING
     #   3 / -7 / 1.5        -> number      yes / no / on / off -> STRING
-    #   [1, 2] / {'k': 'v'} -> list/dict   anything else       -> STRING
+    #   0x10 / 0o17 / 0b101 -> int         (1, 2)              -> list
+    #   [1, 2] / {'k': 'v'} -> list/dict   "a\tb"              -> a TAB
     #
-    # (Verified value by value against ansible-core 2.19.4, for both
+    # (Verified value by value against ansible-core 2.21.6, for both
     # `[group:vars]` blocks and inline host-line vars.)
     #
     # This engine previously treated `true`/`yes`/`no`/`false` as
@@ -2576,116 +2681,470 @@ module Krikri
     # list-valued inventory var was a string here, so `loop:` over it
     # iterated characters or nothing rather than its elements.
     #
-    # Quoted values ("yes"/'yes') are strings with the quotes stripped,
-    # which is literal_eval's own behavior for a quoted Python string.
-    # Python tuples (`(1, 2)`) are deliberately NOT parsed - literal_eval
-    # accepts them, but a tuple has no JSON representation and no
-    # inventory in the corpus uses one; they stay strings.
+    # Because real uses literal_eval rather than a type-by-shape guess,
+    # non-decimal ints, string ESCAPES and one-element tuples are typed
+    # too: `hex=0x10` is 16, `esc="a\tb"` holds a real tab, and
+    # `tuple=(1,2)` is the list [1, 2] (real's ini plugin coerces tuples
+    # and sets on the way in). Bytes literals arrive as text (`b'x'` is
+    # "x"). Issue #2852.
     private def self.parse_value(value : String) : JSON::Any
-      return JSON::Any.new(value) if value.empty?
-
-      if value.size >= 2 &&
-         ((value.starts_with?('"') && value.ends_with?('"')) ||
-         (value.starts_with?('\'') && value.ends_with?('\'')))
-        return JSON::Any.new(value[1..-2])
+      # Python's tokenizer ends a line at `#` unless it is inside a string
+      # literal, which is why `x=1 # trailing` is the INT 1 while
+      # `y="a # b"` keeps its hash. Only the PARSE sees the stripped
+      # text: a value that is no literal stays exactly what the file
+      # wrote, comment and all (`z=foo # bar` is the string "foo # bar").
+      if parsed = PythonLiteralParser.parse(strip_python_comment(value))
+        return parsed
       end
-
-      # Case-SENSITIVE: Python knows `True`, not `true`.
-      case value
-      when "True"  then return JSON::Any.new(true)
-      when "False" then return JSON::Any.new(false)
-      when "None"  then return JSON::Any.new(nil)
-      end
-
-      if int_value = python_int(value)
-        return JSON::Any.new(int_value)
-      end
-
-      # Floats are laxer than ints in Python: `01.5` is a perfectly good
-      # float literal even though `0123` is not a good int one. Guarded
-      # on the presence of a `.`/exponent so a rejected int literal
-      # (`0123`) cannot slip through here as a float.
-      if value.matches?(/\A[+-]?(?:\d[\d_]*)?(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?\z/) &&
-         (value.includes?('.') || value.includes?('e') || value.includes?('E'))
-        if float_value = value.delete('_').to_f?
-          return JSON::Any.new(float_value)
-        end
-      end
-
-      if (value.starts_with?('[') && value.ends_with?(']')) ||
-         (value.starts_with?('{') && value.ends_with?('}'))
-        if parsed = python_literal_to_json(value)
-          return parsed
-        end
-      end
-
       JSON::Any.new(value)
     end
 
-    # Python's own decimal-integer literal rule, which is stricter than
-    # `String#to_i64?`: a leading zero may only be followed by more
-    # zeros (`0` and `00` are ints, `0123` is a SyntaxError and stays a
-    # string - which is exactly how a zero-padded value like an
-    # `id=0123` survives as text on Ansible), and `_` is a legal
-    # digit separator (`1_000` is 1000). Verified against ansible-core
-    # 2.19.4 over all six shapes.
-    private def self.python_int(value : String) : Int64?
-      return nil unless value.matches?(/\A[+-]?(?:0(?:_?0)*|[1-9](?:_?[0-9])*)\z/)
-      value.delete('_').to_i64?
+    # Everything after the first `#` that is not inside a quoted string,
+    # the way Python's tokenizer cuts a comment off a single line. An
+    # inventory value is always one line, so no newline is involved.
+    private def self.strip_python_comment(value : String) : String
+      quote : Char? = nil
+      escaped = false
+      value.each_char_with_index do |char, index|
+        if quote
+          if escaped
+            escaped = false
+          elsif char == '\\'
+            escaped = true
+          elsif char == quote
+            quote = nil
+          end
+        elsif char == '\'' || char == '"'
+          quote = char
+        elsif char == '#'
+          return value[0, index]
+        end
+      end
+      value
     end
 
-    # Best-effort `literal_eval` for the container literals an inventory
-    # actually carries: rewrites Python's single-quoted strings and
-    # True/False/None into their JSON spellings and hands the result to
-    # the JSON parser. Returns nil when that fails, which lands the
-    # caller on literal_eval's own fallback - the untouched string.
-    private def self.python_literal_to_json(value : String) : JSON::Any?
-      converted = String.build do |str|
-        index = 0
-        while index < value.size
-          char = value[index]
-          case char
-          when '\''
-            # A single-quoted Python string becomes a JSON string; inner
-            # double quotes have to be escaped on the way.
-            index += 1
-            str << '"'
-            while index < value.size && value[index] != '\''
-              str << "\\" if value[index] == '"' || value[index] == '\\'
-              str << value[index]
-              index += 1
-            end
-            str << '"'
-          when '"'
-            str << '"'
-            index += 1
-            while index < value.size && value[index] != '"'
-              str << "\\" if value[index] == '\\'
-              str << value[index]
-              index += 1
-            end
-            str << '"'
-          else
-            if value[index, 4]? == "True"
-              str << "true"
-              index += 3
-            elsif value[index, 5]? == "False"
-              str << "false"
-              index += 4
-            elsif value[index, 4]? == "None"
-              str << "null"
-              index += 3
-            else
-              str << char
-            end
-          end
-          index += 1
+    # `ast.literal_eval` for the literal shapes an inventory carries:
+    # numbers (decimal/hex/octal/binary, `_` separators, a leading sign),
+    # strings (both quote styles, the r/b/u prefixes and the escapes they
+    # carry), True/False/None, `...`, and nested lists, tuples, sets and
+    # dicts. Anything else - a name like `yes`, two values side by side, an
+    # f-string, a call such as `frozenset()`, an octal digit code point
+    # above ASCII - is not a literal this can produce, so `parse` answers
+    # nil and the caller keeps the raw text exactly as the file wrote it.
+    #
+    # Tuples and sets come back as lists because real coerces them on the
+    # way in (ini.py's _parse_recursive_coerce_types_and_tag), and a dict's
+    # keys must be strings because an inventory var is a string-keyed
+    # mapping here - there is no JSON spelling for real's int-keyed dict.
+    private class PythonLiteralParser
+      PREFIX_CHARS = "rRbBuU"
+      QUOTE_CHARS  = "'\""
+      HEX_DIGITS   = "0123456789abcdefABCDEF"
+      OCTAL_DIGITS = "01234567"
+
+      # CPython's number literals, anchored at the current position. The
+      # bases come before the decimal alternatives so `0x1f` is not read
+      # as the int 0, and every float shape comes before the plain decimal
+      # int so `1e3` is not read as the int 1 followed by junk. A float
+      # needs a `.` or an exponent, which is what keeps a rejected int
+      # literal (`0123`) from slipping through as one.
+      NUMBER = Regex.new(
+        "\\A[+-]?(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*" \
+        "|0[oO][0-7](?:_?[0-7])*" \
+        "|0[bB][01](?:_?[01])*" \
+        "|(?:[0-9](?:_?[0-9])*)?\\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?" \
+        "|[0-9](?:_?[0-9])*\\.(?:[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?" \
+        "|[0-9](?:_?[0-9])*[eE][+-]?[0-9](?:_?[0-9])*" \
+        "|0(?:_?0)*" \
+        "|[1-9](?:_?[0-9])*)")
+
+      def self.parse(text : String) : JSON::Any?
+        new(text).parse
+      end
+
+      def initialize(@text : String)
+        @index = 0
+      end
+
+      def parse : JSON::Any?
+        skip_space
+        first = parse_value
+        return nil unless first
+        skip_space
+
+        # A bare `1, 2` is a tuple in Python like `(1, 2)` is; both become
+        # a list for the caller.
+        items = [first] of JSON::Any
+        saw_comma = false
+        while current == ','
+          saw_comma = true
+          @index += 1
+          skip_space
+          break if @index >= @text.size
+          following = parse_value
+          return nil unless following
+          items << following
+          skip_space
+        end
+        return nil unless @index == @text.size
+        return JSON::Any.new(items) if saw_comma
+        first
+      end
+
+      private def current : Char?
+        @text[@index]?
+      end
+
+      private def skip_space : Nil
+        while (char = current) && char.ascii_whitespace?
+          @index += 1
         end
       end
 
-      JSON.parse(converted)
-    rescue
-      nil
+      private def parse_value : JSON::Any?
+        char = current
+        return nil unless char
+
+        case char
+        when '['
+          parse_list
+        when '('
+          parse_paren
+        when '{'
+          parse_brace
+        when '\'', '"'
+          parse_string(raw: false)
+        when '.'
+          if @text[@index, 3]? == "..."
+            @index += 3
+            return JSON::Any.new("...")
+          end
+          parse_number
+        when '0'..'9', '+', '-'
+          parse_number
+        when 'T', 'F', 'N'
+          parse_keyword
+        when 's'
+          # `set()` is the one call literal_eval accepts, and the only
+          # spelling of an EMPTY set (`{}` is the empty dict). Real tags
+          # the set like every other and coerces it to the empty list.
+          if @text[@index, 5]? == "set()"
+            @index += 5
+            return JSON::Any.new([] of JSON::Any)
+          end
+          nil
+        else
+          PREFIX_CHARS.includes?(char) ? parse_prefixed_string : nil
+        end
+      end
+
+      private def parse_keyword : JSON::Any?
+        if @text[@index, 4]? == "True"
+          @index += 4
+          return JSON::Any.new(true)
+        end
+        if @text[@index, 5]? == "False"
+          @index += 5
+          return JSON::Any.new(false)
+        end
+        if @text[@index, 4]? == "None"
+          @index += 4
+          return JSON::Any.new(nil)
+        end
+        nil
+      end
+
+      private def parse_number : JSON::Any?
+        match = NUMBER.match(@text[@index..])
+        return nil unless match
+        token = match[0]
+        @index += token.size
+
+        digits = token.delete('_')
+        negative = false
+        if digits.starts_with?('+')
+          digits = digits[1..]
+        elsif digits.starts_with?('-')
+          negative = true
+          digits = digits[1..]
+        end
+
+        if digits.size > 2 && digits[0] == '0'
+          base = case digits[1]
+                 when 'x', 'X' then 16
+                 when 'o', 'O' then 8
+                 when 'b', 'B' then 2
+                 end
+          if base
+            value = digits[2..].to_i64?(base: base)
+            return nil unless value
+            return JSON::Any.new(negative ? -value : value)
+          end
+        end
+
+        if digits.includes?('.') || digits.includes?('e') || digits.includes?('E')
+          # Crystal's own float parse wants a digit on both sides of the
+          # dot, which CPython's `.5`/`1.` need not have.
+          text = digits.starts_with?('.') ? "0#{digits}" : digits
+          text = "#{text}0" if text.ends_with?('.')
+          float = text.to_f64?
+          return nil unless float
+          return JSON::Any.new(negative ? -float : float)
+        end
+
+        value = digits.to_i64?
+        return nil unless value
+        JSON::Any.new(negative ? -value : value)
+      end
+
+      private def parse_list : JSON::Any?
+        @index += 1 # the '['
+        items = [] of JSON::Any
+        loop do
+          skip_space
+          if current == ']'
+            @index += 1
+            return JSON::Any.new(items)
+          end
+          item = parse_value
+          return nil unless item
+          items << item
+          skip_space
+          if current == ','
+            @index += 1
+            next
+          end
+          return nil unless current == ']'
+          @index += 1
+          return JSON::Any.new(items)
+        end
+      end
+
+      private def parse_paren : JSON::Any?
+        @index += 1 # the '('
+        skip_space
+        if current == ')'
+          @index += 1
+          return JSON::Any.new([] of JSON::Any) # () is an empty tuple
+        end
+
+        first = parse_value
+        return nil unless first
+        skip_space
+        unless current == ','
+          return nil unless current == ')'
+          @index += 1
+          return first # `(x)` is just x; only a comma makes a tuple
+        end
+
+        @index += 1 # the ','
+        items = [first] of JSON::Any
+        loop do
+          skip_space
+          if current == ')'
+            @index += 1
+            return JSON::Any.new(items)
+          end
+          item = parse_value
+          return nil unless item
+          items << item
+          skip_space
+          if current == ','
+            @index += 1
+            next
+          end
+          return nil unless current == ')'
+          @index += 1
+          return JSON::Any.new(items)
+        end
+      end
+
+      # A brace literal is a dict when its first element is followed by a
+      # colon and a SET otherwise - `{}` itself is the empty dict, and
+      # `set()` the empty set. Which one it is cannot be told from the
+      # opening brace, so the first element is parsed before committing
+      # (issue #2852's own repro carries `setv={1,2}`).
+      private def parse_brace : JSON::Any?
+        @index += 1 # the '{'
+        skip_space
+        if current == '}'
+          @index += 1
+          return JSON::Any.new({} of String => JSON::Any)
+        end
+
+        first = parse_value
+        return nil unless first
+        skip_space
+        return parse_set_body(first) unless current == ':'
+
+        @index += 1 # the ':'
+        skip_space
+        entries = {} of String => JSON::Any
+        key_text = first.as_s? || return nil
+        value = parse_value
+        return nil unless value
+        entries[key_text] = value
+        loop do
+          skip_space
+          if current == '}'
+            @index += 1
+            return JSON::Any.new(entries)
+          end
+          return nil unless current == ','
+          @index += 1
+          skip_space
+          # A trailing comma before the brace is legal in Python.
+          if current == '}'
+            @index += 1
+            return JSON::Any.new(entries)
+          end
+          key = parse_value
+          return nil unless key
+          key_text = key.as_s? || return nil
+          skip_space
+          return nil unless current == ':'
+          @index += 1
+          skip_space
+          value = parse_value
+          return nil unless value
+          entries[key_text] = value
+        end
+      end
+
+      # The rest of a set literal, its first element already parsed. A
+      # duplicate collapses the way it does in the Python set, and the
+      # written order is kept: real's own order is the set's hash order,
+      # which for a small int is the value itself and for a string varies
+      # per process, so this only claims the reproducible cases.
+      private def parse_set_body(first : JSON::Any) : JSON::Any?
+        items = [first] of JSON::Any
+        loop do
+          if current == '}'
+            @index += 1
+            return JSON::Any.new(items)
+          end
+          return nil unless current == ','
+          @index += 1
+          skip_space
+          # A trailing comma before the brace is legal in Python.
+          if current == '}'
+            @index += 1
+            return JSON::Any.new(items)
+          end
+          item = parse_value
+          return nil unless item
+          items << item unless items.any? { |existing| existing == item }
+          skip_space
+        end
+      end
+
+      # A string's r/b/u prefix, in the one or two-letter combinations
+      # CPython accepts (`rb'x'`, `Rb'x'`, `u'x'`). `f` is deliberately
+      # absent: an f-string is not a literal, so it falls through to the
+      # caller's raw text, as literal_eval's rejected JoinedStr node does.
+      private def parse_prefixed_string : JSON::Any?
+        raw = false
+        flags = Set(Char).new
+        while flags.size < 2 && (char = current) && PREFIX_CHARS.includes?(char)
+          flag = char.downcase
+          return nil if flags.includes?(flag)
+          if flag == 'u'
+            return nil unless flags.empty?
+          elsif flags.includes?('u')
+            return nil
+          end
+          flags.add?(flag)
+          raw = true if flag == 'r'
+          @index += 1
+        end
+        return nil if flags.empty?
+        return nil unless (char = current) && QUOTE_CHARS.includes?(char)
+        parse_string(raw)
+      end
+
+      private def parse_string(raw : Bool) : JSON::Any?
+        quote = current
+        return nil unless quote
+        @index += 1
+        text = String::Builder.new
+        loop do
+          char = current
+          return nil unless char # unterminated
+          if char == '\\'
+            if raw
+              # A raw string keeps the backslash, and still consumes the
+              # character after it, so `r'\'` cannot end the literal.
+              text << char
+              @index += 1
+              escaped = current
+              return nil unless escaped
+              text << escaped
+              @index += 1
+              next
+            end
+            @index += 1
+            return nil unless append_escape(text)
+            next
+          end
+          @index += 1
+          return JSON::Any.new(text.to_s) if char == quote
+          text << char
+        end
+      end
+
+      # One backslash escape of a (non-raw) string literal, with the
+      # backslash already consumed. Python keeps an escape it does not
+      # know as the backslash plus the character (`'\d'` is two
+      # characters), which is what the final else does.
+      private def append_escape(text : String::Builder) : Bool
+        char = current
+        return false unless char
+        @index += 1
+
+        case char
+        when 'n'  then text << '\n'
+        when 't'  then text << '\t'
+        when 'r'  then text << '\r'
+        when 'a'  then text << '\a'
+        when 'b'  then text << '\b'
+        when 'f'  then text << '\f'
+        when 'v'  then text << '\v'
+        when '\\' then text << '\\'
+        when '\'' then text << '\''
+        when '"'  then text << '"'
+        when '\n' then nil # a line continuation contributes nothing
+        when 'x'  then return append_hex_code(text, 2)
+        when 'u'  then return append_hex_code(text, 4)
+        when 'U'  then return append_hex_code(text, 8)
+        when '0'..'7'
+          # Up to three octal digits, the first one already consumed.
+          octal = String.build do |digits|
+            digits << char
+            while digits.bytesize < 3 && (next_char = current) && OCTAL_DIGITS.includes?(next_char)
+              digits << next_char
+              @index += 1
+            end
+          end
+          return append_codepoint(text, octal.to_i32(base: 8))
+        else
+          text << '\\' << char
+        end
+        true
+      end
+
+      private def append_hex_code(text : String::Builder, size : Int32) : Bool
+        digits = @text[@index, size]?
+        return false unless digits && digits.size == size
+        return false unless digits.each_char.all? { |digit| HEX_DIGITS.includes?(digit) }
+        @index += size
+        append_codepoint(text, digits.to_i32(base: 16))
+      end
+
+      private def append_codepoint(text : String::Builder, code : Int32) : Bool
+        return false if code < 0 || code > 0x10FFFF || (0xD800 <= code <= 0xDFFF)
+        text << code.chr
+        true
+      end
     end
 
     # Validate inventory

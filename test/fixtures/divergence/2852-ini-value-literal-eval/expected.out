@@ -1,0 +1,11 @@
+
+PLAY [all] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [w1] => {
+    "msg": "x=int:1|y=str:a # b|esc=[a\tb]|hex=16|bin=5|tuple=[1, 2]|bytesv=x|setv=list:[1, 2]|oneset=list:[7]|emptyset=list:[]"
+}
+
+PLAY RECAP *********************************************************************
+w1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
