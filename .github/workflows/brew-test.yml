@@ -62,6 +62,11 @@ jobs:
               *openssl@1.1*) rm -f "$link" ;;
             esac
           done
+          # `brew test` refuses to run while a dependency is behind the
+          # image's own Homebrew snapshot ("has outdated test
+          # dependencies: pcre2" on macos-15-intel), so catch pcre2 up
+          # first.
+          brew upgrade pcre2 || true
           brew tap weirdbricks/krikri "$GITHUB_WORKSPACE"
           brew install weirdbricks/krikri/krikri
 
