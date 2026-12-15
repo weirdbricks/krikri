@@ -47,10 +47,17 @@ module YAML::Schema::Core
   # accepts "inf"/"infinity"/"nan" without the dot and resolved those to
   # non-finite floats, which no longer fit the JSON the module wire and
   # the result display are built on - the whole play died with
-  # "Infinity not allowed in JSON". The same guard covers an overflowing
-  # exponent (`1e400`), which PyYAML also keeps a string because its
-  # exponential form requires a signed exponent.
+  # "Infinity not allowed in JSON".
+  #
+  # The resolver's exponential form also requires a DOT in the mantissa AND
+  # a SIGNED exponent, so `1e15`, `1e-5` and `1.5e3` are strings to ansible
+  # while `1.5e+3` is a float (issue #2856). Crystal's strtod accepts all of
+  # them, and a 1e400 spelling would even overflow to infinity, so gate every
+  # float the parse produces on PyYAML's own float pattern.
+  PYYAML_FLOAT = /\A(?:[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))\z/
+
   private def self.parse_finite_float?(string) : Float64?
+    return nil unless PYYAML_FLOAT.matches?(string)
     value = parse_float?(string)
     return nil if value.nil? || !value.finite?
     value

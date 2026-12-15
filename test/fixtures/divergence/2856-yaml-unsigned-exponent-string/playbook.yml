@@ -1,0 +1,21 @@
+# Issue #2856: PyYAML's 1.1 float resolver requires a dot in the mantissa
+# AND a signed exponent, so `1e15`, `1e-5` and `1.5e3` are STRINGS while
+# `1.5e+3` is a float. Crystal's YAML core schema resolves all four as
+# floats; the playbook and inventory surfaces must agree.
+- hosts: lh
+  gather_facts: false
+  vars:
+    pb_1e15: 1e15
+    pb_1e_minus_5: 1e-5
+    pb_1_5e3: 1.5e3
+    pb_1_5e_plus_3: 1.5e+3
+  tasks:
+    - name: report the resolved YAML types
+      ansible.builtin.debug:
+        msg: >-
+          playbook=1e15:{{ pb_1e15 is string }}/{{ pb_1e15 }}
+          1e-5:{{ pb_1e_minus_5 is string }}/{{ pb_1e_minus_5 }}
+          1.5e3:{{ pb_1_5e3 is string }}/{{ pb_1_5e3 }}
+          1.5e+3:{{ pb_1_5e_plus_3 is float }}/{{ pb_1_5e_plus_3 }}
+          inventory=1e15:{{ inv_1e15 is string }}/{{ inv_1e15 }}
+          1.5e+3:{{ inv_1_5e_plus_3 is float }}/{{ inv_1_5e_plus_3 }}

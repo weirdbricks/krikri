@@ -1,0 +1,7 @@
+all:
+  hosts:
+    lh:
+      ansible_connection: local
+      ansible_python_interpreter: /usr/bin/python3
+      inv_1e15: 1e15
+      inv_1_5e_plus_3: 1.5e+3

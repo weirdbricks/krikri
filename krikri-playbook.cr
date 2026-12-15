@@ -1853,10 +1853,14 @@ playbook.plays.each_with_index do |play, _play_index|
       # play.get_search_path(), whose entry is the play's Origin
       # directory), so an imported play reads its vars_files beside ITS
       # own file - never the top-level playbook's, and with no fallback to
-      # it (issue #2761). playbook_dir below stays the top-level one:
-      # that is the magic variable's value in real too.
+      # it (issue #2761).
       vars_files_dir: File.dirname(File.expand_path(play.source_file || playbook_file)),
-      playbook_dir: File.dirname(File.expand_path(playbook_file)),
+      # The loader basedir is per PLAY in real too: PlaybookExecutor sets it
+      # from the play's own `_included_path` (the file the play was loaded
+      # from) before each play, so an imported play's `playbook_dir` - and
+      # every lookup/copy src resolved from it - belongs beside its defining
+      # file, not beside the entry playbook (issue #2855).
+      playbook_dir: File.dirname(File.expand_path(play.source_file || playbook_file)),
       any_errors_fatal: play.any_errors_fatal?,
       max_fail_percentage: play.max_fail_percentage,
       unreachable_hosts: unreachable_hosts,

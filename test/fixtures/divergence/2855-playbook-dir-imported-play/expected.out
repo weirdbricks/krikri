@@ -1,0 +1,11 @@
+
+PLAY [lh] **********************************************************************
+
+TASK [resolve the lookup beside the play's own file] ***************************
+ok: [lh] => {
+    "msg": "sub3:from-sub3"
+}
+
+PLAY RECAP *********************************************************************
+lh                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
