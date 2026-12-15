@@ -67,9 +67,9 @@ end
 # banners as "RUNNING HANDLER [...]", and the recap counts each include
 # as one `ok`.
 describe "handler include_tasks display" do
-  private def run_fixture(dir : String)
+  private def run_fixture(dir : String, flags = [] of String)
     output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, "site.yml"], output: output, error: output, chdir: dir)
+    status = Process.run(BINARY, ["-i", INVENTORY, "site.yml"] + flags, output: output, error: output, chdir: dir)
     {status, output.to_s.gsub(dir, "FIXDIR")}
   ensure
     FileUtils.rm_rf(dir) if dir
@@ -408,5 +408,40 @@ describe "handler include_tasks display" do
       PLAY RECAP *********************************************************************
       localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0#{"   "}
       OUT
+  end
+
+  it "dumps a skipped include handler's cleaned result at -v" do
+    # Issue #2894: a handler's when:-skip takes the same module-keyed -v
+    # dump rule as a task's, so an include handler's solo and per-item
+    # lines carry the full cleaned skip result and its trailing line the
+    # all-skipped aggregate.
+    dir = File.tempname("handler-inc-skip-dump")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "inc.yml"), "- name: inner task\n  debug: {msg: inner}\n")
+    File.write(File.join(dir, "site.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - name: trigger
+            debug: {msg: hi}
+            changed_when: true
+            notify:
+              - plain include handler
+              - looped include handler
+        handlers:
+          - name: plain include handler
+            include_tasks: inc.yml
+            when: false
+          - name: looped include handler
+            include_tasks: inc.yml
+            loop: [1]
+            when: false
+      YAML
+
+    status, output = run_fixture(dir, ["-v"])
+    status.success?.must_equal(true)
+    output.must_include(%(skipping: [localhost] => (item=1)  => {"ansible_loop_var": "item", "changed": false, "false_condition": false, "item": 1, "skip_reason": "Conditional result was False"}))
+    output.must_include(%(skipping: [localhost] => {"changed": false, "false_condition": false, "skip_reason": "Conditional result was False"}))
+    output.must_include(%(skipping: [localhost] => {"changed": false, "msg": "All items skipped"}))
   end
 end

@@ -1,0 +1,14 @@
+No config file found; using defaults
+
+PLAY [localhost] ***************************************************************
+
+TASK [include_tasks] ***********************************************************
+skipping: [localhost] => {"changed": false, "false_condition": false, "skip_reason": "Conditional result was False"}
+
+TASK [include_tasks] ***********************************************************
+skipping: [localhost] => (item=1)  => {"ansible_loop_var": "item", "changed": false, "false_condition": false, "item": 1, "skip_reason": "Conditional result was False"}
+skipping: [localhost] => {"changed": false, "msg": "All items skipped"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+

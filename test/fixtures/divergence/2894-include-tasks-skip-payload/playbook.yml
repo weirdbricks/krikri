@@ -1,0 +1,13 @@
+# Issue #2894: a when:-skipped include_tasks: displayed a bare `skipping:`
+# line and a debug-shaped {false_condition} item line at -v, where real's
+# callback dumps the full cleaned skip result (and the all-skipped
+# aggregate its own msg). The reporter's own repro, adapted only to run
+# against localhost.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - include_tasks: a.yml
+      when: false
+    - include_tasks: a.yml
+      loop: [1]
+      when: false
