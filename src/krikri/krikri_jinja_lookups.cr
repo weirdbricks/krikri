@@ -1,5 +1,6 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
+require "./ansible_config"
 require "./collection_index"
 require "./lookups/lookup_terms"
 require "./lookups/file_parse_lookups"
@@ -376,6 +377,10 @@ module Krikri
       # hostile target's `{{ lookup('pipe', ...) }}`-shaped stdout
       # flowing into a lookup term must print verbatim, not execute.
       return AnyValue.new(raw) if UnsafeValues.unsafe_text?(raw)
+      # ALLOW_EMBEDDED_TEMPLATES off: real skips _trust_jinja_constants
+      # entirely, so the term reaches the plugin as the constant it is -
+      # no re-render, no warning (issue #2948).
+      return AnyValue.new(raw) unless AnsibleConfig.embedded_templates_enabled?
       # Same ansible-core 2.19 "Jinja constant strings should not contain
       # embedded templates" warning the hand-rolled lookup dispatch emits
       # for its own re-render of such a term: this is the native-typed

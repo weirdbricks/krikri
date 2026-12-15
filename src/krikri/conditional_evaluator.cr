@@ -1,4 +1,5 @@
 require "json"
+require "./ansible_config"
 require "./python_re_error"
 require "./attribute_miss_wording"
 require "./unsafe_values"
@@ -383,6 +384,19 @@ module Krikri
       conditional.size > 4 &&
         conditional.starts_with?("{{") && conditional.ends_with?("}}") &&
         !conditional[2...-2].includes?("{{")
+    end
+
+    # Whether *conditional*'s embedded `{{ }}` spans may be rendered before
+    # the expression is evaluated. Delimiters anywhere but around the WHOLE
+    # clause already raise real's "Template delimiters are not supported in
+    # expressions" error, so every remaining span is a string CONSTANT
+    # (`when: '"{{ other }}" == "aa"'`) - and real stops rendering those
+    # once ALLOW_EMBEDDED_TEMPLATES is off, leaving the constant verbatim so
+    # the comparison reads the braces (live-verified vs 2.21.6, issue
+    # #2948). The whole-template shape is unaffected: real still templates
+    # it and still deprecates its delimiters with the feature off.
+    def self.render_embedded_constants?(conditional : String) : Bool
+      all_template_conditional?(conditional.strip) || AnsibleConfig.embedded_templates_enabled?
     end
 
     # The first line of ansible-core's conditional-as-template deprecation

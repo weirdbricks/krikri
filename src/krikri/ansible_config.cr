@@ -409,6 +409,26 @@ module Krikri
       true
     end
 
+    # ALLOW_EMBEDDED_TEMPLATES: [defaults] allow_embedded_templates /
+    # ANSIBLE_ALLOW_EMBEDDED_TEMPLATES - ansible-core 2.19's temporary
+    # opt-out from the embedded-template feature (base.yml). With it off,
+    # nothing re-renders a template-looking string CONSTANT (a lookup
+    # term, a quoted constant inside a conditional) and nothing warns:
+    # the constant reaches the plugin/expression verbatim, so a playbook
+    # that depended on the re-render silently changes verdict rather than
+    # erroring (live-verified vs 2.21.6, issue #2948). Every embedded-
+    # constant re-render route (lookup terms, conditionals) consults this
+    # instead of deciding for itself.
+    def self.embedded_templates_enabled? : Bool
+      if from_env = ENV["ANSIBLE_ALLOW_EMBEDDED_TEMPLATES"]?
+        return boolean(from_env)
+      end
+      if from_ini = get("defaults", "allow_embedded_templates")
+        return boolean(from_ini)
+      end
+      true
+    end
+
     # ansible's module_utils.parsing.convert_bool.boolean(strict=False):
     # its true set only, everything else False.
     def self.boolean(raw : String) : Bool

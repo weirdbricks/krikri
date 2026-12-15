@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [container lookup term] ***************************************************
+changed: [localhost]
+
+TASK [enclosed conditional] ****************************************************
+ok: [localhost] => {
+    "msg": "enclosed-ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Jinja constant strings should not contain embedded templates. This feature will be disabled by default in ansible-core 2.23.
+Origin: <WORK>/playbook.yml:14:16
+
+12   tasks:
+13     - name: container lookup term
+14       command: echo "{{ lookup('items', ['{{ pkgs }}', 'x']) }}"
+                  ^ column 16
+
+Use inline expressions, for example: `msg: "{{ lookup('env', '{{ a_var }}') }}"` becomes `msg: "{{ lookup('env', a_var) }}"`
+
+[WARNING]: Jinja constant strings should not contain embedded templates. This feature will be disabled by default in ansible-core 2.23.
+Origin: <WORK>/playbook.yml:19:13
+
+17       debug:
+18         msg: enclosed-ran
+19       when: '"{{ other }}" == "aa"'
+               ^ column 13
+
+Use inline expressions, for example: `when: "{{ a_var }}" == 42` becomes `when: a_var == 42`
+

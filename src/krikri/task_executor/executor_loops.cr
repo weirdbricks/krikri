@@ -4456,7 +4456,11 @@ module Krikri
               # deprecation reports too, after the render, as in real
               # (issue #1800).
               condition_met = with_conditional_param_site(task, "until", condition) do
-                substituted_condition = substitutor.substitute(condition)
+                substituted_condition = if ConditionalEvaluator.render_embedded_constants?(condition)
+                                          substitutor.substitute(condition)
+                                        else
+                                          condition
+                                        end
                 emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
                 # strict/raise_undefined: real evaluates an until: like a when: -
                 # an undefined name raises, and the final result must be a real
