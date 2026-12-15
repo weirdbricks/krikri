@@ -336,4 +336,66 @@ describe "nsupdate plugin validation surface" do
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("DNS server error")
   end
+
+  # The module's own deps.declare("dnspython") block imports these six
+  # submodules at import time, so a target whose interpreter cannot import
+  # them fails deps.validate before RecordManager exists and before a single
+  # DNS packet is sent (issue #2915). Port 1 is the discriminator: without
+  # the gate the plugin reaches connect_ex and reports the refusal instead.
+  it "fails with real's dnspython gate instead of querying the server" do
+    python = python_without_dnspython
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "1",
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    }, {"ansible_python_interpreter" => python})
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(
+      "Failed to import the required Python library (dnspython) on #{System.hostname}'s Python #{python}. " \
+      "See https://github.com/rthalley/dnspython for more info. " \
+      "Please read the module documentation and install it in the appropriate location. " \
+      "If the required library is installed, but Ansible is using the wrong Python interpreter, " \
+      "please consult the documentation on ansible_python_interpreter")
+  end
+
+  # AnsibleModule's argument checks run before deps.validate, so a bad port
+  # still fails with parameters.py's wording on a target without the library.
+  it "keeps the dnspython gate behind AnsibleModule's argument checks" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "not-a-port",
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    }, {"ansible_python_interpreter" => python_without_dnspython})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("unable to convert to int")
+  end
+
+  # deps.validate also runs before the module body's own empty-record check.
+  it "keeps the dnspython gate ahead of the empty-record check" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "record" => "",
+      "zone" => "example.org.", "value" => "192.0.2.1",
+    }, {"ansible_python_interpreter" => python_without_dnspython})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Failed to import the required Python library (dnspython)")
+  end
+end
+
+# A stand-in interpreter that fails every dns import, the state a target
+# without dnspython is in, while still reporting its own sys.executable the
+# way missing_required_lib names the interpreter.
+private def python_without_dnspython : String
+  path = PluginSpecHelper.tmp_path("python-without-dnspython")
+  File.write(path, <<-SHIM)
+    #!/bin/sh
+    case "$*" in
+      *"print(sys.executable)"*) echo "#{path}" ;;
+      *"import dns."*) echo "ModuleNotFoundError: No module named 'dns'" >&2; exit 1 ;;
+      *) exit 0 ;;
+    esac
+    SHIM
+  File.chmod(path, 0o755)
+  path
 end
