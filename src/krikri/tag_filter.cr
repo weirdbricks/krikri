@@ -34,7 +34,8 @@ module Krikri
     #                           named explicitly (`never` itself counts)
     #
     # --skip-tags is applied AFTER the above and wins, including over
-    # `always` (Ansible lets `--skip-tags always` drop those too).
+    # `always` when `always` is named (or with `--skip-tags tagged`) - but
+    # a bare `--skip-tags all` still runs `always`-tagged tasks.
     def self.apply(tasks : Array(Task), only : Array(String), skip : Array(String), play_tags : Array(String) = [] of String, keep_static_imports : Bool = false) : Array(Task)
       kept = Array(Task).new
       tasks.each do |task|
@@ -102,6 +103,17 @@ module Krikri
       kept.empty? ? nil : kept
     end
 
+    # Whether the implicit "Gathering Facts" task survives --tags and
+    # --skip-tags. ansible-playbook builds that task with the play's own
+    # tags, or `always` when the play declares none (play_iterator.py:
+    # "Unless play is specifically tagged, gathering should 'always'
+    # run"), then evaluates it through the SAME rules as a play task - so
+    # `--tags other` still gathers an untagged play's facts while
+    # `--skip-tags always` drops them (issue #2903).
+    def self.implicit_gather_selected?(play_tags : Array(String), only : Array(String), skip : Array(String)) : Bool
+      selected?(play_tags.empty? ? ["always"] : play_tags, only, skip)
+    end
+
     private def self.selected?(effective : Array(String), only : Array(String), skip : Array(String)) : Bool
       return false if skipped?(effective, skip)
       return true if effective.includes?("always")
@@ -122,7 +134,15 @@ module Krikri
 
     private def self.skipped?(effective : Array(String), skip : Array(String)) : Bool
       return false if skip.empty?
-      return true if skip.includes?("all")
+
+      # A bare `--skip-tags all` still runs `always`-tagged tasks: real
+      # drops them only when `always` is named as well (taggable.py's
+      # `if 'always' not in tags or 'always' in skip_tags`).
+      if skip.includes?("all")
+        return false if effective.includes?("always") && !skip.includes?("always")
+        return true
+      end
+
       return true if skip.includes?("tagged") && !effective.empty?
       return true if skip.includes?("untagged") && effective.empty?
 

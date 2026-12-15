@@ -53,6 +53,29 @@ private BLOCK_PLAYBOOK = <<-YAML
         tags: [beta]
   YAML
 
+# The implicit "Gathering Facts" task is taggable in real: `always` when
+# the play declares no tags, the play's own tags otherwise (issue #2903).
+private UNTAGGED_GATHER_PLAYBOOK = <<-YAML
+  - hosts: localhost
+    connection: local
+    gather_facts: true
+    tasks:
+      - name: tagged-one
+        ansible.builtin.debug: {msg: "ONE"}
+        tags: [one]
+  YAML
+
+private TAGGED_GATHER_PLAYBOOK = <<-YAML
+  - hosts: localhost
+    connection: local
+    gather_facts: true
+    tags: [x]
+    tasks:
+      - name: tagged-one
+        ansible.builtin.debug: {msg: "ONE"}
+        tags: [one]
+  YAML
+
 # Returns the msg markers that actually ran, in order.
 private def ran_markers(yaml : String, args : Array(String)) : Array(String)
   playbook = File.tempname("tag-selection", ".yml")
@@ -60,6 +83,17 @@ private def ran_markers(yaml : String, args : Array(String)) : Array(String)
   stdout_io = IO::Memory.new
   Process.run(BINARY, ["-i", INVENTORY] + args + [playbook], output: stdout_io, error: stdout_io)
   stdout_io.to_s.scan(/^\s{4}"msg": "([A-Z]+)"$/m).map { |mat| mat[1] }
+ensure
+  File.delete(playbook) if playbook && File.exists?(playbook)
+end
+
+# Combined output, for the assertions about task banners and recap lines.
+private def tag_selection_output(yaml : String, args : Array(String)) : String
+  playbook = File.tempname("tag-selection-output", ".yml")
+  File.write(playbook, yaml)
+  output = IO::Memory.new
+  Process.run(BINARY, ["-i", INVENTORY] + args + [playbook], output: output, error: output)
+  output.to_s
 ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
 end
@@ -107,6 +141,39 @@ describe "tag selection" do
 
   it "combines --tags and --skip-tags" do
     ran_markers(FLAT_PLAYBOOK, ["--tags", "all", "--skip-tags", "beta"]).must_equal(["A", "U", "ALW"])
+  end
+
+  # A bare `--skip-tags all` still runs `always`-tagged tasks - real drops
+  # them only when `always` is named as well.
+  it "keeps an always-tagged task under --skip-tags all" do
+    ran_markers(FLAT_PLAYBOOK, ["--skip-tags", "all"]).must_equal(["ALW"])
+  end
+
+  # --tags/--skip-tags select the implicit gather task too (ansible-core
+  # 2.21.6, issue #2903): a play with no tags of its own gathers facts
+  # under an unrelated --tags, and --skip-tags always drops the gather
+  # while the play's own tagged task still runs.
+  it "gathers facts under an unrelated --tags when the play declares none" do
+    output = tag_selection_output(UNTAGGED_GATHER_PLAYBOOK, ["--tags", "other"])
+    output.must_include("TASK [Gathering Facts]")
+    output.must_include("ok=1")
+    output.wont_include("ONE")
+  end
+
+  it "skips the implicit gather under --skip-tags always" do
+    output = tag_selection_output(UNTAGGED_GATHER_PLAYBOOK, ["--skip-tags", "always"])
+    output.wont_include("TASK [Gathering Facts]")
+    output.must_include("ONE")
+    output.must_include("ok=1")
+  end
+
+  # With the play tagged, real's gather task carries the play's tags
+  # instead of `always`, so an unrelated --tags leaves the play with
+  # nothing to run at all.
+  it "tags the implicit gather with the play's own tags" do
+    output = tag_selection_output(TAGGED_GATHER_PLAYBOOK, ["--tags", "other"])
+    output.wont_include("TASK [Gathering Facts]")
+    output.wont_include("ok=")
   end
 
   # A block's tags are inherited by its children, and the children are
