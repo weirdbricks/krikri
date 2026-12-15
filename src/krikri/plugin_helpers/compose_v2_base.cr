@@ -958,9 +958,11 @@ module Krikri
           status = e.status
           next false unless status
           if WORKING_STATUSES.includes?(status)
-            # ignore_service_pull_events only ignores SERVICE-type pull
-            # events (the Ansible module's has_changes does the same).
-            next false if ignore_pulls && status == "Pulling" && e.type == "Service"
+            # Real filters by status alone, never by resource type. A
+            # `--progress json` pull labels its events "Image <ref>", so a
+            # type-scoped ignore missed them and a failed pull (which
+            # starts no image layer) reported changed.
+            next false if ignore_pulls && status == "Pulling"
             next false if ignore_builds && status == "Building"
             true
           else

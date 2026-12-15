@@ -1,0 +1,7 @@
+---
+# Trimmed to the one task that diverged: the role's own tasks/main.yml
+# includes this file from its "Prepare files" task, so the Origin lines
+# point where they did in the round.
+- name: Prepare files
+  ansible.builtin.include_tasks:
+    file: 1-prepare-ghosts.yml
