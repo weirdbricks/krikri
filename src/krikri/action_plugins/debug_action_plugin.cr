@@ -285,6 +285,17 @@ module Krikri
         return undefined_var_result(var_name, undefined_var_message(var_name))
       end
 
+      # A `var:` expression whose whole value is the Omit singleton can
+      # never be carried in a result: real's engine raises
+      # AnsibleValueOmittedError out of evaluate_expression, debug's action
+      # catches it and stores Python's repr of Omit ("<<Omit>>") under the
+      # variable-name key, warning that a placeholder was used instead
+      # (action/debug.py; live-verified vs 2.21.6: `debug: var=omit` prints
+      # "omit": "<<Omit>>" plus that [WARNING]).
+      if var_value.try(&.as_s?) == Krikri::OMIT_SENTINEL
+        return debug_omitted_result(var_name)
+      end
+
       # Real debug's var: templates the looked-up value through the
       # Templar (action/debug.py: self._templar.template(...)), so a
       # LAZY var - a play/role `vars:` entry whose own value is an
@@ -328,6 +339,15 @@ module Krikri
         return ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{detail}")
       end
 
+      # A LAZY variable's own value can finalize to Omit too
+      # (`lazy: "{{ omit }}"` read through `var: lazy`): real templates the
+      # looked-up value before storing it, raises the same
+      # AnsibleValueOmittedError and prints the same placeholder with the
+      # `var:` argument's Origin (live-verified vs 2.21.6, issue #2858).
+      if rendered.try(&.as_s?) == Krikri::OMIT_SENTINEL
+        return debug_omitted_result(var_name)
+      end
+
       # Real debug's Templar walks the looked-up value, revealing the
       # deprecated `skipped_reason` leaf an empty loop's aggregate carries
       # - the Origin is the `var:` argument's own value position (the
@@ -353,6 +373,24 @@ module Krikri
           origin_json = error_origin ? JSON::Any.new(error_origin) : JSON::Any.new(nil)
           JSON::Any.new({"msg" => JSON::Any.new(error_msg), "origin" => origin_json})
         end)
+      end
+      ActionResult.final(result_json(false, false, "", extra, key_order: [var_name, "failed", "changed"]))
+    end
+
+    # Real's Omit placeholder result: the variable-name key carries
+    # "<<Omit>>" and the [WARNING] naming the placeholder is emitted at
+    # display time (see ResultDisplay.emit_debug_omit_warning), which is
+    # where the run's stderr ordering puts every result warning. The
+    # Origin rides the result because the task-param site that places it
+    # is already popped by then.
+    private def debug_omitted_result(var_name : String) : ActionResult
+      extra = {
+        "_ansible_verbose_always"    => JSON::Any.new(true),
+        var_name                     => JSON::Any.new("<<Omit>>"),
+        "_ansible_debug_var_omitted" => JSON::Any.new(true),
+      }
+      if origin = VarSubstitutor.current_deprecation_origin("omit")
+        extra["_ansible_debug_var_omit_origin"] = JSON::Any.new(origin)
       end
       ActionResult.final(result_json(false, false, "", extra, key_order: [var_name, "failed", "changed"]))
     end

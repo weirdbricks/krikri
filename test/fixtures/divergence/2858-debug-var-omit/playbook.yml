@@ -1,0 +1,18 @@
+---
+# The issue's own repro task, the same expression in mapping form, and a
+# lazy variable whose own value is `{{ omit }}` - real templates the
+# looked-up value too, so all three print the placeholder, and the three
+# source shapes of the warning's Origin are pinned.
+- name: debug var omit
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lazy: "{{ omit }}"
+  tasks:
+    - name: the omit singleton as the whole var expression
+      debug: var=omit
+    - name: the same expression as a mapping value
+      debug:
+        var: omit
+    - name: a lazy variable whose value is omit
+      debug: var=lazy

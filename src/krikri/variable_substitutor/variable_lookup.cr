@@ -11,11 +11,13 @@ module Krikri
     # "Infinity"/"NaN" instead, which would leak into every rendered
     # template and debug: msg. A role default like `x: .inf` (legal YAML,
     # accepted by ansible) is exactly how such a float reaches us.
+    #
+    # The engine's format_float is Python's repr for finite values, which
+    # str() matches exactly: repr(1e15) is "1000000000000000.0" while
+    # Crystal's to_s says "1.0e+15", and repr(1e-5) is "1e-05" rather than
+    # "1.0e-5" (issue #2857).
     def self.py_float_str(value : Float64) : String
-      return "nan" if value.nan?
-      return "inf" if value == Float64::INFINITY
-      return "-inf" if value == -Float64::INFINITY
-      value.to_s
+      KrikriJinja.format_float(value)
     end
 
     # VariableLookup - Handles all forms of variable access

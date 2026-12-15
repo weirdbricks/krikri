@@ -1,0 +1,31 @@
+
+PLAY [whole-value float rendering] *********************************************
+
+TASK [a large integral float] **************************************************
+ok: [localhost] => {
+    "msg": 1000000000000000.0
+}
+
+TASK [a small float in exponent form] ******************************************
+ok: [localhost] => {
+    "msg": 1e-05
+}
+
+TASK [a repeating fraction] ****************************************************
+ok: [localhost] => {
+    "msg": 0.3333333333333333
+}
+
+TASK [mixed text around a large float] *****************************************
+ok: [localhost] => {
+    "msg": "value 1000000000000000.0"
+}
+
+TASK [a float held in a variable] **********************************************
+ok: [localhost] => {
+    "small": 1e-05
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
