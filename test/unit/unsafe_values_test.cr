@@ -6,41 +6,21 @@ lib LibC
   fun dup(oldfd : Int32) : Int32
 end
 
-# Test-only override of UnsafeValues.walk: byte-for-byte the real walker
-# except that a scalar tagged `!unsafe` whose text is the sentinel
+# Test-only override of UnsafeValues.register_tagged: byte-for-byte the
+# real recorder except that a tagged scalar whose text is the sentinel
 # RECORDS itself first and then raises a non-parse exception, aborting
-# the walk mid-document. This is the stubbed trigger for the
-# "parseable document, walk blows up partway" case - real YAML cannot
-# produce it (Crystal's pull parser caps nesting at 513 with a
-# YAML::ParseException, and unknown aliases also raise
-# YAML::ParseException), so no genuine input can be used.
+# the walk mid-document. This is the stubbed trigger for the "parseable
+# document, walk blows up partway" case - real YAML cannot produce it
+# (Crystal's pull parser caps nesting at 513 with a YAML::ParseException,
+# and unknown aliases also raise YAML::ParseException), so no genuine
+# input can be used.
 module Krikri
   module UnsafeValues
-    private def self.walk(parser : YAML::PullParser) : Nil
-      loop do
-        case parser.kind
-        when .scalar?
-          tag = parser.tag
-          value = parser.read_scalar
-          if tag == "!unsafe"
-            @@texts.add(value)
-            raise Exception.new("simulated mid-walk failure") if value == "MARKED_BEFORE_FAILURE"
-          end
-        when .sequence_start?
-          parser.read_sequence_start
-          walk(parser)
-        when .mapping_start?
-          parser.read_mapping_start
-          walk(parser)
-        when .sequence_end?, .mapping_end?
-          parser.read_next
-          return
-        when .alias?
-          parser.read_alias
-        else
-          return
-        end
-      end
+    private def self.register_tagged(value : String, keys : Array(String)) : Nil
+      @@texts.add(value)
+      owners = @@tagged_owners[value] ||= Set(String).new
+      keys.each { |key| owners.add(key) }
+      raise Exception.new("simulated mid-walk failure") if value == "MARKED_BEFORE_FAILURE"
     end
   end
 end
@@ -100,6 +80,44 @@ describe Krikri::UnsafeValues do
       end
 
       stderr.must_be_empty
+    end
+  end
+
+  describe ".unsafe_for?" do
+    # Issue #2918: ansible-core taints the one object the `!unsafe` tag
+    # constructed, so an untagged variable that merely spells the same
+    # text is still its own template and must render - while the tagged
+    # one stays verbatim.
+    it "keeps a tagged text verbatim only for the binding it was declared under" do
+      doc = %(raw_secret_2918: !unsafe "{{ vault_token_2918 }}"\nplain_2918: "{{ vault_token_2918 }}"\n)
+      Krikri::UnsafeValues.mark_yaml_text(doc)
+      text = "{{ vault_token_2918 }}"
+
+      Krikri::UnsafeValues.unsafe_for?("raw_secret_2918", text).must_equal(true)
+      Krikri::UnsafeValues.unsafe_for?("plain_2918", text).must_equal(false)
+      # A gate with no binding in hand cannot rule out one: conservative.
+      Krikri::UnsafeValues.unsafe_for?(nil, text).must_equal(true)
+    end
+
+    # Hostile execution data has no author binding - the text IS the
+    # taint, wherever and under whichever name it surfaces.
+    it "keeps execution-result text verbatim for every binding" do
+      hostile = "{{ lookup('pipe', 'touch /tmp/unsafe-for-2918') }}"
+      Krikri::UnsafeValues.mark_value(JSON::Any.new(hostile))
+
+      Krikri::UnsafeValues.unsafe_for?("any_name_2918", hostile).must_equal(true)
+      Krikri::UnsafeValues.unsafe_for?(nil, hostile).must_equal(true)
+    end
+
+    it "binds a tagged file's texts to the root include_vars name: wraps them under" do
+      doc = %(db_2918:\n  pass_2918: !unsafe "{{ db_password_2918 }}"\n)
+      Krikri::UnsafeValues.mark_yaml_text(doc)
+      text = "{{ db_password_2918 }}"
+      loaded = JSON.parse(%({"db_2918": {"pass_2918": #{text.to_json}}}))
+
+      Krikri::UnsafeValues.unsafe_for?("os_vars_2918", text).must_equal(false)
+      Krikri::UnsafeValues.alias_binding("os_vars_2918", loaded)
+      Krikri::UnsafeValues.unsafe_for?("os_vars_2918", text).must_equal(true)
     end
   end
 end

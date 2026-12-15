@@ -1449,6 +1449,7 @@ module Krikri
 
           store = (@included_vars[host.name] ||= Hash(String, JSON::Any).new)
           if store_key = include_vars_store_key(task, name_key)
+            UnsafeValues.alias_binding(store_key, JSON::Any.new(loaded))
             store[store_key] = JSON::Any.new(loaded)
           elsif name_key.nil?
             loaded.each { |key, value| store[key] = value }
@@ -1731,6 +1732,7 @@ module Krikri
 
       store = (@included_vars[host.name] ||= Hash(String, JSON::Any).new)
       if store_key = include_vars_store_key(task, name_key)
+        UnsafeValues.alias_binding(store_key, JSON::Any.new(loaded))
         store[store_key] = JSON::Any.new(loaded)
       elsif name_key.nil?
         loaded.each { |key, value| store[key] = value }
@@ -1882,6 +1884,7 @@ module Krikri
 
       store = (@included_vars[host.name] ||= Hash(String, JSON::Any).new)
       if store_key = include_vars_store_key(task, name_key)
+        UnsafeValues.alias_binding(store_key, JSON::Any.new(combined))
         store[store_key] = JSON::Any.new(combined)
       elsif name_key.nil?
         combined.each { |key, value| store[key] = value }

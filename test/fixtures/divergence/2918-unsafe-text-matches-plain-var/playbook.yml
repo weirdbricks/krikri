@@ -1,0 +1,14 @@
+# Issue #2918: only the `!unsafe`-tagged scalar is verbatim content. The
+# plain `token` spells the same text but is its own template and renders
+# exactly once, like ansible-core (which taints the tagged object, not the
+# text).
+- hosts: testhost
+  gather_facts: false
+  vars:
+    vault_token: abc123
+    raw_secret: !unsafe "{{ vault_token }}"
+    token: "{{ vault_token }}"
+  tasks:
+    - debug: msg="{{ raw_secret }}"
+    - debug: msg="{{ token }}"
+    - debug: msg="{{ token | upper }}"
