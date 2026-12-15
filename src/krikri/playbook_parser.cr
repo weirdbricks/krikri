@@ -1629,13 +1629,14 @@ module Krikri
     # marked with an empty list, and nil means "not inside a role".
     property role_meta_collections : Array(String)? = nil
 
-    # The role dirs whose entry task files are currently being pre-loaded
-    # for STATIC import_role: removed-action refusal
+    # The entry task files whose roles are currently being pre-loaded for
+    # STATIC import_role: removed-action refusal
     # (RoleLoader.preload_static_import_role) - the chain in flight, so a
-    # role that statically imports itself cannot recurse forever. Kept on
-    # the Play rather than a class-level set: two parses (including the
-    # minitest suite's concurrent test fibers) never share a Play object,
-    # while every nested static import in one parse does.
+    # role that statically imports itself cannot recurse forever (and a
+    # tasks_from: naming a different file is not mistaken for a cycle).
+    # Kept on the Play rather than a class-level set: two parses (including
+    # the minitest suite's concurrent test fibers) never share a Play
+    # object, while every nested static import in one parse does.
     property static_preload_chain : Set(String) = Set(String).new
 
     # The role dirs a STATIC import_role: named, in the order Ansible's
@@ -3837,6 +3838,12 @@ module Krikri
             raise ex
           rescue ex : RoleNotFoundError
             raise ex
+          rescue ex : RoleDependencyCycleError
+            # Same bypass - an imported playbook whose static
+            # import_role: re-enters a role already being expanded is
+            # Ansible's whole-run recursion refusal (rc=1, issue #2912),
+            # never a per-import warning.
+            raise ex
           rescue ex : LoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
             raise ex
           rescue ex : IncludeDirectiveError
@@ -5150,6 +5157,12 @@ module Krikri
           # parse_task call site - without this bypass it would fall
           # through to the generic per-task warning below instead of
           # refusing the whole playbook the way Ansible does.
+          raise ex
+        rescue ex : RoleDependencyCycleError
+          # Same bypass - a static import_role: that statically re-enters
+          # a role already being expanded is Ansible's whole-run
+          # recursion refusal (rc=1, before any play output, issue
+          # #2912), not a per-task graceful skip.
           raise ex
         rescue ex : InvalidIncludeAttributeError
           # Same bypass as the others above - ansible-core's
@@ -11664,6 +11677,34 @@ module Krikri
       RoleBoolKeywords.convert(pub_y)
     end
 
+    # The position Ansible's role-recursion Origin names for a static
+    # import_role: - the role name VALUE it declared, which is the tagged
+    # string Role.load re-raises with (live-verified vs 2.21.6). The dict
+    # role-definition form carries it on the inner name:/role: value.
+    private def self.include_role_name_pos(role_args : Hash(YAML::Any, YAML::Any), action : String, source_prefix : String, source_index : Int32, source_map : YamlSourceMap?) : YamlSourceMap::Pos?
+      return nil unless source_map
+      base = "#{task_source_prefix(source_prefix, source_index)}/#{action}"
+      outer_key = role_args.has_key?("name") ? "name" : "role"
+      if inner = role_args[outer_key]?.try(&.as_h?)
+        inner_key = inner.has_key?("role") ? "role" : "name"
+        source_map.at?("#{base}/#{outer_key}/#{inner_key}") || source_map.at?("#{base}/#{outer_key}")
+      else
+        source_map.at?("#{base}/#{outer_key}") || source_map.at?(base)
+      end
+    end
+
+    # The pre-load's cycle raise carries no source context of its own;
+    # Ansible's Origin points at the import_role: that re-entered a role
+    # whose static expansion is already in flight, so attach it here. A
+    # render already attached by a deeper import (and re-raised through
+    # this one) wins, like the meta-dependency cycle path.
+    private def self.raise_static_import_cycle(ex : RoleDependencyCycleError, role_args : Hash(YAML::Any, YAML::Any), action : String, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : NoReturn
+      if ex.render.nil? && (pos = include_role_name_pos(role_args, action, source_prefix, source_index, source_map))
+        ex.render = origin_error_render_at(ex.message.to_s, source_file, source_map, pos)
+      end
+      raise ex
+    end
+
     private def self.parse_include_role(name : String?, task_hash : Hash(YAML::Any, YAML::Any), action : String, role_args : Hash(YAML::Any, YAML::Any), play : Play, file_dir : String, is_static : Bool = false, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, playbook_dir : String? = nil) : Task
       # See parse_include_tasks above for the rationale; import_role:
       # (the is_static branch, also called from this same function) is
@@ -11815,17 +11856,25 @@ module Krikri
           # vars_from: travels so the preload sees exactly the vars file
           # the import names (see its own comment for why that matters
           # beyond the refusal check).
-          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from,
-            handlers_from: role_args["handlers_from"]?.try(&.as_s),
-            vars_from: role_args["vars_from"]?.try(&.as_s),
-            defaults_from: role_args["defaults_from"]?.try(&.as_s),
-            public: static_import_public(role_args, play))
+          begin
+            RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from,
+              handlers_from: role_args["handlers_from"]?.try(&.as_s),
+              vars_from: role_args["vars_from"]?.try(&.as_s),
+              defaults_from: role_args["defaults_from"]?.try(&.as_s),
+              public: static_import_public(role_args, play))
+          rescue ex : RoleDependencyCycleError
+            raise_static_import_cycle(ex, role_args, action, source_file, source_map, source_prefix, source_index)
+          end
         elsif static_tasks_from.nil?
-          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil,
-            handlers_from: role_args["handlers_from"]?.try(&.as_s),
-            vars_from: role_args["vars_from"]?.try(&.as_s),
-            defaults_from: role_args["defaults_from"]?.try(&.as_s),
-            public: static_import_public(role_args, play))
+          begin
+            RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil,
+              handlers_from: role_args["handlers_from"]?.try(&.as_s),
+              vars_from: role_args["vars_from"]?.try(&.as_s),
+              defaults_from: role_args["defaults_from"]?.try(&.as_s),
+              public: static_import_public(role_args, play))
+          rescue ex : RoleDependencyCycleError
+            raise_static_import_cycle(ex, role_args, action, source_file, source_map, source_prefix, source_index)
+          end
         end
       end
 

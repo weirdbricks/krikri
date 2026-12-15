@@ -29,6 +29,9 @@ require "./stdio_pipe_guard"
 # The same ETXTBSY fork/exec race retry the controller uses, for every
 # Process spawn a plugin makes on the target (see the file).
 require "./process_spawn_retry"
+# Keep a harmless Boehm GC finalization-cycle warning out of plugin stderr
+# (see the file for why).
+require "./gc_warning_guard"
 
 module Krikri
   # LibC::Stat's timestamp fields are named differently per libc: glibc

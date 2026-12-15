@@ -1,4 +1,5 @@
 require "./src/krikri/process_spawn_retry"
+require "./src/krikri/gc_warning_guard"
 require "./src/krikri/divergence_transcript"
 require "file_utils"
 require "random/secure"

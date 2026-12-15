@@ -1,0 +1,7 @@
+[ERROR]: A recursion loop was detected with the roles specified. Make sure child roles do not have dependencies on parent roles: maximum recursion depth exceeded
+Origin: <WORK>/roles/r1/tasks/main.yml:2:11
+
+1 - import_role:
+2     name: r1
+            ^ column 11
+

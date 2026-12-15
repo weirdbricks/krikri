@@ -198,10 +198,25 @@ module Krikri
         enqueue_static_import_scope(play, role_dir, playbook_dir)
       end
       chain = play.static_preload_chain
-      return if chain.includes?(role_dir)
-      chain.add(role_dir)
+      # Ansible has NO cycle check while it statically expands a role's
+      # import_role: - a role whose entry task file imports a role already
+      # being expanded re-enters Role.load until Python's recursion limit
+      # and aborts the whole run before any play output (live-verified vs
+      # 2.21.6). Silently skipping the re-entry instead lets the import run
+      # through the runtime include_role: path, which recurses until the
+      # stack overflows (issue #2912).
+      #
+      # The in-flight key is the role's resolved entry task FILE, not its
+      # directory: real re-enters Role.load for the same role even when a
+      # nested import names a different tasks_from:, and only recurses if a
+      # file it already loaded is reached again - `import_role: {name:
+      # self, tasks_from: other.yml}` with a plain other.yml runs (verified
+      # vs 2.21.6), while a tasks/main.yml that imports itself does not.
+      tasks_path = resolve_role_tasks_path(role_dir, tasks_from)
+      raise RoleDependencyCycleError.new(RECURSION_LOOP_MESSAGE) if chain.includes?(tasks_path)
+      chain.add(tasks_path)
       begin
-        load_tasks_file(resolve_role_tasks_path(role_dir, tasks_from), play, name, nil, role_dir, playbook_dir)
+        load_tasks_file(tasks_path, play, name, nil, role_dir, playbook_dir)
         load_tasks_file(handlers_entry_path(role_dir, handlers_from), play, name, nil, role_dir, playbook_dir, handler: true)
       rescue e : RemovedActionError
         raise e
@@ -220,9 +235,14 @@ module Krikri
         # surface it here instead of letting the runtime load print it
         # only after the include's TASK banner.
         raise e
+      rescue e : RoleDependencyCycleError
+        # A nested static import's re-entry is Ansible's whole-run refusal,
+        # not something this refusal-only preload may swallow back into a
+        # runtime load (the parse_task call site attaches its Origin).
+        raise e
       rescue
       ensure
-        chain.delete(role_dir)
+        chain.delete(tasks_path)
       end
     end
 
@@ -1433,11 +1453,18 @@ module Krikri
       end
     end
 
+    # Ansible's own Role.load catches the RecursionError its unguarded
+    # recursive role loading raises and re-raises this exact message
+    # (role/__init__.py) - reached both through a meta/main.yml dependency
+    # cycle and through a static import_role: that statically imports the
+    # role currently being expanded.
+    RECURSION_LOOP_MESSAGE =
+      "A recursion loop was detected with the roles specified. Make sure child roles do not have dependencies on parent roles: maximum recursion depth exceeded"
+
     # See the call site in #load_role for why this is not the seen-set dedup.
     private def self.raise_if_dependency_cycle(in_flight : Set(String), role_dir : String) : Nil
       return unless in_flight.includes?(File.expand_path(role_dir))
-      raise RoleDependencyCycleError.new(
-        "A recursion loop was detected with the roles specified. Make sure child roles do not have dependencies on parent roles: maximum recursion depth exceeded")
+      raise RoleDependencyCycleError.new(RECURSION_LOOP_MESSAGE)
     end
 
     # Origin of a dependency cycle error: see the rescue site in

@@ -7,6 +7,9 @@
 require "./src/krikri/stdio_pipe_guard"
 # ETXTBSY fork/exec race retry for every Process spawn (see the file).
 require "./src/krikri/process_spawn_retry"
+# Keep Boehm GC's harmless finalization-cycle warning out of stderr (see the
+# file for why).
+require "./src/krikri/gc_warning_guard"
 
 # Must be required first: redefines top-level puts/print to route
 # through Krikri::OutputRouting, which --forks's per-host fan-out

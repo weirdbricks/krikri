@@ -1,0 +1,9 @@
+# The issue's own repro: a static import_role: inside the role it names.
+# Ansible expands static imports while loading the playbook with no cycle
+# check, so Role.load re-enters until Python's recursion limit and refuses
+# the whole run before any play output.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - import_role:
+        name: r1
