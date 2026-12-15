@@ -195,14 +195,17 @@ jobs:
       # the tarball pins the compiler both macOS runners build with.
       - name: Install Crystal
         run: |
-          # `brew install crystal` first, for the shared libraries every
-          # Crystal build links on macOS (libevent, OpenSSL, ...); the
-          # official tarball below then puts the pinned compiler ahead of
-          # the Homebrew bottle (1.21.0, too old for the aws-ssm shard).
-          # The .pkg installer of the same release refuses these runners
-          # ("Crystal can't be installed on this computer"), the tarball
-          # has no such gate.
-          brew install crystal
+          # Install only the libraries a Crystal build links on macOS,
+          # not the whole `crystal` formula: its dependency tree (llvm,
+          # rust, ruby, python, readline, ...) is huge, and when the
+          # x86_64 runner has no bottle for a fresh formula revision
+          # Homebrew builds all of it from source - which timed out
+          # downloading readline from ftp.gnu.org and sank the v0.9.3727
+          # release. The official tarball below is the pinned compiler
+          # and carries its own LLVM. The .pkg installer of the same
+          # release refuses these runners ("Crystal can't be installed
+          # on this computer"); the tarball has no such gate.
+          brew install bdw-gc libffi pcre2 openssl@3 gmp libyaml xz
           curl -fsSL -o "$RUNNER_TEMP/crystal.tar.gz" \
             "https://github.com/crystal-lang/crystal/releases/download/1.22.3/crystal-1.22.3-1-darwin-universal.tar.gz"
           tar -xzf "$RUNNER_TEMP/crystal.tar.gz" -C "$RUNNER_TEMP"
