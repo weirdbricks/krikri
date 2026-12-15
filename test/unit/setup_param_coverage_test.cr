@@ -102,6 +102,27 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
       expect(str_starts_with?(result["msg"].as_s, "Bad subset ' virtual'")).must_equal(true)
     end
 
+    it "fails the module on an empty token, exactly like Ansible (issue #2897)" do
+      # Real's argument spec splits on ',' and KEEPS empty fields, and
+      # get_collector_names then rejects the empty token: `gather_subset:
+      # ""` and `","` are `Bad subset ''` (live-verified vs 2.21.6), not a
+      # silent full gather. A literal `[]` stays Ansible's falsy "all".
+      ["", ",", "network,", ",network"].each do |spec|
+        result = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"gather_subset": #{spec.to_json}}))))
+        result["failed"].as_bool.must_equal(true)
+        expect(str_starts_with?(result["msg"].as_s, "Bad subset '' given to Ansible. gather_subset options allowed: all, ")).must_equal(true)
+      end
+      sequences = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"gather_subset": [""]}))))
+      sequences["failed"].as_bool.must_equal(true)
+      expect(str_starts_with?(sequences["msg"].as_s, "Bad subset '' given to Ansible.")).must_equal(true)
+    end
+
+    it "keeps a literal empty gather_subset list a full gather (real's falsy -> all)" do
+      result = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"gather_subset": "[]"}))))
+      expect(falsey?(result["failed"]?.try(&.as_bool))).must_equal(true)
+      result["ansible_facts"]["gather_subset"].as_a.map(&.as_s).must_equal(["all"])
+    end
+
     it "recovers a JSON-array-shaped STRING gather_subset (native-list task param re-serialized to a string wire value, the linux-system-roles.vpn/fapolicyd divergence)" do
       # A `setup: {gather_subset: "{{ list_var }}"}` task arrives on the
       # wire with the native list's JSON rendering inside a String field

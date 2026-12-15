@@ -4558,13 +4558,18 @@ module Krikri
       play.strategy = yaml["strategy"]?.try { |value| safe_yaml_to_string(value).strip } ||
                       ENV["ANSIBLE_STRATEGY"]?.presence
       if subset_yaml = yaml["gather_subset"]?
+        # An empty token is KEPT, not dropped: real forwards the play
+        # keyword into the fact module's argument spec unchanged, so
+        # `gather_subset: ""` (or [""]) reaches get_collector_names as the
+        # empty token and fails the implicit gather with `Bad subset ''`
+        # (issue #2897). A literal `[]` stays the empty sequence, which
+        # Ansible treats as its "all" default.
         play.gather_subset =
           if list = subset_yaml.as_a?
             list.map { |token| safe_yaml_to_string(token).strip }
           else
-            safe_yaml_to_string(subset_yaml).split(',').map(&.strip)
+            safe_yaml_to_string(subset_yaml).split(',', remove_empty: false).map(&.strip)
           end
-        play.gather_subset = play.gather_subset.reject(&.empty?)
       end
       if timeout_yaml = yaml["gather_timeout"]?
         play.gather_timeout = safe_yaml_to_string(timeout_yaml).strip.to_i64?

@@ -4129,7 +4129,15 @@ module Krikri
               parsed_list = if trimmed.starts_with?('[') && trimmed.ends_with?(']')
                               Array(String).from_json(trimmed) rescue nil
                             end
-              requested_subset = parsed_list || subset_string.split(',').reject(&.empty?)
+              # check_type_list is Python's plain `value.split(",")`, which
+              # KEEPS empty fields: `gather_subset: ""`, `","` and
+              # `"network,"` all reach get_collector_names with an empty
+              # token it rejects with `Bad subset ''` (issue #2897). A
+              # literal empty LIST never reaches this split - the parser
+              # writes it as the JSON text "[]" (the wire form that keeps it
+              # distinct from an empty string), which the branch above
+              # decodes to Ansible's falsy "all".
+              requested_subset = parsed_list || subset_string.split(',', remove_empty: false)
             end
           end
         end
@@ -4178,8 +4186,13 @@ module Krikri
 
       # Ansible's own meta facts - every setup result carries the
       # requested subset list and module_setup under ansible_facts
-      # (live-verified), filtered like every other top-level key.
-      facts["gather_subset"] = requested_subset
+      # (live-verified), filtered like every other top-level key. Setup
+      # reads the argument with `gather_subset or ['all']`, so an
+      # explicitly EMPTY list (a literal `[]`, falsy in Python) both
+      # gathers everything and echoes ["all"] rather than [] - the echo
+      # is the resolved value, not the raw argument (live-verified vs
+      # 2.21.6).
+      facts["gather_subset"] = requested_subset.empty? ? ["all"] : requested_subset
       facts["module_setup"] = true
 
       # Ansible stamps the interpreter its discovery resolved into
