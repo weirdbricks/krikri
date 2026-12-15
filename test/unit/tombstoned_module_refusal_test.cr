@@ -441,24 +441,25 @@ describe "redirect-target and builtin-runtime tombstone refusals (issue #8)" do
     end
   end
 
-  it "keeps f5_utils on the lazy unavailable path, not the tombstone refusal" do
-    # f5_utils's builtin-runtime entry is plugin_routing.module_utils -
-    # not a module tombstone. krikri refuses only TOMBSTONES at load (see
-    # KNOWN_MISSING "krikri never consults an installed ansible-core or
-    # collections tree"): a generic unresolvable name flows through with
-    # unavailable_module set, and the executor skips it / exit(4)s at the
-    # end - so the load-time generic "couldn't resolve" refusal no longer
-    # fires for it.
-    pb = Krikri::PlaybookParser.parse_string(<<-YAML
-      - hosts: all
-        tasks:
-          - name: module_utils tombstone is not a module tombstone
-            f5_utils:
-      YAML
-    )
-    task = pb.plays[0].tasks[0]
-    task.unavailable_module.must_equal("f5_utils")
-    task.unresolvable_directive_module?.must_equal(false)
+  it "refuses f5_utils at load with the generic wording, not the tombstone removal message" do
+    # f5_utils's builtin-runtime entry is plugin_routing.module_utils - not a
+    # module tombstone - so no removal message names it, but the name still
+    # resolves nowhere (f5networks.f5_modules ships no f5_utils module;
+    # live-verified vs 2.21.6, rc=4 zero tasks). Since issue #2895 that is the
+    # generic load-time refusal, not the lazy unavailable-module skip.
+    error = assert_raises(Krikri::UnresolvedModuleError) do
+      Krikri::PlaybookParser.parse_string(<<-YAML
+        - hosts: all
+          tasks:
+            - name: module_utils tombstone is not a module tombstone
+              f5_utils:
+        YAML
+      )
+    end
+    error.is_a?(Krikri::RemovedModuleError).must_equal(false)
+    error.message.to_s.must_equal(
+      "couldn't resolve module/action 'f5_utils'. " \
+      "This often indicates a misspelling, missing collection, or incorrect module path.")
   end
 
   it "rc=1 with the [ERROR] + Origin block on stderr and zero tasks run for bare docker_service" do

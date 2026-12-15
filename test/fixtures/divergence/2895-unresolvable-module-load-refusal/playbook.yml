@@ -1,0 +1,11 @@
+---
+# Issue #2895: real resolves every task's action while it loads the
+# playbook, so a module name it cannot place refuses the whole run (rc=4,
+# no PLAY output) even when the task sits behind a `when:`. krikri deferred
+# the verdict to task execution, ran the play real never starts, and only
+# mentioned the name in a trailing "uses unimplemented plugin" line.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - bogus_module_xyz:
+    - debug: msg="ran anyway"

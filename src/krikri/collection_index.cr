@@ -310,6 +310,7 @@ module Krikri
     @@baked_redirects : {Hash(String, String), Hash(String, String), Hash(String, String)}?
     @@builtin_module_names : Set(String)?
     @@builtin_lookup_names : Set(String)?
+    @@captured_module_leaves : Set(String)?
 
     private def self.builtin_module_names : Set(String)
       @@builtin_module_names ||= Krikri.builtin_module_names.to_set
@@ -517,15 +518,16 @@ module Krikri
     end
 
     # The FQCN (three-dot-plus) branch. ansible.builtin./ansible.legacy.
-    # spellings stay on krikri's own resolution - the builtin collection is
-    # by definition always present and krikri's core set is the curated
-    # truth there.
+    # spellings are decidable against ansible-core's own baked name set: real
+    # resolves them inside the builtin package alone (plus the builtin-runtime
+    # redirects), never against another collection's files, so a leaf core
+    # ships neither half of is a miss it refuses the whole playbook for.
     private def self.fqcn_resolution(name : String) : Resolution
       parts = name.split('.')
       ns, coll = parts[0], parts[1]
       leaf = parts[2..].join('.')
       unsure : Resolution = {resolves: nil}
-      return unsure if ns == "ansible" && (coll == "builtin" || coll == "legacy")
+      return builtin_namespace_resolution(leaf) if ns == "ansible" && (coll == "builtin" || coll == "legacy")
       fq = "#{ns}.#{coll}.#{leaf}"
       # A name the pinned release was probed for and ships neither half of
       # settles ahead of everything else - including the legacy-core
@@ -540,6 +542,33 @@ module Krikri
       return unsure unless result[:resolves] == false
       action = action_chain_resolves?(fq, Set(String).new)
       action.nil? ? unsure : {resolves: action}
+    end
+
+    # The `ansible.builtin.<leaf>` / `ansible.legacy.<leaf>` branch: a module
+    # or action plugin ansible-core itself ships, else the redirect hop its
+    # builtin runtime data takes for a name that moved into a collection
+    # (`ansible.builtin.macports:` resolves through community.general's
+    # release, live-verified vs 2.21.6). Real's loader searches no other
+    # collection for an explicit builtin/legacy spelling, so a leaf neither
+    # half covers is a definite miss. A dotted leaf is the FQCR subdir
+    # grammar rather than a flat plugin name, and stays undecidable.
+    private def self.builtin_namespace_resolution(leaf : String) : Resolution
+      return {resolves: nil} if leaf.empty? || leaf.includes?('.')
+      return {resolves: true} if builtin_target?("modules", leaf) || builtin_action_plugin?(leaf)
+
+      if target = baked_redirects("modules")[leaf]?
+        return {resolves: false} if redirect_target_collection_unknown?(target)
+        result = chain_resolves?("modules", target, Set(String).new)
+        return result unless result[:resolves].nil?
+      end
+
+      if target = baked_redirects("action")[leaf]?
+        return {resolves: false} if redirect_target_collection_unknown?(target)
+        action = action_chain_resolves?(target, Set(String).new)
+        return {resolves: action} unless action.nil?
+      end
+
+      {resolves: false}
     end
 
     # The bare-name branch: ansible-core module file, builtin-runtime
@@ -564,37 +593,23 @@ module Krikri
       # file tree for that target (google.cloud's gcp_compute_disk, issue
       # #1744), and a caller that refuses definitive misses would then
       # abort a run a controller with the collection installed performs.
-      # The one exception is a target collection the capture never saw at
-      # all - real cannot import it either (see below).
-      uncertain = false
-      if target = baked_redirects("modules")[name]?
-        # A redirect into a collection the capture never saw AT ALL is a
-        # definitive miss, not an undecidable one: real's loader follows the
-        # routing entry, fails to import the collection and refuses the whole
-        # playbook at load (rc=4, the "[ERROR]: couldn't resolve module/action
-        # '<bare spelling>'" line with the task's Origin) - live-verified vs
-        # 2.21.6 (issue #2476: bare `dellos9_config:` -> dellemc.os9's
-        # os9_config, and no captured environment ever held dellemc.os9, so
-        # Dell-Networking.dellos-logging's six when:-gated tasks ran and
-        # skipped here where real refused the load). A target collection the
-        # capture DID see stays undecidable: the collection exists, only its
-        # file tree is missing (google.cloud's gcp_compute_disk, issue #1744).
-        return {resolves: false} if redirect_target_collection_unknown?(target)
-        result = chain_resolves?("modules", target, Set(String).new)
-        return {resolves: result[:resolves]} unless result[:resolves].nil?
-        uncertain = true
-      end
-
-      # Action routing: the module file is gone but an action-plugin redirect
-      # still resolves the name (bare `yum:` -> ansible.builtin.dnf).
-      if target = baked_redirects("action")[name]?
-        return {resolves: false} if redirect_target_collection_unknown?(target)
-        action = action_chain_resolves?(target, Set(String).new)
-        return {resolves: action} unless action.nil?
-        uncertain = true
-      end
+      decided, uncertain = bare_redirect_resolution(name)
+      return decided if decided
 
       return {resolves: true} if task_collections.any? { |entry| listed_collection_provides?(name, entry) }
+
+      # Real's module loader - unlike its action loader - searches EVERY
+      # collection it can see for a bare name (bare `k8s:` finds
+      # kubernetes.core's module with no `collections:` keyword,
+      # live-verified), so a leaf any captured release ships is a name real
+      # resolves and runs. krikri may simply not have ported it, which is the
+      # graceful unavailable-module flow, never a miss.
+      return {resolves: true} if captured_collection_module?(name)
+
+      # A task/play `collections:` list naming a release the capture kept no
+      # module tree for is undecidable, not a miss: real searches that
+      # collection first and this engine cannot see what it ships.
+      return {resolves: nil} if task_collections.any? { |entry| scope_undecidable?(entry) }
 
       # A role-local action plugin: ansible's observed behaviour
       # (gwerlas.libvirt, issue #517) is that shipping
@@ -603,6 +618,74 @@ module Krikri
       return {resolves: true} if local_action_plugin?(name, role_path, playbook_dir)
 
       {resolves: uncertain ? nil : false}
+    end
+
+    # The builtin-runtime redirect hops a BARE name takes - the module
+    # routing first, then the action routing (bare `yum:` -> ansible.builtin.dnf
+    # is action-only) - as the decision the chain settles on, or nil when the
+    # name has no redirect at all. The flag says a chain the capture could not
+    # follow was seen, which keeps the caller's verdict undecidable rather than
+    # a false miss.
+    #
+    # A redirect into a collection the capture never saw AT ALL is a definitive
+    # miss, not an undecidable one: real's loader follows the routing entry,
+    # fails to import the collection and refuses the whole playbook at load
+    # (rc=4, the "[ERROR]: couldn't resolve module/action '<bare spelling>'"
+    # line with the task's Origin) - live-verified vs 2.21.6 (issue #2476: bare
+    # `dellos9_config:` -> dellemc.os9's os9_config, and no captured
+    # environment ever held dellemc.os9, so Dell-Networking.dellos-logging's
+    # six when:-gated tasks ran and skipped here where real refused the load).
+    # A target collection the capture DID see stays undecidable: the collection
+    # exists, only its file tree is missing (google.cloud's gcp_compute_disk,
+    # issue #1744).
+    private def self.bare_redirect_resolution(name : String) : {Resolution?, Bool}
+      uncertain = false
+      if target = baked_redirects("modules")[name]?
+        return { {resolves: false}, false } if redirect_target_collection_unknown?(target)
+        result = chain_resolves?("modules", target, Set(String).new)
+        return { {resolves: result[:resolves]}, false } unless result[:resolves].nil?
+        uncertain = true
+      end
+
+      if target = baked_redirects("action")[name]?
+        return { {resolves: false}, false } if redirect_target_collection_unknown?(target)
+        action = action_chain_resolves?(target, Set(String).new)
+        return { {resolves: action}, false } unless action.nil?
+        uncertain = true
+      end
+
+      {nil, uncertain}
+    end
+
+    # Whether a captured collection record carries no usable module file
+    # tree - a release whose routing/version data landed but whose plugin
+    # files did not (see #chain_resolves?'s empty-tree note). It cannot show
+    # a plugin absent, so a scope naming it proves nothing.
+    private def self.scope_undecidable?(entry : String) : Bool
+      return false unless entry.count('.') == 1
+      record = CollectionRuntimeData.collection(entry) || return false
+      (paths = record.paths).nil? || paths.empty?
+    end
+
+    # Whether any captured collection ships a MODULE file named `leaf`. Built
+    # once per process: the union of the baked file trees (~760 leaves) is a
+    # Set lookup rather than a per-name walk of every collection.
+    private def self.captured_collection_module?(leaf : String) : Bool
+      captured_module_leaves.includes?(leaf)
+    end
+
+    private def self.captured_module_leaves : Set(String)
+      @@captured_module_leaves ||= begin
+        leaves = Set(String).new
+        CollectionRuntimeData.collections.each_value do |record|
+          paths = record.paths || next
+          paths.each do |path|
+            next unless path.starts_with?("plugins/modules/") && path.ends_with?(".py")
+            leaves << File.basename(path, ".py")
+          end
+        end
+        leaves
+      end
     end
 
     # Whether the bare-name redirect `target` lands on a collection the
@@ -639,6 +722,18 @@ module Krikri
       parts = fqcn.split('.')
       return false if parts.size < 3
       playbook_collection?(parts[0], parts[1], playbook_dir)
+    end
+
+    # Would that adjacent tree answer a BARE module/action name? Real's loader
+    # searches it for bare names the same way it searches the collections it
+    # has installed, and the tree is play INPUT a round hard-links beside
+    # site.yml, so a task name it ships is not a miss.
+    def self.playbook_tree_provides_module?(leaf : String, playbook_dir : String?) : Bool
+      return false if playbook_dir.nil? || playbook_dir.empty?
+      return false if leaf.empty? || leaf.includes?('.')
+      root = File.join(playbook_dir, "collections", "ansible_collections")
+      return false unless File.directory?(root)
+      Dir.glob(File.join(root, "*", "*", "plugins", "{modules,action}", "**", "#{leaf}.py")).present?
     end
 
     # The redirect-chain resolution for an FQCN along one routing kind: the
@@ -720,17 +815,25 @@ module Krikri
     private def self.captured_collection_resolution(kind : String, paths : Set(String), fq : String,
                                                     leaf : String, fqcn : String, seen : Set(String)) : Resolution
       return {resolves: true} if collection_leaf_file?(kind, paths, leaf)
+      # A routing entry whose target the capture could not follow
+      # (`community.general.proxmox_kvm` -> community.proxmox's release, kept
+      # as routing data only) keeps the name undecidable: real's loader follows
+      # the hop into a collection it HAS installed, so a file this tree does
+      # not carry is not proof the name resolves nowhere.
+      undecidable = false
       if target = CollectionRuntimeData.collection(fq).try(&.redirects[kind]?.try(&.[leaf]?))
         result = chain_resolves?(kind, target, seen)
         return result unless result[:resolves].nil?
+        undecidable = true
       end
       # Names that moved collections keep a builtin-runtime entry even after
       # the source collection dropped them.
       if target = baked_redirects(kind)[fqcn]?
         result = chain_resolves?(kind, target, seen)
         return result unless result[:resolves].nil?
+        undecidable = true
       end
-      {resolves: false}
+      {resolves: undecidable ? nil : false}
     end
 
     private def self.collection_leaf_file?(kind : String, paths : Set(String), leaf : String) : Bool

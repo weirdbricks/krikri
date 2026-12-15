@@ -1264,6 +1264,74 @@ describe Krikri::PlaybookParser do
       task.unavailable_module.must_equal("gcp_compute_disk")
     end
 
+    # Issue #2895: real resolves every task's action while loading the
+    # playbook, so a misspelled `ansible.builtin.<name>` refuses the whole run
+    # (rc=4, no PLAY output, the couldn't-resolve line plus the task's Origin)
+    # - even behind a `when: false`. ansible.builtin./ansible.legacy.
+    # spellings were undecidable here, which left the typo to the executor's
+    # per-task skip and ran the rest of the play.
+    it "refuses an ansible.builtin module name ansible-core does not ship (issue #2895)" do
+      ["ansible.builtin.setupp", "ansible.legacy.frobnicate_xyz"].each do |name|
+        assert_raises_message(Krikri::UnresolvedModuleError,
+          "couldn't resolve module/action '#{name}'. " \
+          "This often indicates a misspelling, missing collection, or incorrect module path.") do
+          Krikri::PlaybookParser.parse_string(<<-YAML
+            - hosts: all
+              tasks:
+                - #{name}:
+                  when: false
+            YAML
+          )
+        end
+      end
+    end
+
+    it "refuses a bare module name no captured collection ships (issue #2895)" do
+      assert_raises_message(Krikri::UnresolvedModuleError,
+        "couldn't resolve module/action 'bogus_module_xyz'. " \
+        "This often indicates a misspelling, missing collection, or incorrect module path.") do
+        Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - bogus_module_xyz:
+              - debug: msg="never"
+          YAML
+        )
+      end
+    end
+
+    it "keeps a bare name a captured collection ships on the lazy unavailable path (issue #2895)" do
+      # Real's module loader searches every collection it can see for a bare
+      # name, so community.general's own git_config_info resolves there even
+      # though krikri has not ported it - the task skips like any other
+      # unimplemented module instead of refusing the load. Treating the
+      # absent-from-krikri name as a miss would abort a play real runs.
+      task = Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - git_config_info:
+        YAML
+      ).plays[0].tasks[0]
+      task.unavailable_module.must_equal("git_config_info")
+    end
+
+    it "does not refuse a bare name the playbook-adjacent collections tree ships (issue #2895)" do
+      dir = PluginSpecHelper.tmp_path("parser-adjacent-bare")
+      FileUtils.mkdir_p(File.join(dir, "collections", "ansible_collections", "acme", "tools", "plugins", "modules"))
+      File.write(File.join(dir, "collections", "ansible_collections", "acme", "tools", "plugins", "modules", "widget_xyz.py"),
+        "#!/usr/bin/python\n")
+      playbook = File.join(dir, "playbook.yml")
+      File.write(playbook, <<-YAML)
+        - hosts: all
+          tasks:
+            - widget_xyz:
+        YAML
+      task = Krikri::PlaybookParser.parse(playbook).plays[0].tasks[0]
+      task.unavailable_module.must_equal("widget_xyz")
+    ensure
+      FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    end
+
     it "raises the hosts required-field refusal for a play that names no hosts" do
       assert_raises_message(Krikri::PlayHostsRequiredError, /The field 'hosts' is required but was not set/) do
         Krikri::PlaybookParser.parse_string(<<-YAML
@@ -2437,11 +2505,11 @@ describe Krikri::PlaybookParser do
               ansible.builtin.debug:
                 msg: hi
             - name: bad
-              ansible.builtin.nope: {}
+              ansible.builtin.macports: {}
         YAML
       children = task.block_tasks.as(Array(Krikri::Task))
       children[0].unavailable_module.must_be_nil
-      children[1].unavailable_module.must_equal("ansible.builtin.nope")
+      children[1].unavailable_module.must_equal("ansible.builtin.macports")
     end
   end
 

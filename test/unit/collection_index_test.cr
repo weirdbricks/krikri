@@ -106,8 +106,14 @@ describe Krikri::CollectionIndex do
     FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
   end
 
-  it "leaves ansible.builtin. spellings to the engine's own resolution (never refuses)" do
-    Krikri::CollectionIndex.reference_resolves?("ansible.builtin.sysvinit")[:resolves].must_be_nil
+  # ansible.builtin./ansible.legacy. spellings are decided inside
+  # ansible-core's own package alone: a module or action plugin core ships
+  # resolves, and a leaf neither half (nor a builtin-runtime redirect) covers
+  # is the miss real refuses the whole playbook at load for, even behind a
+  # false `when:` (issue #2895: `ansible.builtin.setupp:`).
+  it "decides ansible.builtin. spellings inside ansible-core's own package" do
+    Krikri::CollectionIndex.reference_resolves?("ansible.builtin.sysvinit")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("ansible.builtin.setupp")[:resolves].must_equal(false)
   end
 
   it "stays undecided for templated names and one-dot names" do
