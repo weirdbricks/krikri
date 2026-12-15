@@ -1,0 +1,8 @@
+# The issue's own repro: a variable whose stored value is an else-less
+# inline conditional is Undefined at its use site, not the empty string.
+- hosts: testhost
+  gather_facts: false
+  vars:
+    v: "{{ Missing_Enabled if Missing_Enabled|default('')|length > 0 }}"
+  tasks:
+    - debug: msg="{{ v is defined }}|{{ v | type_debug }}"

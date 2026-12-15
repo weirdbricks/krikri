@@ -2662,12 +2662,15 @@ module Krikri
       # form cannot carry its Python type: ansible hands a variable's
       # consumer the object the template produced, so a `dictsort | first`
       # pair stays a tuple and `safe`'s string a Markup for whatever reads
-      # the name afterwards (live-verified vs 2.21.6, issue #2890).
+      # the name afterwards (live-verified vs 2.21.6, issue #2890). A
+      # stored variable whose own template is a false else-less inline
+      # conditional likewise stays Jinja's Undefined rather than becoming
+      # the empty string its text render produces (issue #2889).
       def self.whole_span_typed(vars : Hash(String, JSON::Any), raw : String) : Tuple(JSON::Any, KrikriJinja::AnyValue?)?
-        whole_span_evaluation(vars, raw).try { |evaluation| {evaluation.json, evaluation.boxed} }
+        whole_span_evaluation(vars, raw, preserve_cond_undefined: true).try { |evaluation| {evaluation.json, evaluation.boxed} }
       end
 
-      private def self.whole_span_evaluation(vars : Hash(String, JSON::Any), raw : String) : SpanEvaluation?
+      private def self.whole_span_evaluation(vars : Hash(String, JSON::Any), raw : String, preserve_cond_undefined : Bool = false) : SpanEvaluation?
         return nil unless whole_span_exact?(raw)
         inner = raw.strip
         memo = VarSubstitutor.span_memo
@@ -2684,7 +2687,11 @@ module Krikri
         value = with_depth_guard do
           signal_before = KrikriJinja.miss_count
           inner_expr = inner[2..-3].strip
-          typed = ExpressionEvaluator.new(vars).evaluate_structured_typed(inner_expr)
+          typed = if preserve_cond_undefined
+                    ExpressionEvaluator.new(vars).evaluate_structured_typed_preserving_cond_undefined(inner_expr)
+                  else
+                    ExpressionEvaluator.new(vars).evaluate_structured_typed(inner_expr)
+                  end
           # Strict-span propagation (see VarSubstitutor.strict_span_active?):
           # a templated variable VALUE re-rendered inside a strict
           # templating operation is rendered strictly in real ansible-core
@@ -2718,7 +2725,12 @@ module Krikri
           end
           typed.try { |pair| SpanEvaluation.new(pair[1], boxed_span_value(pair[0])) }
         end
-        memo[memo_key] = value if memo && memoizable && value
+        # The cond-expr undefined is only meaningful to the boxed reader
+        # that asked for it, so letting it into the shared memo would make
+        # whole_span_structured see a JSON null where it previously got nil.
+        if value && !value.boxed.try(&.raw).is_a?(KrikriJinja::CondExprUndefined)
+          memo[memo_key] = value if memo && memoizable
+        end
         value
       rescue e : UndefinedVariableError
         raise e
@@ -2768,9 +2780,11 @@ module Krikri
       # these by name (`type_debug` says tuple/Markup) and their reprs differ
       # from a list's/plain str's. A container keeps its JSON round trip,
       # since its own consumers read the structure, not the Python class.
+      # A false else-less inline conditional (issue #2889) is the same kind
+      # of carrier: its consumer must see Undefined, not JSON null.
       private def self.boxed_span_value(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue?
         case value.raw
-        when KrikriJinja::Markup, KrikriJinja::TupleValue then value
+        when KrikriJinja::Markup, KrikriJinja::TupleValue, KrikriJinja::CondExprUndefined then value
         end
       end
 
@@ -2840,35 +2854,37 @@ module Krikri
                       end
 
         with_depth_guard do
-          if raw.includes?("{%") || raw.includes?("{#")
-            # A template containing ANY block tag ({% if %}/{% for %}/{#
-            # comment #}) is never natively typed, even when its rendered
-            # OUTPUT happens to look like a Python container literal:
-            # native typing requires the template's whole parsed AST to be
-            # exactly one output node wrapping one expression - a single
-            # bare `{{ }}` - and the moment a `{%`/`{#` token exists,
-            # Template.render() returns a plain str. Found live vs
-            # ansible-playbook via HanXHX.debian_bootstrap's
-            # `dbs_repo_old: "{% if false %}{{ x }}{% else %}['dummy']{%
-            # endif %}`: the output text `['dummy']` stayed the literal
-            # STRING Ansible produces (`is string` -> True), and a
-            # later `loop: "{{ dbs_repo_old }}"` then correctly hard-
-            # failed with "The `loop` value must resolve to a 'list',
-            # not 'str'." instead of silently iterating the bogus list.
-            block_rendered = JinjaRenderer.new(render_vars).render(raw)
-            # Same observed ansible behaviour as JinjaRenderer#
-            # rerender_string_value (GitHub issue #388): a block-tag-only
-            # template producing ZERO output nodes renders to None in real
-            # ansible, not "" - gated on "{%" so an emptiness coming from
-            # spans themselves (`{{ '' }}{{ '' }}`) keeps the string "".
-            next JSON::Any.new(nil) if raw.includes?("{%") && block_rendered == ""
-            next JSON::Any.new(block_rendered)
-          end
+          VarSubstitutor.with_stored_value_render do
+            if raw.includes?("{%") || raw.includes?("{#")
+              # A template containing ANY block tag ({% if %}/{% for %}/{#
+              # comment #}) is never natively typed, even when its rendered
+              # OUTPUT happens to look like a Python container literal:
+              # native typing requires the template's whole parsed AST to be
+              # exactly one output node wrapping one expression - a single
+              # bare `{{ }}` - and the moment a `{%`/`{#` token exists,
+              # Template.render() returns a plain str. Found live vs
+              # ansible-playbook via HanXHX.debian_bootstrap's
+              # `dbs_repo_old: "{% if false %}{{ x }}{% else %}['dummy']{%
+              # endif %}`: the output text `['dummy']` stayed the literal
+              # STRING Ansible produces (`is string` -> True), and a
+              # later `loop: "{{ dbs_repo_old }}"` then correctly hard-
+              # failed with "The `loop` value must resolve to a 'list',
+              # not 'str'." instead of silently iterating the bogus list.
+              block_rendered = JinjaRenderer.new(render_vars).render(raw)
+              # Same observed ansible behaviour as JinjaRenderer#
+              # rerender_string_value (GitHub issue #388): a block-tag-only
+              # template producing ZERO output nodes renders to None in real
+              # ansible, not "" - gated on "{%" so an emptiness coming from
+              # spans themselves (`{{ '' }}{{ '' }}`) keeps the string "".
+              next JSON::Any.new(nil) if raw.includes?("{%") && block_rendered == ""
+              next JSON::Any.new(block_rendered)
+            end
 
-          if structured = whole_span_structured(render_vars, raw)
-            next structured
+            if structured = whole_span_structured(render_vars, raw)
+              next structured
+            end
+            Krikri.parse_json_or_python_literal(render_raw_vars(render_vars, raw))
           end
-          Krikri.parse_json_or_python_literal(render_raw_vars(render_vars, raw))
         end
       end
 
@@ -2896,26 +2912,28 @@ module Krikri
       # origin - detection must not re-run here, the merged scope would
       # rebuild itself needlessly).
       def self.render_raw_vars(render_vars : Hash(String, JSON::Any), raw : String) : String
-        inner = raw.strip
-        # Strict-span propagation (see VariableLookup#rerender_if_templated_
-        # inner): a value re-rendered inside a strict templating operation
-        # is rendered strictly in real ansible-core too.
-        if VarSubstitutor.strict_span_active?
-          return Krikri::VarSubstitutor.new(vars: render_vars).substitute(raw, strict: true, output: !VarSubstitutor.single_top_level_span?(raw))
-        end
-        if Rerender.whole_span_exact?(raw)
-          ExpressionEvaluator.new(render_vars).evaluate(inner[2..-3].strip)
-        else
-          # Mixed text (literal characters outside the `{{ }}` spans) is a
-          # plain str in real Jinja - whose interpolation of a container
-          # inside that text is Python's repr, so the spans must render in
-          # the repr form here as well, not the internal JSON-compact one
-          # (the same output:!single-span convention the module-arg path
-          # records - GitHub issue #282: `{{ all }}` whose value is
-          # `"{{ dirs }} + {{ extra }}"` must fashion the same
-          # `['a', 'b'] + ['c']` text whether the whole value renders
-          # through this shared re-render or as a task param).
-          Krikri::VarSubstitutor.new(render_vars).substitute(raw, output: true)
+        VarSubstitutor.with_stored_value_render do
+          inner = raw.strip
+          # Strict-span propagation (see VariableLookup#rerender_if_templated_
+          # inner): a value re-rendered inside a strict templating operation
+          # is rendered strictly in real ansible-core too.
+          if VarSubstitutor.strict_span_active?
+            return Krikri::VarSubstitutor.new(vars: render_vars).substitute(raw, strict: true, output: !VarSubstitutor.single_top_level_span?(raw))
+          end
+          if Rerender.whole_span_exact?(raw)
+            ExpressionEvaluator.new(render_vars).evaluate(inner[2..-3].strip)
+          else
+            # Mixed text (literal characters outside the `{{ }}` spans) is a
+            # plain str in real Jinja - whose interpolation of a container
+            # inside that text is Python's repr, so the spans must render in
+            # the repr form here as well, not the internal JSON-compact one
+            # (the same output:!single-span convention the module-arg path
+            # records - GitHub issue #282: `{{ all }}` whose value is
+            # `"{{ dirs }} + {{ extra }}"` must fashion the same
+            # `['a', 'b'] + ['c']` text whether the whole value renders
+            # through this shared re-render or as a task param).
+            Krikri::VarSubstitutor.new(render_vars).substitute(raw, output: true)
+          end
         end
       end
     end
@@ -2983,11 +3001,39 @@ module Krikri
     end
 
     # Whether the template being rendered right now is a stored VALUE's own
-    # text (prepare_var's re-render walk), rather than the template a
-    # consumer is evaluating - see #raise_no_else_storage_refusal.
-    def self.preparing_value? : Bool
-      stack = @@preparing_vars[Fiber.current]?
-      stack ? !stack.empty? : false
+    # text (it is being materialized for a variable read), rather than the
+    # template a consumer is evaluating - see #raise_no_else_storage_refusal.
+    # Unlike the preparing-var stack, this does not include the consumer
+    # span that merely names the variable (with_re_rendered_value): a
+    # whole-template `{{ v }}` read still has to refuse the undefined.
+    @@stored_value_render_depth = {} of Fiber => Int32
+
+    def self.stored_value_render? : Bool
+      (@@stored_value_render_depth[Fiber.current]? || 0) > 0
+    end
+
+    def self.enter_stored_value_render : Nil
+      fiber = Fiber.current
+      @@stored_value_render_depth[fiber] = (@@stored_value_render_depth[fiber]? || 0) + 1
+    end
+
+    def self.exit_stored_value_render : Nil
+      fiber = Fiber.current
+      depth = (@@stored_value_render_depth[fiber]? || 1) - 1
+      if depth > 0
+        @@stored_value_render_depth[fiber] = depth
+      else
+        @@stored_value_render_depth.delete(fiber)
+      end
+    end
+
+    def self.with_stored_value_render(& : -> T) : T forall T
+      enter_stored_value_render
+      begin
+        yield
+      ensure
+        exit_stored_value_render
+      end
     end
 
     # The conditional-evaluation twin of #enter_strict_span: set by
@@ -6712,7 +6758,7 @@ module Krikri
       # whether that value is stringified (`pre{{ v }}post` renders
       # "prepost") or refused (a whole `{{ v }}` span). A valueless
       # nested render is the caller's business (issue #2916).
-      return if self.class.preparing_value?
+      return if self.class.stored_value_render?
       return unless rendered.empty? || rendered == "undefined"
       undefined = VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr)
       return unless NoElseUndefined.marker?(undefined)
@@ -8366,7 +8412,7 @@ module Krikri
       if (structured = VariableSubstitutor::Rerender.whole_span_structured(@vars, raw)) && structured_scalar?(structured)
         return
       end
-      substitute_impl(raw, true)
+      self.class.with_stored_value_render { substitute_impl(raw, true) }
     end
 
     private def structured_scalar?(value : JSON::Any) : Bool
@@ -8409,7 +8455,7 @@ module Krikri
       if (structured = VariableSubstitutor::Rerender.whole_span_structured(@vars, raw)) && structured_scalar?(structured)
         return false
       end
-      substitute_impl(raw, true)
+      self.class.with_stored_value_render { substitute_impl(raw, true) }
       false
     rescue e : UndefinedVariableError
       # Inside a strict templating operation the SPECIFIC failure must

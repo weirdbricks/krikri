@@ -421,6 +421,21 @@ module Krikri
     TRUE_KEYWORDS  = {"yes", "on", "true", "1"}
     FALSE_KEYWORDS = {"no", "off", "false", "0"}
 
+    # Jinja2's base Undefined (a false else-less inline conditional) is
+    # class Undefined, not ansible's UndefinedMarker subclass, and the
+    # bool filter names both its value and type with that class name
+    # (live-verified vs ansible-core 2.21.6, issue #2889).
+    private def self.ansible_bool_value(value : KrikriJinja::AnyValue) : Bool
+      if value.raw.is_a?(KrikriJinja::CondExprUndefined)
+        ResultDisplay.emit_core_deprecation(
+          "The `bool` filter coerced invalid value Undefined (Undefined) to False. " \
+          "This feature will be removed from ansible-core version 2.23."
+        )
+        return false
+      end
+      ansible_bool(KrikriJinja.to_json_any(value))
+    end
+
     def self.ansible_bool(value : JSON::Any) : Bool
       raw = value.raw
       keyword = case raw
@@ -484,6 +499,7 @@ module Krikri
       when Hash                            then "dict"
       when KrikriJinja::TupleValue         then "tuple"
       when KrikriJinja::GeneratorValue     then "list"
+      when KrikriJinja::CondExprUndefined  then "Undefined"
       when KrikriJinja::Undefined          then "UndefinedMarker"
       when KrikriJinja::MacroCallable      then "Macro"
       when KrikriJinja::LoopObject         then "LoopContext"
@@ -1763,8 +1779,8 @@ module Krikri
         KrikriJinja::AnyValue.new(grouped)
       end
 
-      KrikriJinja.register_default_json_filter("bool") do |value, _args, _kwargs|
-        JSON::Any.new(ansible_bool(value))
+      KrikriJinja.default_engine.register_filter("bool") do |value, _args, _kwargs, _ctx|
+        KrikriJinja::AnyValue.new(ansible_bool_value(value))
       end
 
       # ansible validates default()'s `boolean` flag (jinja2's third parameter)
@@ -2267,6 +2283,11 @@ module Krikri
             raise KrikriJinja::TemplateError.new(
               PluginFailure.message("filter", "ansible.builtin.to_json",
                 "Object of type 'method' is not JSON serializable by the 'tagless' profile."), 0)
+          end
+          if filter_name == "to_json" && value.raw.is_a?(KrikriJinja::CondExprUndefined)
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("filter", "ansible.builtin.to_json",
+                "Object of type 'Undefined' is not JSON serializable by the 'tagless' profile."), 0)
           end
           json_value = KrikriJinja.to_json_any(value)
           json_args = args.map { |arg| KrikriJinja.to_json_any(arg) }
