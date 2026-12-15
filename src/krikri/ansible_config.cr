@@ -367,6 +367,26 @@ module Krikri
       nil
     end
 
+    # ssh.py's reconnection_retries connection option, env and ini layers:
+    # ANSIBLE_SSH_RETRIES, or the `retries` key under [connection] or
+    # [ssh_connection] (ConfigManager._loop_entries keeps the LAST listed
+    # entry found, so [ssh_connection] outranks [connection]). The per-host
+    # `ansible_ssh_retries` variable sits above both and is resolved in
+    # ConnectionSettings. nil = unset everywhere, leaving the option's own
+    # 0 default - without it the ssh transport dials exactly once where
+    # real ansible makes 1 + retries attempts (issue #2880).
+    def self.ssh_retries : Int32?
+      if from_env = ENV["ANSIBLE_SSH_RETRIES"]?
+        body = from_env.strip
+        # An empty value is unset, like ssh_args' own env reader - real's
+        # `integer` type would refuse it outright, and this reader does not
+        # model ansible's config-load refusals.
+        return body.to_i? || 0 unless body.empty?
+      end
+      raw = get("ssh_connection", "retries") || get("connection", "retries")
+      raw.try(&.strip).try(&.to_i?)
+    end
+
     # DEPRECATION_WARNINGS: [defaults] deprecation_warnings /
     # ANSIBLE_DEPRECATION_WARNINGS - the setting ansible-playbook's own
     # "Deprecation warnings can be disabled by setting
