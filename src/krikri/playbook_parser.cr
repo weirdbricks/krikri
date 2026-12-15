@@ -395,6 +395,28 @@ module Krikri
     # truth for every non-strict consumer (loop pre-gates, register:/
     # batcher scans, block/import inheritance display).
     property when_condition_list : Array(String)?
+    # The `when:` clauses whose raw YAML value was neither a string nor a
+    # bare boolean (an int, float, sequence, mapping or timestamp), kept
+    # as the exact clause TEXT the stringifying helpers above produced for
+    # them. Real type-checks the value itself before compiling anything
+    # (Conditional._check_conditional) and fails the task with
+    # "Conditional expressions must be strings."; stringifying at parse
+    # time erased that, so `when: 0` reached the evaluator as the
+    # expression "0" and failed later with the strict non-boolean-result
+    # error, while a mapping literal was read as a variable name
+    # (issue #2900). A bare `true`/`false` stays out: real evaluates it as
+    # the conditional's own boolean.
+    property non_string_when_clauses : Array(String)?
+
+    # A when: list merged from a block, import or roles: entry carries the
+    # contributing statement's own refusals along with its clauses - real
+    # evaluates the merged chain per clause, so the type refusal belongs to
+    # the clause wherever it was written.
+    def add_non_string_when_clauses(clauses : Array(String)?) : Nil
+      return unless clauses
+      @non_string_when_clauses = ((@non_string_when_clauses || [] of String) + clauses).uniq
+    end
+
     # The `when:` an `import_playbook:` entry carried, stamped onto each
     # play it splices in. real's PlaybookInclude stores it as the play's
     # `_included_conditional`; PlayIterator copies that onto the implicit
@@ -1334,6 +1356,7 @@ module Krikri
       @vars = Hash(String, JSON::Any).new
       @when_condition = nil
       @when_condition_list = nil
+      @non_string_when_clauses = nil
       @register = nil
       @notify = nil
       @listen = nil
@@ -5535,6 +5558,7 @@ module Krikri
 
       import_when = hash["when"]?.try { |v| optional_condition_to_string(v) }
       import_when_list = hash["when"]?.try { |v| condition_to_list(v) }
+      import_non_string_clauses = hash["when"]?.try { |v| non_string_condition_clauses(v) }
       # Per-clause import when: positions (issue #328): real evaluates the
       # import's clauses FIRST against each inlined task, so its
       # conditional-failure chain's "caused by" Origin names the failing
@@ -5707,6 +5731,7 @@ module Krikri
           parent_items = import_when_list || [import_when]
           own_items = own_when_condition_list || (own_when_condition ? [own_when_condition.as(String)] : [] of String)
           task.when_condition_list = parent_items + own_items
+          task.add_non_string_when_clauses(import_non_string_clauses)
           PlaybookParser.record_parent_chain_when([task], parent_items, import_when_origins)
           # A block: task's children never got the stamps above - their
           # when: only arrives at RUN time (execute_block's
@@ -8427,6 +8452,7 @@ module Krikri
       validate_loop_keywords(task_hash, vars_kind, source_file, source_map, source_prefix, source_index)
       task.when_condition = task_hash["when"]?.try { |v| optional_condition_to_string(v) }
       task.when_condition_list = task_hash["when"]?.try { |v| condition_to_list(v) }
+      task.non_string_when_clauses = task_hash["when"]?.try { |v| non_string_condition_clauses(v) }
       # A templated ignore_errors: keeps its parse-time guess in
       # task.ignore_errors (see parse_ignore_errors below) AND its raw
       # expression here, so the executor can re-resolve it at runtime -
@@ -9066,6 +9092,7 @@ module Krikri
       # against ansible-playbook, which does honor when: here.
       task.when_condition = task_hash["when"]?.try { |v| optional_condition_to_string(v) }
       task.when_condition_list = task_hash["when"]?.try { |v| condition_to_list(v) }
+      task.non_string_when_clauses = task_hash["when"]?.try { |v| non_string_condition_clauses(v) }
 
       # Task-level `vars:` on a meta: task - the same block the ordinary
       # task parser captures (parse_common_task_attributes) - was dropped
@@ -13216,6 +13243,25 @@ module Krikri
       return nil if clauses.size <= 1
 
       clauses
+    end
+
+    # The clauses of a `when:` whose YAML value is not a conditional real
+    # will accept at all - see Task#non_string_when_clauses. The texts are
+    # produced by the same helpers as condition_to_string/condition_to_list,
+    # so the evaluator can recognise the exact clause it was handed.
+    def self.non_string_condition_clauses(yaml : YAML::Any) : Array(String)?
+      values = yaml.as_a? || [yaml]
+      offending = values.select { |item| !item.raw.nil? && !non_string_condition_value?(item) }
+        .map { |item| safe_yaml_to_string(item).strip }
+      offending.empty? ? nil : offending
+    end
+
+    # A string (a bare or templated expression) and a bare boolean are the
+    # two shapes real evaluates as a conditional; an int, float, sequence,
+    # mapping or timestamp is refused by TYPE before any compile.
+    private def self.non_string_condition_value?(yaml : YAML::Any) : Bool
+      raw = yaml.raw
+      raw.is_a?(String) || raw.is_a?(Bool)
     end
 
     # `ignore_errors:` accepts Ansible's usual boolean-or-template
