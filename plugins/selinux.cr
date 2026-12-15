@@ -52,15 +52,15 @@ module Krikri
       # (HAS_SELINUX -> respawn attempt -> missing_required_lib) - BEFORE
       # the config-file check, so a target whose python cannot import the
       # bindings fails with that message no matter what configfile: says.
-      # The gate's `exception=` detail rides real's [ERROR] block only;
-      # PluginManager routes a result's `exception` extra to that block
-      # and projects the "(traceback unavailable)" placeholder into the
-      # registered result, exactly where real puts SELINUX_IMP_ERR.
+      # SELINUX_IMP_ERR is traceback.format_exc(), a STRING: real's display
+      # hides a string exception from the [ERROR] block and shows only the
+      # bare msg (composing "<msg>: <str(exc)>" is the exception-OBJECT
+      # shape, issue #384). So no detail rides along here, and the
+      # registered result keeps base_plugin's "(traceback unavailable)"
+      # placeholder exactly where real hides the traceback (issue #2909).
       if gate = Krikri.missing_python_library("libselinux-python", "selinux", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         unless respawnable_python?
-          failure = PluginResult.new(changed: false, failed: true, msg: gate[:msg])
-          failure.extra["exception"] = JSON::Any.new(gate[:detail]) unless gate[:detail].empty?
-          return failure
+          return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
         end
       end
 

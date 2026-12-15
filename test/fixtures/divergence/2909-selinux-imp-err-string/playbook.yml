@@ -1,0 +1,16 @@
+- name: 'Repro issue 2909: ansible.posix.selinux import gate on a target without libselinux-python'
+  hosts: local
+  gather_facts: false
+  # A stub `selinux` module that raises ImportError puts EVERY interpreter in
+  # the "no libselinux bindings" state, including the system pythons real's
+  # respawn probe tries - the same dead end a bare Ubuntu host offers. The
+  # stub rides PYTHONPATH because the module process and the respawn probe
+  # both inherit it; krikri's gate decides in its own plugin process, which
+  # env.txt pins the same way.
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/poison"
+  tasks:
+    - name: Set SELinux into permissive mode
+      ansible.posix.selinux:
+        policy: targeted
+        state: permissive

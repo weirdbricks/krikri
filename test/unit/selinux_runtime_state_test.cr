@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "../../src/krikri/plugin_helpers/python_lib_gate"
 
 # Pins plugins/selinux.cr's runtime-state branch against
 # ansible.posix.selinux: with the runtime DISABLED, a state of
@@ -395,5 +396,41 @@ describe "selinux plugin result shape and policy branches (issue 2572)" do
     result["changed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("Kernel SELinux state changed from '<inconsistent>' to 'enabled'")
     File.read(log).must_include("--update-kernel=ALL --remove-args selinux=0")
+  end
+end
+
+# Issue #2909: selinux.py hands fail_json SELINUX_IMP_ERR, a
+# traceback.format_exc() STRING. Real's display hides a string exception from
+# the [ERROR] header, so the block carries the bare missing_required_lib msg
+# (only an exception OBJECT composes "<msg>: <str(exc)>", issue #384). The gate
+# used to forward the ImportError tail through the result's `exception` extra,
+# which ResultDisplay concatenated on top of the msg - the header repeated the
+# whole message and then printed the tail.
+describe "selinux plugin libselinux import gate (issue 2909)" do
+  it "keeps the traceback-string tail out of the exception detail" do
+    scratch = PluginSpecHelper.tmp_path("selinux-2909-gate")
+    Dir.mkdir_p(scratch)
+    shim = File.join(scratch, "python3")
+    File.write(shim, <<-SHIM)
+      #!/bin/sh
+      case "$*" in
+        *"print(sys.executable)"*) echo "/opt/krikri-2909/python3" ;;
+        *) echo "ModuleNotFoundError: No module named 'selinux'" >&2; exit 1 ;;
+      esac
+      SHIM
+    File.chmod(shim, 0o755)
+
+    result = PluginSpecHelper.run("selinux",
+      {"state" => "permissive", "policy" => "targeted"},
+      vars: {"ansible_python_interpreter" => shim},
+      env: {"KRIKRI_SELINUX_RESPAWN_INTERPRETERS" => "/nonexistent-2909"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      Krikri.missing_required_lib_message("libselinux-python", "/opt/krikri-2909/python3"))
+    # base_plugin backfills real's registered placeholder. The ImportError
+    # tail must NOT ride the `exception` extra: ResultDisplay would compose
+    # it onto the msg and repeat the whole message in the [ERROR] header.
+    result["exception"].as_s.must_equal("(traceback unavailable)")
   end
 end

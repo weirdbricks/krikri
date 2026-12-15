@@ -1,0 +1,17 @@
+
+PLAY [Repro issue 2909: ansible.posix.selinux import gate on a target without libselinux-python] ***
+
+TASK [Set SELinux into permissive mode] ****************************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (libselinux-python) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter
+Origin: <WORK>/playbook.yml:13:7
+
+11     PYTHONPATH: "{{ playbook_dir }}/poison"
+12   tasks:
+13     - name: Set SELinux into permissive mode
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to import the required Python library (libselinux-python) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
