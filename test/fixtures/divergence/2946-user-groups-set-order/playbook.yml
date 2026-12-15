@@ -1,0 +1,14 @@
+# Issue #2946: user's get_groups_set builds the whole membership set
+# (`set(x.strip() for x in self.groups.split(',') if x)`) before walking
+# it, so with two or more missing groups the name it fails on is CPython's
+# set-slot order of the declared list, not the declared first entry.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create login user
+      ansible.builtin.user:
+        name: audit_u_2937
+        group: root
+        create_home: false
+        groups: [zzone1, zzone2, zzone3, zzone4]

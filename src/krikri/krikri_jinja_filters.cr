@@ -1,6 +1,7 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "./attribute_miss_wording"
+require "./no_else_undefined"
 require "./plugin_failure"
 require "./variable_substitutor/filter_core"
 require "./ipaddr_core"
@@ -597,7 +598,7 @@ module Krikri
         # variable storage), while the boolean form still replaces its
         # falsy value (plugins/filter/core.py's ansible_default,
         # live-verified vs ansible-core 2.21.6).
-        if value.raw.is_a?(KrikriJinja::CondExprUndefined)
+        if NoElseUndefined.marker?(value.raw.as?(KrikriJinja::Undefined))
           boolean.raw == true ? (args[0]? || KrikriJinja::AnyValue.new("")) : value
         else
           builtin.call(value, args, kwargs, ctx)
