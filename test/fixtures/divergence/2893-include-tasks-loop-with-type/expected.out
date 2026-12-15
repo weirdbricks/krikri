@@ -1,0 +1,8 @@
+[ERROR]: The field 'loop_with' is supposed to be a string type, however the incoming data structure is a <class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'>
+Origin: <WORK>/playbook.yml:10:18
+
+ 8   tasks:
+ 9     - include_tasks: a.yml
+10       loop_with: [1]
+                    ^ column 18
+

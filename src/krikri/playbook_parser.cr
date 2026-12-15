@@ -5309,6 +5309,12 @@ module Krikri
           include_attribute_render(with_keyword, kind, source_file, source_map, task_source_prefix(source_prefix, source_index)))
       end
 
+      # Base.validate's isa='string' check on loop_with: runs inside
+      # load_data, i.e. before check_options and before helpers.py's
+      # import-loop refusal (live-verified vs 2.21.6).
+      validate_loop_with_type(hash, handler ? "HandlerTaskInclude" : "TaskInclude",
+        source_file, source_map, task_source_prefix(source_prefix, source_index))
+
       # Ansible's TaskInclude.check_options runs at PLAYBOOK-LOAD
       # time for import_tasks: (live-verified vs 2.19.11: a bad option, a
       # missing file, or apply: on the import aborts the whole run with
@@ -6913,8 +6919,8 @@ module Krikri
         resolution = CollectionIndex.reference_resolves?(module_name, task_collections, role_path, playbook_dir)
         directive_module_unresolvable =
           action_directive_form &&
-          !bare_name_with_library_source?(module_name, role_path, playbook_dir) &&
-          definitively_unresolvable_name?(module_name, resolved_module_name, resolution, adjacent_root)
+            !bare_name_with_library_source?(module_name, role_path, playbook_dir) &&
+            definitively_unresolvable_name?(module_name, resolved_module_name, resolution, adjacent_root)
 
         unless resolved_module_name
           # Every other unresolvable name - a module krikri simply
@@ -10507,7 +10513,7 @@ module Krikri
       task
     end
 
-    # ansible-core 2.19's TaskInclude/HandlerTaskInclude parser
+    # ansible-core's TaskInclude/HandlerTaskInclude parser
     # validates the task dict against a fixed allowlist (TaskInclude's
     # own VALID_INCLUDE_KEYWORDS frozenset) and raises
     # `'X' is not a valid attribute for a TaskInclude` for any key not
@@ -10526,35 +10532,28 @@ module Krikri
     # - become/ is not there either, same error class `'X' is not a
     # valid attribute for a IncludeRole`.
     #
-    # import_tasks:/import_role: are NOT validated this way (ansible's own ImportPlaybook/ImportRole inherit the full Task
-    # fattributes and accept become:/become_user:), so this set is
-    # consulted only by parse_include_tasks and parse_include_role
-    # below. Starts from Ansible's TaskInclude.VALID_INCLUDE_KEYWORDS
-    # verbatim, then extends
-    # with the keys crystal's existing parse_include_tasks and the
-    # broader task parser already read off a task_hash so the FQCN
-    # `ansible.builtin.include_tasks:` form (parse_task's directive()
-    # helper keys on the bare name, but the FQCN form lands in the
-    # same task_hash) and the legacy `with_first_found:` form
-    # (githubixx.ansible_role_wireguard's "Include tasks depending
-    # on OS" pattern, see playbook_parser_spec.cr:1614) keep
-    # working. Ansible would reject some of these (notably
-    # `with_first_found` and the block-level attrs) with the same
-    # error; that's a separate gap from this round-194 fix, not
-    # one any role in ROLES_TESTED.md currently depends on
-    # behaving the ansible way. `notify` WAS on this allowlist too,
-    # until juju4.ansible_role_mattermost's own `include_tasks:
-    # selinux.yml` carrying a `notify:` key on the include line itself
-    # (RHEL-family round 60113) hit exactly this predicted gap live -
-    # ansible-core's actual VALID_INCLUDE_KEYWORDS (verified via
+    # import_tasks:/import_role: are NOT validated this way (ansible's own
+    # ImportPlaybook/ImportRole inherit the full Task fattributes and
+    # accept become:/become_user:), so this set is consulted only by
+    # parse_include_tasks and parse_include_role below. It is
+    # ansible-core's own TaskInclude.VALID_INCLUDE_KEYWORDS, verified via
     # `python3 -c "import ansible.playbook.task_include as ti;
-    # print(sorted(ti.TaskInclude.VALID_INCLUDE_KEYWORDS))"`,
-    # ansible-core 2.19.4) does not include it - a task's OWN `notify:`
-    # is always valid (handled entirely separately, by the regular Task
-    # parser, not this one); notifying anything from the include
-    # directive line itself is not Ansible's syntax at all.
+    # print(sorted(ti.TaskInclude.VALID_INCLUDE_KEYWORDS))"` against
+    # 2.21.6, plus the FQCN spellings of the directive itself (parse_task's
+    # directive() helper keys on the bare name, but the FQCN form lands in
+    # the same task_hash) and the with_* legacy loop spellings described
+    # next. Every other keyword a plain Task accepts was removed here:
+    # an include line carrying one aborts the whole run in real (issue
+    # #2893), so accepting it only delays the failure into a differently
+    # worded runtime error. `notify` was removed the same way earlier -
+    # juju4.ansible_role_mattermost's own `include_tasks: selinux.yml`
+    # carrying a `notify:` key on the include line itself (RHEL-family
+    # round 60113) proved the gap live. A task's OWN `notify:` is always
+    # valid (handled entirely separately, by the regular Task parser, not
+    # this one); notifying anything from the include directive line
+    # itself is not Ansible's syntax at all.
     TASK_INCLUDE_VALID_KEYWORDS = Set{
-      # The include-task keyword set ansible-core 2.19 accepts
+      # The include-task keyword set ansible-core 2.21.6 accepts
       # (compatibility surface).
       "action", "args", "collections", "debugger", "ignore_errors",
       "loop", "loop_control", "loop_with", "name", "no_log",
@@ -10568,36 +10567,33 @@ module Krikri
       # `become:` would. Same for include_role.
       "ansible.builtin.include_tasks", "ansible.builtin.include_role",
       "ansible.legacy.include_tasks", "ansible.legacy.include_role",
-      # Loop-control and block-control keys parse_include_tasks /
-      # the broader task parser already consume from task_hash.
-      # Listed here rather than added at skip-time so they show
-      # up in the same allowlist; a future round that brings
-      # crystal's behavior in line with Ansible's stricter
-      # allowlist can trim this set. Loop-with variants come
-      # from the older lookup-based loop syntax; with_fileglob
-      # and with_first_found are real patterns in roles that
-      # predate loop: (round-166 wireguard, the round-190
-      # marathon, etc.).
+      # `with_<lookup>:` keys are legacy loop spellings that
+      # Task.preprocess_data rewrites into loop:/loop_with: BEFORE the
+      # include allowlist is consulted, so real never sees one in its
+      # set difference - any lookup the loader can resolve is accepted
+      # however it is spelled (githubixx.ansible_role_wireguard's
+      # with_first_found, f5devcentral's with_subelements, ...). The
+      # with_* route in allowed_include_key? answers that for every
+      # lookup krikri's baked table knows; the names below are the ones
+      # roles have hit in practice, listed explicitly so a stale table
+      # cannot start rejecting them. An unresolvable name (with_groups:)
+      # is not a loop keyword to real at all and stays refused here
+      # (issue #2800).
       "with_first_found", "with_items", "with_dict", "with_nested", "with_together",
       "with_sequence", "with_indexed_items", "with_fileglob", "with_file",
-      # `with_subelements` was missing from this list entirely -
-      # `include_tasks: with_subelements: [list, key]` is exactly as
-      # valid on ansible-core's TaskInclude as the with_* variants
-      # already above (same lookup-based loop syntax), but was rejected
-      # here with the same "not a valid attribute" parse-time error
-      # ansible reserves for genuinely-disallowed keys like become:.
-      # Found via f5devcentral.bigiq_move_app_dashboard/.bigiq_pinning_
-      # deploy_objects, both looping an `include_tasks:` over
-      # `with_subelements: [apps, pin]` - Ansible runs it fine
-      # (progresses further before its own unrelated failure); this
-      # engine refused to even start the play (rc=4, no recap).
       "with_subelements",
-      "listen", "environment", "changed_when",
-      "failed_when", "until", "retries", "delay", "check_mode",
-      "diff", "delegate_to", "delegate_facts", "connection",
-      "ignore_unreachable", "throttle", "remote_user",
-      "module_defaults", "port",
+      # Everything else a plain Task accepts (delegate_to:, changed_when:,
+      # environment:, until:, retries:, connection:, port:, ...) is
+      # deliberately absent: real's TaskInclude/IncludeRole allowlist is
+      # this set, and accepting one here would run the include where real
+      # refuses it (rc 0 vs 4, issue #2893).
     }
+
+    # HandlerTaskInclude's allowlist is TaskInclude's plus `listen:`
+    # (handler_task_include.py's own union): a handler's include_tasks:
+    # may be notified by topic, an ordinary task's include_tasks: may
+    # not.
+    HANDLER_TASK_INCLUDE_VALID_KEYWORDS = TASK_INCLUDE_VALID_KEYWORDS | Set{"listen"}
 
     # Bypasses the per-task "Warning: Skipping task ... ParseError"
     # rescue in #parse_tasks, the same way RemovedActionError,
@@ -10614,13 +10610,18 @@ module Krikri
     # raises this for a role meta/main.yml's unknown top-level keys
     # (ansible-core's RoleMetadata._validate_attributes refuses those at
     # role load the same way, issue #81).
+    # `message` is real's own wording when the refusal is not the
+    # attribute-name one - Base.validate's isa='string' check on an
+    # include's `loop_with:` (issue #2893) raises the same
+    # AnsibleParserError family at the same load step, so it rides this
+    # exception's whole-run refusal wiring too.
     class InvalidIncludeAttributeError < Exception
       getter key : String
       getter kind : String
       getter render : String?
 
-      def initialize(@key : String, @kind : String, @render : String? = nil)
-        super("'#{@key}' is not a valid attribute for a #{@kind}")
+      def initialize(@key : String, @kind : String, @render : String? = nil, message : String? = nil)
+        super(message || "'#{@key}' is not a valid attribute for a #{@kind}")
       end
     end
 
@@ -10708,7 +10709,7 @@ module Krikri
     # bare, matching every other Origin-bearing parse error here.
     private def self.validate_include_keys(task_hash : Hash(YAML::Any, YAML::Any), kind : String, directive_key : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, task_pos_prefix : String = "") : Nil
       key_strings = task_hash.keys.map(&.to_s)
-      illegal = key_strings.reject { |key_str| allowed_include_key?(key_str, directive_key) }
+      illegal = key_strings.reject { |key_str| allowed_include_key?(key_str, directive_key, kind) }
       return if illegal.empty?
 
       # Ansible raises on the first member of
@@ -10733,7 +10734,7 @@ module Krikri
       raise InvalidIncludeAttributeError.new(key_str, kind, render)
     end
 
-    private def self.allowed_include_key?(key_str : String, directive_key : String) : Bool
+    private def self.allowed_include_key?(key_str : String, directive_key : String, kind : String) : Bool
       # The include directive key itself ("include_tasks",
       # "include_role") is the task's "action" - not a sibling
       # attribute, and not in Ansible's allowlist, so skip
@@ -10749,7 +10750,35 @@ module Krikri
       # refuses it (issue #2800: "'with_groups' is not a valid attribute
       # for a TaskInclude").
       return true if key_str.starts_with?("with_") && registered_loop_lookup?(key_str)
-      TASK_INCLUDE_VALID_KEYWORDS.includes?(key_str)
+      valid_keywords = kind == "HandlerTaskInclude" ? HANDLER_TASK_INCLUDE_VALID_KEYWORDS : TASK_INCLUDE_VALID_KEYWORDS
+      valid_keywords.includes?(key_str)
+    end
+
+    # Base.validate's only parse-time type check, run after every field
+    # loader: an isa='string' attribute holding a list or a dict. Task
+    # declares `loop_with:` that way, and the include-family allowlists
+    # carry the key, so real aborts the whole run (rc=4) with "The field
+    # 'loop_with' is supposed to be a string type, however the incoming
+    # data structure is a <class ...>" - the Origin points at the VALUE,
+    # not the key (live-verified vs 2.21.6, issue #2893). A scalar value
+    # stays legal there: it names a lookup plugin, the legacy
+    # `loop_with: <name>` spelling (executing it is issue #2920's job).
+    private def self.validate_loop_with_type(task_hash : Hash(YAML::Any, YAML::Any), kind : String, source_file : String?, source_map : YamlSourceMap?, task_pos_prefix : String) : Nil
+      value = task_hash["loop_with"]?
+      return unless value
+      python_class = if value.as_a?
+                       "_AnsibleTaggedList"
+                     elsif value.as_h?
+                       "_AnsibleTaggedDict"
+                     else
+                       return
+                     end
+      message = "The field 'loop_with' is supposed to be a string type, however the incoming data structure is a <class 'ansible.module_utils._internal._datatag.#{python_class}'>"
+      render = nil
+      if source_map && (pos = source_map.at?("#{task_pos_prefix}/loop_with"))
+        render = origin_error_render_at(message, source_file, source_map, pos)
+      end
+      raise InvalidIncludeAttributeError.new("loop_with", kind, render, message)
     end
 
     # Parse an include_tasks: task - unlike import_tasks (spliced into the
@@ -10933,6 +10962,11 @@ module Krikri
       # (e.g. `mount` instead of `item`), as dev-sec os_hardening does for
       # its per-mountpoint include_tasks loop.
       parse_loop_control(task, task_hash, source_file, source_map, source_prefix, source_index)
+
+      # Base.validate runs after the field loaders, so a bad vars:/loop_control:
+      # on the same line is reported first (live-verified vs 2.21.6).
+      validate_loop_with_type(task_hash, handler ? "HandlerTaskInclude" : "TaskInclude",
+        source_file, source_map, task_source_prefix(source_prefix, source_index))
 
       task
     end
@@ -11463,6 +11497,9 @@ module Krikri
       # loop_control on the include/role statement itself: the same
       # load-time validation and attribute assignment as any other task.
       parse_loop_control(task, task_hash, source_file, source_map, source_prefix, source_index)
+
+      validate_loop_with_type(task_hash, "IncludeRole",
+        source_file, source_map, task_source_prefix(source_prefix, source_index))
 
       task
     end
