@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ageres210784.ansible_gitlab : Ensure data path] **************************
+changed: [localhost]
+
+TASK [ageres210784.ansible_gitlab : Start docker gitlab container] *************
+[ERROR]: Task failed: Module failed: Error while parsing JSON output of /bin/true --host unix:///var/run/docker.sock version --format '{{ json . }}': Expecting value: line 1 column 1 (char 0)
+JSON output: 
+
+Error output:
+
+Origin: <WORK>/roles/ageres210784.ansible_gitlab/tasks/main.yml:9:3
+
+7   register: gitlab_reconfig
+8
+9 - name: Start docker gitlab container
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/bin/true --host unix:///var/run/docker.sock version --format '{{ json . }}'", "msg": "Error while parsing JSON output of /bin/true --host unix:///var/run/docker.sock version --format '{{ json . }}': Expecting value: line 1 column 1 (char 0)\nJSON output: \n\nError output:\n", "rc": 0, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

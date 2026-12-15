@@ -1,0 +1,14 @@
+---
+# Issue #2882: ageres210784.ansible_gitlab's own "Start docker gitlab
+# container" task (tasks/main.yml, verbatim apart from the paths below
+# and `docker_cli:`), run against localhost. The round's rocky host had no
+# docker CLI, so real ansible reached the module's own CLI probe and failed
+# there while krikri failed earlier on the argument conversion; pinning
+# `docker_cli: /bin/true` makes that same probe fail deterministically on
+# any host (its JSON version output is empty), which is the first thing the
+# module does after its argument spec.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - ageres210784.ansible_gitlab

@@ -4909,6 +4909,26 @@ module Krikri
           if copy_content_param && native_typed
             native_typed = json_container_param_wire(substitutor, native_typed)
           end
+          # A literal mapping/list arg the parser marked as a CONTAINER
+          # (NON_STRING_PARAM_PREFIX + JSON - see parse_module_params'
+          # Hash and dict-member-list branches) still carries UNRENDERED
+          # template leaves, and ansible-core templates such an argument
+          # value by value: each leaf is its own template, and a
+          # whole-span leaf keeps the expression's native type. Running
+          # the JSON text through one flat substitution instead pastes a
+          # leaf's rendered quotes or newlines into the JSON unescaped,
+          # so the plugin receives an undecodable str and reports
+          # "argument '<key>' is of type str and we were unable to convert
+          # to dict" (ageres210784.ansible_gitlab's compose definition
+          # with a multi-line GITLAB_OMNIBUS_CONFIG, issue #2882). Render
+          # the leaves and re-encode under the same marker; a container
+          # with no template span keeps its original wire text untouched.
+          if !native_typed && (container = Krikri.non_string_scalar(stripped_value)) &&
+             (container.raw.is_a?(Hash) || container.raw.is_a?(Array)) &&
+             (stripped_value.includes?("{{") || stripped_value.includes?("{%") || stripped_value.includes?("{#"))
+            result[key] = Krikri::NON_STRING_PARAM_PREFIX + render_json_container_leaves(substitutor, container).to_json
+            next
+          end
           # A MIXED value (literal text around the span) under
           # native_containers still renders to TEXT in real ansible-core -
           # native typing requires the whole value to be one span - so it

@@ -12155,8 +12155,12 @@ module Krikri
             # nor keep the member types - so this is the JSON wire the
             # dict-member case already took, now extended to nested-list
             # members (previously flattened away by stringify_value's
-            # join).
-            params[param_key] = value.to_json
+            # join). The whole-value NON_STRING_PARAM_PREFIX marker tells
+            # the executor this payload is a CONTAINER whose leaves it
+            # templates one by one (see #render_json_container_leaves);
+            # every demotion site still reduces it to this same JSON text
+            # for the plugins.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (list = value.as_a?) && !list.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
             # A literal non-empty YAML list without dict members - the
             # generic comma-joined wire form every list param already
@@ -12244,6 +12248,23 @@ module Krikri
             # above keeps precedence, since those plugins need the original
             # digit text, not the pre-resolved int.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif value.as_h?
+            # A literal mapping arg for a module with no special wire of
+            # its own (community.docker's compose `definition:`, a
+            # docker_* module's `labels:`, ...): ansible-core templates
+            # such an argument VALUE BY VALUE, and each leaf keeps its own
+            # native type. The whole-value marker carries the container so
+            # the executor can render its leaves and re-encode, instead of
+            # running the JSON text through one flat template pass - a
+            # leaf whose rendered text holds a quote or a newline was then
+            # pasted into the JSON unescaped, the plugin saw an
+            # undecodable str and reported "argument 'definition' is of
+            # type str and we were unable to convert to dict"
+            # (ageres210784.ansible_gitlab's compose definition with a
+            # multi-line GITLAB_OMNIBUS_CONFIG, issue #2882). Every
+            # demotion site reduces the marker to this same JSON text, so
+            # a plugin that never asks sees exactly what it saw before.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.maybe_decrypt(value.to_json)
           else
             params[param_key] = Vault.maybe_decrypt(stringify_value(value))
           end

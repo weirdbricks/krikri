@@ -1577,12 +1577,28 @@ module Krikri
       if native = Krikri.non_string_scalar(key)
         return literal_attribute_crash_result(native, "replace")
       end
+      marked_parents : Array(String)? = nil
       if parents_raw = params["parents"]?
         if parents_raw == Krikri::NONE_SENTINEL
           return literal_crash_result("'NoneType' object is not iterable")
         end
         if native = Krikri.non_string_scalar(parents_raw)
-          return literal_crash_result("'#{Krikri.python_scalar_type_name(native)}' object is not iterable")
+          # A marked LIST literal (a list with dict/nested-list members
+          # rides NON_STRING_PARAM_PREFIX as one JSON array - issue #2882)
+          # is iterated by real's comprehension like any other list: a
+          # non-string member crashes it at `replace`, and string members
+          # are group names. Only a marked non-list is the comprehension's
+          # own "object is not iterable" crash.
+          if items = native.as_a?
+            items.each do |item|
+              unless item.as_s?
+                return literal_crash_result("'#{Krikri.python_value_type_name(item)}' object has no attribute 'replace'")
+              end
+            end
+            marked_parents = items.map(&.as_s)
+          else
+            return literal_crash_result("'#{Krikri.python_scalar_type_name(native)}' object is not iterable")
+          end
         end
         # A LIST parents arg whose MEMBERS aren't all strings crashes the
         # same comprehension at the first non-string member - see
@@ -1615,7 +1631,7 @@ module Krikri
       # (`group_names`/`groups` report it that way) while the registered
       # result says `web-grp-tier` (live-verified vs 2.21.6).
       add_group_name = key.gsub(' ', '-')
-      explicit_parents = params["parents"]?.try(&.split(",").map(&.strip).reject(&.empty?))
+      explicit_parents = marked_parents || params["parents"]?.try(&.split(",").map(&.strip).reject(&.empty?))
       parent_names = (explicit_parents || ["all"]).map(&.gsub(' ', '-'))
 
       changed = false
@@ -4716,8 +4732,15 @@ module Krikri
     end
 
     # The JSON container behind a param value that IS one (a whole-span
-    # `{{ expr }}`'s rendered dict/list), or nil for anything else.
+    # `{{ expr }}`'s rendered dict/list), or nil for anything else. A
+    # container the parser marked (NON_STRING_PARAM_PREFIX, issue #2882)
+    # is the same JSON text behind the marker, and the typed `args` copy
+    # handed a plugin the marker verbatim instead of the dict it names
+    # (issue #1758's `a_dict_tmpl` reaching the plugin as text).
     private def json_container_param(value : String) : JSON::Any?
+      if native = Krikri.non_string_scalar(value)
+        return native if native.raw.is_a?(Hash) || native.raw.is_a?(Array)
+      end
       stripped = value.lstrip
       return nil unless stripped.starts_with?('{') || stripped.starts_with?('[')
       parsed = (Krikri::BigJson.parse(stripped) rescue nil)

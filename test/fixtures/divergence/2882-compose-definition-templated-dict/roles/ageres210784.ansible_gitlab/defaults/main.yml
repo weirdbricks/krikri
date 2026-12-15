@@ -1,0 +1,81 @@
+---
+gitlab_home: "{{ playbook_dir }}/gitlab-data"
+gitlab_host_name: "gitlab.local"
+gitlab_external_url: "http://{{ gitlab_host_name }}"
+gitlab_docker_image: "gitlab/gitlab-ce:latest"
+gitlab_container_name: "gitlab"
+gitlab_initial_root_password: "S0mepassw0rd"
+gitlab_ssh_port: "22"
+gitlab_http_port: "80"
+gitlab_https_port: "443"
+gitlab_registry_port: "5000"
+gitlab_omnibus_config: |
+  external_url "{{ gitlab_external_url }}"
+  gitlab_rails['initial_root_password'] = "{{ gitlab_initial_root_password }}"
+  # Add any other gitlab.rb configuration here, each on its own line
+gitlab_volumes:
+  - '{{ gitlab_home }}/config:/etc/gitlab'
+  - '{{ gitlab_home }}/logs:/var/log/gitlab'
+  - '{{ gitlab_home }}/data:/var/opt/gitlab'
+gitlab_log_path: "/var/log/gitlab"
+gitlab_bin_path: "/root/bin"
+gitlab_s3cmd_config_path: "/root"
+gitlab_cron_user: root
+gitlab_cron_state: absent
+gitlab_cron_time:
+  minute: "0"
+  hour: "2"
+gitlab_cron_time_delete:
+  minute: "0"
+  hour: "1"
+  weekday: "1"
+gitlab_s3_prefix: "bucket"
+NUMBER_BACKUPS: 30
+AWS_ACCESS_KEY_ID_S3_GITLAB: AWS_ACCESS_KEY_ID_S3_GITLAB
+AWS_SECRET_ACCESS_KEY_S3_GITLAB: AWS_SECRET_ACCESS_KEY_S3_GITLAB
+AWS_REGION_S3_GITLAB: eu-west-1
+gitlab_apprise_address: "http://127.0.0.1:8000"
+send_backup_notifications: false
+s3cmd_host_base: "s3.amazonaws.com"
+s3cmd_host_bucket: "%(bucket)s.s3.amazonaws.com"
+s3cmd_website_endpoint: "http://%(bucket)s.s3-website-%(location)s.amazonaws.com/"
+
+# Vars for enable server-side global hooks
+hooks_folder: "{{ gitlab_home }}/data/gitaly/custom_hooks/pre-receive.d"
+hooks_bin_folder: "{{ gitlab_home }}/data/gitaly/hooks-bin"
+config_file:
+  vaults: []
+  ignore_files: []
+gitlab_extra_files:
+  - src: pre-receive.j2
+    dest: "{{ hooks_folder }}/pre-receive"
+    mode: "0755"
+  - src: secrecy.py.j2
+    dest: "{{ hooks_bin_folder }}/secrecy.py"
+    mode: "0755"
+  - src: secrecy.ini.j2
+    dest: "{{ hooks_bin_folder }}/secrecy.ini"
+    mode: "0644"
+
+# For enable or disable pre-receive hooks you should add, or delete the line
+# in variable - gitlab_omnibus_config:
+# For gitlab 15.10 and earlier: 
+# gitaly['custom_hooks_dir'] = "/var/opt/gitlab/gitaly/custom_hooks"
+# For gitlab 15.11 and later: 
+# gitaly['configuration'][:hooks][:custom_hooks_dir] = "/var/opt/gitlab/gitaly/custom_hooks"
+# 
+# vault - for vault files with specific names (files with "vault" name will check automaticly)
+# ignore_files - for files to be ignored during the scan.
+# 
+# Example for config_file:
+# config_file:
+#   vault: []   # <----------- Use empty list if don't have any files to config.
+#     OR
+#   vault:      # <----------- Exampe of specific vault files, needs to check.
+#     - 'users_vault'
+#     - 'some_name_vault'
+#   ignore_files:
+#     - '*.pdf'
+#     - 'some_file.txt'
+#     - 'all_files_in_directory/*'
+#     - 'txt_files_in_directory/*.txt'
