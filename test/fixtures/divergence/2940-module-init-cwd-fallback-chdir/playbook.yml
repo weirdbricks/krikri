@@ -1,0 +1,26 @@
+# Issue #2940's root cause without podman: real ansible's module init
+# (_set_cwd) moves a module that inherited a cwd it cannot read into its own
+# module tmp dir, so everything the module runs afterwards starts there.
+# The role's task that hit it is philnewm.podman_rootless_user's
+# "Migrate rootless Podman namespace" (`podman system migrate` under
+# become_user: podman, tasks/migrate_rootless_namespace.yml:22): podman's
+# rootless reexec chdir()s back to its saved getcwd() after setresuid, which
+# fails on the connecting user's /root, and podman exits 125. `ls` in the
+# module's cwd fails the same way for an unreadable cwd, and a relative
+# `creates:` marker resolves somewhere else entirely, so both are here.
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read the working directory
+      ansible.builtin.command:
+        cmd: sh -c 'ls >/dev/null'
+
+    - name: Gate a command on a relative marker
+      ansible.builtin.command:
+        cmd: echo ran
+        creates: marker
+      register: gated
+
+    - name: Report the gate
+      ansible.builtin.debug:
+        var: gated.changed
