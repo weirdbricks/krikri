@@ -6985,6 +6985,18 @@ module Krikri
       # shell command as a package name.
       return text unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
 
+      # ansible-core tags an `!unsafe` scalar AnsibleUnsafeText when it
+      # constructs the YAML, and templating returns such a value verbatim:
+      # the tag is the author's "never template this" promise, wherever
+      # the scalar is written - a vars file or directly on a task
+      # argument. The registry already holds every `!unsafe` scalar of a
+      # parsed source (UnsafeValues.mark_yaml_text pre-scans the raw
+      # YAML), but no substitution seam consulted it for the text being
+      # substituted itself, only for variable values, so
+      # `msg: !unsafe "{{ x }}"` was rendered like ordinary template text
+      # (issue #2908).
+      return text if UnsafeValues.unsafe_text?(text)
+
       # Re-templating a variable's own unrendered value re-enters
       # substitute for that value's text - a mutually-templated var pair
       # (`a: "{{ b }}"` / `b: "{{ a }}"`) recursed through here forever

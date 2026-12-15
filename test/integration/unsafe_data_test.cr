@@ -495,6 +495,40 @@ describe "!unsafe-tagged YAML values are never templated" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  it "passes an !unsafe value written on a task argument literal through verbatim" do
+    canary = File.tempname("unsafe-arg-canary")
+    File.delete(canary) if File.exists?(canary)
+    playbook = File.tempname("unsafe-arg-literal", ".yml")
+    File.write(playbook, <<-YAML)
+      - name: unsafe task argument
+        hosts: all
+        gather_facts: false
+        vars:
+          quote_var: 'say "hi"'
+        tasks:
+          - name: scalar argument literal
+            ansible.builtin.debug:
+              msg: !unsafe "{{ quote_var }}"
+          - name: container argument literal
+            ansible.builtin.debug:
+              msg:
+                - !unsafe "{{ quote_var }}"
+          - name: hostile scalar argument literal
+            ansible.builtin.debug:
+              msg: !unsafe "{{ lookup('pipe', 'touch #{canary}') }}"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status.success?.must_equal(true, output.to_s)
+    File.exists?(canary).must_equal(false, "a task argument's !unsafe value was templated:\n#{output}")
+    output.to_s.must_include(%("msg": "{{ quote_var }}"))
+    output.to_s.must_include("{{ lookup('pipe', 'touch #{canary}') }}")
+  ensure
+    File.delete(canary) if canary && File.exists?(canary)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
   it "keeps the tagged scalar's native YAML type for filters and tests" do
     playbook = File.tempname("unsafe-native-type", ".yml")
     File.write(playbook, <<-YAML)
