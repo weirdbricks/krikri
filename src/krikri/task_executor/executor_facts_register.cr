@@ -336,7 +336,7 @@ module Krikri
         # playbook's own connection_plugins/ must fail as unexecutable, not
         # as missing, before the first task ever runs).
         dir = PluginManager.playbook_dir_from(vars_context)
-        dir = @playbook_dir if dir.nil? && @playbook_dir != "."
+        dir = source_root if dir.nil? && source_root != "."
         return PluginManager.connection_plugin_execution_failure(conn_type) if PluginManager.connection_plugin_unsupported?(conn_type, dir)
         return "Task failed: the connection plugin '#{conn_type}' was not found" if PluginManager.connection_plugin_not_found?(conn_type, dir)
       end

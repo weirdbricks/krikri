@@ -1861,6 +1861,11 @@ playbook.plays.each_with_index do |play, _play_index|
       # every lookup/copy src resolved from it - belongs beside its defining
       # file, not beside the entry playbook (issue #2855).
       playbook_dir: File.dirname(File.expand_path(play.source_file || playbook_file)),
+      # ... but module/collection/plugin SOURCE resolution stays anchored at
+      # the entry playbook's tree: real finds an imported collection's python
+      # module through the collection loader the FQCN import registered, not
+      # through the play's basedir.
+      entry_playbook_dir: File.dirname(File.expand_path(playbook_file)),
       any_errors_fatal: play.any_errors_fatal?,
       max_fail_percentage: play.max_fail_percentage,
       unreachable_hosts: unreachable_hosts,

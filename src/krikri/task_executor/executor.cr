@@ -576,6 +576,13 @@ module Krikri
       # to the working directory, which is also what Ansible
       # reports for an ad-hoc run with no playbook at all.
       @playbook_dir = ".",
+      # The entry playbook's directory (the loader's parse-time basedir),
+      # used for collection/module/plugin SOURCE resolution. #playbook_dir
+      # follows the defining file of each imported play (real's per-play
+      # loader basedir), but real resolves a collection module through the
+      # collection loader the FQCN import registered, so source lookup must
+      # stay anchored at the entry playbook's tree (issue #2855).
+      @entry_playbook_dir : String? = nil,
       # See Play#any_errors_fatal / Play#max_fail_percentage.
       @any_errors_fatal = false,
       @max_fail_percentage : Float64? = nil,
@@ -792,6 +799,13 @@ module Krikri
         check_free_strategy_bypass_host_loop!(handler)
         warn_free_strategy_run_once(handler)
       end
+    end
+
+    # The directory module/collection/plugin SOURCE files resolve against:
+    # the entry playbook's tree, never an imported play's own directory
+    # (see @entry_playbook_dir).
+    private def source_root : String
+      @entry_playbook_dir || @playbook_dir
     end
 
     # Main execution loop

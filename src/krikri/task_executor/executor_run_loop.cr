@@ -3825,15 +3825,15 @@ module Krikri
       # collection playbook's `action: "{{ x }}"` reaching a module only
       # the playbook-adjacent tree ships resolves there too (issue #2826).
       # The scope is recorded at parse time (Task#collection_scope).
-      resolved = PlaybookParser.resolve_module_name(raw_name, task.collection_scope, @playbook_dir)
+      resolved = PlaybookParser.resolve_module_name(raw_name, task.collection_scope, source_root)
       # A name answered only by a collection module FILE has no native
       # plugin to resolve to, exactly like the parse-time flow: leaving the
       # name unresolved is not an error when a source can run it, and the
       # copy is then marked unavailable so the py_module dispatch below
       # runs that file. Nil only when nothing can run the name at all.
       unless resolved
-        source = PythonModuleRunner.find_source(PythonModuleRunner.short_name(raw_name), task.role_path, @playbook_dir) ||
-                 PythonModuleRunner.collection_source(raw_name, task.collection_scope, @playbook_dir)
+        source = PythonModuleRunner.find_source(PythonModuleRunner.short_name(raw_name), task.role_path, source_root) ||
+                 PythonModuleRunner.collection_source(raw_name, task.collection_scope, source_root)
         raise "couldn't resolve module/action '#{raw_name}'" unless source
       end
 
@@ -4147,8 +4147,8 @@ module Krikri
       path = PythonModuleRunner.find_source(
         PythonModuleRunner.short_name(unavailable),
         task.role_path,
-        @playbook_dir
-      ) || PythonModuleRunner.collection_source(unavailable, task.collection_scope, @playbook_dir) || return nil
+        source_root
+      ) || PythonModuleRunner.collection_source(unavailable, task.collection_scope, source_root) || return nil
       source = begin
         File.read(path)
       rescue
@@ -5806,7 +5806,7 @@ module Krikri
       # Ansible's AnsiballZ bundling of the role's own
       # module_utils/. A role with NO module_utils/ directory - the
       # common case - sends no extra payload at all.
-      module_utils_files = PythonModuleRunner.collect_module_utils_files(task.role_path, @playbook_dir)
+      module_utils_files = PythonModuleRunner.collect_module_utils_files(task.role_path, source_root)
       unless module_utils_files.empty?
         py_params["module_utils_files"] = module_utils_files
           .to_a.map { |rel, path| {rel, Base64.strict_encode(File.read(path))} }
@@ -5923,8 +5923,8 @@ module Krikri
       PythonModuleRunner.find_source(
         PythonModuleRunner.short_name(unavailable),
         task.role_path,
-        @playbook_dir
-      ) || PythonModuleRunner.collection_source(unavailable, task.collection_scope, @playbook_dir) ||
+        source_root
+      ) || PythonModuleRunner.collection_source(unavailable, task.collection_scope, source_root) ||
         action_plugin_source_for(task)
     end
 
@@ -6044,15 +6044,15 @@ module Krikri
            .find { |candidate| File.file?(File.join(candidate, "#{module_name}.py")) }
         return File.join(found_root, "#{module_name}.py")
       end
-      unless @playbook_dir.empty?
-        pb_plugin = File.join(@playbook_dir, "action_plugins", "#{module_name}.py")
+      unless source_root.empty?
+        pb_plugin = File.join(source_root, "action_plugins", "#{module_name}.py")
         return pb_plugin if File.file?(pb_plugin)
       end
       PythonFilterRunner.configured_roots("action", "ANSIBLE_ACTION_PLUGINS").each do |root|
         configured = File.join(root, "#{module_name}.py")
         return configured if File.file?(configured)
       end
-      PythonModuleRunner.collection_action_source(written_name, task.collection_scope, @playbook_dir)
+      PythonModuleRunner.collection_action_source(written_name, task.collection_scope, source_root)
     end
 
     # Whether a Python ACTION plugin answers this task's name instead of the
@@ -6105,7 +6105,7 @@ module Krikri
       # load-time deprecation at all in real (issue #2329 - the same shadow
       # that silences the console line in parse_task, checked after the
       # table lookup so only a deprecated name pays the filesystem scan).
-      return result if PlaybookParser.bare_name_with_library_source?(task.module_name, task.role_path, @playbook_dir)
+      return result if PlaybookParser.bare_name_with_library_source?(task.module_name, task.role_path, source_root)
       hash = result.as_h? || return result
       return result if hash.has_key?("deprecations")
       return result if hash["unreachable"]?.try(&.as_bool?)
