@@ -40,4 +40,13 @@ describe "static: task attribute handling" do
     end
     ex.message.must_equal("'static' is not a valid attribute for a TaskInclude")
   end
+
+  it "refuses listen: on a plain task as an invalid Task attribute" do
+    content = "---\n- name: p\n  hosts: web1\n  gather_facts: false\n  tasks:\n    - debug: msg=x\n      listen: foo\n"
+    ex = assert_raises(Krikri::InvalidTaskAttributeError) do
+      Krikri::PlaybookParser.parse_string(content)
+    end
+    ex.message.must_equal("'listen' is not a valid attribute for a Task\nThis error can be suppressed as a warning using the \"invalid_task_attribute_failed\" configuration")
+    ex.render.as(String).lines.first.must_equal("[ERROR]: 'listen' is not a valid attribute for a Task")
+  end
 end

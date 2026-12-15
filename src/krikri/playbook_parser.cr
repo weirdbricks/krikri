@@ -8607,8 +8607,25 @@ module Krikri
       end
     end
 
+    # `listen:` is a Handler-only FieldAttribute (Task.fattributes has no
+    # `listen`; Handler adds it), so Base._validate_attributes refuses it
+    # on a plain task at load time with the invalid_task_attribute_failed
+    # hint and the Origin at the key (live-verified vs 2.21.6, issue
+    # #2924). Handlers keep the key; Block and the include family have
+    # their own class-named refusals.
+    private def self.validate_listen_attribute(task_hash : Hash(YAML::Any, YAML::Any), kind : String, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
+      return unless kind == "Task" && task_hash.has_key?("listen")
+      message = "'listen' is not a valid attribute for a Task\n" \
+                "This error can be suppressed as a warning using the " \
+                "\"invalid_task_attribute_failed\" configuration"
+      render = include_attribute_render("listen", "Task", source_file, source_map, task_source_prefix(source_prefix, source_index)) ||
+               origin_error_render_at(message, nil, nil, nil)
+      raise InvalidTaskAttributeError.new(message, render)
+    end
+
     private def self.parse_common_task_attributes(task : Task, task_hash : Hash(YAML::Any, YAML::Any), play : Play? = nil, vars_kind : String = "Task", source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0) : Nil
       validate_loop_keywords(task_hash, vars_kind, source_file, source_map, source_prefix, source_index)
+      validate_listen_attribute(task_hash, vars_kind, source_file, source_map, source_prefix, source_index)
       task.when_condition = task_hash["when"]?.try { |v| optional_condition_to_string(v) }
       task.when_condition_list = task_hash["when"]?.try { |v| condition_to_list(v) }
       task.non_string_when_clauses = task_hash["when"]?.try { |v| non_string_condition_clauses(v) }
@@ -9225,6 +9242,7 @@ module Krikri
       # a meta: task as an ordinary Task, and a with_ name that is no lookup
       # is refused at load time like any other task's (issue #2800).
       validate_loop_keywords(task_hash, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
+      validate_listen_attribute(task_hash, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
 
       if action = meta_yaml.as_s?
         task.meta_action = meta_raw_params(action)
