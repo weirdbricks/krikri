@@ -1,0 +1,11 @@
+# The issue's own repro, first row: a sibling `apply:` beside a dynamic
+# `include_tasks:`. ansible-core's ModuleArgsParser runs before the
+# TaskInclude class is built, so the stray key is the conflicting-action
+# refusal, not the include's own attribute refusal.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - include_tasks: a.yml
+      apply:
+        tags: applied
