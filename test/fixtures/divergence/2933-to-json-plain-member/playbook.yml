@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    quote_var: "say hi"
+  tasks:
+    - debug: {msg: "{{ {'b': '{{ quote_var }}'} | to_json }}"}
+    - debug: {msg: "{{ ['{{ quote_var }}'] | to_json }}"}

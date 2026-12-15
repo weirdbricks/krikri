@@ -3558,6 +3558,12 @@ module Krikri
       end
 
       private def evaluate_with_filter_fallback(expr : String) : String
+        VarSubstitutor.with_deferred_leaf_scope do
+          evaluate_with_filter_fallback_body(expr)
+        end
+      end
+
+      private def evaluate_with_filter_fallback_body(expr : String) : String
         segments = FilterEngine.split_chain(expr)
         var_expr = segments[0]
 

@@ -193,24 +193,33 @@ module Krikri
         Rerender.if_templated(@vars, value, source_expr) || value
       end
 
-      # Fail-on-access guard for full-structure consumers of a filter-chain
-      # head value. The chain head (ExpressionEvaluator's
-      # retemplated_nested_templates with defer_unresolved) leaves a leaf
-      # whose template bottoms out at an undefined name in its raw,
-      # unrendered form - Jinja2/Ansible's laziness, so a chain that
-      # never reads that leaf (selectattr on a sibling field,
-      # stackhpc.libvirt-vm round 952484) succeeds. A serializer like
-      # to_json reads EVERY leaf by definition, though, and Ansible
-      # fails the task there ("'x' is undefined") - which is exactly what
-      # this engine did before laziness landed, spec'd in
-      # test/unit/nested_container_undefined_filter_test.cr. Re-running the
-      # strict whole-structure render here restores that failure; it is a
-      # no-op for every already-rendered container (leaves without any
-      # Jinja markers pass through untouched).
+      # A serializer reads every container member, so a leaf the lazy
+      # container walk deferred because its template bottoms out at a
+      # name set nowhere fails here with that missing name (Ansible's
+      # whole-container consumption half of issue #422, spec'd in
+      # test/unit/nested_container_undefined_filter_test.cr). A member
+      # the walk already rendered - or a plain string the expression
+      # produced - is finished text: ansible-core renders a lazy member
+      # once and never re-templates the produced output, so it passes
+      # through verbatim even when it contains `{{` (issue #2933).
       private def strict_render_deferred_leaves(value : JSON::Any) : JSON::Any
         return value unless value.raw.is_a?(Array) || value.raw.is_a?(Hash)
         return value if chain_root_unsafe?
-        JinjaRenderer.rerender_nested_templates(value, VarSubstitutor.new(vars: @vars || Hash(String, JSON::Any).new))
+        raise_deferred_member(value)
+        value
+      end
+
+      private def raise_deferred_member(value : JSON::Any) : Nil
+        case raw = value.raw
+        when Array
+          raw.each { |item| raise_deferred_member(item) }
+        when Hash
+          raw.each_value { |item| raise_deferred_member(item) }
+        when String
+          if message = VarSubstitutor.deferred_leaf_message(raw)
+            raise Krikri::UndefinedVariableError.new(message)
+          end
+        end
       end
 
       # Splits a `|`-joined filter chain into its individual filter

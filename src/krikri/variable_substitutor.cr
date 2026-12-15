@@ -3127,6 +3127,36 @@ module Krikri
       stack.last[raw] = message
     end
 
+    # The recorded message of the leaf the current templating operation
+    # left unrendered as *raw*, or nil when *raw* is ordinary text.
+    # Innermost scope wins so a nested operation's own deferral shadows
+    # an outer one's.
+    def self.deferred_leaf_message(raw : String) : String?
+      return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
+      stack.reverse_each do |scope|
+        if message = scope[raw]?
+          return message
+        end
+      end
+      nil
+    end
+
+    # Brackets *block* with a deferred-leaf scope when one is not already
+    # active. A standalone evaluation (a unit caller, or the hand-rolled
+    # chain fallback outside a task-arg strict span) still needs the
+    # leaves its container walk deferred recorded for a whole-structure
+    # consumer later in the chain. Reusing an active scope keeps that
+    # scope's own deferred_leaf_leak check complete.
+    def self.with_deferred_leaf_scope(& : -> T) : T forall T
+      return yield if @@deferred_leaf_scopes[Fiber.current]?
+      enter_deferred_leaf_scope
+      begin
+        yield
+      ensure
+        exit_deferred_leaf_scope
+      end
+    end
+
     # How many leaves the innermost deferred-leaf scope on this fiber holds.
     # A walk over a container compares it before and after an item to learn
     # whether that item is one real ansible's render never gets past (see
