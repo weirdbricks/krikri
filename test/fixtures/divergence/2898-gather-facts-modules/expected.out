@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [gather_facts] ************************************************************
+[ERROR]: Task failed: The module bogus_facts_module was not found in configured module paths
+Origin: <WORK>/playbook.yml:6:7
+
+4     ansible_facts_modules: [bogus_facts_module]
+5   tasks:
+6     - gather_facts:
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The module bogus_facts_module was not found in configured module paths"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

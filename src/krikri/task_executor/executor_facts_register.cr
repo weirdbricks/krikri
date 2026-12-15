@@ -220,7 +220,16 @@ module Krikri
           # `setup:` task counts normally.
           @results[host.name]["ok"] += 1
         else
-          if missing = @facts_interpreter_missing[host.name]?
+          if missing_message = @facts_modules_missing[host.name]?
+            # The action raises this on the CONTROLLER before any module
+            # runs, so real prints the collapsed single "Task failed:"
+            # segment with NO Origin (the implicit task has no source
+            # position of its own) over the standard fatal line
+            # (live-verified vs 2.21.6, issue #2898).
+            message = "Task failed: #{missing_message}"
+            ErrorBlock.emit(ErrorBlock::Node.new(message))
+            puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => message}.to_json))}".colorize(:red)
+          elsif missing = @facts_interpreter_missing[host.name]?
             interp, remote, dash_shell = missing
             # Ansible prints a full failed-setup block for a missing
             # module interpreter (cause chain, sub-event box, fatal line
@@ -614,6 +623,21 @@ module Krikri
         return {false, method_msg, false}
       end
 
+      # The gathering action resolves its fact modules from FACTS_MODULES
+      # (the `ansible_facts_modules` variable outranks ANSIBLE_FACTS_MODULES,
+      # default ['smart'] -> ansible.legacy.setup) and dispatches every one
+      # of them, so a name that resolves nowhere fails the gather with the
+      # loader's own message - krikri always ran setup and reported ok
+      # (issue #2898).
+      # The play's own `gather_subset:`-style keywords are not task args,
+      # and the implicit task cannot carry `network_os:`, so the resolution
+      # here only sees the var layers (plus a play var's ansible_network_os).
+      _, facts_modules_error = FactsModules.resolve({} of String => String, vars_context, nil, source_root)
+      if facts_modules_error
+        @facts_modules_missing[host.name] = facts_modules_error
+        return {false, facts_modules_error, false}
+      end
+
       # If this gathers over SSH the wire payload needs
       # ansible_connection=local, so decide that up front and serialize
       # once, instead of serializing, parsing and re-serializing just to
@@ -726,6 +750,7 @@ module Krikri
         # eventually came through.
         @facts_interpreter_missing.delete(host.name)
         @facts_connection_keyword_failures.delete(host.name)
+        @facts_modules_missing.delete(host.name)
         facts = Hash(String, JSON::Any).new
         ansible_facts.as_h.each { |key, value| facts[key] = value }
         # The gather_facts action's own marker (see its comment above),

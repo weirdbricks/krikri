@@ -13,6 +13,11 @@ module Krikri
   # TaskExecutor#register_result, which is also where the missing
   # `exception: "(traceback unavailable)"` key is backfilled.
   FAILED_KEY_ORDER_DEFAULT = ["failed", "msg", "changed", "exception"]
+  # A task EXCEPTION raised out of an action plugin before any module ran
+  # (gather_facts' unresolvable fact module): real's registered dict keeps
+  # `changed` first and the controller-added `exception` before `msg`
+  # (live-verified vs 2.21.6, issue #2898).
+  FAILED_KEY_ORDER_CHANGED_FIRST = ["changed", "failed", "exception", "msg"]
   # copy/template (a missing controller-side src) and add_host's own
   # AnsibleActionFail: exception sits between msg and changed.
   FAILED_KEY_ORDER_MSG_FIRST = ["failed", "msg", "exception", "changed"]

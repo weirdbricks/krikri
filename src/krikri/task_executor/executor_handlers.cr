@@ -1544,6 +1544,16 @@ module Krikri
         return result
       end
 
+      # The gather_facts action's FACTS_MODULES resolution - see
+      # gather_facts_modules_failure (executor_task_exec.cr).
+      if violation = gather_facts_modules_failure(handler, substituted_params, vars_context)
+        result = apply_changed_failed_when(handler, violation, vars_context, host)
+        if register_name = handler.register
+          register_result(host, register_name, result) unless register_name.empty?
+        end
+        return result
+      end
+
       if ActionPluginManager.has_action_plugin?(handler.module_name) && !python_action_plugin_task?(handler)
         # real's action plugin reads play_context.become (synchronize
         # derives its remote rsync's --rsync-path from it), and real

@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_facts_modules: [bogus_facts_module]
+  tasks:
+    - gather_facts:

@@ -31,6 +31,8 @@ require "random/secure"
 # result_display all use ShellTypeSetting).
 require "../shell_type_setting"
 
+require "../facts_modules"
+
 require "../cli_options"
 
 require "../task_debugger"
@@ -150,6 +152,11 @@ module Krikri
     # Per-host play-level `port:` values the implicit Gathering Facts task's
     # int conversion refuses, for the same report shape.
     @facts_port_failures = {} of String => String
+    # Per-host unresolvable fact-module names from the gather_facts
+    # action's FACTS_MODULES resolution (issue #2898): the report prints
+    # real's collapsed "The module <name> was not found in configured
+    # module paths" block instead of the generic gather failure.
+    @facts_modules_missing = {} of String => String
     # The set_fact-produced high-precedence vars, kept apart from the
     # ordinary fact-gathering store @facts (setup/package_facts/
     # service_facts/etc).
