@@ -1,0 +1,59 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "3.6 kB"
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dictsort' failed: '_AnsibleLazyTemplateList' object has no attribute 'items'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5   tasks:
+6     - debug: msg="{{ '3600' | filesizeformat }}"
+7     - debug: msg="{{ [['a',2]] | dictsort }}"
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dictsort' failed: '_AnsibleLazyTemplateList' object has no attribute 'items'
+Origin: <WORK>/playbook.yml:7:14
+
+5   tasks:
+6     - debug: msg="{{ '3600' | filesizeformat }}"
+7     - debug: msg="{{ [['a',2]] | dictsort }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.dictsort' failed: '_AnsibleLazyTemplateList' object has no attribute 'items'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.round' failed: must be real number, not str
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7     - debug: msg="{{ [['a',2]] | dictsort }}"
+8       ignore_errors: true
+9     - debug: msg="{{ '3.6' | round(0, 'floor') }}"
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.round' failed: must be real number, not str
+Origin: <WORK>/playbook.yml:9:14
+
+7     - debug: msg="{{ [['a',2]] | dictsort }}"
+8       ignore_errors: true
+9     - debug: msg="{{ '3.6' | round(0, 'floor') }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.round' failed: must be real number, not str"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

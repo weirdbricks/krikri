@@ -1,0 +1,6 @@
+# Issue #2865: ansible's urldecode is urllib.parse.unquote_plus, so a `+`
+# is a space (a literal plus must be percent-encoded as %2B).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ 'a%20b+c' | urldecode }}"

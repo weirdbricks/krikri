@@ -1,0 +1,6 @@
+# Issue #2866: ansible's realpath is os.path.realpath, which is non-strict -
+# a path whose final component does not exist is resolved lexically.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ '/tmp/../tmp/x' | realpath }}"

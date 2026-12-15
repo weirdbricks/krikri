@@ -142,7 +142,9 @@ module Krikri
           # sorted - sorting would diverge from real ansible output.
           JSON::Any.new(Dir.glob(as_string(value)).map { |pth| JSON::Any.new(pth) })
         when "realpath"
-          JSON::Any.new(File.realpath(as_string(value)))
+          # Non-strict like os.path.realpath: a path whose final component
+          # does not exist is still resolved lexically (issue #2866).
+          JSON::Any.new(FilterCore.realpath(as_string(value)))
         when "default", "d"
           # "d" is Jinja2/Ansible's extremely common shorthand alias for
           # "default" (linux-system-roles uses it pervasively - 268
@@ -1339,7 +1341,16 @@ module Krikri
           # path_join(list) - Ansible filter: joins a list of path
           # components with os.path.join semantics (an absolute
           # component resets the accumulated path rather than appending
-          # to it - Crystal's own File.join has no such reset).
+          # to it - Crystal's own File.join has no such reset). 2.21's
+          # signature takes ONE argument (the piped value): the old
+          # variadic form is gone, so an extra argument is Python's own
+          # arity TypeError (issue #2867).
+          args = parse_filter_args(filter_args)
+          unless args.empty?
+            cause = "path_join() takes 1 positional argument but #{1 + args.size} were given"
+            raise Krikri::FilterPluginError.new(
+              PluginFailure.message("filter", "ansible.builtin.path_join", cause), cause)
+          end
           parts = as_array(value).compact_map(&.as_s?)
           JSON::Any.new(FilterCore.path_join(parts))
         when "splitext"

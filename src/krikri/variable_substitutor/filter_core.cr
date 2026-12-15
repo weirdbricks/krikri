@@ -1,5 +1,6 @@
 require "json"
 require "../bigint_json"
+require "../param_sentinels"
 require "../py_dump"
 require "../py_json"
 require "../python_re_error"
@@ -281,9 +282,10 @@ module Krikri
         end
       end
 
-      # urldecode() - percent-decodes a URL-encoded string.
+      # urldecode() - ansible's urldecode is urllib.parse.unquote_plus, which
+      # decodes a `+` as a space (a literal plus is `%2B`).
       def self.urldecode(s : String) : String
-        URI.decode(s)
+        URI.decode(s, plus_to_space: true)
       end
 
       # normpath() - mirrors Python's os.path.normpath: collapses
@@ -301,6 +303,43 @@ module Krikri
 
         joined = result.join("/")
         absolute ? "/#{joined}" : (joined.empty? ? "." : joined)
+      end
+
+      # realpath() - ansible's realpath is os.path.realpath, which is
+      # NON-strict: only the part of the path that exists is resolved (and
+      # its symlinks followed), while a missing tail is appended lexically.
+      # Crystal's File.realpath refuses a missing final component, so the
+      # existing prefix is resolved here and the rest walked normpath-style.
+      def self.realpath(path : String) : String
+        return Dir.current if path.empty?
+        absolute = path.starts_with?('/') ? path : File.join(Dir.current, path)
+        parts = absolute.split('/').reject(&.empty?)
+        residual = [] of String
+
+        until parts.empty?
+          candidate = "/#{parts.join("/")}"
+          if File.exists?(candidate)
+            resolved = File.realpath(candidate)
+            residual.each { |part| resolved = realpath_step(resolved, part) }
+            return resolved
+          end
+          residual.unshift(parts.pop)
+        end
+
+        resolved = "/"
+        residual.each { |part| resolved = realpath_step(resolved, part) }
+        resolved
+      end
+
+      # One lexical step for a path component that does not exist yet (the
+      # non-strict realpath tail): `.` stays put, `..` climbs, anything else
+      # appends.
+      private def self.realpath_step(resolved : String, part : String) : String
+        case part
+        when "."  then resolved
+        when ".." then File.dirname(resolved)
+        else           File.join(resolved, part)
+        end
       end
 
       # One os.path.normpath step for *part* against the accumulated
@@ -1600,16 +1639,41 @@ module Krikri
       end
 
       # `rekey_on_member(member, duplicates='error')`: list of dicts to a dict
-      # keyed by each item's `member` value.
+      # keyed by each item's `member` value. Real builds a Python dict, so a
+      # non-string member keeps its native key type (int 1 stays 1, distinct
+      # from "1"); the string-keyed JSON model carries that type in the
+      # engine's marked-key encoding, which its key decode/format paths undo.
       def self.rekey_on_member(value : JSON::Any, member : String, duplicates : String = "error") : JSON::Any
         result = {} of String => JSON::Any
         (value.as_a? || [] of JSON::Any).each do |item|
           key = item.as_h?.try(&.[member]?) || next
-          key_text = key.as_s? || key.to_json
-          raise "rekey_on_member: duplicate key '#{key_text}'" if duplicates == "error" && result.has_key?(key_text)
+          key_text = json_native_key(key)
+          if duplicates == "error" && result.has_key?(key_text)
+            raise "rekey_on_member: duplicate key '#{key.as_s? || key.to_json}'"
+          end
           result[key_text] = item
         end
         JSON::Any.new(result)
+      end
+
+      # The marked-key encoding (KrikriJinja::KEY_MARKER) for a JSON key
+      # value, so the last write above keeps the key's Python type. Mirrors
+      # KrikriJinja.dict_key, which lives in the shard this file does not
+      # link.
+      private def self.json_native_key(key : JSON::Any) : String
+        case raw = key.raw
+        when String then raw
+        when Int64  then "#{Krikri::KEY_MARKER}i:#{raw}"
+        when Bool   then "#{Krikri::KEY_MARKER}b:#{raw}"
+        when Nil    then "#{Krikri::KEY_MARKER}n"
+        when Float64
+          if raw == raw.trunc && raw.abs <= 9223372036854775807.0
+            "#{Krikri::KEY_MARKER}i:#{raw.trunc.to_i64}"
+          else
+            "#{Krikri::KEY_MARKER}f:#{raw}"
+          end
+        else raw.to_json
+        end
       end
 
       # `from_yaml_all`: every document of a multi-document YAML string.

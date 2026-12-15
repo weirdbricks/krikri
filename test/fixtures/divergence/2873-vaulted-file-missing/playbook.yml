@@ -1,0 +1,7 @@
+# Issue #2873: vaulted_file opens the path, so a missing file is real's task
+# failure rather than `false`.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ '/nope' is vaulted_file }}"
+      ignore_errors: true

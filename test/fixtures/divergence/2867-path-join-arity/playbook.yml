@@ -1,0 +1,7 @@
+# Issue #2867: 2.21's path_join(paths) takes one argument, so the old
+# variadic form is Python's own arity TypeError.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ '/a' | path_join('b') }}"
+      ignore_errors: true
