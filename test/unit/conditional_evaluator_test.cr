@@ -2575,6 +2575,53 @@ describe Krikri::ConditionalEvaluator do
     end
   end
 
+  # Issue #2899: a clause that is ENTIRELY one quoted string literal is a
+  # Jinja constant, so the expression's own value is that str - and
+  # ansible-core 2.19+ type-checks the FINAL value of every conditional,
+  # literal or not (live-verified vs 2.21.6: `when: "'a'"` aborts the play
+  # with "Conditional result (True) was derived from value of type 'str'",
+  # and `when: "''"` with the (False) spelling). The literal fast path
+  # used to answer its truthiness before the strict gate ever ran.
+  describe "whole-clause quoted string literal under strict (issue #2899)" do
+    it "raises for a non-empty literal instead of running the task" do
+      assert_raises_message(Krikri::ConditionalEvaluator::ConditionalBooleanError,
+        /Conditional result \(True\) was derived from value of type 'str'/) do
+        Krikri::ConditionalEvaluator.evaluate(%q('a'), EMPTY_VARS, strict: true)
+      end
+    end
+
+    it "raises the (False) spelling for an empty literal instead of skipping" do
+      assert_raises_message(Krikri::ConditionalEvaluator::ConditionalBooleanError,
+        /Conditional result \(False\) was derived from value of type 'str'/) do
+        Krikri::ConditionalEvaluator.evaluate(%q(''), EMPTY_VARS, strict: true)
+      end
+    end
+
+    it "still answers the literal's truthiness for a non-strict caller" do
+      Krikri::ConditionalEvaluator.evaluate(%q('a'), EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate(%q(''), EMPTY_VARS).must_equal(false)
+    end
+
+    it "leaves a `not` over the literal alone - the sub-expression is not the clause's result" do
+      Krikri::ConditionalEvaluator.evaluate(%q(not 'a'), EMPTY_VARS, strict: true).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate(%q(not ''), EMPTY_VARS, strict: true).must_equal(true)
+    end
+
+    it "leaves a literal inside a comparison alone - the result is a real bool" do
+      Krikri::ConditionalEvaluator.evaluate(%q('a' == 'a'), EMPTY_VARS, strict: true).must_equal(true)
+    end
+
+    it "relaxes to the literal's truthiness under ANSIBLE_ALLOW_BROKEN_CONDITIONALS" do
+      ENV["ANSIBLE_ALLOW_BROKEN_CONDITIONALS"] = "true"
+      begin
+        Krikri::ConditionalEvaluator.evaluate(%q('a'), EMPTY_VARS, strict: true).must_equal(true)
+        Krikri::ConditionalEvaluator.evaluate(%q(''), EMPTY_VARS, strict: true).must_equal(false)
+      ensure
+        ENV.delete("ANSIBLE_ALLOW_BROKEN_CONDITIONALS")
+      end
+    end
+  end
+
   # Round 82024 regression cover (inmotionhosting.php_fpm): a var whose
   # OWN VALUE is still unrendered Jinja bottoming out at a name set
   # nowhere (`site_errorlog: "/home/{{ system_user }}/logs/x.log"` with

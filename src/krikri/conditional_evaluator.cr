@@ -1052,6 +1052,21 @@ module Krikri
         first_quote = condition[0]
         close_idx = (1...condition.size - 1).find { |i| condition[i] == first_quote && !escaped_quote_at?(condition, i) }
         if close_idx.nil?
+          # The whole clause is one string literal, so the expression's own
+          # VALUE is that str - and ansible-core type-checks the final value
+          # of every conditional, literal or not: `when: "'a'"` fails the
+          # task with "Conditional result (True) was derived from value of
+          # type 'str'" (live-verified vs 2.21.6, issue #2899), the same
+          # error the strict gate in #evaluate_truthiness emits for every
+          # other non-bool shape. Returning the literal's truthiness here
+          # without that check ran (or skipped) the task instead.
+          # Deliberately only under `strict`: the nested-operand spellings
+          # (`not 'rc == 0'`, an or/and operand) evaluate the literal with
+          # strict: false, exactly as real Python hands those
+          # sub-expressions their own non-bool value to `not`/`and`/`or`.
+          if strict && !allow_broken_conditionals?
+            raise ConditionalBooleanError.for_result(!condition[1..-2].empty?, "str")
+          end
           return !condition[1..-2].empty?
         end
       end
