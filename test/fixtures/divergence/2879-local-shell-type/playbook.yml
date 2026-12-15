@@ -1,0 +1,11 @@
+---
+# Issue #2879: an ansible_connection=local host ignores ansible_shell_type.
+# Real builds a shell plugin for every task's connection before the module
+# runs and refuses a name no plugin has; this engine's local transport
+# execs its compiled plugin binaries directly, so it used to report ok.
+# The value is pinned in inventory.ini (the host-var placement both engines
+# resolve identically), and the task is the module invocation that fails.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.command: echo hi

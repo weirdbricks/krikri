@@ -4174,7 +4174,7 @@ module Krikri
     # The task failure a plugin Ansible would run gets here. The prefix is
     # the same one the not-found failure uses, so a gather-time failure of
     # either kind prints in Ansible's one-line [ERROR] shape (see
-    # connection_resolution_gather_message? in the facts path).
+    # gather_resolution_failure_message? in the facts path).
     def self.connection_plugin_execution_failure(raw : String) : String
       "Task failed: the connection plugin '#{raw}' cannot be executed by krikri-playbook " \
       "(Python connection plugins are not supported)"

@@ -9,6 +9,7 @@ require "../oneline_output"
 # on the same Python str.splitlines() boundaries the registered copy uses.
 require "../plugin_helpers/ansible_splitlines"
 require "../interpreter_not_found"
+require "../shell_type_setting"
 require "../variable_substitutor/filter_core"
 require "../argspec_validator"
 require "../difflib"
@@ -2150,6 +2151,18 @@ module Krikri
       # (no module ever ran; live-verified vs 2.19.11 on both a play-level
       # task and the implicit Gathering Facts task).
       if msg == "Task failed: #{BecomeMessages::METHOD_EMPTY}"
+        if origin = error_origin_context(source_task)
+          ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
+            .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..])))
+        end
+        return
+      end
+      # A shell type no shell plugin resolves (see ShellTypeSetting) is
+      # raised by get_shell_plugin, which carries no obj/origin of its own,
+      # so the chain collapses into the one "[ERROR]: Task failed: <message>"
+      # line over the task's Origin, exactly like become_loader's bare
+      # ValueError above (live-verified vs 2.21.6, issue #2879).
+      if ShellTypeSetting.refusal_message?(msg)
         if origin = error_origin_context(source_task)
           ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
             .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..])))

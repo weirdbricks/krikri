@@ -26,6 +26,11 @@ require "../python_module_runner"
 require "../python_action_runner"
 require "random/secure"
 
+# The shell-plugin resolution every task's connection-time validation shares
+# (executor_run_loop, executor_handlers, executor_facts_register and
+# result_display all use ShellTypeSetting).
+require "../shell_type_setting"
+
 require "../cli_options"
 
 require "../task_debugger"

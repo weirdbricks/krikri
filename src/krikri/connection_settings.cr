@@ -100,6 +100,11 @@ module Krikri
       "ansible_ssh_common_args", "ansible_ssh_extra_args",
       "ansible_ssh_executable",
       "ansible_ssh_retries",
+      # Not an ssh-plugin option, but it decides whether the task's
+      # connection can be built at all (see ShellTypeSetting): the executor
+      # validates it like every other connection setting, so a task-level
+      # entry must render, tier and solo exactly like the rest.
+      "ansible_shell_type",
       "ansible_host_key_checking", "ansible_ssh_host_key_checking",
       "ansible_become", "ansible_become_user",
       "ansible_become_password", "ansible_become_pass", "ansible_sudo_pass",
