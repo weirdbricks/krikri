@@ -146,19 +146,43 @@ module Krikri
       end
     end
 
-    # Python repr(float)
+    # Python repr(float), the spelling json.dumps writes a float with.
+    # Non-finite values keep json's own capitalized names; a finite value
+    # in [1e15, 1e16) is plain decimal with a trailing ".0" because repr's
+    # exponent form only starts at 1e16 (repr(1e15) ==
+    # "1000000000000000.0" where Crystal's to_s already says "1.0e+15"),
+    # and an exponent form elsewhere carries a sign and at least two digits
+    # ("1e-05", "1e+16"). Mirrors krikri-jinja's format_float, so a value
+    # renders identically through a template and through a result dump.
     def self.py_float_repr(value : Float64) : String
       return "NaN" if value.nan?
       return (value > 0 ? "Infinity" : "-Infinity") if value.infinite?
-      text = value.to_s
-      if text.includes?('e')
-        mantissa, exponent = text.split('e', 2)
-        mantissa = mantissa.sub(/\.0\z/, "")
-        sign = exponent.starts_with?('-') ? "-" : "+"
-        digits = exponent.lstrip("+-").rjust(2, '0')
-        return "#{mantissa}e#{sign}#{digits}"
+      return "-0.0" if value.zero? && (1.0 / value) < 0
+      if value == value.trunc && value.abs < 1e16
+        "#{value.trunc.to_i64}.0"
+      else
+        text = value.to_s
+        if e_pos = text.index('e')
+          mantissa = text[0...e_pos]
+          mantissa = mantissa.sub(/\.0\z/, "").sub(/\.\z/, "")
+          exponent = text[(e_pos + 1)..]
+          sign = exponent.starts_with?('-') ? "-" : "+"
+          digits = exponent.lstrip("+-").rjust(2, '0')
+          "#{mantissa}e#{sign}#{digits}"
+        else
+          text
+        end
       end
-      text
+    end
+
+    # Python repr(float) in its str() spelling: identical to
+    # py_float_repr except that str()/repr() name the non-finite values
+    # lower-case ("inf", "nan"), which json.dumps never does.
+    def self.py_float_str(value : Float64) : String
+      return "inf" if value.infinite? == 1
+      return "-inf" if value.infinite? == -1
+      return "nan" if value.nan?
+      py_float_repr(value)
     end
 
     # ---- yaml.dump ------------------------------------------------------

@@ -115,6 +115,17 @@ module Krikri
         return
       end
 
+      # A `var:` expression that finalizes to the Omit singleton cannot be
+      # carried in a result: real's debug action stores Python's repr of
+      # Omit ("<<Omit>>") and warns that a placeholder was used instead
+      # (action/debug.py, live-verified vs 2.21.6, issue #2858). This
+      # --async/manual path has no task source position to name in that
+      # warning, so only the value is reproduced.
+      if var_value.try(&.as_s?) == Krikri::OMIT_SENTINEL
+        result.extra[var_name] = JSON::Any.new("<<Omit>>")
+        return
+      end
+
       # Same shape the action plugin (the copy that runs for a normal
       # debug: task) applies: real debug's var= templates the looked-up
       # value through the Templar, so a LAZY var - an author `vars:`
@@ -133,6 +144,13 @@ module Krikri
       rescue ex
         result.failed = true
         result.msg = ex.message || "templating var '#{var_name}' failed"
+        return
+      end
+      # A LAZY variable's own value can finalize to Omit as well - real
+      # templates it through the same expression evaluation and prints the
+      # placeholder (live-verified vs 2.21.6, issue #2858).
+      if rendered.try(&.as_s?) == Krikri::OMIT_SENTINEL
+        result.extra[var_name] = JSON::Any.new("<<Omit>>")
         return
       end
       result.extra[var_name] = rendered

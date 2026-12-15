@@ -1,0 +1,45 @@
+
+PLAY [debug var omit] **********************************************************
+
+TASK [the omit singleton as the whole var expression] **************************
+ok: [localhost] => {
+    "omit": "<<Omit>>"
+}
+
+TASK [the same expression as a mapping value] **********************************
+ok: [localhost] => {
+    "omit": "<<Omit>>"
+}
+
+TASK [a lazy variable whose value is omit] *************************************
+ok: [localhost] => {
+    "lazy": "<<Omit>>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: The result of the `var` expression could not be omitted; a placeholder was used instead.
+Origin: <WORK>/playbook.yml:13:14
+
+11   tasks:
+12     - name: the omit singleton as the whole var expression
+13       debug: var=omit
+                ^ column 14
+
+[WARNING]: The result of the `var` expression could not be omitted; a placeholder was used instead.
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: the same expression as a mapping value
+15       debug:
+16         var: omit
+                ^ column 14
+
+[WARNING]: The result of the `var` expression could not be omitted; a placeholder was used instead.
+Origin: <WORK>/playbook.yml:18:14
+
+16         var: omit
+17     - name: a lazy variable whose value is omit
+18       debug: var=lazy
+                ^ column 14
+

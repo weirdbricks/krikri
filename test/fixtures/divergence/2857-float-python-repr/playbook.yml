@@ -1,0 +1,27 @@
+---
+# The issue's own repro tasks: a float whose Python repr is plain decimal
+# with a trailing ".0" (1e15), one whose repr is exponent form with a
+# two-digit signed exponent (1e-5), and one that already matched (1.0/3),
+# plus the mixed-text and looked-up-variable shapes of the same values so
+# both the native result dump and the string interpolation are pinned.
+- name: whole-value float rendering
+  hosts: localhost
+  gather_facts: false
+  vars:
+    small: 1.0e-05
+  tasks:
+    - name: a large integral float
+      debug:
+        msg: "{{ 1e15 }}"
+    - name: a small float in exponent form
+      debug:
+        msg: "{{ 1e-5 }}"
+    - name: a repeating fraction
+      debug:
+        msg: "{{ 1.0/3 }}"
+    - name: mixed text around a large float
+      debug:
+        msg: "value {{ 1e15 }}"
+    - name: a float held in a variable
+      debug:
+        var: small

@@ -1598,6 +1598,7 @@ module Krikri
         result = JSON::Any.new(top.reject("_ansible_discovery_warning"))
       end
       emit_debug_template_error_warning(source_task, result, loop_item)
+      emit_debug_omit_warning(source_task, result)
 
       # A validation-passed removed-param deprecation waits for this
       # result to learn whether Ansible's module run would have shown it
@@ -2631,6 +2632,22 @@ module Krikri
         warning = "[WARNING]: Encountered #{m[1]} template error.\nerror #{m[1]} - #{m[2]}\n#{origin}\n\n"
         STDERR.puts warning if @@warned_texts.add?(warning)
       end
+    end
+
+    # Real debug's Omit placeholder result: the `var:` expression finalized to
+    # the Omit singleton, so the result carries Python's repr of Omit and
+    # real warned that it could not be omitted (action/debug.py,
+    # live-verified vs 2.21.6, issue #2858). Like every Display.warning it
+    # is deduped on the whole rendered block, and its Origin is the `var:`
+    # argument's own value token.
+    private def self.emit_debug_omit_warning(task : Task?, result : JSON::Any) : Nil
+      return unless task && (hash = result.as_h?)
+      return unless hash["_ansible_debug_var_omitted"]?.try(&.as_bool?)
+      origin = hash["_ansible_debug_var_omit_origin"]?.try(&.as_s?) ||
+               debug_var_warning_origin(task, nil, nil)
+      return unless origin
+      warning = "[WARNING]: The result of the `var` expression could not be omitted; a placeholder was used instead.\n#{origin}\n\n"
+      STDERR.puts warning if @@warned_texts.add?(warning)
     end
 
     # The Origin block one debug `var:` marker is blamed on: the executor's
@@ -4520,7 +4537,37 @@ module Krikri
       # A bigint marker prints bare, and json.dumps stringifies a non-string
       # dict key, so a marked int/bool/None/float key prints quoted
       # (issues #2770, #2801).
-      Krikri.wire_json(VariableSubstitutor::FilterCore.sort_json_keys(result).to_pretty_json("    "))
+      #
+      # A float has to leave the serializer as Python's repr, which the
+      # JSON writer cannot produce: Crystal's Float64#to_s spells "1e15" as
+      # "1.0e+15" and "1e-5" as "1.0e-5" where json.dumps writes
+      # repr(float) - "1000000000000000.0" and "1e-05" (issue #2857). The
+      # value is swapped for a marked string before the dump and unquoted
+      # back to bare digits afterwards, the same convention the bigint
+      # marker uses for an integer JSON::Any cannot hold.
+      text = VariableSubstitutor::FilterCore.sort_json_keys(mark_float_texts(result)).to_pretty_json("    ")
+      Krikri.wire_json(text).gsub(FLOAT_TEXT_PATTERN) { $1 }
+    end
+
+    FLOAT_TEXT_PREFIX = "\u{E000}float:"
+    # PCRE2's regex literals reject \u escapes, so the marker character
+    # rides an interpolated pattern instead.
+    FLOAT_TEXT_PATTERN = Regex.new("\"#{FLOAT_TEXT_PREFIX}([^\"\\\\]*)\"")
+
+    # Swaps every float in *value* for its FLOAT_TEXT_PREFIX-marked
+    # Python repr, so dump_pretty's unquote pass can put that text back
+    # out unquoted (see its own comment).
+    private def self.mark_float_texts(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when Float64
+        JSON::Any.new("#{FLOAT_TEXT_PREFIX}#{Krikri::PyDump.py_float_repr(raw)}")
+      when Array
+        JSON::Any.new(raw.map { |item| mark_float_texts(item) })
+      when Hash
+        JSON::Any.new(raw.transform_values { |item| mark_float_texts(item) })
+      else
+        value
+      end
     end
 
     # Python json.dumps' compact shapes: separators (", "/": ") when no
@@ -4551,7 +4598,11 @@ module Krikri
         else
           raw.to_json(io)
         end
-      when Int64, Int32, Float64
+      when Float64
+        # json.dumps writes repr(float), not Crystal's exponent spelling
+        # (issue #2857).
+        io << Krikri::PyDump.py_float_repr(raw)
+      when Int64, Int32
         io << raw
       when Array
         io << '['
@@ -4726,6 +4777,10 @@ module Krikri
         io << "null"
       when Bool
         io << raw.to_s
+      when Float64
+        # json.dumps writes repr(float), not Crystal's exponent spelling
+        # (issue #2857).
+        io << Krikri::PyDump.py_float_repr(raw)
       when String
         io << (Krikri.bigint_digits(raw) || raw.to_json)
       else
@@ -4892,7 +4947,10 @@ module Krikri
         "None"
       when Bool
         raw ? "True" : "False"
-      when Int64, Int32, Float64
+      when Float64
+        # repr(1e-5) is "1e-05", not Crystal's "1.0e-5" (issue #2857).
+        Krikri::PyDump.py_float_str(raw)
+      when Int64, Int32
         raw.to_s
       when String
         # A BIGINT_SENTINEL_PREFIX-marked string IS an integer too wide
@@ -4952,7 +5010,11 @@ module Krikri
         "null"
       when Bool
         raw ? "true" : "false"
-      when Int64, Float64
+      when Float64
+        # json.dumps writes repr(float): "1e-05", not Crystal's "1.0e-5"
+        # (issue #2857).
+        Krikri::PyDump.py_float_repr(raw)
+      when Int64
         raw.to_s
       when String
         Krikri.bigint_digits(raw) || value.to_s.to_json
