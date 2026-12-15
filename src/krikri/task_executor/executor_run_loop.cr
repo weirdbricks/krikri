@@ -1791,6 +1791,16 @@ module Krikri
     end
 
     private def evaluate_when(when_condition : String, vars_context : Hash(String, JSON::Any), host : Host, substitutor : VarSubstitutor? = nil, task : Task? = nil) : Bool
+      # Real refuses a conditional whose raw YAML value is neither a string
+      # nor a bare boolean before it compiles or templates anything
+      # (Conditional._check_conditional); a bare `true`/`false` is accepted
+      # as the clause's own boolean. The parse records the other clauses'
+      # texts (Task#non_string_when_clauses), so `when: 0` no longer runs as
+      # the expression "0" and fails later with the strict
+      # non-boolean-result wording (issue #2900).
+      if task && task.non_string_when_clauses.try(&.includes?(when_condition))
+        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE}")
+      end
       # Real strips every conditional before it looks at anything else, so
       # an empty (or whitespace-only) clause is the "broken conditional"
       # error rather than an expression - a when: LIST's bare `- ''` item
@@ -6962,7 +6972,7 @@ module Krikri
       inherit_when_condition(condition, nil, tasks)
     end
 
-    private def inherit_when_condition(condition : String, condition_list : Array(String)?, tasks : Array(Task)?) : Nil
+    private def inherit_when_condition(condition : String, condition_list : Array(String)?, tasks : Array(Task)?, non_string_clauses : Array(String)? = nil) : Nil
       return unless tasks
 
       tasks.each do |nested_task|
@@ -6977,13 +6987,17 @@ module Krikri
             nested_task.when_condition_list = condition_list + (nested_task.when_condition_list || [existing])
           end
         end
+        # A clause real refuses by type travels with the clause it belongs
+        # to, so the child fails on the block's own wording (see
+        # Task#non_string_when_clauses).
+        nested_task.add_non_string_when_clauses(non_string_clauses)
 
         # A nested block: is transparent - push through to its own
         # children, same as print_skipped_tasks does for the skip path.
         if nested_task.block?
-          inherit_when_condition(condition, condition_list, nested_task.block_tasks)
-          inherit_when_condition(condition, condition_list, nested_task.rescue_tasks)
-          inherit_when_condition(condition, condition_list, nested_task.always_tasks)
+          inherit_when_condition(condition, condition_list, nested_task.block_tasks, non_string_clauses)
+          inherit_when_condition(condition, condition_list, nested_task.rescue_tasks, non_string_clauses)
+          inherit_when_condition(condition, condition_list, nested_task.always_tasks, non_string_clauses)
         end
       end
     end
@@ -7019,7 +7033,8 @@ module Krikri
       # list already carries the full accumulated list (outer clauses
       # prepended by its own parent's inheritance); a scalar-when block has
       # none, so its own chain stands in.
-      inherit_when_condition(condition, block_task.when_condition_list || chain, tasks)
+      inherit_when_condition(condition, block_task.when_condition_list || chain, tasks,
+        block_task.non_string_when_clauses)
       tasks.each { |nested_task| nested_task.block_inherited_when = inherited }
     end
 

@@ -1,0 +1,10 @@
+# Issue #2900: a non-string `when:` value (an int here) used to be
+# stringified at parse time, so it ran as the expression "0" and failed
+# with the strict non-boolean-result wording. Real refuses the raw value
+# by type before compiling it: "Conditional expressions must be strings."
+# The reporter's own repro, adapted only to run against localhost.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="ran"
+      when: 0

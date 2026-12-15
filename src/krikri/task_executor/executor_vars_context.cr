@@ -9991,7 +9991,12 @@ module Krikri
         # wording class, and real decorates it exactly like the non-boolean
         # one: the two-level [ERROR] chain plus the ALLOW_BROKEN_CONDITIONALS
         # hint (live-verified vs 2.21.6, issue #2171).
-        inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
+        inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE) ||
+        # A conditional refused for its TYPE (an int, a sequence, a mapping
+        # where real requires a string) is decorated exactly like the
+        # empty-clause one: the two-level chain and the hint, with the
+        # detail as the third record (live-verified vs 2.21.6, issue #2900).
+        inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE)
     end
 
     # Real prints the ALLOW_BROKEN_CONDITIONALS hint after a conditional
@@ -10215,14 +10220,16 @@ module Krikri
         cause_stanza = cause_text + "\n"
       elsif !clause_label.empty? &&
             (inner.starts_with?("Conditional result (") ||
-            inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE))
+            inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE) ||
+            inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE))
         # ansible-core 2.21 shortens the middle link of a NON-BOOLEAN
         # conditional failure to its bare clause label and adds the detail
         # as a third record pinned at the same clause token (live-verified
         # vs 2.21.6 for when:, until: and changed_when:/failed_when: alike;
         # 2.19 printed the detail in the middle link and no third record).
         # The empty-clause wording (`when: ''`) gets the same shape, with
-        # the empty message as the third record (issue #2171):
+        # the empty message as the third record (issue #2171), and so does
+        # the by-TYPE refusal (`when: 0`, issue #2900):
         #
         #   <<< caused by >>>
         #   A 'when' expression failed.

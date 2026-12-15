@@ -70,6 +70,7 @@ module Krikri
           chain = block_when_chain(block_task)
           condition = chain.size == 1 ? chain.first : chain.map { |clause| "(#{clause})" }.join(" and ")
           child.block_inherited_when = BlockInheritedWhen.new(condition, chain, block_when_origins(block_task))
+          child.add_non_string_when_clauses(block_task.non_string_when_clauses)
         end
       end
     end
@@ -4877,6 +4878,7 @@ module Krikri
           parent_items = import_when_list || [import_when]
           own_items = included_task.when_condition_list || (included_task.when_condition ? [included_task.when_condition.as(String)] : [] of String)
           included_task.when_condition_list = parent_items + own_items
+          included_task.add_non_string_when_clauses(task.non_string_when_clauses)
           PlaybookParser.record_parent_chain_when([included_task], parent_items, import_when_origins)
         end
       end

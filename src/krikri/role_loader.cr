@@ -344,7 +344,7 @@ module Krikri
         name, entry_version, invocation_vars, invocation_tags, entry_when, invocation_origins, entry_timeout, entry_when_origin, entry_source = parse_role_entry(entry, play.source_file, source_map, "#{roles_prefix}/#{entry_index}")
         before_count = tasks.size
         load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, play_scope: true, role_version: entry_version, role_source: entry_source, role_when: entry_when, invocation_var_origins: invocation_origins, role_timeout: entry_timeout)
-        apply_role_when(tasks, before_count, entry_when, entry_when_origin)
+        apply_role_when(tasks, before_count, entry_when, entry_when_origin, entry.as_h?.try(&.["when"]?))
       end
 
       {tasks, handlers}
@@ -1347,7 +1347,7 @@ module Krikri
           attach_cycle_origin(ex, meta_path, dep_index)
           raise ex
         end
-        apply_role_when(tasks, before_count, dep_when, dep_when_origin)
+        apply_role_when(tasks, before_count, dep_when, dep_when_origin, dep.as_h?.try(&.["when"]?))
         # Origins mirror the value merge below exactly: a key the earlier
         # dependency already provided keeps ITS origin; a key this
         # dependency newly provides takes this dependency's (or none).
@@ -1570,8 +1570,13 @@ module Krikri
     # dependencies, loaded recursively inside the same call) contributed.
     # A no-op when role_when is nil (the common case: no when: on this
     # entry at all).
-    private def self.apply_role_when(tasks : Array(Task), before_count : Int32, role_when : String?, role_when_origin : {String, Int32, Int32}? = nil) : Nil
+    private def self.apply_role_when(tasks : Array(Task), before_count : Int32, role_when : String?, role_when_origin : {String, Int32, Int32}? = nil, role_when_yaml : YAML::Any? = nil) : Nil
       return unless role_when
+      # The entry's raw when: value decides which of its clauses real
+      # refuses by type rather than evaluating (see
+      # Task#non_string_when_clauses); every task the entry's clause was
+      # merged onto inherits that refusal with the clause itself.
+      non_string_clauses = role_when_yaml.try { |yaml| PlaybookParser.non_string_condition_clauses(yaml) }
       (before_count...tasks.size).each do |i|
         task = tasks[i]
         # Captured BEFORE the join below overwrites when_condition: the list
@@ -1599,6 +1604,7 @@ module Krikri
         # to survive. Exactly the model playbook_parser's import_tasks: merge
         # builds (round 5210000, clouddrove.ansible_role_common).
         task.when_condition_list = [role_when] + own_items
+        task.add_non_string_when_clauses(non_string_clauses)
         # The entry's clause belongs to the task's PARENT CHAIN in real, so
         # it also reaches the files a nested dynamic include loads - an
         # include_tasks:'d `meta: reset_connection` under a when-gated role
