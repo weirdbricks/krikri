@@ -24,9 +24,17 @@ module Krikri
   #   shaped like `{{ lookup('pipe', ...) }}` no matter how many author
   #   templates relay it.
   #
-  # The re-render gates consult #unsafe_text? alongside the per-host
-  # unsafe-name registry: a value whose exact text is registered here is
-  # passed through verbatim on every evaluation path.
+  # The re-render gates consult #unsafe_for? alongside the per-host
+  # unsafe-name registry: a registered value is passed through verbatim on
+  # every evaluation path. ansible-core taints the ONE object its `!unsafe`
+  # constructor built and consults that object's tag everywhere
+  # (`_internal/_yaml/_constructor.py:200-206`), never every value spelling
+  # the same text - so a tagged scalar's text is verbatim only for the
+  # variable BINDING it was declared under, recorded here as the mapping
+  # keys along its path (#2918: `raw: !unsafe "{{ x }}"` beside an
+  # untagged `plain: "{{ x }}"` leaves `plain` renderable). Hostile
+  # execution-resolved content has no such binding - there the text IS the
+  # data wherever it surfaces - so it stays text-keyed.
   #
   # The registry is closed under DERIVATION: every render whose output
   # was demonstrably fed by a registered/execution-resolved string is
@@ -36,6 +44,20 @@ module Krikri
   # (`| trim`, `| lower`) and through author templates that relay it.
   module UnsafeValues
     @@texts = Set(String).new
+
+    # Hostile texts that came from execution DATA rather than an author's
+    # `!unsafe` tag: module results, facts, set_fact writes and every
+    # render derived from them (#mark_value/#mark_unsafe/#mark_derived).
+    # The text is the taint itself, so a gate holding no variable name in
+    # hand keeps treating it as verbatim.
+    @@execution_texts = Set(String).new
+
+    # Each `!unsafe` scalar's text -> the mapping keys on its path in the
+    # document it came from (the top-level key of a vars file is the
+    # variable name; a play's `vars:` block or a YAML inventory's
+    # group/host `vars:` nest it deeper). A text with no entry could not
+    # be bound to any name and keeps the pre-existing text-only verdict.
+    @@tagged_owners = Hash(String, Set(String)).new
 
     # The native YAML type of each tagged scalar, by its text. The
     # `!unsafe` tag suppresses TEMPLATING, never the scalar's implicit
@@ -74,7 +96,7 @@ module Krikri
         YAML::PullParser.new(text) do |parser|
           parser.read_stream do
             parser.read_document do
-              walk(parser)
+              walk(parser, [] of String)
             end
           end
         end
@@ -92,6 +114,21 @@ module Krikri
       @@texts.includes?(raw)
     end
 
+    # Whether a value with the exact text *raw*, read as the value of the
+    # variable *name*, is verbatim content. Only a `!unsafe` scalar's own
+    # binding makes its text verbatim; a different variable that happens to
+    # spell the same text holds its own author template text and renders
+    # exactly once (issue #2918). Execution data has no binding, and a gate
+    # with no name in hand cannot rule out one, so both stay text-keyed.
+    def self.unsafe_for?(name : String?, raw : String) : Bool
+      return false unless @@texts.includes?(raw)
+      return true if @@execution_texts.includes?(raw)
+      owners = @@tagged_owners[raw]?
+      return true unless owners
+      return true if name.nil? || name.empty?
+      owners.includes?(name)
+    end
+
     # The value ansible-core holds for a variable whose stored text is
     # *raw*, when that text was a `!unsafe` scalar of a non-string YAML
     # type - nil for every string-typed or untagged text.
@@ -107,6 +144,23 @@ module Krikri
       raw = value.raw
       return value unless raw.is_a?(String)
       native_value?(raw) || value
+    end
+
+    # Binds every `!unsafe` text inside *value* to *name* as well. A vars
+    # file loaded with include_vars's `name:` option is wrapped under a new
+    # root (`os_vars`), so the variable that now holds a tagged scalar is
+    # no longer any key its document spelled - without this its text would
+    # lose its binding and be re-rendered as template source.
+    def self.alias_binding(name : String, value : JSON::Any) : Nil
+      case raw = value.raw
+      when String
+        return unless (owners = @@tagged_owners[raw]?)
+        owners.add(name)
+      when Array
+        raw.each { |element| alias_binding(name, element) }
+      when Hash
+        raw.each_value { |element| alias_binding(name, element) }
+      end
     end
 
     # Whether *text* embeds any registered hostile text as a substring -
@@ -146,6 +200,7 @@ module Krikri
     def self.mark_unsafe(text : String) : Nil
       return unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
       @@texts.add(text)
+      @@execution_texts.add(text)
     end
 
     # Records every brace-bearing string inside an execution result
@@ -156,7 +211,10 @@ module Krikri
     def self.mark_value(value : JSON::Any) : Nil
       case raw = value.raw
       when String
-        @@texts.add(raw) if raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
+        if raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
+          @@texts.add(raw)
+          @@execution_texts.add(raw)
+        end
       when Array
         raw.each { |element| mark_value(element) }
       when Hash
@@ -187,7 +245,10 @@ module Krikri
           break
         end
       end
-      @@texts.add(text) if derived
+      if derived
+        @@texts.add(text)
+        @@execution_texts.add(text)
+      end
     end
 
     # A scalar's text resolved the way ansible-core's unsafe constructor
@@ -218,34 +279,75 @@ module Krikri
       @@quoted_texts.add(value) if implicit_type(value)
     end
 
-    private def self.walk(parser : YAML::PullParser) : Nil
+    # Reads the one node starting at the parser's current kind. *keys* is
+    # the mapping-key trail that reached it, the bindings a tagged scalar
+    # can be read through (#register_tagged).
+    private def self.walk(parser : YAML::PullParser, keys : Array(String)) : Nil
+      case parser.kind
+      when .scalar?
+        tag = parser.tag
+        quoted = !parser.scalar_style.plain?
+        value = parser.read_scalar
+        if tag == "!unsafe"
+          @@texts.add(value)
+          register_native_type(value)
+          register_tagged(value, keys)
+        elsif quoted && (tag.nil? || tag == "tag:yaml.org,2002:str")
+          note_quoted_scalar(value)
+        end
+      when .sequence_start?
+        parser.read_sequence_start
+        walk_sequence(parser, keys)
+      when .mapping_start?
+        parser.read_mapping_start
+        walk_mapping(parser, keys)
+      when .alias?
+        parser.read_alias
+      end
+    end
+
+    # A mapping pairs each key with the value after it, so the key joins
+    # the trail of every value below it - a nested `vars:` block adds its
+    # outer keys (`all`, `children`, a group name) beside the variable
+    # name, and a match on any of them is the binding's own name.
+    private def self.walk_mapping(parser : YAML::PullParser, keys : Array(String)) : Nil
       loop do
         case parser.kind
-        when .scalar?
-          tag = parser.tag
-          quoted = !parser.scalar_style.plain?
-          value = parser.read_scalar
-          if tag == "!unsafe"
-            @@texts.add(value)
-            register_native_type(value)
-          elsif quoted && (tag.nil? || tag == "tag:yaml.org,2002:str")
-            note_quoted_scalar(value)
-          end
-        when .sequence_start?
-          parser.read_sequence_start
-          walk(parser)
-        when .mapping_start?
-          parser.read_mapping_start
-          walk(parser)
-        when .sequence_end?, .mapping_end?
+        when .mapping_end?
           parser.read_next
           return
-        when .alias?
-          parser.read_alias
+        when .scalar?
+          key = parser.read_scalar
+          walk(parser, keys + [key])
+        when .mapping_start?, .sequence_start?, .alias?
+          # A complex key (`? [a, b]`) names no binding; still read both
+          # nodes so a tag inside them is recorded (text-keyed).
+          walk(parser, keys)
+          walk(parser, keys)
         else
           return
         end
       end
+    end
+
+    private def self.walk_sequence(parser : YAML::PullParser, keys : Array(String)) : Nil
+      loop do
+        case parser.kind
+        when .sequence_end?
+          parser.read_next
+          return
+        when .mapping_end?, .stream_end?, .document_end?
+          return
+        else
+          walk(parser, keys)
+        end
+      end
+    end
+
+    private def self.register_tagged(value : String, keys : Array(String)) : Nil
+      return if keys.empty?
+      owners = @@tagged_owners[value] ||= Set(String).new
+      keys.each { |key| owners.add(key) }
     end
   end
 end

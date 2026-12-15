@@ -492,7 +492,9 @@ module Krikri
       case value.raw
       when String
         raw = value.as_s
-        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_text?(raw)
+        # The debugged variable IS the binding (`var: token`), so a
+        # `!unsafe` text is verbatim only for its own one (issue #2918).
+        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_for?(var_name, raw)
         # A `{% do %}` tag fails ansible's compile of the value even when
         # the text has no `{{ }}` span, so the lazy-render gate below must
         # not let it through.

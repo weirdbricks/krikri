@@ -1184,6 +1184,7 @@ module Krikri
       # filter gets the object real's templar produced, not its JSON
       # reduction.
       def self.prepare_var(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String = "", boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any?
+        base_name = name.split(/[\.\[]/, 2)[0]
         # Resolved-value carve-out (0.9.1267 gap, same one
         # re_template_from_variable?/raise_if_strict_undefined apply):
         # a name published by build_vars_context as execution-resolved
@@ -1193,10 +1194,13 @@ module Krikri
         # (a set_fact value containing literal `{{ ... }}` rendered to
         # the "undefined" sentinel / an undefined value here instead of
         # passing through as-is).
-        if VarSubstitutor.resolved_var_name?(substitutor.host_name, name.split(/[\.\[]/, 2)[0])
+        if VarSubstitutor.resolved_var_name?(substitutor.host_name, base_name)
           return raw_value
         end
-        if (raw_unsafe = raw_value.raw).is_a?(String) && UnsafeValues.unsafe_text?(raw_unsafe)
+        # *base_name* decides a `!unsafe` text's verdict: the tag taints
+        # the scalar the author wrote, not a different variable that
+        # spells the same text (see UnsafeValues.unsafe_for?).
+        if (raw_unsafe = raw_value.raw).is_a?(String) && UnsafeValues.unsafe_for?(base_name, raw_unsafe)
           # The value is never re-rendered, but it keeps the native YAML
           # type ansible-core gave the tagged scalar (see
           # UnsafeValues.native_value?) - the engine and every filter must
@@ -1214,7 +1218,6 @@ module Krikri
         # the use site, so `{{ myvar is defined }}` warns), and a memoized
         # probe would otherwise leave the fact read attributed to the
         # template that merely read the variable.
-        base_name = name.split(/[\.\[]/, 2)[0]
         VarSubstitutor.push_preparing_var(substitutor.host_name, base_name, raw_value.raw.as?(String), raw_value)
         VarSubstitutor.enter_stored_value_render
         begin
@@ -1250,7 +1253,7 @@ module Krikri
           begin
             # The strict-span nested-leaf deferral (see
             # #prepare_rerender_walk).
-            rendered = prepare_rerender_walk(raw_value, substitutor, boxed_cell)
+            rendered = prepare_rerender_walk(raw_value, substitutor, boxed_cell, owner: base_name)
             # Ansible 2.19.11 turns a variable whose stored text uses block
             # tags (`{% for %}`/`{% if %}`) and renders to nothing into None,
             # while `{{ "" }}` and a literal '' stay "" - so
@@ -1301,7 +1304,7 @@ module Krikri
       # fail on the untouched sibling). Outside those contexts the walk
       # stays EAGER, exactly as the lenient
       # hand-rolled callers that never deferred have always relied on.
-      private def self.prepare_rerender_walk(raw_value : JSON::Any, substitutor : VarSubstitutor, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any
+      private def self.prepare_rerender_walk(raw_value : JSON::Any, substitutor : VarSubstitutor, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil, owner : String? = nil) : JSON::Any
         # A dict2items loop source hands this container's members to the loop
         # UNRENDERED (see VarSubstitutor#member_copying_loop_source?): real
         # finalizes them when the items it built are templated, and that item
@@ -1315,9 +1318,9 @@ module Krikri
         if raw_value.raw.is_a?(Hash) &&
            (VarSubstitutor.strict_span_active? || VarSubstitutor.conditional_eval_active? ||
            VarSubstitutor.deferred_walk_active?)
-          rerender_nested_templates(raw_value, substitutor, true)
+          rerender_nested_templates(raw_value, substitutor, true, owner: owner)
         else
-          rerender_nested_templates(raw_value, substitutor, boxed_cell: boxed_cell)
+          rerender_nested_templates(raw_value, substitutor, boxed_cell: boxed_cell, owner: owner)
         end
       end
 
@@ -1352,7 +1355,7 @@ module Krikri
           prepared[key] = if VarSubstitutor.resolved_var_name?(host_name, key)
                             value
                           else
-                            rerender_nested_templates(value, host_subs, defer_unresolved, deferred_leaves)
+                            rerender_nested_templates(value, host_subs, defer_unresolved, deferred_leaves, owner: key)
                           end
         end
         JSON::Any.new(prepared)
@@ -1472,8 +1475,8 @@ module Krikri
       # per-span re-template in VarSubstitutor#substitute_impl,
       # FilterEngine's map/selectattr attribute extraction), restoring
       # fail-on-access semantics there.
-      private def self.rerender_string_value(raw : String, value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any
-        # Unsafe gate (UnsafeValues.unsafe_text?, the shared value-level
+      private def self.rerender_string_value(raw : String, value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil, owner : String? = nil) : JSON::Any
+        # Unsafe gate (UnsafeValues.unsafe_for?, the shared value-level
         # registry): a leaf whose exact text was recorded from an execution
         # result (module result / fact / set_fact write) is verbatim
         # content, never template source - no matter which author-defined
@@ -1482,8 +1485,9 @@ module Krikri
         # this a hostile string nested inside an author var (or walked by
         # the template action plugin's whole-scope preparation,
         # prepare_template_vars_json) was still re-rendered into an
-        # executed lookup on the controller.
-        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_text?(raw)
+        # executed lookup on the controller. *owner* keeps a `!unsafe`
+        # text verbatim only for the binding the author tagged.
+        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_for?(owner, raw)
 
         if merged = update_then_reread_merge(raw, substitutor)
           return merged
@@ -1810,14 +1814,20 @@ module Krikri
         end
       end
 
-      def self.rerender_nested_templates(value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any
+      # *owner* is the variable binding the value was read through, when the
+      # caller knows it, and it narrows a `!unsafe` text's verdict to that
+      # binding (UnsafeValues.unsafe_for?, issue #2918). It travels into the
+      # container arms - a nested leaf is still part of the variable the
+      # author declared it under - and include_vars's `name:` wrap records
+      # the new root as a binding too (UnsafeValues.alias_binding).
+      def self.rerender_nested_templates(value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil, owner : String? = nil) : JSON::Any
         case raw = value.raw
         when String
-          rerender_string_value(raw, value, substitutor, defer_unresolved, deferred_leaves, boxed_cell)
+          rerender_string_value(raw, value, substitutor, defer_unresolved, deferred_leaves, boxed_cell, owner)
         when Array
-          rerender_array_items(raw, substitutor, defer_unresolved, deferred_leaves)
+          rerender_array_items(raw, substitutor, defer_unresolved, deferred_leaves, owner)
         when Hash
-          JSON::Any.new(raw.transform_values { |item| rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves) })
+          JSON::Any.new(raw.transform_values { |item| rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner) })
         else
           value
         end
@@ -1837,16 +1847,16 @@ module Krikri
       # before a `default(ansible_fqdn)` one, `| join` raises on the first,
       # and real printed no INJECT_FACTS_AS_VARS block at all where rendering
       # the last item printed one (issue #2252).
-      private def self.rerender_array_items(raw : Array(JSON::Any), substitutor : VarSubstitutor, defer_unresolved : Bool, deferred_leaves : Hash(String, String)?) : JSON::Any
+      private def self.rerender_array_items(raw : Array(JSON::Any), substitutor : VarSubstitutor, defer_unresolved : Bool, deferred_leaves : Hash(String, String)?, owner : String? = nil) : JSON::Any
         past_unresolvable = false
         rendered = raw.map do |item|
           if past_unresolvable
             VarSubstitutor.suppress_eager_scope_deprecations do
-              rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves)
+              rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner)
             end
           else
             deferrals_before = VarSubstitutor.deferred_leaf_count
-            value = rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves)
+            value = rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner)
             # Only a DEFERRAL ends real's render. A missing name the item's
             # own template tolerates (`default()`, `is defined`) renders
             # there, so the walk goes on past it, as does one this walk
