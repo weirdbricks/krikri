@@ -57,6 +57,11 @@ module Krikri
     # ssh_executable option (`ansible_ssh_executable`; issue #1483). nil is
     # that option's own default: plain `ssh` from PATH.
     getter ssh_executable : String?
+    # ssh.py's reconnection_retries option (`ansible_ssh_retries`,
+    # ANSIBLE_SSH_RETRIES, [connection]/[ssh_connection] retries): how many
+    # EXTRA dials the ssh transport makes after a failed one. 0 is the
+    # option's own default (issue #2880).
+    getter retries : Int32
     # The inventory host name this dispatch belongs to. SSHManager's
     # per-host state is keyed by connect address, but the SSM registry
     # must key by the inventory name so two names for one instance do not
@@ -94,6 +99,7 @@ module Krikri
       "ansible_ssh_private_key_file", "ansible_private_key_file",
       "ansible_ssh_common_args", "ansible_ssh_extra_args",
       "ansible_ssh_executable",
+      "ansible_ssh_retries",
       "ansible_host_key_checking", "ansible_ssh_host_key_checking",
       "ansible_become", "ansible_become_user",
       "ansible_become_password", "ansible_become_pass", "ansible_sudo_pass",
@@ -146,7 +152,8 @@ module Krikri
                    @ssh_executable : String? = nil, @host_name : String = "",
                    @connection_type : String? = nil, @ssm : SsmSettings? = nil,
                    @host_key_checking : Bool? = nil,
-                   @admin_users : Array(String) = AdminUsers::DEFAULT)
+                   @admin_users : Array(String) = AdminUsers::DEFAULT,
+                   @retries : Int32 = 0)
     end
 
     def self.resolve(host : Host, vars : Hash(String, JSON::Any)?) : ConnectionSettings
@@ -186,7 +193,7 @@ module Krikri
       new(conn_host, user, port, identity_file, password, common_args, extra_args,
         executable_setting(vars, host), host.name, connection_type,
         ssm_settings_for(host, vars, connection_type), host_key_checking,
-        AdminUsers.resolve(vars, host.vars))
+        AdminUsers.resolve(vars, host.vars), retries_setting(vars, host))
     end
 
     # The vars-layer host_key_checking of one connection: the deprecated
@@ -211,6 +218,27 @@ module Krikri
     # (ConfigManager's vars-before-env order, like the identity file above).
     private def self.executable_setting(vars : Hash(String, JSON::Any)?, host : Host) : String?
       tiered_var(vars, host, "ansible_ssh_executable") || configured_ssh_executable
+    end
+
+    # ssh.py's reconnection_retries ladder: the `ansible_ssh_retries`
+    # variable (no deprecated alias) over ANSIBLE_SSH_RETRIES and the
+    # [connection]/[ssh_connection] `retries` ini keys (see
+    # AnsibleConfig.ssh_retries), over the option's own 0 default. The
+    # variable can arrive as a YAML integer or the string form ansible's
+    # `integer` type also accepts, so both are read - a string spelling
+    # would be invisible to #tiered_var. A negative count asks real for
+    # `range(retries + 1)` == zero attempts, which leaves its own return
+    # value unbound and crashes; krikri clamps to the single attempt.
+    private def self.retries_setting(vars : Hash(String, JSON::Any)?, host : Host) : Int32
+      raw = retries_var(vars, host) || AnsibleConfig.ssh_retries || 0
+      raw < 0 ? 0 : raw
+    end
+
+    private def self.retries_var(vars : Hash(String, JSON::Any)?, host : Host) : Int32?
+      value = vars.try(&.["ansible_ssh_retries"]?) || host.vars["ansible_ssh_retries"]?
+      return nil unless value
+      return nil if (text = value.as_s?) && (text.includes?("{{") || text.includes?("{%"))
+      value.as_i?.try(&.to_i32) || value.as_s?.try(&.strip).try(&.to_i?)
     end
 
     # With no user anywhere in the ladder (no ansible_user var, no

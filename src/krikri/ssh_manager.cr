@@ -15,6 +15,7 @@ require "./connection_settings"
 require "./ssm_transport"
 require "./ssm_unreachable_msg"
 require "./ansible_config"
+require "./run_options"
 
 module Krikri
   class SSHManager
@@ -467,6 +468,82 @@ module Krikri
         message.includes?("scp: Connection closed")
     end
 
+    # ssh.py's own retry decision: a 255 exit whose streams carry no
+    # NOT_SSH_ERRORS signature is the ssh command failing, which is exactly
+    # what _handle_error turns into AnsibleConnectionFailure (and what
+    # _ssh_retry then retries). A remote command's own 1..254 status, a 255
+    # some other program explains, and a controller-side spawn error (raised,
+    # never returned) are final on the first attempt in real ansible too.
+    private def self.retriable_connection_failure?(exit_code : Int32, stderr : String, stdout : String) : Bool
+      exit_code == 255 &&
+        !NOT_SSH_ERROR_SIGNATURES.any? { |signature| stdout.includes?(signature) || stderr.includes?(signature) }
+    end
+
+    # WHY: ansible-core's ssh plugin decorates every exec and file transfer
+    # with _ssh_retry (plugins/connection/ssh.py), so one operation makes
+    # `reconnection_retries + 1` attempts at the transport. A failed attempt
+    # that real would retry pauses 2**attempt - 1 seconds (capped at 30) and
+    # narrates one `ssh_retry:` line at display.vv before dialling again.
+    # Without that, a flapping endpoint real survives with
+    # `ansible_ssh_retries: 3` went UNREACHABLE here on the first refused
+    # dial (issue #2880). Exceptions are deliberately not retried: krikri
+    # only raises them for a controller-side spawn failure, which cannot
+    # recover within a run (real burns its remaining attempts on it and
+    # reports the identical failure).
+    private def self.with_ssh_retries(host : String, retries : Int32, ssh_cmd : Array(String), & : -> NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+      total = retries < 0 ? 1 : retries + 1
+      attempt = 1
+      result = yield
+      while attempt < total && retriable_connection_failure?(result[:exit_code], result[:stderr], result[:stdout])
+        pause = ssh_retry_pause(attempt - 1)
+        narrate_ssh_retry(host, attempt, ssh_cmd, pause)
+        sleep(pause.seconds) if pause > 0
+        result = yield
+        attempt += 1
+      end
+      result
+    end
+
+    # The retry count for one transport operation: the connection's resolved
+    # option, else the env/ini layers a caller without a ConnectionSettings
+    # still shares (real has no connection-less ssh path; this only covers
+    # krikri's own bare calls, which have no task vars to read).
+    private def self.retries_for(connection : ConnectionSettings?) : Int32
+      connection.try(&.retries) || AnsibleConfig.ssh_retries || 0
+    end
+
+    # _ssh_retry's `pause = 2 ** attempt - 1`, capped at 30 seconds.
+    private def self.ssh_retry_pause(attempt : Int32) : Int32
+      pause = (1 << attempt) - 1
+      pause > 30 ? 30 : pause
+    end
+
+    # _ssh_retry's narration, one line per retry, only at -vv (real's
+    # display.vv with `host=`, which prefixes the line with `<host> `) and
+    # worded exactly as real words it. A plugin process (bin/plugins/*)
+    # never has RunOptions.verbosity set, so this can never pollute the JSON
+    # result stream one writes to stdout.
+    private def self.narrate_ssh_retry(host : String, attempt : Int32, ssh_cmd : Array(String), pause : Int32) : Nil
+      return unless RunOptions.verbosity >= 2
+      puts "<#{host}> ssh_retry: attempt: #{attempt}, ssh return code is 255. cmd (#{python_argv_repr(ssh_cmd)}...), pausing for #{pause} seconds"
+    end
+
+    # The argv as real's `"%s..." % to_text(list_of_bytes)` renders it: a
+    # Python list repr of bytes literals, plus the ellipsis its caller
+    # appends. Only backslash and quote escaping is modelled - the rest of
+    # bytes.__repr__ (\xNN for non-printables) cannot arise from an argv
+    # krikri builds itself.
+    private def self.python_argv_repr(argv : Array(String)) : String
+      String.build do |repr|
+        repr << '['
+        argv.each_with_index do |arg, index|
+          repr << ", " if index > 0
+          repr << "b'" << arg.gsub('\\', "\\\\").gsub('\'', "\\'") << '\''
+        end
+        repr << ']'
+      end
+    end
+
     # Reset statistics
     def self.reset_stats : Nil
       @@stats.each_key do |key|
@@ -518,10 +595,12 @@ module Krikri
 
       ssh_cmd = ssh_argv(control_path, identity_file, port, user, host, [wrapped_command], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
 
-      stdout = IO::Memory.new
-      stderr = IO::Memory.new
-
-      TimingProfile.measure("transport.ssh_exec", "transport") do
+      # One transport attempt. Real's retry decorator re-runs the whole
+      # command, so each attempt starts from empty output buffers rather
+      # than appending to the failed one's.
+      run_once = -> {
+        stdout = IO::Memory.new
+        stderr = IO::Memory.new
         # False until Process.new succeeds - see LocalExecutor.exec's twin
         # comment for the spawn-vs-ran distinction (#704).
         spawned = false
@@ -567,6 +646,10 @@ module Krikri
             stderr:    "SSH execution failed: #{ex.message}",
           }
         end
+      }
+      retries = retries_for(connection)
+      TimingProfile.measure("transport.ssh_exec", "transport") do
+        with_ssh_retries(host, retries, ssh_cmd, &run_once)
       end
     end
 
@@ -607,10 +690,12 @@ module Krikri
 
       ssh_cmd = ssh_argv(control_path, identity_file, port, user, host, ["bash", "-s"], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
 
-      stdout = IO::Memory.new
-      stderr = IO::Memory.new
-
-      TimingProfile.measure("transport.ssh_script", "transport") do
+      # One transport attempt; each retry gets a fresh pair of buffers and
+      # re-feeds the script over its own stdin, exactly like real's retried
+      # exec_command (which builds a new Popen per attempt).
+      run_once = -> {
+        stdout = IO::Memory.new
+        stderr = IO::Memory.new
         # False until Process.new succeeds - see LocalExecutor.exec's twin
         # comment for the spawn-vs-ran distinction (#704).
         spawned = false
@@ -670,6 +755,10 @@ module Krikri
             stderr:    "SSH script execution failed: #{ex.message}",
           }
         end
+      }
+      retries = retries_for(connection)
+      TimingProfile.measure("transport.ssh_script", "transport") do
+        with_ssh_retries(host, retries, ssh_cmd, &run_once)
       end
     end
 
@@ -1036,6 +1125,13 @@ module Krikri
     # otherwise it spawns `sudo -S -p ''` and the password line is
     # written into this process's stdin pipe BEFORE any frame, where
     # sudo reads it and nothing else ever sees it.
+
+    # WHY: this dial is the persistent path's version of real ansible's
+    # exec_command, so it makes the same 1 + reconnection_retries attempts
+    # (ssh.py's _ssh_retry) before the host is booked UNREACHABLE. Its
+    # narration comes from the same helper the one-shot path uses; a first
+    # attempt that was refused (issue #2880's flapping endpoint) gets its
+    # second dial here instead of failing the task.
     private def self.spawn_daemon(host : String, user : String, port : Int32?, remote_binary_path : String, identity_file : String?, become_user : String? = nil, become_password : String? = nil, extra_args : Array(String) = [] of String, sig : String = "", ssh_executable : String? = nil, term : String? = nil, connection : ConnectionSettings? = nil) : Process
       control_path = get_control_path(host, user, port, sig)
       password = password_for(host, user, port)
@@ -1059,6 +1155,26 @@ module Krikri
         [daemon_remote_command(remote_binary_path, become_user, sudo_needs_password, term)], password, extra_options: extra_args, ssh_executable: ssh_executable,
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
+      retries = retries_for(connection)
+      total = retries < 0 ? 1 : retries + 1
+      tries = 1
+      loop do
+        begin
+          return spawn_daemon_process(host, user, port, ssh_cmd, password, control_path, become_user, become_password, sudo_needs_password, sig)
+        rescue ex : SshTransportFailureError
+          raise ex if tries >= total
+          pause = ssh_retry_pause(tries - 1)
+          narrate_ssh_retry(host, tries, ssh_cmd, pause)
+          sleep(pause.seconds) if pause > 0
+          tries += 1
+        end
+      end
+    end
+
+    # One daemon dial attempt, from spawn through the handshake. A transport
+    # failure raises SshTransportFailureError so #spawn_daemon can retry it;
+    # every other failure falls back to the one-shot path.
+    private def self.spawn_daemon_process(host : String, user : String, port : Int32?, ssh_cmd : Array(String), password : String?, control_path : String, become_user : String?, become_password : String?, sudo_needs_password : Bool, sig : String) : Process
       process = TimingProfile.measure("transport.daemon_spawn", "transport.spawn") do
         Process.new(
           ssh_cmd[0],
@@ -1377,20 +1493,14 @@ module Krikri
         [local_path, "#{user}@#{host}:#{remote_path}"], recursive: recursive, connect_timeout: true, password: password, extra_options: extra_args, ssh_executable: ssh_executable,
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
-      out_io = IO::Memory.new
-      err_io = IO::Memory.new
-      result = TimingProfile.measure("transport.scp_upload", "transport") do
-        Process.run(
-          scp_cmd[0],
-          scp_cmd[1..],
-          env: sshpass_env(password),
-          output: out_io,
-          error: err_io
-        )
+      # Real's put_file rides the same _ssh_retry wrapper as its execs, so a
+      # refused dial is retried here too (issue #2880).
+      result = with_ssh_retries(host, retries_for(connection), scp_cmd) do
+        run_scp_once(scp_cmd, password, "transport.scp_upload")
       end
 
-      unless result.exit_code? == 0
-        detail = (err_io.to_s + out_io.to_s).strip
+      unless result[:exit_code] == 0
+        detail = (result[:stderr] + result[:stdout]).strip
         detail = detail.empty? ? "no output" : detail
         # scp relays its child ssh's own exec failure ("<path>: <strerror>"
         # before any protocol runs) - the transfer can never succeed when
@@ -1444,9 +1554,27 @@ module Krikri
         ["#{user}@#{host}:#{remote_path}", local_path], recursive: false, connect_timeout: false, password: password, extra_options: extra_args, ssh_executable: ssh_executable,
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
+      # Same _ssh_retry wrapper real puts around fetch_file (issue #2880).
+      result = with_ssh_retries(host, retries_for(connection), scp_cmd) do
+        run_scp_once(scp_cmd, password, "transport.scp_download")
+      end
+
+      unless result[:exit_code] == 0
+        detail = (result[:stderr] + result[:stdout]).strip
+        detail = detail.empty? ? "no output" : detail
+        if transfer_ssh_spawn_failure?(detail, ssh_executable)
+          raise SshCommandNotExecutableError.from_transfer_report(ssh_executable || "ssh")
+        end
+        raise "Failed to download #{host}:#{remote_path} to #{local_path}: #{detail}"
+      end
+    end
+
+    # One scp attempt at the transfer (upload or download), from spawn to
+    # exit status. The retry loop around it lives in #with_ssh_retries.
+    private def self.run_scp_once(scp_cmd : Array(String), password : String?, profile_name : String) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       out_io = IO::Memory.new
       err_io = IO::Memory.new
-      result = TimingProfile.measure("transport.scp_download", "transport") do
+      status = TimingProfile.measure(profile_name, "transport") do
         Process.run(
           scp_cmd[0],
           scp_cmd[1..],
@@ -1455,15 +1583,7 @@ module Krikri
           error: err_io
         )
       end
-
-      unless result.exit_code? == 0
-        detail = (err_io.to_s + out_io.to_s).strip
-        detail = detail.empty? ? "no output" : detail
-        if transfer_ssh_spawn_failure?(detail, ssh_executable)
-          raise SshCommandNotExecutableError.from_transfer_report(ssh_executable || "ssh")
-        end
-        raise "Failed to download #{host}:#{remote_path} to #{local_path}: #{detail}"
-      end
+      {exit_code: status.exit_code? || 255, stdout: out_io.to_s, stderr: err_io.to_s}
     end
 
     # The child ssh a transfer spawns (scp's `-S` binary, else scp's own
