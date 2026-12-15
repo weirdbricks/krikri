@@ -206,6 +206,11 @@ jobs:
           # release refuses these runners ("Crystal can't be installed
           # on this computer"); the tarball has no such gate.
           brew install bdw-gc libffi pcre2 openssl@3 gmp libyaml xz
+          # openssl@3 is keg-only, so Homebrew never puts it on the
+          # linker's or pkg-config's default search path; without these
+          # the link fails with "ld: library 'ssl' not found".
+          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          echo "CRYSTAL_LIBRARY_PATH=$(brew --prefix openssl@3)/lib${CRYSTAL_LIBRARY_PATH:+:$CRYSTAL_LIBRARY_PATH}" >> "$GITHUB_ENV"
           curl -fsSL -o "$RUNNER_TEMP/crystal.tar.gz" \
             "https://github.com/crystal-lang/crystal/releases/download/1.22.3/crystal-1.22.3-1-darwin-universal.tar.gz"
           tar -xzf "$RUNNER_TEMP/crystal.tar.gz" -C "$RUNNER_TEMP"
