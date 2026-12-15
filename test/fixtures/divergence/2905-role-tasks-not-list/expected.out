@@ -1,0 +1,6 @@
+[ERROR]: The tasks/main.yml file for role 'r1' must contain a list of tasks: hello should be a list or None but is <class 'ansible.module_utils._internal._datatag._AnsibleTaggedStr'>
+Origin: <WORK>/roles/r1/tasks/main.yml:1:1
+
+1 hello
+  ^ column 1
+

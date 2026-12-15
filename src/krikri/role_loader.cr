@@ -158,7 +158,7 @@ module Krikri
     # and the parsed tasks are discarded, so runtime behaviour is
     # unchanged. A role not found on disk pre-loads nothing - the runtime
     # load reports that failure exactly as before.
-    def self.preload_static_import_role(name : String, play : Play, playbook_dir : String, tasks_from : String?, vars_from : String? = nil, defaults_from : String? = nil, public : Bool? = nil) : Nil
+    def self.preload_static_import_role(name : String, play : Play, playbook_dir : String, tasks_from : String?, handlers_from : String? = nil, vars_from : String? = nil, defaults_from : String? = nil, public : Bool? = nil) : Nil
       name, role_dir = scoped_role(name, playbook_dir, play.collections, play.default_collection)
       return unless role_dir
       # import_role: is static for Ansible too (its callback_plugins
@@ -201,8 +201,8 @@ module Krikri
       return if chain.includes?(role_dir)
       chain.add(role_dir)
       begin
-        load_tasks_file(resolve_role_tasks_path(role_dir, tasks_from), play, nil, role_dir, playbook_dir)
-        load_tasks_file(find_main_file(File.join(role_dir, "handlers")) || File.join(role_dir, "handlers", "main.yml"), play, nil, role_dir, playbook_dir, handler: true)
+        load_tasks_file(resolve_role_tasks_path(role_dir, tasks_from), play, name, nil, role_dir, playbook_dir)
+        load_tasks_file(handlers_entry_path(role_dir, handlers_from), play, name, nil, role_dir, playbook_dir, handler: true)
       rescue e : RemovedActionError
         raise e
       rescue e : PlaybookParser::NonDictVarsError
@@ -213,6 +213,12 @@ module Krikri
       rescue e : PlaybookParser::LoopControlError
         # Same for an invalid `loop_control:` on one of the role's tasks
         # (LoopControl load/validate refusal, rc=4, issue #1768).
+        raise e
+      rescue e : RoleTasksNotListError
+        # A tasks/handlers entry file that is not a list is a load-time
+        # parser error for a static import_role: too, so the preload must
+        # surface it here instead of letting the runtime load print it
+        # only after the include's TASK banner.
         raise e
       rescue
       ensure
@@ -943,9 +949,9 @@ module Krikri
       play.task_timeout = role_timeout[0] if role_timeout[0]
       play.task_timeout_expr = role_timeout[1] if role_timeout[1]
       begin
-        role_tasks = load_tasks_file(tasks_path, play, known_vars, role_dir, playbook_dir)
+        role_tasks = load_tasks_file(tasks_path, play, name, known_vars, role_dir, playbook_dir)
         raise_if_role_from_missing(role_dir, "handlers", handlers_from)
-        role_handlers = load_tasks_file(handlers_entry_path(role_dir, handlers_from), play, known_vars, role_dir, playbook_dir, handler: true)
+        role_handlers = load_tasks_file(handlers_entry_path(role_dir, handlers_from), play, name, known_vars, role_dir, playbook_dir, handler: true)
       ensure
         play.task_timeout = saved_task_timeout
         play.task_timeout_expr = saved_task_timeout_expr
@@ -2189,11 +2195,24 @@ module Krikri
       task
     end
 
-    private def self.load_tasks_file(path : String, play : Play, known_vars : Hash(String, JSON::Any)? = nil, role_dir : String? = nil, playbook_dir : String? = nil, handler : Bool = false) : Array(Task)
+    private def self.load_tasks_file(path : String, play : Play, role_name : String, known_vars : Hash(String, JSON::Any)? = nil, role_dir : String? = nil, playbook_dir : String? = nil, handler : Bool = false) : Array(Task)
       return [] of Task unless File.exists?(path)
 
       yaml = cached_yaml(path)
-      return [] of Task unless yaml.as_a?
+      task_list = yaml.as_a?
+      unless task_list
+        # Real only skips a FALSY document (Role._load_role_data's
+        # `if task_data:` - an empty file/list/mapping, false, 0, "");
+        # anything else goes to load_list_of_blocks, whose assertion it
+        # wraps into the "must contain a list of tasks" parser error that
+        # refuses the whole run. Returning [] here made a role with a
+        # scalar tasks file look like it had run cleanly.
+        return [] of Task if PlaybookParser.tasks_document_falsy?(yaml)
+        raise RoleTasksNotListError.new(
+          PlaybookParser.tasks_document_not_list_render(
+            PlaybookParser.role_tasks_not_list_message(role_name, handler, yaml),
+            path, yaml, cached_source_map(path)))
+      end
 
       # role_dir is this role's own root - PythonModuleRunner's role
       # `library/` search root, threaded through so the parse-time
@@ -2210,7 +2229,7 @@ module Krikri
       saved = play.role_meta_collections
       play.role_meta_collections = (role_meta_collections(role_dir) || [] of String) if role_dir
       begin
-        PlaybookParser.parse_tasks(yaml.as_a, play, "task in #{path}", File.dirname(path), known_vars, role_dir, playbook_dir, path, cached_source_map(path), handler: handler)
+        PlaybookParser.parse_tasks(task_list, play, "task in #{path}", File.dirname(path), known_vars, role_dir, playbook_dir, path, cached_source_map(path), handler: handler)
       ensure
         play.role_meta_collections = saved
       end

@@ -1,0 +1,9 @@
+---
+# The play from issue #2905: a role whose tasks/main.yml is a bare
+# scalar. Only the inventory differs (localhost instead of the round's
+# testhost) and the interpreter is pinned - see
+# test/fixtures/divergence/README.md.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles: [r1]
