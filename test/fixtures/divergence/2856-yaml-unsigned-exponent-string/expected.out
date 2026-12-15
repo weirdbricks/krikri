@@ -1,0 +1,11 @@
+
+PLAY [lh] **********************************************************************
+
+TASK [report the resolved YAML types] ******************************************
+ok: [lh] => {
+    "msg": "playbook=1e15:True/1e15 1e-5:True/1e-5 1.5e3:True/1.5e3 1.5e+3:True/1500.0 inventory=1e15:True/1e15 1.5e+3:True/1500.0"
+}
+
+PLAY RECAP *********************************************************************
+lh                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

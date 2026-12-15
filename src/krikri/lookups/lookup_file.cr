@@ -557,8 +557,9 @@ module Krikri
       # keeps the conventional bare-filename case (`lookup('file', 'foo.txt')`
       # -> `<role>/files/foo.txt`) identical to its previous behavior; the
       # root/tasks probes only fire where their candidate exists and the
-      # files/ one missed. An absolute path, or a
-      # relative one outside any role context, passes through unchanged.
+      # files/ one missed. An absolute path passes through unchanged; a
+      # relative one outside any role context falls back to the loader
+      # basedir's own probe (see #basedir_candidates).
       private def resolve_lookup_path(path : String) : String
         # expanduser-before-search is Ansible's own order (see
         # LookupPlugins.expand_home) - without it a `~/...` term fell
@@ -566,18 +567,39 @@ module Krikri
         path = LookupPlugins.expand_home(path)
         return path if path.starts_with?('/')
         role_path = @vars["role_path"]?.try(&.as_s?)
-        return path unless role_path
-        candidates = [
-          File.join(role_path, "files", path),
-          File.join(role_path, path),
-          File.join(role_path, "tasks", path),
-        ]
-        candidates.find { |candidate| File.exists?(candidate) } || File.join(role_path, path)
+        candidates = [] of String
+        if role_path
+          candidates = [
+            File.join(role_path, "files", path),
+            File.join(role_path, path),
+            File.join(role_path, "tasks", path),
+          ]
+        end
+        candidates.concat(basedir_candidates(path, "files"))
+        candidates.find { |candidate| File.exists?(candidate) } || role_path.try { |dir| File.join(dir, path) } || path
+      end
+
+      # path_dwim_relative_stack always appends the loader basedir as the
+      # last resort, probing it with the lookup's dirname (`files` for the
+      # file lookup, `templates` for the template one) and without it. A
+      # play-level (non-role) lookup has no role stack at all, so this is
+      # its only search root: a relative term resolves beside the file that
+      # DEFINED the play, not against the process cwd (issue #2855). The
+      # dirname form is skipped when the term already spells it, exactly as
+      # real does.
+      private def basedir_candidates(path : String, dirname : String) : Array(String)
+        basedir = @vars["playbook_dir"]?.try(&.as_s?)
+        return [] of String unless basedir
+        candidates = [] of String
+        candidates << File.join(basedir, dirname, path) unless path.split('/')[0] == dirname
+        candidates << File.join(basedir, path)
+        candidates
       end
 
       # The template lookup's own search, mirroring real
       # find_file_in_search_path(variables, 'templates', term): the
-      # role's templates/ dir FIRST, then files/, then the role root.
+      # role's templates/ dir FIRST, then files/, then the role root, and
+      # the loader basedir last (see #basedir_candidates).
       # resolve_lookup_path above (files/-first) is correct for the file
       # lookup but left lookup('template', 'redis.conf.j2') unable to
       # see the role's own template - its missing-file rescue then
@@ -588,13 +610,16 @@ module Krikri
         path = LookupPlugins.expand_home(path)
         return path if path.starts_with?('/')
         role_path = @vars["role_path"]?.try(&.as_s?)
-        return path unless role_path
-        candidates = [
-          File.join(role_path, "templates", path),
-          File.join(role_path, "files", path),
-          File.join(role_path, path),
-        ]
-        candidates.find { |candidate| File.exists?(candidate) } || File.join(role_path, path)
+        candidates = [] of String
+        if role_path
+          candidates = [
+            File.join(role_path, "templates", path),
+            File.join(role_path, "files", path),
+            File.join(role_path, path),
+          ]
+        end
+        candidates.concat(basedir_candidates(path, "templates"))
+        candidates.find { |candidate| File.exists?(candidate) } || role_path.try { |dir| File.join(dir, path) } || path
       end
     end
   end

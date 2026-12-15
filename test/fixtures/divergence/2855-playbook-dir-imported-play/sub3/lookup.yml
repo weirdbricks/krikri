@@ -1,0 +1,6 @@
+- hosts: lh
+  gather_facts: false
+  tasks:
+    - name: resolve the lookup beside the play's own file
+      ansible.builtin.debug:
+        msg: "{{ playbook_dir | basename }}:{{ lookup('file', 'payload.txt') }}"

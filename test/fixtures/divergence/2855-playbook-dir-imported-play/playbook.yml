@@ -1,0 +1,5 @@
+# Issue #2855: real's PlaybookExecutor sets the loader basedir from each
+# play's own `_included_path`, so an imported play's playbook_dir (and every
+# lookup/copy path resolved from it) is the directory of the file that
+# DEFINED the play, not the entry playbook's.
+- import_playbook: sub3/lookup.yml

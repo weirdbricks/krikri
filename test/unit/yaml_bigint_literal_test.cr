@@ -95,3 +95,25 @@ describe "YAML infinity/NaN scalar resolution (yaml_bigint_literal_test.cr)" do
     YAML.parse("n: -1.5")["n"].raw.must_equal(-1.5)
   end
 end
+
+# PyYAML's float resolver's exponential form requires a dot in the mantissa
+# AND a signed exponent, so `1e15`, `1e-5` and `1.5e3` are strings to ansible
+# and only `1.5e+3` - a dotted mantissa with a signed exponent - is a float
+# (issue #2856). Crystal's strtod accepts every one of them.
+describe "YAML unsigned-exponent scalar resolution (yaml_bigint_literal_test.cr)" do
+  it "keeps an undotted exponent a plain string" do
+    YAML.parse("n: 1e15")["n"].raw.must_equal("1e15")
+  end
+
+  it "keeps an undotted negative exponent a plain string" do
+    YAML.parse("n: 1e-5")["n"].raw.must_equal("1e-5")
+  end
+
+  it "keeps a dotted mantissa with an unsigned exponent a plain string" do
+    YAML.parse("n: 1.5e3")["n"].raw.must_equal("1.5e3")
+  end
+
+  it "leaves a dotted mantissa with a signed exponent a float" do
+    YAML.parse("n: 1.5e+3")["n"].raw.must_equal(1500.0)
+  end
+end
