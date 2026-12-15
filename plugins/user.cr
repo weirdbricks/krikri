@@ -3,6 +3,7 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/user_state"
+require "../src/krikri/python_set_order"
 
 module Krikri
   # User plugin - manages a system account via getent/useradd/usermod/userdel
@@ -823,7 +824,14 @@ module Krikri
       groups_val = given_param("groups")
       return nil if groups_val.nil? || groups_val.empty?
 
-      PluginHelpers::UserState.split_groups(groups_val).each do |group|
+      # Real builds the whole membership set first -
+      # `set(x.strip() for x in self.groups.split(',') if x)` - and only
+      # then walks it calling group_exists, so the name it fails on is
+      # CPython's set-slot order of the declared names, not their declared
+      # order (issue #2946: [zzone1, zzone2, zzone3, zzone4] reports
+      # zzone3 under PYTHONHASHSEED=0). uniq because that set dedupes.
+      names = PluginHelpers::UserState.split_groups(groups_val).uniq
+      PythonSetOrder.iteration_order(names).each do |group|
         return group unless group_exists?(group)
       end
       nil

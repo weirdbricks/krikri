@@ -570,6 +570,27 @@ describe "user plugin - parameter coverage" do
       result["msg"].as_s.must_equal("Group  does not exist")
     end
 
+    it "fails the multi-missing groups: member CPython's set order yields first" do
+      # Issue #2946: real's get_groups_set builds the whole set before it
+      # walks it, so the reported name is the set-slot order of the declared
+      # list under PYTHONHASHSEED=0 - zzone3, not the declared zzone1.
+      result = PluginSpecHelper.run("user", {
+        "name" => "shim-new", "group" => "root",
+        "groups" => "zzone1,zzone2,zzone3,zzone4",
+      })
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Group zzone3 does not exist")
+
+      # Not a first/last-member rule: "zzone2,zzone1" reports zzone1 even
+      # though the declared order starts at zzone2.
+      result = PluginSpecHelper.run("user", {
+        "name" => "shim-new", "group" => "root",
+        "groups" => "zzone2,zzone1",
+      })
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Group zzone1 does not exist")
+    end
+
     it "fails an empty-string group: like real's `is not None` check" do
       result = PluginSpecHelper.run("user", {
         "name" => "shim-new", "group" => "",

@@ -1,6 +1,7 @@
 require "json"
 require "../unsafe_values"
 require "../plugin_failure"
+require "../no_else_undefined"
 require "base64"
 require "http/client"
 require "uri"
@@ -382,10 +383,6 @@ module Krikri
       # `{'name': 's1'}` - live-verified vs 2.19.11). VariableLookup's
       # apply_dotted_parts owns the Array-vs-Hash-key decision.
       REGEX_PLAIN_REFERENCE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\.[0-9]+|\[(?:-?\d+|'[^']*'|"[^"]*")\])*\z/
-
-      # Jinja2's cond_expr_undefined hint for a false else-less inline
-      # conditional (jinja2/compiler.py's visit_CondExpr).
-      NO_ELSE_UNDEFINED_HINT_PREFIX = "the inline if-expression on line "
 
       def evaluate(expr : String) : String
         if ternary = split_ternary(expr)
@@ -3068,8 +3065,7 @@ module Krikri
           # head to 0/"" instead of failing) - issue #2916, live-verified
           # vs ansible-core 2.21.6.
           if e.kind == KrikriJinja::ErrorKind::Undefined &&
-             e.raw_message.starts_with?(NO_ELSE_UNDEFINED_HINT_PREFIX) &&
-             (failure = no_else_undefined_filter_failure(expr, e.raw_message))
+             (failure = no_else_undefined_filter_failure(expr, e))
             raise failure
           end
           return evaluate_leading_paren(paren)
@@ -3377,16 +3373,14 @@ module Krikri
         if ex.kind == KrikriJinja::ErrorKind::Undefined
           cause = ex.raw_message
           # A filter that tried to CONVERT a false else-less inline
-          # conditional raises jinja's no-else hint. Real ansible's filter
-          # dispatcher wraps that exception as the filter plugin's own
-          # failure (the raw base Undefined is not an ansible marker, so it
-          # is not routed like an unresolved name) - name the filter that
+          # conditional fails while reading it: real ansible's filter
+          # dispatcher wraps that as the filter plugin's own failure (the
+          # raw base Undefined is not an ansible marker, so it is not
+          # routed like an unresolved name) - name the filter that
           # consumed it (issue #2916, live-verified vs ansible-core
           # 2.21.6).
-          if cause.starts_with?(NO_ELSE_UNDEFINED_HINT_PREFIX)
-            if failure = no_else_undefined_filter_failure(expr, cause)
-              raise failure
-            end
+          if failure = no_else_undefined_filter_failure(expr, ex)
+            raise failure
           end
           # `first`/`last` on an empty sequence is an empty-sequence failure,
           # not an undefined READ: real words it "No first item, sequence was
@@ -3517,18 +3511,18 @@ module Krikri
       # side-effecting lookup.
       private def undefined_render(expr : String) : String
         return "undefined" if Krikri.probe_has_side_effecting_call?(expr)
-        return "" if jinja_renderer.evaluate_undefined!(expr).is_a?(KrikriJinja::CondExprUndefined)
+        return "" if NoElseUndefined.marker?(jinja_renderer.evaluate_undefined!(expr))
         "undefined"
       rescue
         "undefined"
       end
 
       # The filter that consumed a false else-less inline conditional, as
-      # real's "<filter plugin> failed: <no-else hint>" wrapper. The engine
-      # reports only the hint, so the chain is replayed one link at a time
-      # to find the first filter that raises it - only ever in this error
-      # path, and only when the head really is that value.
-      private def no_else_undefined_filter_failure(expr : String, hint : String) : Krikri::FilterPluginError?
+      # real's "<filter plugin> failed: <no-else reason>" wrapper. The chain
+      # is replayed one link at a time to find the first filter that fails
+      # READING that value - only ever in this error path, and only when
+      # the head really is the value.
+      private def no_else_undefined_filter_failure(expr : String, error : KrikriJinja::TemplateError) : Krikri::FilterPluginError?
         return nil if Krikri.probe_has_side_effecting_call?(expr)
         segments = FilterEngine.split_chain(expr)
         return nil if segments.size < 2
@@ -3538,13 +3532,14 @@ module Krikri
         rescue
           nil
         end
-        return nil unless head_value.is_a?(KrikriJinja::CondExprUndefined)
+        return nil unless NoElseUndefined.marker?(head_value)
+        hint = NoElseUndefined.hint?(error.raw_message) ? error.raw_message : NoElseUndefined.hint(error.line > 0 ? error.line : 1)
         segments[1..].each_with_index do |segment, index|
           chain = ([head] + segments[1..(index + 1)]).join(" | ")
           begin
             VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_value_typed!(chain)
           rescue e : KrikriJinja::TemplateError
-            return nil unless e.kind == KrikriJinja::ErrorKind::Undefined && e.raw_message == hint
+            next unless e.kind == KrikriJinja::ErrorKind::Undefined && NoElseUndefined.read_message?(e.raw_message)
             name = segment.split('(').first.strip
             fqcn = name.includes?('.') ? name : "ansible.builtin.#{name}"
             return Krikri::FilterPluginError.new(PluginFailure.message("filter", fqcn, hint), hint)

@@ -6256,7 +6256,7 @@ module Krikri
       # unresolved name yields - only the engine's own value can tell the
       # two apart (issue #2916, live-verified vs ansible-core 2.21.6).
       if (value.nil? || value.raw.nil?) && !Krikri.probe_has_side_effecting_call?(expr) &&
-         VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr).is_a?(KrikriJinja::CondExprUndefined)
+         NoElseUndefined.marker?(VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr))
         raise undefined_storage_refusal
       end
       if (msg = Krikri.consumed_miss_message(expr, @vars, signal_before))
@@ -6715,7 +6715,7 @@ module Krikri
       return if self.class.preparing_value?
       return unless rendered.empty? || rendered == "undefined"
       undefined = VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr)
-      return unless undefined.is_a?(KrikriJinja::CondExprUndefined)
+      return unless NoElseUndefined.marker?(undefined)
       raise undefined_storage_refusal
     end
 
