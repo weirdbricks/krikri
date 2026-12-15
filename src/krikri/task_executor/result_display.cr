@@ -1742,7 +1742,16 @@ module Krikri
           # never had a "changed" key to keep, unlike the masked module
           # failure below.
           if result["_ansible_no_log_keyword_failure"]?.try(&.as_h?)
-            emit_no_log_keyword_failure(source_task, result)
+            if result["_ansible_keyword_conversion"]?.try(&.as_h?)
+              # A LITERAL no_log: value boolean() refused (issue #2922):
+              # real's warning keeps the full three-link chain and the
+              # [ERROR] block is the ordinary keyword one, so only the
+              # warning needs emitting here.
+              emit_no_log_invalid_warning(result)
+              emit_task_error_block(source_task, result, msg, loop_item)
+            else
+              emit_no_log_keyword_failure(source_task, result)
+            end
             puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"}".colorize(:red)
             puts "...ignoring".colorize(:red) if ignore_errors
             return
@@ -2847,6 +2856,36 @@ module Krikri
       cause = ErrorBlock::Node.new(cause_msg, source_context: value_origin)
       ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: task_origin)
         .with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
+    end
+
+    # A LITERAL no_log: value boolean() refuses (issue #2922): real's
+    # update_result_no_log fails that one attribute's post-validation while
+    # the result is recorded, which Display prints as its own warning - the
+    # collapsed "Invalid no_log value ..." line, then the keyword and the
+    # conversion, each Origin'd at the no_log value - and the result is
+    # masked (the caller prints the censored fatal line). Only the warning
+    # is built here: the [ERROR] block is the ordinary keyword chain.
+    private def self.emit_no_log_invalid_warning(result : JSON::Any) : Nil
+      marker = result["_ansible_no_log_keyword_failure"].as_h
+      keyword = result["_ansible_keyword_conversion"]?.try(&.as_h?)
+      conversion = marker["conversion"]?.try(&.as_s?) || ""
+      value_origin = keyword.try(&.["origin"]?.try(&.as_s?))
+      collapsed = "Invalid no_log value for task, output will be masked."
+      cause_msg = "Error processing keyword 'no_log'."
+      detail = ErrorBlock.concat_message(cause_msg, conversion)
+      warning = String.build do |io|
+        io << "[WARNING]: " << ErrorBlock.concat_message(collapsed, detail) << "\n\n"
+        io << collapsed << "\n"
+        io << "\n<<< caused by >>>\n\n"
+        io << cause_msg << "\n"
+        io << value_origin << "\n" if value_origin
+        io << "\n<<< caused by >>>\n\n"
+        io << conversion << "\n"
+        io << value_origin << "\n" if value_origin
+      end
+      if @@warned_texts.add?(warning)
+        STDERR.puts warning.colorize(:light_magenta)
+      end
     end
 
     private def self.emit_assert_that_chain(task : Task, inner : String, index : Int32, loop_item : JSON::Any? = nil, value_cause_origin : String? = nil) : Bool

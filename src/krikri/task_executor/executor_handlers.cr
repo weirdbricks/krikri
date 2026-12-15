@@ -1414,8 +1414,8 @@ module Krikri
       # #317): a notified handler whose templated no_log: references an
       # undefined variable fails like any other task instead of running
       # masked.
-      if undefined = no_log_keyword_undefined_error(handler, vars_context)
-        return no_log_keyword_failure_json(handler, undefined)
+      if no_log_error = no_log_keyword_error(handler, vars_context)
+        return no_log_keyword_failure_json(handler, no_log_error)
       end
 
       # Same ignore_errors: post-validation as execute_task_once (issue

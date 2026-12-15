@@ -1,0 +1,8 @@
+# Issue #2922: an unconvertible `no_log:` value is silently read as false.
+# Real post-validates the keyword at task time, warns that the output will
+# be masked, and fails the task with the keyword conversion chain.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg=x
+      no_log: maybe
