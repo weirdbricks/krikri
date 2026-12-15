@@ -22,6 +22,16 @@ require "file_utils"
 # fully 000 cwd crashes the Crystal runtime at startup) the spec process owns, with
 # the child chdir'd into it BEFORE the chmod - a running process keeps the
 # cwd it entered, exactly how the sudo'd module process keeps /root.
+#
+# The same init also MOVES the module: _set_cwd walks [tmpdir, $HOME,
+# tempfile.gettempdir()] and chdir()s into the first readable one, tmpdir
+# being a fresh ansible-moduletmp-<time>-<rand> dir under remote_tmp. Every
+# process the module spawns therefore starts there, which is what
+# philnewm.podman_rootless_user's `podman system migrate` under
+# become_user: podman depended on (issue #2940: podman's rootless reexec
+# chdir()s back to its saved getcwd() after setresuid and exited 125 from
+# the unreadable /root), and what a relative `command: creates:` resolves
+# against.
 describe "module remote_tmp init fallback warning" do
   it "warns with the created 0700 dir path when the cwd is inaccessible (cold run)" do
     skip "root bypasses the cwd permissions the fallback needs" if PluginSpecHelper.running_as_root?
@@ -159,6 +169,90 @@ describe "module remote_tmp init fallback warning" do
       File.chmod(home, 0o755)
       FileUtils.rm_rf(locked)
       FileUtils.rm_rf(home)
+    end
+  end
+
+  it "moves the module into a fresh module tmp dir under remote_tmp when the cwd is inaccessible" do
+    skip "root bypasses the cwd permissions the fallback needs" if PluginSpecHelper.running_as_root?
+
+    locked = PluginSpecHelper.tmp_path("locked-cwd")
+    home = PluginSpecHelper.tmp_path("fake-home")
+    FileUtils.mkdir_p(locked)
+    FileUtils.mkdir_p(File.join(home, ".ansible/tmp"))
+    begin
+      result = PluginSpecHelper.run("command", {"cmd" => "pwd"}, chdir: locked,
+        before_input: -> { File.chmod(locked, 0o311); nil },
+        env: {"HOME" => home})
+
+      result["failed"].as_bool.must_equal(false)
+      moved_into = result["stdout"].as_s.strip
+      moved_into.starts_with?(File.join(home, ".ansible/tmp/ansible-moduletmp-")).must_equal(true)
+      # basic.py registers the tmpdir it created for an atexit rmtree, so it
+      # never outlives the module run.
+      File.exists?(moved_into).must_equal(false)
+    ensure
+      File.chmod(locked, 0o755)
+      FileUtils.rm_rf(locked)
+      FileUtils.rm_rf(home)
+    end
+  end
+
+  it "spawns a module's child processes from the moved cwd too" do
+    skip "root bypasses the cwd permissions the fallback needs" if PluginSpecHelper.running_as_root?
+
+    locked = PluginSpecHelper.tmp_path("locked-cwd")
+    home = PluginSpecHelper.tmp_path("fake-home")
+    FileUtils.mkdir_p(locked)
+    FileUtils.mkdir_p(File.join(home, ".ansible/tmp"))
+    begin
+      result = PluginSpecHelper.run("command", {"cmd" => "sh -c 'ls >/dev/null'"}, chdir: locked,
+        before_input: -> { File.chmod(locked, 0o311); nil },
+        env: {"HOME" => home})
+
+      result["failed"].as_bool.must_equal(false)
+      result["rc"].as_i.must_equal(0)
+      result["stderr"].as_s.must_equal("")
+    ensure
+      File.chmod(locked, 0o755)
+      FileUtils.rm_rf(locked)
+      FileUtils.rm_rf(home)
+    end
+  end
+
+  it "resolves a relative command creates: in the moved cwd, not the inherited one" do
+    skip "root bypasses the cwd permissions the fallback needs" if PluginSpecHelper.running_as_root?
+
+    locked = PluginSpecHelper.tmp_path("locked-cwd")
+    home = PluginSpecHelper.tmp_path("fake-home")
+    FileUtils.mkdir_p(locked)
+    FileUtils.mkdir_p(File.join(home, ".ansible/tmp"))
+    File.write(File.join(locked, "marker"), "")
+    begin
+      result = PluginSpecHelper.run("command", {"cmd" => "echo ran", "creates" => "marker"},
+        chdir: locked,
+        before_input: -> { File.chmod(locked, 0o311); nil },
+        env: {"HOME" => home})
+
+      result["changed"].as_bool.must_equal(true)
+      result["stdout"].as_s.strip.must_equal("ran")
+    ensure
+      File.chmod(locked, 0o755)
+      FileUtils.rm_rf(locked)
+      FileUtils.rm_rf(home)
+    end
+  end
+
+  it "leaves the cwd alone when it is readable" do
+    readable = PluginSpecHelper.tmp_path("readable-cwd")
+    FileUtils.mkdir_p(readable)
+    readable = File.realpath(readable)
+    begin
+      result = PluginSpecHelper.run("command", {"cmd" => "pwd"}, chdir: readable)
+
+      result["stdout"].as_s.strip.must_equal(readable)
+      result["warnings"]?.must_be_nil
+    ensure
+      FileUtils.rm_rf(readable)
     end
   end
 end

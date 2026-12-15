@@ -1,0 +1,4 @@
+# The harness points HOME at this tree, and both engines must find
+# ~/.ansible/tmp already there: real's action plugin creates it before the
+# module runs, and krikri's module init reaches for the same directory, so
+# nothing creates (or warns about) it.

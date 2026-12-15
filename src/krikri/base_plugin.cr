@@ -835,38 +835,129 @@ module Krikri
     end
 
     # Emulates the basic.py AnsibleModule init every real module runs before
-    # its own code (2.19.11): _set_cwd checks os.access(os.getcwd(), F_OK|R_OK)
+    # its own code (2.21.6): _set_cwd checks os.access(os.getcwd(), F_OK|R_OK)
     # and, when the process cwd is not accessible to the process user (the
     # module ran under `become` via sudo from the connecting user's login dir,
     # e.g. /root mode 700 while the module itself runs as the become user),
-    # falls back to the tmpdir property. That property expands remote_tmp -
-    # the ansible_remote_tmp var if the task set one, else the
-    # DEFAULT_REMOTE_TMP default ~/.ansible/tmp - through
-    # os.path.expandvars+expanduser against the process HOME (under sudo that
-    # is the become user's home), and when the directory does not exist
-    # creates it with os.makedirs(mode=0o700) and self.warn()s the text
-    # below. The warning rides the module result's `warnings` list (init
-    # precedes any fail_json, so it rides failure exits too) and prints as a
-    # [WARNING] line on stderr - which lands after the PLAY RECAP in the
+    # walks [tmpdir, $HOME, tempfile.gettempdir()] and chdir()s into the first
+    # one it can read. tmpdir is the property that expands remote_tmp - the
+    # ansible_remote_tmp var if the task set one, else the DEFAULT_REMOTE_TMP
+    # default ~/.ansible/tmp - through os.path.expandvars+expanduser against
+    # the process HOME (under sudo that is the become user's home), creates it
+    # with os.makedirs(mode=0o700) and self.warn()s the text below when it did
+    # not exist, then mkdtemps the `ansible-moduletmp-<time>-<rand>` dir it
+    # hands _set_cwd. The warning rides the module result's `warnings` list
+    # (init precedes any fail_json, so it rides failure exits too) and prints
+    # as a [WARNING] line on stderr - which lands after the PLAY RECAP in the
     # role-tester's stdout+stderr capture. Cold-run only: the directory
-    # persists, so warm runs find it and stay silent. Found via
-    # HUIT-AcademicTechnology-Ops.ansible-role-splunk-universal-forwarder
-    # (issue #251): the "accept license and start splunk" shell task with
-    # become_user: splunk is the only module run that takes the fallback.
-    private def remote_tmp_init_warning : String?
-      cwd_accessible = begin
-        cwd = Dir.current
-        File.exists?(cwd) && File::Info.readable?(cwd)
-      rescue
-        false
-      end
-      return nil if cwd_accessible
+    # persists, so warm runs find it and stay silent.
+    #
+    # The move itself is not cosmetic: every process a module spawns inherits
+    # the module's cwd, which is why `podman system migrate` under
+    # become_user: podman failed with rc 125 "cannot find UID/GID for user
+    # podman" (podman's rootless reexec saves its cwd before the userns and
+    # must chdir() back after setresuid, and /root is unreadable to the become
+    # user) where real succeeds from the become user's own tmpdir (issue
+    # #2940), and why a relative `command: creates:` marker resolved against a
+    # directory real never runs in.
+    #
+    # Found via HUIT-AcademicTechnology-Ops.ansible-role-splunk-universal-
+    # forwarder (issue #251, the warning branch alone) and
+    # philnewm.podman_rootless_user (issue #2940, the chdir).
+    private def module_init_cwd_fallback : String?
+      return nil if module_cwd_accessible?
 
       resolve_remote_tmp
+      chdir_to_module_tmpdir
       return @remote_tmp_failure_warning if @remote_tmp_failure_warning
       return nil unless @remote_tmp_created && (basedir = @remote_tmp_basedir)
 
       "Module remote_tmp #{basedir} did not exist and was created with a mode of 0700, this may cause issues when running as another user. To avoid this, create the remote_tmp dir with the correct permissions manually"
+    end
+
+    # The cwd this plugin process inherited, remembered before any fallback
+    # moves it: _set_cwd judges the cwd the module's own fresh process got,
+    # but one long-lived daemon (plugin_daemon.cr) serves many module runs
+    # from a single process, so re-reading Dir.current after the first
+    # fallback would let every later request judge the previous run's module
+    # tmpdir instead of the inaccessible cwd it inherited.
+    @@inherited_cwd : String?
+    @@inherited_cwd_known = false
+
+    private def module_cwd_accessible? : Bool
+      unless @@inherited_cwd_known
+        @@inherited_cwd = Dir.current
+        @@inherited_cwd_known = true
+      end
+      cwd = @@inherited_cwd
+      return false unless cwd
+      File.exists?(cwd) && File::Info.readable?(cwd)
+    rescue
+      false
+    end
+
+    @module_tmpdir : String?
+    @module_tmpdir_attempted = false
+
+    # tempfile.mkdtemp(prefix="ansible-moduletmp-<time>-", dir=basedir): the
+    # per-run directory basic.py's tmpdir property hands _set_cwd, named with
+    # tempfile's 8 random chars, created 0700 under remote_tmp when that
+    # resolved and under the system temp dir otherwise (a remote_tmp that
+    # could not be created leaves basedir None).
+    private def module_tmpdir : String?
+      return @module_tmpdir if @module_tmpdir_attempted
+
+      @module_tmpdir_attempted = true
+      basedir = @remote_tmp_basedir || Dir.tempdir
+      chars = "abcdefghijklmnopqrstuvwxyz0123456789_"
+      10.times do
+        suffix = String.build(8) { |builder| 8.times { builder << chars[Random.rand(chars.size)] } }
+        candidate = File.join(basedir, "ansible-moduletmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{suffix}")
+        begin
+          Dir.mkdir(candidate, 0o700)
+        rescue File::Error
+          next
+        end
+        @module_tmpdir = candidate
+        break
+      end
+      @module_tmpdir
+    end
+
+    private def chdir_to_module_tmpdir : Nil
+      [module_tmpdir, expand_dollar_vars("$HOME"), Dir.tempdir].each do |dir|
+        next if dir.nil? || dir.empty?
+        next unless File.exists?(dir) && File::Info.readable?(dir)
+
+        begin
+          Dir.cd(dir)
+          return
+        rescue
+          next
+        end
+      end
+    end
+
+    # basic.py registers shutil.rmtree on the tmpdir it created (atexit,
+    # unless keep_remote_files), so the directory it moved into never outlives
+    # the module run. rmtree-shaped because a module body may have written
+    # into its own cwd by then, and the process leaves the doomed directory
+    # first: real's process exits right after its atexit rmtree, but one
+    # daemon process serves the next module run, and getcwd() on a deleted
+    # directory raises.
+    private def remove_module_tmpdir : Nil
+      dir = @module_tmpdir
+      @module_tmpdir = nil
+      return unless dir
+
+      begin
+        Dir.cd(Dir.tempdir)
+      rescue
+        nil
+      end
+      FileUtils.rm_rf(dir)
+    rescue
+      nil
     end
 
     @remote_tmp_basedir : String?
@@ -991,12 +1082,13 @@ module Krikri
           # rescue wraps ONLY the overlay call: an ArgumentError raised by
           # the plugin body itself keeps the pre-existing generic rescue
           # shape in #run_and_capture_result.
-          remote_tmp_warning = remote_tmp_init_warning
+          remote_tmp_warning = module_init_cwd_fallback
           return finalize_result(attach_remote_tmp_warning(PluginResult.new(changed: false, failed: true, msg: ex.message || "Invalid environment variable name"), remote_tmp_warning)).to_json
         end
         run_and_capture_inner
       ensure
         restore_task_environment_overlay
+        remove_module_tmpdir
       end
     end
 
@@ -1037,7 +1129,7 @@ module Krikri
     # rescue at the bottom deliberately skips it, matching real's crash
     # wrapper.
     private def run_and_capture_result : String
-      remote_tmp_warning = remote_tmp_init_warning
+      remote_tmp_warning = module_init_cwd_fallback
       # A plugin that stages files asks for module.tmpdir during execute,
       # so its fallback warning is collected only after the body returns.
       # Prepending the init warning afterwards keeps real's order: init

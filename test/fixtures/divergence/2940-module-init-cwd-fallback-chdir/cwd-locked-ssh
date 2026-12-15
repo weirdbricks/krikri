@@ -1,0 +1,28 @@
+#!/bin/sh
+# Stands in for the sshd session a `become` module is started from: the
+# session runs every command in a directory its own user cannot read (an
+# inherited /root mode 0700, here a chmod-0300 dir under the case's scratch
+# tree), which is the cwd basic.py's _set_cwd has to move out of. The mode is
+# restored after each command so the scratch tree stays removable.
+#
+# Drops ssh's own options and the host, like always-fail, then runs the
+# remaining command string through a shell so quoting matches a real session.
+while [ $# -gt 1 ]; do
+  case "$1" in
+    -[bcDEeFIiJLlmOopQRSWw]) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+shift
+cmd=$*
+
+here=$(dirname "$0")
+locked="$here/.locked-cwd"
+mkdir -p "$locked" || exit 255
+chmod 0300 "$locked" || exit 255
+cd "$locked" || exit 255
+/bin/sh -c "$cmd"
+status=$?
+chmod 0700 "$locked"
+exit $status

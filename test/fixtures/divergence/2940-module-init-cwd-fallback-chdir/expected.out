@@ -1,0 +1,17 @@
+
+PLAY [all] *********************************************************************
+
+TASK [Read the working directory] **********************************************
+changed: [h]
+
+TASK [Gate a command on a relative marker] *************************************
+changed: [h]
+
+TASK [Report the gate] *********************************************************
+ok: [h] => {
+    "gated.changed": true
+}
+
+PLAY RECAP *********************************************************************
+h                          : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
