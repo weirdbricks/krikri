@@ -91,6 +91,8 @@ def armor_framing_b64(raw : Bytes) : String
 end
 
 describe "rpm_key armor framing (issue #2548)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
   it "requires the END marker to name the same armor type as BEGIN" do
     # A key server that serves a MESSAGE block under a PUBLIC KEY BLOCK end
     # marker (and the reverse) is refused by librpm, where the old decoder
