@@ -1,0 +1,19 @@
+
+PLAY [all] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [u1] => {
+    "msg": "u1"
+}
+ok: [u2] => {
+    "msg": "u2"
+}
+ok: [w1] => {
+    "msg": "w1"
+}
+
+PLAY RECAP *********************************************************************
+u1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+u2                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+w1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

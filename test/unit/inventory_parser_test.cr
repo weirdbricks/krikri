@@ -202,6 +202,40 @@ describe Krikri::InventoryParser do
       vars["mixed"].as_a[2].as_s.must_equal("x")
     end
 
+    # A set is told from a dict by whether its first element is followed
+    # by a colon, and real's ini plugin coerces every set to a list - so
+    # `{1,2}` is [1, 2] there, not the raw text (issue #2852).
+    it "parses Python set literals into lists, the way real coerces them" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [web]
+        web1
+
+        [web:vars]
+        pair={1,2}
+        single={7}
+        empty=set()
+        INI
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+      vars = inventory.groups["web"].vars
+      vars["pair"].as_a.map(&.as_i).must_equal([1, 2])
+      vars["single"].as_a.map(&.as_i).must_equal([7])
+      vars["empty"].as_a.must_be_empty
+    end
+
+    it "keeps an empty brace literal as the empty dict, not the empty set" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [web]
+        web1
+
+        [web:vars]
+        nothing={}
+        INI
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+      inventory.groups["web"].vars["nothing"].as_h.must_be_empty
+    end
+
     # literal_eval raises for anything it cannot parse, and Ansible
     # keeps the raw string when it does.
     it "keeps a malformed container literal as a string" do
