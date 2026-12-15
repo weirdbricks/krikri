@@ -4188,6 +4188,12 @@ module Krikri
     # get the sentinel back to elide the leaf with.
     private def native_typed_value(substitutor : VarSubstitutor, stripped_value : String,
                                    omit_as_sentinel : Bool = false) : String?
+      # An `!unsafe`-tagged literal is verbatim content, never an
+      # expression: evaluating it here would render it AND run any side
+      # effect it carries, exactly what the tag forbids. nil hands the
+      # value to the plain substitution, which returns the registered
+      # text untouched (issue #2908).
+      return nil if UnsafeValues.unsafe_text?(stripped_value)
       expr = stripped_value[2..-3].strip
       # evaluate_structured is lenient about undefined names
       # (`undefined_var['key'] | list` yields []), so the strict check
@@ -4427,6 +4433,9 @@ module Krikri
     # the strict substitute below, which owns exactly what real fails
     # with there ('missing' is undefined) and what renders as text.
     private def msg_leaf_rendered(substitutor : VarSubstitutor, raw : String) : JSON::Any
+      # Same verbatim rule for a container element the author tagged
+      # `!unsafe` (issue #2908).
+      return JSON::Any.new(raw) if UnsafeValues.unsafe_text?(raw)
       if VariableSubstitutor::Rerender.whole_span_top_level?(raw) &&
          (structured = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, VariableSubstitutor::Rerender.template_source(raw)))
         return structured
@@ -4536,6 +4545,12 @@ module Krikri
     private def rewrite_native_json_leaves(substitutor : VarSubstitutor, node : JSON::Any) : JSON::Any?
       case raw = node.raw
       when String
+        # A container leaf the author tagged `!unsafe` stays verbatim, and
+        # bailing the whole param out to the flat substitution would render
+        # it anyway (the JSON text around it is not itself registered) -
+        # so the leaf comes back untouched and the container keeps its
+        # native type (issue #2908).
+        return JSON::Any.new(raw) if UnsafeValues.unsafe_text?(raw)
         stripped = raw.strip
         if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
           typed = native_typed_value(substitutor, stripped, omit_as_sentinel: true)

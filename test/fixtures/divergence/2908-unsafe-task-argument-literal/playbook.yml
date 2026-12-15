@@ -1,0 +1,8 @@
+- hosts: testhost
+  gather_facts: false
+  vars:
+    quote_var: 'say "hi"'
+  tasks:
+    - name: unsafe tag on a task argument literal
+      debug:
+        msg: !unsafe "{{ quote_var }}"
