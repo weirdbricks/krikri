@@ -1,0 +1,8 @@
+# The issue's own repros: a false else-less inline conditional piped
+# through default() (which ansible does not coalesce), then through int
+# (which fails with the filter plugin's own wrapper).
+- hosts: testhost
+  gather_facts: false
+  tasks:
+    - debug: msg='pre{{ ("A" if false) | default("D") }}post'
+    - debug: msg='pre{{ (Missing_Enabled if false) | int }}post'

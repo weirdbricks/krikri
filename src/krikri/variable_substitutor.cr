@@ -2982,6 +2982,14 @@ module Krikri
       (@@strict_span_depth[Fiber.current]? || 0) > 0
     end
 
+    # Whether the template being rendered right now is a stored VALUE's own
+    # text (prepare_var's re-render walk), rather than the template a
+    # consumer is evaluating - see #raise_no_else_storage_refusal.
+    def self.preparing_value? : Bool
+      stack = @@preparing_vars[Fiber.current]?
+      stack ? !stack.empty? : false
+    end
+
     # The conditional-evaluation twin of #enter_strict_span: set by
     # ConditionalEvaluator.evaluate around ONE condition's probe +
     # evaluation. JinjaRenderer#prepare_rerender_walk defers container
@@ -6243,6 +6251,14 @@ module Krikri
       ensure
         self.class.exit_strict_span
       end
+      # A whole-expression result that IS a false else-less inline
+      # conditional is not storable in ansible, unlike the marker an
+      # unresolved name yields - only the engine's own value can tell the
+      # two apart (issue #2916, live-verified vs ansible-core 2.21.6).
+      if (value.nil? || value.raw.nil?) && !Krikri.probe_has_side_effecting_call?(expr) &&
+         VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr).is_a?(KrikriJinja::CondExprUndefined)
+        raise undefined_storage_refusal
+      end
       if (msg = Krikri.consumed_miss_message(expr, @vars, signal_before))
         raise UndefinedVariableError.new(msg)
       end
@@ -6546,17 +6562,19 @@ module Krikri
       end
     end
 
-    private def evaluate_stripped_span(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator) : String
+    private def evaluate_stripped_span(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator,
+                                       whole_template : Bool = false) : String
       # Which part of a container this span reaches, so a member it never
       # reads prints no deprecation of its own (issue #2144).
       VariableSubstitutor::ExpressionReadPaths.with_scope(stripped, @vars) do
         with_re_rendered_value(stripped) do
-          evaluate_stripped_span_body(stripped, strict, output, native, evaluator)
+          evaluate_stripped_span_body(stripped, strict, output, native, evaluator, whole_template)
         end
       end
     end
 
-    private def evaluate_stripped_span_body(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator) : String
+    private def evaluate_stripped_span_body(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator,
+                                            whole_template : Bool = false) : String
       raise_if_strict_undefined(stripped, output) if strict
       if native && (nv = native_scalar(stripped, evaluator))
         nv
@@ -6631,6 +6649,14 @@ module Krikri
           if (msg = Krikri.consumed_miss_message(stripped, @vars, signal_before))
             raise UndefinedVariableError.new(msg)
           end
+          # A strict whole-template span that resolves to a false else-less
+          # inline conditional is the one shape ansible refuses to store
+          # even though it renders as "": its raw base Undefined is not a
+          # storable variable type, unlike the marker an unresolved name
+          # yields (issue #2916, live-verified vs ansible-core 2.21.6).
+          if whole_template && !Krikri.probe_has_side_effecting_call?(stripped)
+            raise_no_else_storage_refusal(stripped, rendered)
+          end
           if rendered == "undefined" &&
              stripped.gsub(/'[^']*'|"[^"]*"/, " ").matches?(/\.(index|count|extend|insert|pop|remove|reverse|sort)\s*\(/)
             # A Python list-method call the lenient evaluator swallowed into
@@ -6671,6 +6697,36 @@ module Krikri
       else
         output ? evaluator.evaluate_output(stripped) : evaluator.evaluate(stripped)
       end
+    end
+
+    # A whole-template strict span rendering the empty text (or the
+    # hand-rolled "undefined" sentinel) is usually a legitimate empty
+    # result, so the expression is re-checked only for the one value that
+    # renders that way and still cannot be stored: a false else-less
+    # inline conditional. Ask the engine for the result's own undefined
+    # value, which is what tells it apart from an unresolved name - real
+    # refuses only the former (issue #2916).
+    private def raise_no_else_storage_refusal(expr : String, rendered : String) : Nil
+      # A stored value's own re-render is not a storage read: real templates
+      # it to the raw Undefined and only the CONSUMER's template decides
+      # whether that value is stringified (`pre{{ v }}post` renders
+      # "prepost") or refused (a whole `{{ v }}` span). A valueless
+      # nested render is the caller's business (issue #2916).
+      return if self.class.preparing_value?
+      return unless rendered.empty? || rendered == "undefined"
+      undefined = VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr)
+      return unless undefined.is_a?(KrikriJinja::CondExprUndefined)
+      raise undefined_storage_refusal
+    end
+
+    # The storage refusal ansible raises for a raw base Undefined, carrying
+    # the empty repr the chain display keys on to print real's innermost
+    # `Type 'Undefined' ...` record with `Origin: <unknown>` and no object
+    # line (see Executor#finalization_error_block_text, issue #2916).
+    private def undefined_storage_refusal : UndefinedVariableError
+      error = UndefinedVariableError.new("Error rendering template: Type 'Undefined' is unsupported for variable storage.")
+      error.storage_refusal_repr = ""
+      error
     end
 
     # The tolerant referee for the failing-chain-source rescue in
@@ -6999,9 +7055,10 @@ module Krikri
       # text - the carve-out inside #re_template_from_variable? - never
       # re-enters at all. Literal-origin leftovers (round 191) stay
       # verbatim, exactly like Jinja2.
+      sole_span = self.class.single_top_level_span?(text)
       result = expand_mustache_spans(text) do |inner|
         stripped = strip_span_if_needed(inner)
-        rendered = evaluate_stripped_span(stripped, strict, output, native, evaluator)
+        rendered = evaluate_stripped_span(stripped, strict, output, native, evaluator, sole_span)
         # Three reasons to stop at ONE rendering level and never re-scan
         # the span's output as another template level:
         # - re_template_from_variable? is false: the span did not resolve
