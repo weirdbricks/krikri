@@ -3,6 +3,7 @@ require "file_utils"
 require "../../src/krikri/variable_substitutor"
 require "../../src/krikri/variable_substitutor/jinja_renderer"
 require "../../src/krikri/krikri_jinja_filters"
+require "../../src/krikri/conditional_evaluator"
 
 # In real, a false else-less inline conditional is Jinja2's base Undefined
 # carrying the no-else hint (jinja2/compiler.py's cond_expr_undefined call).
@@ -97,6 +98,27 @@ describe "A stored variable holding a false else-less inline conditional (issue 
   it "keeps the bool filter's false result" do
     sub = stored_cond_expr_substitutor
     sub.substitute("{{ v | bool }}", strict: true).must_equal("False")
+  end
+end
+
+# The role niall_byrne.ansible_role_osx_defaults gates include_tasks on
+# `when: Configure_X | bool` where Configure_X is a role var holding a false
+# else-less inline conditional. Its chain-source strict probe re-renders that
+# stored value only to detect a missing name; the bool filter consumes the
+# Undefined and answers False (live-verified vs ansible-core 2.21.6, issue
+# #2939).
+describe "A stored else-less conditional consumed by a when filter (issue #2939)" do
+  it "lets bool consume the Undefined instead of refusing storage" do
+    vars = {"v" => JSON::Any.new("{{ Missing_Enabled if Missing_Enabled|default('')|length > 0 }}")}
+    Krikri::ConditionalEvaluator.evaluate("v | bool", vars, strict: true, raise_undefined: true).must_equal(false)
+  end
+
+  it "keeps the chain-source probe strict for a value bottoming out at a missing name" do
+    vars = {"v" => JSON::Any.new("{{ missing_name }}")}
+    error = assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
+      Krikri::ConditionalEvaluator.evaluate("v | bool", vars, strict: true, raise_undefined: true)
+    end
+    error.message.to_s.must_equal("'missing_name' is undefined")
   end
 end
 

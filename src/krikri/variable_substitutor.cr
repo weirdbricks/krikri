@@ -916,7 +916,15 @@ module Krikri
     # verbatim content, definitionally "defined".
     return if VarSubstitutor.unsafe_root?(vars, source)
     return if UnsafeValues.unsafe_text?(raw)
-    Krikri::VarSubstitutor.new(vars: vars).strict_render(raw)
+    # This probe only asks whether the chain source bottoms out at a missing
+    # name. It re-renders the variable's own STORED template text, not a
+    # whole-template storage write: a false else-less inline conditional is
+    # Jinja's Undefined handed to the first filter, which decides its own
+    # outcome (`| bool` warns and answers False), not a storage refusal
+    # (issue #2939).
+    VarSubstitutor.with_stored_value_render do
+      Krikri::VarSubstitutor.new(vars: vars).strict_render(raw)
+    end
   end
 
   # Jinja2/Ansible GLOBAL names (functions/constants, not variables) - a
