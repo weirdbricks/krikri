@@ -1,0 +1,9 @@
+# Issue #2901: a FLOW-style when: list pinned the conditional-failure
+# chain's "caused by" Origin at the sequence's `[` (column 13) where real
+# labels the failing clause's own item token (column 14). The issue's own
+# repro, adapted only to run against localhost.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="ran"
+      when: ["nope", false]

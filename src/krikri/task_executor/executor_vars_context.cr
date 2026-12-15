@@ -10,6 +10,7 @@ require "../jinja_host_context"
 require "../needle_lookup"
 require "../conditional_undefined_cause"
 require "../template_syntax_error_text"
+require "../flow_sequence_source"
 
 module Krikri
   class TaskExecutor
@@ -8964,6 +8965,16 @@ module Krikri
             cont_idx += 1
           end
           if first = first_cont
+            # The sequence can also OPEN on a continuation line (`when:`
+            # then `  ["a", false]`) - real still labels the failing item's
+            # own token there (live-verified vs 2.21.6).
+            first_line = lines[first[0]]
+            first_offset = first[1] - 1
+            if first_line[first_offset]? == '['
+              if item_pos = locate_flow_sequence_item(lines, first[0], first_offset, raw)
+                return item_pos
+              end
+            end
             folded = strip_yaml_node_properties(pieces.join(" "))
             # A quoted multi-line scalar keeps its quote characters in the
             # source lines while the parsed clause has none - the same
@@ -8976,10 +8987,50 @@ module Krikri
           end
           return nil
         end
-        column = line.size - line.lstrip.size + key.size + 1 + (rest.size - rest.lstrip.size) + 1
-        return {idx, column}
+        value_start = line.size - line.lstrip.size + key.size + 1 + (rest.size - rest.lstrip.size)
+        # A FLOW-sequence value (`when: ["nope", false]`) is ONE node in
+        # the source while real labels the failing clause's own item token
+        # - the value token this scan returns is the `[`, one column left
+        # of it (live-verified vs 2.21.6, issue #2901). An unreadable or
+        # unmatched flow sequence keeps the value token.
+        if rest.lstrip.starts_with?('[')
+          if item_pos = locate_flow_sequence_item(lines, idx, value_start, raw)
+            return item_pos
+          end
+        end
+        return {idx, value_start + 1}
       end
       nil
+    end
+
+    # The item token real reports for a failing clause of a FLOW-sequence
+    # conditional (`when: ["nope", false]`): the sequence's text runs from
+    # the value token to its closing bracket (YAML folds item line breaks
+    # to single spaces, so it can span lines) and the clause belongs to the
+    # first top-level item whose text matches it the way the folded-list
+    # branch matches its item lines - quote pairing and node properties
+    # included. nil when the text is unreadable or no item matches, so the
+    # caller keeps the value token.
+    private def locate_flow_sequence_item(lines : Array(String), key_idx : Int32, value_start : Int32, raw : String) : {Int32, Int32}?
+      target = raw.strip
+      FlowSequenceSource.items(lines, key_idx, value_start).each do |(line_idx, column, text)|
+        return {line_idx, column} if flow_conditional_clause_matches?(text, target)
+      end
+      nil
+    end
+
+    # Whether a flow item's source text is the failing clause: the parsed
+    # clause has already lost its YAML quote pairing, node properties and
+    # folded line breaks, so compare the item in that shape (only ONE
+    # matching quote pair may lose its quotes - a clause can legitimately
+    # END in a quote character, as the folded-list item scan notes).
+    private def flow_conditional_clause_matches?(item : String, target : String) : Bool
+      folded = strip_yaml_node_properties(item.strip.gsub(/\s+/, " ")).strip
+      return true if folded == target
+      quoted = folded.size >= 2 &&
+               (folded.starts_with?('"') && folded.ends_with?('"') ||
+                folded.starts_with?('\'') && folded.ends_with?('\''))
+      quoted && folded[1..-2] == target
     end
 
     # ansible-core 2.19 tracks each templated value's source origin
