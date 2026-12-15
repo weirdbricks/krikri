@@ -594,6 +594,51 @@ describe Krikri::RoleLoader do
     tasks.map(&.name).count("shared task").must_equal(2)
   end
 
+  # Issue #2944: a dependency's dedup identity is its OWN declared params
+  # only - ansible hashes Role#_get_hash_dict -> get_role_params() with no
+  # dep chain, which never folds in the declaring role's params. Two
+  # parents reached with different params therefore still share one
+  # identity for a dependency they declare identically, and real runs it
+  # once. The declaring role's params DO reach the dependency's variables
+  # (asserted below), they just do not split its identity.
+  it "gives a shared dependency one dedup identity when only its parents' params differ" do
+    build_role("shared_parentparams") { |role| role.tasks(<<-YAML) }
+      - name: shared task
+        ansible.builtin.debug:
+          msg: shared
+      YAML
+
+    build_role("mid_pp1") do |role|
+      role.tasks("- name: mid1 task\n  ansible.builtin.debug:\n    msg: mid1\n")
+      role.meta("dependencies:\n  - role: shared_parentparams\n    vars:\n      tag: C\n")
+    end
+
+    build_role("mid_pp2") do |role|
+      role.tasks("- name: mid2 task\n  ansible.builtin.debug:\n    msg: mid2\n")
+      role.meta("dependencies:\n  - role: shared_parentparams\n    vars:\n      tag: C\n")
+    end
+
+    build_role("top_pp") do |role|
+      role.tasks(<<-YAML)
+        - name: top task
+          ansible.builtin.debug:
+            msg: top
+        YAML
+      role.meta("dependencies:\n  - role: mid_pp1\n    vars:\n      midvar: uno\n  - role: mid_pp2\n    vars:\n      midvar: dos\n")
+    end
+
+    tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- top_pp"), fresh_play, roles_root)
+
+    shared_streams = tasks.select(&.name.==("shared task"))
+    shared_streams.size.must_equal(2)
+    shared_streams[0].role_dedup_key.must_equal(shared_streams[1].role_dedup_key)
+    shared_streams[0].role_occurrence_id.wont_equal(shared_streams[1].role_occurrence_id)
+    # Variable visibility is the half the identity must not disturb: each
+    # occurrence still sees the params of the parent that declared it.
+    shared_streams[0].role_vars.as(Hash(String, JSON::Any))["midvar"].as_s.must_equal("uno")
+    shared_streams[1].role_vars.as(Hash(String, JSON::Any))["midvar"].as_s.must_equal("dos")
+  end
+
   # Issue #2446 (naftulikay.vagrant-base): real turns every non-keyword key
   # of a role entry into a role PARAM and dedupes on the params, so
   # `- src: shared` and `- role: shared` - the same role, one entry

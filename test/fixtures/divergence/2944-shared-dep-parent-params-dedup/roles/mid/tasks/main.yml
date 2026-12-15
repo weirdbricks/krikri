@@ -1,0 +1,4 @@
+---
+- name: mid task
+  ansible.builtin.debug:
+    msg: mid ran

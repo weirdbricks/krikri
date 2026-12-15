@@ -1,0 +1,26 @@
+
+PLAY [test] ********************************************************************
+
+TASK [dep : dep task] **********************************************************
+ok: [localhost] => {
+    "msg": "dep tag=C"
+}
+
+TASK [mid : mid task] **********************************************************
+ok: [localhost] => {
+    "msg": "mid ran"
+}
+
+TASK [other : other task] ******************************************************
+ok: [localhost] => {
+    "msg": "other ran"
+}
+
+TASK [wrapper : wrapper task] **************************************************
+ok: [localhost] => {
+    "msg": "wrapper ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
