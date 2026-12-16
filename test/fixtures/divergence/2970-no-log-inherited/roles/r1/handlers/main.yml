@@ -1,0 +1,2 @@
+- name: h1
+  debug: msg=SECRET-rolehandler

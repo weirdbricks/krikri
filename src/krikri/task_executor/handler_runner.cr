@@ -39,6 +39,14 @@ module Krikri
     @flush_name_resolver : Proc(Task, Host, String)? = nil
     @flush_unusable_handlers : Set(Task)? = nil
 
+    # Resolves a handler's (possibly templated, possibly inherited) no_log:
+    # against the host's live vars.
+    property no_log_resolver : Proc(Task, Host, Bool)? = nil
+
+    private def handler_no_log?(handler : Task, host : Host) : Bool
+      (resolver = no_log_resolver) ? resolver.call(handler, host) : handler.no_log?
+    end
+
     def initialize(@handlers : Array(Task), @hosts : Array(Host))
       @notified_handlers = Hash(String, Set(String)).new
 
@@ -357,7 +365,7 @@ module Krikri
         in TaskDebugger::Outcome::Redo
           current = execute_callback.call(handler, host)
           ResultDisplay.display_result(host, current, diff_mode, ignore_errors: handler.ignore_errors?,
-            no_log: handler.no_log?, module_name: handler.module_name, source_task: handler)
+            no_log: handler_no_log?(handler, host), module_name: handler.module_name, source_task: handler)
           triggered = global ? TaskDebugger.globally_triggered?(current) : TaskDebugger.triggered?(setting, current)
           return unless triggered
         end
@@ -470,13 +478,8 @@ module Krikri
         # no_log: a handler is as capable of holding a secret as
         # any other task, and this is the non-looped handler's
         # own display path - the looped one goes through
-        # execute_handler_loop, which passes it too. This standalone
-        # HandlerRunner class has no live vars_context to re-resolve a
-        # templated no_log: against (unlike TaskExecutor's own call
-        # sites - see resolve_task_no_log there), so a templated value
-        # still falls back to the parse-time guess here specifically -
-        # same pre-existing gap as before this fix, not a regression.
-        ResultDisplay.display_result(host, result, diff_mode, ignore_errors: ignore_errors, no_log: handler.no_log?, module_name: handler.module_name, delegate_target: delegate_target, source_task: handler)
+        # execute_handler_loop, which passes it too.
+        ResultDisplay.display_result(host, result, diff_mode, ignore_errors: ignore_errors, no_log: handler_no_log?(handler, host), module_name: handler.module_name, delegate_target: delegate_target, source_task: handler)
         ResultDisplay.update_stats(stats, result, ignore_errors)
       end
     end

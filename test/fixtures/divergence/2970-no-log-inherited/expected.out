@@ -1,0 +1,247 @@
+No config file found; using defaults
+
+PLAY [localhost] ***************************************************************
+
+TASK [r1 : role debug] *********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [r1 : role cmd] ***********************************************************
+changed: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "shown"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+ok: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [debug] *******************************************************************
+skipping: [localhost] => (item=(censored due to no_log))  => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+skipping: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [command] *****************************************************************
+changed: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "reg.stdout": "secret-cmd"
+}
+
+TASK [imp debug] ***************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [imp nolog false] *********************************************************
+ok: [localhost] => {
+    "msg": "visible-imp"
+}
+
+TASK [imp loop] ****************************************************************
+ok: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+ok: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [imp in block] ************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inc.yml for localhost => (item=(censored due to no_log))
+
+TASK [inc debug] ***************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [inc loop] ****************************************************************
+changed: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+TASK [include_role : r2] *******************************************************
+included: r2 for localhost => (item=(censored due to no_log))
+
+TASK [dep : dep debug] *********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [r2 : r2 debug] ***********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [fail] ********************************************************************
+[ERROR]: Task failed: Action failed: oops
+Origin: <WORK>/playbook.yml:27:11
+
+25         name: r2
+26     - block:
+27         - fail: msg=oops
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:32:7
+
+30       always:
+31         - debug: msg=secret-always
+32     - command: /bin/false {{ item }}
+         ^ column 7
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+...ignoring
+
+TASK [copy] ********************************************************************
+changed: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+RUNNING HANDLER [r1 : h1] ******************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+RUNNING HANDLER [ph] ***********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+PLAY [localhost] ***************************************************************
+
+TASK [imp debug] ***************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [imp nolog false] *********************************************************
+ok: [localhost] => {
+    "msg": "visible-imp"
+}
+
+TASK [imp loop] ****************************************************************
+ok: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+ok: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [imp in block] ************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [dep : dep debug] *********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [r2 : r2 debug] ***********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inc.yml for localhost => (item=(censored due to no_log))
+
+TASK [inc debug] ***************************************************************
+ok: [localhost] => {
+    "msg": "SECRET-inc"
+}
+
+TASK [inc loop] ****************************************************************
+changed: [localhost] => (item=SECRET-l3) => {"ansible_loop_var": "item", "changed": true, "cmd": ["echo", "SECRET-l3"], "delta": "<TIME>", "end": "<TIME>", "item": "SECRET-l3", "msg": "", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "SECRET-l3", "stdout_lines": ["SECRET-l3"]}
+
+TASK [include_role : r1] *******************************************************
+included: r1 for localhost => (item=(censored due to no_log))
+
+TASK [r1 : role debug] *********************************************************
+ok: [localhost] => {
+    "msg": "SECRET-role"
+}
+
+TASK [r1 : role cmd] ***********************************************************
+changed: [localhost] => {"changed": true, "cmd": ["echo", "SECRET-rolecmd"], "delta": "<TIME>", "end": "<TIME>", "msg": "", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "SECRET-rolecmd", "stdout_lines": ["SECRET-rolecmd"]}
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inc.yml for localhost
+
+TASK [inc debug] ***************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [inc loop] ****************************************************************
+changed: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+TASK [include_role : r2] *******************************************************
+included: r2 for localhost
+
+TASK [r2 : r2 debug] ***********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inc.yml for localhost => (item=(censored due to no_log))
+
+TASK [inc debug] ***************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [inc loop] ****************************************************************
+changed: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+TASK [inc debug] ***************************************************************
+ok: [localhost] => {
+    "msg": "SECRET-inc"
+}
+
+TASK [inc loop] ****************************************************************
+changed: [localhost] => (item=SECRET-l3) => {"ansible_loop_var": "item", "changed": true, "cmd": ["echo", "SECRET-l3"], "delta": "<TIME>", "end": "<TIME>", "item": "SECRET-l3", "msg": "", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "SECRET-l3", "stdout_lines": ["SECRET-l3"]}
+
+TASK [inc debug] ***************************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [inc loop] ****************************************************************
+changed: [localhost] => (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "shown"
+}
+
+RUNNING HANDLER [r1 : h1] ******************************************************
+ok: [localhost] => {
+    "msg": "SECRET-rolehandler"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [r1 : role debug] *********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [r1 : role cmd] ***********************************************************
+changed: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+TASK [dep : dep debug] *********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+TASK [r2 : r2 debug] ***********************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+RUNNING HANDLER [r1 : h1] ******************************************************
+ok: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+PLAY [localhost] ***************************************************************
+
+TASK [r1 : role debug] *********************************************************
+ok: [localhost] => {
+    "msg": "SECRET-role"
+}
+
+TASK [r1 : role cmd] ***********************************************************
+changed: [localhost] => {"changed": true, "cmd": ["echo", "SECRET-rolecmd"], "delta": "<TIME>", "end": "<TIME>", "msg": "", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "SECRET-rolecmd", "stdout_lines": ["SECRET-rolecmd"]}
+
+TASK [inc debug] ***************************************************************
+ok: [localhost] => {
+    "msg": "SECRET-inc"
+}
+
+TASK [inc loop] ****************************************************************
+changed: [localhost] => (item=SECRET-l3) => {"ansible_loop_var": "item", "changed": true, "cmd": ["echo", "SECRET-l3"], "delta": "<TIME>", "end": "<TIME>", "item": "SECRET-l3", "msg": "", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "SECRET-l3", "stdout_lines": ["SECRET-l3"]}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "shown-blk"
+}
+
+RUNNING HANDLER [r1 : h1] ******************************************************
+ok: [localhost] => {
+    "msg": "SECRET-rolehandler"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=60   changed=14   unreachable=0    failed=0    skipped=1    rescued=1    ignored=1   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

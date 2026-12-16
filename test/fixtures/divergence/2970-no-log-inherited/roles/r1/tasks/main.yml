@@ -1,0 +1,5 @@
+- name: role debug
+  debug: msg=SECRET-role
+- name: role cmd
+  command: echo SECRET-rolecmd
+  notify: h1

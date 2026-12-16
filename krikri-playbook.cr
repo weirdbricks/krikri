@@ -1906,6 +1906,7 @@ playbook.plays.each_with_index do |play, _play_index|
       play_become_keyword_origins: play.become_keyword_origins,
       debugger: play.debugger,
       play_invalid_keywords: play.invalid_keywords,
+      play_no_log_scope: play.no_log_scope,
       playbook_file: playbook_file,
       play_source_file: play.source_file,
       play_source_line: play.source_line,

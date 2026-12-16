@@ -1,0 +1,17 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg={{ item }}
+      loop: [secret-a, secret-b]
+      no_log: true
+      notify: h
+      changed_when: true
+    - debug: msg={{ item.v }}
+      loop: [{v: secret-x, s: true}, {v: shown-y, s: false}]
+      no_log: "{{ item.s | default(true) }}"
+  handlers:
+    - name: h
+      debug: msg={{ item }}
+      loop: [secret-h]
+      no_log: true

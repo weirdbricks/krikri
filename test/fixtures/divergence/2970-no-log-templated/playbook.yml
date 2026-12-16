@@ -1,0 +1,38 @@
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    hide: true
+  no_log: "{{ hide }}"
+  tasks:
+    - debug: msg=secret-task
+    - include_tasks: inc.yml
+
+- hosts: localhost
+  gather_facts: false
+  vars:
+    hide: false
+  no_log: "{{ hide }}"
+  tasks:
+    - command: echo shown-cmd
+      notify: h
+    - debug: msg=shown-skip
+      when: false
+    - debug: msg={{ item }}
+      loop: [shown-l]
+      when: false
+    - block:
+        - fail: msg=shown-fail
+      rescue:
+        - debug: msg=shown-rescue
+  handlers:
+    - name: h
+      debug: msg=shown-handler
+
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - block:
+        - debug: msg={{ item.v }}
+          loop: [{v: secret-x, s: true}, {v: shown-y, s: false}]
+      no_log: "{{ item.s | default(true) }}"

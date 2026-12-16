@@ -182,7 +182,7 @@ module Krikri
         # `ignore_unreachable:` reaches this implicit task too (real's
         # setup task inherits every play keyword), so the report is
         # booked ok+ignored and the host stays in the play (issue #1680).
-        report_unreachable(nil, host, fresh_ssh_errors[host.name]? || @unreachable_ssh_errors[host.name]?, ignore: @play_ignore_unreachable)
+        report_unreachable(nil, host, fresh_ssh_errors[host.name]? || @unreachable_ssh_errors[host.name]?, no_log: gather_no_log?(host), ignore: @play_ignore_unreachable)
         # An ignored unreachable never enters ansible's `_unreachable_hosts`,
         # so later tasks and plays must retry the connection rather than
         # repeat this result - drop the host from the run-scoped set the
@@ -204,7 +204,7 @@ module Krikri
             # host's line (`host | SUCCESS => {...facts...}`, live-
             # verified) - the default callback's bare `ok: [host]` is not
             # what oneline prints.
-            Krikri::Oneline.display_result(host, facts_result, module_name: "setup")
+            Krikri::Oneline.display_result(host, facts_result, module_name: "setup", no_log: gather_no_log?(host))
           else
             puts "ok: [#{host.name}]".colorize(:green)
           end
@@ -228,7 +228,9 @@ module Krikri
             # (live-verified vs 2.21.6, issue #2898).
             message = "Task failed: #{missing_message}"
             ErrorBlock.emit(ErrorBlock::Node.new(message))
-            puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => message}.to_json))}".colorize(:red)
+            puts_gather_fatal(host, "#{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => message}.to_json))}")
+          elsif (undefined = @facts_no_log_failures[host.name]?) && undefined.message == error_message
+            report_gather_no_log_undefined(host, undefined)
           elsif (value_failure = @facts_keyword_value_failures[host.name]?) && value_failure[0].message == error_message
             report_gather_keyword_failure(host, value_failure[0], value_failure[1])
           elsif missing = @facts_interpreter_missing[host.name]?
@@ -241,7 +243,11 @@ module Krikri
             report_lines = Krikri::FactsGatherer.interpreter_missing_report(host.name, interp, host.connection_host, remote, dash_shell).split("\n")
             fatal_line = report_lines.pop
             report_lines.each { |line| puts line }
-            puts fatal_line.colorize(:red)
+            if gather_no_log?(host)
+              puts_gather_fatal(host, "")
+            else
+              puts fatal_line.colorize(:red)
+            end
           elsif (play_become_failure = gather_play_become_failure_message) && play_become_failure == error_message
             # The implicit task has no source position of its own, so real
             # prints the bare "Task failed." segment, then the keyword and
@@ -253,7 +259,7 @@ module Krikri
                 ErrorBlock::Node.new("Error processing keyword 'become'.", source_context: origin)
                   .with_chain(ErrorBlock::DIRECT_CAUSE, true,
                     ErrorBlock::Node.new("The value '#{@play_become_invalid}' could not be converted to 'bool'.", source_context: origin))))
-            puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => play_become_failure}.to_json))}".colorize(:red)
+            puts_gather_fatal(host, "#{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => play_become_failure}.to_json))}")
           elsif (keyword_failure = @facts_connection_keyword_failures[host.name]?) && keyword_failure.message == error_message
             # ansible's PlayContext post-validation failure: the implicit
             # task has no source position of its own, so the collapsed
@@ -264,7 +270,7 @@ module Krikri
               .with_chain(ErrorBlock::DIRECT_CAUSE, true,
                 ErrorBlock::Node.new("Error processing keyword '#{keyword_failure.keyword}': #{keyword_failure.conversion}",
                   source_context: keyword_failure.origin)))
-            puts "fatal: [#{host.name}]: FAILED! => #{keyword_failure_message_json(keyword_failure)}".colorize(:red)
+            puts_gather_fatal(host, "#{keyword_failure_message_json(keyword_failure)}")
           elsif (port_failure = @facts_port_failures[host.name]?) && error_message && error_message == TaskKeywordError.message_for("port", "The value #{port_failure} could not be converted to 'int'.")
             # Like become:, the implicit task has no source position of its
             # own, so the outer "Task failed." link is bare and the keyword
@@ -275,7 +281,7 @@ module Krikri
                 ErrorBlock::Node.new("Error processing keyword 'port'.", source_context: origin)
                   .with_chain(ErrorBlock::DIRECT_CAUSE, true,
                     ErrorBlock::Node.new("The value #{port_failure} could not be converted to 'int'.", source_context: origin))))
-            puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => error_message}.to_json))}".colorize(:red)
+            puts_gather_fatal(host, "#{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => error_message}.to_json))}")
           elsif error_message && error_message.includes?(PluginManager::BECOME_METHOD_EMPTY)
             # The become-method failure dies in real's task executor
             # (become_loader's ValueError) before any module runs: the
@@ -288,14 +294,14 @@ module Krikri
             # become method failure condition.
             ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
               .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(PluginManager::BECOME_METHOD_EMPTY)))
-            puts "fatal: [#{host.name}]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: #{PluginManager::BECOME_METHOD_EMPTY}\"}".colorize(:red)
+            puts_gather_fatal(host, "{\"changed\": false, \"msg\": \"Task failed: #{PluginManager::BECOME_METHOD_EMPTY}\"}")
           elsif error_message && gather_become_failure_message?(error_message)
             # A local gather whose sudo refuses before the setup module runs
             # is real's connection-level become failure: one collapsed
             # "Task failed." segment and the standard fatal line (the
             # implicit task has no source position of its own).
             ErrorBlock.emit(ErrorBlock::Node.new(error_message))
-            puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => error_message}.to_json))}".colorize(:red)
+            puts_gather_fatal(host, "#{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => error_message}.to_json))}")
           elsif error_message && gather_resolution_failure_message?(error_message)
             # Ansible's gather-time connection/shell-plugin resolution
             # failure is a plain one-line [ERROR] with no Origin and no
@@ -305,10 +311,14 @@ module Krikri
             # for an unknown ansible_shell_type) - not the generic
             # "failed: / Error gathering facts:" pair.
             ErrorBlock.emit(ErrorBlock::Node.new(error_message))
-            puts "fatal: [#{host.name}]: FAILED! => {\"changed\": false, \"msg\": \"#{error_message}\"}".colorize(:red)
+            puts_gather_fatal(host, "{\"changed\": false, \"msg\": \"#{error_message}\"}")
           else
-            puts "failed: [#{host.name}]".colorize(:red)
-            puts "  Error gathering facts: #{error_message}".colorize(:red)
+            if gather_no_log?(host)
+              puts_gather_fatal(host, "")
+            else
+              puts "failed: [#{host.name}]".colorize(:red)
+              puts "  Error gathering facts: #{error_message}".colorize(:red)
+            end
           end
           @results[host.name]["failed"] += 1
           # A failed implicit setup halts the host like any failed task -
@@ -449,6 +459,35 @@ module Krikri
       rescue
         {nil, nil}
       end
+    end
+
+    # The implicit Gathering Facts task as far as no_log: is concerned: it
+    # inherits the play's value like any task (issue #2970).
+    private def gather_no_log_task : Task?
+      return nil unless scope = @play_no_log_scope
+      task = Task.new("Gathering Facts", "gather_facts")
+      scope.apply(task)
+      task
+    end
+
+    private def gather_no_log?(host : Host) : Bool
+      return false unless task = gather_no_log_task
+      resolve_task_no_log(task, gather_connection_var_layers(host)[0])
+    end
+
+    private def puts_gather_fatal(host : Host, dump : String) : Nil
+      if gather_no_log?(host)
+        dump = %({"censored": #{ResultDisplay::NO_LOG_CENSORED_MESSAGE.to_json}, "changed": false})
+      end
+      puts "fatal: [#{host.name}]: FAILED! => #{dump}".colorize(:red)
+    end
+
+    private def report_gather_no_log_undefined(host : Host, error : TaskKeywordError) : Nil
+      origin = gather_no_log_task.try { |task| keyword_value_origin(task, "no_log") }
+      cause_msg = ResultDisplay.emit_no_log_undefined_warning(origin, error.conversion)
+      ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
+        .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(cause_msg, source_context: origin)))
+      puts_gather_fatal(host, "")
     end
 
     # The first of *keywords* the play wrote with a value real refuses,
@@ -673,6 +712,11 @@ module Krikri
       # no_log:/check_mode:/diff: are post-validated before become:.
       if message = gather_play_keyword_failure(host, {"no_log", "check_mode", "diff"})
         return {false, message, false}
+      end
+
+      if (no_log_task = gather_no_log_task) && (error = no_log_keyword_error(no_log_task, vars_context))
+        @facts_no_log_failures[host.name] = error
+        return {false, error.message, false}
       end
 
       if play_become_failure_message = gather_play_become_failure_message

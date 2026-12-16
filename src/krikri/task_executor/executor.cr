@@ -153,6 +153,9 @@ module Krikri
     # int conversion refuses, for the same report shape.
     @facts_port_failures = {} of String => String
     @facts_keyword_value_failures = {} of String => {TaskKeywordError, InheritedKeyword}
+    # Hosts whose implicit gather failed on a templated no_log: that names
+    # an undefined variable.
+    @facts_no_log_failures = {} of String => TaskKeywordError
     # Per-host unresolvable fact-module names from the gather_facts
     # action's FACTS_MODULES resolution (issue #2898): the report prints
     # real's collapsed "The module <name> was not found in configured
@@ -668,6 +671,9 @@ module Krikri
       # See Play#invalid_keywords: the implicit Gathering Facts task
       # inherits the play's own values and fails on them like any task.
       @play_invalid_keywords = Hash(String, InheritedKeyword).new,
+      # See Play#no_log_scope - the implicit Gathering Facts task inherits
+      # the play's no_log like any task (issue #2970).
+      @play_no_log_scope : NoLogScope? = nil,
       # The playbook FILE path (not just #playbook_dir) - Ansible's
       # task-arg templating failures embed the offending task's source
       # location from the playbook YAML (see
@@ -806,6 +812,9 @@ module Krikri
 
       # Initialize handler runner
       @handler_runner = HandlerRunner.new(@handlers, @hosts)
+      @handler_runner.no_log_resolver = ->(handler : Task, host : Host) : Bool {
+        resolve_task_no_log(handler, build_vars_context(handler, host))
+      }
       # Real's free strategy dequeues handler tasks through the same loop
       # that refuses BYPASS_HOST_LOOP actions, so a pause:/add_host:
       # handler aborts the run exactly like a regular task does - before

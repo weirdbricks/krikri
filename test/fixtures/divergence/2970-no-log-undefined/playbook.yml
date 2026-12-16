@@ -1,0 +1,40 @@
+---
+- hosts: h1
+  gather_facts: false
+  no_log: "{{ nope }}"
+  tasks:
+    - debug: msg=secret-task
+      ignore_errors: true
+    - debug: msg=secret-skip
+      when: false
+    - debug: msg=secret-loop
+      loop: [a]
+      ignore_errors: true
+    - include_tasks: inc.yml
+      ignore_errors: true
+    - command: echo secret
+      ignore_errors: true
+
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - debug: msg=secret-skip
+      when: false
+      no_log: "{{ nope_task }}"
+    - debug: msg=secret-skip
+      when: false
+      loop: [a]
+      no_log: "{{ nope_loop }}"
+
+- hosts: all
+  gather_facts: false
+  tasks:
+    - debug: msg=per-host
+      no_log: "{{ hide }}"
+    - debug: msg=next
+
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - import_tasks: inc.yml
+      no_log: "{{ nope_import }}"

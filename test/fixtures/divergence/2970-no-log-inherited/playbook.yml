@@ -1,0 +1,94 @@
+---
+# Play-level no_log: reaches every child, handlers and roles included.
+- hosts: localhost
+  gather_facts: false
+  no_log: true
+  roles:
+    - r1
+  tasks:
+    - debug: msg=secret-task
+    - debug: msg=shown
+      no_log: false
+    - debug: msg={{ item }}
+      loop: [secret-a, secret-b]
+    - debug: msg={{ item }}
+      loop: [secret-c]
+      when: false
+    - command: echo secret-cmd
+      register: reg
+      notify: ph
+    - debug: var=reg.stdout
+      no_log: false
+    - import_tasks: imp.yml
+    - include_tasks: inc.yml
+    - include_role:
+        name: r2
+    - block:
+        - fail: msg=oops
+      rescue:
+        - debug: var=ansible_failed_result
+      always:
+        - debug: msg=secret-always
+    - command: /bin/false {{ item }}
+      loop: [secret-d]
+      ignore_errors: true
+    - copy:
+        content: "secret-diff\n"
+        dest: "{{ playbook_dir }}/out.txt"
+  handlers:
+    - name: ph
+      debug: msg=secret-handler
+
+# The same keyword on import and include lines. An include statement's own
+# value censors only its own line; apply: reaches the loaded tasks.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - import_tasks: imp.yml
+      no_log: true
+    - import_role:
+        name: r2
+      no_log: true
+    - include_tasks: inc.yml
+      no_log: true
+    - include_role:
+        name: r1
+      no_log: true
+    - include_tasks:
+        file: inc.yml
+        apply:
+          no_log: true
+    - include_role:
+        name: r2
+        apply:
+          no_log: true
+    - block:
+        - include_tasks: inc.yml
+        - import_tasks: inc.yml
+          no_log: false
+        - import_tasks: inc.yml
+      no_log: true
+    - debug: msg=shown
+
+# A roles: entry's value covers the role, its dependencies and handlers.
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - role: r1
+      no_log: true
+    - role: r2
+      no_log: true
+
+# A nearer no_log: false wins.
+- hosts: localhost
+  gather_facts: false
+  no_log: true
+  roles:
+    - role: r1
+      no_log: false
+  tasks:
+    - import_tasks: inc.yml
+      no_log: false
+    - block:
+        - debug: msg=shown-blk
+      no_log: false

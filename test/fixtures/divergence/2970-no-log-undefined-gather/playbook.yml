@@ -1,0 +1,5 @@
+---
+- hosts: localhost
+  no_log: "{{ nope }}"
+  tasks:
+    - debug: msg=secret-task
