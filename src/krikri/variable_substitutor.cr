@@ -7282,7 +7282,7 @@ module Krikri
               (expression_uses_unsafe_root?(stripped) || UnsafeValues.contains_unsafe?(rendered))
           end
         if unsafe_derived
-          UnsafeValues.mark_unsafe(rendered)
+          UnsafeValues.mark_unsafe_output(rendered, stripped)
         end
         if re_templates && !unsafe_derived
           # A span rooted at `hostvars[<other host>]` re-renders its own
