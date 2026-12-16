@@ -782,6 +782,9 @@ module Krikri
     # solr_standalone's sha512 fetch).
     property loop_lookup_plugin : String?
     property loop_lookup_terms : Array(JSON::Any)?
+    # The keyword's value was not a YAML sequence: only then does a list the
+    # term resolves to supply the lookup's terms itself.
+    property? loop_lookup_scalar : Bool = false
     # loop_control.loop_var - the variable name the loop item is exposed
     # under (Ansible default "item"). Roles like dev-sec os_hardening set
     # `loop_control: { loop_var: mount }` so an include_tasks/loop can refer
@@ -1424,6 +1427,7 @@ module Krikri
       @loop_subelements_literal = nil
       @loop_subelements_terms = nil
       @loop_subelements_scalar = false
+      @loop_lookup_scalar = false
       @loop_var = nil
       @index_var = nil
       @until_condition = nil
@@ -6531,10 +6535,10 @@ module Krikri
     # machinery treats ANY with_-prefixed key as a legacy loop keyword, so
     # an unknown-looking one is still a loop over that lookup plugin's
     # result, not a module param. A scalar value is one lookup term; a
-    # YAML sequence is one term PER ELEMENT (Ansible's
-    # listify_lookup_plugin_terms flattens a list term one level into the
-    # terms list).
-    private def self.find_generic_lookup_loop(task_hash : Hash(YAML::Any, YAML::Any)) : {String, Array(JSON::Any)}?
+    # YAML sequence is one term PER ELEMENT, and an element that resolves to
+    # a list stays that one term (Task._get_loop_items). The third member of
+    # the result marks the scalar form.
+    private def self.find_generic_lookup_loop(task_hash : Hash(YAML::Any, YAML::Any)) : {String, Array(JSON::Any), Bool}?
       task_hash.each do |key, value|
         key_str = key.to_s
         next unless key_str.starts_with?("with_")
@@ -6544,12 +6548,10 @@ module Krikri
           .sub(/^ansible\.builtin\./, "")
           .sub(/^ansible\.legacy\./, "")
           .sub(/^community\.general\./, "")
-        terms = if arr = value.as_a?
-                  arr.map { |item| JSON.parse(item.to_json) }
-                else
-                  [JSON.parse(value.to_json)]
-                end
-        return {plugin, terms}
+        if arr = value.as_a?
+          return {plugin, arr.map { |item| JSON.parse(item.to_json) }, false}
+        end
+        return {plugin, [JSON.parse(value.to_json)], true}
       end
       nil
     end
@@ -7786,6 +7788,7 @@ module Krikri
         # variable unbound.
         task.loop_lookup_plugin = generic_lookup[0]
         task.loop_lookup_terms = generic_lookup[1]
+        task.loop_lookup_scalar = generic_lookup[2]
       end
 
       # loop_control.loop_var - exposes the loop item under a custom name
@@ -9314,6 +9317,7 @@ module Krikri
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
         task.loop_lookup_plugin = generic_lookup[0]
         task.loop_lookup_terms = generic_lookup[1]
+        task.loop_lookup_scalar = generic_lookup[2]
       end
 
       # loop_control.loop_var - exposes the loop item under a custom
@@ -11844,6 +11848,7 @@ module Krikri
         # the loop:/with_items: forms above.
         task.loop_lookup_plugin = generic_lookup[0]
         task.loop_lookup_terms = generic_lookup[1]
+        task.loop_lookup_scalar = generic_lookup[2]
       end
 
       # loop_control.loop_var - expose each item under the custom name
@@ -12431,6 +12436,7 @@ module Krikri
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
         task.loop_lookup_plugin = generic_lookup[0]
         task.loop_lookup_terms = generic_lookup[1]
+        task.loop_lookup_scalar = generic_lookup[2]
       end
 
       # loop_control on the include/role statement itself: the same

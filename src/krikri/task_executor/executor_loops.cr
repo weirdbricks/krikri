@@ -871,20 +871,11 @@ module Krikri
       # `lookup('pipe', ...)` on the controller; Ansible passes terms as
       # data. Jinja markers left in a rendered term are data, so they are
       # registered as unsafe text and never rendered again.
-      terms = raw_terms.flat_map do |term|
-        str = term.as_s?
-        next [term] unless str && str.includes?("{{")
-        stripped = str.strip
-        if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
-          # Whole-expression term: native value, a list splices one level
-          # (real listify_lookup_plugin_terms).
-          value = VariableSubstitutor::ExpressionEvaluator.new(vars_context).evaluate_structured(stripped[2..-3].strip)
-          raise UndefinedVariableError.new(Krikri.strict_undefined_message(stripped[2..-3].strip, vars_context)) unless value
-          value.as_a? || [value]
-        else
-          [JSON::Any.new(VarSubstitutor.new(vars: vars_context).substitute(str, strict: true))]
-        end
-      end
+      terms = raw_terms.map { |term| loop_lookup_term_value(term, vars_context) }
+      # `with_x: "{{ some_list }}"` IS the term list; the same template as a
+      # sequence element is one list term, which is what random_choice picks
+      # whole and cartesian multiplies (issue #2754).
+      terms = terms.first.as_a? || terms if task.loop_lookup_scalar?
 
       term_context = vars_context.dup
       arguments = terms.map_with_index do |term, index|
@@ -939,6 +930,28 @@ module Krikri
           "The lookup plugin '#{plugin}' failed or is not available for this loop source")
       end
       result.as_a? || [result]
+    end
+
+    # One `with_<lookup>:` term as real templates it: containers are templated
+    # all the way down, a whole-expression string keeps its native value, any
+    # other template renders as text.
+    private def loop_lookup_term_value(term : JSON::Any, vars_context : Hash(String, JSON::Any)) : JSON::Any
+      if list = term.as_a?
+        return JSON::Any.new(list.map { |item| loop_lookup_term_value(item, vars_context) })
+      end
+      if hash = term.as_h?
+        return JSON::Any.new(hash.transform_values { |item| loop_lookup_term_value(item, vars_context) })
+      end
+      str = term.as_s?
+      return term unless str && str.includes?("{{")
+      stripped = str.strip
+      if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+        bare = stripped[2..-3].strip
+        value = VariableSubstitutor::ExpressionEvaluator.new(vars_context).evaluate_structured(bare)
+        raise UndefinedVariableError.new(Krikri.strict_undefined_message(bare, vars_context)) unless value
+        return value
+      end
+      JSON::Any.new(VarSubstitutor.new(vars: vars_context).substitute(str, strict: true))
     end
 
     # with_community.general.filetree: resolve each raw source string

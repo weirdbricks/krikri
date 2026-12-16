@@ -1,0 +1,38 @@
+# A with_<lookup>: sequence hands each element to the plugin as ONE term, so a
+# templated list element stays a list (issue #2754). Only a scalar value
+# supplies the terms from the list it resolves to. Every random_choice here has
+# a single possible answer.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    one: only
+    solo: [only]
+    pair: [one, two]
+    letters: [a, b]
+  tasks:
+    - name: a templated list element is one choice
+      ansible.builtin.debug:
+        var: item
+      with_random_choice:
+        - "{{ pair }}"
+    - name: a scalar source supplies the terms
+      ansible.builtin.debug:
+        var: item
+      with_random_choice: "{{ solo }}"
+    - name: templates nested in a term are rendered
+      ansible.builtin.debug:
+        var: item
+      with_random_choice:
+        - ["{{ one }}", two]
+    - name: cartesian multiplies templated list elements
+      ansible.builtin.debug:
+        var: item
+      with_community.general.cartesian:
+        - "{{ pair }}"
+        - "{{ letters }}"
+    - name: multiple terms through lookup and query
+      ansible.builtin.debug:
+        msg:
+          - "{{ lookup('ansible.builtin.random_choice', pair, pair) }}"
+          - "{{ query('ansible.builtin.random_choice', pair, pair) }}"
+          - "{{ query('ansible.builtin.random_choice', []) }}"
