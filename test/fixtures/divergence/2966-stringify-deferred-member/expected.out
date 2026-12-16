@@ -1,0 +1,563 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [msg 0] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     BOOT: "{{ defaults_bo | combine({}) }}"
+ 9   tasks:
+10     - name: msg 0
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   tasks:
+10     - name: msg 0
+11       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: msg 0
+11       debug:
+12         msg: "{{ u.values() | list | string }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 1] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         msg: "{{ u.values() | list | string }}"
+13       ignore_errors: true
+14     - name: msg 1
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14     - name: msg 1
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: msg 1
+15       debug:
+16         msg: "{{ u.values() | list | to_yaml }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 2] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         msg: "{{ u.values() | list | to_yaml }}"
+17       ignore_errors: true
+18     - name: msg 2
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18     - name: msg 2
+19       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:20:14
+
+18     - name: msg 2
+19       debug:
+20         msg: "{{ u.values() | list | to_nice_json }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 3] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20         msg: "{{ u.values() | list | to_nice_json }}"
+21       ignore_errors: true
+22     - name: msg 3
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22     - name: msg 3
+23       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:24:14
+
+22     - name: msg 3
+23       debug:
+24         msg: "{{ u | string }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 4] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24         msg: "{{ u | string }}"
+25       ignore_errors: true
+26     - name: msg 4
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26     - name: msg 4
+27       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:28:14
+
+26     - name: msg 4
+27       debug:
+28         msg: "{{ u | dict2items | string }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 5] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28         msg: "{{ u | dict2items | string }}"
+29       ignore_errors: true
+30     - name: msg 5
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29       ignore_errors: true
+30     - name: msg 5
+31       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:32:14
+
+30     - name: msg 5
+31       debug:
+32         msg: "{{ u | pprint }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 6] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32         msg: "{{ u | pprint }}"
+33       ignore_errors: true
+34     - name: msg 6
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       ignore_errors: true
+34     - name: msg 6
+35       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:36:14
+
+34     - name: msg 6
+35       debug:
+36         msg: "{{ '%s' | format(u) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 7] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36         msg: "{{ '%s' | format(u) }}"
+37       ignore_errors: true
+38     - name: msg 7
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38     - name: msg 7
+39       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:40:14
+
+38     - name: msg 7
+39       debug:
+40         msg: "{{ u | upper }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 8] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:42:7
+
+40         msg: "{{ u | upper }}"
+41       ignore_errors: true
+42     - name: msg 8
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41       ignore_errors: true
+42     - name: msg 8
+43       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:44:14
+
+42     - name: msg 8
+43       debug:
+44         msg: "{{ u | b64encode }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:18
+
+4   gather_facts: false
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+                   ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg 9] *******************************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [msg 10] ******************************************************************
+ok: [localhost] => {
+    "msg": "1"
+}
+
+TASK [msg 11] ******************************************************************
+ok: [localhost] => {
+    "msg": "['a', 'b']"
+}
+
+TASK [when 0] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:58:7
+
+56         msg: "{{ u.keys() | list | string }}"
+57       ignore_errors: true
+58     - name: when 0
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional.
+Origin: <WORK>/playbook.yml:61:13
+
+59       debug:
+60         msg: ran
+61       when: BOOT | string | length > 0
+               ^ column 13
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:7:46
+
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+7     defaults_bo: {install: true, ssh: {port: "{{ nope }}"}}
+                                               ^ column 46
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [when 1] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:63:7
+
+61       when: BOOT | string | length > 0
+62       ignore_errors: true
+63     - name: when 1
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional.
+Origin: <WORK>/playbook.yml:66:13
+
+64       debug:
+65         msg: ran
+66       when: BOOT | to_yaml | length > 0
+               ^ column 13
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:7:46
+
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+7     defaults_bo: {install: true, ssh: {port: "{{ nope }}"}}
+                                               ^ column 46
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [when 2] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:68:7
+
+66       when: BOOT | to_yaml | length > 0
+67       ignore_errors: true
+68     - name: when 2
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional.
+Origin: <WORK>/playbook.yml:71:13
+
+69       debug:
+70         msg: ran
+71       when: BOOT | to_nice_json | length > 0
+               ^ column 13
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:7:46
+
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+7     defaults_bo: {install: true, ssh: {port: "{{ nope }}"}}
+                                               ^ column 46
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [when 3] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:73:7
+
+71       when: BOOT | to_nice_json | length > 0
+72       ignore_errors: true
+73     - name: when 3
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional.
+Origin: <WORK>/playbook.yml:76:13
+
+74       debug:
+75         msg: ran
+76       when: defaults_bo | string | length > 0
+               ^ column 13
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:7:46
+
+5   vars:
+6     u: {a: 1, b: "{{ nope }}"}
+7     defaults_bo: {install: true, ssh: {port: "{{ nope }}"}}
+                                               ^ column 46
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [when 4] ******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [when 5] ******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=18   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=13  
+

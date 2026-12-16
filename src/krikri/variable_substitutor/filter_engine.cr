@@ -202,6 +202,15 @@ module Krikri
       # produced - is finished text: ansible-core renders a lazy member
       # once and never re-templates the produced output, so it passes
       # through verbatim even when it contains `{{` (issue #2933).
+      # Filters that turn a whole container into text, so they read every
+      # member of it (#2966). Shared with the engine's own registrations.
+      STRINGIFYING_FILTERS = %w(
+        string upper lower capitalize title trim replace center format
+        regex_replace urlencode pprint tojson to_json to_nice_json to_yaml
+        to_nice_yaml b64encode hash checksum md5 sha1 to_uuid quote comment
+        escape e forceescape wordcount truncate
+      )
+
       private def strict_render_deferred_leaves(value : JSON::Any) : JSON::Any
         return value unless value.raw.is_a?(Array) || value.raw.is_a?(Hash)
         return value if chain_root_unsafe?

@@ -345,7 +345,7 @@ module Krikri
     # inofix.yapkg's `yapkg_names` value under `when: yapkg_names is
     # iterable`).
     def self.operand_type_message?(message : String) : Bool
-      message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary )/)
+      message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary |argument of type )/)
     end
 
     def template_text : String
@@ -3166,17 +3166,25 @@ module Krikri
     # (`{{ n.ok }}` next to the undefined `a`) stays raw-text-free and
     # succeeds. One scope layer per strict span / structured evaluation.
     @@deferred_leaf_scopes = {} of Fiber => Array(Hash(String, String))
+    @@deferred_leaf_expressions = {} of Fiber => Array(String?)
 
-    def self.enter_deferred_leaf_scope : Nil
+    # *expression* is the template text the operation evaluates, when the
+    # caller has it: see #deferred_leaf_message.
+    def self.enter_deferred_leaf_scope(expression : String? = nil) : Nil
       fiber = Fiber.current
       (@@deferred_leaf_scopes[fiber] ||= Array(Hash(String, String)).new) << Hash(String, String).new
+      (@@deferred_leaf_expressions[fiber] ||= Array(String?).new) << expression
     end
 
     def self.exit_deferred_leaf_scope : Nil
       fiber = Fiber.current
       if stack = @@deferred_leaf_scopes[fiber]?
         stack.pop?
-        @@deferred_leaf_scopes.delete(fiber) if stack.empty?
+        @@deferred_leaf_expressions[fiber]?.try(&.pop?)
+        if stack.empty?
+          @@deferred_leaf_scopes.delete(fiber)
+          @@deferred_leaf_expressions.delete(fiber)
+        end
       end
     end
 
@@ -3192,11 +3200,23 @@ module Krikri
     def self.deferred_leaf_message(raw : String) : String?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
       stack.reverse_each do |scope|
-        if message = scope[raw]?
-          return message
-        end
+        next unless message = scope[raw]?
+        # A `'{{ nope }}'` literal the expression writes reads the same as the
+        # deferred leaf; only the leaf's own String object is then the leaf
+        # (#2965).
+        return nil if literal_in_scope?(raw) && !scope.each_key.any?(&.same?(raw))
+        return message
       end
       nil
+    end
+
+    private def self.literal_in_scope?(raw : String) : Bool
+      return false unless expressions = @@deferred_leaf_expressions[Fiber.current]?
+      expressions.any? { |expression| expression && quoted_literal_of?(expression, raw) }
+    end
+
+    private def self.quoted_literal_of?(expression : String, raw : String) : Bool
+      expression.includes?("'#{raw}'") || expression.includes?("\"#{raw}\"")
     end
 
     # Brackets *block* with a deferred-leaf scope when one is not already
@@ -3205,9 +3225,9 @@ module Krikri
     # leaves its container walk deferred recorded for a whole-structure
     # consumer later in the chain. Reusing an active scope keeps that
     # scope's own deferred_leaf_leak check complete.
-    def self.with_deferred_leaf_scope(& : -> T) : T forall T
+    def self.with_deferred_leaf_scope(expression : String? = nil, & : -> T) : T forall T
       return yield if @@deferred_leaf_scopes[Fiber.current]?
-      enter_deferred_leaf_scope
+      enter_deferred_leaf_scope(expression)
       begin
         yield
       ensure
@@ -3231,10 +3251,15 @@ module Krikri
     # untouched (the `BOOTSTRAP` dict that the when: merely indexes into,
     # issue #422), and only an UNQUOTED occurrence means the leaf's text
     # was combined into a scalar result.
-    def self.deferred_leaf_leak(rendered : String) : String?
+    #
+    # A leaf whose text *expression* writes as a quoted literal of its own is
+    # left to the read that consumes it: the output text cannot tell the two
+    # apart.
+    def self.deferred_leaf_leak(rendered : String, expression : String) : String?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
       return nil unless rendered.includes?("{{") || rendered.includes?("{%") || rendered.includes?("{#")
       stack.last.each do |raw, message|
+        next if quoted_literal_of?(expression, raw)
         search_from = 0
         while idx = rendered.index(raw, search_from)
           before = idx > 0 ? rendered[idx - 1] : nil
@@ -6401,7 +6426,7 @@ module Krikri
     private def evaluate_structured_strict_body(expr : String) : JSON::Any?
       signal_before = KrikriJinja.miss_count
       self.class.enter_strict_span
-      self.class.enter_deferred_leaf_scope
+      self.class.enter_deferred_leaf_scope(expr)
       value = begin
         VariableSubstitutor::ExpressionEvaluator.new(@vars).evaluate_structured(expr)
       rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
@@ -6425,7 +6450,7 @@ module Krikri
       # ansible-core's render-on-access (issue #422: `{{ n.a ~ 'x' }}` on
       # `n: {a: "{{ nosuch }}"}` fails with 'nosuch' is undefined, while
       # `{{ n.ok }}` next to it succeeds).
-      if (leak = self.class.deferred_leaf_leak(value.try(&.to_s) || ""))
+      if (leak = self.class.deferred_leaf_leak(value.try(&.to_s) || "", expr))
         raise UndefinedVariableError.new(leak)
       end
       value
@@ -6737,7 +6762,7 @@ module Krikri
       if native && (nv = native_scalar(stripped, evaluator))
         nv
       elsif strict
-        self.class.enter_deferred_leaf_scope
+        self.class.enter_deferred_leaf_scope(stripped)
         begin
           # Strict span (module-arg finalization, `when:`, set_fact, loop
           # sources, ...): the lenient evaluation below is UNCHANGED - its
@@ -6838,7 +6863,7 @@ module Krikri
               raise RenderExpressionError.new(e.message || "expression failed")
             end
           end
-          if (leak = self.class.deferred_leaf_leak(rendered))
+          if (leak = self.class.deferred_leaf_leak(rendered, stripped))
             # The span read a deferred container leaf: its raw template text
             # came through into the output, so ansible-core renders it
             # strictly at that read and fails with the innermost missing
@@ -7282,7 +7307,7 @@ module Krikri
               (expression_uses_unsafe_root?(stripped) || UnsafeValues.contains_unsafe?(rendered))
           end
         if unsafe_derived
-          UnsafeValues.mark_unsafe(rendered)
+          UnsafeValues.mark_unsafe_output(rendered, stripped)
         end
         if re_templates && !unsafe_derived
           # A span rooted at `hostvars[<other host>]` re-renders its own

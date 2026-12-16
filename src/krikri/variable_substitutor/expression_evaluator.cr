@@ -1,5 +1,6 @@
 require "json"
 require "../unsafe_values"
+require "../test_precedence"
 require "../plugin_failure"
 require "../no_else_undefined"
 require "base64"
@@ -392,6 +393,8 @@ module Krikri
       REGEX_PLAIN_REFERENCE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\.[0-9]+|\[(?:-?\d+|'[^']*'|"[^"]*")\])*\z/
 
       def evaluate(expr : String) : String
+        return evaluate_nested_test(expr) if nested_test?(expr)
+
         if ternary = split_ternary(expr)
           # Crinja-first delegation, ternary construct (after boolean_logic?
           # below): Jinja2's inline ternary is right-associative
@@ -543,6 +546,21 @@ module Krikri
 
       private def memo_cache_full?(*caches : Hash) : Bool
         caches.any?(&.size.>=(MEMO_CACHE_MAX_ENTRIES))
+      end
+
+      # `and`/`or`/inline-if expressions are split first; their parts come
+      # back through #evaluate on their own.
+      private def nested_test?(expr : String) : Bool
+        TestPrecedence.nested?(expr) && !top_level_keyword_index(expr, " or ") &&
+          !top_level_keyword_index(expr, " and ") && !top_level_keyword_index(expr, " if ")
+      end
+
+      private def evaluate_nested_test(expr : String) : String
+        value = ConditionalEvaluator.nested_test_value(expr, @vars)
+        value ? @lookup.format_value(value) : "undefined"
+      rescue e : RenderExpressionError
+        # The `{{ }}` surfaces word an operand TypeError through this class.
+        raise PlusMinusOperandError.new(e.message.to_s)
       end
 
       private def boolean_logic?(expr : String) : Bool
@@ -3633,7 +3651,7 @@ module Krikri
       end
 
       private def evaluate_with_filter_fallback(expr : String) : String
-        VarSubstitutor.with_deferred_leaf_scope do
+        VarSubstitutor.with_deferred_leaf_scope(expr) do
           evaluate_with_filter_fallback_body(expr)
         end
       end

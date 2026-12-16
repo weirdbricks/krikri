@@ -1,0 +1,20 @@
+# Issue #2964: an `!unsafe` string does not stop another variable with the same template from rendering
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    quote_var: "say hi"
+    cfg: {b: "{{ quote_var }}"}
+    ptr: "{{ cfg }}"
+    lit: {b: "{{ '{{ quote_var }}' }}"}
+    uns: {b: !unsafe "{{ quote_var }}"}
+  tasks:
+    - debug: msg="{{ vars['cfg'] | to_json }}"
+    - debug: msg="{{ ptr | to_json }}"
+    - debug: msg="{{ lit | to_json }}"
+    - debug: msg="{{ uns | to_json }}"
+    - debug: msg="{{ ptr | to_json }}"
+    - debug: msg="{{ cfg.b }}"
+    - debug: msg="{{ lit.b }}"
+    - debug: msg="{{ uns.b }}"
+    - debug: msg="{{ cfg.b }}"

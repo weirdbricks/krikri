@@ -1,0 +1,283 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [msg 0] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can only concatenate str (not "bool") to str
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7     y: abc
+8   tasks:
+9     - name: msg 0
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: msg 0
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: can only concatenate str (not "bool") to str
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: msg 0
+10       debug:
+11         msg: "{{ 'a' + 'b' is string }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can only concatenate str (not \"bool\") to str"}
+...ignoring
+
+TASK [msg 1] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11         msg: "{{ 'a' + 'b' is string }}"
+12       ignore_errors: true
+13     - name: msg 1
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       ignore_errors: true
+13     - name: msg 1
+14       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: msg 1
+14       debug:
+15         msg: "{{ x in ['a'] is defined }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable"}
+...ignoring
+
+TASK [msg 2] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ x in ['a'] is defined }}"
+16       ignore_errors: true
+17     - name: msg 2
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17     - name: msg 2
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: msg 2
+18       debug:
+19         msg: "{{ x not in ['a'] is defined }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable"}
+...ignoring
+
+TASK [msg 3] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can only concatenate list (not "bool") to list
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19         msg: "{{ x not in ['a'] is defined }}"
+20       ignore_errors: true
+21     - name: msg 3
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21     - name: msg 3
+22       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: can only concatenate list (not "bool") to list
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: msg 3
+22       debug:
+23         msg: "{{ [1] + [2] is sequence }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can only concatenate list (not \"bool\") to list"}
+...ignoring
+
+TASK [msg 4] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23         msg: "{{ [1] + [2] is sequence }}"
+24       ignore_errors: true
+25     - name: msg 4
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       ignore_errors: true
+25     - name: msg 4
+26       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable
+Origin: <WORK>/playbook.yml:27:14
+
+25     - name: msg 4
+26       debug:
+27         msg: "{{ x in y is string }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: argument of type 'bool' is not iterable"}
+...ignoring
+
+TASK [msg 5] *******************************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [msg 6] *******************************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [msg 7] *******************************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [msg 8] *******************************************************************
+ok: [localhost] => {
+    "msg": "aTrue"
+}
+
+TASK [msg 9] *******************************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [msg 10] ******************************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [msg 11] ******************************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [msg 12] ******************************************************************
+ok: [localhost] => {
+    "msg": "y"
+}
+
+TASK [when 0] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error rendering expression: can only concatenate str (not "bool") to str
+
+Task failed.
+Origin: <WORK>/playbook.yml:61:7
+
+59         msg: "{{ x is defined | ternary('y', 'n') }}"
+60       ignore_errors: true
+61     - name: when 0
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error rendering expression: can only concatenate str (not "bool") to str
+Origin: <WORK>/playbook.yml:64:13
+
+62       debug:
+63         msg: ran
+64       when: "'a' + 'b' is string"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error rendering expression: can only concatenate str (not \"bool\") to str"}
+...ignoring
+
+TASK [when 1] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error rendering expression: argument of type 'bool' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:66:7
+
+64       when: "'a' + 'b' is string"
+65       ignore_errors: true
+66     - name: when 1
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error rendering expression: argument of type 'bool' is not iterable
+Origin: <WORK>/playbook.yml:69:13
+
+67       debug:
+68         msg: ran
+69       when: "x in ['a'] is defined"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error rendering expression: argument of type 'bool' is not iterable"}
+...ignoring
+
+TASK [when 2] ******************************************************************
+skipping: [localhost]
+
+TASK [when 3] ******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [when 4] ******************************************************************
+skipping: [localhost]
+
+TASK [when 5] ******************************************************************
+skipping: [localhost]
+
+TASK [when 6] ******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=0    unreachable=0    failed=0    skipped=3    rescued=0    ignored=7   
+
