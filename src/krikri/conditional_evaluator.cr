@@ -257,6 +257,14 @@ module Krikri
     class UntrustedExpressionError < Exception
     end
 
+    # Whether the conditional clause *raw*, written under the keyword
+    # *clause_key* (when:/until:/changed_when:/failed_when:/assert that:),
+    # is a `!unsafe`-tagged string whose expression ansible-core's
+    # templating trust check refuses before compiling it (issue #2949).
+    def self.untrusted_conditional?(clause_key : String, raw : String) : Bool
+      UnsafeValues.tagged_string_under?(clause_key, raw)
+    end
+
     # Ansible does not pre-render the `{{ }}` out of a conditional whose
     # delimiters sit anywhere but at both ENDS: such a `when:`/assert
     # `that:` item is compiled as a raw Jinja EXPRESSION

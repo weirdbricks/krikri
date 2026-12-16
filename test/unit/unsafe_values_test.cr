@@ -120,4 +120,15 @@ describe Krikri::UnsafeValues do
       Krikri::UnsafeValues.unsafe_for?("os_vars_2918", text).must_equal(true)
     end
   end
+
+  describe ".tagged_string_under?" do
+    it "matches only an !unsafe string written under the clause's own key" do
+      doc = %(when: !unsafe "{{ qv_2949 }}"\nnative_2949: !unsafe "true"\nplain_2949: "{{ qv_2949 }}"\n)
+      Krikri::UnsafeValues.mark_yaml_text(doc)
+
+      Krikri::UnsafeValues.tagged_string_under?("when", "{{ qv_2949 }}").must_equal(true)
+      Krikri::UnsafeValues.tagged_string_under?("until", "{{ qv_2949 }}").must_equal(false)
+      Krikri::UnsafeValues.tagged_string_under?("native_2949", "true").must_equal(false)
+    end
+  end
 end

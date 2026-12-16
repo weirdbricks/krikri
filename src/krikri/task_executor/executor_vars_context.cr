@@ -8567,6 +8567,10 @@ module Krikri
       conditions = Array(String).from_json(raw) rescue return
       evaluated = action_result.final_result.try(&.as_h["_ansible_that_evaluated"]?.try(&.as_i?)) || conditions.size
       (0...Math.min(evaluated, conditions.size)).each do |idx|
+        # An !unsafe-tagged item is refused by the trust check before it
+        # renders, so real prints no delimiter deprecation for it (issue
+        # #2949).
+        next if ConditionalEvaluator.untrusted_conditional?("that", conditions[idx])
         # Same compile gate as a when: clause's (see
         # VarSubstitutor#without_uncompilable_clause_reads): assert: evaluates
         # each item as its own expression, so an item naming a filter nothing
@@ -10089,7 +10093,11 @@ module Krikri
         # where real requires a string) is decorated exactly like the
         # empty-clause one: the two-level chain and the hint, with the
         # detail as the third record (live-verified vs 2.21.6, issue #2900).
-        inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE)
+        inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE) ||
+        # An `!unsafe`-tagged clause's trust refusal has the same short
+        # clause-label chain, ending in the trust error at the clause
+        # token with its own help paragraph (issue #2949).
+        inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
     end
 
     # Real prints the ALLOW_BROKEN_CONDITIONALS hint after a conditional
@@ -10113,7 +10121,9 @@ module Krikri
         # A failed variable render ends the block at its Origin too
         # (live-verified vs 2.21.6, issue #1822: no hint after the
         # caused-by chain for the operand TypeError).
-        inner.starts_with?("Error rendering template:")
+        inner.starts_with?("Error rendering template:") ||
+        # The trust refusal prints its own help paragraph instead.
+        inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
     end
 
     # A source position in a playbook file: the path, its lines (already
@@ -10314,7 +10324,8 @@ module Krikri
       elsif !clause_label.empty? &&
             (inner.starts_with?("Conditional result (") ||
             inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE) ||
-            inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE))
+            inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE) ||
+            inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE))
         # ansible-core 2.21 shortens the middle link of a NON-BOOLEAN
         # conditional failure to its bare clause label and adds the detail
         # as a third record pinned at the same clause token (live-verified
@@ -10391,7 +10402,10 @@ module Krikri
         # filter/test-name failure, and a filter/test plugin's runtime
         # failure (issue #247) all end the block at the Origin; the
         # non-bool "Conditional result" failure carries the hint).
-        unless conditional_hint_suppressed?(inner)
+        if inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+          io << ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP << "\n"
+          io << "\n"
+        elsif !conditional_hint_suppressed?(inner)
           io << "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.\n"
           io << "\n"
         end
@@ -10429,7 +10443,9 @@ module Krikri
          (cause = conditional_cause_position(task, "when", nil, task_pos))
         source_context = ErrorBlock.origin_context(cause[:path], cause[:idx] + 1, cause[:col])
       end
-      help_text = if conditional_hint_suppressed?(inner)
+      help_text = if inner == ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE
+                    ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP
+                  elsif conditional_hint_suppressed?(inner)
                     nil
                   else
                     "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option."
@@ -10492,9 +10508,16 @@ module Krikri
       end
 
       label = ConditionalEvaluator.conditional_clause_label(clause_key)
-      short = detail.starts_with?("Conditional result (")
+      trust_refusal = detail == ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE
+      short = detail.starts_with?("Conditional result (") || trust_refusal
       cause = ErrorBlock::Node.new(short ? "#{label}." : "#{label}: #{detail}", source_context: clause_origin)
-      if short
+      if trust_refusal
+        # The trust refusal prints its own help paragraph instead of the
+        # ALLOW_BROKEN_CONDITIONALS hint (live-verified vs 2.21.6,
+        # issue #2949).
+        cause.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(detail, source_context: clause_origin,
+          help_text: ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP))
+      elsif short
         # Real ends the non-boolean class with its ALLOW_BROKEN_CONDITIONALS
         # hint (live-verified vs 2.21.6, healthy and already-failed module
         # alike).

@@ -129,6 +129,21 @@ module Krikri
       owners.includes?(name)
     end
 
+    # Whether *raw* was written under the mapping key *key* (a task
+    # keyword such as "when" or "changed_when") as a `!unsafe`-tagged
+    # STRING scalar. ansible-core tags that scalar object and its
+    # templating trust check refuses to evaluate it as an expression,
+    # while a tagged non-string (`!unsafe "true"`/`"1"`) constructs its
+    # native type first and takes the ordinary bool/non-string paths
+    # (issue #2949). Only the tag's own key path counts - a same-spelled
+    # untagged value or execution data is not this clause.
+    def self.tagged_string_under?(key : String, raw : String) : Bool
+      return false if @@native_types.has_key?(raw)
+      owners = @@tagged_owners[raw]?
+      return false unless owners
+      owners.includes?(key)
+    end
+
     # The value ansible-core holds for a variable whose stored text is
     # *raw*, when that text was a `!unsafe` scalar of a non-string YAML
     # type - nil for every string-typed or untagged text.
