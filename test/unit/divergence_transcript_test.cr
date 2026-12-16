@@ -404,4 +404,33 @@ describe "divergence case invocation" do
     Krikri::DivergenceCase::RECORDED.includes?("NOTES.md").must_equal(true)
     Krikri::DivergenceCase::RECORDED.includes?("playbook.yml").must_equal(false)
   end
+
+  describe "environment identity" do
+    it "masks the recorded and the running identity in owner/group/uid/gid" do
+      me = Krikri::DivergenceTranscript.current_user
+      text = %({"gid": 1000, "group": "labros", "owner": "labros", "uid": 1000}\n) +
+             %({"gid": #{Krikri::DivergenceTranscript.current_gid}, "group": "#{Krikri::DivergenceTranscript.current_group}", "owner": "#{me}", "uid": #{LibC.getuid}}\n)
+      masked = %({"gid": <ID>, "group": "<GROUP>", "owner": "<USER>", "uid": <ID>}\n)
+      Krikri::DivergenceTranscript.normalize(text, "").must_equal(masked * 2)
+    end
+
+    it "leaves any other owner, group, uid or gid alone" do
+      text = %({"gid": 0, "group": "root", "owner": "root", "uid": 4242, "name": "labros"}\n)
+      Krikri::DivergenceTranscript.normalize(text, "").must_equal(text)
+    end
+
+    it "masks the recorded and given hostname, whole quoted values only" do
+      text = "\"name\": \"floridian-goat\" 'value': 'crushworker01' 'crushworker011' [crushworker01]\n"
+      Krikri::DivergenceTranscript.normalize(text, "", "crushworker01")
+        .must_equal("\"name\": \"<HOSTNAME>\" 'value': '<HOSTNAME>' 'crushworker011' [crushworker01]\n")
+    end
+
+    it "masks only the ssh_host_keys fact list" do
+      a = %("ssh_host_keys": [])
+      b = %("ssh_host_keys": ["ansible_ssh_host_key_rsa_public"])
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "") }
+      n.call(a).must_equal(n.call(b))
+      n.call(a).must_equal(%("ssh_host_keys": <SSH_HOST_KEYS>))
+    end
+  end
 end

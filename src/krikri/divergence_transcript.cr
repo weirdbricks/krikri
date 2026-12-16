@@ -1,3 +1,6 @@
+require "system/user"
+require "system/group"
+
 # Shared transcript handling for the divergence regression corpus.
 #
 # A corpus case records ONE transcript per divergence: what real
@@ -192,6 +195,69 @@ module Krikri
     MYSQL_CONNECT_TAIL       = /(Can't connect to MySQL server on '[^']*' )\((?:timed out|\[Errno (?:101|110|113)\] [^)]*)\)/
     MYSQL_CONNECT_TAIL_LABEL = "(<MYSQL_CONNECT_RACE>)"
 
+    # The identity the corpus was recorded under (user labros, uid/gid 1000,
+    # machine floridian-goat). A recording that captured a file's owner or
+    # the machine's fqdn can only replay where those match, so exactly these
+    # values - and the replaying process's own user, group, uid, gid and
+    # hostname - collapse to placeholders. Nothing else does: a task that
+    # reports `owner: root` or `uid: 0` where the recording says labros
+    # still diverges, so a real ownership bug is not hidden.
+    RECORDED_USER     = "labros"
+    RECORDED_GROUP    = "labros"
+    RECORDED_ID       = 1000_i64
+    RECORDED_HOSTNAME = "floridian-goat"
+    USER_LABEL        = "<USER>"
+    GROUP_LABEL       = "<GROUP>"
+    ID_LABEL          = "<ID>"
+    HOSTNAME_LABEL    = "<HOSTNAME>"
+
+    # The ssh host keys a `setup` fact gather finds depend on whether the
+    # machine runs sshd (issue #2379 recorded `[]` on a key-less laptop; a
+    # server lists ansible_ssh_host_key_*_public). Only the bracketed list of
+    # those fact names is masked; the key and its surrounding output compare.
+    SSH_HOST_KEYS       = /("ssh_host_keys": )\[[^\]]*\]/
+    SSH_HOST_KEYS_LABEL = "<SSH_HOST_KEYS>"
+
+    def self.current_user : String
+      ::System::User.find_by?(id: LibC.getuid.to_s).try(&.username) || ""
+    end
+
+    # The primary group id of the running user (the passwd entry's gid).
+    def self.current_gid : Int64
+      ::System::User.find_by?(id: LibC.getuid.to_s).try(&.group_id.to_i64) || -1_i64
+    end
+
+    def self.current_group : String
+      ::System::Group.find_by?(id: current_gid.to_s).try(&.name) || ""
+    end
+
+    # Replace owner/group/uid/gid values in JSON-ish result dicts (also the
+    # backslash-escaped spelling inside a nested string) when they are exactly
+    # the recorded or the current identity.
+    def self.mask_identity(text : String) : String
+      users = [RECORDED_USER, current_user].reject(&.empty?).uniq!
+      groups = [RECORDED_GROUP, current_group].reject(&.empty?).uniq!
+      ids = [RECORDED_ID, LibC.getuid.to_i64, current_gid].uniq!
+      text = text.gsub(/(\\?["']owner\\?["']: \\?["'])([^"'\\]*)(\\?["'])/) do |match, caps|
+        users.includes?(caps[2]) ? "#{caps[1]}#{USER_LABEL}#{caps[3]}" : match
+      end
+      text = text.gsub(/(\\?["']group\\?["']: \\?["'])([^"'\\]*)(\\?["'])/) do |match, caps|
+        groups.includes?(caps[2]) ? "#{caps[1]}#{GROUP_LABEL}#{caps[3]}" : match
+      end
+      text.gsub(/(\\?["'](?:uid|gid)\\?["']: )(\d+)(?!\d)/) do |match, caps|
+        ids.includes?(caps[2].to_i64) ? "#{caps[1]}#{ID_LABEL}" : match
+      end
+    end
+
+    # Only a whole quoted value (a fact or a loop item such as ansible_fqdn);
+    # bare words like a host label in `changed: [host]` keep comparing.
+    def self.mask_hostname(text : String, hostname : String) : String
+      [RECORDED_HOSTNAME, hostname].reject(&.empty?).uniq!.each do |name|
+        text = text.gsub(Regex.new(%((["'])#{Regex.escape(name)}\\1)), "\\1#{HOSTNAME_LABEL}\\1")
+      end
+      text
+    end
+
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
     # boolean enumeration and the available-algorithms list, blank the
     # command timing values, mask npm's
@@ -241,6 +307,9 @@ module Krikri
       unless hostname.empty?
         text = text.gsub("on #{hostname}'s Python ", "on #{HOST}'s Python ")
       end
+      text = text.gsub(SSH_HOST_KEYS) { |_match, caps| "#{caps[1]}#{SSH_HOST_KEYS_LABEL}" }
+      text = mask_identity(text)
+      text = mask_hostname(text, hostname)
       return text if work_dir.empty?
       # Only rewrite *work_dir* when it is a whole path, not a prefix of a
       # longer one: a lookalike sibling like `<work_dir>-lookalike` or
