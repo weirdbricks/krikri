@@ -18,6 +18,9 @@ WORKDIR=/__w/krikri
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
+# setpriv, not systemd-run's --uid: that drops the supplementary groups, and
+# without the sudo group even a same-user `sudo` is refused.
+#
 # Every command gets a systemd scope of its own: a plain `exec` leaves the
 # process in the container's cgroup root, and cgroup v2 then cannot delegate
 # controllers below it, so the nested podman cannot start containers.
@@ -32,7 +35,7 @@ run_in() {
     -e KRIKRI_TEST_TMPDIR=/var/tmp/k \
     -e KRIKRI_DOCKER_TESTS -e KRIKRI_STALL_SECONDS -e KRIKRI_TEST_SHARDS \
     "$NAME" systemd-run --scope --quiet --collect -p TasksMax=infinity \
-    --uid=krikrici --gid=krikrici -- "$@"
+    -- setpriv --reuid=krikrici --regid=krikrici --init-groups -- "$@"
 }
 
 case "${1:-}" in
