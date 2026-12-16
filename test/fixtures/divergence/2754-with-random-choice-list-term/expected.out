@@ -1,0 +1,72 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [a templated list element is one choice] **********************************
+ok: [localhost] => (item=['one', 'two']) => {
+    "item": [
+        "one",
+        "two"
+    ]
+}
+
+TASK [a scalar source supplies the terms] **************************************
+ok: [localhost] => (item=only) => {
+    "item": "only"
+}
+
+TASK [templates nested in a term are rendered] *********************************
+ok: [localhost] => (item=['only', 'two']) => {
+    "item": [
+        "only",
+        "two"
+    ]
+}
+
+TASK [cartesian multiplies templated list elements] ****************************
+ok: [localhost] => (item=['one', 'a']) => {
+    "item": [
+        "one",
+        "a"
+    ]
+}
+ok: [localhost] => (item=['one', 'b']) => {
+    "item": [
+        "one",
+        "b"
+    ]
+}
+ok: [localhost] => (item=['two', 'a']) => {
+    "item": [
+        "two",
+        "a"
+    ]
+}
+ok: [localhost] => (item=['two', 'b']) => {
+    "item": [
+        "two",
+        "b"
+    ]
+}
+
+TASK [multiple terms through lookup and query] *********************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "one",
+            "two"
+        ],
+        [
+            [
+                "one",
+                "two"
+            ]
+        ],
+        [
+            []
+        ]
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
