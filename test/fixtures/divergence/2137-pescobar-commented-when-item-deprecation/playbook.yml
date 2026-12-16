@@ -13,6 +13,9 @@
   gather_facts: true
   vars:
     upgrade_all_packages_reboot: true
+  pre_tasks:
+    - name: Pin the virtualization fact
+      pin_virtualization_facts:
   tasks:
     - name: Debian/Ubuntu | Check if file /var/run/reboot-required exists
       ansible.builtin.stat:

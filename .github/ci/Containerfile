@@ -1,0 +1,146 @@
+# The environment the test suite runs in, both in CI and when reproducing a
+# CI failure locally (see .github/ci/README.md).
+#
+# It is Debian 13 on purpose (issue #2950): the divergence corpus and many
+# specs pin transcripts real ansible printed on a Debian 13 controller -
+# interpreter path and version (/usr/bin/python3.13, 3.13.5), rsync and apt
+# wording, package names, which optional python libraries are present and
+# which are absent. On another distribution (the crystallang/crystal image is
+# Ubuntu) or as root, those specs fail although krikri is unchanged.
+FROM docker.io/library/debian:13
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Build deps (Crystal's @[Link] libraries, plus mold: the suite binary has too
+# many `@`-bearing symbols for GNU ld, which reads them as symbol versions),
+# then what the specs shell out to or import.
+#
+# Deliberately NOT installed, because specs pin real's behaviour without
+# them: python3-semanage, python3-openssl, openssh-server, php, sshpass.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    ca-certificates curl gcc libc6-dev make pkg-config mold git \
+    liblzma-dev libbz2-dev libssl-dev libpcre2-dev libevent-dev \
+    libgmp-dev libyaml-dev zlib1g-dev \
+    python3 python3-pip python3-venv python3-apt python3-debian \
+    python3-pexpect python3-lxml python3-passlib python3-psycopg2 \
+    python3-pymysql python3-docker python3-dnspython python3-selinux \
+    python3-jmespath python3-netaddr python3-yaml python3-jinja2 \
+    python3-cryptography python3-packaging python3-resolvelib \
+    python3-requests python3-gssapi \
+    rsync iproute2 iptables libcap2-bin kmod cron acl parted lvm2 \
+    btrfs-progs xfsprogs e2fsprogs npm sudo openssl openssh-client gnupg \
+    curl wget zip unzip xz-utils bzip2 zstd file patch jq bind9-dnsutils \
+    procps psmisc locales systemd systemd-sysv libpam-systemd \
+    dconf-cli dconf-service \
+    dconf-gsettings-backend dbus dbus-user-session dbus-x11 \
+    podman podman-docker docker-compose uidmap slirp4netns passt \
+    fuse-overlayfs crun netavark aardvark-dns catatonit nftables \
+  && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
+  && locale-gen \
+  && touch /etc/containers/nodocker
+
+# Make the image look like an installed system where the specs can tell:
+#  - the official image tells apt to keep no binary package cache, which
+#    changes apt's stderr when a non-root run cannot update;
+#  - the image leaves bash and dpkg marked "auto", so `apt-mark manual` on
+#    them would need root to write the state file.
+RUN rm /etc/apt/apt.conf.d/docker-clean \
+  && apt-cache gencaches \
+  && apt-mark manual bash dpkg >/dev/null
+
+ADD --checksum=sha256:a4dafcc638cb4581c77d711180f1116a9f41b420c071b7fc61cdc35381546ab5 \
+    https://github.com/crystal-lang/crystal/releases/download/1.22.3/crystal-1.22.3-1-linux-x86_64.tar.gz \
+    /opt/crystal.tar.gz
+RUN mkdir /opt/crystal \
+  && tar -C /opt/crystal --strip-components=1 -xzf /opt/crystal.tar.gz \
+  && rm /opt/crystal.tar.gz \
+  && ln -s /opt/crystal/bin/crystal /opt/crystal/bin/shards /usr/local/bin/
+
+# The role-local lookup_plugins/*.py tests dispatch through the
+# controller's python3 and need it to import the `Ansible`
+# package (the engine degrades to the old undefined/[] behavior
+# without it, which four of those tests fail on by design).
+#
+# The ansible-core version has to match the repo's parity target
+# (ANSIBLE_TARGET_VERSION = 2.21.6, the version every expected
+# transcript was captured against), not just "a recent core": the
+# role-local plugin/filter/lookup specs pin the import-time
+# `ansible.module_utils._text` deprecation ("removed from
+# ansible-core version 2.24") that the controller's own core emits
+# when a plugin imports to_bytes/to_text, and 2.19.11's _text.py
+# carries no deprecation hook at all - on it those specs saw zero
+# deprecation lines ("Expected 1 but got 0") or flunked the
+# Skipping-plugin -> hint -> to_bytes -> to_text ordering.
+#
+# The community.general / community.docker collections are
+# installed too, at the versions the specs were live-captured
+# against: ansible-core alone has neither, so the redirect/
+# deprecation specs (proxmox_kvm -> community.proxmox, docker_swarm_service) see
+# "No module named 'ansible_collections.community'" and the
+# unported-module paths exit 4 instead of the 2 real ansible gives.
+# community.mysql:5.0.2 is what the mysql redirect-deprecation
+# specs need: without it the community.mysql.mysql_replication/
+# mysql_role resolution dies at the collection-missing check
+# instead of reaching the redirect table's task-load-time
+# [DEPRECATION WARNING] they pin. community.zabbix:4.1.0 is what
+# the block-style-list-param finalization spec needs: without it
+# zabbix_host dies at FQCN resolution ("Cannot resolve") instead
+# of reaching param finalization and its host_groups error chain.
+#
+# amazon.aws:10.1.1 + community.aws:10.0.0 are what the ec2_vpc_peer
+# redirect-deprecation spec needs, and it needs BOTH: a bare
+# `ec2_vpc_peer:` resolves through ansible-core's runtime redirect
+# onto community.aws.ec2_vpc_peer, then through that collection's own
+# runtime.yml onto amazon.aws's renamed module. With either one absent
+# the chain dies at the collection import and the whole playbook is
+# refused at load (rc=4) instead of printing the [DEPRECATION
+# WARNING] - which is what real ansible does on the same controller,
+# so the spec's captured host had both installed.
+COPY requirements/ansible-core.txt /opt/ansible-core.txt
+#
+# Only ansible-core comes from pip: its libraries are Debian's (installed
+# above), since a newer pip `cryptography` makes real ansible print a
+# deprecation warning into the transcripts the capture tool records.
+RUN awk '/^[a-z]/ { p = /^ansible-core==/ } p && !/^ *#/' /opt/ansible-core.txt \
+    > /opt/ansible-core-only.txt \
+  && pip3 install --break-system-packages --no-deps --require-hashes \
+    -r /opt/ansible-core-only.txt \
+  && ln -sf /usr/local/bin/ansible* /usr/bin/
+
+# The suite runs as an ordinary user, uid 1000: root can read and write what
+# the permission specs expect to be refused, and the live docker specs talk to
+# /run/user/1000/podman/podman.sock. The user is in the sudo group with no
+# NOPASSWD rule, so a non-interactive sudo is refused as on a dev box. The
+# subordinate id ranges stay below 65536 so nested podman also works when this
+# container is itself rootless.
+#
+# systemd is PID 1 (see CMD) and the user lingers, so there is a system bus
+# (hostnamectl), a user manager with a session bus and delegated cgroups
+# (nested podman's DNS and resource updates), and podman.socket.
+RUN useradd --create-home --uid 1000 --groups sudo --shell /bin/bash krikrici \
+  && printf 'krikrici:1:999\nkrikrici:1001:64535\n' > /etc/subuid \
+  && cp /etc/subuid /etc/subgid \
+  && mkdir -p /var/lib/systemd/linger \
+  && touch /var/lib/systemd/linger/krikrici \
+  && systemctl --global enable podman.socket
+
+# Nested rootless podman uses slirp4netns: with pasta it can be refused the
+# signal that stops its network process when the last container restarts.
+RUN mkdir -p /etc/containers/containers.conf.d \
+  && printf '[network]\ndefault_rootless_network_cmd = "slirp4netns"\n' \
+    > /etc/containers/containers.conf.d/network.conf
+
+ENV LANG=en_US.UTF-8
+
+USER krikrici
+RUN mkdir -p /home/krikrici/.local/share/containers \
+  && HOME=/home/krikrici ansible-galaxy collection install \
+    community.general:12.5.0 community.docker:5.2.1 \
+    community.proxmox:1.3.0 community.mysql:5.0.2 community.zabbix:4.1.0 \
+    amazon.aws:10.1.1 community.aws:10.0.0
+
+USER root
+# Under CI's docker the facts report a docker guest; say the same under podman.
+ENV container=docker
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

@@ -1,5 +1,8 @@
 - hosts: localhost
   connection: local
   gather_facts: true
+  pre_tasks:
+    - name: Pin the virtualization fact
+      pin_virtualization_facts:
   roles:
     - RedHatOfficial.rhel8_anssi_bp28_high

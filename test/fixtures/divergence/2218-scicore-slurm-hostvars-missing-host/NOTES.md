@@ -49,3 +49,7 @@ via a variable key, bare or deeper in the chain) fails with
 `hostvars['nope.cluster.com']`, while the same read on a host that DOES
 exist still reports the HostVarsVars attribute wording and still prints
 the deprecation.
+
+**Host independence (#2950).** `ansible_virtualization_type` is pinned by
+`library/pin_virtualization_facts.py`; the case's `when:` excludes container
+guests, and CI runs the suite in one. `expected.out` re-recorded.
