@@ -1,0 +1,37 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+[ERROR]: Task failed: Error processing keyword 'no_log': 'nope' is undefined
+
+Task failed.
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope' is undefined
+Origin: <WORK>/playbook.yml:3:11
+
+1 ---
+2 - hosts: localhost
+3   no_log: "{{ nope }}"
+            ^ column 11
+
+fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Invalid no_log value for task, output will be masked: Error processing keyword 'no_log': 'nope' is undefined
+
+Invalid no_log value for task, output will be masked.
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope' is undefined
+Origin: <WORK>/playbook.yml:3:11
+
+1 ---
+2 - hosts: localhost
+3   no_log: "{{ nope }}"
+            ^ column 11
+

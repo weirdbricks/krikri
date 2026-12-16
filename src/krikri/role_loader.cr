@@ -373,7 +373,9 @@ module Krikri
         # reports e9.yml's vars value position).
         name, entry_version, invocation_vars, invocation_tags, entry_when, invocation_origins, entry_timeout, entry_when_origin, entry_source = parse_role_entry(entry, play.source_file, source_map, "#{roles_prefix}/#{entry_index}")
         before_count = tasks.size
-        load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, play_scope: true, role_version: entry_version, role_source: entry_source, role_when: entry_when, invocation_var_origins: invocation_origins, role_timeout: entry_timeout)
+        with_entry_no_log(play, entry, play.source_file, source_map, "#{roles_prefix}/#{entry_index}") do
+          load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, play_scope: true, role_version: entry_version, role_source: entry_source, role_when: entry_when, invocation_var_origins: invocation_origins, role_timeout: entry_timeout)
+        end
         apply_role_when(tasks, before_count, entry_when, entry_when_origin, entry.as_h?.try(&.["when"]?))
       end
 
@@ -400,6 +402,24 @@ module Krikri
     end
 
     # A roles: entry is either a bare string ("common") or a mapping with
+    # A `roles:` / meta dependency entry's own `no_log:` is the parent value
+    # for everything that entry pulls in.
+    private def self.with_entry_no_log(play : Play, entry : YAML::Any, source_file : String?, source_map : YamlSourceMap?, path_prefix : String, &)
+      saved = play.no_log_scope
+      if written = entry.as_h?.try(&.["no_log"]?)
+        origin = nil
+        if source_file && (pos = source_map.try(&.at?("#{path_prefix}/no_log")))
+          origin = {File.expand_path(source_file), pos[0], pos[1]}
+        end
+        play.no_log_scope = PlaybookParser.no_log_scope_for(written, origin)
+      end
+      begin
+        yield
+      ensure
+        play.no_log_scope = saved
+      end
+    end
+
     # role:/name: (+ optional vars:/tags:, and Ansible also treats any
     # other top-level key as a role var - `roles: [{role: app, port: 8080}]`).
     private def self.parse_role_entry(entry : YAML::Any, origin_file : String? = nil, source_map : YamlSourceMap? = nil, path_prefix : String? = nil) : {String, String?, Hash(String, JSON::Any), Array(String), String?, Hash(String, VarOrigin), {Int64?, String?}, {String, Int32, Int32}?, String?}
@@ -461,7 +481,7 @@ module Krikri
       # distinct invocations and runs both (verified live,
       # andrewrothstein.kafka-consumer's v1.0.13-via-kafka vs
       # v1.0.12-via-openjdk unarchive-deps double run).
-      reserved = {"role", "name", "src", "version", "scm", "vars", "tags", "when", "timeout"}
+      reserved = {"role", "name", "src", "version", "scm", "vars", "tags", "when", "timeout", "no_log"}
       version = hash["version"]?.try(&.to_s)
       source_identity = entry_source_identity(hash)
       hash.each do |key, value|
@@ -1373,7 +1393,9 @@ module Krikri
         # parent_paths handed in - see load_role's dependency comment for
         # the Names-by-chain distinction and the ansible behaviour above).
         dep_defaults = begin
-          load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree, dedup_vars: dep_entry_vars)
+          with_entry_no_log(play, dep, meta_path, cached_source_map(meta_path), "dependencies/#{dep_index}") do
+            load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree, dedup_vars: dep_entry_vars)
+          end
         rescue ex : RoleNotFoundError
           # A missing DEPENDENCY reports its Origin at the dependency
           # entry inside the declaring role's own meta/main.yml (issue #12,

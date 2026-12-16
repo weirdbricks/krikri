@@ -1,0 +1,60 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost]
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inc.yml for localhost => (item=(censored due to no_log))
+
+TASK [inc debug] ***************************************************************
+ok: [localhost]
+
+TASK [inc loop] ****************************************************************
+changed: [localhost] => (item=(censored due to no_log))
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+skipping: [localhost] => (item=None) 
+skipping: [localhost]
+
+TASK [fail] ********************************************************************
+[ERROR]: Task failed: Action failed: shown-fail
+Origin: <WORK>/playbook.yml:25:11
+
+23       when: false
+24     - block:
+25         - fail: msg=shown-fail
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "shown-fail"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "shown-rescue"
+}
+
+RUNNING HANDLER [h] ************************************************************
+ok: [localhost] => {
+    "msg": "shown-handler"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=(censored due to no_log))
+ok: [localhost] => (item={'v': 'shown-y', 's': False}) => {
+    "msg": "shown-y"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=2    unreachable=0    failed=0    skipped=2    rescued=1    ignored=0   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

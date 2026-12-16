@@ -1,0 +1,20 @@
+---
+- hosts: all
+  gather_facts: false
+  tasks:
+    - command: echo secret
+      no_log: true
+      ignore_unreachable: true
+    - ping:
+      loop: [secret-p, secret-q]
+      no_log: true
+      ignore_unreachable: true
+    - ping:
+      no_log: true
+      delegate_to: u2
+      ignore_unreachable: true
+
+- hosts: all
+  no_log: true
+  tasks:
+    - command: echo secret

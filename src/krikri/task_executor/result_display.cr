@@ -1771,9 +1771,9 @@ module Krikri
           # failure below.
           if result["_ansible_no_log_keyword_failure"]?.try(&.as_h?)
             emit_no_log_keyword_blocks(source_task, result, msg, loop_item)
-            # Real's include_tasks:/include_role: result does keep a
-            # "changed" key here (live-verified vs 2.21.6, issue #2922).
-            changed_field = include_statement_changed_field(source_task)
+            # Every result but debug:'s keeps a "changed" key here
+            # (live-verified vs 2.21.6, issues #2922 and #2970).
+            changed_field = keyword_failure_changed_field(source_task)
             puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
             puts "...ignoring".colorize(:red) if ignore_errors
             return
@@ -1810,7 +1810,7 @@ module Krikri
           else
             emit_task_error_block(source_task, result, msg, loop_item)
           end
-          changed_field = keyword_failure ? include_statement_changed_field(source_task) : ", \"changed\": #{changed}"
+          changed_field = keyword_failure ? keyword_failure_changed_field(source_task) : ", \"changed\": #{changed}"
           # A censored result has no msg, so debug:'s clean drops "changed".
           changed_field = "" if module_name.try(&.ends_with?("debug"))
           puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
@@ -2894,9 +2894,29 @@ module Krikri
     # render into a strict-undefined error.
     private def self.emit_no_log_keyword_failure(task : Task?, result : JSON::Any) : Nil
       marker = result["_ansible_no_log_keyword_failure"].as_h
-      cause_msg = "Error processing keyword 'no_log': " + (marker["undefined"]?.try(&.as_s?) || "")
-      collapsed = "Invalid no_log value for task, output will be masked."
       value_origin = marker["origin"]?.try(&.as_s?)
+      cause_msg = emit_no_log_undefined_warning(value_origin, marker["undefined"]?.try(&.as_s?) || "")
+
+      return unless task
+      return unless task_origin = error_origin_context(task)
+      cause = ErrorBlock::Node.new(cause_msg, source_context: value_origin)
+      ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: task_origin)
+        .with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
+    end
+
+    # The warning alone, for a result that does not fail on the keyword.
+    def self.emit_no_log_keyword_warning(error : TaskKeywordError, value_origin : String?) : Nil
+      if error.is_a?(NoLogKeywordError)
+        emit_no_log_invalid_warning(value_origin, error.conversion)
+      else
+        emit_no_log_undefined_warning(value_origin, error.conversion)
+      end
+    end
+
+    # Returns the keyword message the warning's cause link carries.
+    def self.emit_no_log_undefined_warning(value_origin : String?, undefined : String) : String
+      cause_msg = "Error processing keyword 'no_log': " + undefined
+      collapsed = "Invalid no_log value for task, output will be masked."
       warning = String.build do |io|
         io << "[WARNING]: " << ErrorBlock.concat_message(collapsed, cause_msg) << "\n\n"
         io << collapsed << "\n"
@@ -2907,12 +2927,7 @@ module Krikri
       if @@warned_texts.add?(warning)
         STDERR.puts warning.colorize(:light_magenta)
       end
-
-      return unless task
-      return unless task_origin = error_origin_context(task)
-      cause = ErrorBlock::Node.new(cause_msg, source_context: value_origin)
-      ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: task_origin)
-        .with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
+      cause_msg
     end
 
     # A LITERAL no_log: value boolean() refuses (issue #2922): real's
@@ -2951,8 +2966,8 @@ module Krikri
     # A keyword failure stops a module task before it could set "changed",
     # but real's include_tasks:/include_role:/include_vars: results do keep
     # the key (live-verified vs 2.21.6, issues #2922 and #2962).
-    private def self.include_statement_changed_field(task : Task?) : String
-      return "" unless task && {"_include_tasks", "_include_role", "_include_vars"}.includes?(task.module_name)
+    private def self.keyword_failure_changed_field(task : Task?) : String
+      return "" unless task && task.module_name.split('.').last != "debug"
       ", \"changed\": false"
     end
 
@@ -5252,6 +5267,15 @@ module Krikri
     # non-loop-item result when enabled. Loop items (item_label set)
     # print nothing here - the loop finisher renders the ONE aggregate
     # line the real oneline callback emits per host.
+    def self.censored_result(result : JSON::Any, exception : Bool) : JSON::Any
+      censored = {
+        "censored" => JSON::Any.new(ResultDisplay::NO_LOG_CENSORED_MESSAGE),
+        "changed"  => JSON::Any.new(Krikri.result_changed_flag(result)),
+      } of String => JSON::Any
+      censored["exception"] = JSON::Any.new("(traceback unavailable)") if exception
+      JSON::Any.new(censored)
+    end
+
     def self.display_result(host : Host, result : JSON::Any, module_name : String? = nil,
                             item_label : String? = nil, no_log : Bool = false) : Nil
       # A looped task's per-item result: the aggregate line printed by the
@@ -5282,10 +5306,12 @@ module Krikri
           puts "#{host.name} | FAILED! => #{ResultDisplay.dump_oneline_json(censored)}".colorize(:red)
           return
         end
-        censored = JSON.parse({
-          "censored" => "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
-          "changed"  => Krikri.result_changed_flag(result),
-        }.to_json)
+        censored = censored_result(result, exception: false)
+        # A loop's aggregate keeps one censored entry per item
+        # (live-verified vs 2.21.6, issue #2970).
+        if entries = result["results"]?.try(&.as_a?)
+          censored.as_h["results"] = JSON::Any.new(entries.map { |entry| censored_result(entry, exception: Krikri.result_failed_flag(entry)) })
+        end
         changed = Krikri.result_changed_flag(result)
         if Krikri.result_failed_flag(result)
           puts "#{host.name} | FAILED! => #{ResultDisplay.dump_oneline_json(censored)}".colorize(:red)

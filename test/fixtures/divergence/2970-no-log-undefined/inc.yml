@@ -1,0 +1,5 @@
+- name: inc debug
+  debug: msg=SECRET-inc
+- name: inc loop
+  command: echo {{ item }}
+  loop: [SECRET-l3]

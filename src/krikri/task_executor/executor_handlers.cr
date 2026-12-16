@@ -792,7 +792,7 @@ module Krikri
           "msg"     => JSON::Any.new(any_failed ? "One or more items failed" : "All items completed"),
         } of String => JSON::Any
         aggregate["failed"] = JSON::Any.new(true) if any_failed
-        ResultDisplay.display_result(host, JSON::Any.new(aggregate), resolve_task_diff_mode(handler, base_vars_context), module_name: handler.module_name, source_task: handler)
+        ResultDisplay.display_result(host, JSON::Any.new(aggregate), resolve_task_diff_mode(handler, base_vars_context), no_log: resolve_task_no_log(handler, base_vars_context), module_name: handler.module_name, source_task: handler)
       else
         # A looped handler with ignore_errors: that had at least one item
         # fail prints a single bare `...ignoring` after the per-item
@@ -861,6 +861,7 @@ module Krikri
       inherited = Play.new("", "")
       inherited.become = handler.become?
       inherited.become_user = handler.become_user
+      inherited.no_log_scope = handler.no_log_parent_scope
       # A comment-only (or entirely blank) tasks file parses to an empty
       # task list - the include statement itself still displays its
       # `included:` line (live-verified vs 2.19.11), only its task list
