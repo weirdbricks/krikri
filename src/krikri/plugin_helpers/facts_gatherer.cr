@@ -1367,20 +1367,22 @@ module Krikri
       # effectively checks); getenforce for the runtime mode and the
       # /etc/selinux/config parsing stay as before, still shelled out via
       # #capture matching the rest of this file's own approach.
-      selinux_facts = {} of String => String
+      selinux_facts = {} of String => String | Int64
       lib_present = selinux_lib_present?
-      if lib_present && Dir.exists?("/sys/fs/selinux")
+      fs_path = selinux_fs_path
+      if lib_present && Dir.exists?(fs_path)
         runtime_mode = capture("getenforce").downcase
         if runtime_mode == "disabled"
           selinux_facts["status"] = "disabled"
         else
           selinux_facts["status"] = "enabled"
           selinux_facts["mode"] = runtime_mode
-          selinux_facts["policyvers"] = "unknown"
+          selinux_facts["policyvers"] = selinux_policyvers(fs_path)
           config_mode = "unknown"
           config_type = "unknown"
-          if File.exists?("/etc/selinux/config")
-            File.read("/etc/selinux/config").each_line do |line|
+          config_path = selinux_config_path
+          if File.exists?(config_path)
+            File.read(config_path).each_line do |line|
               stripped = line.strip
               next if stripped.empty? || stripped.starts_with?("#")
               if stripped.starts_with?("SELINUX=")
@@ -1438,6 +1440,29 @@ module Krikri
         facts["ansible_userspace_architecture"] = "x86_64" if long_bits == "64"
         facts["ansible_userspace_architecture"] = "i386" if long_bits == "32"
       end
+    end
+
+    # Same spec seams as plugins/selinux.cr: a sandbox without selinuxfs or
+    # /etc/selinux/config can otherwise never reach the enabled branch.
+    private def selinux_fs_path : String
+      ENV["KRIKRI_SELINUX_FS_PATH"]? || "/sys/fs/selinux"
+    end
+
+    private def selinux_config_path : String
+      ENV["KRIKRI_SELINUX_CONFIG_PATH"]? || "/etc/selinux/config"
+    end
+
+    # Ansible's SelinuxFactCollector stores libselinux's
+    # security_policyvers() return value, the integer the kernel exposes in
+    # selinuxfs's policyvers file; its "unknown" fallback is only for the
+    # OSError/AttributeError path, so an enabled host with a readable file
+    # reports the number, not a placeholder string.
+    private def selinux_policyvers(fs_path : String) : Int64 | String
+      path = File.join(fs_path, "policyvers")
+      return "unknown" unless File.exists?(path)
+      File.read(path).strip.to_i64? || "unknown"
+    rescue
+      "unknown"
     end
 
     # Whether libselinux.so.1 - the shared library Ansible's

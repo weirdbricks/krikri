@@ -1,0 +1,22 @@
+# juju4.misp's selinux fact debug tasks (issue #2975): an enabled SELinux
+# host reports the kernel policy version as an integer. The fake ansible
+# selinux bindings (fakelib/sitecustomize.py) stand in for a SELinux-enabled
+# host on a sandbox without selinuxfs; krikri's fact gatherer reads the same
+# values from fakeselinux/ and fakebin/getenforce through env.txt's seams.
+- name: repro issue 2975 selinux policyvers fact
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/fakelib"
+  tasks:
+    - name: Gather selinux facts
+      ansible.builtin.setup:
+        gather_subset:
+          - min
+    - name: "Debug | ansible_facts['selinux'] var"
+      ansible.builtin.debug:
+        var: ansible_facts['selinux']
+    - name: Debug | ansible_selinux var
+      ansible.builtin.debug:
+        var: ansible_facts.selinux
