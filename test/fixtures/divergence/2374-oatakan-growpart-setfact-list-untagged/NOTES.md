@@ -41,3 +41,9 @@ templates it. The role's remaining tasks mutate the machine and are left out.
 `expected.out` was captured with `bin/krikri-capture-case` from real
 ansible-core 2.21.6. The same decision is pinned directly by the
 `container literal` cases in `test/integration/top_level_fact_deprecation_test.cr`.
+
+**Host independence (#2953).** The transcript depends on the target's
+`ansible_distribution_major_version`, so `library/pin_distro_facts.py`
+reports it as `"9"`. It reaches the play as an injected fact, so the
+deprecation behaviour under test is unchanged. `expected.out` was re-captured
+with real ansible-core 2.21.6.

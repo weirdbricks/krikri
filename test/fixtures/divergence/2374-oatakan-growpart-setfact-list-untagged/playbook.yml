@@ -7,12 +7,16 @@
 # text differs between the engines): the read of the set_fact name inside
 # that param is what the divergence is about, and real still templates it
 # and Origin's the fact read at the value's own line. The role's remaining
-# tasks mutate the machine and are left out.
+# tasks mutate the machine and are left out. The first task pins
+# ansible_distribution_major_version (issue #2953), which decides the list.
 - name: repro
   hosts: localhost
   connection: local
   gather_facts: true
   tasks:
+    - name: pin the distribution major version
+      pin_distro_facts:
+
     - name: set package lists based on RHEL version
       ansible.builtin.set_fact:
         growpart_packages: "{{ ['cloud-utils-growpart'] + (['gdisk'] if ansible_distribution_major_version | int < 10 else []) }}"

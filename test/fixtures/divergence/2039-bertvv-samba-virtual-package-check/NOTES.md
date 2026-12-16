@@ -37,3 +37,11 @@ mutating anything.
 
 `expected.out` was captured with `bin/krikri-capture-case` from real
 ansible-core 2.21.6.
+
+**Host independence (#2953).** The "installed on the machine replaying the
+case" requirement above is gone: `env.txt` points `APT_CONFIG` and
+`DPKG_ADMINDIR` at `aptroot/` (not `apt/`, which would shadow python's `apt` module), a private apt root whose dpkg database holds just
+`samba-common` and `smbclient` (`Provides: samba-client`). Both the real apt
+module and krikri's `package:` plugin still run their normal queries against
+it. The host only needs apt, dpkg and python3-apt. `expected.out` was
+re-captured with real ansible-core 2.21.6.

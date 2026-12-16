@@ -38,3 +38,9 @@ into a trimmed `roles/ezamriy.epel/`; the condition is false here, so the
 block's `get_url:`/`yum:`/`file:` children never run and nothing on the
 host is touched. `expected.out` was captured with `bin/krikri-capture-case`
 from real ansible-core 2.21.6.
+
+**Host independence (#2953).** The transcript depends on the target's
+`ansible_distribution_major_version`, so `library/pin_distro_facts.py`
+reports it as `"7"`. It reaches the play as an injected fact, so the
+deprecation behaviour under test is unchanged. `expected.out` was re-captured
+with real ansible-core 2.21.6.
