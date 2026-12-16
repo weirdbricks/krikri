@@ -675,6 +675,51 @@ describe "PlaybookParser include directive argument validation" do
     ex.render.must_include("^ column 15")
     ex.render.must_include("A mapping or template which resolves to a mapping is required.")
   end
+
+  # Ansible expands a static import_role: at playbook load with NO cycle
+  # check: the role's own tasks file importing itself re-enters Role.load
+  # until Python's recursion limit, and Role.load re-raises the recursion
+  # message with the offending import_role:'s name value as its Origin
+  # (live-verified vs ansible-core 2.21.6, issue #2912). Letting the guard
+  # skip the re-entry instead ran the import through the runtime
+  # include_role: path, which recursed until the stack overflowed.
+  it "refuses a static import_role that imports its own role" do
+    root = PluginSpecHelper.tmp_path("incdir_import_role_self_cycle")
+    path = write_playbook(root, <<-YAML)
+        - import_role:
+            name: r1
+      YAML
+    tasks_path = File.join(root, "roles", "r1", "tasks", "main.yml")
+    Dir.mkdir_p(File.dirname(tasks_path))
+    File.write(tasks_path, "- import_role:\n    name: r1\n")
+
+    ex = assert_raises(Krikri::RoleDependencyCycleError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal(
+      "A recursion loop was detected with the roles specified. Make sure child roles do not have dependencies on parent roles: maximum recursion depth exceeded")
+    render = ex.render.as(String)
+    render.must_include("Origin: #{File.expand_path(tasks_path)}:2:11")
+    render.must_include("2     name: r1")
+  end
+
+  # Real re-enters Role.load for the same role when a nested import names a
+  # different tasks_from: file, and completes as long as that file does not
+  # import back - so the in-flight cycle key must be the entry TASK FILE,
+  # not the role directory (live-verified vs 2.21.6).
+  it "does not refuse an import_role that reloads its own role from another tasks file" do
+    root = PluginSpecHelper.tmp_path("incdir_import_role_tasks_from")
+    path = write_playbook(root, <<-YAML)
+        - import_role:
+            name: r3
+      YAML
+    tasks_dir = File.join(root, "roles", "r3", "tasks")
+    Dir.mkdir_p(tasks_dir)
+    File.write(File.join(tasks_dir, "main.yml"), "- import_role:\n    name: r3\n    tasks_from: other.yml\n")
+    File.write(File.join(tasks_dir, "other.yml"), "- debug: msg=other\n")
+
+    Krikri::PlaybookParser.parse(File.expand_path(path)).plays.size.must_equal(1)
+  end
 end
 
 describe "PlaybookParser import_role loop and dict-name validation (issue #2587)" do
