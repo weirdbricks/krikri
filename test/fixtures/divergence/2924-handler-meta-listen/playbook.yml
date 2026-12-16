@@ -1,0 +1,15 @@
+# Issue #2924: a meta: handler is found by the topic it listens to, and an
+# empty listen: on another handler is accepted.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg=x
+      changed_when: true
+      notify: topic1
+  handlers:
+    - name: h
+      meta: noop
+      listen: topic1
+    - name: other
+      debug: msg=unused
+      listen:

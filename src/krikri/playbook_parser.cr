@@ -5431,6 +5431,12 @@ module Krikri
       import_value = directive(hash, "import_tasks")
       return nil unless import_value
 
+      # import_tasks: loads a TaskInclude (HandlerTaskInclude in a handler),
+      # so Base._validate_attributes refuses `listen:` here before the file
+      # is resolved - Origin at the key, with the suppression hint
+      # (live-verified vs 2.21.6).
+      validate_listen_attribute(hash, handler ? "HandlerTaskInclude" : "TaskInclude", source_file, source_map, source_prefix, source_index)
+
       # `static:` is a pre-2.x Ansible include-timeout hint that modern
       # ansible-core removed entirely. ansible-core 2.19 constructs a
       # TaskInclude for `import_tasks:` before the static-import conversion
@@ -6653,6 +6659,10 @@ module Krikri
       end
 
       if import_role_value = directive(task_hash, "import_role")
+        # IncludeRole's attribute validation runs before its argument load
+        # and the static role-name resolution below, so `listen:` wins over
+        # a missing role (live-verified vs 2.21.6).
+        validate_listen_attribute(task_hash, "IncludeRole", source_file, source_map, source_prefix, index)
         import_role_args = include_role_merged_args(
           normalize_include_role_args(import_role_value, source_file, source_map, source_prefix, index),
           task_hash, source_file, source_map, source_prefix, index)
@@ -8700,8 +8710,41 @@ module Krikri
       end
     end
 
+    # An empty listen: names no topic (real runs such a handler); any other
+    # non-str shape was refused by validate_listen_attribute.
+    private def self.apply_listen(task : Task, task_hash : Hash(YAML::Any, YAML::Any)) : Nil
+      return unless listen_yaml = task_hash["listen"]?
+      return if listen_yaml.raw.nil?
+      task.listen = listen_yaml.as_a?.try(&.map(&.as_s)) || [listen_yaml.as_s]
+    end
+
+    # `listen:` is a Handler-only FieldAttribute (Task.fattributes has no
+    # `listen`; Handler adds it), so Base._validate_attributes refuses it
+    # on a plain task and on static import_tasks:/import_role: (TaskInclude
+    # and IncludeRole carry no `listen` either) at load time with the
+    # invalid_task_attribute_failed hint and the Origin at the key
+    # (live-verified vs 2.21.6, issue #2924). Handler and HandlerTaskInclude
+    # keep the key; Block and the dynamic include family have their own
+    # class-named refusals.
+    private def self.validate_listen_attribute(task_hash : Hash(YAML::Any, YAML::Any), kind : String, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
+      case kind
+      when "Task", "TaskInclude", "IncludeRole"
+      else
+        validate_str_list_keyword("listen", task_hash, source_file, source_map, task_source_prefix(source_prefix, source_index))
+        return
+      end
+      return unless task_hash.has_key?("listen")
+      message = "'listen' is not a valid attribute for a #{kind}\n" \
+                "This error can be suppressed as a warning using the " \
+                "\"invalid_task_attribute_failed\" configuration"
+      render = include_attribute_render("listen", kind, source_file, source_map, task_source_prefix(source_prefix, source_index)) ||
+               origin_error_render_at(message, nil, nil, nil)
+      raise InvalidTaskAttributeError.new(message, render)
+    end
+
     private def self.parse_common_task_attributes(task : Task, task_hash : Hash(YAML::Any, YAML::Any), play : Play? = nil, vars_kind : String = "Task", source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0) : Nil
       validate_loop_keywords(task_hash, vars_kind, source_file, source_map, source_prefix, source_index)
+      validate_listen_attribute(task_hash, vars_kind, source_file, source_map, source_prefix, source_index)
       task.when_condition = task_hash["when"]?.try { |v| optional_condition_to_string(v) }
       task.when_condition_list = task_hash["when"]?.try { |v| condition_to_list(v) }
       task.non_string_when_clauses = task_hash["when"]?.try { |v| non_string_condition_clauses(v) }
@@ -8843,9 +8886,7 @@ module Krikri
       # UNNAMED include_tasks: handler reached only via its listen: topic
       # used to lose the listen entirely (real runs it; live-verified vs
       # 2.19.11) and the notify-time existence check then refused the run.
-      if listen_yaml = task_hash["listen"]?
-        task.listen = listen_yaml.as_s? ? [listen_yaml.as_s] : listen_yaml.as_a.map(&.as_s)
-      end
+      apply_listen(task, task_hash)
 
       # The include family's parsers (include_tasks:/include_role:/
       # include_vars:/validate_argument_spec:) return before #parse_task's
@@ -9333,6 +9374,11 @@ module Krikri
       # a meta: task as an ordinary Task, and a with_ name that is no lookup
       # is refused at load time like any other task's (issue #2800).
       validate_loop_keywords(task_hash, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
+      validate_listen_attribute(task_hash, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
+      # A handler's meta: task still needs its listen: topics stored or a
+      # notify by topic cannot find it (parse_common_task_attributes does
+      # this for other handlers; this branch bypasses it).
+      apply_listen(task, task_hash)
 
       if action = meta_yaml.as_s?
         task.meta_action = meta_raw_params(action)
@@ -10394,30 +10440,36 @@ module Krikri
     # the owning mapping for an untagged scalar bool (live-verified vs
     # 2.21.6, issue #2922).
     private def self.validate_collections_keyword(hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
-      return unless collections = hash["collections"]?
-      value = collections.raw
+      validate_str_list_keyword("collections", hash, source_file, source_map, prefix)
+    end
+
+    # A handler's listen: is the same list-of-str FieldAttribute as
+    # collections:, so real words and places its refusal identically.
+    private def self.validate_str_list_keyword(key : String, hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
+      return unless entry = hash[key]?
+      value = entry.raw
       return if value.nil?
       list = value.is_a?(Array)
-      items = list ? collections.as_a : [collections]
+      items = list ? entry.as_a : [entry]
       items.each_with_index do |item, item_index|
         next if item.raw.is_a?(String)
-        message = "Keyword 'collections' items must be of type 'str', not '#{keyword_native_type_name(item)}'."
-        pos = collections_item_origin(source_map, prefix, item, list ? item_index : nil)
+        message = "Keyword '#{key}' items must be of type 'str', not '#{keyword_native_type_name(item)}'."
+        pos = str_list_item_origin(key, source_map, prefix, item, list ? item_index : nil)
         raise KeywordValueTypeError.new(origin_error_render_at(message, source_file, source_map, pos))
       end
     end
 
-    private def self.collections_item_origin(source_map : YamlSourceMap?, prefix : String, item : YAML::Any, item_index : Int32?) : YamlSourceMap::Pos?
+    private def self.str_list_item_origin(key : String, source_map : YamlSourceMap?, prefix : String, item : YAML::Any, item_index : Int32?) : YamlSourceMap::Pos?
       return nil unless source_map
       raw = item.raw
       if raw.is_a?(Bool) || raw.nil?
-        path = item_index.nil? ? prefix : "#{prefix}/collections"
+        path = item_index.nil? ? prefix : "#{prefix}/#{key}"
         return source_map.at?(path)
       end
       if item_index
-        source_map.at?("#{prefix}/collections/#{item_index}") || source_map.at?("#{prefix}/collections")
+        source_map.at?("#{prefix}/#{key}/#{item_index}") || source_map.at?("#{prefix}/#{key}")
       else
-        source_map.at?("#{prefix}/collections")
+        source_map.at?("#{prefix}/#{key}")
       end
     end
 

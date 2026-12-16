@@ -1,0 +1,8 @@
+[ERROR]: Keyword 'listen' items must be of type 'str', not 'int'.
+Origin: <WORK>/playbook.yml:9:24
+
+7     - name: h
+8       debug: msg=h
+9       listen: [topic1, 5]
+                         ^ column 24
+
