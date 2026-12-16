@@ -155,7 +155,8 @@ module Krikri
         # VarSubstitutor#emit_stored_tagged_value_read_deprecation).
         VarSubstitutor.emit_stored_tagged_value_read_deprecation(name, @raw_vars)
         return unless VarSubstitutor.top_level_fact_name?(name, @raw_vars)
-        VarSubstitutor.emit_fact_deprecation(VarSubstitutor.fact_read_origin(name))
+        VarSubstitutor.emit_fact_deprecation(VarSubstitutor.fact_read_origin(name),
+          VarSubstitutor.tagged_value_write(@raw_vars, name))
       end
 
       # The read-time deprecations for a name this resolver serves from its

@@ -390,7 +390,8 @@ module Krikri
         # VarSubstitutor#set_vars_dict_tagged_name).
         VarSubstitutor.emit_vars_dict_tagged_value_deprecation(name, @vars)
         return unless VarSubstitutor.top_level_fact_name?(name, @vars)
-        VarSubstitutor.emit_fact_deprecation(VarSubstitutor.fact_read_origin(name))
+        VarSubstitutor.emit_fact_deprecation(VarSubstitutor.fact_read_origin(name),
+          VarSubstitutor.tagged_value_write(@vars, name))
       end
 
       # A dotted/bracket access that lands on the deprecated leaf itself

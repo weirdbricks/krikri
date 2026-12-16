@@ -1,0 +1,10 @@
+---
+# System architecture
+docker_os_architecture: "{{ ansible_architecture | replace('amd64', 'x86_64') }}"
+
+# Docker compose version
+docker_compose_version: "1.24.1"
+
+# Docker compose URL
+docker_compose_url: "{{ 'https://github.com/docker/compose/releases/download/'\
++ docker_compose_version + '/docker-compose-' + ansible_system + '-' + docker_os_architecture }}"

@@ -3259,6 +3259,24 @@ module Krikri
       true
     end
 
+    # Whether real ansible can compile *condition* at all: a name nothing
+    # implements (#compile_time_name_error?) or text Jinja's parser rejects
+    # (`x >= {{ y }}`, `x >=`). Either fails before any variable resolves, so
+    # real prints no fact-read deprecation for the clause - chriswayg.mailcow's
+    # assert preflight got an INJECT_FACTS_AS_VARS block only from krikri
+    # (issue #2936). A clause wrapped in delimiters end to end is left alone:
+    # real renders that shape as a template first, reading its facts. This
+    # decides warnings only; error wording stays with each caller's own path.
+    def self.uncompilable_clause?(condition : String, vars : Hash(String, JSON::Any)) : Bool
+      return true if compile_time_name_error?(condition, vars)
+      stripped = condition.strip
+      return false if stripped.empty? || (stripped.starts_with?("{{") && stripped.ends_with?("}}"))
+      KrikriJinja.parse_expression(stripped)
+      false
+    rescue KrikriJinja::TemplateError
+      true
+    end
+
     # Raises the compile-time failure for an unresolvable filter or test
     # NAME in *expression* - the shared body of the strict-undefined
     # probe's #compile_time_name_error? above and the `{{ }}`-span gate in

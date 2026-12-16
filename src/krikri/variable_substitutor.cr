@@ -4987,6 +4987,7 @@ module Krikri
         item_tagged.each { |item_path| paths << (prefix + item_path) }
       end
       return if paths.empty?
+      record_tagged_value_write(host_name, register_name, next_tagged_value_write)
       add_stored_tagged_value_paths(host_name, register_name, paths)
     end
 
@@ -5053,7 +5054,7 @@ module Krikri
       if lookup_invocation
         ResultDisplay.emit_unplaced_top_level_fact_deprecation(LOOKUP_INVOCATION_TEMPLATE)
       else
-        emit_fact_deprecation(current_deprecation_origin(name))
+        emit_fact_deprecation(current_deprecation_origin(name), tagged_value_write(vars, name))
       end
     end
 
@@ -5207,7 +5208,7 @@ module Krikri
     # #2399's azavea.scala dependency clause `| version_compare(...)`, whose
     # block krikri printed at the entry while real printed none).
     #
-    # ConditionalEvaluator.compile_time_name_error? is the one place that
+    # ConditionalEvaluator.uncompilable_clause? is the one place that
     # decision is made. A `when:` clause records it on the when site pushed
     # for its evaluation, so every read its render, short-circuit pre-pass or
     # a lookup inside it makes is silenced at the emission chokepoints (see
@@ -5216,8 +5217,31 @@ module Krikri
     # routes them through the same "real never makes this read" counter the
     # eager-scope guard uses.
     def self.without_uncompilable_clause_reads(condition : String, vars : Hash(String, JSON::Any), & : -> T) : T forall T
-      return yield unless ConditionalEvaluator.compile_time_name_error?(condition, vars)
+      return yield unless ConditionalEvaluator.uncompilable_clause?(condition, vars)
       suppress_eager_scope_deprecations { yield }
+    end
+
+    # Which write stored the tagged object each name holds. ansible records
+    # the first access per deprecation TAG in one templating operation: every
+    # injected fact shares one tag, while the values one set_fact/register
+    # result copied from facts come back carrying a tag of that result's own.
+    # So `[copy, other_var_reading_a_fact]` prints two blocks, and two copies
+    # from the same task print one (issue #2938, jetune.docker's recap debug,
+    # live-verified vs 2.21.6).
+    @@tagged_value_writes = Hash({String, String}, Int32).new
+    @@tagged_value_write_count = 0
+
+    def self.next_tagged_value_write : Int32
+      @@tagged_value_write_count += 1
+    end
+
+    def self.record_tagged_value_write(host_name : String, name : String, write : Int32) : Nil
+      @@tagged_value_writes[{host_name, name}] = write
+    end
+
+    def self.tagged_value_write(vars : Hash(String, JSON::Any), name : String) : Int32?
+      host_name = host_from_vars(vars)
+      host_name ? @@tagged_value_writes[{host_name, name}]? : nil
     end
 
     # Emits the INJECT_FACTS_AS_VARS deprecation for a placeable Origin while
@@ -5225,7 +5249,7 @@ module Krikri
     # whose Origin krikri cannot place (nil) stays silent and does not spend
     # the operation's block, so a later placeable read in the same operation
     # still gets it - real keeps the first ACCESS, whichever fact it named.
-    def self.emit_fact_deprecation(origin : String?) : Nil
+    def self.emit_fact_deprecation(origin : String?, write : Int32? = nil) : Nil
       return unless origin
       # A read inside a container member the current expression never
       # reaches is one real ansible never makes (issue #2144).
@@ -5239,7 +5263,7 @@ module Krikri
       # vars-context build): the reading belongs to whichever render
       # CONSUMES the value, so it is recorded against the value's name
       # instead of displayed - see #capture_var_deprecations.
-      if ResultDisplay.capture_eager_var_deprecation(-> { emit_fact_deprecation(origin) })
+      if ResultDisplay.capture_eager_var_deprecation(-> { emit_fact_deprecation(origin, write) })
         return
       end
       # A deferred scope displays nothing unless its dynamic include ends up
@@ -5255,14 +5279,14 @@ module Krikri
       # re-read every leaf of the loop source's container, and each leaf
       # replayed its own block where real replayed only the operation's
       # first).
+      op = current_fact_deprecation_op
+      op = "#{op}|write#{write}" if op && write
       if ResultDisplay.deferring_fact_deprecations?
-        if op = current_fact_deprecation_op
-          return if hold_deferred_fact_deprecation(origin, op)
-        end
+        return if op && hold_deferred_fact_deprecation(origin, op)
         ResultDisplay.emit_top_level_fact_deprecation(origin)
         return
       end
-      if op = current_fact_deprecation_op
+      if op
         return unless ResultDisplay.claim_dedupe(@@tripped_fact_deprecation_ops, op)
       end
       ResultDisplay.emit_top_level_fact_deprecation(origin)
@@ -5509,7 +5533,7 @@ module Krikri
     # 'x'` over `bad: "{{ 1 / 0 }}"` skips, same session).
     private def self.emit_frame_open_read(name : String, vars : Hash(String, JSON::Any), resolver : VariableSubstitutor::JinjaVarResolver?) : Nil
       if top_level_fact_name?(name, vars)
-        emit_fact_deprecation(fact_read_origin(name))
+        emit_fact_deprecation(fact_read_origin(name), tagged_value_write(vars, name))
         return
       end
       # The magic name whose resolution materializes the whole scope: its

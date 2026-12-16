@@ -1,0 +1,63 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [jetune.docker : Define Commons facts] ************************************
+ok: [localhost]
+
+TASK [jetune.docker : Installation Initialized facts [Recap]] ******************
+ok: [localhost] => {
+    "msg": [
+        "OS System                    : Linux",
+        "OS Architecture              : x86_64",
+        "Docker Compose Version       : 1.24.1",
+        "Docker Compose URL           : https://github.com/docker/compose/releases/download/1.24.1/docker-compose-Linux-x86_64"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/jetune.docker/defaults/main.yml:3:25
+
+1 ---
+2 # System architecture
+3 docker_os_architecture: "{{ ansible_architecture | replace('amd64', 'x86_64') }}"
+                          ^ column 25
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/jetune.docker/tasks/main.yml:6:11
+
+4    os_arch: "{{ docker_os_architecture }}"
+5
+6    uname: "{{ ansible_system }}"
+            ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/jetune.docker/tasks/main.yml:11:7
+
+ 9   debug:
+10    msg:
+11     - "OS System                    : {{ uname }}"
+         ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/jetune.docker/defaults/main.yml:9:21
+
+7
+8 # Docker compose URL
+9 docker_compose_url: "{{ 'https://github.com/docker/compose/releases/download/'\
+                      ^ column 21
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

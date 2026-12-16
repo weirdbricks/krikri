@@ -1,0 +1,14 @@
+---
+- name: Define Commons facts
+  set_fact:
+   os_arch: "{{ docker_os_architecture }}"
+
+   uname: "{{ ansible_system }}"
+
+- name: Installation Initialized facts [Recap]
+  debug:
+   msg:
+    - "OS System                    : {{ uname }}"
+    - "OS Architecture              : {{ os_arch }}"
+    - "Docker Compose Version       : {{ docker_compose_version }}"
+    - "Docker Compose URL           : {{ docker_compose_url }}"
