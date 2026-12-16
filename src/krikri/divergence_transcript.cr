@@ -285,6 +285,8 @@ module Krikri
         # all belong to the machine's account, not to the task.
         text = text.gsub(Regex.new(%(("getent_passwd": \\{")#{escaped}(": \\["x", )"\\d+", "\\d+", "[^"]*", "[^"]*", "[^"]*"\\])), "\\1#{USER_LABEL}\\2#{GETENT_FIELDS}]")
         text = text.gsub(Regex.new(%((["'])#{escaped}\\1(?=: ))), "\\1#{USER_LABEL}\\1")
+        # A loop item echoed as a JSON field: `"item": "NAME"`.
+        text = text.gsub(Regex.new(%((\\\\?"item\\\\?": \\\\?")#{escaped}(\\\\?"))), "\\1#{USER_LABEL}\\2")
         # A debug `msg` that is exactly the user's name (ansible_user_id).
         text = text.gsub(Regex.new(%((\\\\?"msg\\\\?": \\\\?")#{escaped}(\\\\?"))), "\\1#{USER_LABEL}\\2")
       end
@@ -315,7 +317,10 @@ module Krikri
       name = Regex.escape(hostname)
       text = text.gsub(Regex.new(%((\\\\?["'])#{name}\\1)), "\\1#{HOSTNAME_LABEL}\\1")
       text = text.gsub(Regex.new(%(\\(item=#{name}\\))), "(item=#{HOSTNAME_LABEL})")
-      text.gsub(Regex.new(%((/|-|: )#{name}(?![A-Za-z0-9]))), "\\1#{HOSTNAME_LABEL}")
+      text = text.gsub(Regex.new(%((/|-|: |checking )#{name}(?![A-Za-z0-9]))), "\\1#{HOSTNAME_LABEL}")
+      # `hostname = NAME\\n` inside a JSON-escaped diff string (a literal
+      # backslash-n; a real line `hostname = NAME` keeps comparing).
+      text.gsub(Regex.new(%((= )#{name}(?=\\\\\\\\n))), "\\1#{HOSTNAME_LABEL}")
     end
 
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the

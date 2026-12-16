@@ -494,5 +494,20 @@ describe "divergence case invocation" do
       keep = %(    "msg": "root"\n"getent_passwd": {"root": ["x", "0", "0", "root", "/root", "/bin/bash"]}\nTASK [r : Other] *****\n)
       n.call(keep).must_equal(keep)
     end
+
+    it "makes the worker's real 2177, 2376 and 2537 lines equal the recorded ones" do
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "crushworker01", [1_i64], "crush") }
+      n.call(%(    "msg": "checking crushworker01"\n)).must_equal(n.call(%(    "msg": "checking floridian-goat"\n)))
+      n.call(%(..., "failed": false, "item": "crush"}, "msg": "x"\n))
+        .must_equal(n.call(%(..., "failed": false, "item": "labros"}, "msg": "x"\n)))
+      worker = %(    "msg": "{\\"ansible_fqdn\\": \\"crushworker01\\", \\"diff\\": {\\"after\\": \\"hostname = somename\\\\n\\", \\"before\\": \\"hostname = crushworker01\\\\n\\"}}"\n)
+      n.call(worker).must_equal(n.call(worker.gsub("crushworker01", "floridian-goat")))
+    end
+
+    it "keeps other hosts and users in the same shapes" do
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "crushworker01", [1_i64], "crush") }
+      keep = %("msg": "checking otherhost"\n"item": "root"\n\\"before\\": \\"hostname = otherhost\\\\n\\"\n)
+      n.call(keep).must_equal(keep)
+    end
   end
 end
