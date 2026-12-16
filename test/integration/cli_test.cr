@@ -2544,7 +2544,7 @@ describe "krikri-playbook CLI (--check mode)" do
       inventory = File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
       status, output = run_playbook("test-become-quick.yml", [] of String, inventory: inventory)
 
-      status.success?.must_equal(true)
+      status.success?.must_equal(true, output)
       output.must_include("bad_user_failed=True")
 
       # become_user: "{{ current_user.stdout }}" is an escalation to the
@@ -2572,7 +2572,7 @@ describe "krikri-playbook CLI (--check mode)" do
         env: {"ANSIBLE_BECOME_ALLOW_SAME_USER" => "1"}
       )
 
-      status.success?.must_equal(true)
+      status.success?.must_equal(true, forced)
       match = forced.match(/current_user=(\S+) became_sudo_user=([^\s"]+)/)
       match.wont_be_nil
       (match || raise "unexpected nil")[1].must_equal((match || raise "unexpected nil")[2])

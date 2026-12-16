@@ -48,6 +48,25 @@ jobs:
           sudo chown -R 1000:1000 .
           .github/ci/container.sh start
 
+      - name: Same-user sudo works in the test container
+        # The become specs need `sudo -u <yourself>` to run without a
+        # password. The runner's AppArmor profile for unix_chkpwd is matched by
+        # path and so also confines the container's copy, which can leave
+        # sudo's PAM account check unable to read /etc/shadow. Show the result
+        # as found, unload that profile, and require it to work.
+        run: |
+          check() { .github/ci/container.sh exec sudo -n -u krikrici id; }
+          check || echo "sudo failed with the runner's AppArmor profiles loaded"
+          if [ -e /etc/apparmor.d/unix-chkpwd ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/unix-chkpwd ||
+              echo "unix-chkpwd profile is not loaded"
+          fi
+          check || {
+            sudo dmesg | grep -iE 'apparmor|chkpwd|sudo' | tail -20
+            .github/ci/container.sh exec sh -c 'ls -l /etc/shadow /usr/sbin/unix_chkpwd /usr/bin/sudo; findmnt -no OPTIONS /'
+            exit 1
+          }
+
       - name: Install dependencies
         run: .github/ci/container.sh exec shards install
 
