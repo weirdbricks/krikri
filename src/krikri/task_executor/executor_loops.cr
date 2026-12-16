@@ -3660,6 +3660,8 @@ module Krikri
         end
 
         result_hash = result.as_h.dup
+        # Each failed item keeps its own exception placeholder in results[].
+        backfill_failure_exception(result_hash, suppress: result_hash.has_key?("_ansible_no_exception_backfill"))
         # Same private-key strip register_result does - a looped task's
         # per-item results land in the registered aggregate, and
         # Ansible never exposes `_ansible_*` keys there.
