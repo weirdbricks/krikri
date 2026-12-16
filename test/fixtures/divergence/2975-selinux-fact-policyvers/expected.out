@@ -1,0 +1,31 @@
+
+PLAY [repro issue 2975 selinux policyvers fact] ********************************
+
+TASK [Gather selinux facts] ****************************************************
+ok: [localhost]
+
+TASK [Debug | ansible_facts['selinux'] var] ************************************
+ok: [localhost] => {
+    "ansible_facts['selinux']": {
+        "config_mode": "enforcing",
+        "mode": "enforcing",
+        "policyvers": 33,
+        "status": "enabled",
+        "type": "targeted"
+    }
+}
+
+TASK [Debug | ansible_selinux var] *********************************************
+ok: [localhost] => {
+    "ansible_facts.selinux": {
+        "config_mode": "enforcing",
+        "mode": "enforcing",
+        "policyvers": 33,
+        "status": "enabled",
+        "type": "targeted"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

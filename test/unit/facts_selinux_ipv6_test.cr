@@ -134,3 +134,54 @@ describe "Krikri::FactsGatherer (facts_selinux_ipv6_test.cr)" do
     end
   end
 end
+
+# Issue #2975: on an enabled host real's SelinuxFactCollector stores
+# libselinux security_policyvers()'s integer return (selinuxfs's
+# policyvers file), not the "unknown" placeholder its exception branch
+# uses; the round's Rocky host saw 33.
+describe "ansible_selinux.policyvers (issue 2975)" do
+  exclusive! # the selinuxfs/config seam env vars feed every facts gather in-process
+
+  it "reports the integer policy version from selinuxfs's policyvers file" do
+    skip("libselinux absent") unless libselinux_present_locally?
+    scratch = PluginSpecHelper.tmp_path("facts-selinux-2975")
+    fs = File.join(scratch, "selinuxfs")
+    Dir.mkdir_p(fs)
+    File.write(File.join(fs, "policyvers"), "33\n")
+    File.write(File.join(fs, "config"), "SELINUX=enforcing\nSELINUXTYPE=targeted\n")
+    fakebin = File.join(scratch, "fakebin")
+    Dir.mkdir_p(fakebin)
+    getenforce = File.join(fakebin, "getenforce")
+    File.write(getenforce, "#!/bin/sh\necho Enforcing\n")
+    File.chmod(getenforce, 0o755)
+
+    old_fs = ENV["KRIKRI_SELINUX_FS_PATH"]?
+    old_config = ENV["KRIKRI_SELINUX_CONFIG_PATH"]?
+    old_path = ENV["PATH"]?
+    ENV["KRIKRI_SELINUX_FS_PATH"] = fs
+    ENV["KRIKRI_SELINUX_CONFIG_PATH"] = File.join(fs, "config")
+    ENV["PATH"] = "#{fakebin}:#{old_path || "/usr/bin:/bin"}"
+    begin
+      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      selinux = facts["ansible_selinux"].as_h
+      selinux["policyvers"].as_i64.must_equal(33_i64)
+      selinux["status"].as_s.must_equal("enabled")
+    ensure
+      if old_fs
+        ENV["KRIKRI_SELINUX_FS_PATH"] = old_fs
+      else
+        ENV.delete("KRIKRI_SELINUX_FS_PATH")
+      end
+      if old_config
+        ENV["KRIKRI_SELINUX_CONFIG_PATH"] = old_config
+      else
+        ENV.delete("KRIKRI_SELINUX_CONFIG_PATH")
+      end
+      if old_path
+        ENV["PATH"] = old_path
+      else
+        ENV.delete("PATH")
+      end
+    end
+  end
+end
