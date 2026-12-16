@@ -50,24 +50,8 @@ jobs:
 
       - name: Same-user sudo works in the test container
         # The become specs need `sudo -u <yourself>` to run without a
-        # password, so fail here, with the evidence, if it does not. The
-        # runner's AppArmor profile for unix_chkpwd is matched by path and so
-        # would also confine the container's copy; unload it only if sudo
-        # fails as found, so the log says whether it was the reason.
-        run: |
-          check() { .github/ci/container.sh exec sh -c 'id && sudo -n -u krikrici id'; }
-          check && exit 0
-          echo "sudo failed as found"
-          if [ -e /etc/apparmor.d/unix-chkpwd ]; then
-            sudo apparmor_parser -R /etc/apparmor.d/unix-chkpwd ||
-              echo "unix-chkpwd profile is not loaded"
-          fi
-          check || {
-            sudo dmesg | grep -iE 'apparmor="DENIED"|chkpwd|sudo' | tail -20
-            .github/ci/container.sh exec sh -c 'ls -l /etc/shadow /usr/sbin/unix_chkpwd /usr/bin/sudo'
-            exit 1
-          }
-          echo "sudo works with the unix-chkpwd profile unloaded"
+        # password; say so here rather than as two spec failures minutes later.
+        run: .github/ci/container.sh exec sh -c 'id && sudo -n -u krikrici id'
 
       - name: Install dependencies
         run: .github/ci/container.sh exec shards install

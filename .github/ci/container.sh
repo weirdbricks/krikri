@@ -69,6 +69,9 @@ case "${1:-}" in
       fi
       sleep 0.2
     done
+    # No cloud metadata service, as on a dev box: CI's runners have one (Azure),
+    # whose 404s ec2_metadata_facts takes for an empty but successful answer.
+    "$ENGINE" exec "$NAME" ip route add unreachable 169.254.169.254/32
     # Wait for the user's session bus and podman socket, then provide the
     # image testing/test-docker-quick.yml expects to find already present
     # (any image that can `sleep` will do).
