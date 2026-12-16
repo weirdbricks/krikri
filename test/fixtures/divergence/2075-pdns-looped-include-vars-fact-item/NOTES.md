@@ -36,3 +36,8 @@ where real prints one.
 `tasks/main.yml:3-12` of the round's role tree (the rest of the role installs
 packages and starts services, which cannot run in-process).
 `expected.out` is `bin/krikri-capture-case`'s capture from ansible-core 2.21.6.
+
+## Host independence (issue #2951)
+
+`library/pin_distro_facts.py` pins the distro facts the case reads, as injected
+module facts, so the transcript does not depend on the recording host.

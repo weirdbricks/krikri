@@ -4,10 +4,13 @@ PLAY [localhost] ***************************************************************
 TASK [Gathering Facts] *********************************************************
 ok: [localhost]
 
+TASK [pin distro facts] ********************************************************
+ok: [localhost]
+
 TASK [wasilak.centos-docker : add docker repo] *********************************
-skipping: [localhost] => (item={'name': 'docker-ce-stable', 'description': 'Docker CE Stable - $basearch', 'baseurl': 'https://download.docker.com/linux/centos/7/$basearch/stable', 'enabled': 1, 'gpgkey': 'https://download.docker.com/linux/centos/gpg'}) 
-skipping: [localhost] => (item={'name': 'docker-ce-stable-debuginfo', 'description': 'Docker CE Stable - Debuginfo $basearch', 'baseurl': 'https://download.docker.com/linux/centos/7/debug-$basearch/stable', 'enabled': 0, 'gpgkey': 'https://download.docker.com/linux/centos/gpg'}) 
-skipping: [localhost] => (item={'name': 'docker-ce-stable-source', 'description': 'Docker CE Stable - Sources', 'baseurl': 'https://download.docker.com/linux/centos/7/source/stable', 'enabled': 0, 'gpgkey': 'https://download.docker.com/linux/centos/gpg'}) 
+skipping: [localhost] => (item={'name': 'docker-ce-stable', 'description': 'Docker CE Stable - $basearch', 'baseurl': 'https://download.docker.com/linux/centos/22/$basearch/stable', 'enabled': 1, 'gpgkey': 'https://download.docker.com/linux/centos/gpg'}) 
+skipping: [localhost] => (item={'name': 'docker-ce-stable-debuginfo', 'description': 'Docker CE Stable - Debuginfo $basearch', 'baseurl': 'https://download.docker.com/linux/centos/22/debug-$basearch/stable', 'enabled': 0, 'gpgkey': 'https://download.docker.com/linux/centos/gpg'}) 
+skipping: [localhost] => (item={'name': 'docker-ce-stable-source', 'description': 'Docker CE Stable - Sources', 'baseurl': 'https://download.docker.com/linux/centos/22/source/stable', 'enabled': 0, 'gpgkey': 'https://download.docker.com/linux/centos/gpg'}) 
 skipping: [localhost]
 
 TASK [wasilak.centos-docker : install docker] **********************************
@@ -17,7 +20,7 @@ skipping: [localhost] => (item={'name': 'python2-pip', 'distribution': ['CentOS'
 skipping: [localhost]
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
 
 [WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
 [DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.

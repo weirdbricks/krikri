@@ -28,3 +28,8 @@ collapsing one operation's reads to its first block.
 `playbook.yml` runs the role trimmed to the failing task plus the verbatim
 `defaults/main.yml` it reads. `subtasks/apt.yml` ships verbatim too; the
 `when:` fails before the include loads it.
+
+## Host independence (issue #2951)
+
+`library/pin_distro_facts.py` pins the distro facts the case reads, as injected
+module facts, so the transcript does not depend on the recording host.
