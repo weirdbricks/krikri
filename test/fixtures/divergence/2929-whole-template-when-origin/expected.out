@@ -1,0 +1,50 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'int' at '<WORK>/playbook.yml:7:8'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7     n: 0
+8   tasks:
+9     - debug: msg="ran"
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:10:13
+
+ 8   tasks:
+ 9     - debug: msg="ran"
+10       when: "{{ n }}"
+               ^ column 13
+
+<<< caused by >>>
+
+Conditional result (False) was derived from value of type 'int' at '<WORK>/playbook.yml:7:8'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:10:13
+
+ 8   tasks:
+ 9     - debug: msg="ran"
+10       when: "{{ n }}"
+               ^ column 13
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'int' at '<WORK>/playbook.yml:7:8'. Conditionals must have a boolean result."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:10:13
+
+ 8   tasks:
+ 9     - debug: msg="ran"
+10       when: "{{ n }}"
+               ^ column 13
+
