@@ -1,0 +1,31 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [chriswayg.mailcow : check, if we have enough memory on the server] *******
+[ERROR]: Task failed: Syntax error in expression. Template delimiters are not supported in expressions: expected token ':', got '}'
+
+Task failed.
+Origin: <WORK>/roles/chriswayg.mailcow/tasks/main.yml:2:3
+
+1 ---
+2 - name: check, if we have enough memory on the server
+    ^ column 3
+
+<<< caused by >>>
+
+Syntax error in expression. Template delimiters are not supported in expressions: expected token ':', got '}'
+Origin: <WORK>/roles/chriswayg.mailcow/tasks/main.yml:5:11
+
+3   assert:
+4     that:
+5         - ansible_memory_mb.real.total >= {{ mc_min_memory }}
+            ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in expression. Template delimiters are not supported in expressions: expected token ':', got '}'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1883,7 +1883,7 @@ module Krikri
         # neither this clause's short-circuit pre-pass below nor a fact the
         # doomed render touches may print an INJECT_FACTS_AS_VARS block
         # (issue #1967, issue #2399).
-        uncompilable_clause = ConditionalEvaluator.compile_time_name_error?(when_condition, vars_context)
+        uncompilable_clause = ConditionalEvaluator.uncompilable_clause?(when_condition, vars_context)
         if exact_pos
           VarSubstitutor.set_current_when_site(exact_pos[0], exact_pos[1], exact_pos[2], site_text, uncompilable_clause)
         else

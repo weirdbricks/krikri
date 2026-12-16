@@ -8602,7 +8602,7 @@ module Krikri
         # constant is accessed and prints no warning at all - the issue
         # #1907 clause `mysqld_exporter_check|failed ... "version {{ v }}"`
         # warned here but not in real 2.21.6.
-        return if ConditionalEvaluator.compile_time_name_error?(conditional, vars_context)
+        return if ConditionalEvaluator.uncompilable_clause?(conditional, vars_context)
         text = conditional_deprecation_text(task, key, raw, that_index,
           header: JINJA_CONST_TEMPLATE_WARNING_HEADER, footer: JINJA_CONST_TEMPLATE_WARNING_FOOTER)
         return if text.empty?

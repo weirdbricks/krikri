@@ -1,0 +1,5 @@
+---
+- name: check, if we have enough memory on the server
+  assert:
+    that:
+        - ansible_memory_mb.real.total >= {{ mc_min_memory }}
