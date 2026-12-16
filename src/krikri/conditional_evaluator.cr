@@ -908,12 +908,16 @@ module Krikri
         # `skipped_reason` read: a nested #evaluate is an OPERAND of this
         # expression, which real never templates (and so never finalizes)
         # on its own - see ResultDisplay.suppress_container_read_deprecation.
-        if VarSubstitutor.conditional_eval_depth > 1
-          Krikri::ResultDisplay.suppress_container_read_deprecation do
+        # A serializer later in the condition can only fail on a member the
+        # container walk deferred if that walk had a scope to record it in.
+        VarSubstitutor.with_deferred_leaf_scope do
+          if VarSubstitutor.conditional_eval_depth > 1
+            Krikri::ResultDisplay.suppress_container_read_deprecation do
+              evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
+            end
+          else
             evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
           end
-        else
-          evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
         end
       ensure
         VarSubstitutor.exit_conditional_eval
