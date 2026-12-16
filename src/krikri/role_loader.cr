@@ -240,6 +240,10 @@ module Krikri
         # not something this refusal-only preload may swallow back into a
         # runtime load (the parse_task call site attaches its Origin).
         raise e
+      rescue e : MalformedImportedTasksError
+        # Same load-time parser refusal for a role tasks file holding a
+        # non-mapping entry.
+        raise e
       rescue
       ensure
         chain.delete(tasks_path)

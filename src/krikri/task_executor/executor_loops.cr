@@ -1939,6 +1939,12 @@ module Krikri
           ErrorBlock::Node.new(detail, source_context: source_context,
             help_text: "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option."))
         ErrorBlock.emit_stderr(label)
+      elsif detail.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+        label = ErrorBlock::Node.new("#{WHEN_EXPRESSION_FAILED_PREFIX.rstrip(": ")}.", source_context: source_context)
+        label.with_chain(ErrorBlock::DIRECT_CAUSE, true,
+          ErrorBlock::Node.new(detail, source_context: source_context,
+            help_text: ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP))
+        ErrorBlock.emit_stderr(label)
       elsif (m = detail.match(/\AError while evaluating conditional: '([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)) &&
             (task_pos = task_origin_position(task)) &&
             (clause = conditional_cause_position(task, "when", nil, task_pos)) &&
@@ -4176,6 +4182,10 @@ module Krikri
                  # (live-verified vs 2.21.6: mandatory's "Mandatory variable
                  # 'x' not defined.").
                  ex.message.to_s
+               elsif ex.is_a?(ConditionalEvaluator::UntrustedExpressionError)
+                 # An !unsafe-tagged clause is the templar's own trust
+                 # refusal, stored bare like real's (issue #2949).
+                 ex.message.to_s
                elsif ex.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
                  message = ex.message.to_s
                  message.starts_with?("The filter plugin '") ? message : "Error while evaluating conditional: #{message}"
@@ -4450,8 +4460,11 @@ module Krikri
         if total_runs > 1
           if condition = until_condition
             substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
-            pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, condition, "until", vars_context)
             begin
+              if ConditionalEvaluator.untrusted_conditional?("until", condition)
+                raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+              end
+              pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, condition, "until", vars_context)
               # The clause's value position rides the fiber as its templated
               # param site, so a top-level fact alias read while the clause
               # resolves deprecates with the until: value's own Origin
@@ -4473,7 +4486,7 @@ module Krikri
                 ConditionalEvaluator.evaluate(substituted_condition, vars_context, strict: true, raise_undefined: true)
               end
               break if condition_met
-            rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | UndefinedVariableError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | RenderExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError
+            rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | UndefinedVariableError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::UntrustedExpressionError | RenderExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError
               # An ansible-compiled until: condition fails the WHOLE task the
               # first time it raises: one fatal "Task failed: An 'until'
               # expression failed: <detail>" after the first attempt's run,

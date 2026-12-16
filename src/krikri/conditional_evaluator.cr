@@ -257,6 +257,14 @@ module Krikri
     class UntrustedExpressionError < Exception
     end
 
+    # Whether the conditional clause *raw*, written under the keyword
+    # *clause_key* (when:/until:/changed_when:/failed_when:/assert that:),
+    # is a `!unsafe`-tagged string whose expression ansible-core's
+    # templating trust check refuses before compiling it (issue #2949).
+    def self.untrusted_conditional?(clause_key : String, raw : String) : Bool
+      UnsafeValues.tagged_string_under?(clause_key, raw)
+    end
+
     # Ansible does not pre-render the `{{ }}` out of a conditional whose
     # delimiters sit anywhere but at both ENDS: such a `when:`/assert
     # `that:` item is compiled as a raw Jinja EXPRESSION
@@ -900,12 +908,16 @@ module Krikri
         # `skipped_reason` read: a nested #evaluate is an OPERAND of this
         # expression, which real never templates (and so never finalizes)
         # on its own - see ResultDisplay.suppress_container_read_deprecation.
-        if VarSubstitutor.conditional_eval_depth > 1
-          Krikri::ResultDisplay.suppress_container_read_deprecation do
+        # A serializer later in the condition can only fail on a member the
+        # container walk deferred if that walk had a scope to record it in.
+        VarSubstitutor.with_deferred_leaf_scope do
+          if VarSubstitutor.conditional_eval_depth > 1
+            Krikri::ResultDisplay.suppress_container_read_deprecation do
+              evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
+            end
+          else
             evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
           end
-        else
-          evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
         end
       ensure
         VarSubstitutor.exit_conditional_eval

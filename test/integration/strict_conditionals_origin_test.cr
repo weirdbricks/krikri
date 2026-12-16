@@ -290,4 +290,56 @@ describe "strict conditional origin for compound expressions" do
     output.must_include("A 'when' expression failed.\nOrigin: #{playbook}:14:13")
     output.wont_include("#{playbook}:13:17")
   end
+
+  # Issue #2929: a whole-template conditional loses its wrapper before real
+  # compiles the rendered result, so a bare name keeps the tested value's
+  # own lineage instead of falling back to the when: token.
+  it "labels a whole-template when: at the tested value's defining position" do
+    status, output, playbook = run_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        n: 0
+      tasks:
+        - debug: msg="ran"
+          when: "{{ n }}"
+    YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("Conditional result (False) was derived from value of type 'int' at '#{playbook}:5:8'. Conditionals must have a boolean result.")
+    output.must_include("fatal: [localhost]: FAILED! => {\"msg\": \"Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'int' at '#{playbook}:5:8'. Conditionals must have a boolean result.\"}")
+  end
+
+  it "labels a whole-template changed_when: at the tested value's defining position" do
+    status, output, playbook = run_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        n: 0
+      tasks:
+        - debug: msg="ran"
+          changed_when: "{{ n }}"
+    YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("Conditional result (False) was derived from value of type 'int' at '#{playbook}:5:8'. Conditionals must have a boolean result.")
+  end
+
+  it "labels a whole-template default pass-through at the tested value's position" do
+    status, output, playbook = run_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        n: 0
+      tasks:
+        - debug: msg="ran"
+          when: "{{ n | default(false) }}"
+    YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("Conditional result (False) was derived from value of type 'int' at '#{playbook}:5:8'. Conditionals must have a boolean result.")
+  end
 end

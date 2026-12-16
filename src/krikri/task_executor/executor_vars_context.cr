@@ -8655,6 +8655,10 @@ module Krikri
       conditions = Array(String).from_json(raw) rescue return
       evaluated = action_result.final_result.try(&.as_h["_ansible_that_evaluated"]?.try(&.as_i?)) || conditions.size
       (0...Math.min(evaluated, conditions.size)).each do |idx|
+        # An !unsafe-tagged item is refused by the trust check before it
+        # renders, so real prints no delimiter deprecation for it (issue
+        # #2949).
+        next if ConditionalEvaluator.untrusted_conditional?("that", conditions[idx])
         # Same compile gate as a when: clause's (see
         # VarSubstitutor#without_uncompilable_clause_reads): assert: evaluates
         # each item as its own expression, so an item naming a filter nothing
@@ -9292,6 +9296,17 @@ module Krikri
       if (h = host) && (parsed = parsed_document_origin(task, h, raw))
         return with_origin_clause(msg, "'#{parsed}'")
       end
+      # Real templates a conditional written as one whole `{{ }}` span
+      # before compiling the rendered text as an expression, and a bare
+      # name (or a pass-through chain over one) keeps the value's own data
+      # lineage through that render: `when: "{{ n }}"` labels the `n: 0`
+      # token exactly as `when: n` does. Resolve the inner expression so
+      # the same origin branch runs; clause-token fallbacks below still
+      # scan for the original wrapper text.
+      source_raw = raw
+      if (inner = whole_span_template_expression(raw))
+        raw = inner
+      end
       unless raw.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
         # ansible's `default` filter is a pass-through for a defined
         # variable, so the conditional's tested value keeps that
@@ -9359,7 +9374,7 @@ module Krikri
         # only, and an until:/changed_when:/failed_when: query must not
         # borrow a coincident when: text's position.
         if clause_key == "when" &&
-           (clause_origin = task.imported_when_origins.try { |origins| origins[raw]? }) &&
+           (clause_origin = task.imported_when_origins.try { |origins| origins[source_raw]? }) &&
            File.file?(clause_origin[0])
           return with_origin_clause(msg, "'#{clause_origin[0]}:#{clause_origin[1]}:#{clause_origin[2]}'")
         end
@@ -9388,7 +9403,7 @@ module Krikri
         # and the `at '...'` lineage clause silently drops out of the
         # message (issue #547, lean_delivery.gitlab_runner's
         # `gitlab_ci_token | length` clause).
-        if (tok = when_token_position(task, clause_key, clause_raw || raw))
+        if (tok = when_token_position(task, clause_key, clause_raw || source_raw))
           return with_origin_clause(msg, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
         end
         return msg
@@ -9416,7 +9431,7 @@ module Krikri
           # above: a when: LIST caller passes no clause_raw, and the
           # joined when_condition string matches no list item (issue
           # #547).
-          return msg unless (tok = when_token_position(task, clause_key, clause_raw || raw))
+          return msg unless (tok = when_token_position(task, clause_key, clause_raw || source_raw))
           return msg.sub(/was derived from value of type '([a-zA-Z]+)'/) do
             "was derived from value of type '#{$1}' at '#{tok[0]}:#{tok[1]}:#{tok[2]}'"
           end
@@ -9430,6 +9445,21 @@ module Krikri
       msg.sub(/was derived from value of type '([a-zA-Z]+)'/) do
         "was derived from value of type '#{$1}' at '#{path}:#{pos[0]}:#{pos[1]}'"
       end
+    end
+
+    # The inner expression of a conditional written as one whole `{{ }}`
+    # template span, or nil for any other operand. Nested template markers
+    # mean the delimiters belong to several spans (or a statement), not one
+    # whole-span template.
+    private def whole_span_template_expression(raw : String) : String?
+      text = raw.strip
+      return nil unless text.size > 4 && text.starts_with?("{{") && text.ends_with?("}}")
+      inner = text[2...-2].strip
+      return nil if inner.empty?
+      return nil if inner.includes?("{{") || inner.includes?("}}") ||
+                    inner.includes?("{%") || inner.includes?("%}") ||
+                    inner.includes?("{#") || inner.includes?("#}")
+      inner
     end
 
     # `msg` with " at <location>" appended to its "was derived from value
@@ -10177,7 +10207,11 @@ module Krikri
         # where real requires a string) is decorated exactly like the
         # empty-clause one: the two-level chain and the hint, with the
         # detail as the third record (live-verified vs 2.21.6, issue #2900).
-        inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE)
+        inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE) ||
+        # An `!unsafe`-tagged clause's trust refusal has the same short
+        # clause-label chain, ending in the trust error at the clause
+        # token with its own help paragraph (issue #2949).
+        inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
     end
 
     # Real prints the ALLOW_BROKEN_CONDITIONALS hint after a conditional
@@ -10201,7 +10235,9 @@ module Krikri
         # A failed variable render ends the block at its Origin too
         # (live-verified vs 2.21.6, issue #1822: no hint after the
         # caused-by chain for the operand TypeError).
-        inner.starts_with?("Error rendering template:")
+        inner.starts_with?("Error rendering template:") ||
+        # The trust refusal prints its own help paragraph instead.
+        inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
     end
 
     # A source position in a playbook file: the path, its lines (already
@@ -10402,7 +10438,8 @@ module Krikri
       elsif !clause_label.empty? &&
             (inner.starts_with?("Conditional result (") ||
             inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE) ||
-            inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE))
+            inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE) ||
+            inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE))
         # ansible-core 2.21 shortens the middle link of a NON-BOOLEAN
         # conditional failure to its bare clause label and adds the detail
         # as a third record pinned at the same clause token (live-verified
@@ -10479,7 +10516,10 @@ module Krikri
         # filter/test-name failure, and a filter/test plugin's runtime
         # failure (issue #247) all end the block at the Origin; the
         # non-bool "Conditional result" failure carries the hint).
-        unless conditional_hint_suppressed?(inner)
+        if inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+          io << ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP << "\n"
+          io << "\n"
+        elsif !conditional_hint_suppressed?(inner)
           io << "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.\n"
           io << "\n"
         end
@@ -10517,7 +10557,9 @@ module Krikri
          (cause = conditional_cause_position(task, "when", nil, task_pos))
         source_context = ErrorBlock.origin_context(cause[:path], cause[:idx] + 1, cause[:col])
       end
-      help_text = if conditional_hint_suppressed?(inner)
+      help_text = if inner == ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE
+                    ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP
+                  elsif conditional_hint_suppressed?(inner)
                     nil
                   else
                     "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option."
@@ -10580,9 +10622,16 @@ module Krikri
       end
 
       label = ConditionalEvaluator.conditional_clause_label(clause_key)
-      short = detail.starts_with?("Conditional result (")
+      trust_refusal = detail == ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE
+      short = detail.starts_with?("Conditional result (") || trust_refusal
       cause = ErrorBlock::Node.new(short ? "#{label}." : "#{label}: #{detail}", source_context: clause_origin)
-      if short
+      if trust_refusal
+        # The trust refusal prints its own help paragraph instead of the
+        # ALLOW_BROKEN_CONDITIONALS hint (live-verified vs 2.21.6,
+        # issue #2949).
+        cause.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(detail, source_context: clause_origin,
+          help_text: ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP))
+      elsif short
         # Real ends the non-boolean class with its ALLOW_BROKEN_CONDITIONALS
         # hint (live-verified vs 2.21.6, healthy and already-failed module
         # alike).

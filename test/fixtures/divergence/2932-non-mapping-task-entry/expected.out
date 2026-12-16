@@ -1,0 +1,5 @@
+[ERROR]: A malformed block was encountered while loading block: The ds (['hello']) should be a dict but was a <class 'list'>
+Origin: <unknown>
+
+['hello']
+

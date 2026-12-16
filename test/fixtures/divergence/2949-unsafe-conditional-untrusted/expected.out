@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [unsafe when literal] *****************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     qv: true
+ 9   tasks:
+10     - name: unsafe when literal
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:13:13
+
+11       debug:
+12         msg: ran
+13       when: !unsafe "{{ qv }}"
+               ^ column 13
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:13:13
+
+11       debug:
+12         msg: ran
+13       when: !unsafe "{{ qv }}"
+               ^ column 13
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

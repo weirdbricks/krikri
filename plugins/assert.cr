@@ -155,6 +155,7 @@ module Krikri
       return true if gated == :pass && native_that_value(item)
       return false if gated == :fail
       condition = item.as_s
+      reject_unsafe_conditional(condition)
       reject_multi_span(condition, substitutor)
       reject_delimiter(condition)
       substituted = whole_template_substituted(condition, substitutor) || substitutor.substitute(condition)
@@ -273,6 +274,16 @@ module Krikri
         raw.to_s
       when Float64
         raw.to_s
+      end
+    end
+
+    # An `!unsafe`-tagged `that:` item is untrusted expression text:
+    # ansible-core's templating trust check refuses it before compiling
+    # or rendering it (issue #2949). A tagged non-string scalar follows
+    # the native gate instead.
+    private def reject_unsafe_conditional(condition : String) : Nil
+      if ConditionalEvaluator.untrusted_conditional?("that", condition)
+        raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
       end
     end
 
