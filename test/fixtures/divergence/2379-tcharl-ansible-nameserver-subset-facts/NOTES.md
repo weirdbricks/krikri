@@ -28,7 +28,7 @@ The role gathers only the `network` subset and then prints the whole
    min-only gather has no such fact - only `all` (the default) and an
    explicit `gather_subset: systemd` do.
 
-## Why the case asserts two keys instead of dumping the dict
+## Why the case asserts slices instead of dumping the dict
 
 The dict is the round host's own facts (addresses, clock, sshd host
 keys), so a transcript of it can never be replayed. The case keeps the
@@ -51,6 +51,16 @@ was readable, not which collectors ran. The verbatim task YAML is
 `Assert | Network facts` in `playbook.yml`, and `Assert | debug network
 facts` keeps its `debug: var:` shape, only narrowed to the two keys above
 (the same narrowing 1569/1584 needed for their whole-dict dumps).
+
+The ssh key half is checked host-independently: the case asks the
+filesystem which key algorithms the collector must have found (first of
+`/etc/ssh`, `/etc/openssh`, `/etc` that holds any readable
+`ssh_host_<algo>_key.pub`) and asserts the gathered `ansible_ssh_host_key_*_public`
+facts are exactly those algorithms. Values and counts are never pinned, and
+the transcript (a passing `assert`) is identical on every host. On a host with
+no readable keys the assertion is vacuous; on a host with keys, a subset gather
+that drops the collector fails it. (The normaliser's `ssh_host_keys` mask is
+no longer needed by this case.)
 
 `expected.out` was captured from real ansible-core 2.21.6 with
 `bin/krikri-capture-case`; `inventory.ini` pins the interpreter on the

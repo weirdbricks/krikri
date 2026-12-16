@@ -7,11 +7,19 @@ ok: [localhost]
 TASK [Assert | debug network facts] ********************************************
 ok: [localhost] => {
     "msg": {
-        "ansible_systemd": false,
-        "ssh_host_keys": []
+        "ansible_systemd": false
     }
 }
 
+TASK [Assert | which ssh host keys this host has] ******************************
+ok: [localhost]
+
+TASK [Assert | the subset gather carried exactly those key facts] **************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
 PLAY RECAP *********************************************************************
-localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 
