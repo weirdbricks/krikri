@@ -408,6 +408,21 @@ describe Krikri::PlaybookParser do
       task.params["chdir"].must_equal("/tmp")
     end
 
+    it "wraps a free-form assert: that=... value as one condition string" do
+      # ansible's parse_kv leaves a free-form `that=...` value a bare
+      # string and its assert action wraps a non-list `that` as one
+      # condition (`that = [that]`) - live-verified vs 2.21.6:
+      # `that="{{ 1 == 1 }}"` passes and `that=hi` fails "'hi' is
+      # undefined". Sending the bare string on the array wire the plugin
+      # decodes crashed the whole run (issue #2919).
+      task = single_task(<<-YAML)
+        - name: t
+          ansible.builtin.assert: that="{{ 1 == 1 }}"
+        YAML
+
+      task.params["that"].must_equal(%(["{{ 1 == 1 }}"]))
+    end
+
     it "does not drop the whole task when become: is a templated string, not a literal boolean" do
       # Real bug found benchmarking ansible-community.ansible-vault's own
       # `become: "{{ vault_privileged_install }}"` - the old `.as_bool`

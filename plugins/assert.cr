@@ -183,20 +183,37 @@ module Krikri
       end
     end
 
+    # A `that:` wire that is not an array is still ONE condition: ansible
+    # wraps a non-list `that` (`that = [that]`) rather than rejecting it, so
+    # a bare string - a free-form `assert: that=...` task arg reaching the
+    # plugin unwrapped - must be evaluated, never raise a decode exception
+    # out of the module (issue #2919).
     private def decode_that_items(that_json : String) : Array(JSON::Any)
-      Array(String).from_json(that_json).map do |item|
-        if (scalar = Krikri.non_string_member_scalar(item))
+      decode_that_wire(that_json).map do |item|
+        text = item.as_s?
+        next item unless text
+        if (scalar = Krikri.non_string_member_scalar(text))
           scalar
-        elsif item.starts_with?("[") || item.starts_with?("{")
+        elsif text.starts_with?("[") || text.starts_with?("{")
           begin
-            JSON.parse(item)
+            JSON.parse(text)
           rescue JSON::ParseException
-            JSON::Any.new(item)
+            JSON::Any.new(text)
           end
         else
-          JSON::Any.new(item)
+          JSON::Any.new(text)
         end
       end
+    end
+
+    private def decode_that_wire(that_json : String) : Array(JSON::Any)
+      parsed = begin
+        JSON.parse(that_json)
+      rescue JSON::ParseException
+        return [JSON::Any.new(that_json)]
+      end
+      raw = parsed.raw
+      raw.is_a?(Array(JSON::Any)) ? raw : [parsed]
     end
 
     private def native_that_value(item : JSON::Any) : JSON::Any?

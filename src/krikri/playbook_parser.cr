@@ -12986,6 +12986,17 @@ module Krikri
               kv_params.each do |key, value|
                 params[key] = value.includes?("{{") || value.includes?("{%") || value.includes?("{#") ? value : Krikri::NATIVE_TYPED_PREFIX + value.to_json
               end
+            elsif module_name == "ansible.builtin.assert"
+              kv_params.each do |key, value|
+                # Ansible's parse_kv leaves a free-form `that=...` value a
+                # single string, and assert treats a non-list `that` as one
+                # condition (`that = [that]`) - live-verified vs 2.21.6:
+                # `assert: that="{{ 1 == 1 }}"` passes and `that=hi` fails
+                # "'hi' is undefined". The plugin decodes the hash-form
+                # array wire, so a bare string here reached it as text and
+                # crashed the whole run out of decode_that_items.
+                params[key] = key == "that" ? [value].to_json : value
+              end
             else
               kv_params.each { |key, value| params[key] = value }
             end

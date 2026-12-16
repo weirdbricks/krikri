@@ -3072,6 +3072,43 @@ module Krikri
         end
         return nil
       end
+      assert_that_kv_position(lines, start_idx, index)
+    end
+
+    # A free-form `assert: that=...` module-args string carries its one
+    # condition after a `that=` token instead of under a `that:` key, and a
+    # bare-string task arg is always exactly one condition in ansible (its
+    # assert action wraps a non-list `that` as one) - so only index 0 can
+    # be located. Real pins that item's Origin at the TOKEN itself
+    # (live-verified vs 2.21.6: `- ansible.builtin.assert: that="{{ 1 == 1
+    # }}"` reports column 31, the `t` of `that=`), which is also what makes
+    # the k=v form's delimiters deprecation and failing-chain Origin match.
+    private def self.assert_that_kv_position(lines : Array(String), start_idx : Int32, index : Int32) : {Int32, Int32}?
+      return nil unless index == 0
+      return nil unless start_idx >= 0 && start_idx < lines.size
+      start_indent = lines[start_idx].size - lines[start_idx].lstrip.size
+      (start_idx...lines.size).each do |idx|
+        line = lines[idx]
+        # The scan stays inside this task: the next task's dash sits at the
+        # anchor's own indent.
+        break if idx > start_idx && line.strip.starts_with?("- ") &&
+                 (line.size - line.lstrip.size) <= start_indent
+        if token = assert_that_kv_token_at(line)
+          return {idx + 1, token + 1}
+        end
+      end
+      nil
+    end
+
+    # Offset of a free-form `that=` token: it must follow the module key's
+    # colon, so a `that=` inside a task NAME or another argument's value
+    # never reads as the token.
+    private def self.assert_that_kv_token_at(line : String) : Int32?
+      offset = 0
+      while at = line.index("that=", offset)
+        return at if at > 0 && line[at - 1].whitespace? && line[0...at].rstrip.ends_with?(':')
+        offset = at + 5
+      end
       nil
     end
 

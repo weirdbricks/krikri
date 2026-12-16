@@ -109,25 +109,41 @@ module Krikri
       value.raw.as(Array(JSON::Any))
     end
 
-    # The `that:` wire is a JSON array of strings (see parse_module_params);
-    # a NON_STRING_MEMBER_PREFIX-marked member decodes back to its native
-    # YAML scalar so the plugin can fail it with real's type wording, and a
-    # member that is bare JSON container text (`[{a: 1}]`'s stringified
-    # form) decodes to that container for the same reason.
+    # The `that:` wire is normally a JSON array of strings (see
+    # parse_module_params); a NON_STRING_MEMBER_PREFIX-marked member decodes
+    # back to its native YAML scalar so the plugin can fail it with real's
+    # type wording, and a member that is bare JSON container text (`[{a: 1}]`'s
+    # stringified form) decodes to that container for the same reason. A
+    # wire that is not an array at all is still ONE condition: ansible wraps
+    # a non-list `that` (`that = [that]`) rather than rejecting it, so a
+    # bare string reaching this plugin must be evaluated, never raise a
+    # decode exception out of the action.
     private def decode_that_items(that_json : String) : Array(JSON::Any)
-      Array(String).from_json(that_json).map do |item|
-        if (scalar = Krikri.non_string_member_scalar(item))
+      decode_that_wire(that_json).map do |item|
+        text = item.as_s?
+        next item unless text
+        if (scalar = Krikri.non_string_member_scalar(text))
           scalar
-        elsif item.starts_with?("[") || item.starts_with?("{")
+        elsif text.starts_with?("[") || text.starts_with?("{")
           begin
-            JSON.parse(item)
+            JSON.parse(text)
           rescue JSON::ParseException
-            JSON::Any.new(item)
+            JSON::Any.new(text)
           end
         else
-          JSON::Any.new(item)
+          JSON::Any.new(text)
         end
       end
+    end
+
+    private def decode_that_wire(that_json : String) : Array(JSON::Any)
+      parsed = begin
+        JSON.parse(that_json)
+      rescue JSON::ParseException
+        return [JSON::Any.new(that_json)]
+      end
+      raw = parsed.raw
+      raw.is_a?(Array(JSON::Any)) ? raw : [parsed]
     end
 
     # Ansible's assert action declares fail_msg (alias msg) and
