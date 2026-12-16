@@ -3121,6 +3121,7 @@ module Krikri
         missing.hint = Krikri::AttributeMissWording.attribute_miss_wording(attr_operand_type_name(operand_raw), name)
         KrikriJinja::AnyValue.new(missing)
       end
+      guard_deferred_leaf_filters
     end
 
     # Python's non-dunder dict/list attributes - the lazy containers real
@@ -3140,6 +3141,32 @@ module Krikri
     # namedtuple fields, `first`/`last`); plain str/list have none of them,
     # so attr must not resolve them.
     ATTR_NON_PYTHON_ATTRIBUTES = %w[first last grouper list]
+
+    # A container member the lazy walk deferred (its template bottoms out at
+    # an unset name) fails the filters that turn the whole container into
+    # text. Wraps the finished registrations, so it goes last in #register.
+    private def self.guard_deferred_leaf_filters : Nil
+      VariableSubstitutor::FilterEngine::STRINGIFYING_FILTERS.each do |name|
+        next unless builtin = KrikriJinja.default_engine.filters[name]?
+        KrikriJinja.default_engine.register_filter(name) do |value, args, kwargs, context|
+          raise_deferred_leaf(value)
+          args.each { |arg| raise_deferred_leaf(arg) }
+          builtin.call(value, args, kwargs, context)
+        end
+      end
+    end
+
+    private def self.raise_deferred_leaf(value : KrikriJinja::AnyValue, member : Bool = false) : Nil
+      case raw = value.raw
+      when Array                   then raw.each { |item| raise_deferred_leaf(item, true) }
+      when Hash                    then raw.each_value { |item| raise_deferred_leaf(item, true) }
+      when KrikriJinja::TupleValue then raw.items.each { |item| raise_deferred_leaf(item, true) }
+      when String
+        if member && (message = VarSubstitutor.deferred_leaf_message(raw))
+          raise UndefinedVariableError.new(message)
+        end
+      end
+    end
 
     private def self.attr_raise(detail : String) : NoReturn
       raise KrikriJinja::TemplateError.new(
