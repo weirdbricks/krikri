@@ -1,0 +1,13 @@
+# Issue #2939: the role's include_tasks condition pipes a role var whose
+# stored value is a false else-less inline conditional through `bool`; the
+# filter consumes Jinja's Undefined (warns, answers False) instead of the
+# variable's stored-value render refusing variable storage.
+- hosts: testhost
+  gather_facts: false
+  vars:
+    Configure_ActivityMonitor: "{{ ActivityMonitor_Enabled if ActivityMonitor_Enabled|default('') | length > 0 }}"
+  tasks:
+    - name: activity-monitor
+      include_tasks: activity-monitor.yml
+      tags: "activity-monitor"
+      when: Configure_ActivityMonitor|bool
