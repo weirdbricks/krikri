@@ -5753,7 +5753,7 @@ module Krikri
       # leak this import's escalation into every task parsed AFTER it
       # (same reasoning as parse_block_task's own ensure-restore).
       begin
-        imported_tasks = parse_tasks(imported_task_list, play, "task in imported #{resolved_path}", File.dirname(resolved_path), child_known_vars, role_path, playbook_dir, File.expand_path(resolved_path), imported_source_map)
+        imported_tasks = parse_tasks(imported_task_list, play, "task in imported #{resolved_path}", File.dirname(resolved_path), child_known_vars, role_path, playbook_dir, File.expand_path(resolved_path), imported_source_map, handler: handler)
       ensure
         play.become = saved_become
         play.become_expr = saved_become_expr
@@ -6605,6 +6605,7 @@ module Krikri
       # afterwards - so tags: wins over a bad name: on the same task
       # (live-verified vs 2.21.6, issue #2922).
       keyword_prefix = task_source_prefix(source_prefix, index)
+      raise_role_include_handler(task_hash, source_file, source_map, keyword_prefix) if handler && !task_hash.has_key?("block")
       validate_collections_keyword(task_hash, source_file, source_map, keyword_prefix)
       validate_tags_keyword(task_hash, source_file, source_map, keyword_prefix)
       validate_name_keyword(task_hash, source_file, source_map, keyword_prefix)
@@ -7917,6 +7918,28 @@ module Krikri
           inherit_no_log(child)
         end
       end
+    end
+
+    ROLE_INCLUDE_ACTIONS = {
+      "include_role", "ansible.builtin.include_role", "ansible.legacy.include_role",
+      "import_role", "ansible.builtin.import_role", "ansible.legacy.import_role",
+    }
+
+    # load_list_of_tasks refuses a role include in any handler list before
+    # IncludeRole.load validates a single keyword, naming the action as
+    # written (also through action:/local_action:). include_tasks: stays
+    # legal there, so it is not part of the set.
+    private def self.raise_role_include_handler(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
+      written = ROLE_INCLUDE_ACTIONS.find { |name| task_hash.has_key?(name) }
+      written ||= {"action", "local_action"}.compact_map do |key|
+        value = task_hash[key]?
+        module_name = value.try(&.as_s?).try(&.split.first?) || value.try(&.as_h?).try(&.["module"]?).try(&.as_s?)
+        module_name if module_name && ROLE_INCLUDE_ACTIONS.includes?(module_name)
+      end.first?
+      return unless written
+
+      message = "Using '#{written}' as a handler is not supported."
+      raise InvalidTaskAttributeError.new(message, origin_error_render(message, source_file, source_map, prefix))
     end
 
     private def self.directive(task_hash : Hash(YAML::Any, YAML::Any), name : String) : YAML::Any?

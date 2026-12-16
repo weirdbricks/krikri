@@ -1,0 +1,8 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: "true"
+      notify: h
+  handlers:
+    - name: h
+      include_role: {name: r}
