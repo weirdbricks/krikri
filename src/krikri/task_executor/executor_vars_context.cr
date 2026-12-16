@@ -4041,7 +4041,10 @@ module Krikri
     # even when it resolves false (live-verified vs 2.21.6, issue #1088's
     # raw-truthy rule).
     private def skipped_no_log?(task : Task, vars_context : Hash(String, JSON::Any)? = nil) : Bool
-      task.no_log_raw_truthy? || resolve_task_no_log(task, vars_context)
+      # Resolve first, unconditionally: rendering the template is what emits
+      # the `| bool` deprecation, which must fire even for a raw-truthy string.
+      resolved = resolve_task_no_log(task, vars_context)
+      task.no_log_raw_truthy? || resolved
     end
 
     # The `(item=...)` label real's default callback prints for a skipped
