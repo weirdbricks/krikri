@@ -277,13 +277,30 @@ module Krikri
     # The recorded or running user's name as a fact or loop item
     # (ansible_user_id, a getent key): a quoted dict key (`"NAME": `), or the
     # bare `(item=NAME)` echo. Names inside longer words or paths keep comparing.
-    def self.mask_user_names(text : String) : String
-      [RECORDED_USER, current_user].reject(&.empty?).uniq!.each do |name|
+    def self.mask_user_names(text : String, user : String = current_user) : String
+      [RECORDED_USER, user].reject(&.empty?).uniq!.each do |name|
         escaped = Regex.escape(name)
-        text = text.gsub(Regex.new(%((["'])#{escaped}\\1(?=: ))), "\\1#{USER_LABEL}\\1")
         text = text.gsub(Regex.new(%(\\(item=#{escaped}\\))), "(item=#{USER_LABEL})")
+        # getent_passwd's entry for that user: uid, gid, gecos, home and shell
+        # all belong to the machine's account, not to the task.
+        text = text.gsub(Regex.new(%(("getent_passwd": \\{")#{escaped}(": \\["x", )"\\d+", "\\d+", "[^"]*", "[^"]*", "[^"]*"\\])), "\\1#{USER_LABEL}\\2#{GETENT_FIELDS}]")
+        text = text.gsub(Regex.new(%((["'])#{escaped}\\1(?=: ))), "\\1#{USER_LABEL}\\1")
+        # A debug `msg` that is exactly the user's name (ansible_user_id).
+        text = text.gsub(Regex.new(%((\\\\?"msg\\\\?": \\\\?")#{escaped}(\\\\?"))), "\\1#{USER_LABEL}\\2")
       end
       text
+    end
+
+    GETENT_FIELDS = "<GETENT_FIELDS>"
+
+    # A `TASK [...] ***` banner is padded with asterisks to a fixed width, so
+    # a hostname in the task name changes the star count with its length.
+    # Only banners that name the recorded or running hostname are collapsed.
+    def self.mask_banner_padding(text : String, hostname : String) : String
+      names = [RECORDED_HOSTNAME, hostname].reject(&.empty?).uniq!
+      text.gsub(/^(TASK \[[^\n]*\]) \*+$/m) do |match, caps|
+        names.any? { |name| caps[1].includes?(name) } ? "#{caps[1]} ***" : match
+      end
     end
 
     # The recorded machine name is a distinctive string, so it is masked
@@ -296,7 +313,7 @@ module Krikri
       text = text.gsub(Regex.new("(?<![A-Za-z0-9])#{Regex.escape(RECORDED_HOSTNAME)}(?![A-Za-z0-9])"), HOSTNAME_LABEL)
       return text if hostname.empty? || hostname == RECORDED_HOSTNAME
       name = Regex.escape(hostname)
-      text = text.gsub(Regex.new(%((["'])#{name}\\1)), "\\1#{HOSTNAME_LABEL}\\1")
+      text = text.gsub(Regex.new(%((\\\\?["'])#{name}\\1)), "\\1#{HOSTNAME_LABEL}\\1")
       text = text.gsub(Regex.new(%(\\(item=#{name}\\))), "(item=#{HOSTNAME_LABEL})")
       text.gsub(Regex.new(%((/|-|: )#{name}(?![A-Za-z0-9]))), "\\1#{HOSTNAME_LABEL}")
     end
@@ -314,7 +331,8 @@ module Krikri
     # happens in a fresh directory, so the path is the one path that cannot be
     # pinned verbatim.
     def self.normalize(text : String, work_dir : String, hostname : String = System.hostname,
-                       cores : Array(Int64) = running_cores) : String
+                       cores : Array(Int64) = running_cores,
+                       user : String = current_user) : String
       text = text.gsub(BOOLEAN_ENUMERATION) do |_match, captures|
         "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
       end
@@ -354,7 +372,8 @@ module Krikri
       text = text.gsub(SSH_HOST_KEYS) { |_match, caps| "#{caps[1]}#{SSH_HOST_KEYS_LABEL}" }
       text = mask_identity(text)
       text = mask_cores(text, cores)
-      text = mask_user_names(text)
+      text = mask_user_names(text, user)
+      text = mask_banner_padding(text, hostname)
       text = mask_hostname(text, hostname)
       return text if work_dir.empty?
       # Only rewrite *work_dir* when it is a whole path, not a prefix of a

@@ -470,5 +470,29 @@ describe "divergence case invocation" do
       keep = "changed: [crushworker01] crushworker011 floridian-goats\n"
       n.call(keep).must_equal(keep.sub("floridian-goats", "floridian-goats"))
     end
+
+    it "masks the worker's identity and host in the shapes the recorded transcripts carry" do
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "crushworker01", [1_i64], "crush") }
+      # getent_passwd result for the running user, and the recorded one
+      n.call(%("getent_passwd": {"crush": ["x", "999", "989", "", "/home/crush", "/bin/sh"]})).must_equal(
+        n.call(%("getent_passwd": {"labros": ["x", "1000", "1000", "Labros", "/home/labros", "/bin/bash"]})))
+      n.call(%("getent_passwd": {"crush": ["x", "999", "989", "", "/home/crush", "/bin/sh"]}))
+        .must_equal(%("getent_passwd": {"<USER>": ["x", <GETENT_FIELDS>]}))
+      # a debug msg that is exactly the user name
+      n.call(%(    "msg": "crush"\n)).must_equal(n.call(%(    "msg": "labros"\n)))
+      n.call(%(    "msg": "crush"\n)).must_equal(%(    "msg": "<USER>"\n))
+      # escaped JSON carrying the fqdn
+      n.call(%(\\"ansible_fqdn\\": \\"crushworker01\\")).must_equal(n.call(%(\\"ansible_fqdn\\": \\"floridian-goat\\")))
+      # banner padding follows the hostname's length
+      a = "TASK [r : Check: floridian-goat] *************\n"
+      b = "TASK [r : Check: crushworker01] ***********\n"
+      n.call(a).must_equal(n.call(b))
+    end
+
+    it "keeps other messages, getent users and banners as they are" do
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "crushworker01", [1_i64], "crush") }
+      keep = %(    "msg": "root"\n"getent_passwd": {"root": ["x", "0", "0", "root", "/root", "/bin/bash"]}\nTASK [r : Other] *****\n)
+      n.call(keep).must_equal(keep)
+    end
   end
 end
