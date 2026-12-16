@@ -28,13 +28,12 @@ module Krikri
   # unsafe-name registry: a registered value is passed through verbatim on
   # every evaluation path. ansible-core taints the ONE object its `!unsafe`
   # constructor built and consults that object's tag everywhere
-  # (`_internal/_yaml/_constructor.py:200-206`), never every value spelling
-  # the same text - so a tagged scalar's text is verbatim only for the
-  # variable BINDING it was declared under, recorded here as the mapping
-  # keys along its path (#2918: `raw: !unsafe "{{ x }}"` beside an
-  # untagged `plain: "{{ x }}"` leaves `plain` renderable). Hostile
-  # execution-resolved content has no such binding - there the text IS the
-  # data wherever it surfaces - so it stays text-keyed.
+  # (`_internal/_yaml/_constructor.py:200-206`). krikri's values carry no
+  # tag, so the text is the taint wherever it surfaces (#2971); only a
+  # binding the author declared with the same text untagged is exempt,
+  # recorded as the mapping keys along its path (#2918: `raw: !unsafe
+  # "{{ x }}"` beside an untagged `plain: "{{ x }}"` leaves `plain`
+  # renderable). Execution-resolved content has no such exemption.
   #
   # The registry is closed under DERIVATION: every render whose output
   # was demonstrably fed by a registered/execution-resolved string is
@@ -58,6 +57,10 @@ module Krikri
     # group/host `vars:` nest it deeper). A text with no entry could not
     # be bound to any name and keeps the pre-existing text-only verdict.
     @@tagged_owners = Hash(String, Set(String)).new
+
+    # The same trail for each UNTAGGED scalar holding a Jinja marker, the
+    # only bindings #unsafe_for? lets a tagged text render under.
+    @@trusted_owners = Hash(String, Set(String)).new
 
     # The native YAML type of each tagged scalar, by its text. The
     # `!unsafe` tag suppresses TEMPLATING, never the scalar's implicit
@@ -123,18 +126,30 @@ module Krikri
     end
 
     # Whether a value with the exact text *raw*, read as the value of the
-    # variable *name*, is verbatim content. Only a `!unsafe` scalar's own
-    # binding makes its text verbatim; a different variable that happens to
-    # spell the same text holds its own author template text and renders
-    # exactly once (issue #2918). Execution data has no binding, and a gate
-    # with no name in hand cannot rule out one, so both stay text-keyed.
+    # variable *name*, is verbatim content. ansible-core's taint travels
+    # with the value into every name it is copied to (a loop's `item`, an
+    # include's vars:, a lookup('vars') result - #2971), so a tagged text is
+    # verbatim under any name. The one exception is a name the author
+    # declared with that same text UNTAGGED and never tagged: that binding
+    # holds its own template and renders exactly once (issue #2918).
     def self.unsafe_for?(name : String?, raw : String) : Bool
       return false unless @@texts.includes?(raw)
-      return true if @@execution_texts.includes?(raw)
-      owners = @@tagged_owners[raw]?
-      return true unless owners
-      return true if name.nil? || name.empty?
-      owners.includes?(name)
+      return true if name.nil? || name.empty? || @@execution_texts.includes?(raw)
+      tagged = @@tagged_owners[raw]?
+      # Text with no Jinja marker cannot inject anything; all the verdict
+      # drives there is the conditional refusal, which stays with the
+      # binding the author tagged (issue #2967).
+      return !tagged || tagged.includes?(name) unless marked?(raw)
+      return true unless @@trusted_owners[raw]?.try(&.includes?(name))
+      !!tagged.try(&.includes?(name))
+    end
+
+    # #unsafe_text? for a gate that is about to EVALUATE a stored value and
+    # has no variable name in hand: a text the author also declared untagged
+    # may be that trusted declaration being read (issue #2918), so it is left
+    # to the name-aware gates.
+    def self.verbatim?(raw : String) : Bool
+      unsafe_text?(raw) && (@@execution_texts.includes?(raw) || !@@trusted_owners.has_key?(raw))
     end
 
     # Whether *raw* was written as the value of the keyword *key* (such as
@@ -224,11 +239,12 @@ module Krikri
     end
 
     # #mark_unsafe for the output of *expression*. An output the expression
-    # spells out as a literal is the author's text, not relayed data, even
-    # when a `!unsafe` scalar elsewhere reads the same: promoting it would
-    # stop every other variable holding that text from rendering (#2964).
+    # spells out as a literal is the author's text, not relayed data, and a
+    # text already registered is verbatim as it stands: promoting either to
+    # execution data would stop every other variable holding it from
+    # rendering (#2964, #2918).
     def self.mark_unsafe_output(text : String, expression : String) : Nil
-      mark_unsafe(text) unless expression.includes?(text) && !@@execution_texts.includes?(text)
+      mark_unsafe(text) unless @@texts.includes?(text) || expression.includes?(text)
     end
 
     # Records every brace-bearing string inside an execution result
@@ -324,6 +340,7 @@ module Krikri
           return
         end
         register_clause(@@trusted_clauses, value, keys)
+        register_owners(@@trusted_owners, value, keys) if marked?(value)
         if quoted && (tag.nil? || tag == "tag:yaml.org,2002:str")
           note_quoted_scalar(value)
         end
@@ -381,10 +398,18 @@ module Krikri
       clauses << {key, value}
     end
 
-    private def self.register_tagged(value : String, keys : Array(String)) : Nil
+    private def self.register_owners(registry : Hash(String, Set(String)), value : String, keys : Array(String)) : Nil
       return if keys.empty?
-      owners = @@tagged_owners[value] ||= Set(String).new
+      owners = registry[value] ||= Set(String).new
       keys.each { |key| owners.add(key) }
+    end
+
+    private def self.register_tagged(value : String, keys : Array(String)) : Nil
+      register_owners(@@tagged_owners, value, keys)
+    end
+
+    private def self.marked?(text : String) : Bool
+      text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
     end
   end
 end

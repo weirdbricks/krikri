@@ -97,6 +97,8 @@ module Krikri
     # crashed the whole run with "The requested handler '[]' was not found"
     # instead of silently notifying nothing.
     private def render_notify_names(handler_name : String, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Array(String)
+      return [handler_name] if UnsafeValues.unsafe_for?("notify", handler_name)
+
       stripped = handler_name.strip
       if stripped.starts_with?("{{") && stripped.ends_with?("}}")
         structural = begin

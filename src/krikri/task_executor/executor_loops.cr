@@ -62,6 +62,7 @@ module Krikri
     # literal text (`start=1 end={{ n }}`) renders as a string.
     private def expand_sequence_term(term : String, vars_context : Hash(String, JSON::Any), scalar : Bool) : Array(String)
       stripped = term.strip
+      return [term] if UnsafeValues.verbatim?(term)
       if stripped.includes?("{{") && !mixed_template_text?(stripped)
         bare = stripped.size > 4 ? stripped[2..-3].strip : ""
         if !bare.empty? && (structured = structured_loop_source_value(bare, vars_context))
@@ -404,6 +405,10 @@ module Krikri
       if kind == "loop" && !template.includes?("{{")
         raise LoopTypeError.new("The `loop` value must resolve to a 'list', not 'str'.")
       end
+
+      # An untrusted source is that string itself, whatever it spells: the
+      # keyword takes it as it would any other str.
+      return untrusted_loop_source(kind, template) if UnsafeValues.unsafe_for?(kind, template)
 
       value = begin
         # Rendering the source reaches the container's own leaves - real
@@ -943,7 +948,7 @@ module Krikri
         return JSON::Any.new(hash.transform_values { |item| loop_lookup_term_value(item, vars_context) })
       end
       str = term.as_s?
-      return term unless str && str.includes?("{{")
+      return term unless str && str.includes?("{{") && !UnsafeValues.verbatim?(str)
       stripped = str.strip
       if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
         bare = stripped[2..-3].strip
@@ -1025,7 +1030,7 @@ module Krikri
     # undefined reference keeps the loop-source error shape real reports.
     private def subelements_term_value(term : JSON::Any, vars_context : Hash(String, JSON::Any)) : JSON::Any
       str = term.as_s?
-      return term unless str && str.includes?("{{")
+      return term unless str && str.includes?("{{") && !UnsafeValues.verbatim?(str)
       stripped = str.strip
       if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
         bare = stripped.size > 4 ? stripped[2..-3].strip : ""
@@ -1083,6 +1088,10 @@ module Krikri
         # Any other non-string literal (an int, bool, null) is the term
         # itself - real appends it unchanged.
         unless raw = source.as_s?
+          result << source
+          next
+        end
+        if UnsafeValues.verbatim?(raw)
           result << source
           next
         end
@@ -1384,6 +1393,20 @@ module Krikri
       terms = task.loop_dict_terms
       return nil unless terms && (arr = terms.as_a?)
       dict_lookup_terms(arr)
+    end
+
+    # What each loop keyword makes of a `!unsafe` scalar source
+    # (live-verified vs ansible-core 2.21.6).
+    private def untrusted_loop_source(kind : String, text : String) : Array(JSON::Any)
+      value = JSON::Any.new(text)
+      case kind
+      when "loop"               then raise LoopTypeError.new("The `loop` value must resolve to a 'list', not 'str'.")
+      when "with_dict"          then raise dict_lookup_type_error(value)
+      when "with_indexed_items" then LoopResolver.with_indexed_items([value])
+      when "with_nested"        then LoopResolver.with_nested([LoopResolver.source_term_elements(value)])
+      when "with_together"      then LoopResolver.with_together([LoopResolver.source_term_elements(value)])
+      else                           [value]
+      end
     end
 
     # with_together: resolve each raw source string exactly as

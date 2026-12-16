@@ -1,0 +1,4 @@
+- debug: msg="{{ passed }}"
+- debug: var=passed
+- debug: msg="ran"
+  when: passed != secret

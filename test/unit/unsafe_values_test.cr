@@ -99,6 +99,13 @@ describe Krikri::UnsafeValues do
       Krikri::UnsafeValues.unsafe_for?(nil, text).must_equal(true)
     end
 
+    it "keeps a tagged text verbatim under a name it was copied to" do
+      doc = %(raw_2971: !unsafe "{{ secret_2971 }}"\n)
+      Krikri::UnsafeValues.mark_yaml_text(doc)
+
+      Krikri::UnsafeValues.unsafe_for?("item", "{{ secret_2971 }}").must_equal(true)
+    end
+
     # Hostile execution data has no author binding - the text IS the
     # taint, wherever and under whichever name it surfaces.
     it "keeps execution-result text verbatim for every binding" do
@@ -115,7 +122,8 @@ describe Krikri::UnsafeValues do
       text = "{{ db_password_2918 }}"
       loaded = JSON.parse(%({"db_2918": {"pass_2918": #{text.to_json}}}))
 
-      Krikri::UnsafeValues.unsafe_for?("os_vars_2918", text).must_equal(false)
+      # A name the document never spelled holds the value all the same (#2971).
+      Krikri::UnsafeValues.unsafe_for?("os_vars_2918", text).must_equal(true)
       Krikri::UnsafeValues.alias_binding("os_vars_2918", loaded)
       Krikri::UnsafeValues.unsafe_for?("os_vars_2918", text).must_equal(true)
     end

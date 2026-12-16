@@ -6115,6 +6115,12 @@ module Krikri
     # resolved list.
     LOOP_ARRAY_WRAPPED_TEMPLATE_KEYS = %w[loop with_items with_list with_dict with_indexed_items]
 
+    # Whether a loop source string is a template to resolve at run time - a
+    # `!unsafe` one is a literal term like any other string.
+    private def self.templated_source?(key : String, text : String) : Bool
+      text.includes?("{{") && !UnsafeValues.unsafe_for?(key, text)
+    end
+
     # The scalar (non-array, non-{{ }}) with_items:/with_list: value as ONE
     # literal loop item - see the parse branch. nil for every other shape.
     private def self.scalar_with_items_value(task_hash : Hash(YAML::Any, YAML::Any)) : JSON::Any?
@@ -6307,6 +6313,8 @@ module Krikri
             # Rerender.whole_span_exact? is that whole-value rule,
             # including Jinja's own single trailing-newline drop (so a
             # `>`/`|` block-scalar element is still native).
+            # A `!unsafe` element is a literal item, never the list's source.
+            next if inner && UnsafeValues.unsafe_for?(key, inner)
             return {key, inner, true} if inner && VariableSubstitutor::Rerender.whole_span_exact?(inner)
           end
         end
@@ -6390,7 +6398,7 @@ module Krikri
         # parse time below; an embedded-template literal defers too, and
         # its substituted string is iterated per character by the
         # executor, exactly like the literal string terms handled here.
-        if with_nested.any? { |entry| (str = entry.as_s?) && str.includes?("{{") }
+        if with_nested.any? { |entry| (str = entry.as_s?) && templated_source?("with_nested", str) }
           task.loop_nested_sources = with_nested.map do |entry|
             if entry.as_a?
               JSON.parse(entry.to_json).to_json
@@ -6427,7 +6435,7 @@ module Krikri
         # once the variable context exists, so defer the whole elementwise
         # zip to the executor (resolve_loop_together); a fully-literal
         # array resolves at parse time.
-        if with_together.any? { |entry| (str = entry.as_s?) && str.includes?("{{") }
+        if with_together.any? { |entry| (str = entry.as_s?) && templated_source?("with_together", str) }
           task.loop_together_sources = with_together.map do |entry|
             if entry.as_a?
               JSON.parse(entry.to_json).to_json
