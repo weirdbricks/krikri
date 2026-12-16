@@ -74,6 +74,38 @@ describe "nsupdate plugin validation surface" do
     result["msg"].as_s.must_equal("key_name cannot be used with GSS-TSIG")
   end
 
+  # community.general declares its gssapi import with a reason and a URL, and
+  # the module runs under the task's interpreter (issue #2954). A stand-in
+  # interpreter without gssapi keeps this independent of the host's packages.
+  it "reports a missing gssapi with the module's reason, URL and pinned interpreter" do
+    python = PluginSpecHelper.tmp_path("python-without-gssapi")
+    File.write(python, <<-SH)
+      #!/bin/sh
+      case "$2" in
+        "import gssapi") echo "ModuleNotFoundError: No module named 'gssapi'" >&2; exit 1 ;;
+        *sys.executable*) echo /opt/fake/python3 ;;
+      esac
+      SH
+    File.chmod(python, 0o755)
+
+    result = PluginSpecHelper.run("nsupdate", {
+      "server"        => "127.0.0.1",
+      "record"        => "a.example.org.",
+      "zone"          => "example.org.",
+      "key_algorithm" => "gss-tsig",
+    }, vars: {"ansible_python_interpreter" => python})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Failed to import the required Python library (gssapi) on #{System.hostname}'s Python /opt/fake/python3. " \
+      "This is required for gss-tsig keys. " \
+      "See https://github.com/pythongssapi/python-gssapi for more info. " \
+      "Please read the module documentation and install it in the appropriate location. " \
+      "If the required library is installed, but Ansible is using the wrong Python interpreter, " \
+      "please consult the documentation on ansible_python_interpreter"
+    )
+  end
+
   it "fails an unknown record type with dnspython's wording" do
     result = PluginSpecHelper.run("nsupdate", {
       "server" => "127.0.0.1",

@@ -630,7 +630,9 @@ module Krikri
     # import, so a gssapi-less target fails here exactly as the
     # module's deps.validate does).
     private def gssapi_missing_message : String?
-      if failure = Krikri.missing_python_library("gssapi", "gssapi")
+      if failure = Krikri.missing_python_library("gssapi", "gssapi",
+           Krikri.interpreter_from_vars(@vars), url: "https://github.com/pythongssapi/python-gssapi",
+           reason: "This is required for gss-tsig keys.")
         return failure[:msg]
       end
       nil
