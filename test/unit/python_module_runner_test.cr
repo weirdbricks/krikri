@@ -318,6 +318,30 @@ describe Krikri::PythonModuleRunner do
     args["diff_mode"]?.must_be_nil
   end
 
+  it "keeps engine-internal krikri markers out of module args and old-style argv" do
+    # A remote dispatch attaches __krikri_remote_tty (plus pty/cleanup/session
+    # markers) to the task params; real ansible never passes them to the
+    # module, and forwarding __krikri_remote_tty made a remote role-library
+    # module fail its own argument_spec check (issue #2976).
+    params = {
+      "text"                => "hi",
+      "__krikri_remote_tty" => "1",
+      "__raw_pty_term"      => "xterm",
+      "_krikri_ssh_session" => "1",
+      "_environment"        => "{}",
+    }
+    args = JSON.parse(Krikri::PythonModuleRunner.build_module_args(
+      params, check_mode: false, module_name: "probe"))
+    args["text"].as_s.must_equal("hi")
+    args["__krikri_remote_tty"]?.must_be_nil
+    args["__raw_pty_term"]?.must_be_nil
+    args["_krikri_ssh_session"]?.must_be_nil
+    args["_environment"]?.must_be_nil
+
+    argv = Krikri::PythonModuleRunner.build_kv_argv(params)
+    argv.must_equal(["text=hi"])
+  end
+
   it "ships the run's verbosity as _ansible_verbosity, not a hardcoded 0" do
     # Real's action layer passes display.verbosity with every module
     # call (plugins/action/__init__.py: "module_args['_ansible_verbosity']
@@ -1109,6 +1133,25 @@ describe Krikri::PythonModuleRunner do
     parsed["failed"].as_bool.must_equal(true)
     parsed["msg"].as_s.must_equal(
       "Unsupported parameters for (probelib) module: bogus. Supported parameters include: text.")
+  end
+
+  it "shim does not reject an engine-internal krikri marker as a user param" do
+    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
+    Dir.mkdir_p(work_dir)
+    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
+    module_path = File.join(work_dir, "probelib_remote_marker.py")
+    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
+                            "module = AnsibleModule(argument_spec={'text': {'type': 'str'}})\n" \
+                            "module.exit_json(changed=False, text=module.params['text'])\n")
+    stdout_io = IO::Memory.new
+    status = Process.run("/usr/bin/python3", [module_path],
+      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"text": "hi", "__krikri_remote_tty": "1", "_ansible_module_name": "probe"}})),
+      output: stdout_io, error: Process::Redirect::Close)
+    FileUtils.rm_r(work_dir)
+    status.success?.must_equal(true)
+    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    parsed["text"].as_s.must_equal("hi")
   end
 
   it "shim enforces choices and coerces spec defaults like real basic.py" do

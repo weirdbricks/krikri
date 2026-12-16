@@ -71,6 +71,27 @@ module Krikri
     # timesync_provider.sh - must resolve to the script, never the stub.
     MODULE_IGNORE_EXTS = %w[.pyc .pyo .swp .bak ~ .rpm .md .txt .rst .yaml .yml .ini]
 
+    # Engine-internal keys the executor attaches to a task's params
+    # (remote-dispatch tty, raw/script pty, copy/assemble cleanup, facts
+    # session markers) plus the plugin-config bookkeeping keys. Real
+    # ansible never hands these to a module; forwarding them made a
+    # role-private library module over a non-local connection fail
+    # basic.py's unsupported-parameter check on `__krikri_remote_tty`
+    # (issue #2976).
+    INTERNAL_PARAM_KEYS = {
+      "check_mode", "diff_mode", "_verbosity", "_environment",
+      "_module_name", "_first_gather", "_rendered_from_template",
+      "_content_checksum", "_template_surrogate_escape",
+      "__original_src_basename", "__original_src_path",
+      "__cleanup_after_copy", "__cleanup_after_copy_dir",
+      "__cleanup_after_unarchive", "__cleanup_after_script",
+      "__script_tmp_dir", "__script_ssh_addr", "__script_pty_term",
+      "__raw_pty_merge", "__raw_pty_term", "__krikri_remote_tty",
+      "__cleanup_after_assemble", "__assemble_staged_path",
+      "__cleanup_after_patch_src", "__precomputed_match",
+      "__precomputed_checksum", "_krikri_ssh_session", "_krikri_ssh_pty",
+    }
+
     # Between the role's own library/ and the playbook's sit the
     # library/ dirs of every role loaded so far: ansible adds a role's
     # library/ to the module path at Role.load and keeps it for the rest
@@ -919,7 +940,7 @@ module Krikri
       # "(basic.py)" where real named the module.
       args["_ansible_module_name"] = JSON::Any.new(module_name)
       params.each do |key, value|
-        next if key.in?("check_mode", "diff_mode", "_verbosity", "_environment")
+        next if INTERNAL_PARAM_KEYS.includes?(key)
         # A parser-marked non-string YAML literal (NON_STRING_PARAM_PREFIX)
         # decodes straight to its native JSON value - exactly what
         # typed_value would re-infer from the demoted text, so a role
@@ -941,7 +962,7 @@ module Krikri
 
     # The old-style key=value argv line (one entry per param).
     def build_kv_argv(params : Hash(String, String)) : Array(String)
-      params.reject { |key, _| key.in?("check_mode", "diff_mode", "_verbosity", "_environment") }
+      params.reject { |key, _| INTERNAL_PARAM_KEYS.includes?(key) }
         .map do |key, value|
           # A parser-marked non-string YAML literal serializes the way
           # Ansible's str() would (bools as True/False) - see
@@ -1485,7 +1506,10 @@ module Krikri
               # "Unsupported parameters for (<name>) module: <sorted keys>.
               #  Supported parameters include: <sorted spec>[ (<aliases>)]").
               unsupported = sorted(k for k in raw_args
-                                   if not k.startswith('_ansible_') and k not in legal_inputs)
+                                   if not k.startswith('_ansible_') and
+                                   not k.startswith('__krikri_') and
+                                   not k.startswith('_krikri_') and
+                                   k not in legal_inputs)
               if unsupported:
                   supported = ', '.join(sorted(self.argument_spec.keys()))
                   if alias_names:
