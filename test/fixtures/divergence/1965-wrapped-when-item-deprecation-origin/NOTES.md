@@ -35,3 +35,7 @@ precedes it - the `when:` reads `ansible_facts.packages`. The role's other
 tasks all mutate the machine and are left out; `defaults/main.yml` keeps
 the six gate variables' verbatim values. `expected.out` was captured with
 `bin/krikri-capture-case` from real ansible-core 2.21.6.
+
+**Host independence (#2950).** `ansible_virtualization_type` is pinned by
+`library/pin_virtualization_facts.py`; the case's `when:` excludes container
+guests, and CI runs the suite in one. `expected.out` re-recorded.

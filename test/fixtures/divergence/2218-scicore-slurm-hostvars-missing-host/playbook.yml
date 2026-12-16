@@ -10,6 +10,9 @@
   vars:
     slurm_update_etc_hosts_file: true
     slurm_master_host: slurm-master.cluster.com
+  pre_tasks:
+    - name: Pin the virtualization fact
+      pin_virtualization_facts:
   tasks:
     - name: Add all the slurm hosts to /etc/hosts
       block:

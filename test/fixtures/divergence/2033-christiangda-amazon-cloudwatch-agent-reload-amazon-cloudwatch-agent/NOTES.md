@@ -80,3 +80,7 @@ Origin: <WORK>/roles/christiangda.amazon_cloudwatch_agent/handlers/main.yml:2:3
 fatal: [localhost]: FAILED! => {"changed": true, "cmd": ["/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl", "-a", "fetch-config", "-m", "ec2", "-c", "file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json", "-s"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "<TIME>", "stderr": "2026/11/29 04:41:33 E! please check if you can access the metadata service. For example, on linux, run 'wget -q -O - http://169.254.169.254/latest/meta-data/instance-id && echo'", "stderr_lines": ["2026/11/29 04:41:33 E! please check if you can access the metadata service. For example, on linux, run 'wget -q -O - http://169.254.169.254/latest/meta-data/instance-id && echo'"], "stdout": "****** processing amazon-cloudwatch-agent ******", "stdout_lines": ["****** processing amazon-cloudwatch-agent ******"]}
 
 ```
+
+**Host independence (#2950).** `ansible_virtualization_type` is pinned by
+`library/pin_virtualization_facts.py`; the case's `when:` excludes container
+guests, and CI runs the suite in one. `expected.out` re-recorded.

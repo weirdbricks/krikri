@@ -102,6 +102,13 @@ python3 scripts/gen_collection_runtime_data.py --check
 ameba                               # lint
 ```
 
+**CI runs all of this inside its own container** (`.github/ci/`: Debian 13
+with systemd, a uid 1000 user, rootless podman), because the corpus and many
+specs pin what real ansible printed on a Debian 13 controller. A new spec or
+case that depends on something the host has (a python library, a binary, a
+virtualization fact) must be given it in `.github/ci/Containerfile` or pinned in
+the case. `.github/ci/README.md` says how to reproduce a CI failure locally.
+
 **ameba must always be clean and the compiler warning-free (deprecations included), no exceptions.** The tracked `.githooks/pre-commit` runs ameba over the whole repo and a `crystal build --no-codegen --warnings all --exclude-warnings lib --error-on-warnings` type check of every entry point; enable it once per clone with `git config core.hooksPath .githooks`. Commits that touch no Crystal or shard files skip it. The type check only sees code something uses, so an unused method can still hide a deprecation until it is called.
 
 **Put `mold` on `PATH`**: Crystal links via `cc` and, with no flags or

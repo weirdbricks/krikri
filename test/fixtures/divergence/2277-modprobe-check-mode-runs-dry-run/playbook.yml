@@ -21,5 +21,5 @@
   tasks:
     - name: '1.1.1.6 | Ensure mounting of squashfs filesystems is disabled (Manual) | remove squashfs kernel module'
       community.general.modprobe:
-        name: squashfs
+        name: krikri_2277_never_loaded
         state: present

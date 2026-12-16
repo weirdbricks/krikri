@@ -4,6 +4,9 @@
 - hosts: localhost
   connection: local
   gather_facts: true
+  pre_tasks:
+    - name: Pin the virtualization fact
+      pin_virtualization_facts:
   tasks:
     - name: Reload {{ cwa_package }}
       command: "{{ cwa_agent_ctl }} -a fetch-config -m {{ cwa_agent_mode }} -c file:{{ cwa_agent_config_file }} -s"

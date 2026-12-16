@@ -69,3 +69,8 @@ Adaptations, all of them about running the role's task on any host:
 Capture it with:
 
     bin/krikri-capture-case test/fixtures/divergence/2277-modprobe-check-mode-runs-dry-run
+
+**Host independence (#2950).** The module name is not `squashfs`:
+`module_loaded()` answers from the running kernel, and on a host that already
+has squashfs loaded (GitHub's runners) both engines report `ok` without
+running modprobe at all. `expected.out` re-recorded.

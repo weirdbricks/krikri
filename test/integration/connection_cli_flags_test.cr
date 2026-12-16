@@ -74,7 +74,7 @@ describe "connection CLI flags" do
         YAML
       env: {"ANSIBLE_BECOME_ALLOW_SAME_USER" => "1"})
 
-    status.exit_code.must_equal(0)
+    status.exit_code.must_equal(0, output)
     output.must_match(/"r.stdout": "#{Regex.escape(user)}"/)
   end
 
