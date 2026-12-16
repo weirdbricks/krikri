@@ -94,7 +94,7 @@ describe "failed no_log task's [ERROR] block" do
     YAML
 
     output.must_include("[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.")
-    output.must_include(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}))
+    output.must_include(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}))
     output.wont_include("DANGER_SENTINEL")
     block_precedes_fatal?(output).must_equal(true, output)
   end

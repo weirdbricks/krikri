@@ -6392,6 +6392,10 @@ module Krikri
     # module's own msg plus
     # failed_when_suppressed_exception: "(traceback unavailable)").
     private def record_conditional_clause_failure(hash : Hash(String, JSON::Any), task : Task, clause_key : String, raw : String?, host : Host, module_failed : Bool, detail : String, defer_block : Bool = false) : Nil
+      # A loop item's block belongs right before its own result line, after
+      # the earlier items' lines, so it waits for the display path too. A
+      # retried item keeps the inline emission.
+      defer_block ||= task_has_loop?(task) && task.until_condition.nil?
       segment = conditional_failure_segment(task, module_failed)
       if module_failed
         hash["#{clause_key}_suppressed_exception"] = hash.delete("exception") || JSON::Any.new("(traceback unavailable)")

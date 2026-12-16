@@ -1779,7 +1779,9 @@ module Krikri
             return
           end
           emit_task_error_block(source_task, result, msg, loop_item)
-          puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\", \"changed\": #{changed}}".colorize(:red)
+          # A censored result has no msg, so debug:'s clean drops "changed".
+          changed_field = (module_name || source_task.try(&.module_name)).try(&.ends_with?("debug")) ? "" : ", \"changed\": #{changed}"
+          puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
           puts "...ignoring".colorize(:red) if ignore_errors
           return
         end
@@ -1809,6 +1811,8 @@ module Krikri
             emit_task_error_block(source_task, result, msg, loop_item)
           end
           changed_field = keyword_failure ? include_statement_changed_field(source_task) : ", \"changed\": #{changed}"
+          # A censored result has no msg, so debug:'s clean drops "changed".
+          changed_field = "" if module_name.try(&.ends_with?("debug"))
           puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
           return
         end
@@ -1929,6 +1933,15 @@ module Krikri
           # this on debug) and keep changed plus the loop bindings in the
           # generic per-item dump below - also live-verified vs 2.19.11.
           puts "failed: [#{host_label}] (item=#{item_label}) => {\"msg\": #{msg.to_json}}".colorize(:red)
+          return
+        end
+        # The callback's _clean_results runs before an item's dump too, so a
+        # debug: item is its msg alone: no loop bindings, no conditional
+        # verdict (live-verified vs 2.21.6, issue #2968).
+        if module_name.try(&.ends_with?("debug"))
+          cleaned = debug_clean_result(result)
+          dumped = result["_ansible_verbose_always"]?.try(&.as_bool) == true ? dump_pretty(cleaned) : ResultDisplay.python_json_dump(cleaned)
+          puts "failed: [#{host_label}] (item=#{item_label}) => #{dumped}".colorize(:red)
           return
         end
         dumped = clean_for_display(result)
