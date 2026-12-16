@@ -63,3 +63,9 @@ groups, exactly like a host outside them, so the included task stays a skip.
 The wait_for loop targets a closed port with `timeout: 1`: it fails
 identically in both engines and writes nothing, so the case runs on any Linux
 box.
+
+The wait_for target is the host's first non-loopback IPv4 address, so
+`fakebin/ip` (reached through `env.txt`'s PATH) pins it to 0.0.0.0 (issue
+#2952): this host, so the closed port refuses at once on any network and
+nothing leaves the machine. A documentation address (192.0.2.x) would not do:
+with a default route the connect hangs and `elapsed` moves from 1 to 2.

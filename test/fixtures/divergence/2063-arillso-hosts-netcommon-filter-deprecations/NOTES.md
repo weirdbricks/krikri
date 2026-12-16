@@ -48,3 +48,6 @@ them where real compiles a template (the AST filter-name walk already used for
 the `filter_plugins` scan gate). `FILTER_DIR_MIGRATION_BOUNDARIES` stops
 modeling once a captured release no longer makes the imports (netcommon 8.2.0,
 ansible.utils 6.1.0).
+
+`fakebin/ip` (reached through `env.txt`'s PATH) supplies the host's IPv4 default
+route, so the case does not depend on the replay machine's network (issue #2952).

@@ -42,3 +42,7 @@ package/service work the round covers on a real host; they are replaced by one
 `debug` task, since the divergence is entirely in the validation task.
 `expected.out` is `bin/krikri-capture-case`'s capture from ansible-core
 2.21.6.
+
+`fakebin/ip` (reached through `env.txt`'s PATH) supplies the host's IPv4 default
+route and address list, so the case does not depend on the replay machine's
+network (issue #2952).
