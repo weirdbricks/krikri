@@ -1,0 +1,29 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can only concatenate tuple (not "int") to tuple
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - debug: msg="{{ ((1, 2) + (3)) }}"
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: can only concatenate tuple (not "int") to tuple
+Origin: <WORK>/playbook.yml:5:14
+
+3   gather_facts: false
+4   tasks:
+5     - debug: msg="{{ ((1, 2) + (3)) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can only concatenate tuple (not \"int\") to tuple"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

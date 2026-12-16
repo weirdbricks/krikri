@@ -2079,8 +2079,83 @@ module Krikri
       # #python_type_name / CRINJA_PHASE2_REPORT.md's strictness section).
       private def evaluate_plus(segments : Array(String)) : String
         values = resolve_plus_segments_deferring_bare(segments)
-        result = values.reduce { |acc, val| combine_plus(acc, val) }
-        @lookup.format_value(result)
+        @lookup.format_value(combine_plus_chain(segments, values))
+      end
+
+      # Combines a resolved `+` chain left to right, keeping track of which
+      # operands the SOURCE spells as a tuple literal.
+      private def combine_plus_chain(segments : Array(String), values : Array(JSON::Any)) : JSON::Any
+        tuple_flags = segments.map { |seg| tuple_literal_operand?(seg) }
+        acc = values.first
+        acc_tuple = tuple_flags.first
+        values.each_with_index do |value, i|
+          next if i == 0
+          acc, acc_tuple = combine_plus_operand(acc, acc_tuple, value, tuple_flags[i])
+        end
+        acc
+      end
+
+      # Python's `+` where an operand is a tuple: a tuple only concatenates
+      # with another tuple (`(1, 2) + (3, 4)` is the single tuple
+      # `(1, 2, 3, 4)`), and a tuple meeting anything else raises the
+      # concatenation TypeError Python words after the LEFT operand.
+      # Ansible behaves the same way (live-verified vs 2.21.6: `((1, 2)) +
+      # ['z']` fails the task), which is why a stray pair of parentheses
+      # changes what `+` means. The tuple-ness has to come from the
+      # operand's SOURCE shape: this evaluator's JSON store can only carry
+      # a tuple's items as a plain array.
+      private def combine_plus_operand(a : JSON::Any, a_tuple : Bool, b : JSON::Any, b_tuple : Bool) : {JSON::Any, Bool}
+        # An operand whose resolution did not yield the array of its items
+        # (an unresolved name inside the literal, an evaluator gap) is no
+        # tuple here - the ordinary operand-class handling owns it.
+        a_items = a_tuple ? a.as_a? : nil
+        b_items = b_tuple ? b.as_a? : nil
+        if a_items
+          return {JSON::Any.new(a_items + b_items), true} if b_items
+          raise PlusMinusOperandError.new(
+            %(can only concatenate tuple (not "#{python_type_name(b)}") to tuple))
+        end
+        if b_items
+          raise PlusMinusOperandError.new(tuple_right_operand_message(a))
+        end
+        {combine_plus(a, b), false}
+      end
+
+      # Python's wording for a non-tuple LEFT operand meeting a tuple: the
+      # sequence classes name themselves and the tuple that cannot join
+      # them, every other class reports an unsupported-operand TypeError.
+      private def tuple_right_operand_message(a : JSON::Any) : String
+        case a.raw
+        when String
+          if a.raw == OMIT_SENTINEL || a.raw == UNDEFINED_MARKER_SENTINEL
+            return "unsupported operand type(s) for +: '#{python_type_name(a)}' and 'tuple'"
+          end
+          %(can only concatenate str (not "tuple") to str)
+        when Array
+          %(can only concatenate list (not "tuple") to list)
+        else
+          "unsupported operand type(s) for +: '#{python_type_name(a)}' and 'tuple'"
+        end
+      end
+
+      # Whether one `+`/`-` operand expression is spelled as a Python TUPLE
+      # literal - `(1, 2)`, `(3,)`, `()`, or any of those wrapped in extra
+      # grouping parens (`((1, 2))`). A parenthesized expression with no
+      # top-level comma is just a grouped scalar (`(3)` is the int 3), so
+      # redundant parens are unwrapped instead of stopping at the first
+      # pair.
+      private def tuple_literal_operand?(expr : String) : Bool
+        inner, suffix = split_leading_paren(expr.strip) || return false
+        return false unless suffix.strip.empty?
+        return true if inner.strip.empty?
+        return true if top_level_comma?(inner)
+        tuple_literal_operand?(inner)
+      end
+
+      private def top_level_comma?(expr : String) : Bool
+        state = PlusSplitState.new
+        expr.each_char { |char| split_top_level_commas_step(state, char) }
+        !state.parts.empty?
       end
 
       # Jinja/Python evaluates `+`/`-` operands left to right, but a
@@ -2123,7 +2198,7 @@ module Krikri
 
         begin
           values = resolve_plus_segments_deferring_bare(segments)
-          values.reduce { |acc, val| combine_plus(acc, val) }
+          combine_plus_chain(segments, values)
         rescue e : PlusMinusOperandError
           raise e
         rescue
