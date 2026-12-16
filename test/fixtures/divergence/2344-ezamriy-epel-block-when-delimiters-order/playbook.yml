@@ -5,9 +5,14 @@
 # `when:` reads a top-level fact; real evaluates it on the block's
 # CHILDREN, after the first child's banner - whose templated name reads
 # `epel_release_file` first - so its INJECT_FACTS_AS_VARS block and the
-# delimiters one print in that order, once, behind the banner.
+# delimiters one print in that order, once, behind the banner. The
+# pre_task pins ansible_distribution_major_version (issue #2953), which is
+# part of the printed task names.
 - name: ezamriy.epel
   hosts: localhost
   gather_facts: true
+  pre_tasks:
+    - name: pin the distribution major version
+      pin_distro_facts:
   roles:
     - ezamriy.epel
