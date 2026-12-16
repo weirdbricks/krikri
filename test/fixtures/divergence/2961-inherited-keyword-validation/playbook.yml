@@ -1,0 +1,26 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - block:
+        - block:
+            - debug: msg=ran
+          debugger: sometimes
+      rescue:
+        - debug: var=ansible_failed_result.msg
+    - block:
+        - block:
+            - include_tasks: inc.yml
+          check_mode: maybe
+      rescue:
+        - debug: msg=rescued
+    - block:
+        - debug: msg=own-value-wins
+          run_once: false
+          any_errors_fatal: false
+      run_once: maybe
+      any_errors_fatal: maybe
+- hosts: localhost
+  gather_facts: false
+  ignore_errors: maybe
+  tasks:
+    - debug: msg=ran

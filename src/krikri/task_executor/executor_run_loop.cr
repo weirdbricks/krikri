@@ -7274,6 +7274,7 @@ module Krikri
     # enclosing block or the include's own import_role: line (issue
     # #1497).
     private def apply_inherited_bool_keywords(statement : Task, loaded : Array(Task)) : Nil
+      apply_inherited_invalid_keywords(statement.inherited_invalid, loaded)
       origins = statement.inherited_become_origins
       become_invalid, become_origin = if statement.include_apply_become_written?
                                         {statement.include_apply_become_invalid, statement.include_apply_become_origin}
@@ -7284,6 +7285,20 @@ module Krikri
         become_invalid, become_origin,
         statement.run_once?, statement.run_once_invalid, origins.try(&.["run_once"]?),
         statement.any_errors_fatal_invalid, origins.try(&.["any_errors_fatal"]?))
+    end
+
+    # The unconvertible values the statement inherited reach the loaded
+    # tasks too, unless a nearer writer in the loaded file shadows them.
+    private def apply_inherited_invalid_keywords(outer : Hash(String, InheritedKeyword), tasks : Array(Task)) : Nil
+      return unless outer.each_value.any?(&.value)
+      tasks.each do |loaded_task|
+        merged = loaded_task.inherited_invalid.dup
+        outer.each { |keyword, entry| merged[keyword] = entry if entry.value && !merged.has_key?(keyword) }
+        loaded_task.inherited_invalid = merged
+        {loaded_task.block_tasks, loaded_task.rescue_tasks, loaded_task.always_tasks}.each do |children|
+          children.try { |list| apply_inherited_invalid_keywords(outer, list) }
+        end
+      end
     end
 
     private def apply_inherited_bool_keywords(tasks : Array(Task), become_invalid : String?, become_origin : {String, Int32, Int32}?,

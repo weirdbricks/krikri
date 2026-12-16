@@ -229,6 +229,8 @@ module Krikri
             message = "Task failed: #{missing_message}"
             ErrorBlock.emit(ErrorBlock::Node.new(message))
             puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => message}.to_json))}".colorize(:red)
+          elsif (value_failure = @facts_keyword_value_failures[host.name]?) && value_failure[0].message == error_message
+            report_gather_keyword_failure(host, value_failure[0], value_failure[1])
           elsif missing = @facts_interpreter_missing[host.name]?
             interp, remote, dash_shell = missing
             # Ansible prints a full failed-setup block for a missing
@@ -449,6 +451,48 @@ module Krikri
       end
     end
 
+    # The first of *keywords* the play wrote with a value real refuses,
+    # recorded for the report, or nil.
+    private def gather_play_keyword_failure(host : Host, keywords : Tuple) : String?
+      keywords.each do |keyword|
+        next unless entry = @play_invalid_keywords[keyword]?
+        next unless raw = entry.value
+        error = case keyword
+                when "no_log"   then NoLogKeywordError.new(raw)
+                when "debugger" then KeywordChoicesError.new(keyword, raw, PlaybookParser::DEBUGGER_CHOICES_TEXT)
+                when "ignore_errors", "ignore_unreachable"
+                  KeywordBoolReprError.new(keyword, raw)
+                else KeywordBooleanError.new(keyword, raw)
+                end
+        @facts_keyword_value_failures[host.name] = {error, entry}
+        return error.message
+      end
+      nil
+    end
+
+    # The implicit task has no source position, so the chain opens with a
+    # bare "Task failed." and only the play's value token is labeled. The
+    # debugger refusal is a single link: real raises it as one error rather
+    # than chaining a conversion under the keyword.
+    private def report_gather_keyword_failure(host : Host, error : TaskKeywordError, entry : InheritedKeyword) : Nil
+      origin = entry.origin.try { |source| ErrorBlock.origin_context(source[0], source[1], source[2]) }
+      keyword_message = "Error processing keyword '#{error.keyword}'."
+      cause = if error.is_a?(KeywordChoicesError)
+                ErrorBlock::Node.new("Error processing keyword '#{error.keyword}': #{error.conversion}", source_context: origin)
+              else
+                ErrorBlock::Node.new(keyword_message, source_context: origin)
+                  .with_chain(ErrorBlock::DIRECT_CAUSE, true,
+                    ErrorBlock::Node.new(error.conversion, source_context: origin))
+              end
+      result = {"changed" => false, "msg" => error.message}.to_json
+      if error.is_a?(NoLogKeywordError)
+        ResultDisplay.emit_no_log_invalid_warning(origin, error.conversion)
+        result = {"censored" => ResultDisplay::NO_LOG_CENSORED_MESSAGE, "changed" => false}.to_json
+      end
+      ErrorBlock.emit(ErrorBlock::Node.new("Task failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
+      puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse(result))}".colorize(:red)
+    end
+
     # The fatal message for the implicit Gathering Facts task when the
     # play's own become: is a literal boolean() refuses, or nil. Real
     # fails the inherited FieldAttribute conversion there like any task's
@@ -626,6 +670,11 @@ module Krikri
       # (they all sit later in PlayContext's fattribute order) - an
       # unconvertible value therefore IS the gather's failure (issue
       # #1497).
+      # no_log:/check_mode:/diff: are post-validated before become:.
+      if message = gather_play_keyword_failure(host, {"no_log", "check_mode", "diff"})
+        return {false, message, false}
+      end
+
       if play_become_failure_message = gather_play_become_failure_message
         return {false, play_become_failure_message, false}
       end
@@ -648,6 +697,11 @@ module Krikri
       if keyword_port_invalid
         @facts_port_failures[host.name] = keyword_port_invalid
         return {false, TaskKeywordError.message_for("port", "The value #{keyword_port_invalid} could not be converted to 'int'."), false}
+      end
+      # The Task attributes follow every PlayContext one. run_once: is absent:
+      # real gathers facts and fails on it only at the next task.
+      if message = gather_play_keyword_failure(host, {"ignore_errors", "ignore_unreachable", "any_errors_fatal", "debugger"})
+        return {false, message, false}
       end
       if keyword_port
         vars_context[ConnectionSettings::KEYWORD_PORT_VAR] = JSON::Any.new(keyword_port.to_i64)

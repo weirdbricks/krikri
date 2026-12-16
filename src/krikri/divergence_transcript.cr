@@ -52,6 +52,10 @@ module Krikri
     # already handled.
     BOOLEAN_ENUMERATION = /(Valid booleans include: )((?:'[^']*'|True|False|\d+(?:\.\d+)?)(?:, (?:'[^']*'|True|False|\d+(?:\.\d+)?))*)(?=\n|\\?"|\z)/
 
+    # _post_validate_debugger lists its choices out of a frozenset too, so
+    # the order differs between two real runs of the same playbook.
+    DEBUGGER_CHOICE_LIST = /(is not a valid value for debugger\. Must be one of )((?:always|never|on_failed|on_skipped|on_unreachable)(?:, (?:always|never|on_failed|on_skipped|on_unreachable))*)/
+
     # digest_from_file builds "Available algorithms: ..." by joining
     # AVAILABLE_HASH_ALGORITHMS, a dict built by iterating
     # hashlib.algorithms_available (a set), so its order is randomized
@@ -339,6 +343,9 @@ module Krikri
                        cores : Array(Int64) = running_cores,
                        user : String = current_user) : String
       text = text.gsub(BOOLEAN_ENUMERATION) do |_match, captures|
+        "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
+      end
+      text = text.gsub(DEBUGGER_CHOICE_LIST) do |_match, captures|
         "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
       end
       text = text.gsub(HASH_ALGORITHM_LIST) do |_match, captures|

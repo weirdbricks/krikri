@@ -2913,8 +2913,11 @@ module Krikri
     private def self.emit_no_log_invalid_warning(result : JSON::Any) : Nil
       marker = result["_ansible_no_log_keyword_failure"].as_h
       keyword = result["_ansible_keyword_conversion"]?.try(&.as_h?)
-      conversion = marker["conversion"]?.try(&.as_s?) || ""
-      value_origin = keyword.try(&.["origin"]?.try(&.as_s?))
+      emit_no_log_invalid_warning(keyword.try(&.["origin"]?.try(&.as_s?)),
+        marker["conversion"]?.try(&.as_s?) || "")
+    end
+
+    def self.emit_no_log_invalid_warning(value_origin : String?, conversion : String) : Nil
       collapsed = "Invalid no_log value for task, output will be masked."
       cause_msg = "Error processing keyword 'no_log'."
       detail = ErrorBlock.concat_message(cause_msg, conversion)
