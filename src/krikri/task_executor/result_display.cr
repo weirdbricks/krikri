@@ -1773,8 +1773,7 @@ module Krikri
             emit_no_log_keyword_blocks(source_task, result, msg, loop_item)
             # Real's include_tasks:/include_role: result does keep a
             # "changed" key here (live-verified vs 2.21.6, issue #2922).
-            include_line = source_task.try { |task| {"_include_tasks", "_include_role"}.includes?(task.module_name) } == true
-            changed_field = include_line ? ", \"changed\": false" : ""
+            changed_field = include_statement_changed_field(source_task)
             puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
             puts "...ignoring".colorize(:red) if ignore_errors
             return
@@ -1809,7 +1808,7 @@ module Krikri
           else
             emit_task_error_block(source_task, result, msg, loop_item)
           end
-          changed_field = keyword_failure ? "" : ", \"changed\": #{changed}"
+          changed_field = keyword_failure ? include_statement_changed_field(source_task) : ", \"changed\": #{changed}"
           puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
           return
         end
@@ -2934,6 +2933,14 @@ module Krikri
       if @@warned_texts.add?(warning)
         STDERR.puts warning.colorize(:light_magenta)
       end
+    end
+
+    # A keyword failure stops a module task before it could set "changed",
+    # but real's include_tasks:/include_role:/include_vars: results do keep
+    # the key (live-verified vs 2.21.6, issues #2922 and #2962).
+    private def self.include_statement_changed_field(task : Task?) : String
+      return "" unless task && {"_include_tasks", "_include_role", "_include_vars"}.includes?(task.module_name)
+      ", \"changed\": false"
     end
 
     private def self.emit_assert_that_chain(task : Task, inner : String, index : Int32, loop_item : JSON::Any? = nil, value_cause_origin : String? = nil) : Bool

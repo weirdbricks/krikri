@@ -4161,6 +4161,22 @@ module Krikri
       keyword_template_undefined_error("ignore_errors", expr, vars_context)
     end
 
+    # An include/import statement is a real task to ansible: every keyword
+    # is post-validated after its when: and before the file or role loads,
+    # so it needs the same three probes a module task runs, not only the
+    # literal-value one (issue #2962). Returns the statement's failed result.
+    private def include_keyword_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      if error = boolean_keyword_invalid_error(task, host, vars_context)
+        return keyword_failure_json(error, task)
+      end
+      if error = no_log_keyword_error(task, vars_context)
+        return no_log_keyword_failure_json(task, error)
+      end
+      if error = ignore_errors_keyword_undefined_error(task, vars_context)
+        keyword_failure_json(error, task)
+      end
+    end
+
     # Ansible's keyword post-validation, shared by every templated task
     # keyword whose undefined name must FAIL the task (no_log, issue
     # #317; ignore_errors, issue #2471; become/become_user/become_flags

@@ -1312,6 +1312,12 @@ module Krikri
       # a handler's own include_tasks: has no separate loop of its own
       # beyond the handler's).
       if handler.include_tasks?
+        if result = include_keyword_failure(handler, host, vars_context)
+          if register_name = handler.register
+            register_result(host, register_name, result) unless register_name.empty?
+          end
+          return result
+        end
         resolved_path, included_tasks, load_failed = load_handler_include_file(handler, host, vars_context)
         if load_failed
           # The missing-file / not-a-list fatal shape (and its failure

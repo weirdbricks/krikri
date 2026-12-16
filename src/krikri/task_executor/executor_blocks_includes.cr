@@ -297,9 +297,9 @@ module Krikri
         # loaded, so an unconvertible value fails the include_tasks:
         # statement itself, per host that was not skipped (live-verified vs
         # 2.21.6, issue #1467).
-        if error = boolean_keyword_invalid_error(task, host, vars_context)
+        if result = include_keyword_failure(task, host, vars_context)
           replay_include_statement_readings(host)
-          finish_single_task(task, host, keyword_failure_json(error, task), vars_context: vars_context)
+          finish_single_task(task, host, result, vars_context: vars_context)
           next
         end
         no_log_by_host[host.name] = resolve_task_no_log(task, vars_context)
@@ -1345,8 +1345,7 @@ module Krikri
           # (live-verified vs 2.21.6: two identical items share one [ERROR]
           # block via ansible's own block dedupe, and the register gets one
           # result per item - issue #1505).
-          if error = boolean_keyword_invalid_error(task, host, item_context)
-            result = keyword_failure_json(error, task)
+          if result = include_keyword_failure(task, host, item_context)
             finish_single_task(task, host, result, vars_context: item_context,
               item_label: item_label, loop_item: item, loop_var_name: task.loop_var,
               delegate_target: delegate_display_target(task, host, item_context),
@@ -1648,8 +1647,8 @@ module Krikri
       # are post-validated before any of that, so an unconvertible
       # run_once:/check_mode:/diff:/become: fails the include_vars:
       # statement first (live-verified vs 2.21.6, issue #1467).
-      if error = boolean_keyword_invalid_error(task, host, vars_context)
-        finish_single_task(task, host, keyword_failure_json(error, task), vars_context: vars_context,
+      if result = include_keyword_failure(task, host, vars_context)
+        finish_single_task(task, host, result, vars_context: vars_context,
           delegate_target: delegate_display_target(task, host, vars_context))
         return
       end
@@ -1802,8 +1801,8 @@ module Krikri
       # The conditional has passed, so real now runs the action and hits
       # its own argument validation (see include_vars_early_failure) -
       # after post-validating the task's own boolean keywords (issue #1467).
-      if error = boolean_keyword_invalid_error(task, host, vars_context)
-        finish_single_task(task, host, keyword_failure_json(error, task), vars_context: vars_context,
+      if result = include_keyword_failure(task, host, vars_context)
+        finish_single_task(task, host, result, vars_context: vars_context,
           delegate_target: delegate_display_target(task, host, vars_context))
         return
       end
@@ -3539,8 +3538,7 @@ module Krikri
       # unconvertible value fails the include statement itself, after its
       # conditional passed and before the file is loaded (live-verified vs
       # 2.21.6, issue #1467).
-      if error = boolean_keyword_invalid_error(task, host, vars_context)
-        result = keyword_failure_json(error, task)
+      if result = include_keyword_failure(task, host, vars_context)
         replay_include_statement_readings(host)
         if item_label
           # Same looped shape as run_include_role_once's own keyword branch:
@@ -4589,8 +4587,7 @@ module Krikri
       # instead - see apply_inherited_bool_keywords). Live-verified vs
       # 2.21.6, issue #1467.
       unless task.is_static_import?
-        if error = boolean_keyword_invalid_error(task, host, vars_context)
-          result = keyword_failure_json(error, task)
+        if result = include_keyword_failure(task, host, vars_context)
           replay_include_statement_readings(host)
           if item_label
             # A LOOPED include is ONE task in real's recap: every item
