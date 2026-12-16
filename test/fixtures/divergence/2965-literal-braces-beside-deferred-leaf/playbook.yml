@@ -1,0 +1,52 @@
+# Issue #2965: a quoted `'{{ nope }}'` literal is not the unrendered member it spells
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cfg: {a: 1, b: "{{ nope }}"}
+  tasks:
+    - name: case 0
+      debug:
+        msg: |-
+          {{ {'b': '{{ nope }}', 'c': cfg.a} | to_json }}
+      ignore_errors: true
+    - name: case 1
+      debug:
+        msg: |-
+          {{ {'b': '{{ nope }}', 'c': cfg.a} }}
+      ignore_errors: true
+    - name: case 2
+      debug:
+        msg: |-
+          {{ ['{{ nope }}', cfg.a] | to_json }}
+      ignore_errors: true
+    - name: case 3
+      debug:
+        msg: |-
+          {{ '{{ nope }}' ~ cfg.a }}
+      ignore_errors: true
+    - name: case 4
+      debug:
+        msg: |-
+          {{ cfg.a ~ '{{ nope }}' }}
+      ignore_errors: true
+    - name: case 5
+      debug:
+        msg: |-
+          {{ {'c': cfg} | to_json }}
+      ignore_errors: true
+    - name: case 6
+      debug:
+        msg: |-
+          {{ cfg | to_json }}
+      ignore_errors: true
+    - name: case 7
+      debug:
+        msg: |-
+          {{ cfg.b ~ 'x' }}
+      ignore_errors: true
+    - name: case 8
+      debug:
+        msg: |-
+          {{ cfg.a }}
+      ignore_errors: true

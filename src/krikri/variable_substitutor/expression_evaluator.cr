@@ -3651,7 +3651,7 @@ module Krikri
       end
 
       private def evaluate_with_filter_fallback(expr : String) : String
-        VarSubstitutor.with_deferred_leaf_scope do
+        VarSubstitutor.with_deferred_leaf_scope(expr) do
           evaluate_with_filter_fallback_body(expr)
         end
       end

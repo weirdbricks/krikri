@@ -969,7 +969,7 @@ module Krikri
         # on its own - see ResultDisplay.suppress_container_read_deprecation.
         # A serializer later in the condition can only fail on a member the
         # container walk deferred if that walk had a scope to record it in.
-        VarSubstitutor.with_deferred_leaf_scope do
+        VarSubstitutor.with_deferred_leaf_scope(condition) do
           if VarSubstitutor.conditional_eval_depth > 1
             Krikri::ResultDisplay.suppress_container_read_deprecation do
               evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
