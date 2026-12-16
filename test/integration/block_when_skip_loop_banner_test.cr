@@ -296,4 +296,33 @@ describe "skipped-block banner shapes (block: when: false)" do
     output.must_include("skipping: [localhost] => (item=y) ")
     output.must_include("skipping: [localhost]\n")
   end
+
+  it "prints the task path line after a skipped block child's banner at -vv" do
+    output = run_playbook(<<-YAML, extra_args: ["-vv"])
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - block:
+              - debug: msg=d
+            when: false
+      YAML
+
+    lines = output.lines
+    idx = lines.index! { |line| line.starts_with?("TASK [debug]") }
+    lines[idx + 1].starts_with?("task path: ").must_equal(true)
+    lines[idx + 1].ends_with?(":6").must_equal(true)
+    lines[idx + 2].must_equal("skipping: [localhost] => {\"false_condition\": false}")
+
+    verbose = run_playbook(<<-YAML, extra_args: ["-v"])
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - block:
+              - debug: msg=d
+            when: false
+      YAML
+    verbose.wont_include("task path: ")
+  end
 end
