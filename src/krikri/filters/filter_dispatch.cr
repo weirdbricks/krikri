@@ -95,6 +95,7 @@ module Krikri
         # (round 30). Stripped once here so every filter branch below
         # matches either spelling.
         filter_expr = filter_expr.lchop("ansible.builtin.") if filter_expr.starts_with?("ansible.builtin.")
+        strict_render_deferred_leaves(value) if STRINGIFYING_FILTERS.includes?(filter_expr.partition('(')[0].strip)
         # The ansible.utils ipaddr family's FQCN spelling (`| ansible.utils.
         # ipaddr`) dispatches under the dotted name itself (see the family
         # branch below); the BARE spelling (`| ipaddr`) must never resolve:

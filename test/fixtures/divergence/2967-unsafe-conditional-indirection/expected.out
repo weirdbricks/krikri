@@ -1,0 +1,421 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+TASK [case 0] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13     - command: echo qv
+14       register: r
+15     - name: case 0
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [case 1] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18       when: "{{ us }}"
+19       ignore_errors: true
+20     - name: case 1
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [case 2] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23       when: "{{ us | string }}"
+24       ignore_errors: true
+25     - name: case 2
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:28:13
+
+26       debug:
+27         msg: ran
+28       when: "{{ us + '' }}"
+               ^ column 13
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:28:13
+
+26       debug:
+27         msg: ran
+28       when: "{{ us + '' }}"
+               ^ column 13
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [case 3] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28       when: "{{ us + '' }}"
+29       ignore_errors: true
+30     - name: case 3
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [case 4] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       when: "{{ us | default(1) }}"
+34       ignore_errors: true
+35     - name: case 4
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [case 5] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38       when: "{{ ind }}"
+39       ignore_errors: true
+40     - name: case 5
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:43:13
+
+41       debug:
+42         msg: ran
+43       when: "{{ r.stdout }}"
+               ^ column 13
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:43:13
+
+41       debug:
+42         msg: ran
+43       when: "{{ r.stdout }}"
+               ^ column 13
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [case 6] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43       when: "{{ r.stdout }}"
+44       ignore_errors: true
+45     - name: case 6
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [case 7] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48       when: " {{ us }} "
+49       ignore_errors: true
+50     - name: case 7
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:6:9
+
+4   gather_facts: false
+5   vars:
+6     us: !unsafe "qv"
+          ^ column 9
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [case 8] ******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [case 9] ******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [case 10] *****************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [failed_when] *************************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Encountered untrusted template or expression.
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:70:7
+
+68       when: "{{ s }}"
+69       ignore_errors: true
+70     - name: failed_when
+         ^ column 7
+
+<<< caused by >>>
+
+A 'failed_when' expression failed.
+Origin: <WORK>/playbook.yml:73:20
+
+71       debug:
+72         msg: ran
+73       failed_when: "{{ r.stdout }}"
+                      ^ column 20
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:73:20
+
+71       debug:
+72         msg: ran
+73       failed_when: "{{ r.stdout }}"
+                      ^ column 20
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {
+    "msg": "ran"
+}
+...ignoring
+
+TASK [until] *******************************************************************
+[ERROR]: Task failed: An 'until' expression failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:75:7
+
+73       failed_when: "{{ r.stdout }}"
+74       ignore_errors: true
+75     - name: until
+         ^ column 7
+
+<<< caused by >>>
+
+An 'until' expression failed.
+Origin: <WORK>/playbook.yml:79:14
+
+77         msg: ran
+78       register: z
+79       until: "{{ r.stdout }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:79:14
+
+77         msg: ran
+78       register: z
+79       until: "{{ r.stdout }}"
+                ^ column 14
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: An 'until' expression failed: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:83:7
+
+81       delay: 0
+82       ignore_errors: true
+83     - name: assert
+         ^ column 7
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:86:13
+
+84       assert:
+85         that:
+86           - "{{ r.stdout }}"
+               ^ column 13
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Encountered untrusted template or expression."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=11  
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:58:13
+
+56       debug:
+57         msg: ran
+58       when: "{{ us == 'qv' }}"
+               ^ column 13
+

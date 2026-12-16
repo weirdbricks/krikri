@@ -8687,7 +8687,7 @@ module Krikri
         # An !unsafe-tagged item is refused by the trust check before it
         # renders, so real prints no delimiter deprecation for it (issue
         # #2949).
-        next if ConditionalEvaluator.untrusted_conditional?("that", conditions[idx])
+        next if ConditionalEvaluator.untrusted_conditional?("that", conditions[idx], vars_context)
         # Same compile gate as a when: clause's (see
         # VarSubstitutor#without_uncompilable_clause_reads): assert: evaluates
         # each item as its own expression, so an item naming a filter nothing
@@ -10406,6 +10406,25 @@ module Krikri
     # unknown-filter failure (issue #318) passes its own key/raw so the
     # Origin lands on the until: value token, the position real reports
     # for it there too.
+    # {path, lines, line index, column} of the `name: !unsafe` scalar a
+    # whole-template clause reads by name, through filters, an inline if or
+    # a variable that only forwards it. An operator builds a new string, which
+    # keeps no origin.
+    private def unsafe_declaration(path : String?, clause : String) : Tuple(String, Array(String), Int32, Int32)?
+      return unless path && File.file?(path)
+      lines = File.read_lines(path)
+      text = clause.strip
+      5.times do
+        name = text.match(/\A\{\{\s*([A-Za-z_]\w*)\s*(?:(?:\||if\s)[^+~]*)?\}\}\z/).try(&.[1])
+        return unless name
+        declaration = /\A(\s*#{name}:\s*)(\S.*?)\s*\z/
+        index = lines.index(&.matches?(declaration))
+        return unless index && (match = lines[index].match(declaration))
+        return {path, lines, index, match[1].size + 1} if match[2].starts_with?("!unsafe")
+        text = match[2].strip('"').strip('\'')
+      end
+    end
+
     private def emit_when_error_chain(task : Task, msg : String, host : Host? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil, cause_text : String? = nil) : Nil
       msg = decorate_conditional_value_origin(task, msg, host, loop_item: loop_item, loop_index: loop_index)
       inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
@@ -10441,6 +10460,16 @@ module Krikri
         cause_lines = File.read_lines(origin.path)
         key_idx = origin.line - 1
         key_col = origin.column
+      end
+
+      # A refused string that came out of a `!unsafe` variable still carries
+      # that value's own tag, so both records point at its declaration.
+      if inner == ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE &&
+         (declared = unsafe_declaration(task.source_file, raw))
+        cause_path = declared[0]
+        cause_lines = declared[1]
+        key_idx = declared[2]
+        key_col = declared[3]
       end
 
       # The THIRD chain record real 2.19.11 adds when the conditional's

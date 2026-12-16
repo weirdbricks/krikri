@@ -2828,7 +2828,10 @@ describe Krikri::ConditionalEvaluator do
     it "takes a list or dict literal only when one bracket pair encloses it" do
       Krikri::ConditionalEvaluator.evaluate("[1, 2] is sequence", EMPTY_VARS).must_equal(true)
       Krikri::ConditionalEvaluator.evaluate("{'a': ']'} is mapping", EMPTY_VARS).must_equal(true)
-      Krikri::ConditionalEvaluator.evaluate("[1] + [2] is sequence", EMPTY_VARS).must_equal(false)
+      # The test binds to `[2]` alone, so real fails the concatenation (#2963).
+      assert_raises(Krikri::RenderExpressionError) do
+        Krikri::ConditionalEvaluator.evaluate("[1] + [2] is sequence", EMPTY_VARS)
+      end
     end
 
     it "keeps variable-reference operands answered from the variables" do

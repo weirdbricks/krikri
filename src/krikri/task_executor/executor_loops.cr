@@ -4520,7 +4520,7 @@ module Krikri
           if condition = until_condition
             substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
             begin
-              if ConditionalEvaluator.untrusted_conditional?("until", condition)
+              if ConditionalEvaluator.untrusted_conditional?("until", condition, vars_context)
                 raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
               end
               pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, condition, "until", vars_context)

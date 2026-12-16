@@ -1,0 +1,62 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"b\": \"say hi\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"b\": \"say hi\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"b\": \"{{ quote_var }}\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"b\": \"{{ quote_var }}\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"b\": \"say hi\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "say hi"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ quote_var }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ quote_var }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "say hi"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:12:14
+
+10     uns: {b: !unsafe "{{ quote_var }}"}
+11   tasks:
+12     - debug: msg="{{ vars['cfg'] | to_json }}"
+                ^ column 14
+
+Use the `vars` and `varnames` lookups instead.
+

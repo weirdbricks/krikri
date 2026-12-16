@@ -419,7 +419,7 @@ module Krikri
     # or rendering it (issue #2949). A tagged non-string scalar follows
     # the native gate instead.
     private def reject_unsafe_conditional(condition : String) : Nil
-      if ConditionalEvaluator.untrusted_conditional?("that", condition)
+      if ConditionalEvaluator.untrusted_conditional?("that", condition, @vars)
         raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
       end
     end

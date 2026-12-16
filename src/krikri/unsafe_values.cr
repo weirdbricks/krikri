@@ -223,6 +223,14 @@ module Krikri
       @@execution_texts.add(text)
     end
 
+    # #mark_unsafe for the output of *expression*. An output the expression
+    # spells out as a literal is the author's text, not relayed data, even
+    # when a `!unsafe` scalar elsewhere reads the same: promoting it would
+    # stop every other variable holding that text from rendering (#2964).
+    def self.mark_unsafe_output(text : String, expression : String) : Nil
+      mark_unsafe(text) unless expression.includes?(text) && !@@execution_texts.includes?(text)
+    end
+
     # Records every brace-bearing string inside an execution result
     # (*value*) - called on the per-host registered/set_fact/fact stores
     # once per task. Only strings that actually contain a Jinja marker

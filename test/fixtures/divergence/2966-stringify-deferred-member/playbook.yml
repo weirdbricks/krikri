@@ -1,0 +1,87 @@
+# Issue #2966: filters that stringify a container fail on its undefined member
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    u: {a: 1, b: "{{ nope }}"}
+    defaults_bo: {install: true, ssh: {port: "{{ nope }}"}}
+    BOOT: "{{ defaults_bo | combine({}) }}"
+  tasks:
+    - name: msg 0
+      debug:
+        msg: "{{ u.values() | list | string }}"
+      ignore_errors: true
+    - name: msg 1
+      debug:
+        msg: "{{ u.values() | list | to_yaml }}"
+      ignore_errors: true
+    - name: msg 2
+      debug:
+        msg: "{{ u.values() | list | to_nice_json }}"
+      ignore_errors: true
+    - name: msg 3
+      debug:
+        msg: "{{ u | string }}"
+      ignore_errors: true
+    - name: msg 4
+      debug:
+        msg: "{{ u | dict2items | string }}"
+      ignore_errors: true
+    - name: msg 5
+      debug:
+        msg: "{{ u | pprint }}"
+      ignore_errors: true
+    - name: msg 6
+      debug:
+        msg: "{{ '%s' | format(u) }}"
+      ignore_errors: true
+    - name: msg 7
+      debug:
+        msg: "{{ u | upper }}"
+      ignore_errors: true
+    - name: msg 8
+      debug:
+        msg: "{{ u | b64encode }}"
+      ignore_errors: true
+    - name: msg 9
+      debug:
+        msg: "{{ u | length }}"
+      ignore_errors: true
+    - name: msg 10
+      debug:
+        msg: "{{ u.a | string }}"
+      ignore_errors: true
+    - name: msg 11
+      debug:
+        msg: "{{ u.keys() | list | string }}"
+      ignore_errors: true
+    - name: when 0
+      debug:
+        msg: ran
+      when: BOOT | string | length > 0
+      ignore_errors: true
+    - name: when 1
+      debug:
+        msg: ran
+      when: BOOT | to_yaml | length > 0
+      ignore_errors: true
+    - name: when 2
+      debug:
+        msg: ran
+      when: BOOT | to_nice_json | length > 0
+      ignore_errors: true
+    - name: when 3
+      debug:
+        msg: ran
+      when: defaults_bo | string | length > 0
+      ignore_errors: true
+    - name: when 4
+      debug:
+        msg: ran
+      when: BOOT.install
+      ignore_errors: true
+    - name: when 5
+      debug:
+        msg: ran
+      when: BOOT | length > 0
+      ignore_errors: true

@@ -3,6 +3,7 @@ require "./ansible_config"
 require "./python_re_error"
 require "./attribute_miss_wording"
 require "./unsafe_values"
+require "./test_precedence"
 require "./plugin_failure"
 require "krikri-jinja/krikri_jinja"
 require "./jinja_host_context"
@@ -261,8 +262,66 @@ module Krikri
     # *clause_key* (when:/until:/changed_when:/failed_when:/assert that:),
     # is a `!unsafe`-tagged string whose expression ansible-core's
     # templating trust check refuses before compiling it (issue #2949).
-    def self.untrusted_conditional?(clause_key : String, raw : String) : Bool
-      UnsafeValues.tagged_string_under?(clause_key, raw)
+    def self.untrusted_conditional?(clause_key : String, raw : String, vars : Hash(String, JSON::Any)) : Bool
+      UnsafeValues.tagged_string_under?(clause_key, raw) || untrusted_indirection?(raw, vars)
+    end
+
+    # A whole-`{{ }}` clause is rendered and a string result is then
+    # evaluated as an expression, which the same trust check refuses when the
+    # string came from untrusted data (issue #2967).
+    private def self.untrusted_indirection?(raw : String, vars : Hash(String, JSON::Any)) : Bool
+      clause = raw.strip
+      return false unless all_template_conditional?(clause)
+      inner = clause[2...-2]
+      texts = untrusted_texts(inner, vars)
+      return false if texts.empty? || Krikri.probe_has_side_effecting_call?(inner)
+
+      rendered = begin
+        VariableSubstitutor::JinjaRenderer.new(vars, decode: true).evaluate_value!(inner).try(&.as_s?)
+      rescue
+        # The ordinary evaluation that follows reports the render failure.
+        nil
+      end
+      return false unless rendered
+      texts.any? { |text| rendered.includes?(text) }
+    end
+
+    REGEX_REFERENCE_PATH = /(?<![\w.'"])[A-Za-z_]\w*(?:\.\w+|\[\d+\]|\['\w+'\]|\["\w+"\])*/
+
+    # The non-empty untrusted strings *expr* reads: a `!unsafe` variable, a
+    # string inside a registered module result, or either behind a variable
+    # that is itself a template. Trust is deliberately under-reported - a
+    # copy made by set_fact: is not followed - because refusing a trusted
+    # expression would fail a task real runs.
+    private def self.untrusted_texts(expr : String, vars : Hash(String, JSON::Any), depth : Int32 = 0) : Array(String)
+      texts = [] of String
+      return texts if depth > 5
+      expr.scan(REGEX_REFERENCE_PATH) do |match|
+        segments = match[0].scan(/\w+/).map(&.[0])
+        value = vars[segments.first]?
+        segments.skip(1).each do |segment|
+          value = case container = value.try(&.raw)
+                  when Hash  then container[segment]?
+                  when Array then segment.to_i?.try { |index| container[index]? }
+                  end
+        end
+        next unless text = value.try(&.as_s?)
+        next if text.empty?
+        if text.includes?("{{")
+          texts.concat(untrusted_texts(text, vars, depth + 1))
+        elsif registered_result?(vars, segments.first) ||
+              (!UnsafeValues.native_value?(text) &&
+               UnsafeValues.unsafe_for?(segments.reverse_each.find { |segment| !segment.to_i? }, text))
+          texts << text
+        end
+      end
+      texts
+    end
+
+    # set_fact: names share the registry, but only a module result is
+    # untrusted whatever it holds.
+    private def self.registered_result?(vars : Hash(String, JSON::Any), name : String) : Bool
+      VarSubstitutor.unsafe_root?(vars, name) && !!vars[name]?.try(&.as_h?).try(&.has_key?("changed"))
     end
 
     # Ansible does not pre-render the `{{ }}` out of a conditional whose
@@ -910,7 +969,7 @@ module Krikri
         # on its own - see ResultDisplay.suppress_container_read_deprecation.
         # A serializer later in the condition can only fail on a member the
         # container walk deferred if that walk had a scope to record it in.
-        VarSubstitutor.with_deferred_leaf_scope do
+        VarSubstitutor.with_deferred_leaf_scope(condition) do
           if VarSubstitutor.conditional_eval_depth > 1
             Krikri::ResultDisplay.suppress_container_read_deprecation do
               evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
@@ -1409,6 +1468,10 @@ module Krikri
             return evaluate_version_test(version_test[1], version_test[2], positional, kwargs, vars, raise_undefined)
           end
         end
+      end
+
+      if TestPrecedence.nested?(condition)
+        return evaluate_nested_test(condition, vars, strict)
       end
 
       # Handle comparison operators.
@@ -1943,6 +2006,32 @@ module Krikri
 
       # Handle bare variable (truthiness check)
       evaluate_truthiness(condition, vars, strict, raise_undefined, python_truthiness)
+    end
+
+    # The engine's value for an expression with a test nested inside another
+    # operator, failing the way ansible does when the operands do not fit.
+    def self.nested_test_value(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+      VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
+    rescue e : KrikriJinja::TemplateError
+      message = TestPrecedence.python_type_error(e.raw_message)
+      raise UndefinedVariableError.new(message) if e.kind == KrikriJinja::ErrorKind::Undefined
+      raise RenderExpressionError.new(message)
+    end
+
+    private def self.evaluate_nested_test(condition : String, vars : Hash(String, JSON::Any), strict : Bool) : Bool
+      value = nested_test_value(condition, vars).try(&.raw)
+      return value if value.is_a?(Bool)
+
+      truthy, type = case value
+                     when String then {!value.empty?, "str"}
+                     when Int    then {value != 0, "int"}
+                     when Float  then {value != 0, "float"}
+                     when Array  then {!value.empty?, "list"}
+                     when Hash   then {!value.empty?, "dict"}
+                     else             {false, "NoneType"}
+                     end
+      raise ConditionalBooleanError.for_result(truthy, type) if strict && !allow_broken_conditionals?
+      truthy
     end
 
     # If *expr* is entirely wrapped in one matching pair of outer parens

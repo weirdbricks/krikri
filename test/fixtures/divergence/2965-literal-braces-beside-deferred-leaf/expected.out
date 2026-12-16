@@ -1,0 +1,171 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [case 0] ******************************************************************
+ok: [localhost] => {
+    "msg": "{\"b\": \"{{ nope }}\", \"c\": 1}"
+}
+
+TASK [case 1] ******************************************************************
+ok: [localhost] => {
+    "msg": {
+        "b": "{{ nope }}",
+        "c": 1
+    }
+}
+
+TASK [case 2] ******************************************************************
+ok: [localhost] => {
+    "msg": "[\"{{ nope }}\", 1]"
+}
+
+TASK [case 3] ******************************************************************
+ok: [localhost] => {
+    "msg": "{{ nope }}1"
+}
+
+TASK [case 4] ******************************************************************
+ok: [localhost] => {
+    "msg": "1{{ nope }}"
+}
+
+TASK [case 5] ******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31           {{ cfg.a ~ '{{ nope }}' }}
+32       ignore_errors: true
+33     - name: case 5
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33     - name: case 5
+34       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:35:14
+
+33     - name: case 5
+34       debug:
+35         msg: |-
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:20
+
+4   gather_facts: false
+5   vars:
+6     cfg: {a: 1, b: "{{ nope }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [case 6] ******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36           {{ {'c': cfg} | to_json }}
+37       ignore_errors: true
+38     - name: case 6
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38     - name: case 6
+39       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:40:14
+
+38     - name: case 6
+39       debug:
+40         msg: |-
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:20
+
+4   gather_facts: false
+5   vars:
+6     cfg: {a: 1, b: "{{ nope }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [case 7] ******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41           {{ cfg | to_json }}
+42       ignore_errors: true
+43     - name: case 7
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43     - name: case 7
+44       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:45:14
+
+43     - name: case 7
+44       debug:
+45         msg: |-
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:20
+
+4   gather_facts: false
+5   vars:
+6     cfg: {a: 1, b: "{{ nope }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [case 8] ******************************************************************
+ok: [localhost] => {
+    "msg": 1
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
