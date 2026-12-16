@@ -40,3 +40,8 @@ The role's `defaults/main.yml` shipped verbatim (its line numbers are the
 Origins), and the role's first two `tasks/config.yml` tasks verbatim - the loop
 over `zookeeper_members` and the `zookeeper_member_index` write. Nothing
 touches the host, so the case runs on any Linux box.
+
+The loop prints the host's default IPv4 address, so `fakebin/ip` (reached
+through `env.txt`'s PATH) pins it to 192.0.2.10 (issue #2952). The role and
+playbook are unchanged: both INJECT_FACTS_AS_VARS reads still come from
+gathered facts.

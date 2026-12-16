@@ -36,3 +36,6 @@ a scratch-relative path. The render fails on `host_port` exactly as it did
 in the round, which is also what pins the warning to a failed render.
 `expected.out` was captured with `bin/krikri-capture-case` from real
 ansible-core 2.21.6.
+
+`fakebin/ip` (reached through `env.txt`'s PATH) supplies the host's IPv4 default
+route, so the case does not depend on the replay machine's network (issue #2952).

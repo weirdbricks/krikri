@@ -25,3 +25,6 @@ verbatim. `tasks/main.yml` drops only the preceding `Install HAProxy` apt task
 cannot write outside its work dir - the render fails before the module runs
 either way. `playbook.yml` is the round's play with localhost in place of
 `testhost`.
+
+`fakebin/ip` (reached through `env.txt`'s PATH) supplies the host's IPv4 default
+route, so the case does not depend on the replay machine's network (issue #2952).

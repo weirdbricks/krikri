@@ -33,3 +33,6 @@ role's two other interpolated vars are pinned to literals (the role
 defaults template them from `ansible_fqdn`, another deprecated read that
 would add blocks of its own). `expected.out` was captured with
 `bin/krikri-capture-case` from real ansible-core 2.21.6.
+
+`fakebin/ip` (reached through `env.txt`'s PATH) supplies the host's IPv4 default
+route, so the case does not depend on the replay machine's network (issue #2952).

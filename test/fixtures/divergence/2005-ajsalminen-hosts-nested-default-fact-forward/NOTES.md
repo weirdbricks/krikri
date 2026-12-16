@@ -30,3 +30,6 @@ was captured from real ansible-core 2.21.6 by `bin/krikri-capture-case`.
 **Fix.** `TemplateActionPlugin#re_rendered_var_fact_origin` now walks a
 container's leaves in declaration order: a leaf naming a fact reports its own
 declaration, a leaf that only forwards recurses into the values it references.
+
+`fakebin/ip` (reached through `env.txt`'s PATH) supplies the host's IPv4 default
+route, so the case does not depend on the replay machine's network (issue #2952).
