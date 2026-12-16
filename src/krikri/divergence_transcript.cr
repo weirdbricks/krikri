@@ -218,6 +218,31 @@ module Krikri
     SSH_HOST_KEYS       = /("ssh_host_keys": )\[[^\]]*\]/
     SSH_HOST_KEYS_LABEL = "<SSH_HOST_KEYS>"
 
+    # `ansible_processor_cores` is the host's core count (issue #2451's
+    # pure_ftpd role sets MaxClientsPerIP from it), so a recording made on an
+    # 8-core machine can only replay there. Only the `value` of the one loop
+    # item whose key is exactly MaxClientsPerIP is masked, and only when it
+    # equals the recorded count or what this machine reports (krikri's own
+    # `cpu cores` read, else its vcpu count); any other number still diverges.
+    RECORDED_CORES = 8_i64
+    CORES_ITEM     = /(\\?['"]key\\?['"]: \\?['"]MaxClientsPerIP\\?['"], \\?['"]value\\?['"]: )(\d+)(?!\d)/
+    CORES_LABEL    = "<CORES>"
+
+    def self.running_cores : Array(Int64)
+      counts = [System.cpu_count.to_i64]
+      if File.exists?("/proc/cpuinfo") && (m = File.read("/proc/cpuinfo").match(/cpu cores\s+:\s+(\d+)/))
+        counts << m[1].to_i64
+      end
+      counts
+    end
+
+    def self.mask_cores(text : String, running : Array(Int64)) : String
+      known = [RECORDED_CORES] + running
+      text.gsub(CORES_ITEM) do |match, caps|
+        known.includes?(caps[2].to_i64) ? "#{caps[1]}#{CORES_LABEL}" : match
+      end
+    end
+
     def self.current_user : String
       ::System::User.find_by?(id: LibC.getuid.to_s).try(&.username) || ""
     end
@@ -249,13 +274,31 @@ module Krikri
       end
     end
 
-    # Only a whole quoted value (a fact or a loop item such as ansible_fqdn);
-    # bare words like a host label in `changed: [host]` keep comparing.
-    def self.mask_hostname(text : String, hostname : String) : String
-      [RECORDED_HOSTNAME, hostname].reject(&.empty?).uniq!.each do |name|
-        text = text.gsub(Regex.new(%((["'])#{Regex.escape(name)}\\1)), "\\1#{HOSTNAME_LABEL}\\1")
+    # The recorded or running user's name as a fact or loop item
+    # (ansible_user_id, a getent key): a quoted dict key (`"NAME": `), or the
+    # bare `(item=NAME)` echo. Names inside longer words or paths keep comparing.
+    def self.mask_user_names(text : String) : String
+      [RECORDED_USER, current_user].reject(&.empty?).uniq!.each do |name|
+        escaped = Regex.escape(name)
+        text = text.gsub(Regex.new(%((["'])#{escaped}\\1(?=: ))), "\\1#{USER_LABEL}\\1")
+        text = text.gsub(Regex.new(%(\\(item=#{escaped}\\))), "(item=#{USER_LABEL})")
       end
       text
+    end
+
+    # The recorded machine name is a distinctive string, so it is masked
+    # wherever it stands as a whole word (task names, echoed items, paths such
+    # as `/node/floridian-goat`). The running machine's name is masked only as
+    # a whole quoted value, `(item=NAME)`, or after `/`, `-` or `: ` - never
+    # as a bare word such as a host label in `changed: [host]`, which both
+    # engines already agree on.
+    def self.mask_hostname(text : String, hostname : String) : String
+      text = text.gsub(Regex.new("(?<![A-Za-z0-9])#{Regex.escape(RECORDED_HOSTNAME)}(?![A-Za-z0-9])"), HOSTNAME_LABEL)
+      return text if hostname.empty? || hostname == RECORDED_HOSTNAME
+      name = Regex.escape(hostname)
+      text = text.gsub(Regex.new(%((["'])#{name}\\1)), "\\1#{HOSTNAME_LABEL}\\1")
+      text = text.gsub(Regex.new(%(\\(item=#{name}\\))), "(item=#{HOSTNAME_LABEL})")
+      text.gsub(Regex.new(%((/|-|: )#{name}(?![A-Za-z0-9]))), "\\1#{HOSTNAME_LABEL}")
     end
 
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
@@ -270,7 +313,8 @@ module Krikri
     # (Origin blocks, `included:` lines, every copied role path) and each run
     # happens in a fresh directory, so the path is the one path that cannot be
     # pinned verbatim.
-    def self.normalize(text : String, work_dir : String, hostname : String = System.hostname) : String
+    def self.normalize(text : String, work_dir : String, hostname : String = System.hostname,
+                       cores : Array(Int64) = running_cores) : String
       text = text.gsub(BOOLEAN_ENUMERATION) do |_match, captures|
         "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
       end
@@ -309,6 +353,8 @@ module Krikri
       end
       text = text.gsub(SSH_HOST_KEYS) { |_match, caps| "#{caps[1]}#{SSH_HOST_KEYS_LABEL}" }
       text = mask_identity(text)
+      text = mask_cores(text, cores)
+      text = mask_user_names(text)
       text = mask_hostname(text, hostname)
       return text if work_dir.empty?
       # Only rewrite *work_dir* when it is a whole path, not a prefix of a

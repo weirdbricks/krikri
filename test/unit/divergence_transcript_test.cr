@@ -432,5 +432,43 @@ describe "divergence case invocation" do
       n.call(a).must_equal(n.call(b))
       n.call(a).must_equal(%("ssh_host_keys": <SSH_HOST_KEYS>))
     end
+
+    it "masks MaxClientsPerIP's value when it is the recorded or running core count" do
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "h", [6_i64]) }
+      line = ->(v : Int32) { "changed: [localhost] => (item={'key': 'MaxClientsPerIP', 'value': #{v}})\n" }
+      masked = "changed: [localhost] => (item={'key': 'MaxClientsPerIP', 'value': <CORES>})\n"
+      n.call(line.call(8)).must_equal(masked)
+      n.call(line.call(6)).must_equal(masked)
+    end
+
+    it "leaves other core counts and other keys alone" do
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "h", [6_i64]) }
+      a = "(item={'key': 'MaxClientsPerIP', 'value': 7})\n"
+      b = "(item={'key': 'MaxClients', 'value': 8})\n"
+      c = "(item={'key': 'MaxClientsPerIP', 'value': 68})\n"
+      [a, b, c].each { |text| n.call(text).must_equal(text) }
+    end
+
+    it "masks identity inside a JSON string nested in a msg" do
+      text = %("msg": "{\\"uid\\": 1000, \\"gid\\": 1000, \\"owner\\": \\"labros\\", \\"group\\": \\"labros\\", \\"mode\\": \\"0644\\"}"\n)
+      Krikri::DivergenceTranscript.normalize(text, "").must_equal(
+        %("msg": "{\\"uid\\": <ID>, \\"gid\\": <ID>, \\"owner\\": \\"<USER>\\", \\"group\\": \\"<GROUP>\\", \\"mode\\": \\"0644\\"}"\n))
+    end
+
+    it "masks the user name as a dict key or item echo, not inside other words" do
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "h", [1_i64]) }
+      n.call("ok: [localhost] => (item=labros)\n").must_equal("ok: [localhost] => (item=<USER>)\n")
+      n.call(%("getent_passwd": {"labros": ["x"]}\n)).must_equal(%("getent_passwd": {"<USER>": ["x"]}\n))
+      other = "ok: (item=labrose) (item=root) /home/labros\n"
+      n.call(other).must_equal(other)
+    end
+
+    it "masks the recorded hostname as a bare word and the running one only in item/path shapes" do
+      n = ->(x : String) { Krikri::DivergenceTranscript.normalize(x, "", "crushworker01", [1_i64]) }
+      n.call("checking floridian-goat in /node/floridian-goat\n").must_equal("checking <HOSTNAME> in /node/<HOSTNAME>\n")
+      n.call("(item=crushworker01) node-crushworker01.json\n").must_equal("(item=<HOSTNAME>) node-<HOSTNAME>.json\n")
+      keep = "changed: [crushworker01] crushworker011 floridian-goats\n"
+      n.call(keep).must_equal(keep.sub("floridian-goats", "floridian-goats"))
+    end
   end
 end
