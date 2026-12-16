@@ -3364,6 +3364,17 @@ module Krikri
       resolve_task_no_log(task, item_context)
     end
 
+    # The oneline callback prints the aggregate with every item in it, so an
+    # item whose own no_log: resolves true is censored here (issue #2970).
+    private def censor_loop_items(task : Task, host : Host, loop_items : Array(JSON::Any), base_vars_context : Hash(String, JSON::Any)?, aggregate : Hash(String, JSON::Any)) : JSON::Any
+      entries = aggregate["results"]?.try(&.as_a?)
+      return JSON::Any.new(aggregate) unless entries && task.no_log_expr && entries.size == loop_items.size
+      censored = entries.map_with_index do |entry, idx|
+        resolve_loop_item_no_log(task, loop_items[idx], idx, loop_items, base_vars_context, host) ? Krikri::Oneline.censored_result(entry, exception: Krikri.result_failed_flag(entry)) : entry
+      end
+      JSON::Any.new(aggregate.merge({"results" => JSON::Any.new(censored)}))
+    end
+
     # Shared aggregation for a completed loop's per-item results (used by
     # both the batched and one-at-a-time paths) so register:/notify:/
     # stats/halt bookkeeping stays byte-identical regardless of which
@@ -3454,6 +3465,7 @@ module Krikri
           connection_host = host.name
           shown = skipped_loop_item_censored_label(task, base_vars_context) || skipped.label
           item_no_log = task.no_log_raw_truthy? || resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
+          base_vars_context.try { |vars| warn_skipped_no_log(task, vars) }
           # Same module-keyed -v dump rule the skipped-block printer uses
           # (see skipped_loop_item_suffix_for): debug shows the short
           # {false_condition, item} dump, everything else the full cleaned
@@ -3577,9 +3589,13 @@ module Krikri
           # report_unreachable path already follows, issue #650), and the
           # chain shape only for a non-delegated item on a local origin
           # (see loop_unreachable_error_node for real's two shapes).
-          if unreachable_task_result?(result) && !Krikri::Oneline.enabled? && !resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
+          if unreachable_task_result?(result) && !Krikri::Oneline.enabled?
+            # A censored item keeps the same lines with the transport's
+            # text and the item's payload hidden (live-verified vs 2.21.6,
+            # issue #2970).
+            item_censored = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
             msg_host = delegate_target && item_delegate ? item_delegate : host
-            unreachable_msg = unreachable_loop_item_msg(result, base_vars_context, msg_host)
+            unreachable_msg = item_censored ? "Task failed: Failed to connect to the host via ssh: <error censored due to no log>" : unreachable_loop_item_msg(result, base_vars_context, msg_host)
             if result_h = result.as_h?
               # ansible's converted item result carries no transport
               # stderr and no module invocation (the module never ran);
@@ -3608,6 +3624,11 @@ module Krikri
             # already displayed (only the aggregate fatal's own results
             # array keeps it).
             display_dump = JSON::Any.new(dump.as_h.reject("exception"))
+            if item_censored
+              puts %(failed: [#{host_label}] (item=(censored due to no_log)) => {"censored": #{ResultDisplay::NO_LOG_CENSORED_MESSAGE.to_json}, "changed": false}).colorize(:red)
+              results << censored_unreachable_entry
+              next
+            end
             puts "failed: [#{host_label}] (item=#{item_label}) => #{ResultDisplay.python_json_dump(display_dump)}".colorize(:red)
             result_hash = unreachable_loop_entry(dump)
             # The iteration's own DeferredWarningContext rides the aggregate
@@ -3834,10 +3855,9 @@ module Krikri
         # non-looped path, and report_unreachable has already halted (or
         # ignored) the host, so the failed-based halt below is skipped.
         if any_unreachable
-          if Krikri::Oneline.enabled? || resolve_task_no_log(task, base_vars_context)
-            # The oneline callback's own aggregate line and no_log's
-            # censorship keep the single-task unreachable report; the
-            # custom closure below would echo what no_log exists to hide.
+          if Krikri::Oneline.enabled?
+            # The oneline callback's own aggregate line keeps the
+            # single-task unreachable report.
             delegate_target = delegate_display_target(task, host, base_vars_context)
             delegate_host = delegate_hosts.try(&.find { |delegate| delegate.name != host.name })
             report_unreachable(task, host, @unreachable_ssh_errors[host.name]?, no_log: resolve_task_no_log(task, base_vars_context), delegate_target: delegate_target, delegate_host: delegate_host)
@@ -3867,7 +3887,12 @@ module Krikri
               "results"     => JSON::Any.new(fatal_results),
               "unreachable" => JSON::Any.new(true),
             })
-            puts "fatal: [#{fatal_label}]: UNREACHABLE! => #{ResultDisplay.python_json_dump(fatal_json)}".colorize(:red)
+            if resolve_task_no_log(task, base_vars_context)
+              censored = fatal_results.map { |entry| entry["censored"]? ? entry : censored_unreachable_entry }
+              puts %(fatal: [#{fatal_label}]: UNREACHABLE! => {"censored": #{ResultDisplay::NO_LOG_CENSORED_MESSAGE.to_json}, "changed": false, "results": #{ResultDisplay.python_json_dump(JSON::Any.new(censored))}}).colorize(:red)
+            else
+              puts "fatal: [#{fatal_label}]: UNREACHABLE! => #{ResultDisplay.python_json_dump(fatal_json)}".colorize(:red)
+            end
             if task.ignore_unreachable?
               # Same accounting report_unreachable's ignored branch does:
               # the run carries on (rc 0), the task counts ok AND ignored.
@@ -3915,7 +3940,7 @@ module Krikri
           else
             # The single per-host aggregate line (the real oneline
             # callback's only rendering of a looped task).
-            ResultDisplay.display_result(host, JSON::Any.new(aggregate), resolve_task_diff_mode(task, base_vars_context), module_name: task.module_name, source_task: task)
+            ResultDisplay.display_result(host, censor_loop_items(task, host, loop_items, base_vars_context, aggregate), resolve_task_diff_mode(task, base_vars_context), no_log: resolve_task_no_log(task, base_vars_context), module_name: task.module_name, source_task: task)
           end
         end
       end
@@ -4111,6 +4136,14 @@ module Krikri
     # array is dumped verbatim (issue #1663's loop shape, live-verified
     # vs 2.21.6). *dump* is the per-item result already carrying its loop
     # bindings.
+    private def censored_unreachable_entry : JSON::Any
+      JSON::Any.new({
+        "censored"  => JSON::Any.new(ResultDisplay::NO_LOG_CENSORED_MESSAGE),
+        "changed"   => JSON::Any.new(false),
+        "exception" => JSON::Any.new("(traceback unavailable)"),
+      })
+    end
+
     private def unreachable_loop_entry(dump : JSON::Any) : JSON::Any
       entry = dump.as_h.dup
       entry["exception"] = JSON::Any.new("(traceback unavailable)")

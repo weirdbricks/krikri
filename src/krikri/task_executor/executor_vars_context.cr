@@ -4065,6 +4065,14 @@ module Krikri
       ConditionalEvaluator.evaluate(rendered, vars) rescue task.no_log?
     end
 
+    # ansible post-validates no_log while a skipped result is recorded too,
+    # so an unusable value still warns there (issue #2970).
+    private def warn_skipped_no_log(task : Task, vars_context : Hash(String, JSON::Any)) : Nil
+      if error = no_log_keyword_error(task, vars_context)
+        Krikri::ResultDisplay.emit_no_log_keyword_warning(error, keyword_value_origin(task, "no_log"))
+      end
+    end
+
     # A when:-skipped result is recorded before ansible post-validates
     # no_log:, so its callback-visible payload is censored on the RAW
     # value: a quoted "false" or any templated string still hides the dump
@@ -4074,6 +4082,7 @@ module Krikri
       # Resolve first, unconditionally: rendering the template is what emits
       # the `| bool` deprecation, which must fire even for a raw-truthy string.
       resolved = resolve_task_no_log(task, vars_context)
+      warn_skipped_no_log(task, vars_context) if vars_context
       task.no_log_raw_truthy? || resolved
     end
 

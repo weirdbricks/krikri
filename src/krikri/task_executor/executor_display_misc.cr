@@ -56,8 +56,10 @@ module Krikri
       # failing exec carried pipelined module data. Only the host's own var
       # layer is consulted here - this path has no task vars context.
       inner = SSHUnreachableMsg.unreachable_msg(detail, msg_host.vars, msg_host)
-      msg = msg_override || "Task failed: #{inner}"
-      msg = "" if no_log
+      # Under no_log the transport's text is replaced in the [ERROR] block
+      # and the result line carries only the censored payload
+      # (live-verified vs 2.21.6, issue #2970).
+      msg = no_log ? "Task failed: Failed to connect to the host via ssh: <error censored due to no log>" : (msg_override || "Task failed: #{inner}")
       report = String.build do |io|
         if Krikri::Oneline.enabled?
           # The oneline callback's unreachable shape: `host | UNREACHABLE!:
@@ -69,26 +71,25 @@ module Krikri
           io << "#{host_label} | UNREACHABLE!: #{detail_msg}".colorize(:red)
           io << "\n"
         else
-          unless no_log
-            origin = task.try { |failed_task| ResultDisplay.error_origin_context(failed_task) }
-            # Ansible's UNREACHABLE error is one plain "Task failed: <ssh
-            # error>" block with the Origin under it - no "Task failed." head
-            # and no "<<< caused by >>>" chain - for delegated tasks too,
-            # whatever the ORIGIN host's own connection is (issue #650,
-            # live-verified vs 2.19.11 on the udelarinterior.proxmox_create_kvm
-            # repro with both a local and an ssh origin). The two-segment shape
-            # a pipelined controller shows instead comes from the ssh failure
-            # surfacing inside interpreter-discovery handling, which only
-            # happens when ANSIBLE_PIPELINING is on (the role rounds run with
-            # every ANSIBLE_* env var stripped); this engine's upload-then-exec
-            # flow is the non-pipelined shape's analogue, so it keeps the plain
-            # block. Live-verified plain too: an implicit Gathering Facts host
-            # that dies mid-run and a reboot handler whose post-timeout cleanup
-            # fails over ssh (no Origin for the former, since it has no task).
-            ErrorBlock.emit_to(io, ErrorBlock::Node.new(msg, source_context: origin))
-          end
+          origin = task.try { |failed_task| ResultDisplay.error_origin_context(failed_task) }
+          # Ansible's UNREACHABLE error is one plain "Task failed: <ssh
+          # error>" block with the Origin under it - no "Task failed." head
+          # and no "<<< caused by >>>" chain - for delegated tasks too,
+          # whatever the ORIGIN host's own connection is (issue #650,
+          # live-verified vs 2.19.11 on the udelarinterior.proxmox_create_kvm
+          # repro with both a local and an ssh origin). The two-segment shape
+          # a pipelined controller shows instead comes from the ssh failure
+          # surfacing inside interpreter-discovery handling, which only
+          # happens when ANSIBLE_PIPELINING is on (the role rounds run with
+          # every ANSIBLE_* env var stripped); this engine's upload-then-exec
+          # flow is the non-pipelined shape's analogue, so it keeps the plain
+          # block. Live-verified plain too: an implicit Gathering Facts host
+          # that dies mid-run and a reboot handler whose post-timeout cleanup
+          # fails over ssh (no Origin for the former, since it has no task).
+          ErrorBlock.emit_to(io, ErrorBlock::Node.new(msg, source_context: origin))
           unreachable_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
-          io << %(fatal: [#{unreachable_host_label}]: UNREACHABLE! => {"changed": false, "msg": #{msg.to_json}, "unreachable": true}).colorize(:red)
+          dump = no_log ? %({"censored": #{ResultDisplay::NO_LOG_CENSORED_MESSAGE.to_json}, "changed": false}) : %({"changed": false, "msg": #{msg.to_json}, "unreachable": true})
+          io << "fatal: [#{unreachable_host_label}]: UNREACHABLE! => #{dump}".colorize(:red)
           io << "\n"
         end
       end

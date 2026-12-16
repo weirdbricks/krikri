@@ -1,0 +1,25 @@
+
+PLAY [all] *********************************************************************
+
+TASK [command] *****************************************************************
+changed: [u1]
+
+TASK [ping] ********************************************************************
+ok: [u1] => (item=(censored due to no_log))
+ok: [u1] => (item=(censored due to no_log))
+
+TASK [ping] ********************************************************************
+ok: [u1 -> u2]
+
+PLAY [all] *********************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [u1]
+
+TASK [command] *****************************************************************
+changed: [u1]
+
+PLAY RECAP *********************************************************************
+u1                         : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Host 'u1' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

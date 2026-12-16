@@ -279,6 +279,13 @@ module Krikri
     # True when the task wrote its own `no_log:` (nearest scope wins over a
     # block's no_log: that its children inherit).
     property? no_log_explicit : Bool = false
+    # What this statement's PARENTS provide and what it wrote itself. A
+    # dynamic include hands its loaded tasks only the former (its own
+    # keyword censors the statement alone); a static import_role: hands
+    # them the latter when written.
+    property no_log_parent_scope : NoLogScope? = nil
+    property no_log_own_scope : NoLogScope? = nil
+    property include_apply_no_log_scope : NoLogScope? = nil
     # `ignore_unreachable: true` - an unreachable host does not fail the
     # play at this task; it is reported, counted as ignored, and the host
     # carries on to the next task (which may itself be unreachable).
@@ -1558,7 +1565,37 @@ module Krikri
   # the operator opted into the linear retry fallback (issue #1657).
   VALID_STRATEGIES = ["linear", "free", "host_pinned", "debug"]
 
+  # One written `no_log:` as the things below it inherit it. ansible-core
+  # resolves the keyword up the parent chain (task, block, import line,
+  # `roles:` entry, play), so every level that writes one becomes the
+  # value for everything under it that writes none (issue #2970).
+  class NoLogScope
+    getter? value : Bool
+    getter expr : String?
+    getter? raw_truthy : Bool
+    getter invalid : String?
+    getter origin : {String, Int32, Int32}?
+
+    def initialize(@value : Bool, @expr : String?, @raw_truthy : Bool, @invalid : String?, @origin : {String, Int32, Int32}?)
+    end
+
+    def apply(task : Task) : Nil
+      task.no_log = value?
+      task.no_log_expr = expr
+      task.no_log_raw_truthy = raw_truthy?
+      task.no_log_invalid = invalid
+      return unless written_at = origin
+      origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
+      origins["no_log"] = written_at
+      task.inherited_become_origins = origins
+    end
+  end
+
   class Play
+    # The `no_log:` the CURRENT parse window's parents provide: the play's
+    # own, narrowed while a block, import line or `roles:` entry's tasks
+    # are parsed.
+    property no_log_scope : NoLogScope? = nil
     property name : String
     property hosts : String | Array(String)
     property tasks : Array(Task)
@@ -4735,6 +4772,10 @@ module Krikri
       # (ansible makes both inherited FieldAttributes). Read BEFORE the
       # tasks parse because the ambient value is consumed there.
       play.ignore_unreachable = parse_become_value(yaml["ignore_unreachable"]?) || false
+      if written_no_log = yaml["no_log"]?
+        play.no_log_scope = no_log_scope_for(written_no_log,
+          keyword_value_origin_tuple(source_file, source_map, "", index, "no_log"))
+      end
       play.task_timeout, play.task_timeout_expr = parse_timeout_value(yaml["timeout"]?)
       play.task_timeout_invalid = invalid_int_keyword_repr(yaml["timeout"]?)
       play.task_timeout_origin = keyword_value_origin_tuple(source_file, source_map, "", index, "timeout")
@@ -5754,6 +5795,8 @@ module Krikri
       play.invalid_keywords = layer_invalid_keywords(saved_invalid_keywords, hash) do |keyword|
         keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, keyword)
       end
+      saved_no_log_scope = play.no_log_scope
+      play.no_log_scope = written_no_log_scope(hash, source_file, source_map, source_prefix, source_index) || saved_no_log_scope
       play.become = resolve_become(hash, play)
       if hash["become"]?
         play.become_invalid = invalid_bool_keyword_text(hash["become"]?)
@@ -5785,6 +5828,7 @@ module Krikri
         play.become_invalid = saved_become_invalid
         play.invalid_keywords = saved_invalid_keywords
         play.inherited_become_origins = saved_become_origins
+        play.no_log_scope = saved_no_log_scope
       end
 
       import_when = hash["when"]?.try { |v| optional_condition_to_string(v) }
@@ -7921,28 +7965,6 @@ module Krikri
       end
     end
 
-    # Ansible resolves no_log: through the parent chain, so a block's value
-    # censors loop items and results of every task in block:/rescue:/always:
-    # (claranet.mariadb: `(item=(censored due to no_log))` on a skipped
-    # looped set_fact inside a `no_log: "{{ not mariadb_debug }}"` block).
-    private def self.inherit_no_log(block : Task) : Nil
-      [block.block_tasks, block.rescue_tasks, block.always_tasks].each do |children|
-        children.try &.each do |child|
-          unless child.no_log_explicit?
-            child.no_log = block.no_log?
-            child.no_log_expr = block.no_log_expr
-            child.no_log_raw_truthy = block.no_log_raw_truthy?
-            child.no_log_invalid = block.no_log_invalid
-            # An inherited unconvertible value masks too (real's
-            # update_result_no_log fallback on the value the child
-            # inherited).
-            child.no_log = true if block.no_log_invalid
-          end
-          inherit_no_log(child)
-        end
-      end
-    end
-
     ROLE_INCLUDE_ACTIONS = {
       "include_role", "ansible.builtin.include_role", "ansible.legacy.include_role",
       "import_role", "ansible.builtin.import_role", "ansible.legacy.import_role",
@@ -8848,6 +8870,13 @@ module Krikri
       if (no_log_invalid = invalid_bool_keyword_repr(task_hash["no_log"]?))
         task.no_log_invalid = no_log_invalid
         task.no_log = true
+      end
+      task.no_log_own_scope = written_no_log_scope(task_hash, source_file, source_map, source_prefix, source_index)
+      if play
+        task.no_log_parent_scope = play.no_log_scope
+        if !task.no_log_explicit? && (scope = play.no_log_scope)
+          scope.apply(task)
+        end
       end
       # `ignore_unreachable:` - the task's OWN keyword first, else the
       # ambient play/block scope (Ansible's precedence is task > block >
@@ -11157,6 +11186,9 @@ module Krikri
       # divergences live-verified against ansible-core 2.19.11. A
       # templated block-level value inherits as the raw expression so
       # resolve_task_check_mode renders it against live vars per task.
+      saved_no_log_scope = play.no_log_scope
+      play.no_log_scope = written_no_log_scope(task_hash, source_file, source_map, source_prefix, source_index) || saved_no_log_scope
+
       saved_check_mode = play.check_mode?
       saved_check_mode_expr = play.check_mode_expr
       play.check_mode = parse_optional_bool_or_template(task_hash["check_mode"]?)
@@ -11267,6 +11299,7 @@ module Krikri
         play.task_timeout_expr = saved_task_timeout_expr
         play.task_timeout_invalid = saved_task_timeout_invalid
         play.task_timeout_origin = saved_task_timeout_origin
+        play.no_log_scope = saved_no_log_scope
         play.throttle_value = saved_throttle
         play.environment_layers = saved_environment_layers
         play.environment_layer_origins = saved_environment_origins
@@ -11360,7 +11393,6 @@ module Krikri
       # rescue: and always: (real resolves it through the parent chain), so a
       # failing rescue task under `ignore_errors: true` is ignored too.
       inherit_ignore_errors(task)
-      inherit_no_log(task)
       apply_become_keywords(task, task_hash, play)
 
       # A block's own `vars:` is inherited by every task nested inside it
@@ -11769,6 +11801,15 @@ module Krikri
             task.include_apply_become_origin = {File.expand_path(source_file), pos[0], pos[1]}
           end
         end
+      end
+      if written_no_log = args["no_log"]?
+        origin = nil
+        if source_file && source_map && directive_key
+          if pos = source_map.at?("#{task_source_prefix(source_prefix, source_index)}/#{directive_key}/apply/no_log")
+            origin = {File.expand_path(source_file), pos[0], pos[1]}
+          end
+        end
+        task.include_apply_no_log_scope = no_log_scope_for(written_no_log, origin)
       end
       task.include_apply_become_user = args["become_user"]?.try { |v| safe_yaml_to_string(v) }
       task.include_apply_become_flags = args["become_flags"]?.try { |v| safe_yaml_to_string(v) }
@@ -14461,6 +14502,19 @@ module Krikri
       raw
     end
 
+    # The `no_log:` *hash* writes, or nil when it writes none.
+    def self.written_no_log_scope(hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : NoLogScope?
+      return nil unless written = hash["no_log"]?
+      no_log_scope_for(written, keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, "no_log"))
+    end
+
+    # An unconvertible literal still masks (see the own-keyword parse).
+    def self.no_log_scope_for(written : YAML::Any, origin : {String, Int32, Int32}?) : NoLogScope
+      invalid = invalid_bool_keyword_repr(written)
+      NoLogScope.new(invalid ? true : (parse_become_value(written) || false), template_expression(written),
+        raw_python_truthy?(written), invalid, origin)
+    end
+
     private def self.parse_ignore_errors(yaml : YAML::Any?) : Bool
       return false unless yaml
       case yaml.raw
@@ -14619,7 +14673,14 @@ module Krikri
       task.become_user = task_hash["become_user"]?.try { |v| safe_yaml_to_string(v) } || play.become_user
       task.become_flags = task_hash["become_flags"]?.try { |v| safe_yaml_to_string(v) } || play.become_flags
       task.become_method = task_hash["become_method"]?.try { |v| safe_yaml_to_string(v) } || play.become_method
+      # no_log:'s origin was recorded with its value and must survive.
+      no_log_origin = task.inherited_become_origins.try(&.["no_log"]?)
       task.inherited_become_origins = drop_written_become_origins(play.inherited_become_origins, task_hash)
+      if no_log_origin
+        origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
+        origins["no_log"] = no_log_origin
+        task.inherited_become_origins = origins
+      end
     end
 
     # Companion to #resolve_become: the raw `{{ ... }}` text of a

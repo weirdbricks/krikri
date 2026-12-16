@@ -1,0 +1,246 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Error processing keyword 'no_log': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   no_log: "{{ nope }}"
+5   tasks:
+6     - debug: msg=secret-task
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope' is undefined
+Origin: <WORK>/playbook.yml:4:11
+
+2 - hosts: h1
+3   gather_facts: false
+4   no_log: "{{ nope }}"
+            ^ column 11
+
+fatal: [h1]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+...ignoring
+
+TASK [debug] *******************************************************************
+skipping: [h1]
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Error processing keyword 'no_log': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     - debug: msg=secret-skip
+ 9       when: false
+10     - debug: msg=secret-loop
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope' is undefined
+Origin: <WORK>/playbook.yml:4:11
+
+2 - hosts: h1
+3   gather_facts: false
+4   no_log: "{{ nope }}"
+            ^ column 11
+
+failed: [h1] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+...ignoring
+
+TASK [include_tasks] ***********************************************************
+[ERROR]: Task failed: Error processing keyword 'no_log': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       loop: [a]
+12       ignore_errors: true
+13     - include_tasks: inc.yml
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope' is undefined
+Origin: <WORK>/playbook.yml:4:11
+
+2 - hosts: h1
+3   gather_facts: false
+4   no_log: "{{ nope }}"
+            ^ column 11
+
+fatal: [h1]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+...ignoring
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Error processing keyword 'no_log': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13     - include_tasks: inc.yml
+14       ignore_errors: true
+15     - command: echo secret
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope' is undefined
+Origin: <WORK>/playbook.yml:4:11
+
+2 - hosts: h1
+3   gather_facts: false
+4   no_log: "{{ nope }}"
+            ^ column 11
+
+fatal: [h1]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+...ignoring
+
+PLAY [h1] **********************************************************************
+
+TASK [debug] *******************************************************************
+skipping: [h1]
+
+TASK [debug] *******************************************************************
+skipping: [h1] => (item=(censored due to no_log)) 
+skipping: [h1]
+
+PLAY [all] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [h1]
+[ERROR]: Task failed: Error processing keyword 'no_log': 'hide' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30   gather_facts: false
+31   tasks:
+32     - debug: msg=per-host
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'hide' is undefined
+Origin: <WORK>/playbook.yml:33:15
+
+31   tasks:
+32     - debug: msg=per-host
+33       no_log: "{{ hide }}"
+                 ^ column 15
+
+fatal: [h2]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+ok: [h3] => {
+    "msg": "per-host"
+}
+
+TASK [debug] *******************************************************************
+ok: [h1] => {
+    "msg": "next"
+}
+ok: [h3] => {
+    "msg": "next"
+}
+
+PLAY [h1] **********************************************************************
+
+TASK [inc debug] ***************************************************************
+[ERROR]: Task failed: Error processing keyword 'no_log': 'nope_import' is undefined
+
+Task failed.
+Origin: <WORK>/inc.yml:1:3
+
+1 - name: inc debug
+    ^ column 3
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope_import' is undefined
+Origin: <WORK>/playbook.yml:40:15
+
+38   tasks:
+39     - import_tasks: inc.yml
+40       no_log: "{{ nope_import }}"
+                 ^ column 15
+
+fatal: [h1]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=6    changed=0    unreachable=0    failed=1    skipped=3    rescued=0    ignored=4   
+h2                         : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+h3                         : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Invalid no_log value for task, output will be masked: Error processing keyword 'no_log': 'nope' is undefined
+
+Invalid no_log value for task, output will be masked.
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope' is undefined
+Origin: <WORK>/playbook.yml:4:11
+
+2 - hosts: h1
+3   gather_facts: false
+4   no_log: "{{ nope }}"
+            ^ column 11
+
+[WARNING]: Invalid no_log value for task, output will be masked: Error processing keyword 'no_log': 'nope_task' is undefined
+
+Invalid no_log value for task, output will be masked.
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope_task' is undefined
+Origin: <WORK>/playbook.yml:23:15
+
+21     - debug: msg=secret-skip
+22       when: false
+23       no_log: "{{ nope_task }}"
+                 ^ column 15
+
+[WARNING]: Invalid no_log value for task, output will be masked: Error processing keyword 'no_log': 'nope_loop' is undefined
+
+Invalid no_log value for task, output will be masked.
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope_loop' is undefined
+Origin: <WORK>/playbook.yml:27:15
+
+25       when: false
+26       loop: [a]
+27       no_log: "{{ nope_loop }}"
+                 ^ column 15
+
+[WARNING]: Invalid no_log value for task, output will be masked: Error processing keyword 'no_log': 'hide' is undefined
+
+Invalid no_log value for task, output will be masked.
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'hide' is undefined
+Origin: <WORK>/playbook.yml:33:15
+
+31   tasks:
+32     - debug: msg=per-host
+33       no_log: "{{ hide }}"
+                 ^ column 15
+
+[WARNING]: Invalid no_log value for task, output will be masked: Error processing keyword 'no_log': 'nope_import' is undefined
+
+Invalid no_log value for task, output will be masked.
+
+<<< caused by >>>
+
+Error processing keyword 'no_log': 'nope_import' is undefined
+Origin: <WORK>/playbook.yml:40:15
+
+38   tasks:
+39     - import_tasks: inc.yml
+40       no_log: "{{ nope_import }}"
+                 ^ column 15
+

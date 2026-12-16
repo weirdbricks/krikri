@@ -683,7 +683,7 @@ module Krikri
           end
           pending_probe_output << {probe_capture, held}
 
-          report_unreachable(task, host, @unreachable_ssh_errors[host.name]?, print: false)
+          report_unreachable(task, host, @unreachable_ssh_errors[host.name]?, no_log: resolve_task_no_log(task, build_vars_context(task, host)), print: false)
           pending_unreachable << host
           pending_unreachable_names << host.name
           ignored_unreachable << host if task.ignore_unreachable?
@@ -2592,7 +2592,7 @@ module Krikri
           # A looped task's per-item when-failure prints nothing here -
           # the loop's aggregate line carries it.
           unless item_label
-            if resolve_task_no_log(task)
+            if resolve_task_no_log(task, build_vars_context(task, host))
               puts "#{host.name} | FAILED! => #{ResultDisplay.dump_oneline_json(JSON.parse({"censored" => "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}.to_json))}".colorize(:red)
             else
               display_msg = msg.starts_with?("Task failed: ") ? msg : "Task failed: #{msg}"
@@ -2601,7 +2601,7 @@ module Krikri
               puts "#{host.name} | FAILED! => #{ResultDisplay.dump_oneline_json(JSON.parse(payload.to_json))}".colorize(:red)
             end
           end
-        elsif resolve_task_no_log(task)
+        elsif resolve_task_no_log(task, build_vars_context(task, host))
           suffix = item_label ? " => (item=(censored due to no_log))" : ""
           puts %(fatal: [#{host_label}]#{suffix}: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}).colorize(:red)
         elsif conditional_evaluation_failure?(msg)
@@ -7197,6 +7197,11 @@ module Krikri
           inherited.inherited_become_origins = origins
         end
       end
+      # apply: is the nearest parent, then (for a static import_role: only)
+      # the statement's own keyword, then the statement's parents.
+      inherited.no_log_scope = task.include_apply_no_log_scope ||
+                               (task.is_static_import? ? task.no_log_own_scope : nil) ||
+                               task.no_log_parent_scope
       inherited.check_mode = task.include_apply_check_mode
       inherited.check_mode_expr = task.include_apply_check_mode_expr
       # `throttle:` is parent-inherited in real too, and every task a static

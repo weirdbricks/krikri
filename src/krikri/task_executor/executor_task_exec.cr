@@ -2598,6 +2598,7 @@ module Krikri
       # likewise skips the label.
       rendered_items.each_with_index do |item, idx|
         item_no_log = task.no_log_raw_truthy? || resolve_loop_item_no_log(task, item, idx, rendered_items, vars_context, host)
+        warn_skipped_no_log(task, vars_context)
         censored = skipped_loop_item_censored_label(task, vars_context)
         # Real labels the item it is about to display, and that render reads
         # a member ansible tagged as a deprecated fact's own value - so the

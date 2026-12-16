@@ -1,0 +1,12 @@
+- name: imp debug
+  debug: msg=SECRET-imp
+- name: imp nolog false
+  debug: msg=visible-imp
+  no_log: false
+- name: imp loop
+  debug: msg={{ item }}
+  loop: [SECRET-l1, SECRET-l2]
+- name: imp block
+  block:
+    - name: imp in block
+      debug: msg=SECRET-blk

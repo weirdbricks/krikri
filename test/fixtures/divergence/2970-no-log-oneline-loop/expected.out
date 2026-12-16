@@ -1,0 +1,7 @@
+localhost | CHANGED => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result","changed": true,"results": [{"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result","changed": true},{"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result","changed": true}]}
+localhost | SUCCESS => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result","changed": false,"results": [{"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result","changed": false},{"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result","changed": false}]}
+localhost | SUCCESS => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result","changed": false,"results": [{"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result","changed": false}]}
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: oneline has been deprecated. Use another callback plugin, or vendor and/or move the oneline callback to a collection. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/ansible.cfg (section 'defaults' option 'stdout_callback')
+
