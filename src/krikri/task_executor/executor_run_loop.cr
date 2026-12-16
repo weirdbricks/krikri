@@ -559,7 +559,7 @@ module Krikri
       if item_label.nil? && task.no_log_expr && !defer_display
         resolve_task_no_log(task, vars_context)
       end
-      perform_skip(task, host, item_label, defer_stats, defer_display, item)
+      perform_skip(task, host, item_label, defer_stats, defer_display, item, vars_context)
       false
     end
 
@@ -2273,7 +2273,7 @@ module Krikri
       if item_label.nil? && task.no_log_expr && !defer_display
         resolve_task_no_log(task, vars_context)
       end
-      perform_skip(task, host, item_label, defer_stats, defer_display, item)
+      perform_skip(task, host, item_label, defer_stats, defer_display, item, vars_context)
       false
     end
 
@@ -2284,7 +2284,7 @@ module Krikri
     # Extracted verbatim from when_passes?'s old bottom half so the
     # deferred unavailable-module skip in execute_task_once performs the
     # identical bookkeeping after arg finalization.
-    private def perform_skip(task : Task, host : Host, item_label : String?, defer_stats : Bool, defer_display : Bool, item : JSON::Any?) : Nil
+    private def perform_skip(task : Task, host : Host, item_label : String?, defer_stats : Bool, defer_display : Bool, item : JSON::Any?, vars_context : Hash(String, JSON::Any)? = nil) : Nil
       # defer_stats: loop items and batch members pass this to only skip
       # the *counter* bump (aggregation happens once at the task level).
       # It does NOT suppress the print: loop items must still print their
@@ -2345,7 +2345,8 @@ module Krikri
         # with no loop it prints a bare `skipping: [host]` even under no_log
         # (there is no item to censor), while loop items print the censored
         # item because the item can itself be the secret.
-        shown = item_label ? (skipped_loop_item_censored_label(task) || item_label) : nil
+        skip_no_log = skipped_no_log?(task, vars_context)
+        shown = item_label ? (skipped_loop_item_censored_label(task, vars_context) || item_label) : nil
         suffix = shown ? " => (item=#{shown}) " : ""
         if Krikri::Oneline.enabled?
           # A plain skip renders the bare `host | SKIPPED` line; a loop
@@ -2365,7 +2366,8 @@ module Krikri
             if shape = meta_skip_shape(task, host)
               emit_meta_annotation(shape[1])
             end
-            puts "skipping: [#{host.name}]#{meta_skip_dump(task, host)}".colorize(:cyan)
+            meta_dump = skip_no_log ? Krikri::ResultDisplay.no_log_censored_suffix(false) : meta_skip_dump(task, host)
+            puts "skipping: [#{host.name}]#{meta_dump}".colorize(:cyan)
           end
         else
           # Same module-keyed -v dump rule the skipped-block printer uses
@@ -2373,7 +2375,9 @@ module Krikri
           # {false_condition[, item]}, every other module's is the full
           # cleaned skip result (live-verified vs 2.19.11). Identical
           # output at the default verbosity (both shapes are empty there).
-          dump_suffix = if debug_module?(task)
+          dump_suffix = if skip_no_log
+                          Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(task) ? nil : false)
+                        elsif debug_module?(task)
                           Krikri::ResultDisplay.skip_line_suffix(task.when_condition, item)
                         else
                           Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(task.when_condition), item, task.loop_var)
@@ -2693,7 +2697,11 @@ module Krikri
       # role's four skipped `no_log: "{{ x | default(omit) }}"` tasks each
       # printed a "skipping:" line real's transcript does not carry.
       return if skipped_result_callback_dropped?(task, item_level: false, vars_context: vars_context)
-      puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix(task.when_condition)).colorize(:cyan)
+      if skipped_no_log?(task, vars_context)
+        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(task) ? nil : false)).colorize(:cyan)
+      else
+        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix(task.when_condition)).colorize(:cyan)
+      end
     end
 
     # Populates @task_group for *tasks* (a flat task list - a play's own
@@ -4565,7 +4573,7 @@ module Krikri
         # there), and the caller's nil detection performs the perform_skip
         # bookkeeping itself with the loop item bound (round 5460184).
         return nil if defer_loop_stats
-        perform_skip(task, host, item_label, defer_stats: defer_loop_stats, defer_display: false, item: nil)
+        perform_skip(task, host, item_label, defer_stats: defer_loop_stats, defer_display: false, item: nil, vars_context: vars_context)
         return nil
       end
 
@@ -5138,7 +5146,7 @@ module Krikri
           # finish_looped_task in iteration order, and the nil sentinel is
           # what its per-item bookkeeping consumes.
           return nil if defer_loop_stats
-          perform_skip(task, host, item_label, defer_stats: defer_loop_stats, defer_display: false, item: nil)
+          perform_skip(task, host, item_label, defer_stats: defer_loop_stats, defer_display: false, item: nil, vars_context: vars_context)
           return nil
         end
         return apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, result), vars_context, host)

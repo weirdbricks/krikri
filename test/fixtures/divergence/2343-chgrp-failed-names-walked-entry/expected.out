@@ -9,11 +9,11 @@ changed: [localhost]
 
 TASK [make adm group own /var/log on RedHat] ***********************************
 [ERROR]: Task failed: Module failed: chgrp failed
-Origin: <WORK>/playbook.yml:25:7
+Origin: <WORK>/playbook.yml:29:7
 
-23         state: link
-24
-25     - name: make adm group own /var/log on RedHat
+27         state: link
+28
+29     - name: make adm group own /var/log on RedHat
          ^ column 7
 
 fatal: [localhost]: FAILED! => {"changed": false, "gid": 0, "group": "root", "mode": "0444", "msg": "chgrp failed", "owner": "root", "path": "/proc/version", "size": 0, "state": "file", "uid": 0}

@@ -4,8 +4,9 @@
 # (`debug: var: nameserver_current_host_facts.ansible_facts`). That dict is
 # the round host's own facts (addresses, clock, sshd keys), so the case keeps
 # the failing setup task verbatim and asserts the slice of it the subset
-# decides: whether ansible_systemd is in there at all, and the ssh host keys
-# the min bundle contributes. The role's `become: true` is dropped - it only
+# decides: whether ansible_systemd is in there at all, and (below) that the
+# ssh host key facts the min bundle contributes match what the host has.
+# The role's `become: true` is dropped - it only
 # changed whether /etc/ssh was readable, not which collectors ran.
 - hosts: localhost
   connection: local
@@ -21,4 +22,33 @@
       ansible.builtin.debug:
         msg:
           ansible_systemd: "{{ nameserver_current_host_facts.ansible_facts.ansible_systemd is defined }}"
-          ssh_host_keys: "{{ nameserver_current_host_facts.ansible_facts | dict2items | map(attribute='key') | select('match', 'ansible_ssh_host_key') | list }}"
+
+    # The ssh host key facts are host data (a box with no readable
+    # /etc/ssh/ssh_host_*_key.pub has none), so the case never pins their
+    # values or even their count. It derives from the filesystem which key
+    # algorithms the collector MUST have found (the first of its three key
+    # directories that holds any, SshPubKeyFactCollector) and asserts the
+    # gather carries exactly those: on a host with keys a subset gather that
+    # drops the collector fails here, on a host without keys it is vacuous.
+    - name: Assert | which ssh host keys this host has
+      ansible.builtin.shell: |
+        for d in /etc/ssh /etc/openssh /etc; do
+          found=
+          for a in dsa ecdsa ed25519 rsa; do
+            [ -r "$d/ssh_host_${a}_key.pub" ] && found="$found $a"
+          done
+          if [ -n "$found" ]; then echo $found; break; fi
+        done
+      register: host_key_algos
+      changed_when: false
+
+    - name: Assert | the subset gather carried exactly those key facts
+      ansible.builtin.assert:
+        that:
+          - gathered_algos == host_key_algos.stdout.split() | sort
+        fail_msg: "gathered {{ gathered_algos }}, host has {{ host_key_algos.stdout.split() | sort }}"
+      vars:
+        gathered_algos: >-
+          {{ nameserver_current_host_facts.ansible_facts | dict2items | map(attribute='key')
+             | select('match', '^ansible_ssh_host_key_[a-z0-9]+_public$')
+             | map('regex_replace', '^ansible_ssh_host_key_([a-z0-9]+)_public$', '\\1') | list | sort }}
