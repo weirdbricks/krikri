@@ -3521,8 +3521,8 @@ module Krikri
       # Same no_log keyword-templating probe as execute_task_once (issue
       # #317): the batched remote path must fail the task identically
       # instead of sending it to the remote code while masked.
-      if undefined = no_log_keyword_undefined_error(task, vars_context)
-        return no_log_keyword_failure_json(task, undefined)
+      if no_log_error = no_log_keyword_error(task, vars_context)
+        return no_log_keyword_failure_json(task, no_log_error)
       end
 
       # ignore_errors: is post-validated with the rest of the keywords and
@@ -4429,8 +4429,8 @@ module Krikri
       # a templated no_log: fails the task here, where the lenient
       # resolution used to keep it running (and masking) the whole way
       # through.
-      if undefined = no_log_keyword_undefined_error(task, vars_context)
-        return no_log_keyword_failure_json(task, undefined)
+      if no_log_error = no_log_keyword_error(task, vars_context)
+        return no_log_keyword_failure_json(task, no_log_error)
       end
 
       # ignore_errors: is post-validated with the rest of the keywords,

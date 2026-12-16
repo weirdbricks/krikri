@@ -1,0 +1,12 @@
+# Issue #2922: an unconvertible no_log: on a looped task and on an
+# include_tasks: line. ignore_errors lets both shapes run in one playbook.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg=x
+      no_log: maybe
+      loop: [1, 2]
+      ignore_errors: true
+    - include_tasks: included.yml
+      no_log: maybe
+      ignore_errors: true

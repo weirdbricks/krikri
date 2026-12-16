@@ -172,13 +172,18 @@ module Krikri
     end
 
     # A loop whose source resolved to ZERO items skips with its own dump
-    # shape - {"skipped_reason": "No items in the list"} - distinct from
-    # both the false_condition skip and the All items skipped aggregate
-    # (live-verified vs 2.19.11).
+    # shape, distinct from both the false_condition skip and the All items
+    # skipped aggregate: every module except debug carries changed: false,
+    # skip_reason and skipped_reason, while real's _hide_in_debug trims a
+    # debug: skip back to skipped_reason alone (live-verified vs 2.21.6).
     def self.skip_line_suffix_empty_loop(no_log : Bool = false, has_changed : Bool = true) : String
       return ResultDisplay.no_log_censored_suffix(has_changed ? false : nil) if no_log
       return "" unless RunOptions.verbosity >= 1
       dump = {"skipped_reason" => JSON::Any.new("No items in the list")} of String => JSON::Any
+      if has_changed
+        dump["changed"] = JSON::Any.new(false)
+        dump["skip_reason"] = JSON::Any.new("No items in the list")
+      end
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(dump))}"
     end
 
@@ -1765,8 +1770,12 @@ module Krikri
           # never had a "changed" key to keep, unlike the masked module
           # failure below.
           if result["_ansible_no_log_keyword_failure"]?.try(&.as_h?)
-            emit_no_log_keyword_failure(source_task, result)
-            puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"}".colorize(:red)
+            emit_no_log_keyword_blocks(source_task, result, msg, loop_item)
+            # Real's include_tasks:/include_role: result does keep a
+            # "changed" key here (live-verified vs 2.21.6, issue #2922).
+            include_line = source_task.try { |task| {"_include_tasks", "_include_role"}.includes?(task.module_name) } == true
+            changed_field = include_line ? ", \"changed\": false" : ""
+            puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
             puts "...ignoring".colorize(:red) if ignore_errors
             return
           end
@@ -1790,9 +1799,18 @@ module Krikri
           # A failed loop item is printed in Ansible's loop-failure shape: item before the `=>`, then the censored result dict.
           # Real prints the error block BEFORE those per-item lines too, as
           # the solo branch above does; ErrorBlock dedups the identical
-          # repeats into the one block real shows.
-          emit_task_error_block(source_task, result, msg, loop_item)
-          puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\", \"changed\": #{changed}}".colorize(:red)
+          # repeats into the one block real shows. A no_log: keyword
+          # failure stops each item before any module ran, so its warning
+          # prints here too and its payload has no "changed" (issue #2922,
+          # live-verified vs 2.21.6).
+          keyword_failure = !result["_ansible_no_log_keyword_failure"]?.try(&.as_h?).nil?
+          if keyword_failure
+            emit_no_log_keyword_blocks(source_task, result, msg, loop_item)
+          else
+            emit_task_error_block(source_task, result, msg, loop_item)
+          end
+          changed_field = keyword_failure ? "" : ", \"changed\": #{changed}"
+          puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
           return
         end
         suffix_only = item_label ? " => (item=(censored due to no_log))" : ""
@@ -2839,6 +2857,18 @@ module Krikri
       ((quote == '"' || quote == '\'') ? at - 1 : at) + 1
     end
 
+    # A LITERAL value boolean() refused (issue #2922) has real's three-link
+    # warning and the ordinary keyword [ERROR] block; an undefined template
+    # (issue #317) has the two-link pair built together.
+    private def self.emit_no_log_keyword_blocks(task : Task?, result : JSON::Any, msg : String, loop_item : JSON::Any?) : Nil
+      if result["_ansible_keyword_conversion"]?.try(&.as_h?)
+        emit_no_log_invalid_warning(result)
+        emit_task_error_block(task, result, msg, loop_item)
+      else
+        emit_no_log_keyword_failure(task, result)
+      end
+    end
+
     # A templated no_log: whose variable is undefined (issue #317):
     # ansible-core 2.19 prints the keyword failure through BOTH channels -
     # the "[WARNING]: Invalid no_log value for task, output will be
@@ -2871,6 +2901,36 @@ module Krikri
       cause = ErrorBlock::Node.new(cause_msg, source_context: value_origin)
       ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: task_origin)
         .with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
+    end
+
+    # A LITERAL no_log: value boolean() refuses (issue #2922): real's
+    # update_result_no_log fails that one attribute's post-validation while
+    # the result is recorded, which Display prints as its own warning - the
+    # collapsed "Invalid no_log value ..." line, then the keyword and the
+    # conversion, each Origin'd at the no_log value - and the result is
+    # masked (the caller prints the censored fatal line). Only the warning
+    # is built here: the [ERROR] block is the ordinary keyword chain.
+    private def self.emit_no_log_invalid_warning(result : JSON::Any) : Nil
+      marker = result["_ansible_no_log_keyword_failure"].as_h
+      keyword = result["_ansible_keyword_conversion"]?.try(&.as_h?)
+      conversion = marker["conversion"]?.try(&.as_s?) || ""
+      value_origin = keyword.try(&.["origin"]?.try(&.as_s?))
+      collapsed = "Invalid no_log value for task, output will be masked."
+      cause_msg = "Error processing keyword 'no_log'."
+      detail = ErrorBlock.concat_message(cause_msg, conversion)
+      warning = String.build do |io|
+        io << "[WARNING]: " << ErrorBlock.concat_message(collapsed, detail) << "\n\n"
+        io << collapsed << "\n"
+        io << "\n<<< caused by >>>\n\n"
+        io << cause_msg << "\n"
+        io << value_origin << "\n" if value_origin
+        io << "\n<<< caused by >>>\n\n"
+        io << conversion << "\n"
+        io << value_origin << "\n" if value_origin
+      end
+      if @@warned_texts.add?(warning)
+        STDERR.puts warning.colorize(:light_magenta)
+      end
     end
 
     private def self.emit_assert_that_chain(task : Task, inner : String, index : Int32, loop_item : JSON::Any? = nil, value_cause_origin : String? = nil) : Bool

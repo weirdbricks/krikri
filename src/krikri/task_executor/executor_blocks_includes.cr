@@ -1233,11 +1233,14 @@ module Krikri
       end
 
       if loop_items
-        # Ansible reports a zero-item loop: as a single bare `skipping:`
+        # Ansible reports a zero-item loop as a single `skipping:` line
         # (counted skipped=1), e.g. query('first_found', ..., skip: true)
-        # with no candidate found (claranet.nodejs).
+        # with no candidate found (claranet.nodejs); at -v it carries the
+        # module-keyed empty-loop dump like any other task.
         if loop_items.empty?
-          puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+          puts Krikri::Oneline.skip_line(host.name,
+            Krikri::ResultDisplay.skip_line_suffix_empty_loop(
+              no_log: skipped_no_log?(task, vars_context))).colorize(:cyan)
           @results[host.name]["skipped"] += 1
           # An empty loop still registers - real's strategy records the same
           # "No items in the list" aggregate for ANY zero-item loop. Without
@@ -3081,7 +3084,9 @@ module Krikri
         # matching execute_include_vars's identical handling of the same
         # situation.
         if loop_items.empty?
-          puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+          puts Krikri::Oneline.skip_line(host.name,
+            Krikri::ResultDisplay.skip_line_suffix_empty_loop(
+              no_log: skipped_no_log?(task, base_vars_context))).colorize(:cyan)
           @results[host.name]["skipped"] += 1
           # An empty loop source still registers the include's aggregate -
           # real's "No items in the list" shape (issue #888).
@@ -3125,7 +3130,9 @@ module Krikri
           return
         end
         if rendered_items.nil?
-          puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+          puts Krikri::Oneline.skip_line(host.name,
+            Krikri::ResultDisplay.skip_line_suffix_empty_loop(
+              no_log: skipped_no_log?(task, base_vars_context))).colorize(:cyan)
           @results[host.name]["skipped"] += 1
           register_skip_result(task, host)
           return
@@ -4344,15 +4351,18 @@ module Krikri
       end
 
       if loop_items
-        # Ansible (live-verified vs 2.19.11, issue #604): a loop that
-        # resolves to zero items is reported as one bare `skipping: [host]`
-        # line - no item, no suffix - and counts skipped=1 in the recap,
-        # because the `when:` never gets a chance to say anything per-item.
+        # Ansible (live-verified vs 2.19.11/2.21.6, issue #604): a loop that
+        # resolves to zero items prints one `skipping: [host]` line and
+        # counts skipped=1 in the recap, because the `when:` never gets a
+        # chance to say anything per-item; at -v that line carries the
+        # module-keyed empty-loop dump.
         # Running the each below instead would print nothing at all and
         # undercount skipped, so bail out the same way execute_include_tasks
         # does for its own empty-loop case.
         if loop_items.empty?
-          puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+          puts Krikri::Oneline.skip_line(host.name,
+            Krikri::ResultDisplay.skip_line_suffix_empty_loop(
+              no_log: skipped_no_log?(task, base_vars_context))).colorize(:cyan)
           @results[host.name]["skipped"] += 1
           # An empty loop source still registers the include's aggregate -
           # real's "No items in the list" shape (issue #888).

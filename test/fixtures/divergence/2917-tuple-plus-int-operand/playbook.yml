@@ -1,0 +1,5 @@
+# #2917 - a tuple plus an int must fail the task with Python's wording
+- hosts: testhost
+  gather_facts: false
+  tasks:
+    - debug: msg="{{ ((1, 2) + (3)) }}"

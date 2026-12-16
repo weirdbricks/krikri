@@ -1,0 +1,15 @@
+# Issue #2925: the include family's zero-item skip carries the same -v dump,
+# censored under no_log:, and debug's stays trimmed.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - include_tasks: included.yml
+      loop: []
+    - include_tasks: included.yml
+      loop: []
+      no_log: true
+    - command: /bin/true
+      loop: []
+      no_log: true
+    - debug: msg=x
+      loop: []

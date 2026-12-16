@@ -1,0 +1,9 @@
+# Issue #2924: a handler's listen: items must be strings.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg=x
+  handlers:
+    - name: h
+      debug: msg=h
+      listen: [topic1, 5]

@@ -1,0 +1,7 @@
+# Issue #2924: listen: on a static import_tasks: is refused before the
+# (missing) file is looked for.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - import_tasks: missing.yml
+      listen: foo

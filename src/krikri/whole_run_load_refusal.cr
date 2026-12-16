@@ -41,6 +41,7 @@ module Krikri
            IncludeDirectiveError,
            PlaybookParser::NonDictVarsError,
            PlaybookParser::LoopControlError,
+           KeywordValueTypeError,
            RoleVarsNotDictError,
            UnresolvedModuleError,
            YamlSyntaxError,
@@ -88,6 +89,7 @@ module Krikri
       when ImportedPlaybookFileNotFoundError then 1
       when ImportPlaybookEntryError          then ex.exit_code
       when ImportPlaybookRecursionError      then ex.exit_code
+      when KeywordValueTypeError             then ex.exit_code
       else                                        4
       end)
     end
@@ -111,7 +113,8 @@ module Krikri
     end
 
     # The file-load refusals a playbook/import reaches before parsing its
-    # content; split out only to keep each case ladder small.
+    # content, plus the keyword-value type refusals; split out only to keep
+    # each case ladder small.
     private def self.load_refusal_render(ex : Exception) : String?
       case ex
       when ImportedPlaybookFileNotFoundError then ex.render
@@ -120,6 +123,7 @@ module Krikri
       when EmptyPlaybookError                then ex.render
       when ImportPlaybookEntryError          then ex.render
       when ImportPlaybookRecursionError      then ex.render
+      when KeywordValueTypeError             then ex.render
       end
     end
   end

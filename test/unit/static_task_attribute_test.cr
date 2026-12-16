@@ -40,4 +40,37 @@ describe "static: task attribute handling" do
     end
     ex.message.must_equal("'static' is not a valid attribute for a TaskInclude")
   end
+
+  it "refuses listen: on a plain task as an invalid Task attribute" do
+    content = "---\n- name: p\n  hosts: web1\n  gather_facts: false\n  tasks:\n    - debug: msg=x\n      listen: foo\n"
+    ex = assert_raises(Krikri::InvalidTaskAttributeError) do
+      Krikri::PlaybookParser.parse_string(content)
+    end
+    ex.message.must_equal("'listen' is not a valid attribute for a Task\nThis error can be suppressed as a warning using the \"invalid_task_attribute_failed\" configuration")
+    ex.render.as(String).lines.first.must_equal("[ERROR]: 'listen' is not a valid attribute for a Task")
+  end
+
+  it "refuses listen: on a static import_tasks as an invalid TaskInclude attribute" do
+    content = "---\n- name: p\n  hosts: web1\n  gather_facts: false\n  tasks:\n    - import_tasks: missing.yml\n      listen: foo\n"
+    ex = assert_raises(Krikri::InvalidTaskAttributeError) do
+      Krikri::PlaybookParser.parse_string(content)
+    end
+    ex.message.must_equal("'listen' is not a valid attribute for a TaskInclude\nThis error can be suppressed as a warning using the \"invalid_task_attribute_failed\" configuration")
+    ex.render.as(String).lines.first.must_equal("[ERROR]: 'listen' is not a valid attribute for a TaskInclude")
+  end
+
+  it "refuses listen: on a static import_role as an invalid IncludeRole attribute" do
+    content = "---\n- name: p\n  hosts: web1\n  gather_facts: false\n  tasks:\n    - import_role:\n        name: missingrole\n      listen: foo\n"
+    ex = assert_raises(Krikri::InvalidTaskAttributeError) do
+      Krikri::PlaybookParser.parse_string(content)
+    end
+    ex.message.must_equal("'listen' is not a valid attribute for a IncludeRole\nThis error can be suppressed as a warning using the \"invalid_task_attribute_failed\" configuration")
+    ex.render.as(String).lines.first.must_equal("[ERROR]: 'listen' is not a valid attribute for a IncludeRole")
+  end
+
+  it "keeps listen: on a handler meta: task so notify by topic finds it" do
+    content = "---\n- name: p\n  hosts: web1\n  gather_facts: false\n  tasks:\n    - debug: msg=x\n      notify: topic1\n  handlers:\n    - name: h\n      meta: noop\n      listen: topic1\n"
+    play = Krikri::PlaybookParser.parse_string(content).plays[0]
+    play.handlers[0].listen.must_equal(["topic1"])
+  end
 end

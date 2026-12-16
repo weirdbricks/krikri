@@ -1,0 +1,9 @@
+# Issue #2922: an invalid `collections:` reference is not type-validated
+# or warned about. Real's plugin loader rejects the malformed candidate
+# `x.debug` while resolving `debug:` at task load, prints its "Error
+# loading plugin" warning, and still runs the task via ansible.legacy.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg=x
+      collections: x

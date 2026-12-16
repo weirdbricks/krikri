@@ -3344,11 +3344,27 @@ module Krikri
       # (live-verified vs 2.21.6: `check_mode: banana` plus
       # `run_once: kpg-maybe` reports check_mode, and `check_mode` beats
       # `diff` for literal and templated values alike, issue #1467).
+      #
+      # no_log: is the first Base attribute with a populated PlayContext
+      # value (`update_result_no_log` also masks and warns for it), so an
+      # unconvertible literal there beats check_mode/diff/become/port and
+      # every Task attribute (live-verified vs 2.21.6, issue #2922).
+      if raw = task.no_log_invalid
+        return NoLogKeywordError.new(raw)
+      end
       if raw = task.check_mode_invalid
         return KeywordBooleanError.new("check_mode", raw)
       end
       if raw = task.diff_mode_invalid
         return KeywordBooleanError.new("diff", raw)
+      end
+      # Templated check_mode:/diff: failures are PlayContext post-validation
+      # too, so they keep that slot ahead of the Task attributes below.
+      if (expr = task.check_mode_expr) && (error = templated_bool_keyword_error("check_mode", expr, vars_context))
+        return error
+      end
+      if (expr = task.diff_mode_expr) && (error = templated_bool_keyword_error("diff", expr, vars_context))
+        return error
       end
       # become: is post-validated on the PlayContext, which real finalizes
       # before the task's own post_validate: it therefore loses to
@@ -3374,10 +3390,17 @@ module Krikri
       if error = port_keyword_invalid_error(task, vars_context)
         return error
       end
+      # The rest ride Task's OWN fattributes, which post_validate walks in
+      # declaration order after the PlayContext ones above: run_once,
+      # ignore_errors, any_errors_fatal, throttle, timeout, debugger
+      # (issue #2922).
       # run_once: is post-validated the same way, whether the task wrote
       # the value or inherited it from the play (issue #1444).
       if raw = task.run_once_invalid
         return KeywordBooleanError.new("run_once", raw)
+      end
+      if raw = task.ignore_errors_invalid
+        return KeywordBoolReprError.new("ignore_errors", raw)
       end
       # any_errors_fatal: too - play-level values reach every task AND
       # handler, and each one fails as it runs (issue #1465). It sits after
@@ -3387,11 +3410,14 @@ module Krikri
       if raw = task.any_errors_fatal_invalid
         return KeywordBooleanError.new("any_errors_fatal", raw)
       end
-      if (expr = task.check_mode_expr) && (error = templated_bool_keyword_error("check_mode", expr, vars_context))
-        return error
+      # timeout: is an int() conversion (issue #2922) and debugger: a
+      # fixed choice list (its innermost chain link points at the task,
+      # not the value - see KeywordChoicesError).
+      if raw = task.timeout_invalid
+        return KeywordIntReprError.new("timeout", raw)
       end
-      if (expr = task.diff_mode_expr) && (error = templated_bool_keyword_error("diff", expr, vars_context))
-        return error
+      if raw = task.debugger_invalid
+        return KeywordChoicesError.new("debugger", raw, PlaybookParser::DEBUGGER_CHOICES_TEXT)
       end
       # Everything above rides PlayContext/Task post_validate, which real
       # runs before it loads the connection and become plugins. These two
@@ -4097,10 +4123,20 @@ module Krikri
     # genuinely undefined name from a mere unresolved one, and every
     # other unresolvable shape must keep silently hiding rather than
     # inventing task failures.
-    private def no_log_keyword_undefined_error(task : Task, vars_context : Hash(String, JSON::Any)) : String?
+    #
+    # A LITERAL no_log: value boolean() refuses is the same post-validation
+    # failure with the same warning/masking, so it rides this probe too
+    # (issue #2922).
+    private def no_log_keyword_error(task : Task, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      # A LITERAL value boolean() refuses fails the same post-validation
+      # (issue #2922); real's update_result_no_log masks the result and
+      # warns about it first.
+      if raw = task.no_log_invalid
+        return NoLogKeywordError.new(raw)
+      end
       expr = task.no_log_expr
       return nil unless expr
-      keyword_template_undefined_error("no_log", expr, vars_context).try(&.conversion)
+      keyword_template_undefined_error("no_log", expr, vars_context)
     end
 
     # ── issue #2471: a templated ignore_errors: whose variable is
@@ -4143,23 +4179,43 @@ module Krikri
       nil
     end
 
-    # The failed result for a templated no_log: whose variable is
-    # undefined: the same collapsed brief as become's undefined keyword
+    # The failed result for a no_log: keyword real's post-validation
+    # refuses: the same collapsed brief as become's undefined keyword
     # (issue #159), plus the marker its display side needs for the
     # warning/keyword-error blocks and the changed-LESS censored fatal -
     # the keyword failure stops the task before any module ran, so unlike
     # a masked module failure there is no "changed" key to keep (seen
     # live, issue #317).
-    private def no_log_keyword_failure_json(task : Task, undefined_msg : String) : JSON::Any
+    #
+    # A templated value whose variable is undefined (issue #317) collapses
+    # to real's two-link warning chain. A LITERAL value boolean() refuses
+    # (issue #2922) keeps the three-link one and rides the generic keyword
+    # chain marker too, so the display path can reuse
+    # emit_task_error_block's keyword branch for its [ERROR] block.
+    private def no_log_keyword_failure_json(task : Task, error : TaskKeywordError) : JSON::Any
       result = JSON.parse({
         "changed" => false,
         "failed"  => true,
-        "msg"     => TaskKeywordError.message_for("no_log", undefined_msg),
+        "msg"     => error.message,
       }.to_json)
-      result.as_h["_ansible_no_log_keyword_failure"] = JSON.parse({
-        "undefined" => undefined_msg,
-        "origin"    => keyword_value_origin(task, "no_log"),
-      }.to_json)
+      origin = keyword_value_origin(task, "no_log")
+      if error.is_a?(NoLogKeywordError)
+        result.as_h["_ansible_no_log_keyword_failure"] = JSON.parse({
+          "conversion" => error.conversion,
+          "origin"     => origin,
+        }.to_json)
+        result.as_h["_ansible_keyword_conversion"] = JSON.parse({
+          "keyword"           => "no_log",
+          "conversion"        => error.conversion,
+          "origin"            => origin,
+          "conversion_origin" => nil,
+        }.to_json)
+      else
+        result.as_h["_ansible_no_log_keyword_failure"] = JSON.parse({
+          "undefined" => error.conversion,
+          "origin"    => origin,
+        }.to_json)
+      end
       result
     end
 
@@ -5790,6 +5846,9 @@ module Krikri
     # conversion failure carries the chain marker, everything else keeps
     # the plain finalization shape.
     private def keyword_failure_json(ex : UndefinedVariableError, task : Task) : JSON::Any
+      # no_log has its own display contract (a warning, then a masked
+      # result), so its literal conversion failure is built there.
+      return no_log_keyword_failure_json(task, ex.as(TaskKeywordError)) if ex.is_a?(NoLogKeywordError)
       return become_conversion_failure_json(ex, task) if ex.is_a?(KeywordBooleanError)
       return connection_plugin_option_failure_json(ex, task) if ex.is_a?(ConnectionPluginOptionError)
       # Every keyword-templating failure shares become:'s chain shapes
@@ -5817,7 +5876,16 @@ module Krikri
           else
             ex.keyword_origin || keyword_value_origin(task, ex.keyword)
           end,
-          "conversion_origin" => ex.is_a?(ConnectionKeywordError) ? nil : undef_chain_origin_block(task, ex.conversion, reachable_from: keyword_value_text(task, ex.keyword)),
+          "conversion_origin" => if ex.is_a?(ConnectionKeywordError)
+            nil
+          elsif ex.is_a?(KeywordChoicesError)
+            # _post_validate_debugger raises its refusal with
+            # obj=self.get_ds(), so this one innermost link points at the
+            # task's own mapping rather than the keyword value.
+            ResultDisplay.error_origin_context(task)
+          else
+            undef_chain_origin_block(task, ex.conversion, reachable_from: keyword_value_text(task, ex.keyword))
+          end,
         }.to_json)
         return result
       end
@@ -5838,6 +5906,14 @@ module Krikri
       # records its own token even when the task wrote it, so a sibling
       # `port:` line further down the file can never be mistaken for it).
       if keyword == "port" && (origin = task.port_origin)
+        path, line, column = origin
+        return ErrorBlock.origin_context(path, line, column)
+      end
+      # timeout: records its token the same way, so a play- or block-level
+      # value's chain is labeled at the site that wrote it even when that
+      # line sits BEFORE the task (a play-level keyword) - the forward scan
+      # below would never reach it (issue #2922).
+      if keyword == "timeout" && (origin = task.timeout_origin)
         path, line, column = origin
         return ErrorBlock.origin_context(path, line, column)
       end

@@ -1,0 +1,7 @@
+# Issue #2925: an empty-loop skip omitted changed and skip_reason from its
+# -v dump (real dumps all three keys for every module except debug).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: /bin/true
+      loop: []

@@ -201,6 +201,44 @@ module Krikri
     end
   end
 
+  # A LITERAL bool keyword value ansible's boolean(strict=True) refuses
+  # (`ignore_errors: maybe`, `no_log: 2`). Unlike KeywordBooleanError's
+  # rendered values, the caller holds the value's Python repr, because
+  # real's message goes through Base._get_validated_value's `{value!r}`:
+  # `ignore_errors: 2` prints a bare 2 and `ignore_errors: maybe` keeps
+  # its quotes.
+  class KeywordBoolReprError < TaskKeywordError
+    def initialize(keyword : String, value_repr : String)
+      super(keyword, "The value #{value_repr} could not be converted to 'bool'.")
+    end
+  end
+
+  # `no_log:` given a literal value ansible's boolean() refuses. It is the
+  # same conversion failure as KeywordBoolReprError, but real's
+  # update_result_no_log post-validates no_log SEPARATELY while a result
+  # is being recorded: the conversion failure prints as the "Invalid
+  # no_log value for task, output will be masked" WARNING and the result
+  # itself is masked, and only then does the task's own post_validate
+  # fail it. Its own class lets the failure builder keep both shapes.
+  class NoLogKeywordError < KeywordBoolReprError
+    def initialize(value_repr : String)
+      super("no_log", value_repr)
+    end
+  end
+
+  # `debugger:` given a literal value outside real's fixed choice list.
+  # _post_validate_debugger raises an AnsibleParserError with
+  # obj=self.get_ds(), so the chain's innermost link points at the TASK's
+  # own mapping rather than at the keyword's value (the middle link).
+  # The enumeration is a Python frozenset, whose iteration order is
+  # randomized per real process - no two real runs agree on it - so this
+  # renders one fixed order.
+  class KeywordChoicesError < TaskKeywordError
+    def initialize(@keyword : String, @rendered : String, choosing : String)
+      super(@keyword, "'#{@rendered}' is not a valid value for #{@keyword}. Must be one of #{choosing}")
+    end
+  end
+
   # A BLOCK's `name:` keyword failing its strict template with an
   # undefined variable at child-execution time. Carries the ENCLOSING
   # block's `name:` VALUE origin (the child's own file has no `name:` for
