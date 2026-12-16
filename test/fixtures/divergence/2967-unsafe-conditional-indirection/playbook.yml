@@ -1,0 +1,87 @@
+# Issue #2967: a `{{ }}` conditional over untrusted data is refused
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    us: !unsafe "qv"
+    d: {x: !unsafe "qv", y: qv}
+    l: [!unsafe "qv"]
+    ind: "{{ us }}"
+    qv: true
+    s: qv
+  tasks:
+    - command: echo qv
+      register: r
+    - name: case 0
+      debug:
+        msg: ran
+      when: "{{ us }}"
+      ignore_errors: true
+    - name: case 1
+      debug:
+        msg: ran
+      when: "{{ us | string }}"
+      ignore_errors: true
+    - name: case 2
+      debug:
+        msg: ran
+      when: "{{ us + '' }}"
+      ignore_errors: true
+    - name: case 3
+      debug:
+        msg: ran
+      when: "{{ us | default(1) }}"
+      ignore_errors: true
+    - name: case 4
+      debug:
+        msg: ran
+      when: "{{ ind }}"
+      ignore_errors: true
+    - name: case 5
+      debug:
+        msg: ran
+      when: "{{ r.stdout }}"
+      ignore_errors: true
+    - name: case 6
+      debug:
+        msg: ran
+      when: " {{ us }} "
+      ignore_errors: true
+    - name: case 7
+      debug:
+        msg: ran
+      when: "{{ us if true else 1 }}"
+      ignore_errors: true
+    - name: case 8
+      debug:
+        msg: ran
+      when: "{{ us == 'qv' }}"
+      ignore_errors: true
+    - name: case 9
+      debug:
+        msg: ran
+      when: "{{ d.y }}"
+      ignore_errors: true
+    - name: case 10
+      debug:
+        msg: ran
+      when: "{{ s }}"
+      ignore_errors: true
+    - name: failed_when
+      debug:
+        msg: ran
+      failed_when: "{{ r.stdout }}"
+      ignore_errors: true
+    - name: until
+      debug:
+        msg: ran
+      register: z
+      until: "{{ r.stdout }}"
+      retries: 1
+      delay: 0
+      ignore_errors: true
+    - name: assert
+      assert:
+        that:
+          - "{{ r.stdout }}"
+      ignore_errors: true

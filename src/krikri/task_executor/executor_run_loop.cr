@@ -1813,7 +1813,7 @@ module Krikri
       # Real's templating trust check refuses an `!unsafe`-tagged clause
       # before compiling or rendering it, so it never reaches the
       # delimiters deprecation or a conditional verdict (issue #2949).
-      if ConditionalEvaluator.untrusted_conditional?("when", when_condition)
+      if ConditionalEvaluator.untrusted_conditional?("when", when_condition, vars_context)
         raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE}")
       end
       # Ansible compiles the raw conditional as an expression (no `{{ }}`
@@ -6591,7 +6591,7 @@ module Krikri
         module_failed = hash["failed"]?.try(&.as_bool?) == true
         begin
           if changed_when
-            if ConditionalEvaluator.untrusted_conditional?("changed_when", changed_when)
+            if ConditionalEvaluator.untrusted_conditional?("changed_when", changed_when, eval_context)
               raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
             end
             pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, changed_when, "changed_when", eval_context)
@@ -6619,7 +6619,7 @@ module Krikri
 
         begin
           if failed_when
-            if ConditionalEvaluator.untrusted_conditional?("failed_when", failed_when)
+            if ConditionalEvaluator.untrusted_conditional?("failed_when", failed_when, eval_context)
               raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
             end
             pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, failed_when, "failed_when", eval_context)
