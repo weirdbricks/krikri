@@ -4937,6 +4937,7 @@ module Krikri
         item_tagged.each { |item_path| paths << (prefix + item_path) }
       end
       return if paths.empty?
+      record_tagged_value_write(host_name, register_name, next_tagged_value_write)
       add_stored_tagged_value_paths(host_name, register_name, paths)
     end
 
@@ -5003,7 +5004,7 @@ module Krikri
       if lookup_invocation
         ResultDisplay.emit_unplaced_top_level_fact_deprecation(LOOKUP_INVOCATION_TEMPLATE)
       else
-        emit_fact_deprecation(current_deprecation_origin(name))
+        emit_fact_deprecation(current_deprecation_origin(name), tagged_value_write(vars, name))
       end
     end
 
@@ -5212,7 +5213,7 @@ module Krikri
       # vars-context build): the reading belongs to whichever render
       # CONSUMES the value, so it is recorded against the value's name
       # instead of displayed - see #capture_var_deprecations.
-      if ResultDisplay.capture_eager_var_deprecation(-> { emit_fact_deprecation(origin) })
+      if ResultDisplay.capture_eager_var_deprecation(-> { emit_fact_deprecation(origin, write) })
         return
       end
       # A deferred scope displays nothing unless its dynamic include ends up
@@ -5228,14 +5229,14 @@ module Krikri
       # re-read every leaf of the loop source's container, and each leaf
       # replayed its own block where real replayed only the operation's
       # first).
+      op = current_fact_deprecation_op
+      op = "#{op}|write#{write}" if op && write
       if ResultDisplay.deferring_fact_deprecations?
-        if op = current_fact_deprecation_op
-          return if hold_deferred_fact_deprecation(origin, op)
-        end
+        return if op && hold_deferred_fact_deprecation(origin, op)
         ResultDisplay.emit_top_level_fact_deprecation(origin)
         return
       end
-      if op = current_fact_deprecation_op
+      if op
         return unless ResultDisplay.claim_dedupe(@@tripped_fact_deprecation_ops, op)
       end
       ResultDisplay.emit_top_level_fact_deprecation(origin)
@@ -5482,7 +5483,7 @@ module Krikri
     # 'x'` over `bad: "{{ 1 / 0 }}"` skips, same session).
     private def self.emit_frame_open_read(name : String, vars : Hash(String, JSON::Any), resolver : VariableSubstitutor::JinjaVarResolver?) : Nil
       if top_level_fact_name?(name, vars)
-        emit_fact_deprecation(fact_read_origin(name))
+        emit_fact_deprecation(fact_read_origin(name), tagged_value_write(vars, name))
         return
       end
       # The magic name whose resolution materializes the whole scope: its

@@ -1126,6 +1126,9 @@ module Krikri
       # (issue #2466).
       cacheable_facts = high_precedence && result["_ansible_facts_cacheable"]?.try(&.as_bool?) == true
 
+      # One id for the whole result: every value it stores shares a tag.
+      tag_write = VarSubstitutor.next_tagged_value_write
+
       facts_hash.each do |key, value|
         @facts[host.name][key] = value if !high_precedence || cacheable_facts
         if high_precedence
@@ -1162,6 +1165,7 @@ module Krikri
         # VarSubstitutor.set_fact_fact_tagged_value?).
         if high_precedence
           VarSubstitutor.add_set_fact_var_name(host.name, key)
+          VarSubstitutor.record_tagged_value_write(host.name, key, tag_write)
           if (value_text = task.try(&.params[key]?))
             VarSubstitutor.set_set_fact_value_text(host.name, key, value_text)
           else
