@@ -1,0 +1,26 @@
+#!/bin/sh
+# Pins the host's IPv4 address facts (ansible_all_ipv4_addresses, the case's
+# wait_for target) to 0.0.0.0: this host, so the closed port refuses at once on
+# any network and nothing leaves the machine, and it does not start with 127.,
+# which the fact would drop. So the recording
+# does not depend on the replay machine's network (issue #2952). Answers both
+# engines' spellings of the address and default-route probes; every other
+# query is the real `ip`.
+addr=0.0.0.0
+case "$*" in
+  "-4 route get 8.8.8.8")
+    echo "8.8.8.8 via 192.0.2.1 dev lo src $addr uid 1000"
+    ;;
+  "-o addr show" | "-o -4 addr show dev lo")
+    echo "1: lo    inet $addr/24 brd 0.0.0.0 scope global lo\\       valid_lft forever preferred_lft forever"
+    ;;
+  "addr show primary dev lo" | "addr show dev lo")
+    echo "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000"
+    echo "    inet $addr/24 brd 0.0.0.0 scope global lo"
+    ;;
+  *"addr show"*)
+    ;;
+  *)
+    exec /usr/bin/ip "$@"
+    ;;
+esac

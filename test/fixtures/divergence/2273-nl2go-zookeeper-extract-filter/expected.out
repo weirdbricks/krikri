@@ -5,7 +5,7 @@ TASK [Gathering Facts] *********************************************************
 ok: [localhost]
 
 TASK [nl2go.zookeeper : Convert ZooKeeper members to dict] *********************
-ok: [localhost] => (item=192.168.1.23)
+ok: [localhost] => (item=192.0.2.10)
 
 TASK [nl2go.zookeeper : Set ZooKeeper member index] ****************************
 ok: [localhost]

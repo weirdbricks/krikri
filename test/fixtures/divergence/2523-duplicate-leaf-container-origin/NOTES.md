@@ -45,3 +45,8 @@ runs before the module either way.
 `expected.out` is real ansible-core 2.21.6's transcript. Before the fix krikri
 printed `<WORK>/roles/adfinis.pkg_mirror/vars/Debian.yml:15:12` (the first
 item's `suite:`); real and the fixed engine print `...:14:10` (its `url:`).
+
+## Host independence (issue #2951)
+
+`library/pin_distro_facts.py` pins the distro facts the case reads, as injected
+module facts, so the transcript does not depend on the recording host.

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Pins the host's IPv4 address facts (ansible_default_ipv4,
+# ansible_all_ipv4_addresses) to a TEST-NET-1 address on lo, so the recording
+# does not depend on the replay machine's network (issue #2952). Answers both
+# engines' spellings of the address and default-route probes; every other
+# query is the real `ip`.
+addr=192.0.2.10
+case "$*" in
+  "-4 route get 8.8.8.8")
+    echo "8.8.8.8 via 192.0.2.1 dev lo src $addr uid 1000"
+    ;;
+  "-o addr show" | "-o -4 addr show dev lo")
+    echo "1: lo    inet $addr/24 brd 192.0.2.255 scope global lo\\       valid_lft forever preferred_lft forever"
+    ;;
+  "addr show primary dev lo" | "addr show dev lo")
+    echo "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000"
+    echo "    inet $addr/24 brd 192.0.2.255 scope global lo"
+    ;;
+  *"addr show"*)
+    ;;
+  *)
+    exec /usr/bin/ip "$@"
+    ;;
+esac

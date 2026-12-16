@@ -23,3 +23,6 @@ recorded.
 **Fixture.** Identical input to the #1596 case (`roles/jedimt.haproxy` is the
 role's YAML verbatim, the apt task dropped because it mutates the machine);
 only `flags.txt` differs, pinning `--check`.
+
+`fakebin/ip` (reached through `env.txt`'s PATH) supplies the host's IPv4 default
+route, so the case does not depend on the replay machine's network (issue #2952).

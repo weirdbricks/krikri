@@ -11,7 +11,7 @@ TASK [System Users | Render environment file from template] ********************
 skipping: [localhost]
 
 TASK [Kafka | Wait until ZooKeeper ports are open] *****************************
-[ERROR]: Task failed: Module failed: Timeout when waiting for 192.168.1.23:2199
+[ERROR]: Task failed: Module failed: Timeout when waiting for 0.0.0.0:2199
 Origin: <WORK>/playbook.yml:33:7
 
 31         services: "{{ {'zookeeper': {'file_name': 'zookeeper'}} }}"
@@ -19,7 +19,7 @@ Origin: <WORK>/playbook.yml:33:7
 33     - name: Kafka | Wait until ZooKeeper ports are open
          ^ column 7
 
-failed: [localhost] (item=localhost) => {"ansible_loop_var": "zookeeper_host", "changed": false, "elapsed": 1, "msg": "Timeout when waiting for 192.168.1.23:2199", "zookeeper_host": "localhost"}
+failed: [localhost] (item=localhost) => {"ansible_loop_var": "zookeeper_host", "changed": false, "elapsed": 1, "msg": "Timeout when waiting for 0.0.0.0:2199", "zookeeper_host": "localhost"}
 
 PLAY RECAP *********************************************************************
 localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
