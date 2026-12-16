@@ -5576,6 +5576,9 @@ module Krikri
       rescue ex : IO::Error
         raise StaticImportUnreadableFileError.new(resolved_path, ex)
       end
+      # A statically imported file can carry `!unsafe` scalars like any
+      # other source; unmarked, their conditionals would be evaluated.
+      UnsafeValues.mark_yaml_text(imported_content)
       # The import target goes through Ansible's DataLoader too, so the
       # unquoted-template refusal applies to it like to any other file
       # (before the parse, matching Ansible's load-time refusal).

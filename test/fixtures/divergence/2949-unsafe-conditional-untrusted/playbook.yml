@@ -1,0 +1,13 @@
+# Issue #2949: an `!unsafe`-tagged conditional is untrusted expression text.
+# Real refuses to evaluate it; krikri rendered/evaluated it. The reporter's
+# own repro, adapted only to run against localhost.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    qv: true
+  tasks:
+    - name: unsafe when literal
+      debug:
+        msg: ran
+      when: !unsafe "{{ qv }}"

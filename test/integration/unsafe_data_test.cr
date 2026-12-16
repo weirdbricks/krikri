@@ -529,6 +529,63 @@ describe "!unsafe-tagged YAML values are never templated" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  it "refuses !unsafe-tagged conditional clauses as untrusted expressions" do
+    clauses = {
+      "when"         => ["when: !unsafe \"{{ qv }}\""],
+      "changed_when" => ["changed_when: !unsafe \"{{ qv }}\""],
+      "failed_when"  => ["failed_when: !unsafe \"{{ qv }}\""],
+      "until"        => ["until: !unsafe \"{{ qv }}\"", "retries: 1", "delay: 0"],
+    }
+    clauses.each do |clause, extra_lines|
+      playbook = File.tempname("unsafe-conditional-#{clause}", ".yml")
+      File.open(playbook, "w") do |file|
+        file.puts "- name: unsafe conditional"
+        file.puts "  hosts: all"
+        file.puts "  gather_facts: false"
+        file.puts "  vars:"
+        file.puts "    qv: true"
+        file.puts "  tasks:"
+        file.puts "    - name: unsafe #{clause}"
+        file.puts "      ansible.builtin.debug:"
+        file.puts "        msg: ran"
+        extra_lines.each { |line| file.puts "      #{line}" }
+      end
+
+      output = IO::Memory.new
+      status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+      text = output.to_s
+      status.success?.must_equal(false, "#{clause}: #{text}")
+      text.must_include("Encountered untrusted template or expression.", "#{clause}: #{text}")
+      text.must_include("Templates and expressions must be defined by trusted sources", "#{clause}: #{text}")
+      text.wont_include("Conditionals should not be surrounded by templating delimiters", "#{clause}: #{text}")
+    ensure
+      File.delete(playbook) if playbook && File.exists?(playbook)
+    end
+  end
+
+  it "keeps an untagged conditional with the same delimiters trusted" do
+    playbook = File.tempname("unsafe-conditional-control", ".yml")
+    File.write(playbook, <<-YAML)
+      - name: untagged conditional control
+        hosts: all
+        gather_facts: false
+        vars:
+          qv: true
+        tasks:
+          - name: untagged when
+            ansible.builtin.debug:
+              msg: ran
+            when: "{{ qv }}"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status.success?.must_equal(true, output.to_s)
+    output.to_s.must_include(%("msg": "ran"))
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
   it "keeps the tagged scalar's native YAML type for filters and tests" do
     playbook = File.tempname("unsafe-native-type", ".yml")
     File.write(playbook, <<-YAML)
@@ -1363,5 +1420,22 @@ describe "derived TRANSFORMED hostile strings stay unsafe (registry closed under
       "legit author-chain loop item lost its re-render (over-taint):\n#{output}")
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+end
+
+describe "an !unsafe conditional inside a statically imported file (issue #2949)" do
+  it "is refused like one written in the playbook" do
+    dir = File.tempname("unsafe-import")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "imported.yml"), "- debug: msg=ran\n  when: !unsafe \"imported_qv_2949\"\n")
+    playbook = File.join(dir, "pb.yml")
+    File.write(playbook, "- hosts: localhost\n  connection: local\n  gather_facts: false\n  vars:\n    imported_qv_2949: true\n  tasks:\n    - import_tasks: imported.yml\n")
+    captured = IO::Memory.new
+    status = Process.run(File.expand_path("../../bin/krikri-playbook", __DIR__), [playbook], output: captured, error: captured)
+
+    status.exit_code.must_equal(2, captured.to_s)
+    captured.to_s.must_include("Encountered untrusted template or expression.")
+  ensure
+    FileUtils.rm_r(dir) if dir && Dir.exists?(dir)
   end
 end

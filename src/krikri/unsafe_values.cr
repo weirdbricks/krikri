@@ -71,6 +71,14 @@ module Krikri
     # same value-identity limitation as @@texts (issue #2918).
     @@native_types = Hash(String, JSON::Any).new
 
+    # Conditional clause texts, as {keyword, text}, split by whether the
+    # scalar carried `!unsafe`. The refusal only gets the clause's text, so
+    # a text the author also wrote untagged is left to evaluate: refusing
+    # it would fail a trusted `when:` because of an unrelated task.
+    CONDITIONAL_KEYS = {"when", "changed_when", "failed_when", "until", "that"}
+    @@tagged_clauses = Set({String, String}).new
+    @@trusted_clauses = Set({String, String}).new
+
     # Type-like texts that some document spells as an ordinary QUOTED
     # string (`plain: "true"` next to `raw: !unsafe "true"`). ansible keeps
     # the hand-written string a string and types only the tagged value, a
@@ -127,6 +135,18 @@ module Krikri
       return true unless owners
       return true if name.nil? || name.empty?
       owners.includes?(name)
+    end
+
+    # Whether *raw* was written as the value of the keyword *key* (such as
+    # "when" or "changed_when") as a `!unsafe`-tagged STRING scalar.
+    # ansible-core's templating trust check refuses to evaluate such a
+    # scalar, while a tagged non-string (`!unsafe "true"`/`"1"`) constructs
+    # its native type first and takes the ordinary bool/non-string paths
+    # (issue #2949).
+    def self.tagged_string_under?(key : String, raw : String) : Bool
+      return false if @@native_types.has_key?(raw)
+      clause = {key, raw}
+      @@tagged_clauses.includes?(clause) && !@@trusted_clauses.includes?(clause)
     end
 
     # The value ansible-core holds for a variable whose stored text is
@@ -292,7 +312,11 @@ module Krikri
           @@texts.add(value)
           register_native_type(value)
           register_tagged(value, keys)
-        elsif quoted && (tag.nil? || tag == "tag:yaml.org,2002:str")
+          register_clause(@@tagged_clauses, value, keys)
+          return
+        end
+        register_clause(@@trusted_clauses, value, keys)
+        if quoted && (tag.nil? || tag == "tag:yaml.org,2002:str")
           note_quoted_scalar(value)
         end
       when .sequence_start?
@@ -342,6 +366,11 @@ module Krikri
           walk(parser, keys)
         end
       end
+    end
+
+    private def self.register_clause(clauses : Set({String, String}), value : String, keys : Array(String)) : Nil
+      return unless (key = keys.last?) && CONDITIONAL_KEYS.includes?(key)
+      clauses << {key, value}
     end
 
     private def self.register_tagged(value : String, keys : Array(String)) : Nil
