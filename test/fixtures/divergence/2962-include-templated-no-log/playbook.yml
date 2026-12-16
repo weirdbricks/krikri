@@ -1,0 +1,26 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - block:
+        - include_tasks: inc.yml
+          no_log: "{{ nope }}"
+      rescue:
+        - debug: msg=rescued-tasks
+    - block:
+        - include_role: {name: r}
+          no_log: "{{ nope }}"
+      rescue:
+        - debug: msg=rescued-role
+    - block:
+        - include_vars: {file: nothing.yml}
+          no_log: "{{ nope }}"
+      rescue:
+        - debug: msg=rescued-vars
+    - block:
+        - include_tasks: inc.yml
+          no_log: "{{ nope }}"
+          loop: [1, 2]
+      rescue:
+        - debug: msg=rescued-loop
+    - include_tasks: inc.yml
+      ignore_errors: "{{ nope }}"

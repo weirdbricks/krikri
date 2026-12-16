@@ -97,6 +97,13 @@ describe "divergence transcript" do
       .wont_equal(normalized)
   end
 
+  it "sorts the debugger choice list, whose order real randomizes per process" do
+    first = "'x' is not a valid value for debugger. Must be one of never, always, on_failed\n"
+    second = "'x' is not a valid value for debugger. Must be one of on_failed, never, always\n"
+    Krikri::DivergenceTranscript.normalize(first, "")
+      .must_equal(Krikri::DivergenceTranscript.normalize(second, ""))
+  end
+
   it "sorts a boolean enumeration nested inside a debug dump's JSON string" do
     # A registered failure dumped by a later debug task carries the
     # enumeration inside an escaped JSON string, ending at \" rather

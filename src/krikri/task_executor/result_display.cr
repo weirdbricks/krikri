@@ -1773,14 +1773,15 @@ module Krikri
             emit_no_log_keyword_blocks(source_task, result, msg, loop_item)
             # Real's include_tasks:/include_role: result does keep a
             # "changed" key here (live-verified vs 2.21.6, issue #2922).
-            include_line = source_task.try { |task| {"_include_tasks", "_include_role"}.includes?(task.module_name) } == true
-            changed_field = include_line ? ", \"changed\": false" : ""
+            changed_field = include_statement_changed_field(source_task)
             puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
             puts "...ignoring".colorize(:red) if ignore_errors
             return
           end
           emit_task_error_block(source_task, result, msg, loop_item)
-          puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\", \"changed\": #{changed}}".colorize(:red)
+          # A censored result has no msg, so debug:'s clean drops "changed".
+          changed_field = (module_name || source_task.try(&.module_name)).try(&.ends_with?("debug")) ? "" : ", \"changed\": #{changed}"
+          puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
           puts "...ignoring".colorize(:red) if ignore_errors
           return
         end
@@ -1809,7 +1810,9 @@ module Krikri
           else
             emit_task_error_block(source_task, result, msg, loop_item)
           end
-          changed_field = keyword_failure ? "" : ", \"changed\": #{changed}"
+          changed_field = keyword_failure ? include_statement_changed_field(source_task) : ", \"changed\": #{changed}"
+          # A censored result has no msg, so debug:'s clean drops "changed".
+          changed_field = "" if module_name.try(&.ends_with?("debug"))
           puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
           return
         end
@@ -1930,6 +1933,15 @@ module Krikri
           # this on debug) and keep changed plus the loop bindings in the
           # generic per-item dump below - also live-verified vs 2.19.11.
           puts "failed: [#{host_label}] (item=#{item_label}) => {\"msg\": #{msg.to_json}}".colorize(:red)
+          return
+        end
+        # The callback's _clean_results runs before an item's dump too, so a
+        # debug: item is its msg alone: no loop bindings, no conditional
+        # verdict (live-verified vs 2.21.6, issue #2968).
+        if module_name.try(&.ends_with?("debug"))
+          cleaned = debug_clean_result(result)
+          dumped = result["_ansible_verbose_always"]?.try(&.as_bool) == true ? dump_pretty(cleaned) : ResultDisplay.python_json_dump(cleaned)
+          puts "failed: [#{host_label}] (item=#{item_label}) => #{dumped}".colorize(:red)
           return
         end
         dumped = clean_for_display(result)
@@ -2913,8 +2925,11 @@ module Krikri
     private def self.emit_no_log_invalid_warning(result : JSON::Any) : Nil
       marker = result["_ansible_no_log_keyword_failure"].as_h
       keyword = result["_ansible_keyword_conversion"]?.try(&.as_h?)
-      conversion = marker["conversion"]?.try(&.as_s?) || ""
-      value_origin = keyword.try(&.["origin"]?.try(&.as_s?))
+      emit_no_log_invalid_warning(keyword.try(&.["origin"]?.try(&.as_s?)),
+        marker["conversion"]?.try(&.as_s?) || "")
+    end
+
+    def self.emit_no_log_invalid_warning(value_origin : String?, conversion : String) : Nil
       collapsed = "Invalid no_log value for task, output will be masked."
       cause_msg = "Error processing keyword 'no_log'."
       detail = ErrorBlock.concat_message(cause_msg, conversion)
@@ -2931,6 +2946,14 @@ module Krikri
       if @@warned_texts.add?(warning)
         STDERR.puts warning.colorize(:light_magenta)
       end
+    end
+
+    # A keyword failure stops a module task before it could set "changed",
+    # but real's include_tasks:/include_role:/include_vars: results do keep
+    # the key (live-verified vs 2.21.6, issues #2922 and #2962).
+    private def self.include_statement_changed_field(task : Task?) : String
+      return "" unless task && {"_include_tasks", "_include_role", "_include_vars"}.includes?(task.module_name)
+      ", \"changed\": false"
     end
 
     private def self.emit_assert_that_chain(task : Task, inner : String, index : Int32, loop_item : JSON::Any? = nil, value_cause_origin : String? = nil) : Bool

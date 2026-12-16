@@ -327,6 +327,8 @@ module Krikri
     # issue #2922. Real's _post_validate_debugger refuses it before the
     # task runs.
     property debugger_invalid : String? = nil
+    # Every value-checked keyword this task sees - see InheritedKeyword.
+    property inherited_invalid : Hash(String, InheritedKeyword) = Hash(String, InheritedKeyword).new
     # Block- and task-scope `module_defaults:` - see Play#module_defaults.
     property module_defaults : Hash(String, Hash(String, String)) = Hash(String, Hash(String, String)).new
     # The merged `module_defaults` in force for this task's scope, stamped
@@ -1597,6 +1599,10 @@ module Krikri
     # a keyword-templating failure points its chain at the line that
     # actually wrote the value.
     property inherited_become_origins : Hash(String, {String, Int32, Int32})? = nil
+    # The value-checked keywords written by the play, or by the block/
+    # import_tasks: line whose children are being parsed: real validates an
+    # inherited value on each task that reaches it, never on the writer.
+    property invalid_keywords : Hash(String, InheritedKeyword) = Hash(String, InheritedKeyword).new
     property? gather_facts : Bool
     # Whether the play actually wrote a `gather_facts:` key, as opposed to
     # defaulting to true. Only --gathering explicit needs the distinction:
@@ -2313,6 +2319,13 @@ module Krikri
   #   "invalid_task_attribute_failed" configuration
   # with the Origin at the `static:` key itself. Carries the rendered
   # stderr block for krikri-playbook.cr to print verbatim.
+  # One boolean/choice keyword as a task sees it through the parent chain
+  # (play, block, import line, its own mapping): *value* is the refused
+  # text, or nil when the nearest writer's value is fine and so shadows an
+  # unconvertible one further out. *origin* is the writer's value token,
+  # nil when the task wrote it itself.
+  record InheritedKeyword, value : String?, origin : {String, Int32, Int32}?
+
   class InvalidTaskAttributeError < Exception
     getter render : String
 
@@ -4678,6 +4691,11 @@ module Krikri
       # task and handler that lacks its own become: pick it up while the
       # tasks parse, and its value token labels the chain's lower links.
       play.become_invalid = invalid_bool_keyword_text(yaml["become"]?)
+      if play_hash = yaml.as_h?
+        play.invalid_keywords = layer_invalid_keywords(play.invalid_keywords, play_hash) do |keyword|
+          play_keyword_origin(source_file, source_map, index, keyword)
+        end
+      end
       play.become_expr = yaml.as_h?.try { |task_hash| become_expr(task_hash) }
       if play.become_invalid || play.become_expr
         if origin = play_keyword_origin(source_file, source_map, index, "become")
@@ -5732,6 +5750,10 @@ module Krikri
       saved_become_method = play.become_method
       saved_become_origins = play.inherited_become_origins
       saved_become_invalid = play.become_invalid
+      saved_invalid_keywords = play.invalid_keywords
+      play.invalid_keywords = layer_invalid_keywords(saved_invalid_keywords, hash) do |keyword|
+        keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, keyword)
+      end
       play.become = resolve_become(hash, play)
       if hash["become"]?
         play.become_invalid = invalid_bool_keyword_text(hash["become"]?)
@@ -5753,7 +5775,7 @@ module Krikri
       # leak this import's escalation into every task parsed AFTER it
       # (same reasoning as parse_block_task's own ensure-restore).
       begin
-        imported_tasks = parse_tasks(imported_task_list, play, "task in imported #{resolved_path}", File.dirname(resolved_path), child_known_vars, role_path, playbook_dir, File.expand_path(resolved_path), imported_source_map)
+        imported_tasks = parse_tasks(imported_task_list, play, "task in imported #{resolved_path}", File.dirname(resolved_path), child_known_vars, role_path, playbook_dir, File.expand_path(resolved_path), imported_source_map, handler: handler)
       ensure
         play.become = saved_become
         play.become_expr = saved_become_expr
@@ -5761,6 +5783,7 @@ module Krikri
         play.become_flags = saved_become_flags
         play.become_method = saved_become_method
         play.become_invalid = saved_become_invalid
+        play.invalid_keywords = saved_invalid_keywords
         play.inherited_become_origins = saved_become_origins
       end
 
@@ -6605,6 +6628,7 @@ module Krikri
       # afterwards - so tags: wins over a bad name: on the same task
       # (live-verified vs 2.21.6, issue #2922).
       keyword_prefix = task_source_prefix(source_prefix, index)
+      raise_role_include_handler(task_hash, source_file, source_map, keyword_prefix) if handler && !task_hash.has_key?("block")
       validate_collections_keyword(task_hash, source_file, source_map, keyword_prefix)
       validate_tags_keyword(task_hash, source_file, source_map, keyword_prefix)
       validate_name_keyword(task_hash, source_file, source_map, keyword_prefix)
@@ -7919,6 +7943,28 @@ module Krikri
       end
     end
 
+    ROLE_INCLUDE_ACTIONS = {
+      "include_role", "ansible.builtin.include_role", "ansible.legacy.include_role",
+      "import_role", "ansible.builtin.import_role", "ansible.legacy.import_role",
+    }
+
+    # load_list_of_tasks refuses a role include in any handler list before
+    # IncludeRole.load validates a single keyword, naming the action as
+    # written (also through action:/local_action:). include_tasks: stays
+    # legal there, so it is not part of the set.
+    private def self.raise_role_include_handler(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
+      written = ROLE_INCLUDE_ACTIONS.find { |name| task_hash.has_key?(name) }
+      written ||= {"action", "local_action"}.compact_map do |key|
+        value = task_hash[key]?
+        module_name = value.try(&.as_s?).try(&.split.first?) || value.try(&.as_h?).try(&.["module"]?).try(&.as_s?)
+        module_name if module_name && ROLE_INCLUDE_ACTIONS.includes?(module_name)
+      end.first?
+      return unless written
+
+      message = "Using '#{written}' as a handler is not supported."
+      raise InvalidTaskAttributeError.new(message, origin_error_render(message, source_file, source_map, prefix))
+    end
+
     private def self.directive(task_hash : Hash(YAML::Any, YAML::Any), name : String) : YAML::Any?
       task_hash[name]? || task_hash["ansible.builtin.#{name}"]? || task_hash["ansible.legacy.#{name}"]?
     end
@@ -8850,6 +8896,12 @@ module Krikri
       end
       task.debugger = task_hash["debugger"]?.try { |entry| safe_yaml_to_string(entry).strip }
       task.debugger_invalid = invalid_debugger_value(task_hash["debugger"]?)
+      if play
+        task.inherited_invalid = layer_invalid_keywords(play.invalid_keywords, task_hash) { nil }
+        task.no_log = true if task.inherited_invalid["no_log"]?.try(&.value)
+      else
+        task.inherited_invalid = layer_invalid_keywords(task.inherited_invalid, task_hash) { nil }
+      end
       # `timeout:` - the task's OWN keyword first; unset falls back to the
       # ambient play/block scope (play.task_timeout is temporarily the
       # enclosing block's value while its children parse - see
@@ -11036,6 +11088,10 @@ module Krikri
       saved_become_method = play.become_method
       saved_become_origins = play.inherited_become_origins
       saved_become_invalid = play.become_invalid
+      saved_invalid_keywords = play.invalid_keywords
+      play.invalid_keywords = layer_invalid_keywords(saved_invalid_keywords, task_hash) do |keyword|
+        keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, keyword)
+      end
       play.become = resolve_become(task_hash, play)
       if task_hash["become"]?
         play.become_invalid = invalid_bool_keyword_text(task_hash["become"]?)
@@ -11202,6 +11258,7 @@ module Krikri
         play.port_invalid = saved_port_invalid
         play.port_origin = saved_port_origin
         play.become_invalid = saved_become_invalid
+        play.invalid_keywords = saved_invalid_keywords
         play.inherited_become_origins = saved_become_origins
         play.check_mode = saved_check_mode
         play.check_mode_expr = saved_check_mode_expr
@@ -14371,6 +14428,29 @@ module Krikri
     # so krikri renders one fixed order.
     DEBUGGER_CHOICES      = ["on_unreachable", "always", "never", "on_skipped", "on_failed"]
     DEBUGGER_CHOICES_TEXT = "on_unreachable, always, never, on_skipped, on_failed"
+
+    VALUE_CHECKED_KEYWORDS = {
+      "no_log", "check_mode", "diff", "run_once", "ignore_errors",
+      "ignore_unreachable", "any_errors_fatal", "debugger",
+    }
+
+    private def self.layer_invalid_keywords(outer : Hash(String, InheritedKeyword), hash : Hash(YAML::Any, YAML::Any), & : String -> {String, Int32, Int32}?) : Hash(String, InheritedKeyword)
+      layered = outer
+      VALUE_CHECKED_KEYWORDS.each do |keyword|
+        next unless written = hash[keyword]?
+        value = case keyword
+                when "debugger"
+                  invalid_debugger_value(written)
+                when "no_log", "ignore_errors", "ignore_unreachable"
+                  invalid_bool_keyword_repr(written)
+                else
+                  invalid_bool_keyword_text(written)
+                end
+        layered = layered.dup if layered.same?(outer)
+        layered[keyword] = InheritedKeyword.new(value, value ? yield(keyword) : nil)
+      end
+      layered
+    end
 
     private def self.invalid_debugger_value(yaml : YAML::Any?) : String?
       return nil unless yaml

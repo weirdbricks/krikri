@@ -1,0 +1,8 @@
+[ERROR]: Using 'include_role' as a handler is not supported.
+Origin: <WORK>/playbook.yml:7:7
+
+5       notify: h
+6   handlers:
+7     - name: h
+        ^ column 7
+

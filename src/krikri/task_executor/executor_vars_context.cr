@@ -3349,13 +3349,14 @@ module Krikri
       # value (`update_result_no_log` also masks and warns for it), so an
       # unconvertible literal there beats check_mode/diff/become/port and
       # every Task attribute (live-verified vs 2.21.6, issue #2922).
-      if raw = task.no_log_invalid
+      inherited = task.inherited_invalid
+      if raw = task.no_log_invalid || inherited["no_log"]?.try(&.value)
         return NoLogKeywordError.new(raw)
       end
-      if raw = task.check_mode_invalid
+      if raw = task.check_mode_invalid || inherited["check_mode"]?.try(&.value)
         return KeywordBooleanError.new("check_mode", raw)
       end
-      if raw = task.diff_mode_invalid
+      if raw = task.diff_mode_invalid || inherited["diff"]?.try(&.value)
         return KeywordBooleanError.new("diff", raw)
       end
       # Templated check_mode:/diff: failures are PlayContext post-validation
@@ -3396,18 +3397,21 @@ module Krikri
       # (issue #2922).
       # run_once: is post-validated the same way, whether the task wrote
       # the value or inherited it from the play (issue #1444).
-      if raw = task.run_once_invalid
+      if raw = task.run_once_invalid || inherited["run_once"]?.try(&.value)
         return KeywordBooleanError.new("run_once", raw)
       end
-      if raw = task.ignore_errors_invalid
+      if raw = task.ignore_errors_invalid || inherited["ignore_errors"]?.try(&.value)
         return KeywordBoolReprError.new("ignore_errors", raw)
+      end
+      if raw = inherited["ignore_unreachable"]?.try(&.value)
+        return KeywordBoolReprError.new("ignore_unreachable", raw)
       end
       # any_errors_fatal: too - play-level values reach every task AND
       # handler, and each one fails as it runs (issue #1465). It sits after
       # run_once: in real's fattribute order (live-verified vs 2.21.6:
       # `any_errors_fatal: kpg-maybe` beside an inherited invalid
       # `run_once:` reports run_once).
-      if raw = task.any_errors_fatal_invalid
+      if raw = task.any_errors_fatal_invalid || inherited["any_errors_fatal"]?.try(&.value)
         return KeywordBooleanError.new("any_errors_fatal", raw)
       end
       # timeout: is an int() conversion (issue #2922) and debugger: a
@@ -3416,7 +3420,7 @@ module Krikri
       if raw = task.timeout_invalid
         return KeywordIntReprError.new("timeout", raw)
       end
-      if raw = task.debugger_invalid
+      if raw = task.debugger_invalid || inherited["debugger"]?.try(&.value)
         return KeywordChoicesError.new("debugger", raw, PlaybookParser::DEBUGGER_CHOICES_TEXT)
       end
       # Everything above rides PlayContext/Task post_validate, which real
@@ -4131,7 +4135,7 @@ module Krikri
       # A LITERAL value boolean() refuses fails the same post-validation
       # (issue #2922); real's update_result_no_log masks the result and
       # warns about it first.
-      if raw = task.no_log_invalid
+      if raw = task.no_log_invalid || task.inherited_invalid["no_log"]?.try(&.value)
         return NoLogKeywordError.new(raw)
       end
       expr = task.no_log_expr
@@ -4155,6 +4159,22 @@ module Krikri
       expr = task.ignore_errors_expr
       return nil unless expr
       keyword_template_undefined_error("ignore_errors", expr, vars_context)
+    end
+
+    # An include/import statement is a real task to ansible: every keyword
+    # is post-validated after its when: and before the file or role loads,
+    # so it needs the same three probes a module task runs, not only the
+    # literal-value one (issue #2962). Returns the statement's failed result.
+    private def include_keyword_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      if error = boolean_keyword_invalid_error(task, host, vars_context)
+        return keyword_failure_json(error, task)
+      end
+      if error = no_log_keyword_error(task, vars_context)
+        return no_log_keyword_failure_json(task, error)
+      end
+      if error = ignore_errors_keyword_undefined_error(task, vars_context)
+        keyword_failure_json(error, task)
+      end
     end
 
     # Ansible's keyword post-validation, shared by every templated task
@@ -5917,7 +5937,7 @@ module Krikri
         path, line, column = origin
         return ErrorBlock.origin_context(path, line, column)
       end
-      if inherited = task.inherited_become_origins.try(&.[keyword]?)
+      if inherited = task.inherited_invalid[keyword]?.try(&.origin) || task.inherited_become_origins.try(&.[keyword]?)
         path, line, column = inherited
         return ErrorBlock.origin_context(path, line, column)
       end

@@ -5853,6 +5853,22 @@ module Krikri
 
     # Register task result as a variable
     private def register_result(host : Host, register_name : String, result : JSON::Any) : Nil
+      registered = exported_result(result)
+      store_registered_var(host, register_name, registered)
+      # Write-time unsafe marking - the per-task context build marks these
+      # stores too, but a host that never executes again would otherwise
+      # never get its write marked, and a cross-host hostvars read of this
+      # result would re-render its text on the reading host (see
+      # VarSubstitutor.add_resolved_var_name's comment).
+      UnsafeValues.mark_value(registered)
+      VarSubstitutor.add_resolved_var_name(host.name, register_name)
+      @hv_generation += 1
+    end
+
+    # A task result as the play gets to see it, through register: and
+    # through rescue:'s ansible_failed_result alike (both are ansible's
+    # one exported form of the result).
+    private def exported_result(result : JSON::Any) : JSON::Any
       # Strip private `_ansible_*` result keys before register: -
       # Ansible never lets them through (live-verified: assert:'s own
       # `_ansible_verbose_always` is absent from the registered var), and
@@ -5937,16 +5953,7 @@ module Krikri
       # the same slot apply_failed_key_order occupies for the 2.19-era
       # module-order restore, whose tail this partition now wraps.
       ResultShape.normalize_registered!(result_hash)
-      registered = with_command_lines_augmented(JSON::Any.new(result_hash), omit_command_lines: omit_command_lines)
-      store_registered_var(host, register_name, registered)
-      # Write-time unsafe marking - the per-task context build marks these
-      # stores too, but a host that never executes again would otherwise
-      # never get its write marked, and a cross-host hostvars read of this
-      # result would re-render its text on the reading host (see
-      # VarSubstitutor.add_resolved_var_name's comment).
-      UnsafeValues.mark_value(registered)
-      VarSubstitutor.add_resolved_var_name(host.name, register_name)
-      @hv_generation += 1
+      with_command_lines_augmented(JSON::Any.new(result_hash), omit_command_lines: omit_command_lines)
     end
 
     # Applies the real key order a controller-side action failure's

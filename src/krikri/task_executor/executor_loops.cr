@@ -3660,6 +3660,8 @@ module Krikri
         end
 
         result_hash = result.as_h.dup
+        # Each failed item keeps its own exception placeholder in results[].
+        backfill_failure_exception(result_hash, suppress: result_hash.has_key?("_ansible_no_exception_backfill"))
         # Same private-key strip register_result does - a looped task's
         # per-item results land in the registered aggregate, and
         # Ansible never exposes `_ansible_*` keys there.
@@ -3889,7 +3891,13 @@ module Krikri
           # ...ignoring line. Both are default-callback output - the
           # oneline callback's aggregate line below already carries the
           # failure.
-          if any_when_failed && !Krikri::Oneline.enabled?
+          # The same _clean_results strips `results` off a debug: loop's
+          # aggregate, so the callback no longer treats it as a loop result
+          # and prints its fatal line, whatever failed the item.
+          # A censored (no_log:) aggregate has no msg to clean down to, so it
+          # keeps `results` and prints no fatal line.
+          debug_aggregate = any_failed && debug_module?(task) && !resolve_task_no_log(task, base_vars_context)
+          if (any_when_failed || debug_aggregate) && !Krikri::Oneline.enabled?
             # The task-level fatal closing a loop with a when:-failed
             # item carries the delegated label too (CallbackBase.
             # host_label reads the task keyword).
@@ -3951,7 +3959,12 @@ module Krikri
         end
       end
 
-      halt_if_failed(task, host, any_failed && !any_unreachable, ignore_errors: loop_ignore_errors)
+      # The aggregate is what rescue: reads as ansible_failed_result. It is
+      # not one failed module's result, so it takes no exception placeholder.
+      # A copy, since register: already holds this very hash.
+      failed_aggregate = aggregate.dup
+      failed_aggregate["_ansible_no_exception_backfill"] = JSON::Any.new(true)
+      halt_if_failed(task, host, any_failed && !any_unreachable, JSON::Any.new(failed_aggregate), ignore_errors: loop_ignore_errors)
     end
 
     # The msg real gives an SSH-level unreachable loop item: the task-level

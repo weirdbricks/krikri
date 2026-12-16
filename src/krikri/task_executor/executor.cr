@@ -152,6 +152,7 @@ module Krikri
     # Per-host play-level `port:` values the implicit Gathering Facts task's
     # int conversion refuses, for the same report shape.
     @facts_port_failures = {} of String => String
+    @facts_keyword_value_failures = {} of String => {TaskKeywordError, InheritedKeyword}
     # Per-host unresolvable fact-module names from the gather_facts
     # action's FACTS_MODULES resolution (issue #2898): the report prints
     # real's collapsed "The module <name> was not found in configured
@@ -664,6 +665,9 @@ module Krikri
       @play_become_keyword_origins = Hash(String, {String, Int32, Int32}).new,
       # See Play#debugger.
       @debugger : String? = nil,
+      # See Play#invalid_keywords: the implicit Gathering Facts task
+      # inherits the play's own values and fails on them like any task.
+      @play_invalid_keywords = Hash(String, InheritedKeyword).new,
       # The playbook FILE path (not just #playbook_dir) - Ansible's
       # task-arg templating failures embed the offending task's source
       # location from the playbook YAML (see
