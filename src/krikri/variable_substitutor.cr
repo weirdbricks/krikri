@@ -345,7 +345,7 @@ module Krikri
     # inofix.yapkg's `yapkg_names` value under `when: yapkg_names is
     # iterable`).
     def self.operand_type_message?(message : String) : Bool
-      message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary )/)
+      message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary |argument of type )/)
     end
 
     def template_text : String

@@ -3,6 +3,7 @@ require "./ansible_config"
 require "./python_re_error"
 require "./attribute_miss_wording"
 require "./unsafe_values"
+require "./test_precedence"
 require "./plugin_failure"
 require "krikri-jinja/krikri_jinja"
 require "./jinja_host_context"
@@ -1411,6 +1412,10 @@ module Krikri
         end
       end
 
+      if TestPrecedence.nested?(condition)
+        return evaluate_nested_test(condition, vars, strict)
+      end
+
       # Handle comparison operators.
       #
       # Each candidate is routed on a TOKEN-level occurrence only
@@ -1943,6 +1948,32 @@ module Krikri
 
       # Handle bare variable (truthiness check)
       evaluate_truthiness(condition, vars, strict, raise_undefined, python_truthiness)
+    end
+
+    # The engine's value for an expression with a test nested inside another
+    # operator, failing the way ansible does when the operands do not fit.
+    def self.nested_test_value(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+      VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
+    rescue e : KrikriJinja::TemplateError
+      message = TestPrecedence.python_type_error(e.raw_message)
+      raise UndefinedVariableError.new(message) if e.kind == KrikriJinja::ErrorKind::Undefined
+      raise RenderExpressionError.new(message)
+    end
+
+    private def self.evaluate_nested_test(condition : String, vars : Hash(String, JSON::Any), strict : Bool) : Bool
+      value = nested_test_value(condition, vars).try(&.raw)
+      return value if value.is_a?(Bool)
+
+      truthy, type = case value
+                     when String then {!value.empty?, "str"}
+                     when Int    then {value != 0, "int"}
+                     when Float  then {value != 0, "float"}
+                     when Array  then {!value.empty?, "list"}
+                     when Hash   then {!value.empty?, "dict"}
+                     else             {false, "NoneType"}
+                     end
+      raise ConditionalBooleanError.for_result(truthy, type) if strict && !allow_broken_conditionals?
+      truthy
     end
 
     # If *expr* is entirely wrapped in one matching pair of outer parens

@@ -1,0 +1,95 @@
+# Issue #2963: `is` tests bind tighter than the operator around them
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: a
+    y: abc
+  tasks:
+    - name: msg 0
+      debug:
+        msg: "{{ 'a' + 'b' is string }}"
+      ignore_errors: true
+    - name: msg 1
+      debug:
+        msg: "{{ x in ['a'] is defined }}"
+      ignore_errors: true
+    - name: msg 2
+      debug:
+        msg: "{{ x not in ['a'] is defined }}"
+      ignore_errors: true
+    - name: msg 3
+      debug:
+        msg: "{{ [1] + [2] is sequence }}"
+      ignore_errors: true
+    - name: msg 4
+      debug:
+        msg: "{{ x in y is string }}"
+      ignore_errors: true
+    - name: msg 5
+      debug:
+        msg: "{{ x == 'a' is string }}"
+      ignore_errors: true
+    - name: msg 6
+      debug:
+        msg: "{{ x != 'a' is string }}"
+      ignore_errors: true
+    - name: msg 7
+      debug:
+        msg: "{{ 1 + 2 is number }}"
+      ignore_errors: true
+    - name: msg 8
+      debug:
+        msg: "{{ 'a' ~ 'b' is string }}"
+      ignore_errors: true
+    - name: msg 9
+      debug:
+        msg: "{{ x == y is not defined }}"
+      ignore_errors: true
+    - name: msg 10
+      debug:
+        msg: "{{ 1 < 2 is number }}"
+      ignore_errors: true
+    - name: msg 11
+      debug:
+        msg: "{{ x is string == true }}"
+      ignore_errors: true
+    - name: msg 12
+      debug:
+        msg: "{{ x is defined | ternary('y', 'n') }}"
+      ignore_errors: true
+    - name: when 0
+      debug:
+        msg: ran
+      when: "'a' + 'b' is string"
+      ignore_errors: true
+    - name: when 1
+      debug:
+        msg: ran
+      when: "x in ['a'] is defined"
+      ignore_errors: true
+    - name: when 2
+      debug:
+        msg: ran
+      when: "x == 'a' is string"
+      ignore_errors: true
+    - name: when 3
+      debug:
+        msg: ran
+      when: "x != 'a' is string"
+      ignore_errors: true
+    - name: when 4
+      debug:
+        msg: ran
+      when: "x == y is not defined"
+      ignore_errors: true
+    - name: when 5
+      debug:
+        msg: ran
+      when: "1 < 2 is number"
+      ignore_errors: true
+    - name: when 6
+      debug:
+        msg: ran
+      when: "x is string == true"
+      ignore_errors: true
