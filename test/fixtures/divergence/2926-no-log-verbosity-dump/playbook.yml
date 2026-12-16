@@ -1,0 +1,17 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg=hi
+      no_log: true
+    - command: /bin/true
+      no_log: true
+    - command: /bin/true
+      loop: [1, 2]
+      no_log: true
+    - command: /bin/true
+      when: false
+      no_log: true
+    - command: /bin/true
+      loop: [1]
+      when: false
+      no_log: true

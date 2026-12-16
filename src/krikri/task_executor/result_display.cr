@@ -130,6 +130,19 @@ module Krikri
 
   # ResultDisplay - Handles displaying task results and diffs
   module ResultDisplay
+    NO_LOG_CENSORED_MESSAGE = "the output has been hidden due to the fact that 'no_log: true' was specified for this result"
+
+    # Ansible's callback censors a no_log result to this fixed payload
+    # before dumping it at -v and above. `changed` is preserved only when
+    # the source result carried one (debug's action result does not, so
+    # its censored ok/skip dump omits the key - live-verified vs 2.21.6).
+    def self.no_log_censored_suffix(changed : Bool?) : String
+      return "" unless RunOptions.verbosity >= 1
+      dump = {"censored" => JSON::Any.new(NO_LOG_CENSORED_MESSAGE)} of String => JSON::Any
+      dump["changed"] = JSON::Any.new(changed) unless changed.nil?
+      " => #{ResultDisplay.dump_suffix(JSON::Any.new(dump))}"
+    end
+
     # ansible-playbook -v and above append a small JSON dump to every
     # "skipping:" line. A when:-false skip carries the RAW when: condition
     # under "false_condition" (a literal YAML false stays an unquoted
@@ -137,7 +150,8 @@ module Krikri
     # skip adds the item; a fully-skipped loop's trailing line carries
     # {"msg": "All items skipped"} (live-verified vs 2.19.11). Default
     # verbosity prints no dump at all.
-    def self.skip_line_suffix(when_text : String? = nil, item : JSON::Any? = nil, all_skipped : Bool = false) : String
+    def self.skip_line_suffix(when_text : String? = nil, item : JSON::Any? = nil, all_skipped : Bool = false, no_log : Bool = false) : String
+      return ResultDisplay.no_log_censored_suffix(nil) if no_log
       return "" unless RunOptions.verbosity >= 1
       dump = if all_skipped
                {"changed" => JSON::Any.new(false), "msg" => JSON::Any.new("All items skipped")} of String => JSON::Any
@@ -161,7 +175,8 @@ module Krikri
     # shape - {"skipped_reason": "No items in the list"} - distinct from
     # both the false_condition skip and the All items skipped aggregate
     # (live-verified vs 2.19.11).
-    def self.skip_line_suffix_empty_loop : String
+    def self.skip_line_suffix_empty_loop(no_log : Bool = false, has_changed : Bool = true) : String
+      return ResultDisplay.no_log_censored_suffix(has_changed ? false : nil) if no_log
       return "" unless RunOptions.verbosity >= 1
       dump = {"skipped_reason" => JSON::Any.new("No items in the list")} of String => JSON::Any
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(dump))}"
@@ -172,7 +187,8 @@ module Krikri
     # changed (every module EXCEPT debug does - a skipped debug item's
     # displayed dump is just {false_condition, item}, live-verified vs
     # 2.19.11 across debug/fail/set_fact/assert/file/command/include_*).
-    def self.skip_line_suffix_all_skipped(changed : Bool = true) : String
+    def self.skip_line_suffix_all_skipped(changed : Bool = true, no_log : Bool = false) : String
+      return ResultDisplay.no_log_censored_suffix(changed ? false : nil) if no_log
       return "" unless RunOptions.verbosity >= 1
       dump = {"msg" => JSON::Any.new("All items skipped")} of String => JSON::Any
       dump["changed"] = JSON::Any.new(false) if changed
@@ -311,7 +327,8 @@ module Krikri
     # result every other module gets (live-verified vs 2.19.11 across
     # debug/fail/set_fact/assert/file/command/include_tasks/include_role,
     # with and without loop_control.loop_var/index_var).
-    def self.skip_line_suffix_debug(when_text : String?, item : JSON::Any, idx : Int32, loop_var : String?, index_var : String?) : String
+    def self.skip_line_suffix_debug(when_text : String?, item : JSON::Any, idx : Int32, loop_var : String?, index_var : String?, no_log : Bool = false) : String
+      return ResultDisplay.no_log_censored_suffix(nil) if no_log
       return "" unless RunOptions.verbosity >= 1
       dump = {} of String => JSON::Any
       if when_text
@@ -362,8 +379,15 @@ module Krikri
     # shows at -vvv; live-verified vs 2.19.11). A looped skip's dump
     # additionally carries ansible_loop_var + the item, same as ok/changed
     # loop dumps, plus loop_control.index_var's pair.
-    def self.skip_result_suffix(result : JSON::Any, item : JSON::Any? = nil, loop_var_name : String? = nil, index_var_name : String? = nil, index : Int32? = nil, module_name : String? = nil) : String
+    def self.skip_result_suffix(result : JSON::Any, item : JSON::Any? = nil, loop_var_name : String? = nil, index_var_name : String? = nil, index : Int32? = nil, module_name : String? = nil, no_log : Bool = false) : String
       return "" unless RunOptions.verbosity >= 1
+      if no_log
+        if module_name.try { |name| name.split(".").last == "debug" }
+          return ResultDisplay.no_log_censored_suffix(nil)
+        end
+        changed = result.as_h?.try(&.has_key?("changed")) ? Krikri.result_changed_flag(result) : false
+        return ResultDisplay.no_log_censored_suffix(changed)
+      end
       top = result.as_h
       return "" if top.empty?
       cleaned = if module_name.try { |name| name.split(".").last == "debug" }
@@ -1717,11 +1741,10 @@ module Krikri
         result = JSON::Any.new(top.reject("warnings", "invocation", "_ansible_core_deprecations", "_ansible_pause_console"))
       end
 
-      # no_log: print the status line and NOTHING else - no msg, no
-      # stdout, no diff. ansible-playbook shows exactly `changed: [host]`
-      # / `ok: [host]` for such a task and leaks nothing even under -v
-      # (verified against 2.19.4), so the result dump is censored before
-      # any other branch below can print part of it.
+      # no_log: the result dump is censored before any other branch below
+      # can print part of it. Successful results print the status line bare
+      # at default verbosity and the censored payload at -v and above
+      # (live-verified vs 2.21.6, issue #2926).
       if no_log
         # A failed no_log task still gets its `[ERROR]: Task failed:` block
         # above the censored fatal line: ansible's no_log censors the
@@ -1773,7 +1796,8 @@ module Krikri
           return
         end
         suffix_only = item_label ? " => (item=(censored due to no_log))" : ""
-        puts "#{status_only}: [#{host_label}]#{suffix_only}"
+        debug_task = (module_name || source_task.try(&.module_name)).try { |name| name.split(".").last == "debug" } == true
+        puts "#{status_only}: [#{host_label}]#{suffix_only}#{ResultDisplay.no_log_censored_suffix(debug_task ? nil : changed)}"
         return
       end
 

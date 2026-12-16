@@ -4035,6 +4035,18 @@ module Krikri
       ConditionalEvaluator.evaluate(rendered, vars) rescue task.no_log?
     end
 
+    # A when:-skipped result is recorded before ansible post-validates
+    # no_log:, so its callback-visible payload is censored on the RAW
+    # value: a quoted "false" or any templated string still hides the dump
+    # even when it resolves false (live-verified vs 2.21.6, issue #1088's
+    # raw-truthy rule).
+    private def skipped_no_log?(task : Task, vars_context : Hash(String, JSON::Any)? = nil) : Bool
+      # Resolve first, unconditionally: rendering the template is what emits
+      # the `| bool` deprecation, which must fire even for a raw-truthy string.
+      resolved = resolve_task_no_log(task, vars_context)
+      task.no_log_raw_truthy? || resolved
+    end
+
     # The `(item=...)` label real's default callback prints for a skipped
     # loop item, when that label is NOT the item's own rendering - nil when
     # the caller must render it normally. A when:-false skip is recorded

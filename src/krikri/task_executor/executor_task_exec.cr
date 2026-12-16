@@ -2191,7 +2191,7 @@ module Krikri
         # and held deprecation blocks after those.
         ResultDisplay.emit_result_warnings(result)
         ResultDisplay.flush_task_deprecation_capture_for_display
-        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result, module_name: task.module_name)).colorize(:cyan)
+        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result, module_name: task.module_name, no_log: resolve_task_no_log(task, vars_context))).colorize(:cyan)
         @results[host.name]["skipped"] += 1
         debug_if_requested(task, host, result)
         return
@@ -2391,7 +2391,8 @@ module Krikri
           # block's own condition is handed over explicitly.
           warn_meta_when_unsupported(nested_task, inherited_when)
           unless meta_ignores_when?(nested_task)
-            puts Krikri::Oneline.skip_line(connection_host, meta_skip_dump(nested_task, host)).colorize(:cyan)
+            meta_dump = skipped_no_log?(nested_task) ? Krikri::ResultDisplay.no_log_censored_suffix(false) : meta_skip_dump(nested_task, host)
+            puts Krikri::Oneline.skip_line(connection_host, meta_dump).colorize(:cyan)
           end
         else
           # Real templates a skipped task's no_log: too (ansible-core
@@ -2401,10 +2402,12 @@ module Krikri
           # }}"` under when: false emits the bool-filter deprecation line
           # before the skipping line). Only the templated form needs this
           # probe; a literal no_log raises nothing.
-          if nested_task.no_log_expr
-            resolve_task_no_log(nested_task, build_vars_context(nested_task, host, include_legacy_ssh_aliases: false))
-          end
-          puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(nested_task, host, inherited_when)).colorize(:cyan)
+          nested_no_log = if nested_task.no_log_expr
+                            skipped_no_log?(nested_task, build_vars_context(nested_task, host, include_legacy_ssh_aliases: false))
+                          else
+                            skipped_no_log?(nested_task)
+                          end
+          puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(nested_task, host, inherited_when, no_log: nested_no_log)).colorize(:cyan)
         end
         # A skipped meta: task (e.g. a named meta: flush_handlers inside
         # a when:-false block) prints its "skipping:" line but is NOT
@@ -2472,10 +2475,11 @@ module Krikri
         # failed, but the inherited when: is False anyway, so the task is
         # skipped - one line, like a non-looped child.
         on_conditional.try &.call
-        puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when)).colorize(:cyan)
+        puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when, no_log: skipped_no_log?(task))).colorize(:cyan)
         return SkippedLoopedOutcome::FlatSkip
       end
       loop_vars_context = loop_source_vars_context(task, host, vars_context)
+      task_skipped_no_log = skipped_no_log?(task, vars_context)
       loop_shared_sub = task.loop_fileglob || task.loop_file ? VarSubstitutor.new(vars: loop_vars_context, host_name: host.name) : nil
       loop_items = begin
         # The child's inherited clause is already False, and real prepends it
@@ -2514,12 +2518,12 @@ module Krikri
         # through to _execute() and the conditional IS evaluated - then the
         # deferred loop error is dropped because the when: verdict is False.
         on_conditional.try &.call
-        puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when)).colorize(:cyan)
+        puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when, no_log: task_skipped_no_log)).colorize(:cyan)
         return SkippedLoopedOutcome::FlatSkip
       end
 
       if loop_items.empty?
-        puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop).colorize(:cyan)
+        puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop(no_log: task_skipped_no_log, has_changed: !debug_module?(task))).colorize(:cyan)
         register_skipped_loop_aggregate(task, host, [] of JSON::Any, inherited_when)
         return SkippedLoopedOutcome::Registered
       end
@@ -2549,7 +2553,7 @@ module Krikri
       end
       if rendered_items.nil?
         on_conditional.try &.call
-        puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when)).colorize(:cyan)
+        puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when, no_log: task_skipped_no_log)).colorize(:cyan)
         return SkippedLoopedOutcome::FlatSkip
       end
       # Same one-level flatten the executed loop applies (executor_loops).
@@ -2561,7 +2565,7 @@ module Krikri
       if task.loop_items_needs_flatten?
         rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
         if rendered_items.empty?
-          puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop).colorize(:cyan)
+          puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop(no_log: task_skipped_no_log, has_changed: !debug_module?(task))).colorize(:cyan)
           register_skipped_loop_aggregate(task, host, [] of JSON::Any, inherited_when)
           return SkippedLoopedOutcome::Registered
         end
@@ -2589,6 +2593,7 @@ module Krikri
       # the item result too (see #skipped_loop_item_censored_label), which
       # likewise skips the label.
       rendered_items.each_with_index do |item, idx|
+        item_no_log = task.no_log_raw_truthy? || resolve_loop_item_no_log(task, item, idx, rendered_items, vars_context, host)
         censored = skipped_loop_item_censored_label(task, vars_context)
         # Real labels the item it is about to display, and that render reads
         # a member ansible tagged as a deprecated fact's own value - so the
@@ -2598,7 +2603,7 @@ module Krikri
         # and real still warned).
         emit_loop_item_label_fact_deprecation(task, loop_item_tagged_paths(task, host, idx, tagged_item_paths), vars_context) unless censored
         shown = censored || loop_item_display_label(task, item, idx, rendered_items, label_base_context, host)
-        suffix = skipped_loop_item_suffix_for(task, inherited_when, item, idx)
+        suffix = skipped_loop_item_suffix_for(task, inherited_when, item, idx, no_log: item_no_log)
         unless Krikri::Oneline.enabled?
           puts "skipping: [#{connection_host}] => (item=#{shown}) #{suffix}".colorize(:cyan)
         end
@@ -2607,7 +2612,7 @@ module Krikri
       # all-items-skipped aggregate, same as the executed loop path's
       # executed_count == 0 branch. Real's dump only carries "changed":
       # false for non-debug modules (see skip_line_suffix_all_skipped).
-      puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_all_skipped(changed: !is_debug)).colorize(:cyan)
+      puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_all_skipped(changed: !is_debug, no_log: task_skipped_no_log)).colorize(:cyan)
       register_skipped_loop_aggregate(task, host, rendered_items, inherited_when)
       SkippedLoopedOutcome::Registered
     end
@@ -2657,7 +2662,10 @@ module Krikri
     # *index_var_name*/*index* are the caller's loop position, when it has
     # one: real's per-item export adds loop_control.index_var's pair, which
     # starts with ansible_index_var (live-verified vs 2.21.6).
-    private def skipped_line_suffix_for(task : Task, host : Host, inherited_when : String?, item : JSON::Any? = nil, index_var_name : String? = nil, index : Int32? = nil) : String
+    private def skipped_line_suffix_for(task : Task, host : Host, inherited_when : String?, item : JSON::Any? = nil, index_var_name : String? = nil, index : Int32? = nil, no_log : Bool = false) : String
+      if no_log
+        return Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(task) ? nil : false)
+      end
       if task.module_name == "_meta"
         meta_skip_dump(task, host)
       elsif debug_module?(task)
@@ -2814,7 +2822,10 @@ module Krikri
     # loop_item_skip_result, minus the private flags skip_result_suffix
     # strips). Shared by the skipped-block printer and the executed
     # loop's own aggregation.
-    private def skipped_loop_item_suffix_for(task : Task, when_text : String?, item : JSON::Any, idx : Int32) : String
+    private def skipped_loop_item_suffix_for(task : Task, when_text : String?, item : JSON::Any, idx : Int32, no_log : Bool = false) : String
+      if no_log
+        return Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(task) ? nil : false)
+      end
       if debug_module?(task)
         Krikri::ResultDisplay.skip_line_suffix_debug(when_text, item, idx, task.loop_var, task.index_var)
       else

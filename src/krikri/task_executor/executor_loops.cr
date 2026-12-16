@@ -2838,7 +2838,7 @@ module Krikri
             # flow above so the "skipping:" line prints from
             # finish_looped_task in iteration order.
             if result.nil? && task.unavailable_module && python_module_source_for(task).nil?
-              perform_skip(task, host, item_label, defer_stats: true, defer_display: true, item: item)
+              perform_skip(task, host, item_label, defer_stats: true, defer_display: true, item: item, vars_context: vars_context)
               skipped_items[idx] = SkippedLoopItem.new(item_label, nil)
               next nil
             end
@@ -3434,6 +3434,7 @@ module Krikri
           ResultDisplay.flush_task_deprecation_capture_for_display
           connection_host = host.name
           shown = skipped_loop_item_censored_label(task, base_vars_context) || skipped.label
+          item_no_log = task.no_log_raw_truthy? || resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
           # Same module-keyed -v dump rule the skipped-block printer uses
           # (see skipped_loop_item_suffix_for): debug shows the short
           # {false_condition, item} dump, everything else the full cleaned
@@ -3444,7 +3445,7 @@ module Krikri
           # prints nothing when exporting the item result raises (the
           # `displayed` verdict above, issue #2378).
           unless Krikri::Oneline.enabled? || !item_displayed
-            puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx)}".colorize(:cyan)
+            puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx, no_log: item_no_log)}".colorize(:cyan)
           end
           # Real records EVERY iterated item in the registered `results`,
           # the when:-false ones included - dropping them left a later
@@ -3507,9 +3508,10 @@ module Krikri
           connection_host = host.name
           # no_log censors the loop item on the skipping line too (Ansible prints `(item=(censored due to no_log))` - the item
           # can itself be the secret)
-          item_shown = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host) ? "(censored due to no_log)" : item_label
+          item_no_log = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
+          item_shown = item_no_log ? "(censored due to no_log)" : item_label
           unless Krikri::Oneline.enabled?
-            puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_var, module_name: task.module_name)}".colorize(:cyan)
+            puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_var, module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
           end
         else
           executed_count += 1
@@ -3788,10 +3790,11 @@ module Krikri
         # "changed": false. An empty loop source (0 items, so nothing was
         # ever skipped by condition) gets the distinct "No items in the
         # list" dump instead (live-verified vs 2.19.11).
+        trailing_no_log = skipped_no_log?(task, base_vars_context)
         trailing_suffix = if all_skipped
-                            Krikri::ResultDisplay.skip_line_suffix_all_skipped(changed: !debug_module?(task))
+                            Krikri::ResultDisplay.skip_line_suffix_all_skipped(changed: !debug_module?(task), no_log: trailing_no_log)
                           elsif loop_items.empty?
-                            Krikri::ResultDisplay.skip_line_suffix_empty_loop
+                            Krikri::ResultDisplay.skip_line_suffix_empty_loop(no_log: trailing_no_log, has_changed: !debug_module?(task))
                           else
                             ""
                           end
@@ -4714,7 +4717,7 @@ module Krikri
       # to the fatal display below, exactly like real.
       if result["skipped"]?.try(&.as_bool) == true && !Krikri.result_failed_flag(result)
         ResultDisplay.flush_task_deprecation_capture_for_display
-        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result)).colorize(:cyan)
+        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result, module_name: task.module_name, no_log: resolve_task_no_log(task, vars_context))).colorize(:cyan)
         @results[host.name]["skipped"] += 1
         return
       end

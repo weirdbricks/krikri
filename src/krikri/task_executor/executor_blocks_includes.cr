@@ -247,17 +247,18 @@ module Krikri
         # host's live vars so a defined falsy no_log still prints normally;
         # a context that cannot be built keeps the line rather than
         # guessing, since a wrongly dropped line loses output real shows.
-        dropped = begin
-          skipped_result_callback_dropped?(task, item_level: false, vars_context: build_vars_context(task, host))
+        vars_context = begin
+          build_vars_context(task, host)
         rescue VariableSubstitutor::FilterEngine::UnknownFilterError
-          false
+          nil
         end
+        dropped = vars_context ? skipped_result_callback_dropped?(task, item_level: false, vars_context: vars_context) : false
         # Real's callback dumps a skipped include's cleaned result at -v
         # like any other module's, so it takes the same module-keyed suffix
         # rule as the general task path (issue #2894).
         unless dropped
           puts Krikri::Oneline.skip_line(host.name,
-            skipped_line_suffix_for(task, host, skip_conditions[host.name]?)).colorize(:cyan)
+            skipped_line_suffix_for(task, host, skip_conditions[host.name]?, no_log: skipped_no_log?(task, vars_context))).colorize(:cyan)
         end
         @results[host.name]["skipped"] += 1
         # A skipped include still registers its skip result (issue #888):
@@ -1502,7 +1503,7 @@ module Krikri
           # (same shape as the looped-task path's executed_count == 0
           # branch). linux-system-roles.storage's set_vars.yml hits this
           # when none of its four candidate vars files exist.
-          puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix_all_skipped).colorize(:cyan)
+          puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix_all_skipped(no_log: skipped_no_log?(task, vars_context))).colorize(:cyan)
           @results[host.name]["skipped"] += 1
         end
         return
@@ -1616,7 +1617,7 @@ module Krikri
             # itself.
             @results[host.name]["skipped"] += 1
             puts Krikri::Oneline.skip_line(host.name,
-              Krikri::ResultDisplay.skip_line_suffix_all_skipped(changed: !debug_module?(task))).colorize(:cyan)
+              Krikri::ResultDisplay.skip_line_suffix_all_skipped(changed: !debug_module?(task), no_log: skipped_no_log?(task, vars_context))).colorize(:cyan)
           end
           return
         end
@@ -3284,7 +3285,7 @@ module Krikri
             # module-keyed too - and an include is never debug:, so the
             # "changed" key stays (issue #2894).
             puts Krikri::Oneline.skip_line(host.name,
-              Krikri::ResultDisplay.skip_line_suffix_all_skipped).colorize(:cyan)
+              Krikri::ResultDisplay.skip_line_suffix_all_skipped(no_log: skipped_no_log?(task, base_vars_context))).colorize(:cyan)
           end
           @results[host.name]["skipped"] += 1
         end
@@ -3500,7 +3501,7 @@ module Krikri
             # bindings, not the debug-shaped {false_condition} dump.
             item = vars_context[task.loop_var || "item"]?
             puts Krikri::Oneline.skip_line(connection_host,
-              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index)}").colorize(:cyan)
+              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index, no_log: skipped_no_log?(task, vars_context))}").colorize(:cyan)
           end
           # defer_when_stats (the looped caller): the per-item skip must NOT
           # bump the recap per iteration - Ansible recaps a looped
@@ -4436,7 +4437,7 @@ module Krikri
           # itnok.install_ros_ubuntu's looped include_role printed two item
           # skips and no aggregate, and recapped skipped=2 where real says 1).
           unless skipped_result_callback_dropped?(task, item_level: false, vars_context: base_vars_context)
-            puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix_all_skipped).colorize(:cyan)
+            puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix_all_skipped(no_log: skipped_no_log?(task, base_vars_context))).colorize(:cyan)
           end
           @results[host.name]["skipped"] += 1
         end
@@ -4518,7 +4519,7 @@ module Krikri
             # real dumps its skip module-keyed too (issue #2894).
             item = vars_context[task.loop_var || "item"]?
             puts Krikri::Oneline.skip_line(connection_host,
-              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index)}").colorize(:cyan)
+              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index, no_log: skipped_no_log?(task, vars_context))}").colorize(:cyan)
           end
           # defer_when_stats (the looped caller): a per-item skip must not
           # bump the recap - real recaps a looped task ONCE, as skipped only

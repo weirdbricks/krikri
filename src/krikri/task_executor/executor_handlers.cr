@@ -483,7 +483,7 @@ module Krikri
                  # is a plain skip (the same rule execute_looped_task's nil
                  # return takes), never a failure.
                  puts Krikri::Oneline.skip_line(host.name,
-                   skipped_line_suffix_for(handler, host, handler.when_condition)).colorize(:cyan)
+                   skipped_line_suffix_for(handler, host, handler.when_condition, no_log: skipped_no_log?(handler, vars_context))).colorize(:cyan)
                  JSON.parse({
                    "changed" => false,
                    "failed"  => false,
@@ -965,7 +965,7 @@ module Krikri
               # task's, so an include handler's line carries the full cleaned
               # skip result instead of the debug-shaped {false_condition}
               # (issue #2894).
-              puts "skipping: [#{host.name}]#{suffix}#{skipped_line_suffix_for(handler, host, handler.when_condition, item, handler.index_var, idx)}".colorize(:cyan)
+              puts "skipping: [#{host.name}]#{suffix}#{skipped_line_suffix_for(handler, host, handler.when_condition, item, handler.index_var, idx, no_log: skipped_no_log?(handler, vars_context))}".colorize(:cyan)
             end
             next
           end
@@ -1007,7 +1007,7 @@ module Krikri
         # A looped handler's all-items-skipped aggregate is display-dumped
         # like any looped task's (issue #2894).
         puts Krikri::Oneline.skip_line(host.name,
-          Krikri::ResultDisplay.skip_line_suffix_all_skipped).colorize(:cyan)
+          Krikri::ResultDisplay.skip_line_suffix_all_skipped(no_log: skipped_no_log?(handler, base_vars_context))).colorize(:cyan)
         @results[host.name]["skipped"] += 1
       end
 
@@ -1210,7 +1210,12 @@ module Krikri
         connection_host = host.name
         suffix = (item = vars_context["item"]?) ? " => (item=#{include_item_display_label(handler, item, vars_context, host)}) " : ""
         unless Krikri::Oneline.enabled? && item
-          puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(nil, item)}").colorize(:cyan)
+          dump = if resolve_task_no_log(handler, vars_context)
+                   Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(handler) ? nil : false)
+                 else
+                   Krikri::ResultDisplay.skip_line_suffix(nil, item)
+                 end
+          puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{dump}").colorize(:cyan)
         end
         return JSON.parse({
           "changed" => false,
@@ -1267,7 +1272,7 @@ module Krikri
             # full cleaned skip result at -v (issue #2894). The iteration
             # leaves its index_var binding in vars_context.
             index = handler.index_var.try { |name| vars_context[name]?.try(&.as_i?).try(&.to_i32) }
-            puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{skipped_line_suffix_for(handler, host, handler.when_condition, item, handler.index_var, index)}").colorize(:cyan)
+            puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{skipped_line_suffix_for(handler, host, handler.when_condition, item, handler.index_var, index, no_log: skipped_no_log?(handler, vars_context))}").colorize(:cyan)
           end
           return JSON.parse({
             "changed" => false,
@@ -1827,7 +1832,7 @@ module Krikri
       index = handler.index_var.try do |name|
         vars_context[name]?.try(&.as_i?).try(&.to_i32)
       end
-      puts Krikri::Oneline.skip_line(host.name, "#{suffix}#{Krikri::ResultDisplay.skip_result_suffix(result, item, handler.loop_var, handler.index_var, index, module_name: handler.module_name)}").colorize(:cyan)
+      puts Krikri::Oneline.skip_line(host.name, "#{suffix}#{Krikri::ResultDisplay.skip_result_suffix(result, item, handler.loop_var, handler.index_var, index, module_name: handler.module_name, no_log: resolve_task_no_log(handler, vars_context))}").colorize(:cyan)
     end
   end
 end
