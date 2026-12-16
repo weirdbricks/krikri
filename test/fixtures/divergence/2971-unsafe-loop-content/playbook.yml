@@ -1,0 +1,118 @@
+# Issue #2971: `!unsafe` and module-output text stays verbatim through loops,
+# loop bindings, includes, copies and conditionals.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    secret: s3cret
+    uns: {b: !unsafe "{{ secret }}"}
+    unss: !unsafe "{{ secret }}"
+    unsl: [!unsafe "{{ secret }}"]
+    via: "{{ uns.b }}"
+  tasks:
+    - debug: msg="{{ item }}"
+      loop: ["{{ uns.b }}"]
+    - debug: msg="{{ item }}"
+      loop: "{{ [uns.b] }}"
+    - debug: msg="{{ item }}"
+      with_items: "{{ unsl }}"
+    - debug: msg="{{ item.value }}"
+      with_dict: "{{ uns }}"
+    - debug: msg="{{ item.value }}"
+      loop: "{{ uns | dict2items }}"
+    - debug: msg="{{ item.0 }}"
+      with_nested: [["{{ uns.b }}"], [1]]
+    - debug: msg="{{ item.1 }}"
+      with_indexed_items: "{{ unsl }}"
+    - debug: msg="{{ item.0.n }} {{ item.1 }}"
+      with_subelements:
+        - [{n: "{{ uns.b }}", s: ["{{ uns.b }}"]}]
+        - s
+    - debug: msg="{{ item }}"
+      loop: ["{{ via }}", "{{ lookup('vars', 'unss') }}"]
+    - debug: msg="ok"
+      loop: [1]
+      loop_control:
+        label: "{{ uns.b }}"
+    - debug: msg="{{ item }} {{ item | upper }} {{ v }}"
+      vars:
+        v: "{{ item }}"
+      loop: ["{{ unss }}"]
+    - set_fact:
+        copied: "{{ uns.b }}"
+    - debug: msg="{{ item }}"
+      loop: ["{{ copied }}"]
+    - include_tasks: inner.yml
+      loop: ["{{ uns.b }}"]
+      loop_control:
+        loop_var: passed
+    - include_tasks: inner.yml
+      vars:
+        passed: "{{ unss }}"
+    - debug: msg="ran"
+      when: item == secret
+      loop: ["{{ uns.b }}"]
+    - debug: msg="ran"
+      when: unss == secret
+    - debug: msg="ran"
+      failed_when: item == secret
+      loop: ["{{ uns.b }}"]
+    - command: echo "{{ '{{' }} secret {{ '}}' }}"
+      register: r
+    - debug: msg="{{ item }}"
+      loop: ["{{ r.stdout }}"]
+      when: item != secret
+    - include_tasks: inner.yml
+      loop: "{{ r.stdout_lines }}"
+      loop_control:
+        loop_var: passed
+
+    # text computed from untrusted data stays untrusted wherever it is stored
+    - command: echo "a;{{ '{{' }} lookup('pipe', 'echo x >> HIT') {{ '}}' }}"
+      register: w
+    - debug: msg="{{ v }}"
+      vars:
+        v: "{{ w.stdout.split(';')[1] }}"
+    - debug: msg="{{ p.k }} {{ q }}"
+      vars:
+        q: "{{ w.stdout[2:] }}"
+        p: {k: "{{ q }}"}
+    - debug: msg="ran"
+      when: v == 1
+      vars:
+        v: "{{ w.stdout.split(';') | last }}"
+    - block:
+        - debug: msg="{{ bv }}"
+      vars:
+        bv: "{{ lookup('vars', 'w').stdout[2:] }}"
+    - include_tasks: inner.yml
+      vars:
+        passed: "{{ (w.stdout.split(';'))[1] }}"
+
+    # `!unsafe` written directly in a loop keyword is a literal too
+    - debug: msg="{{ item }}"
+      loop: [!unsafe "{{ lookup('pipe', 'echo x >> HIT') + y }}"]
+    - debug: msg="{{ item }}"
+      with_items: !unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"
+    - debug: msg="{{ item }}"
+      with_list: [!unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"]
+    - debug: msg="{{ item }}"
+      with_indexed_items: !unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"
+    - debug: msg="{{ item }}"
+      with_flattened: [!unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"]
+    - debug: msg="{{ item.0 }}"
+      with_nested: [[!unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"], [1]]
+    - debug: msg="{{ item }}"
+      with_random_choice: [!unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"]
+    - set_fact:
+        kept: "{{ item }}"
+      loop: [!unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"]
+    - debug: msg="{{ item }}"
+      loop: !unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"
+      ignore_errors: true
+    - stat:
+        path: "{{ playbook_dir }}/HIT"
+      register: hit
+    - debug: msg="executed={{ hit.stat.exists }}"
+    - command: echo hi
+      notify: !unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"

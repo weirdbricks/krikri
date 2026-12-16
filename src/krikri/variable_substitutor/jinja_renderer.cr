@@ -742,7 +742,9 @@ module Krikri
             raise Krikri::FunctionStorageError.new(raw.repr)
           end
 
-          {value, structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))}
+          result = structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))
+          VarSubstitutor.taint_result(@vars, expr, result)
+          {value, result}
         end
       end
 
@@ -1400,6 +1402,7 @@ module Krikri
         )
         return nil if value.raw.is_a?(KrikriJinja::Undefined)
         result = KrikriJinja.to_json_any(value)
+        VarSubstitutor.taint_result(vars, source, result)
         # A structured result that IS a result carrying the deprecated
         # `skipped_reason` leaf is the whole-value read real warns for -
         # see ResultDisplay.emit_skipped_reason_deprecation. A nested

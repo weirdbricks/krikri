@@ -2729,7 +2729,8 @@ module Krikri
       end
 
       private def self.whole_span_evaluation(vars : Hash(String, JSON::Any), raw : String, preserve_cond_undefined : Bool = false) : SpanEvaluation?
-        return nil unless whole_span_exact?(raw)
+        # Untrusted text is data: evaluating its one span is executing it.
+        return nil if !whole_span_exact?(raw) || UnsafeValues.verbatim?(raw)
         inner = raw.strip
         memo = VarSubstitutor.span_memo
         # The `{{ d.update(e) }}{{ d }}` mutate-then-reread idiom (see
@@ -2869,7 +2870,7 @@ module Krikri
       # structurally - and every caller then falls back to its existing
       # render path, so behavior elsewhere is unchanged.
       def self.bare_indirection_value(vars : Hash(String, JSON::Any), raw : String, depth : Int32 = 0) : JSON::Any?
-        return nil if depth > 8
+        return nil if depth > 8 || UnsafeValues.verbatim?(raw)
         match = raw.strip.match(BARE_INDIRECTION_RE)
         return nil unless match
         name = match[1]
@@ -5763,6 +5764,71 @@ module Krikri
       @@resolved_var_names[host_name]?.try(&.includes?(name)) || false
     end
 
+    # Whether *expression* reads untrusted data: an execution-resolved
+    # (register:/set_fact/fact) name, a variable holding `!unsafe` or
+    # module-output text, or a lookup. Every identifier counts, quoted ones
+    # included (`vars['x']`, `lookup('vars', 'x')`); filter and function
+    # names don't, so common words that are both (`default`, `map`) cannot
+    # match a same-named variable.
+    def self.reads_untrusted?(vars : Hash(String, JSON::Any), host_name : String?, expression : String) : Bool
+      each_variable_name(expression) do |name, called|
+        return true if called && {"lookup", "query", "q"}.includes?(name)
+        next if called || name == "vars" || name == "hostvars"
+        return true if resolved_var_name?(host_name, name)
+        return true if vars[name]?.try { |value| any_string_leaf?(value) { |leaf| UnsafeValues.unsafe_text?(leaf) } }
+      end
+      false
+    end
+
+    # ansible-core never re-templates what a template produced, but krikri
+    # stores results (a task var, an include's vars:, a chained play var)
+    # and renders them again later. So a result computed from untrusted data
+    # is recorded as untrusted itself, whatever the expression did to the
+    # text (`split`, a slice, `b64decode`, ...). A leaf that is verbatim a
+    # trusted variable's own template passed through unrendered, and stays
+    # one (#2965).
+    def self.taint_result(vars : Hash(String, JSON::Any), expression : String, result : JSON::Any) : Nil
+      return unless any_string_leaf?(result) { |leaf| template_marker?(leaf) }
+      return unless reads_untrusted?(vars, host_from_vars(vars), expression)
+      trusted = Set(String).new
+      each_variable_name(expression) do |name, called|
+        next if called || name == "vars" || name == "hostvars"
+        vars[name]?.try { |value| any_string_leaf?(value) { |leaf| trusted << leaf unless UnsafeValues.unsafe_text?(leaf); false } }
+      end
+      any_string_leaf?(result) do |leaf|
+        UnsafeValues.mark_unsafe_output(leaf, expression) unless trusted.includes?(leaf)
+        false
+      end
+    end
+
+    private def self.template_marker?(text : String) : Bool
+      text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+    end
+
+    private def self.each_variable_name(expression : String, & : String, Bool ->) : Nil
+      expression.scan(/[A-Za-z_][A-Za-z0-9_]*/) do |match|
+        before = match.begin - 1
+        while before >= 0 && expression[before].ascii_whitespace?
+          before -= 1
+        end
+        next if before >= 0 && expression[before] == '|'
+        after = match.end
+        while after < expression.size && expression[after].ascii_whitespace?
+          after += 1
+        end
+        yield match[0], after < expression.size && expression[after] == '('
+      end
+    end
+
+    private def self.any_string_leaf?(value : JSON::Any, &block : String -> Bool) : Bool
+      case raw = value.raw
+      when String then block.call(raw)
+      when Array  then raw.any? { |element| any_string_leaf?(element, &block) }
+      when Hash   then raw.each_value.any? { |element| any_string_leaf?(element, &block) }
+      else             false
+      end
+    end
+
     # Names written by set_fact: for the host - real keeps those in its
     # own SET_FACT variable layer, above the injected-facts copy, so the
     # fact cache's own spelling never decides whether reading one warns.
@@ -7195,7 +7261,7 @@ module Krikri
     private def substitute_impl_guarded(text : String, strict : Bool = false, output : Bool = false, native : Bool = false) : String
       if text.includes?("{%") || text.includes?("{#")
         rendered_block = render_block_tag_text(text, strict, renderer, capture_chunks: native)
-        UnsafeValues.mark_unsafe(rendered_block) if expression_uses_unsafe_root?(text)
+        UnsafeValues.mark_unsafe(rendered_block) if self.class.reads_untrusted?(@vars, @host_name, text)
         UnsafeValues.mark_derived(rendered_block)
         # ansible-core 2.19+ types a block-tag value by its RUNTIME output
         # chunks (issue #1686) - see #native_typed_block_tag_value. The
@@ -7304,7 +7370,7 @@ module Krikri
             # their output is a derived string ansible-core would tag
             # AnsibleUnsafe.
             (rendered.includes?("{{") || rendered.includes?("{%") || rendered.includes?("{#")) &&
-              (expression_uses_unsafe_root?(stripped) || UnsafeValues.contains_unsafe?(rendered))
+              (self.class.reads_untrusted?(@vars, @host_name, stripped) || UnsafeValues.contains_unsafe?(rendered))
           end
         if unsafe_derived
           UnsafeValues.mark_unsafe_output(rendered, stripped)
@@ -8703,38 +8769,6 @@ module Krikri
       else
         false
       end
-    end
-
-    # Whether a span EXPRESSION (not its resolved value - the resolved-side
-    # half is #resolved_span_references_unsafe?) reads an execution-resolved
-    # (register:/set_fact/fact) root anywhere in its source text: `r.stdout
-    # | trim`, `some_fn(r.x)`, a ternary over host data. Filter/function
-    # NAME positions are skipped so common words that are also filter names
-    # (`default`, `map`) don't match a same-named variable by accident.
-    # This is the provenance signal that lets the UNSAFE-text registry be
-    # closed under derivation: any string an unsafe root flowed into gets
-    # registered, exactly like ansible-core tagging the resulting
-    # AnsibleUnsafeText, so later re-render decisions refuse it by the
-    # (transformed) text itself rather than by name.
-    private def expression_uses_unsafe_root?(expr : String) : Bool
-      host = @host_name
-      expr.scan(/[A-Za-z_][A-Za-z0-9_]*/) do |match|
-        name = match[0]
-        i = match.begin
-        j = i + name.size
-        while j < expr.size && expr[j].ascii_whitespace?
-          j += 1
-        end
-        next if j < expr.size && expr[j] == '(' # function-call head
-        k = i
-        while k > 0 && expr[k - 1].ascii_whitespace?
-          k -= 1
-        end
-        next if k > 0 && expr[k - 1] == '|' # filter name after a pipe
-        next if i > 0 && (expr[i - 1] == '.' || expr[i - 1] == '"' || expr[i - 1] == '\'')
-        return true if VarSubstitutor.resolved_var_name?(host, name)
-      end
-      false
     end
 
     private def collect_identifiers(raw, found : Set(String)) : Nil

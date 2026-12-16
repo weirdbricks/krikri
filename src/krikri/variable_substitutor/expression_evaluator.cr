@@ -393,6 +393,12 @@ module Krikri
       REGEX_PLAIN_REFERENCE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\.[0-9]+|\[(?:-?\d+|'[^']*'|"[^"]*")\])*\z/
 
       def evaluate(expr : String) : String
+        result = evaluate_text(expr)
+        VarSubstitutor.taint_result(@vars, expr, JSON::Any.new(result))
+        result
+      end
+
+      private def evaluate_text(expr : String) : String
         return evaluate_nested_test(expr) if nested_test?(expr)
 
         if ternary = split_ternary(expr)

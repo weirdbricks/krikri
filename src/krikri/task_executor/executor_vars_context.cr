@@ -2388,7 +2388,9 @@ module Krikri
         end
         JSON::Any.new(rendered)
       when String
-        return value unless raw.includes?("{{")
+        # Untrusted text (a `!unsafe` scalar or module output handed on
+        # through vars: or a loop binding) is data, never a template.
+        return value if !raw.includes?("{{") || UnsafeValues.verbatim?(raw)
 
         # A nested leaf of a container value registers itself as the value
         # being re-rendered (see VarSubstitutor.with_preparing_leaf), so a
@@ -2442,6 +2444,7 @@ module Krikri
     # anything Crinja can't evaluate this way, or that isn't a single bare
     # span to begin with.
     private def evaluate_bare_mustache_preserving_type(raw : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      return nil if UnsafeValues.verbatim?(raw)
       stripped = raw.strip
       return nil unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
 

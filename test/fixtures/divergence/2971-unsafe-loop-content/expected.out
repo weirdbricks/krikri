@@ -1,0 +1,255 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={'key': 'b', 'value': '{{ secret }}'}) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={'key': 'b', 'value': '{{ secret }}'}) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=['{{ secret }}', 1]) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=[0, '{{ secret }}']) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=[{'n': '{{ secret }}'}, '{{ secret }}']) => {
+    "msg": "{{ secret }} {{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "{{ secret }}"
+}
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "ok"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "{{ secret }} {{ SECRET }} {{ secret }}"
+}
+
+TASK [set_fact] ****************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inner.yml for localhost => (item={{ secret }})
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "passed": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inner.yml for localhost
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "passed": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [debug] *******************************************************************
+skipping: [localhost] => (item={{ secret }}) 
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "ran"
+}
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ secret }}) => {
+    "msg": "{{ secret }}"
+}
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inner.yml for localhost => (item={{ secret }})
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "passed": "{{ secret }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }} {{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [debug] *******************************************************************
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/inner.yml for localhost
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "passed": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ lookup('pipe', 'echo x >> HIT') + y }}) => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') + y }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ lookup('pipe', 'echo x >> HIT') }}) => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ lookup('pipe', 'echo x >> HIT') }}) => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=[0, "{{ lookup('pipe', 'echo x >> HIT') }}"]) => {
+    "msg": [
+        0,
+        "{{ lookup('pipe', 'echo x >> HIT') }}"
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ lookup('pipe', 'echo x >> HIT') }}) => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=["{{ lookup('pipe', 'echo x >> HIT') }}", 1]) => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={{ lookup('pipe', 'echo x >> HIT') }}) => {
+    "msg": "{{ lookup('pipe', 'echo x >> HIT') }}"
+}
+
+TASK [set_fact] ****************************************************************
+ok: [localhost] => (item={{ lookup('pipe', 'echo x >> HIT') }})
+
+TASK [debug] *******************************************************************
+[ERROR]: The `loop` value must resolve to a 'list', not 'str'.
+Origin: <WORK>/playbook.yml:111:13
+
+109       loop: [!unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"]
+110     - debug: msg="{{ item }}"
+111       loop: !unsafe "{{ lookup('pipe', 'echo x >> HIT') }}"
+                ^ column 13
+
+Provide a list of items/templates, or a template resolving to a list.
+
+fatal: [localhost]: FAILED! => {"msg": "The `loop` value must resolve to a 'list', not 'str'."}
+...ignoring
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "executed=False"
+}
+
+TASK [command] *****************************************************************
+[WARNING]: Found variable using reserved name 'q'.
+Origin: <WORK>/playbook.yml:78:9
+
+76     - debug: msg="{{ p.k }} {{ q }}"
+77       vars:
+78         q: "{{ w.stdout[2:] }}"
+           ^ column 9
+
+[ERROR]: The requested handler '{{ lookup('pipe', 'echo x >> HIT') }}' was not found in either the main handlers list nor in the listening handlers list
