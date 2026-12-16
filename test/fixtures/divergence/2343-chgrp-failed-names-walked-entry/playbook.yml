@@ -6,6 +6,10 @@
 # tasks build the same shape inside the scratch tree: one walk entry that is a
 # symlink to a path the running user can never chgrp, so the failing member is
 # the link's TARGET, exactly like the round's /dev/null.
+#
+# The role's `group: adm` is replaced by the running user's own primary group
+# (`id -gn`): the top-level chgrp must succeed for every user, and `adm`
+# membership is a property of the machine, not of the behaviour under test.
 ---
 - hosts: localhost
   gather_facts: false
@@ -25,5 +29,5 @@
     - name: make adm group own /var/log on RedHat
       ansible.builtin.file:
         path: "{{ playbook_dir }}/tree"
-        group: adm
+        group: "{{ lookup('pipe', 'id -gn') }}"
         recurse: true
