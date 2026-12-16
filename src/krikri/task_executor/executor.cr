@@ -655,6 +655,12 @@ module Krikri
       # The play's become: value token - the Origin real labels that
       # Gathering Facts failure's lower chain links with.
       @play_become_origin : {String, Int32, Int32}? = nil,
+      # The play's become-family keywords - the implicit Gathering Facts
+      # task is a real task inheriting them, so its setup module runs as
+      # the become user (with the play's flags/method) like any other task.
+      @play_become_user : String? = nil,
+      @play_become_flags : String? = nil,
+      @play_become_method : String? = nil,
       # See Play#debugger.
       @debugger : String? = nil,
       # The playbook FILE path (not just #playbook_dir) - Ansible's

@@ -287,6 +287,13 @@ module Krikri
             ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
               .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(PluginManager::BECOME_METHOD_EMPTY)))
             puts "fatal: [#{host.name}]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: #{PluginManager::BECOME_METHOD_EMPTY}\"}".colorize(:red)
+          elsif error_message && gather_become_failure_message?(error_message)
+            # A local gather whose sudo refuses before the setup module runs
+            # is real's connection-level become failure: one collapsed
+            # "Task failed." segment and the standard fatal line (the
+            # implicit task has no source position of its own).
+            ErrorBlock.emit(ErrorBlock::Node.new(error_message))
+            puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => error_message}.to_json))}".colorize(:red)
           elsif error_message && gather_resolution_failure_message?(error_message)
             # Ansible's gather-time connection/shell-plugin resolution
             # failure is a plain one-line [ERROR] with no Origin and no
@@ -354,6 +361,11 @@ module Krikri
       # AFTER the connection plugin itself resolved - so an unrecognized
       # ansible_shell_type fails even the implicit setup task (issue #2879).
       shell_plugin_failure_message(vars_context)
+    end
+
+    private def gather_become_failure_message?(message : String) : Bool
+      message.starts_with?("Task failed: #{PluginManager::BECOME_PREMATURE_END}") ||
+        message.starts_with?("Task failed: #{BecomeMessages::CHOWN_FAILURE}")
     end
 
     # Whether *message* is the gather failure
@@ -445,6 +457,42 @@ module Krikri
       invalid = @play_become_invalid
       return nil unless invalid
       TaskKeywordError.message_for("become", "The value '#{invalid}' could not be converted to 'bool'.")
+    end
+
+    # Resolves the become settings the implicit Gathering Facts task
+    # inherits. The ansible_become*/ansible_* vars outrank the play's
+    # keywords exactly as they do for a regular task (ansible's
+    # TaskExecutor._set_become_plugin and the become plugin's option
+    # precedence), and become_user defaults to root.
+    private def gather_become_settings(host : Host, vars_context : Hash(String, JSON::Any)) : {Bool, String?, String?, String?}
+      substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
+      become = if raw = vars_context["ansible_become"]?
+                 decided = ansible_become_var_boolean(raw, substitutor)
+                 decided.nil? ? @play_become : decided
+               else
+                 @play_become
+               end
+
+      become_user : String? = nil
+      if become
+        candidate = if raw = vars_context["ansible_become_user"]?
+                      ansible_become_var_string(raw, substitutor)
+                    end
+        candidate ||= @play_become_user.try { |raw_user| substitutor.substitute(raw_user) }
+        become_user = (candidate.nil? || candidate.empty?) ? "root" : candidate
+      end
+
+      flags = if raw = vars_context["ansible_become_flags"]?
+                ansible_become_var_string(raw, substitutor)
+              end
+      flags ||= @play_become_flags.try { |raw_flags| substitutor.substitute(raw_flags) }
+
+      method = if raw = vars_context["ansible_become_method"]?
+                 ansible_become_var_string(raw, substitutor)
+               end
+      method ||= @play_become_method.try { |raw_method| substitutor.substitute(raw_method) }
+
+      {become, become_user, flags, method}
     end
 
     # The fatal message for a Gathering Facts task whose become is
@@ -705,11 +753,15 @@ module Krikri
         "vars"   => wire_vars,
       }
 
-      # Fact gathering never runs under become: - this config carries no
-      # become:/become_user: fields at all, which is exactly what
-      # resolve_become used to read back out of it as {false, nil}.
-      result = PluginManager.execute_plugin("facts", Krikri.unquote_key_marker_json(config.to_json), host, vars_context, false, nil,
-        context_first: true)
+      # The implicit setup task is a real task in the play's implicit
+      # block, so it inherits the play's become settings and its setup runs
+      # under the escalated user (issue #2947).
+      become, become_user, become_flags, become_method = gather_become_settings(host, vars_context)
+      if become && become_user && !PluginManager.valid_become_user?(become_user)
+        return {false, "become_user #{become_user.inspect} is not a valid username", false}
+      end
+      result = PluginManager.execute_plugin("facts", Krikri.unquote_key_marker_json(config.to_json), host, vars_context, become, become_user,
+        become_flags: become_flags, context_first: true, become_method: become_method)
 
       # The ssh transport's connection-level failure result carries ONLY the
       # unreachable flag (no "failed" key - it mirrors the shape real's own
