@@ -1810,6 +1810,12 @@ module Krikri
       if ConditionalEvaluator.empty_conditional?(when_condition)
         raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}")
       end
+      # Real's templating trust check refuses an `!unsafe`-tagged clause
+      # before compiling or rendering it, so it never reaches the
+      # delimiters deprecation or a conditional verdict (issue #2949).
+      if ConditionalEvaluator.untrusted_conditional?("when", when_condition)
+        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE}")
+      end
       # Ansible compiles the raw conditional as an expression (no `{{ }}`
       # pre-render), so delimiters outside a string literal are its
       # "Template delimiters are not supported in expressions" syntax
@@ -6273,6 +6279,11 @@ module Krikri
       if exc.is_a?(ChangedFailedWhenRenderSyntaxError)
         return message
       end
+      # An `!unsafe`-tagged clause is the templar's own trust refusal,
+      # stored bare like real's (no conditional-evaluation wrapper).
+      if exc.is_a?(ConditionalEvaluator::UntrustedExpressionError)
+        return message
+      end
       # An unknown filter/test (`search` is a TEST, not a filter - issue
       # #533) is a Jinja COMPILE-time syntax error for ansible: the
       # template parse fails before any conditional evaluation begins,
@@ -6580,6 +6591,9 @@ module Krikri
         module_failed = hash["failed"]?.try(&.as_bool?) == true
         begin
           if changed_when
+            if ConditionalEvaluator.untrusted_conditional?("changed_when", changed_when)
+              raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+            end
             pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, changed_when, "changed_when", eval_context)
             changed_when_verdict = with_conditional_param_site(task, "changed_when", changed_when) do
               rendered_condition = substitute_conditional_rendering_errors(substitutor, changed_when)
@@ -6596,7 +6610,7 @@ module Krikri
             # never gets it - only each item result does.
             hash["changed_when_result"] = JSON::Any.new(changed_when_verdict)
           end
-        rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
+        rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
           hash["failed"] = JSON::Any.new(true)
           detail = changed_failed_when_error_text(task, "changed_when", changed_when, host, e)
           hash["changed_when_result"] = JSON::Any.new(detail)
@@ -6605,6 +6619,9 @@ module Krikri
 
         begin
           if failed_when
+            if ConditionalEvaluator.untrusted_conditional?("failed_when", failed_when)
+              raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+            end
             pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, failed_when, "failed_when", eval_context)
             failed_when_result = with_conditional_param_site(task, "failed_when", failed_when) do
               rendered_condition = substitute_conditional_rendering_errors(substitutor, failed_when)
@@ -6683,7 +6700,7 @@ module Krikri
               end
             end
           end
-        rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
+        rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
           hash["failed"] = JSON::Any.new(true)
           detail = changed_failed_when_error_text(task, "failed_when", failed_when, host, e)
           hash["failed_when_result"] = JSON::Any.new(detail)

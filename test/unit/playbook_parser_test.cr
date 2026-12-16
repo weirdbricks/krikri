@@ -100,6 +100,88 @@ describe Krikri::PlaybookParser do
       playbook.plays[0].tasks[0].tags.must_equal(["never", "debug", "create_pdandsp"])
     end
 
+    it "refuses a non-mapping entry in a task list with ansible's malformed block error" do
+      ex = assert_raises(Krikri::MalformedImportedTasksError) do
+        Krikri::PlaybookParser.parse_string(<<-YAML)
+          - hosts: all
+            gather_facts: false
+            tasks:
+              - hello
+          YAML
+      end
+
+      ex.message.must_equal(
+        "A malformed block was encountered while loading block: " \
+        "The ds (['hello']) should be a dict but was a <class 'list'>")
+      ex.render.must_equal(
+        "[ERROR]: A malformed block was encountered while loading block: " \
+        "The ds (['hello']) should be a dict but was a <class 'list'>\n" \
+        "Origin: <unknown>\n\n['hello']\n\n")
+    end
+
+    it "still drops a null task entry without refusing the list" do
+      playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - hosts: all
+          gather_facts: false
+          tasks:
+            -
+            - name: kept
+              ansible.builtin.debug:
+                msg: kept
+        YAML
+
+      playbook.plays[0].tasks.size.must_equal(1)
+      playbook.plays[0].tasks[0].name.must_equal("kept")
+    end
+
+    it "points an explicit block's malformed entry Origin at the block" do
+      root = import_tasks_root("malformed_block_origin_spec")
+      path = File.join(root, "playbook.yml")
+      content = <<-YAML
+        - hosts: all
+          gather_facts: false
+          tasks:
+            - name: explicit
+              block:
+                - hello
+        YAML
+      File.write(path, content)
+
+      ex = assert_raises(Krikri::MalformedImportedTasksError) do
+        Krikri::PlaybookParser.parse_string(content, path)
+      end
+
+      ex.render.must_include(
+        "The ds (['hello']) should be a dict but was a " \
+        "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'>")
+      ex.render.must_include("Origin: #{path}:4:7")
+      ex.render.must_include("^ column 7")
+    end
+
+    it "names the rescue section in a malformed block error" do
+      root = import_tasks_root("malformed_rescue_origin_spec")
+      path = File.join(root, "playbook.yml")
+      content = <<-YAML
+        - hosts: all
+          gather_facts: false
+          tasks:
+            - name: explicit
+              block:
+                - ansible.builtin.debug:
+                    msg: ok
+              rescue:
+                - hello
+        YAML
+      File.write(path, content)
+
+      ex = assert_raises(Krikri::MalformedImportedTasksError) do
+        Krikri::PlaybookParser.parse_string(content, path)
+      end
+
+      ex.render.must_include("while loading rescue: The ds (['hello'])")
+      ex.render.must_include("Origin: #{path}:4:7")
+    end
+
     it "falls back to the hosts: value as the play name, not a generic 'Play N' placeholder" do
       # ansible-playbook displays a nameless play's PLAY banner as
       # its hosts: value (`PLAY [all]`), never a generic placeholder -

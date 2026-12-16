@@ -1,0 +1,4 @@
+---
+- name: activity-monitor body
+  debug:
+    msg: activity-monitor

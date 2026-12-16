@@ -910,6 +910,16 @@ module Krikri
     test.in?("'defined'", "\"defined\"", "'undefined'", "\"undefined\"")
   end
 
+  # First filters whose `when:` result over a stored Undefined is
+  # byte-identical to ansible-core 2.21.6's. Extend only with a live
+  # comparison: `mandatory`, `basename`, `split` or `combine` fail there.
+  UNDEFINED_CONSUMING_FILTERS = Set{
+    "bool", "capitalize", "count", "flatten", "hash", "join", "length",
+    "list", "map", "password_hash", "replace", "reverse", "select", "sort",
+    "string", "sum", "ternary", "trim", "union", "unique", "upper",
+    "urlencode",
+  }
+
   # The nested-undefined companion to undefined_filter_chain_source:
   # *expr* is a filter chain whose head IS a defined bare variable, but
   # whose stored VALUE is itself unrendered Jinja that bottoms out at a
@@ -954,7 +964,17 @@ module Krikri
     # verbatim content, definitionally "defined".
     return if VarSubstitutor.unsafe_root?(vars, source)
     return if UnsafeValues.unsafe_text?(raw)
-    Krikri::VarSubstitutor.new(vars: vars).strict_render(raw)
+    # A stored false else-less inline conditional is Jinja's Undefined. For
+    # the filters below real hands it straight to the filter, so this
+    # missing-name probe must not refuse it as a storage write (issue
+    # #2939). Every other first filter keeps the refusal: the evaluation
+    # after the probe would feed it "" and let a task run that real fails.
+    probe = -> { Krikri::VarSubstitutor.new(vars: vars).strict_render(raw) }
+    if UNDEFINED_CONSUMING_FILTERS.includes?(filter_name)
+      VarSubstitutor.with_stored_value_render { probe.call }
+    else
+      probe.call
+    end
   end
 
   # Jinja2/Ansible GLOBAL names (functions/constants, not variables) - a
@@ -3163,6 +3183,36 @@ module Krikri
     def self.record_deferred_leaf(raw : String, message : String) : Nil
       return unless stack = @@deferred_leaf_scopes[Fiber.current]?
       stack.last[raw] = message
+    end
+
+    # The recorded message of the leaf the current templating operation
+    # left unrendered as *raw*, or nil when *raw* is ordinary text.
+    # Innermost scope wins so a nested operation's own deferral shadows
+    # an outer one's.
+    def self.deferred_leaf_message(raw : String) : String?
+      return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
+      stack.reverse_each do |scope|
+        if message = scope[raw]?
+          return message
+        end
+      end
+      nil
+    end
+
+    # Brackets *block* with a deferred-leaf scope when one is not already
+    # active. A standalone evaluation (a unit caller, or the hand-rolled
+    # chain fallback outside a task-arg strict span) still needs the
+    # leaves its container walk deferred recorded for a whole-structure
+    # consumer later in the chain. Reusing an active scope keeps that
+    # scope's own deferred_leaf_leak check complete.
+    def self.with_deferred_leaf_scope(& : -> T) : T forall T
+      return yield if @@deferred_leaf_scopes[Fiber.current]?
+      enter_deferred_leaf_scope
+      begin
+        yield
+      ensure
+        exit_deferred_leaf_scope
+      end
     end
 
     # How many leaves the innermost deferred-leaf scope on this fiber holds.

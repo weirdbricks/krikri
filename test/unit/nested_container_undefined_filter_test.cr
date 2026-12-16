@@ -77,3 +77,22 @@ describe "an undefined variable nested inside a dict/list value fed through a fi
     renderer.render(%({{ cfg | to_json }})).must_equal(%({"foo": {"bar": "present"}}))
   end
 end
+
+describe "to_json over a container member that is already plain text" do
+  private def quote_vars
+    {"quote_var" => JSON::Any.new("say hi")}
+  end
+
+  it "leaves a literal string member of a dict or list literal untouched" do
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(quote_vars)
+    evaluator.evaluate(%({'b': '{{ quote_var }}'} | to_json)).must_equal(%({"b": "{{ quote_var }}"}))
+    evaluator.evaluate(%(['{{ quote_var }}'] | to_json)).must_equal(%(["{{ quote_var }}"]))
+  end
+
+  it "renders a variable member once and never re-templates its result" do
+    v = quote_vars
+    v["cfg"] = JSON.parse(%({"a": 1, "b": "{{ '{{ quote_var }}' }}"}))
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    evaluator.evaluate("cfg | to_json").must_equal(%({"a": 1, "b": "{{ quote_var }}"}))
+  end
+end

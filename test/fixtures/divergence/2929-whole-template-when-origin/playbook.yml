@@ -1,0 +1,10 @@
+# Issue #2929: a whole-template `when: "{{ n }}"` lost the tested
+# value's data lineage, labeling the error at the when: token instead of
+# the `n: 0` defining site.
+- hosts: testhost
+  gather_facts: false
+  vars:
+    n: 0
+  tasks:
+    - debug: msg="ran"
+      when: "{{ n }}"

@@ -1,0 +1,4 @@
+#!/bin/sh
+# A sudo that refuses without a password, whatever the host's sudoers says.
+echo "sudo: a password is required" >&2
+exit 1
