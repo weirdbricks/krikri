@@ -1,0 +1,10 @@
+# Issue #2922: a task keyword value of the wrong type is silently
+# dropped. Real ansible validates `name:` at load time (Base.validate's
+# isa='string' check, AnsibleParserError, rc=4), so the whole run is
+# refused before any play banner with the value's own Origin. The
+# reporter's own repro, adapted only to run against localhost.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg=x
+      name: [1]

@@ -269,6 +269,13 @@ module Krikri
     # `(item=None)`. Separate from no_log?/no_log_expr because the plain
     # quoted-string spelling is neither one.
     property? no_log_raw_truthy : Bool = false
+    # Python repr of a LITERAL no_log: value ansible's boolean() refuses
+    # (`no_log: maybe`, `no_log: 2`) - issue #2922. Real post-validates
+    # every task keyword before the module runs, so such a value fails the
+    # task with "Error processing keyword 'no_log'" (and, per
+    # update_result_no_log, masks the result and warns first) instead of
+    # being read as "no" and dropped.
+    property no_log_invalid : String? = nil
     # True when the task wrote its own `no_log:` (nearest scope wins over a
     # block's no_log: that its children inherit).
     property? no_log_explicit : Bool = false
@@ -307,6 +314,19 @@ module Krikri
     # the same deferred shape `become_expr`/`check_mode_expr` use.
     property timeout : Int64? = nil
     property timeout_expr : String? = nil
+    # Python repr of a LITERAL timeout: value ansible's int conversion
+    # refuses (`timeout: abc`, `timeout: 1.5`) - issue #2922. Like
+    # port_invalid, the task fails with ansible's "could not be converted
+    # to 'int'" keyword error when it runs; a skipped task never validates.
+    property timeout_invalid : String? = nil
+    # The file/line/col of the `timeout:` VALUE token supplying the value
+    # above - the task's own, or an enclosing block's/play's when inherited
+    # (real labels a timeout conversion failure's chain at that token).
+    property timeout_origin : {String, Int32, Int32}? = nil
+    # A LITERAL debugger: value outside ansible's fixed choice list -
+    # issue #2922. Real's _post_validate_debugger refuses it before the
+    # task runs.
+    property debugger_invalid : String? = nil
     # Block- and task-scope `module_defaults:` - see Play#module_defaults.
     property module_defaults : Hash(String, Hash(String, String)) = Hash(String, Hash(String, String)).new
     # The merged `module_defaults` in force for this task's scope, stamped
@@ -474,6 +494,12 @@ module Krikri
     # overrides the guess, the same deferred-evaluation shape
     # check_mode_expr/become_expr use).
     property ignore_errors_expr : String?
+    # Python repr of a LITERAL ignore_errors: value ansible's boolean()
+    # refuses (`ignore_errors: maybe`, `ignore_errors: 2`) - issue #2922.
+    # Real post-validates it with the rest of the keywords before the
+    # module runs, so the task fails instead of running with the value
+    # silently read as "no".
+    property ignore_errors_invalid : String? = nil
 
     # `ignore_errors:` as ansible applies it to a failure raised BEFORE the
     # task's keywords are post-validated - a `when:` or loop-source
@@ -1761,6 +1787,15 @@ module Krikri
     # task > block > play with no parent pointers needed.
     property task_timeout : Int64? = nil
     property task_timeout_expr : String? = nil
+    # Python repr of an unconvertible play- or block-level timeout: value.
+    # Play.post_validate skips inherited FieldAttributes, so real hands the
+    # value down to each task's own post_validate and the first task that
+    # runs fails its int conversion (same reasoning as
+    # Play#become_invalid; issue #2922).
+    property task_timeout_invalid : String? = nil
+    # The value token of the play's/block's own `timeout:` - carried to
+    # every task that inherits the value, like port_origin.
+    property task_timeout_origin : {String, Int32, Int32}? = nil
     # `throttle:` at play scope - the cap every task inherits, and the
     # same ambient-inheritance carrier task_timeout is: parse_block_task
     # swaps in an enclosing block's own value while its children parse, so
@@ -2274,6 +2309,23 @@ module Krikri
 
     def initialize(message : String, @render : String)
       super(message)
+    end
+  end
+
+  # A task/play keyword VALUE real's load-time validation refuses by TYPE
+  # (issue #2922). Two distinct shapes, both aborting before any play
+  # banner:
+  #  * Base.validate's isa='string' check ("The field 'name' is supposed
+  #    to be a string type ...") is an AnsibleParserError - rc=4;
+  #  * Base._load_tags' "tags must be specified as a list" is a plain
+  #    AnsibleError - rc=1 (live-verified vs 2.21.6).
+  # The render was built at the raise site, where the source map lives.
+  class KeywordValueTypeError < Exception
+    getter render : String
+    getter exit_code : Int32
+
+    def initialize(@render : String, @exit_code : Int32 = 4)
+      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "invalid keyword value")
     end
   end
 
@@ -4026,6 +4078,10 @@ module Krikri
           # point is not a mapping is ansible-core's own role-load
           # refusal (rc=4, issue #1129), not a per-play soft-skip.
           raise ex
+        rescue ex : KeywordValueTypeError
+          # Same bypass - a play-level tags:/name: value of the wrong type
+          # is ansible-core's own load refusal (issue #2922).
+          raise ex
         rescue ex
           puts "Warning: Failed to parse play #{index + 1}: #{ex.message}".colorize(:yellow)
         end
@@ -4547,6 +4603,14 @@ module Krikri
       validate_play_attributes(yaml, source_file, source_map, index)
       validate_play_validate_argspec_type(yaml, source_file, source_map, index)
 
+      # Same load-time keyword value checks as parse_task's, with the play's
+      # own positions: collections first (Task.preprocess_data validates it
+      # before any attribute walk), then _load_tags, then Base.validate's
+      # isa='string' check (issue #2922).
+      validate_collections_keyword(yaml.as_h, source_file, source_map, index.to_s)
+      validate_tags_keyword(yaml.as_h, source_file, source_map, index.to_s)
+      validate_name_keyword(yaml.as_h, source_file, source_map, index.to_s)
+
       # Get play name
       # `name:` present but empty (nil) must behave like a MISSING name,
       # not raise - YAML::Any#[]? returns a value for a null-valued key,
@@ -4640,6 +4704,8 @@ module Krikri
       # tasks parse because the ambient value is consumed there.
       play.ignore_unreachable = parse_become_value(yaml["ignore_unreachable"]?) || false
       play.task_timeout, play.task_timeout_expr = parse_timeout_value(yaml["timeout"]?)
+      play.task_timeout_invalid = invalid_int_keyword_repr(yaml["timeout"]?)
+      play.task_timeout_origin = keyword_value_origin_tuple(source_file, source_map, "", index, "timeout")
       play.throttle_value = sourced_throttle_value(yaml["throttle"]?, source_file, source_map, "", index)
 
       # environment: at play scope - the env-var dict every task in the
@@ -5199,6 +5265,11 @@ module Krikri
           # Same bypass - an invalid `loop_control:` is ansible-core's
           # LoopControl load/validate refusal (rc=4, issue #1768), not a
           # per-task graceful skip.
+          raise ex
+        rescue ex : KeywordValueTypeError
+          # Same bypass - a tags:/name: value of the wrong type is
+          # ansible-core's own load refusal (issue #2922), not a per-task
+          # graceful skip.
           raise ex
         rescue ex
           puts "Warning: Skipping #{context} #{index + 1}: #{ex.message}".colorize(:yellow)
@@ -6495,6 +6566,16 @@ module Krikri
       # null name and displays the TASK [<action>] header.
       name = task_hash["name"]?.try(&.as_s?)
 
+      # Real's load-time keyword VALUE type checks, in Base.load's own
+      # order: collections is validated in preprocess_data first, _load_tags
+      # runs during the attribute walk, Base.validate's isa='string' check
+      # afterwards - so tags: wins over a bad name: on the same task
+      # (live-verified vs 2.21.6, issue #2922).
+      keyword_prefix = task_source_prefix(source_prefix, index)
+      validate_collections_keyword(task_hash, source_file, source_map, keyword_prefix)
+      validate_tags_keyword(task_hash, source_file, source_map, keyword_prefix)
+      validate_name_keyword(task_hash, source_file, source_map, keyword_prefix)
+
       if block_yaml = task_hash["block"]?.try(&.as_a?)
         return parse_block_task(name || "block", task_hash, block_yaml, play, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, index, handler)
       end
@@ -7197,6 +7278,12 @@ module Krikri
         resolved_module_name = nil
         unavailable_module_name = nil
       else
+        # ModuleArgsParser calls the plugin loader for every bare module key
+        # while parsing the task, so an invalid `collections:` entry ahead
+        # of the one that resolves the action produces real's "Error loading
+        # plugin" warning at load time, tags- or when-filtered or not
+        # (live-verified vs 2.21.6, issue #2922).
+        warn_invalid_collection_references(module_name, task_collections, play, role_path, playbook_dir) unless action_directive_form
         resolved_module_name = resolve_module_name(module_name, task_collections, play.collection_root_dir)
         # A BARE name a role's or the playbook's own `library/` serves is
         # ansible's legacy FILE plugin, resolved before any collection
@@ -7765,6 +7852,7 @@ module Krikri
           unless child.ignore_errors_explicit?
             child.ignore_errors = block.ignore_errors?
             child.ignore_errors_expr = block.ignore_errors_expr
+            child.ignore_errors_invalid = block.ignore_errors_invalid
           end
           inherit_ignore_errors(child)
         end
@@ -7782,6 +7870,11 @@ module Krikri
             child.no_log = block.no_log?
             child.no_log_expr = block.no_log_expr
             child.no_log_raw_truthy = block.no_log_raw_truthy?
+            child.no_log_invalid = block.no_log_invalid
+            # An inherited unconvertible value masks too (real's
+            # update_result_no_log fallback on the value the child
+            # inherited).
+            child.no_log = true if block.no_log_invalid
           end
           inherit_no_log(child)
         end
@@ -8627,10 +8720,18 @@ module Krikri
       task.ignore_errors = parse_ignore_errors(task_hash["ignore_errors"]?)
       task.ignore_errors_explicit = !task_hash["ignore_errors"]?.nil?
       task.ignore_errors_expr = template_expression(task_hash["ignore_errors"]?)
+      task.ignore_errors_invalid = invalid_bool_keyword_repr(task_hash["ignore_errors"]?)
       task.no_log = parse_become_value(task_hash["no_log"]?) || false
       task.no_log_expr = template_expression(task_hash["no_log"]?)
       task.no_log_raw_truthy = raw_python_truthy?(task_hash["no_log"]?)
       task.no_log_explicit = !task_hash["no_log"]?.nil?
+      # An unconvertible no_log: still masks: real's update_result_no_log
+      # falls back to True with its "Invalid no_log value for task, output
+      # will be masked" warning while the result is recorded (issue #2922).
+      if (no_log_invalid = invalid_bool_keyword_repr(task_hash["no_log"]?))
+        task.no_log_invalid = no_log_invalid
+        task.no_log = true
+      end
       # `ignore_unreachable:` - the task's OWN keyword first, else the
       # ambient play/block scope (Ansible's precedence is task > block >
       # play; play.ignore_unreachable is temporarily the enclosing
@@ -8677,6 +8778,7 @@ module Krikri
         end
       end
       task.debugger = task_hash["debugger"]?.try { |entry| safe_yaml_to_string(entry).strip }
+      task.debugger_invalid = invalid_debugger_value(task_hash["debugger"]?)
       # `timeout:` - the task's OWN keyword first; unset falls back to the
       # ambient play/block scope (play.task_timeout is temporarily the
       # enclosing block's value while its children parse - see
@@ -8684,12 +8786,18 @@ module Krikri
       # play; live-verified vs 2.19.11 at all three levels plus a
       # roles: entry.
       own_timeout, own_timeout_expr = parse_timeout_value(task_hash["timeout"]?)
-      if own_timeout.nil? && own_timeout_expr.nil? && play
+      own_timeout_invalid = invalid_int_keyword_repr(task_hash["timeout"]?)
+      own_timeout_origin = keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, "timeout")
+      if own_timeout.nil? && own_timeout_expr.nil? && own_timeout_invalid.nil? && play
         task.timeout = play.task_timeout
         task.timeout_expr = play.task_timeout_expr
+        task.timeout_invalid = play.task_timeout_invalid
+        task.timeout_origin = play.task_timeout_origin
       else
         task.timeout = own_timeout
         task.timeout_expr = own_timeout_expr
+        task.timeout_invalid = own_timeout_invalid
+        task.timeout_origin = own_timeout_origin
       end
       task.module_defaults = parse_module_defaults(task_hash["module_defaults"]?)
 
@@ -10276,6 +10384,154 @@ module Krikri
       task.loop_extended = parse_become_value(loop_control["extended"]?) || false
     end
 
+    # CollectionSearch._load_collections (and Task.preprocess_data before it)
+    # validates `collections:` with get_validated_value: a scalar is wrapped
+    # in a one-item list and every item must be a str, else an
+    # AnsibleParserError - "Keyword 'collections' items must be of type
+    # 'str', not '<type>'." - refuses the whole run at rc=4. The Origin is
+    # Origin.first_tagged_on(item, value, ds): the offending item when the
+    # loader tagged it, the list itself for an untagged bool/None item, and
+    # the owning mapping for an untagged scalar bool (live-verified vs
+    # 2.21.6, issue #2922).
+    private def self.validate_collections_keyword(hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
+      return unless collections = hash["collections"]?
+      value = collections.raw
+      return if value.nil?
+      list = value.is_a?(Array)
+      items = list ? collections.as_a : [collections]
+      items.each_with_index do |item, item_index|
+        next if item.raw.is_a?(String)
+        message = "Keyword 'collections' items must be of type 'str', not '#{keyword_native_type_name(item)}'."
+        pos = collections_item_origin(source_map, prefix, item, list ? item_index : nil)
+        raise KeywordValueTypeError.new(origin_error_render_at(message, source_file, source_map, pos))
+      end
+    end
+
+    private def self.collections_item_origin(source_map : YamlSourceMap?, prefix : String, item : YAML::Any, item_index : Int32?) : YamlSourceMap::Pos?
+      return nil unless source_map
+      raw = item.raw
+      if raw.is_a?(Bool) || raw.nil?
+        path = item_index.nil? ? prefix : "#{prefix}/collections"
+        return source_map.at?(path)
+      end
+      if item_index
+        source_map.at?("#{prefix}/collections/#{item_index}") || source_map.at?("#{prefix}/collections")
+      else
+        source_map.at?("#{prefix}/collections")
+      end
+    end
+
+    private def self.keyword_native_type_name(item : YAML::Any) : String
+      case item.raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "float"
+      when String  then "str"
+      when Array   then "list"
+      when Hash    then "dict"
+      when Time    then "date"
+      else              "object"
+      end
+    end
+
+    # ModuleArgsParser resolves the bare module/action key through the task's
+    # collection list while the task loads (mod_args._get_action_context).
+    # Its loader walks the candidates in list order and records any
+    # invalid-reference ValueError into raw_error_list, then prints them all
+    # as "Error loading plugin '<action>': <candidate> is not a valid
+    # collection reference" warnings even when a later collection resolved
+    # the action (live-verified vs 2.21.6, issue #2922). `ansible.legacy` is
+    # appended to the scope when neither builtin nor legacy is present,
+    # matching CollectionSearch._ensure_default_collection.
+    COLLECTION_REF_PATTERN = /\A[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){2,}\z/
+
+    private def self.warn_invalid_collection_references(action : String, collections : Array(String)?, play : Play, role_path : String?, playbook_dir : String?) : Nil
+      return unless collections
+      return if action.empty? || action.includes?('.')
+      effective = collections.dup
+      unless effective.includes?("ansible.builtin") || effective.includes?("ansible.legacy")
+        effective << "ansible.legacy"
+      end
+      effective.each do |collection|
+        candidate = "#{collection}.#{action}"
+        unless candidate.matches?(COLLECTION_REF_PATTERN)
+          ResultDisplay.emit_display_warning("Error loading plugin '#{action}': #{candidate} is not a valid collection reference")
+          next
+        end
+        break if collection_answers_bare_action?(collection, action, play, role_path, playbook_dir)
+      end
+    end
+
+    private def self.collection_answers_bare_action?(collection : String, action : String, play : Play, role_path : String?, playbook_dir : String?) : Bool
+      qualified = "#{collection}.#{action}"
+      return true if RuntimePluginRegistry.registered?(qualified) || AVAILABLE_PLUGINS.includes?(qualified)
+      if collection == "ansible.builtin"
+        return builtin_action_or_module?(action)
+      end
+      if collection == "ansible.legacy"
+        return true if builtin_action_or_module?(action)
+        return true if bare_name_with_library_source?(action, role_path, playbook_dir)
+        return RuntimePluginRegistry.registered?(action)
+      end
+      root = play.collection_root_dir || playbook_dir
+      collection_ships_module?(collection, action, root) ||
+        collection_ships_plugin?(collection, action, root, "action")
+    end
+
+    private def self.builtin_action_or_module?(name : String) : Bool
+      return true if CollectionIndex.builtin_module?(name) || CollectionIndex.builtin_action_plugin?(name)
+      fqcn = "ansible.builtin.#{name}"
+      AVAILABLE_PLUGINS.includes?(fqcn) || MODULE_ALIASES.has_key?(name) || MODULE_ALIASES.has_key?(fqcn)
+    end
+
+    # Base._load_tags accepts only a list or a single string (`tags: [1]`
+    # and `tags: a` are both legal). An int, bool, mapping or explicit null
+    # is a plain AnsibleError - "[ERROR]: tags must be specified as a list"
+    # on stderr, rc=1 - raised while Base.load walks the attributes, i.e.
+    # BEFORE Base.validate's own string check on name:, so an entry with
+    # both bad values reports tags (live-verified vs 2.21.6, issue #2922).
+    private def self.validate_tags_keyword(hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
+      return unless tags = hash["tags"]?
+      case tags.raw
+      when Array, String
+        return
+      end
+      message = "tags must be specified as a list"
+      render = case raw = tags.raw
+               when Nil
+                 # A None value carries no tag, and SourceContext.from_value
+                 # returns None for None: real prints the [ERROR] line alone.
+                 "[ERROR]: #{message}\n"
+               when Bool
+                 # The loader's bool singletons carry no Origin either, so
+                 # real prints "Origin: <unknown>" plus the value's repr.
+                 "[ERROR]: " + ErrorBlock.format_event(ErrorBlock::Node.new(message,
+                   source_context: "Origin: <unknown>\n\n#{raw ? "True" : "False"}"))
+               else
+                 origin_error_render_at(message, source_file, source_map, source_map.try(&.at?("#{prefix}/tags")))
+               end
+      raise KeywordValueTypeError.new(render, 1)
+    end
+
+    # Base.validate's only parse-time type check: an isa='string' attribute
+    # holding a list or a mapping (a non-string scalar is stringified by
+    # to_text, so `name: 1` is legal). name:'s refusal is the parser-error
+    # rc=4 shape, its Origin at the value (live-verified vs 2.21.6,
+    # issue #2922).
+    private def self.validate_name_keyword(hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
+      return unless name = hash["name"]?
+      python_class = case name.raw
+                     when Array then "_AnsibleTaggedList"
+                     when Hash  then "_AnsibleTaggedDict"
+                     else
+                       return
+                     end
+      message = "The field 'name' is supposed to be a string type, however the incoming data structure is a <class 'ansible.module_utils._internal._datatag.#{python_class}'>"
+      raise KeywordValueTypeError.new(
+        origin_error_render_at(message, source_file, source_map, source_map.try(&.at?("#{prefix}/name"))))
+    end
+
     # LoopControlError's stderr block: the [ERROR] line plus an Origin at
     # `prefix` when the source map has one. Only non-null values reach
     # here - a null `loop_control:` prints the bare line (see
@@ -10785,9 +11041,18 @@ module Krikri
       # so the play's value stays the ambient default underneath.
       saved_task_timeout = play.task_timeout
       saved_task_timeout_expr = play.task_timeout_expr
+      saved_task_timeout_invalid = play.task_timeout_invalid
+      saved_task_timeout_origin = play.task_timeout_origin
       block_timeout, block_timeout_expr = parse_timeout_value(task_hash["timeout"]?)
+      block_timeout_invalid = invalid_int_keyword_repr(task_hash["timeout"]?)
       play.task_timeout = block_timeout if block_timeout
       play.task_timeout_expr = block_timeout_expr if block_timeout_expr
+      if block_timeout || block_timeout_expr || block_timeout_invalid
+        play.task_timeout_invalid = block_timeout_invalid
+        if block_timeout_invalid
+          play.task_timeout_origin = keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, "timeout")
+        end
+      end
 
       # And for the block's own `throttle:` (same task > block > play
       # precedence): a block that writes one hands it to every child, and
@@ -10860,6 +11125,8 @@ module Krikri
         play.ignore_unreachable = saved_ignore_unreachable
         play.task_timeout = saved_task_timeout
         play.task_timeout_expr = saved_task_timeout_expr
+        play.task_timeout_invalid = saved_task_timeout_invalid
+        play.task_timeout_origin = saved_task_timeout_origin
         play.throttle_value = saved_throttle
         play.environment_layers = saved_environment_layers
         play.environment_layer_origins = saved_environment_origins
@@ -13946,6 +14213,87 @@ module Krikri
       when String
         valid_bool_string?(raw) ? nil : raw
       end
+    end
+
+    # ansible's boolean(strict=True) over a LITERAL YAML value: a bool
+    # passes, the numeric spellings 1/0 (and 1.0/0.0) convert, and a
+    # string is lowercased and stripped before matching the word tables.
+    private def self.literal_bool_convertible?(yaml : YAML::Any) : Bool
+      case raw = yaml.raw
+      when Bool    then true
+      when Int64   then raw == 0 || raw == 1
+      when Float64 then raw == 0.0 || raw == 1.0
+      when String  then valid_bool_string?(raw)
+      else              false
+      end
+    end
+
+    # The Python repr of a LITERAL bool keyword value boolean() refuses, or
+    # nil for an absent/null value, a template (real resolves those against
+    # live vars at execution time) or a convertible one (issue #2922). The
+    # repr, not the raw text, is what Base._get_validated_value's
+    # `{value!r}` prints: `ignore_errors: 2` stays bare, a bad string keeps
+    # its quotes, and a container prints with Python's spacing.
+    private def self.invalid_bool_keyword_repr(yaml : YAML::Any?) : String?
+      return nil unless yaml
+      return nil if yaml.raw.nil?
+      return nil if template_expression(yaml)
+      return nil if literal_bool_convertible?(yaml)
+      RoleBoolKeywords.python_repr(yaml)
+    end
+
+    # Base._get_validated_value's `int` conversion: an int passes as-is,
+    # and anything else goes through decimal.Decimal, whose value must equal
+    # its own truncation (`Decimal(2.0) == 2` converts, `Decimal(1.5)`
+    # raises the "would be truncated" DecimalException). A string is parsed
+    # the same way, so "5" and "5.0" convert while "5.5" and "abc" do not.
+    private def self.literal_int_convertible?(yaml : YAML::Any) : Bool
+      case raw = yaml.raw
+      when Bool then true
+      when Int64
+        true
+      when Float64
+        raw.finite? && raw == raw.trunc
+      when String
+        text = raw.strip
+        if text.to_i64?
+          true
+        elsif number = text.to_f64?
+          number.finite? && number == number.trunc
+        else
+          false
+        end
+      else
+        false
+      end
+    end
+
+    # The Python repr of a LITERAL int keyword value real's conversion
+    # refuses (issue #2922) - same repr rule as invalid_bool_keyword_repr.
+    private def self.invalid_int_keyword_repr(yaml : YAML::Any?) : String?
+      return nil unless yaml
+      return nil if yaml.raw.nil?
+      return nil if template_expression(yaml)
+      return nil if literal_int_convertible?(yaml)
+      RoleBoolKeywords.python_repr(yaml)
+    end
+
+    # _post_validate_debugger refuses a non-empty STRING outside the choice
+    # set; a non-string value (`debugger: 1`) passes its `isinstance(value,
+    # str)` guard, and a template is rendered against live vars before the
+    # check. The enumeration is a Python frozenset, whose iteration order
+    # is randomized per real process (two consecutive real runs disagree),
+    # so krikri renders one fixed order.
+    DEBUGGER_CHOICES      = ["on_unreachable", "always", "never", "on_skipped", "on_failed"]
+    DEBUGGER_CHOICES_TEXT = "on_unreachable, always, never, on_skipped, on_failed"
+
+    private def self.invalid_debugger_value(yaml : YAML::Any?) : String?
+      return nil unless yaml
+      return nil if template_expression(yaml)
+      raw = yaml.raw
+      return nil unless raw.is_a?(String)
+      return nil if raw.empty? || DEBUGGER_CHOICES.includes?(raw)
+      raw
     end
 
     private def self.parse_ignore_errors(yaml : YAML::Any?) : Bool
