@@ -26,3 +26,8 @@ mutates the machine); the role's `pip: docker-compose` and `service: docker`
 tasks are dropped because they mutate the host and their output is not part
 of the divergence. `playbook.yml` is the round's play with localhost in place
 of `testhost`.
+
+## Host independence (issue #2951)
+
+`library/pin_distro_facts.py` pins the distro facts the case reads, as injected
+module facts, so the transcript does not depend on the recording host.

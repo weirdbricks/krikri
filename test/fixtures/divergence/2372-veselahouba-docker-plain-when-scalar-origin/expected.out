@@ -4,11 +4,14 @@ PLAY [localhost] ***************************************************************
 TASK [Gathering Facts] *********************************************************
 ok: [localhost]
 
+TASK [pin distro facts] ********************************************************
+ok: [localhost]
+
 TASK [veselahouba.docker : Determine package name] *****************************
 skipping: [localhost]
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
 
 [WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
 [DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.

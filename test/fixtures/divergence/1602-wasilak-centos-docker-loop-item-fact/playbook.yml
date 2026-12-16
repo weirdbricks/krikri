@@ -7,5 +7,9 @@
 - hosts: localhost
   connection: local
   gather_facts: true
+  # The recording host's distro must not reach the transcript (issue #2951).
+  pre_tasks:
+    - name: pin distro facts
+      pin_distro_facts:
   roles:
     - wasilak.centos-docker

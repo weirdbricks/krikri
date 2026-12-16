@@ -32,3 +32,8 @@ scalar as one operation (live-verified against 2.21.6).
 which mutates nothing), so the play runs the real role path; the role's
 remaining tasks install docker from apt and are left out. `expected.out`
 was captured with `bin/krikri-capture-case` from real ansible-core 2.21.6.
+
+## Host independence (issue #2951)
+
+`library/pin_distro_facts.py` pins the distro facts the case reads, as injected
+module facts, so the transcript does not depend on the recording host.
