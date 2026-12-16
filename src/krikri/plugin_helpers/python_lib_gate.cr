@@ -181,8 +181,9 @@ module Krikri
   # so it is returned SEPARATELY, for the caller to pass as the
   # [ERROR]-only detail rather than appended to the message.
   def self.missing_python_library(library : String, import_stmt : String,
-                                  interpreter : String? = nil, url : String? = nil) : {msg: String, detail: String}?
-    missing_python_import(library, "import #{import_stmt}", interpreter, url: url)
+                                  interpreter : String? = nil, url : String? = nil,
+                                  reason : String? = nil) : {msg: String, detail: String}?
+    missing_python_import(library, "import #{import_stmt}", interpreter, url: url, reason: reason)
   end
 
   # #missing_python_library for a module whose import is a `from ... import
@@ -194,7 +195,8 @@ module Krikri
   # observed on Rocky 9 - krikri passed its gate and installed where real
   # failed).
   def self.missing_python_import(library : String, statement : String,
-                                 interpreter : String? = nil, url : String? = nil) : {msg: String, detail: String}?
+                                 interpreter : String? = nil, url : String? = nil,
+                                 reason : String? = nil) : {msg: String, detail: String}?
     python = interpreter || discovered_target_python
     return nil unless python
 
@@ -206,11 +208,11 @@ module Krikri
     # sys.executable cannot come back empty; fall back to the probed
     # path rather than reaching for not_nil! on a re-probe.
     reported = python_executable(python)
-    msg = missing_required_lib_message(library, reported, url: url)
+    msg = missing_required_lib_message(library, reported, reason: reason, url: url)
     # Python's own ImportError tail ("No module named 'pexpect'"), which
     # is what real hands fail_json as `exception` - the traceback's last
     # line, "ModuleNotFoundError: No module named 'pexpect'".
-    reason = err.to_s.lines.last?.try(&.strip).try { |line| line.includes?("Error") ? line.split(": ", 2).last : nil }
-    {msg: msg, detail: reason ? "#{msg}: #{reason}" : ""}
+    import_error = err.to_s.lines.last?.try(&.strip).try { |line| line.includes?("Error") ? line.split(": ", 2).last : nil }
+    {msg: msg, detail: import_error ? "#{msg}: #{import_error}" : ""}
   end
 end

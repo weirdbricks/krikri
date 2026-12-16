@@ -139,11 +139,11 @@ ok: [localhost] => {
 
 TASK [both required arguments missing names both] ******************************
 [ERROR]: Task failed: Module failed: missing required arguments: record, server
-Origin: <WORK>/playbook.yml:93:7
+Origin: <WORK>/playbook.yml:95:7
 
-91     - ansible.builtin.debug:
-92         msg: "{{ r8 | to_json }}"
-93     - name: both required arguments missing names both
+93     - ansible.builtin.debug:
+94         msg: "{{ r8 | to_json }}"
+95     - name: both required arguments missing names both
          ^ column 7
 
 fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: record, server"}

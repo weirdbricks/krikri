@@ -8,6 +8,7 @@
   tasks:
     - raw: whoami
       ignore_unreachable: true
+      throttle: 1
 
 - hosts: playuser
   gather_facts: false
@@ -16,3 +17,4 @@
   tasks:
     - raw: whoami
       ignore_unreachable: true
+      throttle: 1

@@ -80,6 +80,8 @@
     - ansible.builtin.debug:
         msg: "{{ r7 | to_json }}"
     - name: gss-tsig with an IP server is not an FQDN
+      environment:
+        PYTHONPATH: "{{ playbook_dir }}/pystub"
       community.general.nsupdate:
         server: "127.0.0.1"
         record: "a.example.org."

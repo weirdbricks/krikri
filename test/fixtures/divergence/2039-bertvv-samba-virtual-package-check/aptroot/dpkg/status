@@ -1,0 +1,19 @@
+Package: samba-common
+Status: install ok installed
+Priority: optional
+Section: net
+Architecture: all
+Version: 1.0
+Maintainer: corpus <corpus@invalid>
+Description: stub record for the corpus case
+
+Package: smbclient
+Status: install ok installed
+Priority: optional
+Section: net
+Architecture: all
+Version: 1.0
+Maintainer: corpus <corpus@invalid>
+Provides: samba-client
+Description: stub record for the corpus case
+

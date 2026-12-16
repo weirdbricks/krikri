@@ -33,3 +33,10 @@ and every success-path wire exchange, belong to the live round:
 the fake-DNS flows are pinned in-process by
 test/unit/nsupdate_validation_test.cr / nsupdate_message_test.cr
 and test/integration/nsupdate_test.cr instead.
+
+**Host independence (issue #2954).** The module imports gssapi before
+it looks at the server, so on a target without python3-gssapi the
+gss-tsig task reports the missing-library line (in real ansible too)
+instead of `server must be a FQDN`. That task puts the empty
+`pystub/gssapi` package on PYTHONPATH so the transcript does not
+depend on the host having the library.

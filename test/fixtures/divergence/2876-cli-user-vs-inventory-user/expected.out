@@ -27,11 +27,11 @@ PLAY [playuser] ****************************************************************
 
 TASK [raw] *********************************************************************
 [ERROR]: Task failed: Failed to connect to the host via ssh: dial=playuser2@192.0.2.13:
-Origin: <WORK>/playbook.yml:17:7
+Origin: <WORK>/playbook.yml:18:7
 
-15     ansible_user: playuser2
-16   tasks:
-17     - raw: whoami
+16     ansible_user: playuser2
+17   tasks:
+18     - raw: whoami
          ^ column 7
 
 fatal: [playuser]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: dial=playuser2@192.0.2.13:", "unreachable": true}
