@@ -1,0 +1,9 @@
+[ERROR]: 'listen' is not a valid attribute for a Task
+This error can be suppressed as a warning using the "invalid_task_attribute_failed" configuration
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - debug: msg=x
+5       listen: foo
+        ^ column 7
+

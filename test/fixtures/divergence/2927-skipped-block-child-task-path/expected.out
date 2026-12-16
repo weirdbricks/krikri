@@ -1,0 +1,25 @@
+ansible-playbook [core 2.21.6]
+  config file = None
+  configured module search path = ['<WORK>/home/.ansible/plugins/modules', '/usr/share/ansible/plugins/modules']
+  ansible python module location = <ANSIBLE_ENV>
+  ansible collection location = <WORK>/home/.ansible/collections:/usr/share/ansible/collections
+  executable location = <ANSIBLE_ENV>
+  python version = 3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0] (/usr/bin/python3)
+  jinja version = 3.1.6
+  pyyaml version = <ANSIBLE_ENV>
+No config file found; using defaults
+Skipping callback 'minimal', as we already have a stdout callback.
+Skipping callback 'oneline', as we already have a stdout callback.
+
+PLAYBOOK: playbook.yml *********************************************************
+1 plays in playbook.yml
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+task path: <WORK>/playbook.yml:5
+skipping: [localhost] => {"false_condition": false}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

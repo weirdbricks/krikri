@@ -7,6 +7,7 @@ require "../python_filter_runner"
 require "../python_lookup_runner"
 require "../jinja_host_context"
 require "./jinja_var_resolver"
+require "./tuple_plus_rewrite"
 require "../krikri_jinja_filters"
 
 module Krikri
@@ -998,7 +999,7 @@ module Krikri
       private def evaluate_any!(expr : String) : KrikriJinja::AnyValue
         cache = @decode ? @@jinja_decode_expression_cache : @@jinja_expression_cache
         node = cache[expr] ||= KrikriJinja.parse_expression(
-          expr, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)
+          TuplePlusRewrite.rewrite(expr), KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)
         )
         # Real evaluates an expression inside ONE templating operation, and
         # using a variable as a whole value there finalizes every leaf of
@@ -1375,7 +1376,7 @@ module Krikri
       # 981063). Returns nil for an undefined result.
       def self.evaluate_structured(source : String, vars : Hash(String, JSON::Any), strict : Bool = false) : JSON::Any?
         force_whole_structure_leaves!(source, vars)
-        node = KrikriJinja.parse_expression(source)
+        node = KrikriJinja.parse_expression(TuplePlusRewrite.rewrite(source))
         resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), strict)
         # See VarSubstitutor.emit_expression_fact_deprecations: the reads
         # jinja2's frame-open name resolution makes happen before the

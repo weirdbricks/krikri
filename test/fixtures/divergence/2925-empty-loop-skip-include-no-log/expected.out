@@ -1,0 +1,19 @@
+No config file found; using defaults
+
+PLAY [localhost] ***************************************************************
+
+TASK [include_tasks] ***********************************************************
+skipping: [localhost] => {"changed": false, "skip_reason": "No items in the list", "skipped_reason": "No items in the list"}
+
+TASK [include_tasks] ***********************************************************
+skipping: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+TASK [command] *****************************************************************
+skipping: [localhost] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+TASK [debug] *******************************************************************
+skipping: [localhost] => {"skipped_reason": "No items in the list"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=4    rescued=0    ignored=0   
+

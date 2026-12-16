@@ -1,0 +1,10 @@
+No config file found; using defaults
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+skipping: [localhost] => {"changed": false, "skip_reason": "No items in the list", "skipped_reason": "No items in the list"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

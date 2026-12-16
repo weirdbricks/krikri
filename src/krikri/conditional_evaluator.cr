@@ -1486,17 +1486,19 @@ module Krikri
       # bare-call delegation further down instead, whose engine render
       # answers the test on the call's real result (verified against
       # ansible-playbook 2.19.11: an existing name -> True/task runs, a
-      # missing one -> False/task skips).
-      call_shaped_operand = condition.includes?("(")
+      # missing one -> False/task skips). A literal holds its own value
+      # the same way: ansible hands `'a'`, `1`, `none` to the `defined`
+      # test as values, so looking their text up as a variable name made
+      # `'a' is defined` False where real runs the task (#2928).
       defined_test =
-        if condition.includes?(" is not undefined") && !call_shaped_operand
-          {condition.gsub(" is not undefined", "").strip, false}
-        elsif condition.includes?(" is undefined") && !call_shaped_operand
-          {condition.gsub(" is undefined", "").strip, false}
-        elsif condition.includes?(" is defined") && !call_shaped_operand
-          {condition.gsub(" is defined", "").strip, true}
-        elsif condition.includes?(" is not defined") && !call_shaped_operand
-          {condition.gsub(" is not defined", "").strip, false}
+        if operand = defined_test_operand(condition, " is not undefined", false)
+          operand
+        elsif operand = defined_test_operand(condition, " is undefined", false)
+          operand
+        elsif operand = defined_test_operand(condition, " is defined", true)
+          operand
+        elsif operand = defined_test_operand(condition, " is not defined", false)
+          operand
         end
       if defined_test
         operand, positive = defined_test
@@ -2858,12 +2860,65 @@ module Krikri
       end
     end
 
+    # The operand of an `is defined`-family test when it is a plain
+    # variable reference whose NAME the test asks about. A literal
+    # (`'a'`, `1`, `none`) or a call/parenthesized expression carries a
+    # VALUE, not a name; returning nil lets those fall through to the
+    # engine delegation below, whose `defined` test answers on that
+    # value (`'a' is defined` is True in ansible, #2928).
+    private def self.defined_test_operand(condition : String, suffix : String, positive : Bool) : Tuple(String, Bool)?
+      return nil unless condition.includes?(suffix)
+      operand = condition.gsub(suffix, "").strip
+      return nil if operand.includes?("(") || literal_operand?(operand)
+      {operand, positive}
+    end
+
+    # Whether *expr* is a LITERAL written directly in the expression
+    # rather than a variable reference: a quoted string, number, boolean,
+    # none or list/dict literal. Ansible evaluates the literal and hands
+    # its VALUE to the `is` test, so `'a' is string`, `1 is defined`,
+    # `1.5 is float`, `none is none` and `true is boolean` are all True;
+    # treating the operand text as a variable NAME found nothing (#2928).
+    private def self.literal_operand?(expr : String) : Bool
+      text = expr.strip
+      return true if quoted_string_literal(text)
+      return true if text.matches?(/\A[+-]?(?:\d[\d_]*(?:\.\d[\d_]*)?|\.\d[\d_]+)(?:[eE][+-]?\d+)?\z/)
+      return true if text.matches?(/\A[+-]?0[xXoObB][0-9a-fA-F_]+\z/)
+      return true if {"true", "false", "none", "True", "False", "None"}.includes?(text)
+      container_literal?(text)
+    end
+
+    # Whether one bracket pair encloses the whole of *text*. `[1] + [2]`
+    # starts and ends with brackets too, but `is` binds tighter than `+`,
+    # so it must not be handed to the test as a single value.
+    private def self.container_literal?(text : String) : Bool
+      return false unless (text.starts_with?('[') && text.ends_with?(']')) ||
+                          (text.starts_with?('{') && text.ends_with?('}'))
+      depth = 0
+      quote : Char? = nil
+      text.each_char_with_index do |char, index|
+        if open_quote = quote
+          quote = nil if char == open_quote && !escaped_quote_at?(text, index)
+        elsif char == '"' || char == '\''
+          quote = char
+        elsif char == '[' || char == '{'
+          depth += 1
+        elsif char == ']' || char == '}'
+          depth -= 1
+          return index == text.size - 1 if depth == 0
+        end
+      end
+      false
+    end
+
     # Whether a test's operand is something other than a variable
     # reference - a filter chain (`java_version | int`), a function call
-    # (`lookup('vars', item)`) or a parenthesized sub-expression - and so
-    # has to be EVALUATED before the test can see a value.
+    # (`lookup('vars', item)`), a literal (`'a'`, `1`) or a parenthesized
+    # sub-expression - and so has to be EVALUATED before the test can see
+    # a value.
     private def self.expression_operand?(expr : String) : Bool
       expr.includes?("|") || expr.matches?(REGEX_BARE_CALL) ||
+        literal_operand?(expr) ||
         (expr.starts_with?('(') && expr.ends_with?(')'))
     end
 

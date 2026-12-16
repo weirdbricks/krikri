@@ -1,0 +1,9 @@
+[ERROR]: 'listen' is not a valid attribute for a TaskInclude
+This error can be suppressed as a warning using the "invalid_task_attribute_failed" configuration
+Origin: <WORK>/playbook.yml:7:7
+
+5   tasks:
+6     - import_tasks: missing.yml
+7       listen: foo
+        ^ column 7
+

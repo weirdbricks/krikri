@@ -1,0 +1,63 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Error processing keyword 'no_log': The value 'maybe' could not be converted to 'bool'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - debug: msg=x
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'no_log'.
+Origin: <WORK>/playbook.yml:8:15
+
+6   tasks:
+7     - debug: msg=x
+8       no_log: maybe
+                ^ column 15
+
+<<< caused by >>>
+
+The value 'maybe' could not be converted to 'bool'.
+Origin: <WORK>/playbook.yml:8:15
+
+6   tasks:
+7     - debug: msg=x
+8       no_log: maybe
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Invalid no_log value for task, output will be masked: Error processing keyword 'no_log': The value 'maybe' could not be converted to 'bool'.
+
+Invalid no_log value for task, output will be masked.
+
+<<< caused by >>>
+
+Error processing keyword 'no_log'.
+Origin: <WORK>/playbook.yml:8:15
+
+6   tasks:
+7     - debug: msg=x
+8       no_log: maybe
+                ^ column 15
+
+<<< caused by >>>
+
+The value 'maybe' could not be converted to 'bool'.
+Origin: <WORK>/playbook.yml:8:15
+
+6   tasks:
+7     - debug: msg=x
+8       no_log: maybe
+                ^ column 15
+

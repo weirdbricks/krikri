@@ -2808,4 +2808,33 @@ describe Krikri::ConditionalEvaluator do
       ).must_be_empty
     end
   end
+
+  describe "literal operands of is-tests (issue #2928)" do
+    it "evaluates a quoted string literal across the type and defined tests" do
+      Krikri::ConditionalEvaluator.evaluate("'a' is string", EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("'a' is not string", EMPTY_VARS).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("'a' is defined", EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("'a' is iterable", EMPTY_VARS).must_equal(true)
+    end
+
+    it "evaluates numeric, none and boolean literals across type and defined tests" do
+      Krikri::ConditionalEvaluator.evaluate("1 is defined", EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("1 is number", EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("1.5 is float", EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("none is none", EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("true is boolean", EMPTY_VARS).must_equal(true)
+    end
+
+    it "takes a list or dict literal only when one bracket pair encloses it" do
+      Krikri::ConditionalEvaluator.evaluate("[1, 2] is sequence", EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("{'a': ']'} is mapping", EMPTY_VARS).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("[1] + [2] is sequence", EMPTY_VARS).must_equal(false)
+    end
+
+    it "keeps variable-reference operands answered from the variables" do
+      vars = {"x" => JSON::Any.new("a")}
+      Krikri::ConditionalEvaluator.evaluate("x is string", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("x is defined", vars).must_equal(true)
+    end
+  end
 end

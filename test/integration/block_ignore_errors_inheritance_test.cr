@@ -53,10 +53,19 @@ describe "block-level ignore_errors inheritance (block_ignore_errors_inheritance
   end
 
   it "halts on a member failure when the block's ignore_errors is templated False" do
-    output = run_block_playbook(%({"{ ignore_erros | default(False) }"}))
+    output = run_block_playbook(%("{{ ignore_erros | default(False) }}"))
     output.must_match(/failed=1\b/)
     output.wont_include("after-fail")
     output.wont_include("outside")
+  end
+
+  # Unquoted braces make YAML read a mapping, which is no bool: real fails
+  # the member on the keyword itself (live-verified vs 2.21.6, issue #2922).
+  it "fails the member when the block's ignore_errors is a mapping" do
+    output = run_block_playbook(%({"{ ignore_erros | default(False) }"}))
+    output.must_include("Error processing keyword 'ignore_errors'")
+    output.must_match(/failed=1\b/)
+    output.wont_include("TASK [debug]")
   end
 
   it "keeps ignoring member failures when the block's ignore_errors is true" do

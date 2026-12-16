@@ -1,0 +1,31 @@
+# Issue #2928: the issue's matrix of literal operands, each deciding whether
+# its task runs or skips.
+- hosts: testhost
+  gather_facts: false
+  tasks:
+    - debug: msg=ran
+      when: "'a' is string"
+    - debug: msg=ran
+      when: "'a' is not string"
+    - debug: msg=ran
+      when: "'a' is defined"
+    - debug: msg=ran
+      when: "'a' is undefined"
+    - debug: msg=ran
+      when: "1 is defined"
+    - debug: msg=ran
+      when: "1 is number"
+    - debug: msg=ran
+      when: "1.5 is float"
+    - debug: msg=ran
+      when: "'a' is iterable"
+    - debug: msg=ran
+      when: "none is none"
+    - debug: msg=ran
+      when: "true is boolean"
+    - debug: msg=ran
+      when: "[1, 2] is sequence"
+    - debug: msg=ran
+      when: "{'a': 1} is mapping"
+    - debug: msg=ran
+      when: "'a' is not none"
