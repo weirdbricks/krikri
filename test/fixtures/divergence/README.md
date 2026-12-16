@@ -87,6 +87,8 @@ the normalized transcript to `expected.out`. Capture rules:
     process (string hash randomization) and two real ansible runs already
     disagree. `DivergenceTranscript` sorts only that list's members;
     membership, quoting and every surrounding word still have to match.
+  - the order of the `is not a valid value for debugger. Must be one of`
+    choice list, another frozenset (issue #2961).
   - command/shell's `start`/`end`/`delta`, which are the module process's own
     clock, so two real runs disagree on them like the two engines do.
   - the stamp in npm's debug-log file name (`$HOME/.npm/_logs/<stamp>-debug-0.log`,

@@ -1,0 +1,248 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:11
+
+3   tasks:
+4     - block:
+5         - debug: msg=ran
+            ^ column 11
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+Origin: <WORK>/playbook.yml:6:17
+
+4     - block:
+5         - debug: msg=ran
+6           when: nope_var
+                  ^ column 17
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope_var' is undefined"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope_var' is undefined"
+    }
+}
+
+TASK [fail] ********************************************************************
+[ERROR]: Task failed: Action failed: bad
+Origin: <WORK>/playbook.yml:10:11
+
+ 8         - debug: var=ansible_failed_result
+ 9     - block:
+10         - fail: msg=bad
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "bad"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "bad"
+    }
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.
+Origin: <WORK>/playbook.yml:14:11
+
+12         - debug: var=ansible_failed_result
+13     - block:
+14         - debug: msg=ran
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {
+    "msg": "ran"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "failed_when_result": true,
+        "msg": "ran"
+    }
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:19:11
+
+17         - debug: var=ansible_failed_result
+18     - block:
+19         - debug: msg=ran
+             ^ column 11
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+Origin: <WORK>/playbook.yml:20:25
+
+18     - block:
+19         - debug: msg=ran
+20           changed_when: nope_var
+                           ^ column 25
+
+fatal: [localhost]: FAILED! => {
+    "msg": "ran"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result": {
+        "changed": false,
+        "changed_when_result": "Error while evaluating conditional: 'nope_var' is undefined",
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "ran"
+    }
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:24:11
+
+22         - debug: var=ansible_failed_result
+23     - block:
+24         - debug:
+             ^ column 11
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:25:18
+
+23     - block:
+24         - debug:
+25             msg: "{{ nope }}"
+                    ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"
+    }
+}
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: <WORK>/playbook.yml:29:11
+
+27         - debug: var=ansible_failed_result
+28     - block:
+29         - assert: {that: false}
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {
+    "assertion": false,
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "Assertion failed"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result": {
+        "assertion": false,
+        "changed": false,
+        "evaluated_to": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Assertion failed"
+    }
+}
+
+TASK [include_vars] ************************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:33:11
+
+31         - debug: var=ansible_failed_result
+32     - block:
+33         - include_vars: nothing_here.yml
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "Could not find or access 'nothing_here.yml'\nSearched in:\n\t<WORK>/vars/nothing_here.yml\n\t<WORK>/nothing_here.yml\n\t<WORK>/vars/nothing_here.yml\n\t<WORK>/nothing_here.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result": {
+        "ansible_facts": {},
+        "ansible_included_var_files": [],
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "message": "Could not find or access 'nothing_here.yml'\nSearched in:\n\t<WORK>/vars/nothing_here.yml\n\t<WORK>/nothing_here.yml\n\t<WORK>/vars/nothing_here.yml\n\t<WORK>/nothing_here.yml on the Ansible Controller.",
+        "msg": "Task failed: Action failed: Unknown error."
+    }
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:37:11
+
+35         - debug: var=ansible_failed_result
+36     - block:
+37         - debug: msg=ran
+             ^ column 11
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+Origin: <WORK>/playbook.yml:38:17
+
+36     - block:
+37         - debug: msg=ran
+38           when: nope_var
+                   ^ column 17
+
+failed: [localhost] (item=1) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope_var' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result": {
+        "changed": false,
+        "failed": true,
+        "msg": "One or more items failed",
+        "results": [
+            {
+                "ansible_loop_var": "item",
+                "changed": false,
+                "exception": "(traceback unavailable)",
+                "failed": true,
+                "item": 1,
+                "msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope_var' is undefined"
+            }
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=8    ignored=0   
+

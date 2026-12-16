@@ -1,0 +1,41 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - block:
+        - debug: msg=ran
+          when: nope_var
+      rescue:
+        - debug: var=ansible_failed_result
+    - block:
+        - fail: msg=bad
+      rescue:
+        - debug: var=ansible_failed_result
+    - block:
+        - debug: msg=ran
+          failed_when: true
+      rescue:
+        - debug: var=ansible_failed_result
+    - block:
+        - debug: msg=ran
+          changed_when: nope_var
+      rescue:
+        - debug: var=ansible_failed_result
+    - block:
+        - debug:
+            msg: "{{ nope }}"
+      rescue:
+        - debug: var=ansible_failed_result
+    - block:
+        - assert: {that: false}
+      rescue:
+        - debug: var=ansible_failed_result
+    - block:
+        - include_vars: nothing_here.yml
+      rescue:
+        - debug: var=ansible_failed_result
+    - block:
+        - debug: msg=ran
+          when: nope_var
+          loop: [1]
+      rescue:
+        - debug: var=ansible_failed_result

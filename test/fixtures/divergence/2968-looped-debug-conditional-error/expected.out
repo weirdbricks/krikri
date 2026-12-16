@@ -1,0 +1,150 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - debug: msg=ran
+        ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+Origin: <WORK>/playbook.yml:6:21
+
+4     - debug: msg=ran
+5       loop: [1, 2]
+6       changed_when: nope_var
+                      ^ column 21
+
+failed: [localhost] (item=1) => {
+    "msg": "ran"
+}
+failed: [localhost] (item=2) => {
+    "msg": "ran"
+}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": "ran"
+}
+[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.
+Origin: <WORK>/playbook.yml:9:7
+
+7       register: looped
+8       ignore_errors: true
+9     - debug: msg=ran
+        ^ column 7
+
+failed: [localhost] (item=2) => {
+    "msg": "ran"
+}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       no_log: false
+13       ignore_errors: true
+14     - debug: msg=censored
+         ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+Origin: <WORK>/playbook.yml:16:21
+
+14     - debug: msg=censored
+15       loop: [1, 2]
+16       changed_when: nope_var
+                       ^ column 21
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result"}
+...ignoring
+
+TASK [debug] *******************************************************************
+changed: [localhost] => {
+    "msg": "trigger"
+}
+
+TASK [meta] ********************************************************************
+
+RUNNING HANDLER [looped] *******************************************************
+ok: [localhost] => (item=1) => {
+    "msg": "handled"
+}
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28         - debug: msg="{{ ansible_failed_result.msg }} / {{ ansible_failed_result.results | length }}"
+29   handlers:
+30     - name: looped
+         ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+Origin: <WORK>/playbook.yml:33:21
+
+31       debug: msg=handled
+32       loop: [1, 2]
+33       changed_when: item == 2 and nope_var
+                       ^ column 21
+
+failed: [localhost] (item=2) => {
+    "msg": "handled"
+}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": "ran"
+}
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:24:11
+
+22     - meta: flush_handlers
+23     - block:
+24         - debug: msg=ran
+             ^ column 11
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: 'nope_var' is undefined
+Origin: <WORK>/playbook.yml:26:25
+
+24         - debug: msg=ran
+25           loop: [1, 2]
+26           changed_when: item == 2 and nope_var
+                           ^ column 25
+
+failed: [localhost] (item=2) => {
+    "msg": "ran"
+}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "One or more items failed / 2"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=1    unreachable=0    failed=0    skipped=0    rescued=1    ignored=4   
+

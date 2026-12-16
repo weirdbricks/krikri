@@ -713,6 +713,7 @@ module Krikri
         executed_count += 1
         any_changed ||= Krikri.result_changed_flag(result)
         any_failed ||= Krikri.result_failed_flag(result)
+        TaskExecutor.flush_deferred_finalization_error_block(result)
         ResultDisplay.display_result(host, result, resolve_task_diff_mode(handler, base_vars_context), item_label: include_item_display_label(handler, item, vars_context, host), ignore_errors: resolve_task_ignore_errors(handler, base_vars_context), no_log: resolve_task_no_log(handler, base_vars_context), module_name: handler.module_name, delegate_target: delegate_display_target(handler, host, base_vars_context), source_task: handler, loop_item: item, loop_var_name: loop_var, loop_index_var: index_var, loop_index: idx)
       end
 
@@ -796,6 +797,8 @@ module Krikri
         # lines - Ansible prints it once for the whole handler, not per
         # item (issue #1112; same rule the looped-task path's
         # finish_looped_task applies).
+        # A debug: loop closes with its aggregate fatal, as a task's does.
+        puts %(fatal: [#{host.name}]: FAILED! => {"msg": "One or more items failed"}).colorize(:red) if any_failed && debug_module?(handler) && !resolve_task_no_log(handler, base_vars_context)
         puts "...ignoring".colorize(:red) if any_failed && resolve_task_ignore_errors(handler, base_vars_context)
       end
 
@@ -1312,6 +1315,12 @@ module Krikri
       # a handler's own include_tasks: has no separate loop of its own
       # beyond the handler's).
       if handler.include_tasks?
+        if result = include_keyword_failure(handler, host, vars_context)
+          if register_name = handler.register
+            register_result(host, register_name, result) unless register_name.empty?
+          end
+          return result
+        end
         resolved_path, included_tasks, load_failed = load_handler_include_file(handler, host, vars_context)
         if load_failed
           # The missing-file / not-a-list fatal shape (and its failure

@@ -1,0 +1,122 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Error processing keyword 'debugger': 'sometimes' is not a valid value for debugger. Must be one of never, on_skipped, on_failed, always, on_unreachable
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:15
+
+4     - block:
+5         - block:
+6             - debug: msg=ran
+                ^ column 15
+
+<<< caused by >>>
+
+Error processing keyword 'debugger'.
+Origin: <WORK>/playbook.yml:7:21
+
+5         - block:
+6             - debug: msg=ran
+7           debugger: sometimes
+                      ^ column 21
+
+<<< caused by >>>
+
+'sometimes' is not a valid value for debugger. Must be one of never, on_skipped, on_failed, always, on_unreachable
+Origin: <WORK>/playbook.yml:6:15
+
+4     - block:
+5         - block:
+6             - debug: msg=ran
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error processing keyword 'debugger': 'sometimes' is not a valid value for debugger. Must be one of never, on_skipped, on_failed, always, on_unreachable"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_failed_result.msg": "Task failed: Error processing keyword 'debugger': 'sometimes' is not a valid value for debugger. Must be one of never, on_skipped, on_failed, always, on_unreachable"
+}
+
+TASK [include_tasks] ***********************************************************
+[ERROR]: Task failed: Error processing keyword 'check_mode': The value 'maybe' could not be converted to 'bool'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:15
+
+10     - block:
+11         - block:
+12             - include_tasks: inc.yml
+                 ^ column 15
+
+<<< caused by >>>
+
+Error processing keyword 'check_mode'.
+Origin: <WORK>/playbook.yml:13:23
+
+11         - block:
+12             - include_tasks: inc.yml
+13           check_mode: maybe
+                         ^ column 23
+
+<<< caused by >>>
+
+The value 'maybe' could not be converted to 'bool'.
+Origin: <WORK>/playbook.yml:13:23
+
+11         - block:
+12             - include_tasks: inc.yml
+13           check_mode: maybe
+                         ^ column 23
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'check_mode': The value 'maybe' could not be converted to 'bool'."}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "rescued"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "own-value-wins"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Error processing keyword 'ignore_errors': The value 'maybe' could not be converted to 'bool'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24   ignore_errors: maybe
+25   tasks:
+26     - debug: msg=ran
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'ignore_errors'.
+Origin: <WORK>/playbook.yml:24:18
+
+22 - hosts: localhost
+23   gather_facts: false
+24   ignore_errors: maybe
+                    ^ column 18
+
+<<< caused by >>>
+
+The value 'maybe' could not be converted to 'bool'.
+Origin: <WORK>/playbook.yml:24:18
+
+22 - hosts: localhost
+23   gather_facts: false
+24   ignore_errors: maybe
+                    ^ column 18
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error processing keyword 'ignore_errors': The value 'maybe' could not be converted to 'bool'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=1    skipped=0    rescued=2    ignored=0   
+
