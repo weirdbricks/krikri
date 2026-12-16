@@ -1545,6 +1545,11 @@ module Krikri
     # the block's value down (issue #1845).
     property become_expr : String?
     property become_user : String?
+    # Value-token positions of the play's become_user/become_flags/
+    # become_method, for the implicit Gathering Facts task's keyword
+    # errors: that task has no source position of its own.
+    property become_keyword_origins = Hash(String, {String, Int32, Int32}).new
+
     property become_flags : String?
     property become_method : String?
     # Raw text of a become: value ansible's boolean() refuses, for the
@@ -4616,6 +4621,11 @@ module Krikri
       play.become_user = yaml["become_user"]?.try(&.as_s) || default_become_user
       play.become_flags = yaml["become_flags"]?.try(&.as_s)
       play.become_method = yaml["become_method"]?.try(&.as_s)
+      {"become_user", "become_flags", "become_method"}.each do |keyword|
+        if origin = play_keyword_origin(source_file, source_map, index, keyword)
+          play.become_keyword_origins[keyword] = origin
+        end
+      end
       gather_facts_yaml = yaml["gather_facts"]?
       gather_facts_parsed = parse_become_value(gather_facts_yaml)
       play.gather_facts = gather_facts_parsed.nil? ? true : gather_facts_parsed

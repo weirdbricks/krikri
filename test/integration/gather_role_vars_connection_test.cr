@@ -72,3 +72,90 @@ describe "Gathering Facts resolves connection vars from the play's whole var sta
     output.must_include("failed=1", output)
   end
 end
+
+private def run_implicit_gather_become(playbook_yaml : String) : {Process::Status, String, Array(String)}
+  dir = File.tempname("gather-become")
+  Dir.mkdir_p(dir)
+  fake_bin = File.join(dir, "bin")
+  Dir.mkdir_p(fake_bin)
+  args_file = File.join(dir, "sudo-args")
+  sudo = File.join(fake_bin, "sudo")
+  File.write(sudo, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"#{args_file}\"\necho 'sudo: a password is required' >&2\nexit 1\n")
+  File.chmod(sudo, 0o755)
+  inventory = File.join(dir, "inv.ini")
+  File.write(inventory,
+    "[local]\nlocalhost ansible_connection=local ansible_python_interpreter=/usr/bin/python3\n")
+  playbook = File.join(dir, "pb.yml")
+  File.write(playbook, playbook_yaml)
+  captured = IO::Memory.new
+  status = Process.run(GATHER_ROLE_VARS_BINARY, ["-i", inventory, playbook], output: captured, error: captured,
+    env: {"PATH" => "#{fake_bin}:#{ENV["PATH"]}"})
+  args = File.exists?(args_file) ? File.read(args_file).lines : [] of String
+  {status, captured.to_s, args}
+ensure
+  FileUtils.rm_r(dir) if dir && Dir.exists?(dir)
+end
+
+describe "Gathering Facts applies the play's become settings" do
+  it "fails the implicit gather when sudo refuses the play's become: true" do
+    status, output, sudo_args = run_implicit_gather_become(<<-YAML)
+      - hosts: localhost
+        gather_facts: true
+        become: true
+        tasks: []
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include("TASK [Gathering Facts]", output)
+    output.must_include("[ERROR]: Task failed: Premature end of stream waiting for become success.", output)
+    output.must_include("sudo: a password is required", output)
+    output.must_include("failed=1", output)
+    output.wont_include("ok: [localhost]", output)
+    sudo_args.must_include("root")
+  end
+
+  it "passes the play's become_user to the implicit gather's escalation" do
+    status, output, sudo_args = run_implicit_gather_become(<<-YAML)
+      - hosts: localhost
+        gather_facts: true
+        become: true
+        become_user: postgres
+        tasks: []
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include("failed=1", output)
+    sudo_args.must_include("postgres")
+  end
+end
+
+describe "Gathering Facts checks the play's become keywords before escalating" do
+  it "refuses a become_method that names no plugin" do
+    status, output, sudo_args = run_implicit_gather_become(<<-YAML)
+      - hosts: localhost
+        gather_facts: true
+        become: true
+        become_method: nope
+        tasks: []
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include("[ERROR]: Task failed: Invalid become method specified, could not find matching plugin: 'nope'.", output)
+    sudo_args.must_be_empty
+  end
+
+  it "fails on a become_user that names an undefined variable, at its own token" do
+    status, output, sudo_args = run_implicit_gather_become(<<-YAML)
+      - hosts: localhost
+        gather_facts: true
+        become: true
+        become_user: "{{ nope }}"
+        tasks: []
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include("Error processing keyword 'become_user': 'nope' is undefined", output)
+    output.must_include(":4:16", output)
+    sudo_args.must_be_empty
+  end
+end
