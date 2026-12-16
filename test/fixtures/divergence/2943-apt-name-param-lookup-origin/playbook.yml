@@ -1,0 +1,19 @@
+---
+# The issue's failing task (sorrowless.mariadb tasks/install.yml:43-47,
+# Debian block, copied verbatim except for package names this box has).
+# The task's own `name:` and the apt module's `name:` param collide, so the
+# constant-template warning's Origin must resolve to the module param value.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    mariadb_base_packages:
+      - bash
+    mariadb_packages:
+      - coreutils
+  tasks:
+    - name: (Install Debian) Install MariaDB packages
+      apt:
+        name: "{{ query('flattened', ['{{ mariadb_base_packages }}',
+                                      '{{ mariadb_packages }}']) }}"
+        state: present
