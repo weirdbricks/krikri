@@ -2881,4 +2881,42 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.split_boolean_chain("a or b or c").must_equal({true, ["a", "b", "c"]})
     end
   end
+
+  describe "embedded template constant reachability (issue #2972)" do
+    it "skips a quoted template constant behind a satisfied or operand" do
+      v = vars({"rc" => 3_i64} of String => JSON::Any::Type)
+      condition = %(rc > 0 or "<str>{{ solr_version }}</str>" not in content)
+      Krikri::ConditionalEvaluator.reaches_embedded_template_constant?(condition, v).must_equal(false)
+    end
+
+    it "reaches the constant when the or operand falls through" do
+      v = vars({"rc" => 0_i64, "content" => "x"} of String => JSON::Any::Type)
+      condition = %(rc > 0 or "<str name=\\"lucene\\">{{ solr_version }}</str>" not in content)
+      Krikri::ConditionalEvaluator.reaches_embedded_template_constant?(condition, v).must_equal(true)
+    end
+
+    it "skips a constant behind a false and operand and reaches it behind a true one" do
+      v = vars({"ready" => false, "content" => "x"} of String => JSON::Any::Type)
+      condition = %(ready and "{{ other }}" not in content)
+      Krikri::ConditionalEvaluator.reaches_embedded_template_constant?(condition, v).must_equal(false)
+      v["ready"] = JSON::Any.new(true)
+      Krikri::ConditionalEvaluator.reaches_embedded_template_constant?(condition, v).must_equal(true)
+    end
+
+    it "follows only the selected ternary arm" do
+      v = vars({"flag" => false} of String => JSON::Any::Type)
+      condition = %("{{ other }}" == "aa" if flag else false)
+      Krikri::ConditionalEvaluator.reaches_embedded_template_constant?(condition, v).must_equal(false)
+      v["flag"] = JSON::Any.new(true)
+      Krikri::ConditionalEvaluator.reaches_embedded_template_constant?(condition, v).must_equal(true)
+    end
+
+    it "does not let a leading not swallow a following or chain" do
+      v = vars({"exists" => false, "checksum" => "abc"} of String => JSON::Any::Type)
+      condition = "(not exists or (checksum != \"{{ ovf_zip_md5 }}\"))"
+      Krikri::ConditionalEvaluator.reaches_embedded_template_constant?(condition, v).must_equal(false)
+      v["exists"] = JSON::Any.new(true)
+      Krikri::ConditionalEvaluator.reaches_embedded_template_constant?(condition, v).must_equal(true)
+    end
+  end
 end

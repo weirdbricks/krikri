@@ -8760,7 +8760,8 @@ module Krikri
       # With ALLOW_EMBEDDED_TEMPLATES off real neither re-renders the
       # constant nor warns about it (issue #2948).
       if !whole_delimiters_span && ConditionalEvaluator.render_embedded_constants?(conditional) &&
-         conditional_quoted_template_const?(conditional)
+         ConditionalEvaluator.quoted_template_constant?(conditional) &&
+         ConditionalEvaluator.reaches_embedded_template_constant?(conditional, vars_context)
         # Real's constant warning fires from the Jinja RENDER of the
         # conditional, so an expression Jinja rejects while COMPILING it
         # (an unresolvable filter/test name) fails the task before any
@@ -9138,39 +9139,6 @@ module Krikri
         return {idx + 1, column}
       end
       nil
-    end
-
-    # Whether *conditional* carries a quoted string literal ('...' or
-    # "...") whose own value contains a complete `{{ }}` span. Only spans
-    # fully inside one quoted region count: a `{{` at the conditional's
-    # edges is the whole-span form, and an unterminated `{{` inside a
-    # string (a literal brace pair, not a template) is not a span at all.
-    private def conditional_quoted_template_const?(conditional : String) : Bool
-      quote : Char? = nil
-      open_template = false
-      idx = 0
-      while idx < conditional.size
-        ch = conditional[idx]
-        if quote
-          if ch == '\\' && quote == '"'
-            idx += 2
-            next
-          end
-          if ch == quote
-            quote = nil
-            open_template = false
-          elsif ch == '{' && conditional[idx + 1]? == '{'
-            open_template = true
-            idx += 1
-          elsif open_template && ch == '}' && conditional[idx + 1]? == '}'
-            return true
-          end
-        elsif ch == '\'' || ch == '"'
-          quote = ch
-        end
-        idx += 1
-      end
-      false
     end
 
     # YAML node properties (an anchor `&first` or a tag `!!str`) stand in

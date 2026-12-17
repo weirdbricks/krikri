@@ -466,6 +466,102 @@ module Krikri
       all_template_conditional?(conditional.strip) || AnsibleConfig.embedded_templates_enabled?
     end
 
+    # Whether *conditional* carries a quoted string literal ('...' or
+    # "...") whose own value contains a complete `{{ }}` span. Only spans
+    # fully inside one quoted region count: a `{{` at the conditional's
+    # edges is the whole-span form, and an unterminated `{{` inside a
+    # string (a literal brace pair, not a template) is not a span at all.
+    def self.quoted_template_constant?(conditional : String) : Bool
+      quote : Char? = nil
+      open_template = false
+      idx = 0
+      while idx < conditional.size
+        ch = conditional[idx]
+        if quote
+          if ch == '\\' && quote == '"'
+            idx += 2
+            next
+          end
+          if ch == quote
+            quote = nil
+            open_template = false
+          elsif ch == '{' && conditional[idx + 1]? == '{'
+            open_template = true
+            idx += 1
+          elsif open_template && ch == '}' && conditional[idx + 1]? == '}'
+            return true
+          end
+        elsif ch == '\'' || ch == '"'
+          quote = ch
+        end
+        idx += 1
+      end
+      false
+    end
+
+    # Whether evaluating *conditional* reaches a quoted template constant.
+    # Real ansible emits the warning from Jinja's runtime _access_const
+    # while evaluating the expression, so an operand short-circuited away
+    # (`rc > 0 or "... {{ v }}" not in x` with rc > 0) or an unselected
+    # ternary arm never warns there (issue #2972).
+    def self.reaches_embedded_template_constant?(conditional : String, vars : Hash(String, JSON::Any)) : Bool
+      condition = normalize_condition_whitespace(conditional).strip
+      loop do
+        unwrapped = unwrap_outer_parens(condition)
+        break if unwrapped == condition
+        condition = unwrapped
+      end
+      return false if condition.empty?
+
+      if condition.includes?(" if ") && condition.includes?(" else ")
+        if_parts = split_by_operator(condition, " if ")
+        if if_parts.size == 2
+          else_parts = split_by_operator(if_parts[1], " else ")
+          if else_parts.size == 2
+            test = else_parts[0].strip
+            return true if reaches_embedded_template_constant?(test, vars)
+            return true if Krikri.probe_has_side_effecting_call?(test)
+            chosen = begin
+              evaluate(test, vars, false, false)
+            rescue
+              return false
+            end
+            branch = chosen ? if_parts[0] : else_parts[1]
+            return reaches_embedded_template_constant?(branch, vars)
+          end
+        end
+      end
+
+      {" or ", " and "}.each do |operator|
+        next unless condition.includes?(operator)
+        parts = split_by_operator(condition, operator)
+        next unless split_progressed?(parts, condition)
+        is_or = operator == " or "
+        parts.each do |part|
+          return true if reaches_embedded_template_constant?(part, vars)
+          return true if Krikri.probe_has_side_effecting_call?(part)
+          part_truthy = if content = quoted_string_literal(part)
+                          !content.empty?
+                        else
+                          VarSubstitutor.suppress_eager_scope_deprecations do
+                            Krikri::ResultDisplay.suppress_container_read_deprecation do
+                              evaluate(part.strip, vars, false, false)
+                            end
+                          end
+                        end rescue return false
+          break if part_truthy == is_or
+        end
+        return false
+      end
+
+      # Python/Jinja's `not` binds tighter than `and`/`or`, so it is only
+      # peeled off a single operand after the chain splits above.
+      return reaches_embedded_template_constant?(condition[3..-1], vars) if condition.starts_with?("not(")
+      return reaches_embedded_template_constant?(condition[4..-1], vars) if condition.starts_with?("not ")
+
+      quoted_template_constant?(condition)
+    end
+
     # The first line of ansible-core's conditional-as-template deprecation
     # (_engine.py's _CONDITIONAL_AS_TEMPLATE_MSG display block); the
     # clause's Origin follows it. Shared so the executor's when:/assert:
