@@ -1,0 +1,16 @@
+---
+# Issue #2982: andock-ci.build's "Prepare commit: add git remote" task,
+# copied verbatim from the role's tasks/main.yml (round round29957740).
+# The task name's double-quoted YAML scalar escapes an embedded `"`, so
+# the parsed name differs from the raw source text; the task itself fails
+# finalizing its templated args because git_target_repository_path is
+# undefined.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: "Prepare commit: add git remote \"{{ git_target_repository_path }}\"."
+      command: git remote add remote "{{ git_target_repository_path }}" warn=no
+      args:
+        warn: false
+        chdir: "{{ push_path }}"
+      tags: prepare_commit
