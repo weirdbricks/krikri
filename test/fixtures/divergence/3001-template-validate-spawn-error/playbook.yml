@@ -1,0 +1,11 @@
+# Issue #3001: template's validate: command runs inside the copy MODULE
+# it delegates to, so a missing validator renders the generic
+# "Module failed:" middle segment in the [ERROR] chain.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: Validate with missing binary
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/out.txt"
+        validate: '/no/such/plain %s'
