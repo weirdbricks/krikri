@@ -1,0 +1,26 @@
+---
+# The issue's failing task (idealista.solr_role tasks/install.yml:61-68),
+# copied verbatim with its multiline when: clause. The short-circuited
+# operands (rc 0, service not successful) skip the task, so the quoted
+# template constant in the dead branch is never evaluated.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    solr_version: "9.0.0"
+    service_solr_status:
+      rc: 0
+      failed: true
+    solr_check:
+      failed: false
+      content: "something"
+  tasks:
+    - name: Solr | Download solr binaries
+      get_url:
+        url: "{{ solr_download_url }}"
+        dest: "{{ solr_tmp_dest_dir }}"
+      when: |
+          service_solr_status.rc > 0 or
+          service_solr_status is success and
+            (solr_check is failed or
+            "<str name=\"lucene-spec-version\">{{ solr_version }}</str>" not in solr_check.content)
