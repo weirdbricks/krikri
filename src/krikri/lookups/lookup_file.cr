@@ -279,23 +279,34 @@ module Krikri
           # "The filter plugin 'ansible.builtin.indent' failed: ...".
           raise e
         rescue e : KrikriJinja::TemplateError
-          # A template recursion (mutual-variable cycle, engine include
-          # cycle, or this lookup's own depth guard) is never a render gap
-          # this lookup may degrade to "undefined".
-          VariableSubstitutor::Rerender.re_raise_recursion(e)
-          # An unhandled engine render failure inside the looked-up file
-          # (for example a macro called without a required parameter:
-          # "parameter 'b' was not provided") is a hard task failure in
-          # real Ansible, carrying the template FILE as the innermost
-          # cause's Origin - not a lenient render gap.
-          raise template_lookup_render_error(e, resolved_path)
+          raise template_lookup_template_error(e, resolved_path)
         rescue e
-          # A template recursion (mutual-variable cycle, engine include
-          # cycle, or this lookup's own depth guard) is never a render gap
-          # this lookup may degrade to "undefined".
-          VariableSubstitutor::Rerender.re_raise_recursion(e)
-          "undefined"
+          template_lookup_generic_failure(e, resolved_path)
         end
+      end
+
+      # A TemplateError raised while rendering the looked-up file: map the
+      # recursion shapes to the template-origin chain (RC-001..RC-004) and
+      # every other unhandled engine failure to TemplateLookupRenderError.
+      private def template_lookup_template_error(error : KrikriJinja::TemplateError,
+                                                 resolved_path : String?) : Exception
+        if error.raw_message == TemplateLookupRecursion::MARKER
+          return TemplateRenderUndefinedError.new(TemplateLookupRecursion::MESSAGE, File.expand_path(resolved_path || ""))
+        end
+        if VariableSubstitutor::Rerender.recursion_error?(error)
+          return TemplateRenderUndefinedError.new(error.raw_message, File.expand_path(resolved_path || ""))
+        end
+        template_lookup_render_error(error, resolved_path)
+      end
+
+      private def template_lookup_generic_failure(error : Exception, resolved_path : String?) : String
+        if VariableSubstitutor::Rerender.template_lookup_recursion?(error)
+          raise TemplateRenderUndefinedError.new(TemplateLookupRecursion::MESSAGE, File.expand_path(resolved_path || ""))
+        end
+        # A template recursion (mutual-variable cycle) is never a render
+        # gap this lookup may degrade to "undefined".
+        VariableSubstitutor::Rerender.re_raise_recursion(error)
+        "undefined"
       end
 
       private def template_lookup_render_error(error : KrikriJinja::TemplateError,

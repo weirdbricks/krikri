@@ -34,11 +34,15 @@ module Krikri
     # a filter/test call, or nil when *error* is not one of those (or cannot be
     # identified safely).
     def self.from_template_error(error : KrikriJinja::TemplateError, source : String) : Exception?
-      return nil unless error.kind == KrikriJinja::ErrorKind::Type
       raw = error.raw_message
       return nil if raw.starts_with?("The filter plugin '") || raw.starts_with?("The test plugin '")
 
-      failure = identify(raw, source) || return nil
+      failure = if error.kind == KrikriJinja::ErrorKind::Type
+                  identify(raw, source)
+                else
+                  identify_body_error(raw, source)
+                end
+      failure || return nil
       text = PluginFailure.message(failure.kind, failure.plugin, failure.detail)
       if failure.kind == "filter"
         Krikri::FilterPluginError.new(text, failure.detail)
@@ -89,6 +93,13 @@ module Krikri
       end
       if raw.starts_with?("random ")
         return Failure.new("filter", fqcn("random"), raw) if filters.any? { |name| short_name(name) == "random" }
+      end
+      if raw == "not all arguments converted during string formatting" ||
+         raw == "integer modulo by zero" || raw == "float modulo by zero" ||
+         raw.starts_with?("unsupported operand type(s) for %:")
+        if test_calls(source).any? { |name| short_name(name) == "divisibleby" }
+          return Failure.new("test", fqcn("divisibleby"), raw)
+        end
       end
       nil
     end

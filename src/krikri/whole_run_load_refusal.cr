@@ -1,3 +1,5 @@
+require "./ansible_install"
+
 module Krikri
   # Raised by the runtime include_tasks:/include_role: depth guards when a
   # playbook recurses through dynamic includes past MAX_RUNTIME_INCLUDE_DEPTH
@@ -12,11 +14,91 @@ module Krikri
     getter render : String
     getter exit_code : Int32
 
-    def initialize
+    def initialize(kind : String = "tasks")
       message = "Unexpected Exception, this is probably a bug: maximum recursion depth exceeded"
       super(message)
-      @render = "[ERROR]: #{message}\n"
+      @render = if kind == "tasks"
+                  include_tasks_traceback_render(message)
+                else
+                  "[ERROR]: #{message}\n"
+                end
       @exit_code = 250
+    end
+
+    # ansible-core 2.21.6 / Python 3.13's stderr for self-recursive
+    # include_tasks: the first traceback compressed with Python's
+    # "[Previous line repeated N more times]" run, then the chained
+    # AnsibleError (live-captured RC-006). The install and stdlib paths
+    # follow AnsibleInstall so the block names the host's own layout
+    # without consulting any installed ansible tree.
+    private def include_tasks_traceback_render(event : String) : String
+      pkg = AnsibleInstall.package_path
+      stdlib = AnsibleInstall.stdlib_path
+      String.build do |io|
+        io << "[ERROR]: " << event << "\n\n"
+        io << "Traceback (most recent call last):\n"
+        io << trace_frame(pkg, "cli/__init__.py", 663, "cli_executor",
+          "exit_code = cli.run()")
+        io << trace_frame(pkg, "cli/playbook.py", 152, "run",
+          "results = pbex.run()")
+        io << trace_frame(pkg, "executor/playbook_executor.py", 179, "run",
+          "result = self._tqm.run(play=play)")
+        io << trace_frame(pkg, "executor/task_queue_manager.py", 403, "run",
+          "play_return = strategy.run(iterator, play_context)")
+        io << trace_frame(pkg, "plugins/strategy/linear.py", 334, "run",
+          "iterator.add_tasks(host, all_blocks[host])",
+          "    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^")
+        io << trace_frame(pkg, "executor/play_iterator.py", 629, "add_tasks",
+          "self.set_state_for_host(host.name, self._insert_tasks_into_state(self.get_host_state(host), task_list))",
+          "                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^")
+        insert_frame = trace_frame(pkg, "executor/play_iterator.py", 604, "_insert_tasks_into_state",
+          "state.tasks_child_state = self._insert_tasks_into_state(state.tasks_child_state, task_list)",
+          "                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^")
+        io << insert_frame << insert_frame << insert_frame
+        io << "  [Previous line repeated 244 more times]\n"
+        io << trace_frame(pkg, "executor/play_iterator.py", 606, "_insert_tasks_into_state",
+          "target_block = state._blocks[state.cur_block].copy(exclude_tasks=True)")
+        block_frame = trace_frame(pkg, "playbook/block.py", 184, "copy",
+          "new_me._parent = self._parent.copy(exclude_tasks=True)",
+          "                     ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^")
+        include_frame = trace_frame(pkg, "playbook/task_include.py", 102, "copy",
+          "new_me = super(TaskInclude, self).copy(exclude_parent=exclude_parent, exclude_tasks=exclude_tasks)")
+        task493_frame = trace_frame(pkg, "playbook/task.py", 493, "copy",
+          "new_me._parent = self._parent.copy(exclude_tasks=exclude_tasks)",
+          "                     ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^")
+        245.times do
+          io << block_frame << include_frame << task493_frame
+        end
+        io << block_frame << include_frame
+        io << trace_frame(pkg, "playbook/task.py", 489, "copy",
+          "new_me = super(Task, self).copy()")
+        io << trace_frame(pkg, "playbook/base.py", 436, "copy",
+          "setattr(new_me, name, shallowcopy(getattr(self, f'_{name}', Sentinel)))",
+          "                          ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^")
+        io << trace_frame(stdlib, "copy.py", 80, "copy", "return copier(x)")
+        io << trace_frame(pkg, "module_utils/_internal/_datatag/__init__.py", 878, "__copy__",
+          "return super()._copy_collection()",
+          "           ~~~~~~~~~~~~~~~~~~~~~~~~^^")
+        io << trace_frame(pkg, "module_utils/_internal/_datatag/__init__.py", 719, "_copy_collection",
+          "return AnsibleTagHelper.tag_copy(self, type(self)._item_source(self), value_type=type(self))  # type: ignore[misc]",
+          "           ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^")
+        io << trace_frame(pkg, "module_utils/_internal/_datatag/__init__.py", 139, "tag_copy",
+          "src_tags = AnsibleTagHelper.tags(src)")
+        io << trace_frame(pkg, "module_utils/_internal/_datatag/__init__.py", 83, "tags",
+          "tags = _try_get_internal_tags_mapping(value)")
+        io << "RecursionError: maximum recursion depth exceeded\n\n"
+        io << "The above exception was the direct cause of the following exception:\n\n"
+        io << "Traceback (most recent call last):\n"
+        io << trace_frame(pkg, "cli/__init__.py", 672, "cli_executor",
+          "raise AnsibleError(\"Unexpected Exception, this is probably a bug.\") from ex")
+        io << "ansible.errors.AnsibleError: " << event << "\n\n"
+      end
+    end
+
+    private def trace_frame(root : String, rel : String, line : Int32, fn : String,
+                            source : String, caret : String? = nil) : String
+      frame = "  File \"#{root}/#{rel}\", line #{line}, in #{fn}\n    #{source}\n"
+      caret ? frame + caret + "\n" : frame
     end
   end
 

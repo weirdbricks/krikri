@@ -237,4 +237,22 @@ describe "json_query filter (FilterEngine / Crinja)" do
       krikri_jinja_render(%({{ packages | json_query('..') }}), {"packages" => [1]})
     end
   end
+
+  it "words an incomplete expression like jmespath.py (UF-004)" do
+    err = assert_raises(Krikri::JMESPath::QueryError) do
+      Krikri::JMESPath.evaluate_json_query("[", JSON.parse("{}"))
+    end
+    err.message.must_equal(%(JMESPathError in json_query filter plugin:\nInvalid jmespath expression: Incomplete expression:\n"["\n  ^))
+    empty = assert_raises(Krikri::JMESPath::QueryError) do
+      Krikri::JMESPath.evaluate_json_query("", JSON.parse("{}"))
+    end
+    empty.message.must_equal(%(JMESPathError in json_query filter plugin:\nInvalid JMESPath expression: cannot be empty.))
+  end
+
+  it "attributes a failing json_query to community.general" do
+    err = assert_raises(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError) do
+      engine.apply(JSON.parse(%({"a": 1})), %(json_query('[')))
+    end
+    (err.message || "").must_include("The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:")
+  end
 end

@@ -32,6 +32,10 @@ describe "error origin chain sweep (audit both-error cases)" do
       {"SWEEP-006", "{{ 1 + }}", "Syntax error in template: unexpected 'end of print statement'"},
       {"SWEEP-007", "{% if true %}unclosed", "Syntax error in template: Unexpected end of template. Jinja was looking for the following tags: 'elif' or 'else' or 'endif'. The innermost block that needs to be closed is 'if'."},
       {"SWEEP-008", "{{ 'x' is string is defined }}", "Syntax error in template: You cannot chain multiple tests with is"},
+      {"IT-005", "{{ 'x' is divisibleby(2) }}", "The test plugin 'ansible.builtin.divisibleby' failed: not all arguments converted during string formatting"},
+      {"IT-006", "{{ 4 is divisibleby(0) }}", "The test plugin 'ansible.builtin.divisibleby' failed: integer modulo by zero"},
+      {"OT-012", "{{ 1 / 0 }}", "Error rendering template: division by zero"},
+      {"UD-026", "{{ foo | default({})['bar'] | default('d') }}", "Syntax error in template: expected token 'end of print statement', got '['"},
     ]
 
     dir = PluginSpecHelper.tmp_path("error-chain-sweep-#{Random::Secure.hex(4)}")
@@ -116,6 +120,94 @@ describe "error origin chain sweep (audit both-error cases)" do
     text.must_include(expected)
   end
 
+  it "matches the full expected error block byte for byte on an invalid json_query expression (UF-004)" do
+    dir = PluginSpecHelper.tmp_path("json-query-chain-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "uf004.yml")
+    File.write(playbook, <<-YAML)
+      - "hosts": "localhost"
+        "gather_facts": false
+        "tasks":
+        - "name": "UF-004"
+          "ansible.builtin.debug":
+            "msg": "{{ {'a': 1} | json_query('[') }}"
+          "ignore_errors": true
+      YAML
+
+    status, out, err = run_error_sweep_playbook(playbook)
+    text = out + err
+    status.exit_code.must_equal(0)
+
+    detail = "The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\n" \
+             "Invalid jmespath expression: Incomplete expression:\n\"[\"\n  ^"
+    headline = "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': #{detail}"
+    expected = String.build do |io|
+      io << "[ERROR]: " << headline << "\n"
+      io << "\nTask failed.\nOrigin: #{playbook}:4:5\n"
+      io << "\n2   \"gather_facts\": false\n"
+      io << "3   \"tasks\":\n"
+      io << "4   - \"name\": \"UF-004\"\n"
+      io << "      ^ column 5\n"
+      io << "\n<<< caused by >>>\n\n"
+      io << "Finalization of task args for 'ansible.builtin.debug' failed.\nOrigin: #{playbook}:5:5\n"
+      io << "\n3   \"tasks\":\n"
+      io << "4   - \"name\": \"UF-004\"\n"
+      io << "5     \"ansible.builtin.debug\":\n"
+      io << "      ^ column 5\n"
+      io << "\n<<< caused by >>>\n\n"
+      io << "Error while resolving value for 'msg': #{detail}\nOrigin: #{playbook}:6:14\n"
+      io << "\n4   - \"name\": \"UF-004\"\n"
+      io << "5     \"ansible.builtin.debug\":\n"
+      io << "6       \"msg\": \"{{ {'a': 1} | json_query('[') }}\"\n"
+      io << "               ^ column 14\n"
+      io << "\nfatal: [localhost]: FAILED! => {\"msg\": #{headline.to_json}}\n"
+    end
+    text.must_include(expected)
+  end
+
+  it "routes template include/import recursion through the finalization chain with the template origin (RC-001..RC-004)" do
+    dir = PluginSpecHelper.tmp_path("template-recursion-chain-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "RC-001.j2"), "x{% include 'RC-001.j2' %}")
+    File.write(File.join(dir, "RC-002.j2"), "{% import 'RC-002.j2' as m %}y")
+    File.write(File.join(dir, "RC-003.j2"), "a{% include 'RC-003b.j2' %}")
+    File.write(File.join(dir, "RC-003b.j2"), "b{% include 'RC-003.j2' %}")
+    File.write(File.join(dir, "RC-004.j2"), "{% from 'RC-004.j2' import m %}z")
+    files = ["RC-001", "RC-002", "RC-003", "RC-004"]
+    playbook = File.join(dir, "recursion.yml")
+    lines = [
+      %(- "hosts": "localhost"),
+      %(  "gather_facts": false),
+      %(  "tasks":),
+    ]
+    files.each do |name|
+      lines << %(  - "name": "#{name}")
+      lines << %(    "ansible.builtin.debug":)
+      lines << %(      "msg": "{{ lookup('template', '#{name}.j2') }}")
+      lines << %(    "ignore_errors": true)
+    end
+    File.write(playbook, lines.join("\n") + "\n")
+
+    status, out, err = run_error_sweep_playbook(playbook)
+    text = out + err
+    status.exit_code.must_equal(0)
+    headline = "[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Recursive loop detected in template: maximum recursion depth exceeded"
+    files.each_with_index do |name, index|
+      name_line = 4 + 4 * index
+      module_line = 5 + 4 * index
+      msg_line = 6 + 4 * index
+      template_path = File.join(dir, "#{name}.j2")
+      text.must_include(headline)
+      text.must_include("\nTask failed.\nOrigin: #{playbook}:#{name_line}:5\n")
+      text.must_include("\nFinalization of task args for 'ansible.builtin.debug' failed.\nOrigin: #{playbook}:#{module_line}:5\n")
+      text.must_include("\nError while resolving value for 'msg'.\nOrigin: #{playbook}:#{msg_line}:14\n")
+      text.must_include("\nRecursive loop detected in template: maximum recursion depth exceeded\nOrigin: #{template_path}\n")
+    end
+    text.scan("\n<<< caused by >>>\n\nError while resolving value for 'msg'.\n").size.must_equal(files.size)
+    text.scan("\nRecursive loop detected in template: maximum recursion depth exceeded\nOrigin:").size.must_equal(files.size)
+    text.wont_include("Action failed: Recursive loop detected")
+  end
+
   it "rejects a chained is-test in a when condition with ansible's expression syntax error" do
     dir = PluginSpecHelper.tmp_path("chained-is-when-#{Random::Secure.hex(4)}")
     FileUtils.mkdir_p(dir)
@@ -184,6 +276,13 @@ describe "runtime include recursion guards (audit RC-006 and include_role)" do
     status.exit_code.must_equal(250)
     text.wont_include("Stack overflow")
     stderr.to_s.must_include("[ERROR]: Unexpected Exception, this is probably a bug: maximum recursion depth exceeded")
+    # ansible-core 2.21.6 / Python 3.13 traceback shape (RC-006): the
+    # repeated include frames compressed with Python's "[Previous line
+    # repeated N more times]" run, then the chained AnsibleError.
+    stdout.to_s.scan("included:").size.must_equal(248)
+    stderr.to_s.must_include("RecursionError: maximum recursion depth exceeded\n\nThe above exception was the direct cause of the following exception:")
+    stderr.to_s.must_include("[Previous line repeated 244 more times]")
+    stderr.to_s.must_include("ansible.errors.AnsibleError: Unexpected Exception, this is probably a bug: maximum recursion depth exceeded")
   end
 
   it "aborts a self-recursive dynamic include_role cleanly instead of overflowing the stack" do

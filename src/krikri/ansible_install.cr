@@ -21,10 +21,33 @@ module Krikri
 
     @@package_path : String?
     @@python_minor : Int32?
+    @@stdlib_path : String?
+    @@site_info : Tuple(String?, String?)? = nil
 
     # The `ansible` package directory (`.../site-packages/ansible`).
+    # A user-site install (pip install --user) shadows the system purelib
+    # on the controller; when that site directory exists it is the path
+    # the controller's ansible imports from, so prefer it. Computed from
+    # the interpreter's own site/sysconfig data, never by inspecting an
+    # installed ansible tree.
     def self.package_path : String
-      @@package_path ||= purelib_package_path || CAPTURED_PACKAGE
+      @@package_path ||= begin
+        user_site, _ = python_site_info
+        if user_site && File.directory?(user_site)
+          File.join(user_site, "ansible")
+        else
+          purelib_package_path || CAPTURED_PACKAGE
+        end
+      end
+    end
+
+    # The Python stdlib directory (`.../lib/python3.X`) that the
+    # counterfeited tracebacks name for stdlib frames (copy.py).
+    def self.stdlib_path : String
+      @@stdlib_path ||= begin
+        _, stdlib = python_site_info
+        stdlib || "/usr/lib/python3.#{python_minor}"
+      end
     end
 
     # Minor version of the Python that owns that directory, read off the
@@ -68,6 +91,42 @@ module Krikri
       purelib.empty? ? nil : purelib
     rescue
       nil
+    end
+
+    # (user site, stdlib) from the controller's own python3. HOME is
+    # forced to the passwd home so a test or caller overriding HOME cannot
+    # move the path (the existing "independent of the controller" rule).
+    # A shim/python that does not answer both marked lines yields nil for
+    # that piece, keeping the purelib fallback.
+    private def self.python_site_info : Tuple(String?, String?)
+      if cached = @@site_info
+        return cached
+      end
+      output = IO::Memory.new
+      script = "import os, pwd, site, sys, sysconfig; " \
+               "home = pwd.getpwuid(os.getuid()).pw_dir; " \
+               "site.USER_SITE = os.path.join(home, '.local', 'lib', " \
+               "'python%d.%d' % sys.version_info[:2], 'site-packages'); " \
+               "print('USER_SITE=' + site.getusersitepackages()); " \
+               "print('STDLIB=' + sysconfig.get_paths()['stdlib'])"
+      status = Process.run("python3", ["-c", script],
+        output: output, error: Process::Redirect::Close)
+      user_site : String? = nil
+      stdlib : String? = nil
+      if status.success?
+        output.to_s.each_line do |line|
+          if line.starts_with?("USER_SITE=")
+            value = line.lchop("USER_SITE=").strip
+            user_site = value unless value.empty?
+          elsif line.starts_with?("STDLIB=")
+            value = line.lchop("STDLIB=").strip
+            stdlib = value unless value.empty?
+          end
+        end
+      end
+      @@site_info = {user_site, stdlib}
+    rescue
+      @@site_info = {nil, nil}
     end
   end
 end

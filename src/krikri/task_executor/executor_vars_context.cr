@@ -5222,13 +5222,14 @@ module Krikri
           raise resolving_value_error(key, TemplateSyntaxErrorText.wrap(e.message.to_s), e)
         rescue e : VariableSubstitutor::TemplateSyntaxError
           raise resolving_value_error(key, e.message.to_s, e)
-        rescue e : Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | FilterPluginError | TestPluginError
-          # Lookup/filter/test-plugin failures ride the same finalization
-          # chain - Ansible 2.19.11 fails the task with "Task failed:
-          # Finalization of task args for 'MOD' failed: Error while
-          # resolving value for 'KEY': <plugin error>" (live-verified
-          # for each shape), never the bare "Action failed" chain a
-          # non-wrapped raise fell into.
+        rescue e : Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError
+          # Lookup/filter/test-plugin failures and a mutual-template
+          # recursion that reaches arg finalization ride the same
+          # finalization chain - Ansible 2.19.11 fails the task with "Task
+          # failed: Finalization of task args for 'MOD' failed: Error while
+          # resolving value for 'KEY': <error>" (live-verified for each
+          # shape), never the bare "Action failed" chain a non-wrapped
+          # raise fell into.
           raise resolving_value_error(key, e.message.to_s, e)
         rescue e : VarSubstitutor::UndecryptableVaultError
           # An undecryptable vault reference fails the same finalization
@@ -5237,12 +5238,15 @@ module Krikri
           # a scalar or a container (live-verified 2.19.11, both shapes).
           raise resolving_value_error(key, "Error rendering template: #{e.message}", e)
         rescue e : KrikriJinja::TemplateError
-          # A `+`/`-` TypeError that fell through to krikri-jinja's own
-          # evaluator (e.g. inside a dict literal passed to combine())
-          # fails the same finalization chain - ansible-core 2.19.11 words
-          # it in Python's TypeError shape (live-verified), so reword it
-          # when the operand shape is recognized, else keep the engine's
-          # own text.
+          # A `+`/`-` TypeError or a `/`/`//`/`%` ZeroDivisionError that
+          # fell through to krikri-jinja's own evaluator fails the same
+          # finalization chain - ansible-core words both through "Error
+          # rendering template: <msg>" (live-verified vs 2.21.6, OT-012),
+          # so wrap the recognized arithmetic shapes, else keep the
+          # engine's own text.
+          if PlusMinusOperandError.zero_division_message?(e.raw_message)
+            raise resolving_value_error(key, "Error rendering template: #{e.raw_message}", e)
+          end
           if py = PlusMinusOperandError.from_engine_message(e.raw_message)
             raise resolving_value_error(key, py.template_text, e)
           end

@@ -355,7 +355,17 @@ module Krikri
     # inofix.yapkg's `yapkg_names` value under `when: yapkg_names is
     # iterable`).
     def self.operand_type_message?(message : String) : Bool
-      message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary |argument of type )/)
+      message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary |argument of type )/) ||
+        zero_division_message?(message)
+    end
+
+    # CPython's ZeroDivisionError messages for `/`, `//` and `%` by zero.
+    # They ride the same "Error rendering template: <msg>" wrapper the
+    # operator TypeError family uses (live-verified vs 2.21.6, OT-012).
+    def self.zero_division_message?(message : String) : Bool
+      message.in?("division by zero", "float division by zero",
+        "integer division or modulo by zero", "float floor division by zero",
+        "integer modulo by zero", "float modulo by zero")
     end
 
     def template_text : String
@@ -783,6 +793,9 @@ module Krikri
   def self.template_type_error_wording(raw : String) : String?
     if msg = filter_plugin_type_error_message(raw)
       return msg
+    end
+    if PlusMinusOperandError.zero_division_message?(raw)
+      return "#{TEMPLATE_RENDER_FAILURE_PREFIX}#{raw}"
     end
     if raw == "unsupported operand for /"
       return "#{TEMPLATE_RENDER_FAILURE_PREFIX}unsupported operand type(s) for /: 'str' and 'int'"
@@ -2607,7 +2620,14 @@ module Krikri
         # Preserve the engine TemplateRecursionError's raw message (it is
         # the final ansible wording) instead of replacing it with a
         # krikri-specific one; the engine's "line N: " prefix lives only in
-        # #message, never in #raw_message.
+        # #message, never in #raw_message. When the recursion happened
+        # while rendering a template FILE (a lookup('template') or the
+        # template action), the chain's innermost stanza Origins at that
+        # file (RC-001..RC-004), exactly like the template-lookup guard
+        # branch above.
+        if error.is_a?(KrikriJinja::TemplateError) && (path = VarSubstitutor.current_template_file)
+          raise TemplateRenderUndefinedError.new(error.raw_message, File.expand_path(path))
+        end
         message = error.is_a?(KrikriJinja::TemplateError) ? error.raw_message : RECURSION_ERROR_MESSAGE
         raise TemplateRecursionError.new(message)
       end

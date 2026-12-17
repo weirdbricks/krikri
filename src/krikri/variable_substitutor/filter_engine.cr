@@ -18,6 +18,7 @@ require "../jmespath"
 require "./variable_lookup"
 require "./expression_evaluator"
 require "../variable_substitutor"
+require "../filters/filter_names"
 require "../filters/filter_dispatch"
 require "../filters/filter_args"
 require "../filters/filter_values"
@@ -77,68 +78,15 @@ module Krikri
       class ExtractMissError < FilterFailureError
       end
 
-      # Every filter name the `case filter_name` dispatch inside #apply
-      # below implements. Lives alongside that dispatch as the one list
-      # ConditionalEvaluator's compile-time filter-name pre-pass checks
-      # against (a `when:` must hard-fail an unknown filter even when
-      # short-circuiting never reaches the clause that uses it - real
-      # Jinja resolves every filter name in the whole expression at
-      # compile time, before any and/or evaluation). Kept in sync with
-      # the dispatch by test/unit/conditional_filter_prepass_test.cr, which
-      # applies every name here to a nil value and fails if any of them
-      # raises UnknownFilterError (i.e. the dispatch stopped knowing a
-      # name the list still advertises). Deliberately EXCLUDES names the
-      # dispatch doesn't actually implement (the select()-style test names
-      # like equalto/match/truthy that #item_matches_test? handles for
-      # select/reject arguments but that are not themselves top-level
-      # filters) - advertising one of those here would make the pre-pass
-      # silently pass a `when:` that still hard-fails the moment its clause
-      # is actually evaluated, the exact inconsistency the pre-pass exists
-      # to eliminate. (to_nice_yaml used to sit in that exclusion list too,
-      # but joined the dispatch itself once lazy-leaf deferral needed its
-      # fail-on-access guard - see the to_nice_yaml case below.)
-      # Every BARE ansible.utils ipaddr-family name (ipaddr/ipv4/ipv6/ipsubnet/
-      # ipmath/next_nth_usable/previous_nth_usable/network_in_network/
-      # network_in_usable/ip4_hex/nthhost/ipwrap) is absent from this set:
-      # collection filters, not core, and the ansible.netcommon release
-      # krikri pins (8.1.0) provides no ipaddr plugin and no redirect to
-      # ansible.utils, so a `when:` using the bare spelling hard-fails
-      # "No filter named 'x'." like ansible-core does (issues #134, #335
-      # and #2064 - bertvv.bind's template only rendered bare ipaddr
-      # because a NEWER netcommon redirects it). The ansible.netcommon
-      # FQCN spellings of the same three names are absent too: that
-      # release ships no such plugin either, so real fails
-      # "No filter named 'ansible.netcommon.ipaddr'." even inside a
-      # never-executed for loop (issue #2499). The ansible.utils FQCN
-      # spellings (`ansible.utils.ipaddr` etc., ipwrap included) ARE
-      # listed - the dispatch accepts them, and the pre-pass must not
-      # disagree with the dispatch. `strip` and `netmask_to_cidr` are absent
-      # for a third reason: real ansible-core 2.21.6 rejects both (Jinja2 has
-      # only `trim`, and the installed community.general ships no such
-      # filter), bare and FQCN spellings alike, with "No filter named 'x'."
-      # (issue #2737, live-verified).
-      KNOWN_FILTER_NAMES = Set.new(%w[
-        fileglob realpath default d upper lower capitalize title trim
-        dirname basename win_dirname win_basename win_splitdrive
-        length count replace split sort unique
-        flatten reverse join list first last min max int float string
-        bool abs map select reject selectattr rejectattr to_datetime sum combine
-        dict2items items2dict regex_search regex_findall regex_replace
-        hash password_hash type_debug to_json b64encode b64decode
-        from_json from_yaml json_query to_yaml checksum union path_join
-        splitext urldecode urlsplit zip zip_longest product regex_escape
-        to_nice_json to_nice_yaml human_readable human_to_bytes md5
-        sha1 expanduser expandvars normpath relpath commonpath log pow
-        to_uuid symmetric_difference combinations permutations
-        rekey_on_member extract from_yaml_all vault unvault ternary
-        intersect difference lists_mergeby list_mergeby random map_format
-        strftime format escape e
-        ansible.utils.ipaddr ansible.utils.ipv4 ansible.utils.ipv6
-        ansible.utils.ipsubnet ansible.utils.ipmath
-        ansible.utils.next_nth_usable ansible.utils.previous_nth_usable
-        ansible.utils.network_in_network ansible.utils.network_in_usable
-        ansible.utils.ip4_hex ansible.utils.nthhost ansible.utils.ipwrap
-      ])
+      # Every filter name the hand-rolled dispatch implements, derived from
+      # the ONE shared table in filters/filter_names.cr. ConditionalEvaluator's
+      # compile-time filter-name pre-pass checks against this set (a `when:`
+      # must hard-fail an unknown filter even when short-circuiting never
+      # reaches the clause that uses it - real Jinja resolves every filter
+      # name in the whole expression at compile time, before any and/or
+      # evaluation). The sync spec pins this set, the dispatch branches and
+      # the engine registrations to the same table.
+      KNOWN_FILTER_NAMES = Krikri::FilterNames::DISPATCH_SET
 
       # The pre-pass's name check: true for a name this engine's own
       # dispatch implements. The caller (ConditionalEvaluator) ORs this

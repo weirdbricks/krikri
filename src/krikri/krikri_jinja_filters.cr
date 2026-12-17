@@ -814,8 +814,87 @@ module Krikri
     URN_PATTERN = /^urn:[a-zA-Z0-9][a-zA-Z0-9-]{0,31}:[a-zA-Z0-9()+,\-.:=@;$_!*'%\/?#]+$/i
     URL_PATTERN = /\A[a-zA-Z][a-zA-Z0-9+.\-]*:\/\/\S+\z/
 
+    # Python's `value % num == 0` for the divisibleby test (IT-005/IT-006).
+    # A string operand goes through Python's %-formatting, so a plain
+    # string with no conversion directive raises Python's
+    # "not all arguments converted during string formatting" instead of an
+    # operand-length error, and zero divisors raise CPython's exact
+    # int/float ZeroDivisionError wording (big ints count as ints).
+    private def self.divisibleby_int_text(raw) : String?
+      case raw
+      when Int64                    then raw.to_s
+      when Bool                     then raw ? "1" : "0"
+      when KrikriJinja::BigIntValue then raw.value
+      end
+    end
+
+    private def self.divisibleby_number?(raw) : Bool
+      raw.is_a?(Int64) || raw.is_a?(Bool) || raw.is_a?(Float64) || raw.is_a?(KrikriJinja::BigIntValue)
+    end
+
+    private def self.divisibleby_float(raw) : Float64
+      case raw
+      when Float64                  then raw
+      when Int64                    then raw.to_f64
+      when Bool                     then raw ? 1.0 : 0.0
+      when KrikriJinja::BigIntValue then raw.value.to_f64
+      else                               raise "not a number"
+      end
+    end
+
+    private def self.divisibleby_type_name(raw) : String
+      case raw
+      when Nil                             then "NoneType"
+      when Bool                            then "bool"
+      when Int64, KrikriJinja::BigIntValue then "int"
+      when Float64                         then "float"
+      when String, KrikriJinja::Markup     then "str"
+      when Array                           then "_AnsibleLazyTemplateList"
+      when Hash                            then "_AnsibleLazyTemplateDict"
+      else                                      py_raw_type_name(raw)
+      end
+    end
+
+    private def self.divisibleby_truthy?(raw_value : KrikriJinja::AnyValue,
+                                         raw_args : Array(KrikriJinja::AnyValue),
+                                         raw_kwargs : Hash(String, KrikriJinja::AnyValue)) : Bool
+      return false if raw_value.raw.is_a?(KrikriJinja::Undefined)
+      divisor = (raw_args[0]? || raw_kwargs["num"]? || KrikriJinja::AnyValue.new(nil)).raw
+      value = raw_value.raw
+      if value.is_a?(String) || value.is_a?(KrikriJinja::Markup)
+        text = value.is_a?(KrikriJinja::Markup) ? value.value : value.as(String)
+        if text.scan(/(?<!%)%(?!%)/).empty?
+          raise KrikriJinja::TemplateError.new("not all arguments converted during string formatting", 0)
+        end
+        return false
+      end
+      left_int = divisibleby_int_text(value)
+      right_int = divisibleby_int_text(divisor)
+      if left_int && right_int
+        if right_int == "0" || right_int == "-0"
+          raise KrikriJinja::TemplateError.new("integer modulo by zero", 0)
+        end
+        _, remainder = KrikriJinja.big_divmod(left_int, right_int)
+        return remainder.lstrip('-') == "0"
+      end
+      if divisibleby_number?(value) && divisibleby_number?(divisor)
+        xf = divisibleby_float(value)
+        yf = divisibleby_float(divisor)
+        if yf == 0.0
+          raise KrikriJinja::TemplateError.new("float modulo by zero", 0)
+        end
+        remainder = xf - (xf / yf).floor * yf
+        return remainder == 0.0
+      end
+      raise KrikriJinja::TemplateError.new(
+        "unsupported operand type(s) for %: '#{divisibleby_type_name(value)}' and '#{divisibleby_type_name(divisor)}'", 0)
+    end
+
     # Ansible's own tests (ansible.builtin), which Jinja2 does not ship.
     def self.register_tests : Nil
+      KrikriJinja.register_default_test("divisibleby") do |raw_value, raw_args, raw_kwargs, _ctx|
+        divisibleby_truthy?(raw_value, raw_args, raw_kwargs)
+      end
       {"version", "version_compare"}.each do |test_name|
         # Raw-value registration instead of register_default_json_test: the
         # JSON wrapper coerces a lenient Undefined operand to null, so the test
@@ -2956,7 +3035,12 @@ module Krikri
 
       KrikriJinja.register_default_json_filter("json_query") do |value, args, _kwargs|
         expression = args[0]?.try(&.as_s) || ""
-        Krikri::JMESPath.evaluate_json_query(expression, value)
+        begin
+          Krikri::JMESPath.evaluate_json_query(expression, value)
+        rescue ex : Krikri::JMESPath::QueryError
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "community.general.json_query", ex.message || ""), 0)
+        end
       end
 
       # Native for the same reason as to_nice_yaml above (issue #2890).
@@ -3378,3 +3462,13 @@ end
 
 Krikri::KrikriJinjaFilters.register
 Krikri::KrikriJinjaFilters.register_tests
+
+# The engine's registered filter-name snapshot for the registry-hygiene sync
+# spec (test/unit/filter_name_sync_test.cr). Captured once at load time so
+# later per-render role-local filter registrations on the shared default
+# engine cannot make the baseline view non-deterministic.
+module Krikri
+  module KrikriJinjaFilters
+    BASE_ENGINE_FILTER_NAMES = Set.new(KrikriJinja.default_engine.filters.keys)
+  end
+end

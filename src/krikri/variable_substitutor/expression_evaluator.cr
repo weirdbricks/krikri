@@ -1083,7 +1083,10 @@ module Krikri
             else
               render_via_jinja(expr)
             end
-          rescue KrikriJinja::TemplateError
+          rescue err : KrikriJinja::TemplateError
+            if Krikri::PlusMinusOperandError.zero_division_message?(err.raw_message)
+              raise Krikri::PlusMinusOperandError.new(err.raw_message)
+            end
             # The lenient render consumed an undefined value (an attribute
             # missing on a registered result, a name nothing defines): real
             # Jinja2 raises at that READ - "object of type 'dict' has no
@@ -1370,6 +1373,9 @@ module Krikri
         rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
           raise e
         rescue e
+          if e.is_a?(KrikriJinja::TemplateError) && Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
+            raise Krikri::PlusMinusOperandError.new(e.raw_message)
+          end
           # A mutual-template cycle's recursion error is not an unknown
           # construct - re-raised (unwrapped from the engine's TemplateError
           # when needed) so the fallback lookup below re-attempting the
@@ -1462,6 +1468,9 @@ module Krikri
       rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
         raise e
       rescue e
+        if e.is_a?(KrikriJinja::TemplateError) && Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
+          raise Krikri::PlusMinusOperandError.new(e.raw_message)
+        end
         # Same recursion-error carve-out as the bare-reference fallback in
         # #evaluate_expr_access: a mutual-template cycle must fail the
         # task, not fall through to a second resolution attempt that
@@ -1959,9 +1968,12 @@ module Krikri
         # `Int64` - fixed directly in `#combine_mult_div` below.
 
         render_via_jinja(expr)
-      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::PlusMinusOperandError
         raise e
       rescue e
+        if e.is_a?(KrikriJinja::TemplateError) && Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
+          raise Krikri::PlusMinusOperandError.new(e.raw_message)
+        end
         # A read of an UNDEFINED variable anywhere inside the expression
         # (the engine's own ErrorKind::Undefined) is real ansible's hard
         # task failure, never an engine-capability gap. The hand-rolled
@@ -2016,35 +2028,30 @@ module Krikri
           end
         when "/"
           if af && bf
+            if bf.zero?
+              float_operand = a.raw.is_a?(Float64) || b.raw.is_a?(Float64)
+              raise PlusMinusOperandError.new(float_operand ? "float division by zero" : "division by zero")
+            end
             return JSON::Any.new(af / bf)
           end
         when "//"
           if af && bf
-            # `10 // 0` previously crashed the whole process with an
-            # uncaught `OverflowError` (`(10.0 / 0.0).floor` is
-            # `Float64::INFINITY`, and `Infinity.to_i64` overflows Int64) -
-            # found probing whether `*`/`/`/`//` were safe to converge to
-            # Crinja-first as part of the general filter-chain-dispatch
-            # construct; real Crinja raises a clean `DivisionByZeroError`
-            # for the same input instead of crashing, which is what exposed
-            # this. `/`'s own by-zero case already degrades leniently to
-            # `Infinity` rather than raising (line above) - matching that
-            # existing convention here (nil/"undefined", not a crash) is
-            # more consistent than introducing a hard failure only `//` has.
-            return bf.zero? ? JSON::Any.new(nil) : JSON::Any.new((af / bf).floor.to_i64)
+            if bf.zero?
+              float_operand = a.raw.is_a?(Float64) || b.raw.is_a?(Float64)
+              raise PlusMinusOperandError.new(float_operand ? "float floor division by zero" : "integer division or modulo by zero")
+            end
+            return JSON::Any.new((af / bf).floor.to_i64)
           end
         when "%"
           if af && bf
+            if bf.zero?
+              float_operand = a.raw.is_a?(Float64) || b.raw.is_a?(Float64)
+              raise PlusMinusOperandError.new(float_operand ? "float modulo by zero" : "integer modulo by zero")
+            end
             # `Float#modulo` is Python's floored modulo (`-7 % 3` is 2,
             # not Crystal's remainder -1), so an int pair inherits that
             # sign rule while keeping the int result Python's int
             # operands produce; a float on either side stays float.
-            # Modulo by zero is a real ZeroDivisionError in Python, but
-            # this global fallback already degrades `/`/`//` by zero
-            # leniently, so keep that convention here too.
-            if bf.zero?
-              return JSON::Any.new(nil)
-            end
             both_int = (a.raw.is_a?(Int64) || a.raw.is_a?(Bool)) &&
                        (b.raw.is_a?(Int64) || b.raw.is_a?(Bool))
             return both_int ? JSON::Any.new(af.modulo(bf).to_i64) : JSON::Any.new(af.modulo(bf))
@@ -3472,6 +3479,9 @@ module Krikri
         value = render_via_jinja_value(expr)
         value ? @lookup.format_value(value) : undefined_render(expr)
       rescue ex : KrikriJinja::TemplateError
+        if Krikri::PlusMinusOperandError.zero_division_message?(ex.raw_message)
+          raise Krikri::PlusMinusOperandError.new(ex.raw_message)
+        end
         # A bound method from attr (issue #2806) or a bare `undef` function
         # (issue #2815) is real's own failure, not an engine-capability gap:
         # putting the object into variable storage raises "Type '<type>' is

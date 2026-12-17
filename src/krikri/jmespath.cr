@@ -29,6 +29,12 @@ module Krikri
   module JMESPath
     class Error < Exception; end
 
+    # A json_query filter failure whose message is already worded the way
+    # community.general's plugin wrapper prints it (JMESPathError in
+    # json_query filter plugin: ...). Callers wrap this with the
+    # community.general.json_query plugin name.
+    class QueryError < Exception; end
+
     NULL = JSON::Any.new(nil)
 
     # Applies a JMESPath expression to *data*, returning the result.
@@ -50,9 +56,28 @@ module Krikri
     # its Crinja::Value target in, so the wrapped error text has exactly
     # one source.
     def self.evaluate_json_query(expression : String, data : JSON::Any) : JSON::Any
+      if expression.empty?
+        raise QueryError.new("JMESPathError in json_query filter plugin:\nInvalid JMESPath expression: cannot be empty.")
+      end
       evaluate(expression, data)
-    rescue ex
-      raise "json_query: invalid JMESPath expression '#{expression}': #{ex.message}"
+    rescue ex : QueryError
+      raise ex
+    rescue ex : Error
+      raise QueryError.new("JMESPathError in json_query filter plugin:\n#{ansible_error_detail(expression, ex.message || "")}")
+    end
+
+    # jmespath.py's exception text for a parse/evaluation failure. The
+    # incomplete-expression shape truncates the expression and underlines
+    # the end position (verified vs jmespath 1.0.1 + ansible-core 2.21.6,
+    # UF-004): "Invalid jmespath expression: Incomplete expression:\n\"[\"\n  ^".
+    def self.ansible_error_detail(expression : String, message : String) : String
+      if message.includes?("unexpected token ''") || message.includes?("got ''")
+        return "Invalid jmespath expression: Incomplete expression:\n" \
+               "#{expression.inspect}\n#{" " * (expression.size + 1)}^"
+      end
+      return message if message.starts_with?("Invalid jmespath expression:") ||
+                        message.starts_with?("Invalid JMESPath expression:")
+      "Invalid jmespath expression: #{message}"
     end
 
     # ------------------------------------------------------------------
