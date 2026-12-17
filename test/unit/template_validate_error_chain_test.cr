@@ -49,6 +49,23 @@ describe "template task_error_chain shapes" do
     Krikri::ErrorBlock.brief_message(chain).must_equal("Task failed: Module failed: " + msg)
   end
 
+  it "uses the generic Module-failed chain for a validate spawn failure" do
+    # A validator that never started fails inside the same delegated copy
+    # MODULE via run_command's OSError fail_json, so real renders the
+    # "Module failed:" middle segment (live-verified vs ansible-core 2.21.6,
+    # issue #3001).
+    msg = "Error executing command: [Errno 2] No such file or directory: b'/no/such/plain'"
+    chain = Krikri::ResultDisplay.task_error_chain("ansible.builtin.template", msg, "Origin: /pb.yml:6")
+
+    chain.msg.must_equal("Task failed.")
+    middle = chain.chain.as(Krikri::ErrorBlock::Node)
+    middle.msg.must_equal("Module failed.")
+    cause = middle.chain.as(Krikri::ErrorBlock::Node)
+    cause.msg.must_equal(msg)
+    cause.chain.must_be_nil
+    Krikri::ErrorBlock.brief_message(chain).must_equal("Task failed: Module failed: " + msg)
+  end
+
   it "keeps the handling chain for the src miss" do
     msg = "Could not find or access 'missing.j2' on the Ansible Controller."
     chain = Krikri::ResultDisplay.task_error_chain("ansible.builtin.template", msg, "Origin: /pb.yml:6")

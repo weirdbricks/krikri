@@ -4229,6 +4229,13 @@ module Krikri
           # chain as the "failed to validate" result (live-verified against
           # ansible-core 2.21.6 with `validate: 68`, issue #939).
           module_failure_chain(root, msg)
+        elsif msg.starts_with?("Error executing command")
+          # A validate: binary that never started fails inside that same
+          # copy MODULE via run_command's OSError fail_json (msg "Error
+          # executing command." plus the exception text), so real renders
+          # the generic "Module failed." middle segment rather than the
+          # bare template action chain (live-verified vs 2.21.6, issue #3001).
+          module_failure_chain(root, msg)
         elsif PluginHelpers::FileAttrs.syscall_failure?(msg)
           # The owner/group application runs inside the copy MODULE that
           # template's action delegates to (live-verified vs ansible 2.19,
