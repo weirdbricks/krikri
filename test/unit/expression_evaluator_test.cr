@@ -2086,16 +2086,16 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate("b == false").must_equal("True")
   end
 
-  it "doesn't crash on integer floor division by zero" do
-    # `10 // 0` previously raised an uncaught OverflowError (`(10.0 /
-    # 0.0).floor` is Float64::INFINITY, and `Infinity.to_i64` overflows
-    # Int64) - found probing whether */,/// were safe to converge to
-    # Crinja-first as part of the dual-evaluator convergence. `/`'s own by-zero case already
-    # degrades leniently to "Infinity" rather than raising; `//` now
-    # matches that convention (nil/"undefined") instead of crashing.
+  it "reports CPython's wording for integer floor division by zero" do
+    # `10 // 0` used to render "" (a crash before that); real
+    # ansible-core/Jinja2 raises ZeroDivisionError, which ansible wraps
+    # as "Error rendering template: integer division or modulo by zero"
+    # in the task-arg finalization chain (OT-012, live-verified 2.21.6).
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    evaluator.evaluate("10 // 0").must_equal("")
+    err = assert_raises(Krikri::PlusMinusOperandError) { evaluator.evaluate("10 // 0") }
+    err.message.must_equal("integer division or modulo by zero")
+    err.template_text.must_equal("Error rendering template: integer division or modulo by zero")
   end
 
   it "evaluates a full boolean expression (is test, or, comparison) inside a plain {{ }} span" do

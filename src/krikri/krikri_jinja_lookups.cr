@@ -1182,13 +1182,15 @@ module Krikri
       raise TemplateRenderUndefinedError.new(TemplateLookupRecursion::MESSAGE, resolved.to_s)
     rescue ex : KrikriJinja::TemplateError
       # The template lookup depth guard's error arrives wrapped by the
-      # engine's evaluator; keep it as a TemplateError so it climbs to the
-      # outer looker (which converts it to the task-failure origin chain).
-      raise ex if ex.raw_message == TemplateLookupRecursion::MARKER
-      # An engine TemplateRecursionError (or wrapper carrying its message)
-      # must never be swallowed into nil here.
-      if ex.raw_message.includes?("Recursive loop detected in template")
-        raise ex
+      # engine's evaluator; it and an engine include/import cycle both
+      # carry ansible's recursive-loop wording and belong to the template
+      # FILE (the same Origin chain a strict-undefined template miss uses),
+      # not to a swallowed nil render.
+      if ex.raw_message == TemplateLookupRecursion::MARKER
+        raise TemplateRenderUndefinedError.new(TemplateLookupRecursion::MESSAGE, File.expand_path(resolved.to_s))
+      end
+      if Krikri::VariableSubstitutor::Rerender.recursion_error?(ex)
+        raise TemplateRenderUndefinedError.new(ex.raw_message, File.expand_path(resolved.to_s))
       end
       if wrapped = Krikri::EnginePluginArgumentError.from_template_error(ex, content || "")
         raise Krikri::PythonLookupRunner::LookupError.new(wrapped.message || "")

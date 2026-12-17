@@ -1,6 +1,7 @@
 require "json"
 require "../param_sentinels"
 require "../plugin_failure"
+require "./filter_names"
 
 module Krikri
   module VariableSubstitutor
@@ -55,6 +56,12 @@ module Krikri
       private def filter_plugin_display_name(filter_expr : String) : String
         stripped = filter_expr.strip
         name = stripped.match(REGEX_FILTER_CALL).try(&.[1]) || stripped
+        # json_query is supplied by community.general on this host and
+        # ansible's loader reports every spelling (bare, ansible.builtin.*,
+        # community.general.*) as that plugin (UF-004).
+        if name == "json_query" || name == "ansible.builtin.json_query" || name == "community.general.json_query"
+          return "community.general.json_query"
+        end
         return name if name.includes?('.')
         "ansible.builtin.#{name}"
       end
@@ -1287,12 +1294,16 @@ module Krikri
           # on (islander.alacritty, issue #1671).
           raw_expr = filter_args.strip
           expr = parse_filter_arg(raw_expr)
-          raise "json_query: missing JMESPath expression" if expr.empty?
           unless quoted_literal?(raw_expr)
             resolved = resolve_default_expression(expr)
             expr = resolved.as_s? || expr
           end
-          Krikri::JMESPath.evaluate_json_query(expr, value)
+          begin
+            Krikri::JMESPath.evaluate_json_query(expr, value)
+          rescue ex : Krikri::JMESPath::QueryError
+            raise FilterFailureError.new(
+              PluginFailure.message("filter", "community.general.json_query", ex.message || ""))
+          end
         when "to_yaml"
           # to_yaml(**kwargs) - Ansible's own filter, a YAML dump
           # (real PyYAML default: block style, keys sorted). Converts

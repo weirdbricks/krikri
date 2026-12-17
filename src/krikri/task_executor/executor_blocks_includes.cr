@@ -232,7 +232,7 @@ module Krikri
     # include_tasks, Stack overflow for include_role); this caps the
     # nesting at MAX_RUNTIME_INCLUDE_DEPTH per fiber and raises the
     # same visible [ERROR] line + rc=250 through WholeRunLoadRefusal.
-    MAX_RUNTIME_INCLUDE_DEPTH = 50
+    MAX_RUNTIME_INCLUDE_DEPTH = 248
     @@runtime_include_depths = {} of Fiber => Hash(String, Int32)
 
     private def with_runtime_include_depth_guard(kind : String, & : -> T) : T forall T
@@ -240,7 +240,7 @@ module Krikri
       depths = @@runtime_include_depths[fiber] ||= Hash(String, Int32).new
       depth = (depths[kind]? || 0) + 1
       if depth > MAX_RUNTIME_INCLUDE_DEPTH
-        raise RuntimeRecursionError.new
+        raise RuntimeRecursionError.new(kind)
       end
       depths[kind] = depth
       begin

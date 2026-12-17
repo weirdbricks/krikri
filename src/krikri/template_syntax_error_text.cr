@@ -68,6 +68,13 @@ module Krikri
       if raw_message == "unexpected token VarEnd"
         return "unexpected 'end of print statement'"
       end
+      # krikri-jinja v1.3.1 rejects postfix `.`/`[` directly after a bare
+      # filter or test chain (UD-026); Jinja2 words the same compile
+      # failure as the unexpected token where the print statement should
+      # have ended.
+      if matched = raw_message.match(/\Aunexpected token "([^"]+)" after (?:filter|test) expression\z/)
+        return "expected token 'end of print statement', got '#{matched[1]}'"
+      end
       if matched = raw_message.match(/\Aunexpected end of template, expected one of (.+)\z/)
         tags = matched[1].split(", ").map(&.strip).reject(&.empty?)
         return nil if tags.empty?

@@ -29,6 +29,18 @@ describe "template syntax error text" do
     Krikri::TemplateSyntaxErrorText.unknown_test_name("Syntax error in template: No test named 'c'.").must_equal("c")
   end
 
+  it "maps postfix access after a filter/test chain to Jinja's expected-token wording" do
+    detail = Krikri::TemplateSyntaxErrorText
+    detail.template_parse_detail(%(unexpected token "[" after filter expression))
+      .must_equal("expected token 'end of print statement', got '['")
+    detail.template_parse_detail(%(unexpected token "." after filter expression))
+      .must_equal("expected token 'end of print statement', got '.'")
+    detail.template_parse_detail(%(unexpected token "[" after test expression))
+      .must_equal("expected token 'end of print statement', got '['")
+    detail.template_parse_detail(%(unexpected token "." after test expression))
+      .must_equal("expected token 'end of print statement', got '.'")
+  end
+
   it "claims no name for an unwrapped or differently-classed failure" do
     Krikri::TemplateSyntaxErrorText.unknown_filter_name("Syntax error in expression: No filter named 'a'.").must_be_nil
     Krikri::TemplateSyntaxErrorText.unknown_test_name("Syntax error in template: No filter named 'a'.").must_be_nil
