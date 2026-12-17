@@ -1,0 +1,33 @@
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: Setup operating system packages with dnf
+      ansible.builtin.dnf:
+        name: "{{ packages_package_item.name }}"
+        state: "{{ packages_package_item.state }}"
+        use_backend: dnf4
+      loop:
+        - name: python3-virtualenv
+          state: present
+      loop_control:
+        loop_var: packages_package_item
+        label: >-
+          {{ packages_package_item.name | default("") }}
+          {{ packages_package_item.state | default("") }}
+      async: 30
+      poll: 1
+      no_log: true
+      environment:
+        LANG: zz_ZZ.UTF-8
+        LC_ALL: zz_ZZ.UTF-8
+        LANGUAGE: zz_ZZ.UTF-8
+        PYTHONPATH: "{{ playbook_dir }}/fakelibs"
+      register: packages_os_setup_result
+      ignore_errors: true
+
+    - name: Report the async result's stderr
+      ansible.builtin.debug:
+        msg: >-
+          {{ {'msg': packages_os_setup_result.results[0].msg | default('MISSING'),
+              'stderr': packages_os_setup_result.results[0].stderr | default('MISSING'),
+              'stderr_lines': packages_os_setup_result.results[0].stderr_lines | default('MISSING')} | to_json }}

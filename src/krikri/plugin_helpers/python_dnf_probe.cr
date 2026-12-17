@@ -42,6 +42,17 @@ module Krikri
     # run on hosts without python3-dnf - without the seam they would all
     # die at the gate instead of reaching the CLI paths they exercise.
     module PythonDnfProbe
+      # Real's AnsibleModule.__init__ runs _check_locale before the dnf
+      # module body, so the interpreter probe and every dnf CLI child
+      # inherit a usable LANG/LC_ALL instead of the task's possibly
+      # ungenerated locale. Without the same fallback libdnf's own
+      # "Failed to set locale, defaulting to C.UTF-8" warning lands on the
+      # module's stderr and an async result carries it where real's does
+      # not (issue #2973). Every dnf-capable plugin includes this module.
+      protected def module_locale_fallback? : Bool
+        true
+      end
+
       # respawn.probe_interpreters_for_module's system candidates, in dnf.py's
       # own order - sys.executable is tried first and is never deduplicated
       # against these (a task pinning /usr/bin/python3 makes real probe that
@@ -66,6 +77,10 @@ module Krikri
         end
         candidates = [Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python]
         candidates.concat(INTERPRETERS)
+        # The probe subprocess inherits the module process's environment;
+        # real's probe runs after _check_locale fixed it, so apply the same
+        # usable-locale overlay remote_exec children get.
+        probe_env = task_environment
         candidates.each do |interpreter|
           next unless interpreter
           # sys.executable is always absolute while a pinned
@@ -76,7 +91,7 @@ module Krikri
           next unless path
           begin
             status = Process.run(path, {"-c", "import dnf"},
-              output: Process::Redirect::Close, error: Process::Redirect::Inherit)
+              output: Process::Redirect::Close, error: Process::Redirect::Inherit, env: probe_env)
             return true if status.success?
           rescue IO::Error
             # A candidate that cannot be executed prints nothing for real's

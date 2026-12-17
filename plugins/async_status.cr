@@ -165,12 +165,13 @@ module Krikri
       # A REMOTE job's module stderr lives in a sidecar file, not in the
       # job JSON (issue #2122): its worker is a shell script, which
       # cannot fold a captured stream into the result the way
-      # async_wrapper does, so the read folds it in here - only when
-      # the file carries no stderr of its own and the stream is
-      # non-empty, the wrapper's own two rules.
-      if finished && !file.has_key?("stderr") && AsyncJobs.valid_jid?(jid)
-        if (captured = AsyncJobs.read_module_stderr(jid)) && !captured.empty?
-          merged["stderr"] = JSON::Any.new(captured)
+      # async_wrapper does, so the read folds it in here the same way
+      # (`if stderr: result['stderr'] = stderr`), deriving stderr_lines
+      # when the job file carries none of its own (issue #2973).
+      if finished && AsyncJobs.valid_jid?(jid)
+        if captured = AsyncJobs.read_module_stderr(jid)
+          AsyncJobs.merge_module_stderr(merged, captured,
+            preserve_lines: file.has_key?("stderr_lines"))
         end
       end
 
