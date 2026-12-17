@@ -1,0 +1,21 @@
+---
+# tomhesse.traefik tasks/preflight.yml:7-17, verbatim except for running
+# against localhost and pinning the gathered facts the role gets from its
+# first task's host (issue #2980).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_pkg_mgr: apt
+    ansible_python_version: "3.11.0"
+  tasks:
+    - name: Install package fact dependencies
+      ansible.builtin.package:
+        name: "{{ _pkg_fact_req }}"
+        state: present
+      when: (_pkg_fact_req)
+      vars:
+        _pkg_fact_req: "{% if (ansible_pkg_mgr == 'apt') %}\
+          {{ ('python-apt' if ansible_python_version is version('3', '<') else 'python3-apt') }}
+          {% else %}\
+          {% endif %}"
