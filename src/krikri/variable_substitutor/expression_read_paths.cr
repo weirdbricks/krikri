@@ -28,8 +28,200 @@ module Krikri
       @root_chain : Bool? = nil
       @filter_root : Bool? = nil
       @member_preserving : Bool? = nil
+      @node : KrikriJinja::Nodes::ExprNode?
 
       def initialize(@expr : String, @vars : Hash(String, JSON::Any))
+        @node = nil
+      end
+
+      def initialize(@node : KrikriJinja::Nodes::ExprNode, @vars : Hash(String, JSON::Any))
+        @expr = ""
+      end
+
+      def initialize(accesses : Hash(String, Array(Array(String))?), @vars : Hash(String, JSON::Any))
+        @expr = ""
+        @node = nil
+        @parsed = true
+        @paths = accesses
+        @operand_names = Set(String).new
+      end
+
+      # Runs *block* with *accesses* (name -> subscript paths, nil for a
+      # whole-value read) recorded as the reads a template's expressions
+      # make, so a template render's variable preparation narrows to the same
+      # members a per-span expression evaluation does (issue #3007).
+      def self.with_accesses(accesses : Hash(String, Array(Array(String))?),
+                             vars : Hash(String, JSON::Any), & : -> T) : T forall T
+        fiber = Fiber.current
+        (@@scopes[fiber] ||= Array(ExpressionReadPaths).new).push(new(accesses, vars))
+        begin
+          yield
+        ensure
+          if stack = @@scopes[fiber]?
+            stack.pop
+            @@scopes.delete(fiber) if stack.empty?
+          end
+        end
+      end
+
+      # The names a stored VALUE's template text reads, each with the key/index
+      # paths it subscripts them through (nil when read whole or in a shape this
+      # cannot place). Used to follow a forwarding chain into a subscripted
+      # member only, the way ansible's lazy container renders just that member
+      # (issue #3007).
+      def self.template_read_accesses(text : String, vars : Hash(String, JSON::Any)) : Hash(String, Array(Array(String))?)
+        template = KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true))
+        template_node_read_accesses(template, vars)
+      rescue
+        {} of String => Array(Array(String))?
+      end
+
+      def self.template_node_read_accesses(template : KrikriJinja::Nodes::TemplateNode,
+                                           vars : Hash(String, JSON::Any)) : Hash(String, Array(Array(String))?)
+        merged = {} of String => Array(Array(String))?
+        collect_template_nodes(template.body, vars, merged, Set(String).new)
+        merged
+      end
+
+      private def self.collect_template_nodes(nodes : Array(KrikriJinja::Nodes::Node), vars : Hash(String, JSON::Any),
+                                              merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        nodes.each do |node|
+          collect_template_node(node, vars, merged, bound)
+        end
+      end
+
+      private def self.collect_template_node(node : KrikriJinja::Nodes::Node, vars : Hash(String, JSON::Any),
+                                             merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        case node
+        when KrikriJinja::Nodes::OutputNode, KrikriJinja::Nodes::DoNode
+          collect_template_expr(node.expr, vars, merged, bound)
+        when KrikriJinja::Nodes::IfNode
+          collect_if_node(node, vars, merged, bound)
+        when KrikriJinja::Nodes::ForNode
+          collect_for_node(node, vars, merged, bound)
+        when KrikriJinja::Nodes::SetNode
+          collect_set_node(node, vars, merged, bound)
+        when KrikriJinja::Nodes::MacroNode
+          collect_macro_node(node, vars, merged, bound)
+        when KrikriJinja::Nodes::CallNode
+          collect_call_node(node, vars, merged, bound)
+        when KrikriJinja::Nodes::WithNode
+          collect_with_node(node, vars, merged, bound)
+        else
+          collect_fragment_node(node, vars, merged, bound)
+        end
+      end
+
+      private def self.collect_if_node(node : KrikriJinja::Nodes::IfNode, vars : Hash(String, JSON::Any),
+                                       merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        node.branches.each do |(test, body)|
+          collect_template_expr(test, vars, merged, bound)
+          collect_template_nodes(body, vars, merged, bound)
+        end
+        if orelse = node.orelse
+          collect_template_nodes(orelse, vars, merged, bound)
+        end
+      end
+
+      private def self.collect_for_node(node : KrikriJinja::Nodes::ForNode, vars : Hash(String, JSON::Any),
+                                        merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        collect_template_expr(node.iter, vars, merged, bound)
+        if test = node.test
+          collect_template_expr(test, vars, merged, bound)
+        end
+        body_bound = bound + node.targets.map(&.name).to_set
+        collect_template_nodes(node.body, vars, merged, body_bound)
+        if orelse = node.orelse
+          collect_template_nodes(orelse, vars, merged, body_bound)
+        end
+      end
+
+      private def self.collect_set_node(node : KrikriJinja::Nodes::SetNode, vars : Hash(String, JSON::Any),
+                                        merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        collect_template_expr(node.expr, vars, merged, bound)
+        if target = node.attr_target
+          collect_template_expr(target, vars, merged, bound)
+        end
+        if body = node.body
+          collect_template_nodes(body, vars, merged, bound + node.targets.to_set)
+        end
+        node.filter_args.each { |arg| collect_template_expr(arg, vars, merged, bound) }
+        node.filter_kwargs.each { |kwarg| collect_template_expr(kwarg[1], vars, merged, bound) }
+      end
+
+      private def self.collect_macro_node(node : KrikriJinja::Nodes::MacroNode, vars : Hash(String, JSON::Any),
+                                          merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        node.params.each do |param|
+          if default = param[1]
+            collect_template_expr(default, vars, merged, bound)
+          end
+        end
+        collect_template_nodes(node.body, vars, merged, bound + node.params.map(&.[0]).to_set)
+      end
+
+      private def self.collect_call_node(node : KrikriJinja::Nodes::CallNode, vars : Hash(String, JSON::Any),
+                                         merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        collect_template_expr(node.macro_expr, vars, merged, bound)
+        node.args.each { |arg| collect_template_expr(arg, vars, merged, bound) }
+        node.kwargs.each { |kwarg| collect_template_expr(kwarg[1], vars, merged, bound) }
+        if body = node.body
+          collect_template_nodes(body, vars, merged, bound + node.call_params.to_set)
+        end
+      end
+
+      private def self.collect_with_node(node : KrikriJinja::Nodes::WithNode, vars : Hash(String, JSON::Any),
+                                         merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        node.bindings.each do |(name, expr)|
+          collect_template_expr(expr, vars, merged, bound)
+          bound = bound + Set{name}
+        end
+        collect_template_nodes(node.body, vars, merged, bound)
+      end
+
+      private def self.collect_fragment_node(node : KrikriJinja::Nodes::Node, vars : Hash(String, JSON::Any),
+                                             merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        case node
+        when KrikriJinja::Nodes::BlockNode, KrikriJinja::Nodes::SpacelessNode,
+             KrikriJinja::Nodes::FilterBlockNode, KrikriJinja::Nodes::AutoescapeNode
+          collect_template_expr(node.filter, vars, merged, bound) if node.is_a?(KrikriJinja::Nodes::FilterBlockNode)
+          collect_template_nodes(node.body, vars, merged, bound)
+        when KrikriJinja::Nodes::IncludeNode, KrikriJinja::Nodes::ExtendsNode,
+             KrikriJinja::Nodes::ImportNode
+          collect_template_expr(node.template, vars, merged, bound)
+        when KrikriJinja::Nodes::TransNode
+          collect_trans_node(node, vars, merged, bound)
+        end
+      end
+
+      private def self.collect_trans_node(node : KrikriJinja::Nodes::TransNode, vars : Hash(String, JSON::Any),
+                                          merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        if context = node.context
+          collect_template_expr(context, vars, merged, bound)
+        end
+        node.args.each { |arg| collect_template_expr(arg[1], vars, merged, bound) }
+        collect_template_nodes(node.body, vars, merged, bound)
+        if plural = node.plural
+          collect_template_nodes(plural, vars, merged, bound)
+        end
+      end
+
+      private def self.collect_template_expr(expr : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any),
+                                             merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
+        new(expr, vars).read_accesses.each do |name, paths|
+          next if bound.includes?(name)
+          merge_template_access(merged, name, paths)
+        end
+      end
+
+      private def self.merge_template_access(merged : Hash(String, Array(Array(String))?), name : String,
+                                             paths : Array(Array(String))?) : Nil
+        if paths.nil?
+          merged[name] = nil
+        elsif !merged.has_key?(name)
+          merged[name] = paths.dup
+        elsif existing = merged[name]?
+          paths.each { |path| existing << path unless existing.includes?(path) }
+        end
       end
 
       # Runs *block* with *expr* recorded as the expression being evaluated.
@@ -303,7 +495,7 @@ module Krikri
         @paths = begin
           collected = {} of String => Array(Array(String))?
           operands = Set(String).new
-          root = KrikriJinja.parse_expression(@expr)
+          root = @node || KrikriJinja.parse_expression(@expr)
           @root_chain = chain_node?(root)
           @filter_root = root.is_a?(KrikriJinja::Nodes::FilterNode) || root.is_a?(KrikriJinja::Nodes::CallExprNode)
           @operand_names = operands
@@ -357,6 +549,9 @@ module Krikri
                           operands : Set(String)) : Bool
         return collect_chain(node, outer, paths, operands) if chain_node?(node)
         return collect_object_only_test(node, paths) if object_only_test?(node, outer)
+        if call = node.as?(KrikriJinja::Nodes::CallExprNode)
+          return collect_call(call, paths, operands)
+        end
         if consumer_children = call_children(node)
           return consumer_children.all? do |child|
             chain_node?(child) ? collect_operand(child, paths, operands) : collect(child, [] of String, paths, operands)
@@ -365,6 +560,24 @@ module Krikri
         children = whole_value_children(node)
         return false unless children
         collect_all(children, paths, operands)
+      end
+
+      # A method call materializes its receiver (`u.values()`), so its method
+      # name is never a dict member: the receiver chain (not the call's own
+      # attribute) is what the expression reads (issue #3007).
+      private def collect_call(call : KrikriJinja::Nodes::CallExprNode,
+                               paths : Hash(String, Array(Array(String))?),
+                               operands : Set(String)) : Bool
+        receiver = call.func.as?(KrikriJinja::Nodes::GetattrNode).try(&.obj) || call.func
+        return false unless collect_call_operand(receiver, paths, operands)
+        return false unless call.args.all? { |arg| collect_call_operand(arg, paths, operands) }
+        call.kwargs.all? { |kwarg| collect_call_operand(kwarg[1], paths, operands) }
+      end
+
+      private def collect_call_operand(node : KrikriJinja::Nodes::ExprNode,
+                                       paths : Hash(String, Array(Array(String))?),
+                                       operands : Set(String)) : Bool
+        chain_node?(node) ? collect_operand(node, paths, operands) : collect(node, [] of String, paths, operands)
       end
 
       # Records *node*, which a filter/test/call reads as an OPERAND: a bare

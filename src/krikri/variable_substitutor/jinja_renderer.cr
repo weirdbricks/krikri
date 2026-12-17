@@ -242,11 +242,20 @@ module Krikri
             finalized
           }
         end
-        rendered = JinjaRenderer.decode_marked_text(engine.render_parsed(
-          template, {"environment" => KrikriJinja::AnyValue.new(environment)},
-          resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
-          host_context: jinja_host_context
-        ))
+        accesses = if text.includes?("vars") || text.includes?("lookup") || text.includes?("query")
+                     {} of String => Array(Array(String))?
+                   else
+                     VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(template, @vars)
+                   end
+        rendered = JinjaRenderer.decode_marked_text(
+          VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
+            engine.render_parsed(
+              template, {"environment" => KrikriJinja::AnyValue.new(environment)},
+              resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
+              host_context: jinja_host_context
+            )
+          end
+        )
         @render_node_output = rendered if @render_chunk_texts
         # trim_blocks eats the newline after a block tag that ENDS its
         # line, so a folded `>` scalar whose source ends in a bare
@@ -1315,16 +1324,82 @@ module Krikri
         # render is where a bare fact reference records the value the item
         # then carries.
         return raw_value if VarSubstitutor.deferring_container_leaves?
+        deferred = VarSubstitutor.strict_span_active? || VarSubstitutor.conditional_eval_active? ||
+                   VarSubstitutor.deferred_walk_active?
+        # ansible-core renders a lazy container's members only when an access
+        # reaches them: `p[chosen]` never runs the sibling whose own value is
+        # a controller-side lookup (issue #3007). Keep the unselected members
+        # as their raw stored text so only a later whole read runs them.
+        if raw_value.raw.is_a?(Hash) && owner && !JinjaVarResolver.materializing_vars? &&
+           (paths = VariableSubstitutor::ExpressionReadPaths.read_paths(owner))
+          return rerender_selected_container(raw_value, substitutor, paths, deferred, nil, owner) unless paths.empty?
+          return raw_value
+        end
         # Hash only: a top-level LIST is consumed whole by its readers
         # (a `msg: "{{ dep_list }}"` arg, selectattr/map over its items),
         # where ansible fails on the undefined leaf at that read; only a
         # dict's untouched sibling KEY stays lazy (#422).
-        if raw_value.raw.is_a?(Hash) &&
-           (VarSubstitutor.strict_span_active? || VarSubstitutor.conditional_eval_active? ||
-           VarSubstitutor.deferred_walk_active?)
+        if raw_value.raw.is_a?(Hash) && deferred
           rerender_nested_templates(raw_value, substitutor, true, owner: owner)
         else
           rerender_nested_templates(raw_value, substitutor, boxed_cell: boxed_cell, owner: owner)
+        end
+      end
+
+      # #rerender_nested_templates over only the subtrees *paths* reach from
+      # the container *raw_value* - the members ansible's lazy container
+      # would template at the access the expression makes. Unreached members
+      # keep their raw stored text, so their templates - including lookups
+      # with side effects and fact reads - never run (issue #3007).
+      private def self.rerender_selected_container(raw_value : JSON::Any, substitutor : VarSubstitutor,
+                                                   paths : Array(Array(String)), defer_unresolved : Bool,
+                                                   deferred_leaves : Hash(String, String)?, owner : String?) : JSON::Any
+        case raw = raw_value.raw
+        when Hash
+          selected = Hash(String, JSON::Any).new(initial_capacity: raw.size)
+          raw.each do |key, item|
+            selected[key] = rerender_selected_member(item, key, substitutor, paths, defer_unresolved, deferred_leaves, owner)
+          end
+          JSON::Any.new(selected)
+        when Array
+          selected = raw.map_with_index do |item, index|
+            rerender_selected_member(item, index.to_s, substitutor, paths, defer_unresolved, deferred_leaves, owner)
+          end
+          JSON::Any.new(selected)
+        else
+          rerender_nested_templates(raw_value, substitutor, defer_unresolved, deferred_leaves, owner: owner)
+        end
+      end
+
+      # Re-renders only the members *paths* reach, keeping unreached siblings
+      # raw - the lazy-container half a template render's scope preparation
+      # needs (issue #3007).
+      def self.rerender_container_paths(raw_value : JSON::Any, substitutor : VarSubstitutor,
+                                        paths : Array(Array(String)), defer_unresolved : Bool = false,
+                                        deferred_leaves : Hash(String, String)? = nil, owner : String? = nil) : JSON::Any
+        return raw_value if paths.empty?
+        rerender_selected_container(raw_value, substitutor, paths, defer_unresolved, deferred_leaves, owner)
+      end
+
+      private def self.rerender_selected_member(item : JSON::Any, key : String, substitutor : VarSubstitutor,
+                                                paths : Array(Array(String)), defer_unresolved : Bool,
+                                                deferred_leaves : Hash(String, String)?, owner : String?) : JSON::Any
+        deep = [] of Array(String)
+        whole = false
+        paths.each do |path|
+          next unless path.first? == key
+          if path.size == 1
+            whole = true
+          else
+            deep << path[1..]
+          end
+        end
+        if whole
+          rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner)
+        elsif !deep.empty?
+          rerender_selected_container(item, substitutor, deep, defer_unresolved, deferred_leaves, owner)
+        else
+          item
         end
       end
 

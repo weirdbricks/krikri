@@ -923,12 +923,12 @@ module Krikri
     # own fact name is the same operation's later access (issue #2368).
     private def unconditional_fact_origin(text : String, name : String, host_name : String?,
                                           prefix : Array(String), seen : Set(String)) : String?
-      reads = unconditionally_read_var_names(text) || return nil
-      reads.each do |read|
+      names = unconditionally_read_var_names(text) || return nil
+      var_reads_for(names, text).each do |(read, access)|
         if VarSubstitutor.top_level_fact_name?(read, @vars)
           return VarSubstitutor.published_var_origin(host_name, name, prefix)
         end
-        if origin = re_rendered_var_fact_origin(read, seen.dup)
+        if origin = re_rendered_var_fact_origin(read, seen.dup, access: access)
           return origin
         end
       end
@@ -937,8 +937,30 @@ module Krikri
 
     # The distinct Origins the values behind *refs* read a fact at, resolved
     # from the ancestors' chain with each ref on its own branch.
-    private def unique_fact_origins(refs : Array(String), ancestors : Set(String)) : Array(String)
-      refs.compact_map { |ref| re_rendered_var_fact_origin(ref, ancestors.dup) }.uniq!
+    private def unique_fact_origins(refs : Array(Tuple(String, Array(String)?)), ancestors : Set(String)) : Array(String)
+      refs.compact_map { |(ref, access)| re_rendered_var_fact_origin(ref, ancestors.dup, access: access) }.uniq!
+    end
+
+    # *names* read from *text*, each paired with the subscript path the text
+    # reads it through (nil for a whole-value read). ansible renders a lazy
+    # container member only at the access that reaches it, so a chain hop
+    # `p_by_persona[sys_key]` must follow only that member - never scanning a
+    # fact-naming sibling (issue #3007).
+    private def var_reads_for(names : Array(String), text : String) : Array(Tuple(String, Array(String)?))
+      accesses = VariableSubstitutor::ExpressionReadPaths.template_read_accesses(text, @vars)
+      reads = [] of Tuple(String, Array(String)?)
+      names.each do |name|
+        if accesses.has_key?(name)
+          if paths = accesses[name]
+            paths.each { |path| reads << {name, path} }
+          else
+            reads << {name, nil}
+          end
+        else
+          reads << {name, nil}
+        end
+      end
+      reads
     end
 
     # The Origin block of the value a leaf's own template text forwards to -
@@ -959,10 +981,10 @@ module Krikri
     private def forwarded_fact_origin(text : String, seen : Set(String)) : String?
       ancestors = seen.dup
       if unconditional = unconditionally_read_var_names(text)
-        origins = unique_fact_origins(unconditional, ancestors)
+        origins = unique_fact_origins(var_reads_for(unconditional, text), ancestors)
         return origins[0] if origins.size == 1
       end
-      origins = unique_fact_origins(referenced_var_names(text), ancestors)
+      origins = unique_fact_origins(var_reads_for(referenced_var_names(text), text), ancestors)
       origins.size == 1 ? origins[0] : nil
     end
 
@@ -1310,6 +1332,18 @@ module Krikri
         value
       when Int64, Float64, Bool
         value.to_s
+      else
+        # A name subscript resolves through the scope like jinja's own lookup,
+        # so `p[key]` reaches `p['sys']` when key is set to 'sys' - real's lazy
+        # container renders only that member (issue #3007).
+        if name = node.as?(KrikriJinja::Nodes::NameNode)
+          case raw = @vars[name.name]?.try(&.raw)
+          when String
+            raw
+          when Int64
+            raw.to_s
+          end
+        end
       end
     end
 
@@ -2255,6 +2289,9 @@ module Krikri
       vars = {} of String => JSON::Any
       engine_vars = lazy ? ({} of String => JSON::Any) : vars
       unread_names = [] of String
+      template_accesses = if template && prepared_names && !lazy
+                            VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(template, @vars)
+                          end
       @vars.each do |key, stored|
         if prepared_names && !prepared_names.includes?(key)
           # Unread by the AST: real never templates it for this file, so its
@@ -2266,7 +2303,7 @@ module Krikri
           unread_names << key if lazy
           next
         end
-        prepared_values = prepared_scope_value(key, stored, substitutor, deferred_leaves, host_name)
+        prepared_values = prepared_scope_value(key, stored, substitutor, deferred_leaves, host_name, template_accesses)
         vars[key] = prepared_values
         engine_vars[key] = prepared_values unless lazy
       end
@@ -2301,7 +2338,7 @@ module Krikri
       engine_vars["vars"] = JSON::Any.new(engine_vars.dup)
 
       prepare_lazily = ->(name : String) : JSON::Any do
-        prepared_scope_value(name, @vars[name], substitutor, deferred_leaves, host_name)
+        prepared_scope_value(name, @vars[name], substitutor, deferred_leaves, host_name, template_accesses)
       end
       resolver = DeferredTemplateVars.new do |name|
         if @vars.has_key?(name)
@@ -2331,7 +2368,8 @@ module Krikri
     # names this file's AST reads) and the deferred reads (the names it only
     # reaches by string), so both prepare a value the same way.
     private def prepared_scope_value(key : String, stored : JSON::Any, substitutor : VarSubstitutor,
-                                     deferred_leaves : Hash(String, String), host_name : String) : JSON::Any
+                                     deferred_leaves : Hash(String, String), host_name : String,
+                                     template_accesses : Hash(String, Array(Array(String))?)? = nil) : JSON::Any
       if key == "hostvars"
         # The hostvars magic is NOT one host's value: each entry must
         # re-render in ITS OWN host's scope (Ansible's HostVarsVars
@@ -2353,7 +2391,14 @@ module Krikri
       unless VarSubstitutor.resolved_var_name?(host_name, key)
         begin
           value = VarSubstitutor.suppress_eager_scope_deprecations do
-            VariableSubstitutor::JinjaRenderer.rerender_nested_templates(value, substitutor, defer_unresolved: true, deferred_leaves: deferred_leaves)
+            access_paths = template_accesses.try(&.[key]?)
+            if access_paths && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+              VariableSubstitutor::JinjaRenderer.rerender_container_paths(
+                value, substitutor, access_paths, defer_unresolved: true,
+                deferred_leaves: deferred_leaves, owner: key)
+            else
+              VariableSubstitutor::JinjaRenderer.rerender_nested_templates(value, substitutor, defer_unresolved: true, deferred_leaves: deferred_leaves)
+            end
           end
         rescue Krikri::UndefinedVariableError
           # A role default that references an undefined variable stays raw;
