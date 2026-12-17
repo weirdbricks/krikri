@@ -422,7 +422,7 @@ module Krikri
 
     # role:/name: (+ optional vars:/tags:, and Ansible also treats any
     # other top-level key as a role var - `roles: [{role: app, port: 8080}]`).
-    private def self.parse_role_entry(entry : YAML::Any, origin_file : String? = nil, source_map : YamlSourceMap? = nil, path_prefix : String? = nil) : {String, String?, Hash(String, JSON::Any), Array(String), String?, Hash(String, VarOrigin), {Int64?, String?}, {String, Int32, Int32}?, String?}
+    private def self.parse_role_entry(entry : YAML::Any, origin_file : String? = nil, source_map : YamlSourceMap? = nil, path_prefix : String? = nil) : {String, String?, Hash(String, JSON::Any), Array(String), String?, Hash(String, VarOrigin), {Int64?, String?}, Hash(String, {String, Int32, Int32})?, String?}
       if bare_name = entry.as_s?
         return {bare_name, nil, Hash(String, JSON::Any).new, [] of String, nil, Hash(String, VarOrigin).new, {nil, nil}, nil, nil}
       end
@@ -522,12 +522,13 @@ module Krikri
       # notion of a `when:` on a role entry at all - it silently
       # dropped through as a role VAR named "when" instead of a gate.
       role_when = hash["when"]?.try { |cond| PlaybookParser.optional_condition_to_string(cond) }
-      # The clause's own value token, so a fact read while the role-level
+      # Each clause's own value token, so a fact read while the role-level
       # when: evaluates reports that declaring entry as its Origin - the
       # position real's tagged value carries into every task the clause
-      # was merged onto (see Task#role_when_origins).
-      role_when_origin = entry_var_origin(origin_file, source_map, path_prefix, "when", nil)
-      role_when_pos = role_when_origin.try { |origin| {origin.path, origin.line, origin.column} }
+      # was merged onto (see Task#role_when_origins). A when: LIST tags
+      # every item at its own scalar token (past the `- `), not at the
+      # sequence's dash, so each clause keeps its own item position.
+      role_when_origins = role_when_clause_origins(origin_file, source_map, path_prefix, role_when, hash["when"]?)
 
       # `timeout:` on a roles: entry is a valid TASK keyword in real
       # ansible-core (live-verified vs 2.19.11: `roles: [- role: r,
@@ -537,7 +538,7 @@ module Krikri
       # inheritance (precedence task > block > role entry > play).
       role_timeout = PlaybookParser.parse_timeout_value(hash["timeout"]?)
 
-      {name, version, vars, tags, role_when, origins, role_timeout, role_when_pos, source_identity}
+      {name, version, vars, tags, role_when, origins, role_timeout, role_when_origins, source_identity}
     end
 
     # RoleDefinition._load_role_name's rule for a roles:/dependency mapping:
@@ -608,6 +609,29 @@ module Krikri
       path = sub ? "#{path_prefix}/#{sub}/#{key}" : "#{path_prefix}/#{key}"
       return nil unless pos = source_map.at?(path)
       FileVarOrigin.new(File.expand_path(origin_file), pos[0], pos[1])
+    end
+
+    # The source position of each clause a roles:/dependency entry's `when:`
+    # contributes, keyed by the clause text. ansible tags every list item's
+    # scalar token at its own `when: [ - <item> ]` line and column, past the
+    # dash (live-verified vs 2.21.6), so a list points each clause at
+    # `.../when/<index>` rather than the sequence's start mark; a scalar is
+    # the `.../when` value token itself. nil when no source map is available.
+    private def self.role_when_clause_origins(origin_file : String?, source_map : YamlSourceMap?, path_prefix : String?, role_when : String?, when_yaml : YAML::Any?) : Hash(String, {String, Int32, Int32})?
+      return nil unless role_when && source_map && path_prefix && origin_file
+      path = File.expand_path(origin_file)
+      if items = when_yaml.try { |yaml| PlaybookParser.condition_list_items(yaml) }
+        origins = Hash(String, {String, Int32, Int32}).new
+        items.each do |(idx, clause)|
+          next if clause.empty?
+          next unless pos = source_map.at?("#{path_prefix}/when/#{idx}")
+          origins[clause] = {path, pos[0], pos[1]}
+        end
+        return origins unless origins.empty?
+        return nil
+      end
+      return nil unless pos = source_map.at?("#{path_prefix}/when")
+      {role_when => {path, pos[0], pos[1]}}
     end
 
     # Whether this load's deps/own layers join the play-wide static
@@ -1654,13 +1678,24 @@ module Krikri
     # dependencies, loaded recursively inside the same call) contributed.
     # A no-op when role_when is nil (the common case: no when: on this
     # entry at all).
-    private def self.apply_role_when(tasks : Array(Task), before_count : Int32, role_when : String?, role_when_origin : {String, Int32, Int32}? = nil, role_when_yaml : YAML::Any? = nil) : Nil
+    private def self.apply_role_when(tasks : Array(Task), before_count : Int32, role_when : String?, role_when_origins : Hash(String, {String, Int32, Int32})? = nil, role_when_yaml : YAML::Any? = nil) : Nil
       return unless role_when
       # The entry's raw when: value decides which of its clauses real
       # refuses by type rather than evaluating (see
       # Task#non_string_when_clauses); every task the entry's clause was
       # merged onto inherits that refusal with the clause itself.
       non_string_clauses = role_when_yaml.try { |yaml| PlaybookParser.non_string_condition_clauses(yaml) }
+      # A when: LIST keeps each item as its own conditional (real evaluates
+      # the list item by item, short-circuiting on the first false), while
+      # a scalar is one clause. Each carried clause must stay its own
+      # entry in when_condition_list so its recorded Origin matches the
+      # item that actually read a fact.
+      role_clauses = if list_items = role_when_yaml.try { |yaml| PlaybookParser.condition_list_items(yaml) }
+                       clauses = list_items.map(&.[1]).reject(&.empty?)
+                       clauses.empty? ? [role_when] : clauses
+                     else
+                       [role_when]
+                     end
       (before_count...tasks.size).each do |i|
         task = tasks[i]
         # Captured BEFORE the join below overwrites when_condition: the list
@@ -1687,19 +1722,23 @@ module Krikri
         # clause (issue #1251) - a per-clause compile gate needs the boundary
         # to survive. Exactly the model playbook_parser's import_tasks: merge
         # builds (round 5210000, clouddrove.ansible_role_common).
-        task.when_condition_list = [role_when] + own_items
+        task.when_condition_list = role_clauses + own_items
         task.add_non_string_when_clauses(non_string_clauses)
         # The entry's clause belongs to the task's PARENT CHAIN in real, so
         # it also reaches the files a nested dynamic include loads - an
         # include_tasks:'d `meta: reset_connection` under a when-gated role
         # entry still warns "does not support when conditional" there (issue
         # #2498). See PlaybookParser.record_parent_chain_when.
-        PlaybookParser.record_parent_chain_when([task], [role_when],
-          role_when_origin ? {role_when => role_when_origin} : nil)
+        PlaybookParser.record_parent_chain_when([task], role_clauses, role_when_origins)
         # The clause's declaring position rides along so a fact read while
         # it evaluates reports that entry (see Task#role_when_origins).
-        if role_when_origin
-          (task.role_when_origins ||= Hash(String, {String, Int32, Int32}).new)[role_when] = role_when_origin
+        if role_when_origins
+          merged = task.role_when_origins ||= Hash(String, {String, Int32, Int32}).new
+          role_clauses.each do |clause|
+            if pos = role_when_origins[clause]?
+              merged[clause] = pos
+            end
+          end
         end
       end
     end

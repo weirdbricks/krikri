@@ -1,0 +1,6 @@
+---
+dependencies:
+  - role: repo_ius
+    when:
+      - ansible_distribution_major_version|int <= -1
+      - use_repo_ius | default(true)
