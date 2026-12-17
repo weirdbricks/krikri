@@ -8196,10 +8196,13 @@ module Krikri
         # (`- name : foo` -> column 3, live-captured 2.19.11 on
         # infOpen.archive-files, issue #1362). Matching only `name:` made
         # such a task look nameless, demoting it to the two-level block.
-        next unless (name_match = stripped.match(/\A-\s*name[ \t]*:[ \t]*(.+)\z/))
+        # YAML keys may be quoted (`- "name": "x"` - JSON-style playbooks,
+        # and ansible Origins the task level at the KEY's own start: the
+        # opening quote's column when quoted, the first letter otherwise).
+        next unless (name_match = stripped.match(/\A-\s*(?:"name"|'name'|name)[ \t]*:[ \t]*(.+)\z/))
         next unless name_line_matches?(lines, idx, name_match[1].strip, task.name)
-        col = line.index("name")
-        return {idx, (col || 0) + 1} if col && idx == task.source_line - 1 && task.source_line > 0
+        col = line.index(/["']?name["']?[ \t]*:/)
+        return {idx, col + 1} if col && idx == task.source_line - 1 && task.source_line > 0
         first = {idx, col + 1} if col && !first
       end
       first
@@ -8389,7 +8392,11 @@ module Krikri
     # Origin at the key, live-captured 2.19.11, issue #1362).
     private def locate_module_key_line(lines : Array(String), from_idx : Int32, module_name : String) : {Int32, Int32}?
       short = module_name.split(".").last
-      module_needle = /\A(?:#{Regex.escape(module_name)}|#{Regex.escape(short)})[ \t]*:/
+      names = "(?:#{Regex.escape(module_name)}|#{Regex.escape(short)})"
+      # A quoted key (`"ansible.builtin.debug":` - JSON-style playbooks)
+      # is the same module key; the Origin column stays the key's first
+      # character, which is the opening quote in that spelling.
+      module_needle = /\A(?:"#{names}"|'#{names}'|#{names})[ \t]*:/
       ((from_idx + 1)...lines.size).each do |idx|
         line = lines[idx]
         stripped = line.strip

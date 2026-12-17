@@ -2312,7 +2312,7 @@ module Krikri
           raise PlusMinusOperandError.new(Krikri.strict_undefined_message(expr, @vars))
         end
 
-        if resolved.nil? && strict && (head = expr[/\A[A-Za-z_][A-Za-z0-9_]*/]) &&
+        if resolved.nil? && strict && (head = expr[/\A[A-Za-z_][A-Za-z0-9_]*/]?) &&
            expr.matches?(/\.[A-Za-z_][A-Za-z0-9_]*\(/)
           # Ansible 2.19 never runs a method on a None-valued receiver -
           # the call short-circuits to an UndefinedMarker, so the

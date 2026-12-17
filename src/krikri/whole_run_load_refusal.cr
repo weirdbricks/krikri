@@ -1,4 +1,25 @@
 module Krikri
+  # Raised by the runtime include_tasks:/include_role: depth guards when a
+  # playbook recurses through dynamic includes past MAX_RUNTIME_INCLUDE_DEPTH
+  # (a task file or role that includes itself, directly or through a chain).
+  # ansible-core has no cycle guard there either: CPython's recursion limit
+  # eventually trips and the run dies with "[ERROR]: Unexpected Exception,
+  # this is probably a bug: maximum recursion depth exceeded" and rc=250
+  # (live-verified vs 2.21.6 on RC-006); the same visible [ERROR] line and
+  # exit code as ImportPlaybookRecursionError, without a Crystal stack
+  # overflow/SIGSEGV.
+  class RuntimeRecursionError < Exception
+    getter render : String
+    getter exit_code : Int32
+
+    def initialize
+      message = "Unexpected Exception, this is probably a bug: maximum recursion depth exceeded"
+      super(message)
+      @render = "[ERROR]: #{message}\n"
+      @exit_code = 250
+    end
+  end
+
   # ansible-core's strategy re-raises AnsibleParserError straight out of
   # _load_included_file/_load_included_role instead of turning it into a
   # host result (linear.py and free.py both build per-host results for
@@ -49,7 +70,8 @@ module Krikri
            ImportedPlaybookUnreadableError,
            EmptyPlaybookError,
            ImportPlaybookEntryError,
-           ImportPlaybookRecursionError
+           ImportPlaybookRecursionError,
+           RuntimeRecursionError
         true
       else
         false
@@ -89,6 +111,7 @@ module Krikri
       when ImportedPlaybookFileNotFoundError then 1
       when ImportPlaybookEntryError          then ex.exit_code
       when ImportPlaybookRecursionError      then ex.exit_code
+      when RuntimeRecursionError             then ex.exit_code
       when KeywordValueTypeError             then ex.exit_code
       else                                        4
       end)
@@ -123,6 +146,7 @@ module Krikri
       when EmptyPlaybookError                then ex.render
       when ImportPlaybookEntryError          then ex.render
       when ImportPlaybookRecursionError      then ex.render
+      when RuntimeRecursionError             then ex.render
       when KeywordValueTypeError             then ex.render
       end
     end

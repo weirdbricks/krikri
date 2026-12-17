@@ -140,6 +140,7 @@ module Krikri
         @render_node_output = nil
         render!(text)
       rescue e : KrikriJinja::TemplateError
+        Rerender.re_raise_recursion(e)
         # A set_fact-style caller renders through here rather than #render,
         # and an unknown filter/test NAME must still get the same one-chance
         # role-local plugin retry and real's own wording - without it the
@@ -386,6 +387,7 @@ module Krikri
         new(vars).render_strict_probe(text)
         {nil, false}
       rescue e : KrikriJinja::TemplateError
+        Rerender.re_raise_recursion(e)
         return {nil, true} if e.kind == KrikriJinja::ErrorKind::Runtime &&
                               e.raw_message.matches?(/cannot slice KrikriJinja::(Strict)?Undefined\z/)
         return {nil, false} unless e.kind == KrikriJinja::ErrorKind::Undefined
@@ -402,7 +404,8 @@ module Krikri
         # string key included (the lazy-dict shape, see
         # Krikri.dict_attribute_miss_message).
         {Krikri.jinja_attribute_miss_wording(msg), false}
-      rescue
+      rescue e
+        Rerender.re_raise_recursion(e)
         {nil, false}
       end
 
@@ -591,9 +594,11 @@ module Krikri
         cached_template(text)
         nil
       rescue e : KrikriJinja::TemplateError
+        Rerender.re_raise_recursion(e)
         tag = e.raw_message[/\Aunknown tag "(end\w+|else|elif)"\z/, 1]?
         tag ? "Encountered unknown tag '#{tag}'." : nil
-      rescue
+      rescue e
+        Rerender.re_raise_recursion(e)
         nil
       end
 
@@ -879,7 +884,8 @@ module Krikri
             if message = Krikri.strict_undefined_probe_message(key, @vars)
               return message
             end
-          rescue
+          rescue e
+            Rerender.re_raise_recursion(e)
             next
           end
         end
@@ -1884,9 +1890,13 @@ module Krikri
           # giving up to a plain string recovers the real
           # array/dict without the JSON-text detour at all.
           inner = stripped[2..-3].strip
-          (BigJson.parse(rendered) rescue nil) ||
-            (JinjaRenderer.new(substitutor.vars).evaluate_value!(inner) rescue nil) ||
-            JSON::Any.new(rendered)
+          structured = begin
+            JinjaRenderer.new(substitutor.vars).evaluate_value!(inner)
+          rescue e
+            Rerender.re_raise_recursion(e)
+            nil
+          end
+          (BigJson.parse(rendered) rescue nil) || structured || JSON::Any.new(rendered)
         elsif stripped_rendered.in?("True", "False", "None")
           Krikri.parse_json_or_python_literal(stripped_rendered)
         else

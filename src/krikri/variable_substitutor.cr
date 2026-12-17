@@ -6,6 +6,7 @@ require "./unsafe_values"
 require "./param_sentinels"
 require "./template_do_scanner"
 require "./template_syntax_error_text"
+require "./template_lookup_recursion"
 require "./variable_substitutor/expression_read_paths"
 require "./variable_substitutor/expression_evaluator"
 require "./variable_substitutor/comparison_evaluator"
@@ -2556,7 +2557,7 @@ module Krikri
       # TemplateError wrapping this error (the engine wraps every resolver
       # exception) is recognized by its message and unwrapped back to the
       # real class at the engine boundary.
-      RECURSION_ERROR_MESSAGE = "Recursive loop detected in template: mutually-templated variable values (e.g. a: \"{{ b }}\" / b: \"{{ a }}\") never converge"
+      RECURSION_ERROR_MESSAGE = "Recursive loop detected in template: maximum recursion depth exceeded"
       RECURSION_ERROR_MARK    = "Recursive loop detected in template"
 
       # The fallback-rescue convention across both evaluators and the
@@ -2574,17 +2575,38 @@ module Krikri
       # when krikri-jinja wrapped it) so the cycle fails the task the way
       # ansible-core does.
       def self.re_raise_recursion(error : Exception) : Nil
+        # A template-lookup recursion guard error arrives wrapped by the
+        # engine as a TemplateError whose raw message is the final
+        # ansible wording. Convert it to the template-lookup failure class
+        # (carrying the current template file as its Origin) instead of
+        # the mutual-variable TemplateRecursionError wording.
+        if template_lookup_recursion?(error)
+          path = VarSubstitutor.current_template_file || ""
+          raise TemplateRenderUndefinedError.new(Krikri::TemplateLookupRecursion::MESSAGE, path)
+        end
         return unless recursion_error?(error)
-        # A raw TemplateRecursionError is re-raised as-is; an engine-wrapped
-        # one gets the clean constant back - the engine prefixes every wrap
-        # with its own "line N: ", and a cycle that crossed several engine
-        # layers arrived with that prefix stacked twenty deep.
-        raise error.is_a?(TemplateRecursionError) ? error : TemplateRecursionError.new(RECURSION_ERROR_MESSAGE)
+        if error.is_a?(TemplateRecursionError)
+          raise error
+        end
+        # Preserve the engine TemplateRecursionError's raw message (it is
+        # the final ansible wording) instead of replacing it with a
+        # krikri-specific one; the engine's "line N: " prefix lives only in
+        # #message, never in #raw_message.
+        message = error.is_a?(KrikriJinja::TemplateError) ? error.raw_message : RECURSION_ERROR_MESSAGE
+        raise TemplateRecursionError.new(message)
       end
 
       def self.recursion_error?(error : Exception) : Bool
         return true if error.is_a?(TemplateRecursionError)
         error.is_a?(KrikriJinja::TemplateError) && (error.message || "").includes?(RECURSION_ERROR_MARK)
+      end
+
+      # Whether *error* is the template-lookup depth guard's failure
+      # (raised raw or wrapped into the engine's TemplateError).
+      def self.template_lookup_recursion?(error : Exception) : Bool
+        return true if error.is_a?(Krikri::TemplateLookupRecursion::Error)
+        error.is_a?(KrikriJinja::TemplateError) &&
+          error.raw_message == Krikri::TemplateLookupRecursion::MARKER
       end
 
       # Runs *block* under the re-templating depth guard. Every entry
@@ -7134,6 +7156,16 @@ module Krikri
         else
           renderer.render(text)
         end
+      rescue e : KrikriJinja::TemplateError
+        # A template COMPILE failure inside a block-tag value is Jinja's
+        # TemplateSyntaxError (ansible-core words it "Syntax error in
+        # template: ...", OT-002); translate the engine parser's wording
+        # for the strict task-argument path so the arg-finalization chain
+        # carries it instead of a raw "Action failed: line 1: ...".
+        if strict && (detail = TemplateSyntaxErrorText.template_parse_detail(e.raw_message, text))
+          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(detail))
+        end
+        raise e
       ensure
         @@block_tag_escalation_depth -= 1
       end
@@ -8393,6 +8425,23 @@ module Krikri
       # cond else 'b'` passes while cond is false, live-verified).
       unless inline_conditional_expression?(inner)
         ConditionalEvaluator.validate_compile_time_names(inner, @vars)
+      end
+      if ConditionalEvaluator.chained_is_test?(inner)
+        raise VariableSubstitutor::UnknownTestError.new("You cannot chain multiple tests with is")
+      end
+      # Jinja compiles the span before evaluating it: a malformed
+      # expression (`1 +`, an empty `{{ }}`) is a template SYNTAX error
+      # even when the lenient hand-rolled evaluator would otherwise fall
+      # through (or crash on an empty operand). Let the engine parser
+      # reject it and word the failure as ansible-core/Jinja2 do - OT-001
+      # expects "Syntax error in template: unexpected 'end of print
+      # statement'" through the arg-finalization chain.
+      begin
+        KrikriJinja.parse_expression(inner)
+      rescue e : KrikriJinja::TemplateError
+        if detail = TemplateSyntaxErrorText.template_parse_detail(e.raw_message, inner)
+          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(detail))
+        end
       end
       unless inner.matches?(REGEX_BARE_VAR_REF)
         # Not a bare reference - but a filter chain STARTING from an
