@@ -1,0 +1,15 @@
+# Issue #3013: a fatal dnf GPG signature check reports a module-level
+# "Failed to validate GPG signature for <nevra>: Problem opening package
+# <file>.rpm" instead of the raw CLI stderr dump. The local spec host has no
+# dnf, so `use: dnf` pins the backend on both engines while the fakebin/fakelibs
+# shims give both the same package manager.
+- hosts: testhost
+  tasks:
+    - name: Install WireGuard
+      package:
+        name: "{{ item }}"
+        state: latest
+        use: dnf
+      with_items:
+        - wireguard-dkms
+        - wireguard-tools
