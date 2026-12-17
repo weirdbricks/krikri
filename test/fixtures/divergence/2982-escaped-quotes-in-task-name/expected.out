@@ -1,0 +1,59 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Prepare commit: add git remote "<< error 1 - 'git_target_repository_path' is undefined >>".] ***
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': 'git_target_repository_path' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   gather_facts: false
+10   tasks:
+11     - name: "Prepare commit: add git remote \"{{ git_target_repository_path }}\"."
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.command' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10   tasks:
+11     - name: "Prepare commit: add git remote \"{{ git_target_repository_path }}\"."
+12       command: git remote add remote "{{ git_target_repository_path }}" warn=no
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for '_raw_params': 'git_target_repository_path' is undefined
+Origin: <WORK>/playbook.yml:12:16
+
+10   tasks:
+11     - name: "Prepare commit: add git remote \"{{ git_target_repository_path }}\"."
+12       command: git remote add remote "{{ git_target_repository_path }}" warn=no
+                  ^ column 16
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': 'git_target_repository_path' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Merging legacy k=v args ('warn') into task args. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:12:16
+
+10   tasks:
+11     - name: "Prepare commit: add git remote \"{{ git_target_repository_path }}\"."
+12       command: git remote add remote "{{ git_target_repository_path }}" warn=no
+                  ^ column 16
+
+Include all task args in the task `args` mapping.
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'git_target_repository_path' is undefined
+Origin: <WORK>/playbook.yml:11:13
+
+ 9   gather_facts: false
+10   tasks:
+11     - name: "Prepare commit: add git remote \"{{ git_target_repository_path }}\"."
+               ^ column 13
+

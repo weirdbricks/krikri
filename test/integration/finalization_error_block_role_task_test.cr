@@ -177,4 +177,32 @@ describe "task-arg finalization error block (role-sourced tasks)" do
   ensure
     FileUtils.rm_rf(tempdir) if tempdir
   end
+
+  it "keeps the three-level chain and warning Origin for a task name with escaped quotes" do
+    tempdir = File.tempname("final-block-escaped-quotes").tap { |dir| Dir.mkdir(dir) }
+    playbook = File.join(tempdir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - name: "Prepare commit: add git remote \\"{{ git_target_repository_path }}\\"."
+            command: git remote add remote "{{ git_target_repository_path }}" warn=no
+            args:
+              warn: false
+              chdir: "{{ push_path }}"
+            tags: prepare_commit
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: output, error: output)
+    text = output.to_s
+
+    error = "Error while resolving value for '_raw_params': 'git_target_repository_path' is undefined"
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.command' failed: #{error}")
+    text.must_include("\nTask failed.\nOrigin: #{playbook}:4:7")
+    text.must_include("\n<<< caused by >>>\n\nFinalization of task args for 'ansible.builtin.command' failed.\nOrigin: #{playbook}:5:7")
+    text.must_include("\n#{error}\nOrigin: #{playbook}:5:16")
+    text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'git_target_repository_path' is undefined\nOrigin: #{playbook}:4:13")
+  ensure
+    FileUtils.rm_rf(tempdir) if tempdir
+  end
 end

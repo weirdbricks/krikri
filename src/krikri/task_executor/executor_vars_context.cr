@@ -8193,7 +8193,7 @@ module Krikri
       return false if raw.empty?
       quote = raw[0]
       quoted = quote == '"' || quote == '\''
-      return false if quoted && raw.index(quote, 1)
+      return false if quoted && yaml_quoted_scalar_body(raw, quote)
       folded = raw
       key_indent = lines[source_idx].size - lines[source_idx].lstrip.size
       ((source_idx + 1)...Math.min(lines.size, source_idx + MAX_FOLDED_NAME_LINES)).each do |idx|
@@ -8206,12 +8206,113 @@ module Krikri
         # of the name, and a plain scalar that stopped being a prefix of
         # the task's name can never fold back into it.
         if quoted
-          break if folded.index(quote, 1)
+          break if yaml_quoted_scalar_body(folded, quote)
         else
           break unless task_name.starts_with?(unquote_yaml_scalar_name(folded))
         end
       end
       false
+    end
+
+    # The characters between a quoted YAML scalar's opening and closing quote,
+    # or nil when the quote has not closed yet (a folded name continues on
+    # the next physical line). A double-quoted scalar may contain an escaped
+    # `\"` (and `\\`), which must not be mistaken for the closing quote; a
+    # single-quoted one escapes its quote by doubling it (`''`), decoded here.
+    private def yaml_quoted_scalar_body(raw : String, quote : Char) : String?
+      chars = raw.chars
+      body = String::Builder.new
+      i = 1
+      while i < chars.size
+        c = chars[i]
+        if quote == '"'
+          if c == '\\' && i + 1 < chars.size
+            body << c << chars[i + 1]
+            i += 2
+            next
+          end
+          return body.to_s if c == '"'
+        else
+          if c == '\'' && i + 1 < chars.size && chars[i + 1] == '\''
+            body << '\''
+            i += 2
+            next
+          end
+          return body.to_s if c == '\''
+        end
+        body << c
+        i += 1
+      end
+      nil
+    end
+
+    # YAML double-quoted scalar escapes beyond the backslash/quote pairs that
+    # task names usually carry; an unknown escape stays verbatim, as PyYAML
+    # rejects only malformed input while ordinary role text keeps `\d` etc.
+    private YAML_DOUBLE_QUOTED_ESCAPES = {
+      '0'  => "\0",
+      'a'  => "\a",
+      'b'  => "\b",
+      't'  => "\t",
+      'n'  => "\n",
+      'v'  => "\v",
+      'f'  => "\f",
+      'r'  => "\r",
+      'e'  => "\e",
+      ' '  => " ",
+      '"'  => "\"",
+      '/'  => "/",
+      '\\' => "\\",
+      'N'  => "\u0085",
+      '_'  => "\u00A0",
+      'L'  => "\u2028",
+      'P'  => "\u2029",
+    }
+
+    # Decode a double-quoted YAML scalar so the source text compares equal to
+    # the parsed task.name: Yaml parses `\"` in `name: "... \"{{ x }}\" ..."`
+    # to a literal quote, and without decoding the locator saw no matching
+    # name line, demoting the task-arg failure chain to the nameless shape
+    # and dropping the template-error warning's Origin (issue #2982).
+    private def unescape_yaml_double_quoted(text : String) : String
+      return text unless text.includes?('\\')
+      chars = text.chars
+      size = chars.size
+      String.build do |b|
+        i = 0
+        while i < size
+          c = chars[i]
+          if c != '\\' || i + 1 >= size
+            b << c
+            i += 1
+            next
+          end
+          n = chars[i + 1]
+          if escaped = YAML_DOUBLE_QUOTED_ESCAPES[n]?
+            b << escaped
+            i += 2
+          elsif n == 'x' || n == 'u' || n == 'U'
+            width = n == 'x' ? 2 : (n == 'u' ? 4 : 8)
+            if ch = yaml_hex_escape_char(chars, i + 2, width)
+              b << ch
+              i += 2 + width
+            else
+              b << c
+              i += 1
+            end
+          else
+            b << c
+            i += 1
+          end
+        end
+      end
+    end
+
+    private def yaml_hex_escape_char(chars : Array(Char), start : Int32, width : Int32) : Char?
+      return nil if start + width > chars.size
+      hex = chars[start, width].join
+      return nil unless hex.matches?(/\A[0-9a-fA-F]{#{width}}\z/)
+      (cp = hex.to_i?(16)) && cp <= 0x10FFFF && !(0xD800 <= cp <= 0xDFFF) ? cp.chr : nil
     end
 
     # The parsed scalar value hiding in a `- name:` line's raw text: quote
@@ -8230,8 +8331,8 @@ module Krikri
     # everything after the closing quote is a comment.
     private def unquote_yaml_scalar_name(raw_name : String) : String
       first = raw_name[0]?
-      if first && (first == '"' || first == '\'') && (close = raw_name.index(first, 1))
-        return raw_name[1...close]
+      if first && (first == '"' || first == '\'') && (body = yaml_quoted_scalar_body(raw_name, first))
+        return first == '"' ? unescape_yaml_double_quoted(body) : body
       end
       raw_name.sub(/\s+#.*\z/, "")
     end
