@@ -74,7 +74,7 @@ module Krikri
           return {ok: true, rc: 0, stdout: "", stderr: "", exec_failure: nil}
         end
 
-        cleaned = argv.join(" ")
+        cleaned = RunCommandFailure.clean_args(argv)
         if errno_reason = RunCommandFailure.exec_check(exe, environment.try(&.["PATH"]?))
           return exec_failure_outcome(exe, errno_reason[0], cleaned)
         end

@@ -1,0 +1,14 @@
+---
+# issue #3000: the issue's validate command, through copy (template delegates
+# to the same copy module validate path). Template's own transcript also
+# differs on a separate missing-"Module failed:" error-chain root, so this
+# case pins the cmd censoring/quoting divergence itself.
+- hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: Validate with missing binary
+      ansible.builtin.copy:
+        content: "hello\n"
+        dest: /tmp/krikri-3000-out.txt
+        validate: "/no/such/tool 'a b' --password=sekrit %s >/dev/null"
