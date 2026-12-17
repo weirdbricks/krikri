@@ -225,7 +225,41 @@ module Krikri
       end
     end
 
+    # Guards runtime include_tasks:/include_role: recursion. ansible-core
+    # has no cycle check on dynamic includes: self/mutual recursion runs
+    # until Python's recursion limit trips (rc=250, "maximum recursion
+    # depth exceeded"). krikri used to blow the Crystal stack (SIGSEGV for
+    # include_tasks, Stack overflow for include_role); this caps the
+    # nesting at MAX_RUNTIME_INCLUDE_DEPTH per fiber and raises the
+    # same visible [ERROR] line + rc=250 through WholeRunLoadRefusal.
+    MAX_RUNTIME_INCLUDE_DEPTH = 50
+    @@runtime_include_depths = {} of Fiber => Hash(String, Int32)
+
+    private def with_runtime_include_depth_guard(kind : String, & : -> T) : T forall T
+      fiber = Fiber.current
+      depths = @@runtime_include_depths[fiber] ||= Hash(String, Int32).new
+      depth = (depths[kind]? || 0) + 1
+      if depth > MAX_RUNTIME_INCLUDE_DEPTH
+        raise RuntimeRecursionError.new
+      end
+      depths[kind] = depth
+      begin
+        yield
+      ensure
+        if depth <= 1
+          depths.delete(kind)
+          @@runtime_include_depths.delete(fiber) if depths.empty?
+        else
+          depths[kind] = depth - 1
+        end
+      end
+    end
+
     private def execute_include_tasks_multi(task : Task, hosts : Array(Host)) : Nil
+      with_runtime_include_depth_guard("tasks") { execute_include_tasks_multi_impl(task, hosts) }
+    end
+
+    private def execute_include_tasks_multi_impl(task : Task, hosts : Array(Host)) : Nil
       include_display_name = render_task_name_for_display(task, hosts.first)
       Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{include_display_name}]")
       Krikri::ProfileTasks.record_task_start(task, include_display_name)
@@ -3000,6 +3034,10 @@ module Krikri
     # running them - the multi-host looped caller drains them together so
     # every host's include is processed before any included task runs.
     private def execute_include_tasks(task : Task, host : Host, deferred : Array(DeferredInclude)? = nil) : Nil
+      with_runtime_include_depth_guard("tasks") { execute_include_tasks_impl(task, host, deferred) }
+    end
+
+    private def execute_include_tasks_impl(task : Task, host : Host, deferred : Array(DeferredInclude)? = nil) : Nil
       begin
         # loop_lenient_vars: a looped include_tasks:'s own vars: render
         # with `item` unbound here, but Ansible only ever evaluates
@@ -3345,6 +3383,10 @@ module Krikri
     # tasks) before the next host started reordered side effects for
     # anything serial:/run_once:/later tasks depend on.
     private def execute_include_tasks_looped_multi(task : Task, hosts : Array(Host)) : Nil
+      with_runtime_include_depth_guard("tasks") { execute_include_tasks_looped_multi_impl(task, hosts) }
+    end
+
+    private def execute_include_tasks_looped_multi_impl(task : Task, hosts : Array(Host)) : Nil
       include_display_name = render_task_name_for_display(task, hosts.first)
       Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{include_display_name}]")
       Krikri::ProfileTasks.record_task_start(task, include_display_name)
@@ -4308,6 +4350,10 @@ module Krikri
     # prints with no `ok:` beneath it, and the meta task is absent from
     # the play recap's ok= total.
     private def execute_include_role(task : Task, host : Host, deferred : Array(DeferredInclude)? = nil) : Nil
+      with_runtime_include_depth_guard("role") { execute_include_role_impl(task, host, deferred) }
+    end
+
+    private def execute_include_role_impl(task : Task, host : Host, deferred : Array(DeferredInclude)? = nil) : Nil
       begin
         # loop_lenient_vars: same zero-iteration-loop reasoning as
         # execute_include_tasks's own build above (stackhpc.luks round
@@ -4478,6 +4524,10 @@ module Krikri
     # its role tasks are spliced into the play and reach the hosts in that
     # same lockstep.
     private def execute_include_role_multi(task : Task, hosts : Array(Host)) : Nil
+      with_runtime_include_depth_guard("role") { execute_include_role_multi_impl(task, hosts) }
+    end
+
+    private def execute_include_role_multi_impl(task : Task, hosts : Array(Host)) : Nil
       deferred = [] of DeferredInclude
       hosts.each { |host| execute_include_role(task, host, deferred) }
       flush_deferred_includes(deferred, print_included: !task.is_static_import?, interleave_groups: task.is_static_import?)

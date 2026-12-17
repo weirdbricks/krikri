@@ -1,6 +1,7 @@
 require "json"
 require "../plugin_helpers/ansible_splitlines"
 require "./fileglob_resolver"
+require "../template_lookup_recursion"
 
 module Krikri
   module VariableSubstitutor
@@ -239,7 +240,7 @@ module Krikri
             # probe raises without rendering.
             VarSubstitutor.emit_template_source_hostvars_fact_deprecations(template_content, render_vars)
             fail_template_render_undefined(template_content, render_vars, resolved_path)
-            rendered = renderer.render(template_content)
+            rendered = TemplateLookupRecursion.with_guard { renderer.render(template_content) }
           ensure
             VarSubstitutor.pop_current_template_file
           end
@@ -256,7 +257,11 @@ module Krikri
           # the calling loop on that entry with
           # "The filter plugin 'ansible.builtin.indent' failed: ...".
           raise e
-        rescue
+        rescue e
+          # A template recursion (mutual-variable cycle, engine include
+          # cycle, or this lookup's own depth guard) is never a render gap
+          # this lookup may degrade to "undefined".
+          VariableSubstitutor::Rerender.re_raise_recursion(e)
           "undefined"
         end
       end

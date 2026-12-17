@@ -17,6 +17,7 @@ require "./vault"
 require "./unsafe_values"
 require "./variable_substitutor/filter_engine"
 require "./lookups/inventory_pattern"
+require "./template_lookup_recursion"
 
 module Krikri
   # Ansible's `lookup()` / `query()` / `q()` on the krikri-jinja engine.
@@ -1117,7 +1118,7 @@ module Krikri
             raise TemplateRenderUndefinedError.new(message, resolved)
           end
         end
-        rendered = render_nested(ctx, content, extra)
+        rendered = TemplateLookupRecursion.with_guard { render_nested(ctx, content, extra) }
       ensure
         VarSubstitutor.pop_current_template_file
       end
@@ -1136,7 +1137,18 @@ module Krikri
       # expression yielding "" still renders "" exactly as Ansible does.
       return AnyValue.new(nil) if VariableSubstitutor::Rerender.zero_output_blank?(content, rendered)
       AnyValue.new(rendered)
+    rescue TemplateLookupRecursion::Error
+      raise TemplateRenderUndefinedError.new(TemplateLookupRecursion::MESSAGE, resolved.to_s)
     rescue ex : KrikriJinja::TemplateError
+      # The template lookup depth guard's error arrives wrapped by the
+      # engine's evaluator; keep it as a TemplateError so it climbs to the
+      # outer looker (which converts it to the task-failure origin chain).
+      raise ex if ex.raw_message == TemplateLookupRecursion::MARKER
+      # An engine TemplateRecursionError (or wrapper carrying its message)
+      # must never be swallowed into nil here.
+      if ex.raw_message.includes?("Recursive loop detected in template")
+        raise ex
+      end
       # A render failure inside the looked-up file that real words itself -
       # a filter plugin's OWN runtime TypeError, or Python's iteration
       # TypeError from `{% for %}`/`{% if ... in %}` over a scalar - is

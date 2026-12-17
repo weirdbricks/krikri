@@ -1279,6 +1279,9 @@ module Krikri
       # select('name') inner arguments: Jinja resolves those at
       # RUNTIME, not compile time, so an unreachable one is genuinely
       # never an error there.
+      if chained_is_test?(condition)
+        raise VariableSubstitutor::UnknownTestError.new("You cannot chain multiple tests with is")
+      end
       validate_filter_names(condition, vars)
 
       # Compile-time TEST-name validation - the `is <test>`-side twin of
@@ -3489,8 +3492,53 @@ module Krikri
     # 'x'." / "No test named 'x'."), leaving the caller to wrap it
     # exactly like any other compile-time name failure.
     def self.validate_compile_time_names(expression : String, vars : Hash(String, JSON::Any)) : Nil
+      if chained_is_test?(expression)
+        raise VariableSubstitutor::UnknownTestError.new("You cannot chain multiple tests with is")
+      end
       validate_filter_names(expression, vars)
       validate_test_names(expression, vars)
+    end
+
+    # Whether *expr* chains two `is` tests with no operator between them
+    # (`'x' is string is defined`), which Jinja's parser rejects with
+    # "You cannot chain multiple tests with is" (live-verified vs
+    # ansible-core 2.21.6, FT-014). Quote- and bracket-aware: tests inside
+    # separate parenthesized operands (`(a is defined) and (b is defined)`)
+    # and `is` words in strings are not chains.
+    def self.chained_is_test?(expr : String) : Bool
+      masked = mask_for_chained_is(expr)
+      masked.matches?(/(?:^|[^A-Za-z0-9_])is\s+(?:not\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\s+is(?![A-Za-z0-9_])/)
+    end
+
+    private def self.mask_for_chained_is(expr : String) : String
+      String.build do |io|
+        depth = 0
+        quote : Char? = nil
+        escaped = false
+        expr.each_char do |char|
+          if q = quote
+            if escaped
+              escaped = false
+            elsif char == '\\'
+              escaped = true
+            elsif char == q
+              quote = nil
+            end
+            io << ' '
+          elsif char == '\'' || char == '"'
+            quote = char
+            io << ' '
+          elsif char == '(' || char == '[' || char == '{'
+            depth += 1
+            io << ' '
+          elsif char == ')' || char == ']' || char == '}'
+            depth -= 1 if depth > 0
+            io << ' '
+          else
+            io << (depth > 0 ? ' ' : char)
+          end
+        end
+      end
     end
 
     # Quote-aware compile-time scan for `| filtername` references - see

@@ -53,5 +53,72 @@ module Krikri
       return nil unless prefixed?(message)
       detail(message).match(/\ANo test named '(.+)'\.\z/).try(&.[1])
     end
+
+    # Translate a krikri-jinja PARSER error message into Jinja2's own
+    # wording for the same template syntax error, or nil when the message
+    # is not a parser shape this surface knows. *source* is the template
+    # or span text being compiled, used to name the innermost unclosed
+    # block tag when the engine only reports the expected end tags.
+    # Live-verified vs ansible-core 2.21.6 (OT-001/OT-002):
+    #   {{ 1 + }}             -> unexpected 'end of print statement'
+    #   {% if true %}unclosed -> Unexpected end of template. Jinja was
+    #     looking for the following tags: 'elif' or 'else' or 'endif'. The
+    #     innermost block that needs to be closed is 'if'.
+    def self.template_parse_detail(raw_message : String, source : String? = nil) : String?
+      if raw_message == "unexpected token VarEnd"
+        return "unexpected 'end of print statement'"
+      end
+      if matched = raw_message.match(/\Aunexpected end of template, expected one of (.+)\z/)
+        tags = matched[1].split(", ").map(&.strip).reject(&.empty?)
+        return nil if tags.empty?
+        quoted = tags.map { |tag| "'#{tag}'" }
+        listed = quoted.join(" or ")
+        innermost = innermost_open_block_tag(tags, source)
+        return "Unexpected end of template. Jinja was looking for the following tags: #{listed}. The innermost block that needs to be closed is '#{innermost}'."
+      end
+      nil
+    end
+
+    # Expected end-tag name -> the opening block tag it closes. An if-chain
+    # expects 'elif'/'else'/'endif'; the other pairs name themselves.
+    INNERMOST_BLOCK_TAG = {
+      "elif"      => "if",
+      "endif"     => "if",
+      "endfor"    => "for",
+      "endblock"  => "block",
+      "endmacro"  => "macro",
+      "endfilter" => "filter",
+      "endcall"   => "call",
+      "endwith"   => "with",
+      "endtrans"  => "trans",
+      "endraw"    => "raw",
+    }
+
+    # The block tag Jinja names as the innermost unclosed one for an
+    # "unexpected end of template" error. The expected end-tag list
+    # usually names it directly; otherwise scan *source* for the open/close
+    # tag stack and take its top.
+    private def self.innermost_open_block_tag(expected : Array(String), source : String?) : String
+      expected.each do |tag|
+        if mapped = INNERMOST_BLOCK_TAG[tag]?
+          return mapped
+        end
+      end
+      open_block_tag_stack(source).last? || "if"
+    end
+
+    private def self.open_block_tag_stack(source : String?) : Array(String)
+      stack = [] of String
+      return stack unless src = source
+      src.scan(/\{%-?\s*(if|for|block|macro|filter|call|with|trans|raw|endif|endfor|endblock|endmacro|endfilter|endcall|endwith|endtrans|endraw)\b/) do |matched|
+        tag = matched[1].to_s
+        if tag.starts_with?("end")
+          stack.pop unless stack.empty?
+        elsif stack.last? != "raw"
+          stack << tag
+        end
+      end
+      stack
+    end
   end
 end
