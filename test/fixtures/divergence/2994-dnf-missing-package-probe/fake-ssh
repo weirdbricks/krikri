@@ -1,0 +1,47 @@
+#!/usr/bin/python3
+"""Stub ssh transport for this case: run the "remote" command locally.
+
+Async job directories are resolved by the controller through the shell's
+`~` expansion, while async_wrapper uses HOME; a local connection expands
+`~` from the passwd entry and splits the two, so the case dispatches over
+this ssh stand-in to give both engines the same remote dispatch.
+"""
+import os
+import sys
+
+args = sys.argv[1:]
+
+i = 0
+subsystem = False
+while i < len(args):
+    arg = args[i]
+    if arg == "-O":
+        sys.exit(0)
+    if arg == "-s":
+        subsystem = True
+        i += 1
+        continue
+    if arg == "--":
+        i += 2
+        break
+    if arg.startswith("-"):
+        if len(arg) == 2 and arg in ("-o", "-i", "-p", "-l", "-L", "-R", "-D", "-w", "-b", "-c", "-E", "-e", "-F", "-I", "-J", "-m", "-P", "-Q", "-S", "-W", "-B"):
+            i += 2
+        else:
+            i += 1
+        continue
+    i += 1
+    break
+
+if subsystem:
+    sys.exit(255)
+
+command = args[i:]
+
+if not command:
+    sys.exit(0)
+
+if len(command) == 1:
+    os.execv("/bin/sh", ["/bin/sh", "-c", command[0]])
+
+os.execvp(command[0], command)

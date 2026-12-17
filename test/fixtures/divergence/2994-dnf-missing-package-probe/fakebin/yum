@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "No match for argument: python3-virtualenv"
+echo "Error: Unable to find a match: python3-virtualenv" >&2
+exit 1

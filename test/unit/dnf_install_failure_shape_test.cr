@@ -287,6 +287,21 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
     end
   end
 
+  it "does not replay the transaction probe when every requested spec is missing (issue 2994)" do
+    with_failing_dnf_shim(MISSING_PKG_STDOUT, MISSING_PKG_STDERR,
+      probe_results: ["Installed: bogus-1.noarch"]) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "redhat-lsb-core", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result["rc"].as_i.must_equal(1)
+    end
+  end
+
   it "reports one No package X available. entry for a missing spec (dnf)" do
     with_failing_dnf_shim(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
       result = PluginSpecHelper.run("dnf",
@@ -1447,7 +1462,7 @@ describe "dnf failed-install results carry the resolved transaction (issue 1020)
   it "reports the replayed transaction entries in the fatal results (dnf)" do
     with_failing_dnf_shim_and_probe(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
       result = PluginSpecHelper.run("dnf",
-        {"name" => "redhat-lsb-core", "state" => "present"},
+        {"name" => "[\"vim\", \"redhat-lsb-core\"]", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
       result["failed"].as_bool.must_equal(true)
@@ -1465,7 +1480,7 @@ describe "dnf failed-install results carry the resolved transaction (issue 1020)
     # state=latest` (issue #1020).
     with_failing_dnf_shim_and_probe(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
       result = PluginSpecHelper.run("package",
-        {"name" => "redhat-lsb-core", "state" => "latest", "use" => "dnf"})
+        {"name" => "[\"vim\", \"redhat-lsb-core\"]", "state" => "latest", "use" => "dnf"})
 
       result["failed"].as_bool.must_equal(true)
       result["changed"].as_bool.must_equal(false)

@@ -424,11 +424,30 @@ module Krikri
       # real host's async dnf failure inside its first poll tick instead of
       # printing an extra ASYNC POLL line real never prints (issue #2973).
       def dnf_depsolve_failure_results(names : Array(String)) : Array(String)
-        return [] of String if depsolve_results_provably_empty?(names)
+        return [] of String if plain_specs_provably_empty?(names)
         dnf_transaction_probe_results(names)
       end
 
-      private def depsolve_results_provably_empty?(names : Array(String)) : Bool
+      # An install failure whose every requested spec is a plain package
+      # the repos cannot name marks nothing before resolve(), so ansible's
+      # fail_json carries results [] without a second solve; skipping that
+      # probe is the install-failure twin of the depsolve shortcut above
+      # (issue #2994: the same extra ASYNC POLL line on a missing-package
+      # install).
+      def dnf_install_failure_results(names : Array(String), failures : Array(String)) : Array(String)
+        return [] of String if install_results_provably_empty?(names, failures)
+        dnf_transaction_probe_results(names)
+      end
+
+      private def install_results_provably_empty?(names : Array(String), failures : Array(String)) : Bool
+        return false unless plain_specs_provably_empty?(names)
+        return false if names.empty?
+        missing = missing_specs_from_failures(failures)
+        return false if missing.empty?
+        names.all? { |name| name.in?(missing) }
+      end
+
+      private def plain_specs_provably_empty?(names : Array(String)) : Bool
         return false if true?(@params["update_only"]?)
         return false if true?(@params["skip_broken"]?)
         return false unless (@params["state"]? || "installed").in?("installed", "present", "latest")
