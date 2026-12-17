@@ -11,6 +11,7 @@ require "./local_tmp"
 require "./template_syntax_error_text"
 require "./template_render_failure"
 require "./conditional_evaluator"
+require "./engine_plugin_argument_error"
 
 module Krikri
   # Template Action Plugin
@@ -627,6 +628,16 @@ module Krikri
       end
       nil
     rescue ex : KrikriJinja::TemplateError
+      # A filter/test argument-validation TypeError (FT-003/005/006/018/028):
+      # ansible wraps it as the plugin's own failure and lets it unwind as
+      # the template crash shape, with the wrapper as the caused-by stanza.
+      if wrapped = Krikri::EnginePluginArgumentError.from_template_error(ex, content || template_content)
+        detail = wrapped.message || ""
+        @render_error_plugin_failure, @render_error_plugin_cause = PluginFailure.split_chain(detail)
+        @render_error = detail
+        emit_template_deprecation_probes(parsed_template, template_vars, template_path, failed: true) if @template_render_attempted
+        return nil
+      end
       # A bound method or function as the template's whole output is
       # ansible's variable-storage refusal, which real chains one level
       # deeper than the other crash shapes (see @render_error_storage).

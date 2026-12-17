@@ -420,12 +420,16 @@ module Krikri
           # ternary needs it instead of plain #render_via_jinja.
           begin
             render_via_jinja_container_safe(expr)
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             evaluate_ternary(ternary)
           end
         elsif ternary_no_else = split_ternary_no_else(expr)
           begin
             render_via_jinja_container_safe(expr, undefined_sentinel: false)
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             evaluate_ternary_no_else(ternary_no_else)
           end
@@ -485,6 +489,8 @@ module Krikri
           # without those this swap would have silently regressed both.
           begin
             render_via_jinja(expr)
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             evaluate_value_or_and(expr) || (ConditionalEvaluator.evaluate(expr, @vars) ? "True" : "False")
           end
@@ -938,6 +944,8 @@ module Krikri
         begin
           value = render_via_jinja_value(expr)
           value ? @lookup.format_value(value) : "undefined"
+        rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+          raise ex
         rescue
           @lookup.format_value(evaluate_range(expr[6..-2]))
         end
@@ -974,6 +982,8 @@ module Krikri
         begin
           value = render_via_jinja_value(expr)
           value ? @lookup.format_value(value) : "undefined"
+        rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+          raise ex
         rescue
           @lookup.format_value(evaluate_dict_call(expr[5..-2]))
         end
@@ -1099,6 +1109,8 @@ module Krikri
               raise UndefinedVariableError.new(msg)
             end
             capitalize_bool_text(@comparison.evaluate(expr))
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             capitalize_bool_text(@comparison.evaluate(expr))
           end
@@ -1139,6 +1151,8 @@ module Krikri
           return begin
             value = render_via_jinja_value(expr)
             value ? @lookup.format_value(value) : "undefined"
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             evaluate_minus(left_expr, right_expr)
           end
@@ -1190,6 +1204,8 @@ module Krikri
           return begin
             value = render_via_jinja_value(expr)
             value ? @lookup.format_value(value) : "undefined"
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             evaluate_plus(segments)
           end
@@ -1244,6 +1260,8 @@ module Krikri
           # this construct, not worked around here.
           return begin
             render_via_jinja(expr)
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             evaluate_tilde(segments)
           end
@@ -1349,6 +1367,8 @@ module Krikri
         begin
           value = render_via_jinja_value(expr)
           value ? @lookup.format_value(value) : undefined_render(expr)
+        rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+          raise e
         rescue e
           # A mutual-template cycle's recursion error is not an unknown
           # construct - re-raised (unwrapped from the engine's TemplateError
@@ -1439,6 +1459,8 @@ module Krikri
         # on a quiet `nil`. Ansible resolves the var fully (via
         # its own vars_context) before evaluating `.name`.
         value ? @lookup.format_value(value) : @lookup.nested(expr)
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise e
       rescue e
         # Same recursion-error carve-out as the bare-reference fallback in
         # #evaluate_expr_access: a mutual-template cycle must fail the
@@ -1484,6 +1506,10 @@ module Krikri
             if e.message.try(&.includes?("has no element"))
               raise UndefinedVariableError.new(bracket_index_failure(expr) || e.message.not_nil!)
             end
+            if e.kind == KrikriJinja::ErrorKind::Undefined &&
+               (raw = e.raw_message) && raw.includes?("has no attribute")
+              raise UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
+            end
             @lookup.format_value(parse_literal_array(expr))
           end
         end
@@ -1508,6 +1534,8 @@ module Krikri
           return begin
             value = render_via_jinja_value(expr)
             value ? @lookup.format_value(value) : "undefined"
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             @slicer.slice(expr)
           end
@@ -1529,6 +1557,15 @@ module Krikri
         rescue e : KrikriJinja::TemplateError
           if e.message.try(&.includes?("has no element"))
             raise UndefinedVariableError.new(bracket_index_failure(expr) || e.message.not_nil!)
+          end
+          # A strict dict-subscript miss on an integer key (`{'1': 'x'}[1]`,
+          # TF-030): the engine keeps a literal numeric string key distinct
+          # from the int key and words the miss as a strict attribute miss.
+          # Falling back to the hand-rolled VariableLookup here matched the
+          # plain string key "1" instead, silently returning the wrong value.
+          if e.kind == KrikriJinja::ErrorKind::Undefined &&
+             (raw = e.raw_message) && raw.includes?("has no attribute")
+            raise UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
           end
           # A chain's `.method(...)` step reaching an index-0 miss on an
           # empty list fails as "is not callable", not as the lazy list's
@@ -1571,6 +1608,14 @@ module Krikri
           return begin
             value = render_via_jinja_value(expr)
             value ? @lookup.format_value(value) : "undefined"
+          rescue ex : KrikriJinja::TemplateError
+            if ex.kind == KrikriJinja::ErrorKind::Undefined &&
+               (raw = ex.raw_message) && raw.includes?("has no attribute")
+              raise UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
+            end
+            evaluate_dict_literal(expr)
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
           rescue
             evaluate_dict_literal(expr)
           end
@@ -1914,6 +1959,8 @@ module Krikri
         # `Int64` - fixed directly in `#combine_mult_div` below.
 
         render_via_jinja(expr)
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise e
       rescue e
         # A read of an UNDEFINED variable anywhere inside the expression
         # (the engine's own ErrorKind::Undefined) is real ansible's hard
@@ -2223,7 +2270,7 @@ module Krikri
         begin
           values = resolve_plus_segments_deferring_bare(segments)
           combine_plus_chain(segments, values)
-        rescue e : PlusMinusOperandError
+        rescue e : PlusMinusOperandError | Krikri::FilterPluginError | Krikri::TestPluginError
           raise e
         rescue
           nil
@@ -2411,6 +2458,8 @@ module Krikri
               if value = render_via_jinja_value(expr)
                 return value
               end
+            rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+              raise ex
             rescue
               # fall through to the hand-rolled path below
             end
@@ -3166,6 +3215,10 @@ module Krikri
           if e.message.try(&.includes?("has no element"))
             raise UndefinedVariableError.new(bracket_index_failure(expr) || e.message.not_nil!)
           end
+          if e.kind == KrikriJinja::ErrorKind::Undefined &&
+             (raw = e.raw_message) && raw.includes?("has no attribute")
+            raise UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
+          end
           # A converting filter that consumed a false else-less inline
           # conditional is real's filter-plugin failure, not a gap the
           # hand-rolled chain may answer (it would convert the undefined
@@ -3595,6 +3648,8 @@ module Krikri
           end
           raise error
         end
+      rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise ex
       rescue ex : Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError
         # A lookup plugin that RAN and failed is real ansible's own hard
         # task failure, never a reason to re-evaluate the chain on the

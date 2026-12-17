@@ -248,10 +248,10 @@ module Krikri
           rendered
         rescue e : UndefinedVariableError
           raise e
-        rescue e : Krikri::FilterPluginError
-          # A filter plugin's own runtime failure inside the rendered file
-          # is ansible's hard task failure, not a render gap this lookup
-          # may degrade to "undefined": Anthony25.kubernetes-ampache's
+        rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+          # A filter/test plugin's own runtime failure inside the rendered
+          # file is ansible's hard task failure, not a render gap this
+          # lookup may degrade to "undefined": Anthony25.kubernetes-ampache's
           # configmap.yml.j2 indents a null role default, and real stops
           # the calling loop on that entry with
           # "The filter plugin 'ansible.builtin.indent' failed: ...".

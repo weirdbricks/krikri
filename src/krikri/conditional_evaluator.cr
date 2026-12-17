@@ -5,6 +5,7 @@ require "./attribute_miss_wording"
 require "./unsafe_values"
 require "./test_precedence"
 require "./plugin_failure"
+require "./engine_plugin_argument_error"
 require "krikri-jinja/krikri_jinja"
 require "./jinja_host_context"
 require "./variable_substitutor/filter_engine"
@@ -1119,6 +1120,8 @@ module Krikri
               PluginFailure.message("filter", "ansible.builtin.indent", e.raw_message), e.raw_message)
           end
           raise RenderExpressionError.new(e.raw_message) unless e.kind == KrikriJinja::ErrorKind::Undefined
+        rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+          raise e
         rescue e : UndefinedVariableError
           raise e
         rescue e
@@ -1128,6 +1131,20 @@ module Krikri
       TimingProfile.measure("controller.conditionals", "controller") do
         evaluate_measured(condition, vars, strict, raise_undefined, python_truthiness)
       end
+    end
+
+    # KrikriJinja.render with the engine's filter/test argument-validation
+    # TypeError mapped to ansible's plugin-failure exception (see
+    # EnginePluginArgumentError); *source* is the expression text the
+    # template wraps, so alias names (default vs d) resolve correctly.
+    private def self.render_engine_template(template : String, converted_vars : Hash(String, KrikriJinja::AnyValue),
+                                            vars : Hash(String, JSON::Any), source : String) : String
+      KrikriJinja.render(template, converted_vars, host_context: JinjaHostContext.new(vars))
+    rescue e : KrikriJinja::TemplateError
+      if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, source)
+        raise wrapped
+      end
+      raise e
     end
 
     private def self.evaluate_measured(condition : String, vars : Hash(String, JSON::Any), strict : Bool = false, raise_undefined : Bool = false, python_truthiness : Bool = false) : Bool
@@ -1347,8 +1364,8 @@ module Krikri
             end
             if !condition.includes?("|") && !condition.match(/\bis\s+/)
               converted_vars = vars.transform_values { |value| KrikriJinja.from_json_any(value) }
-              rendered = KrikriJinja.render("{{ 'True' if (#{condition}) else 'False' }}", converted_vars,
-                host_context: JinjaHostContext.new(vars))
+              rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}",
+                converted_vars, vars, condition)
               return rendered.strip == "True"
             end
             rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
@@ -2057,8 +2074,7 @@ module Krikri
       if (match = condition.match(/\bis\s+(?:not\s+)?(\w+)/)) &&
          KrikriJinja::BUILTIN_TESTS.has_key?(match[1])
         converted_vars = vars.transform_values { |value| KrikriJinja.from_json_any(value) }
-        rendered = KrikriJinja.render("{{ (#{condition}) }}", converted_vars,
-          host_context: JinjaHostContext.new(vars))
+        rendered = render_engine_template("{{ (#{condition}) }}", converted_vars, vars, condition)
         return rendered.strip == "True"
       end
       if condition.match(REGEX_GENERIC_IS_TEST)
@@ -2310,6 +2326,8 @@ module Krikri
       surrendered = false
       resolved = begin
         renderer.evaluate_value!(expr)
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise e
       rescue
         surrendered = true
         nil
@@ -2807,8 +2825,8 @@ module Krikri
       if !expression.includes?("|") && !expression.includes?("hostvars") &&
          !expression.includes?("lookup(") && !expression.includes?("query(") && !expression.match(/\bis\s+/)
         converted_vars = vars.transform_values { |value| KrikriJinja.from_json_any(value) }
-        rendered = KrikriJinja.render("{{ 'True' if (#{expression}) else 'False' }}", converted_vars,
-          host_context: JinjaHostContext.new(vars))
+        rendered = render_engine_template("{{ 'True' if (#{expression}) else 'False' }}",
+          converted_vars, vars, expression)
         return rendered.strip == "True"
       end
       rendered = VariableSubstitutor::JinjaRenderer.new(vars, true)
@@ -2887,6 +2905,8 @@ module Krikri
 
       typed = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(e)
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise e
       rescue
         nil
       end
@@ -3142,6 +3162,8 @@ module Krikri
     # "no value".
     private def self.structured_operand_value(vars : Hash(String, JSON::Any), expr : String) : JSON::Any?
       VariableSubstitutor::JinjaRenderer.new(vars, true).evaluate_value!(expr)
+    rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+      raise e
     rescue
       nil
     end
@@ -4041,6 +4063,8 @@ module Krikri
         # the old render-then-parse path below for that case.
         structured = begin
           VariableSubstitutor::JinjaRenderer.new(vars, true).evaluate_value!(var_name)
+        rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+          raise e
         rescue
           nil
         end
@@ -4612,6 +4636,8 @@ module Krikri
 
       typed = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(container_expr)
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise e
       rescue
         nil
       end

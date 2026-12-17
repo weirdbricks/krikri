@@ -1146,7 +1146,31 @@ module Krikri
         # always nil/"undefined" instead of the real nested value.
         current = rerender_if_templated(current) unless unsafe_root?(expr)
 
-        walk(current, expr[base_end..], expr)
+        result = walk(current, expr[base_end..], expr)
+        return result if result
+        # An integer/float subscript on a hash whose only possible match was
+        # a plain numeric string key: the hand-rolled path can no longer tell
+        # a literal string key from an int key lost across a JSON round trip,
+        # so let the engine (which DOES keep a literal numeric string key
+        # distinct from the int key, TF-030) decide instead of guessing.
+        # A genuine host plain-key int match still resolves here through the
+        # engine's host-JSON fallback; a literal `{'1': 'x'}[1]` miss stays
+        # nil for the caller's own strict-error path.
+        return engine_indexed_lookup(expr) if current.raw.is_a?(Hash)
+        result
+      end
+
+      # The engine's answer for a bracket expression the hand-rolled walk
+      # missed on a hash (see #resolve_indexed). Side-effecting lookups are
+      # never re-run here; only an engine ValueError/TemplateError is kept
+      # lenient (nil), while a plugin failure propagates.
+      private def engine_indexed_lookup(expr : String) : JSON::Any?
+        return nil if expr.includes?("lookup(") || expr.includes?("query(")
+        JinjaRenderer.new(@vars).evaluate_value!(expr)
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise e
+      rescue
+        nil
       end
 
       # A `[...]` index's inner text: a quoted string literal, an integer
@@ -1364,7 +1388,7 @@ module Krikri
           idx = key.is_a?(Int32) ? key : key.to_s.to_i?
           idx ? typed(current[idx]?) : nil
         when Hash
-          fetched = current[key.to_s]? || marked_key_lookup(current, key)
+          fetched = key.is_a?(String) ? current[key]? : marked_key_lookup(current, key)
           note_dict_read(current, key, fetched)
           typed(fetched)
         when String

@@ -2284,6 +2284,8 @@ module Krikri
       VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
     end
     nil
+  rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+    raise e
   rescue e : KrikriJinja::TemplateError
     # A filter PLUGIN that ran and failed is ansible's own task failure, not
     # a "did this expression consume a missing value" verdict - and the
@@ -2809,6 +2811,8 @@ module Krikri
         end
         value
       rescue e : UndefinedVariableError
+        raise e
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
         raise e
       rescue e : Krikri::LookupPluginError
         raise e unless VariableSubstitutor::JinjaVarResolver.materializing_vars?
@@ -6934,7 +6938,7 @@ module Krikri
               # raw_message: e.message carries the engine's "line N: " prefix,
               # which real's marker/wording does not carry for this class.
               raise RenderExpressionError.new(e.raw_message)
-            rescue e : UndefinedVariableError
+            rescue e : UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError
               raise e
             rescue e
               raise RenderExpressionError.new(e.message || "expression failed")
