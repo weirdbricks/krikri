@@ -230,7 +230,7 @@ module Krikri::AdhocCli
         end
 
         parser.on("--version", "Show version information") do
-          puts Krikri.version_info
+          puts Krikri.version_info(color: Colorize.enabled?)
           exit
         end
 

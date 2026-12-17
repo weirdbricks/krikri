@@ -166,6 +166,34 @@ describe "Krikri::RUNTIME_DEPENDENCY_FORK_NOTES" do
   end
 end
 
+describe "Krikri.version_info color" do
+  # Toggles the process-wide Colorize flag, so it must not overlap other
+  # tests reading it.
+  serial!
+
+  it "highlights with ANSI when color: true, and strips back to the plain listing" do
+    plain = Krikri.version_info
+    previous = Colorize.enabled?
+    Colorize.enabled = true
+    colored = Krikri.version_info(color: true)
+    bold_shards = "Shards:".colorize.bold.to_s
+    Colorize.enabled = previous
+
+    colored.wont_equal(plain)
+    colored.must_include(bold_shards)
+    colored.gsub(/\e\[[0-9;]*m/, "").must_equal(plain)
+  end
+
+  it "stays plain when color is false even with Colorize enabled" do
+    previous = Colorize.enabled?
+    Colorize.enabled = true
+    plain = Krikri.version_info
+    Colorize.enabled = previous
+
+    plain.wont_match(/\e\[/)
+  end
+end
+
 describe Krikri.version_info do
   it "prints the Crystal version and one labeled line per runtime shard" do
     info = Krikri.version_info

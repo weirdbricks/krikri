@@ -1,7 +1,8 @@
 require "yaml"
+require "colorize"
 
 module Krikri
-  VERSION = "0.9.3939"
+  VERSION = "0.9.3940"
 
   # The ansible-core release krikri's output is verified against, byte for
   # byte (see README "Compatibility target"). Also the value of the
@@ -138,16 +139,23 @@ module Krikri
     notes
   end
 
-  def self.version_info : String
+  def self.version_info(color : Bool = false) : String
     version_info("krikri", VERSION,
       "Fast, Ansible-compatible automation tool written in Crystal\n" \
-      "Targets ansible-core #{ANSIBLE_TARGET_VERSION} (output-compatible)")
+      "Targets ansible-core #{ANSIBLE_TARGET_VERSION} (output-compatible)",
+      color: color)
   end
 
   # Shared --version shape for every krikri binary (playbook, ad-hoc
   # CLI, lint): tool name/version, tagline, then the exact Crystal and
   # shard versions compiled in.
-  def self.version_info(name : String, version : String, tagline : String) : String
+  #
+  # `color` is passed by the CLIs as `Colorize.enabled?` (tty-gated,
+  # with the ANSIBLE_FORCE_COLOR=1 override applied by the caller), so
+  # redirected or piped output - and the unit specs - keep the plain,
+  # byte-identical text; a terminal gets the header, build flavor,
+  # Crystal version and shard names highlighted.
+  def self.version_info(name : String, version : String, tagline : String, color : Bool = false) : String
     lines = [
       "#{name} #{version}",
       tagline,
@@ -159,7 +167,24 @@ module Krikri
     RUNTIME_DEPENDENCY_VERSIONS.each do |(dep, dep_version)|
       lines << "  #{dep}: #{dep_version}#{RUNTIME_DEPENDENCY_FORK_NOTES[dep]? || ""}"
     end
-    lines.join("\n")
+    return lines.join("\n") unless color
+
+    String.build do |str|
+      str << "#{name} #{version}".colorize.bold << '\n'
+      str << tagline.colorize.dim << '\n'
+      str << '\n'
+      flavor = BUILD_FLAVOR == "release" ? BUILD_FLAVOR.colorize.green : BUILD_FLAVOR.colorize.yellow
+      str << "Build: " << flavor << '\n'
+      str << "Crystal: " << Crystal::VERSION.colorize.light_blue << '\n'
+      str << "Shards:".colorize.bold << '\n'
+      RUNTIME_DEPENDENCY_VERSIONS.each do |(dep, dep_version)|
+        str << "  " << dep.colorize.cyan << ": " << dep_version
+        if note = RUNTIME_DEPENDENCY_FORK_NOTES[dep]?
+          str << note.colorize.dim
+        end
+        str << '\n'
+      end
+    end.chomp('\n')
   end
 
   def self.banner : String

@@ -136,8 +136,10 @@ module Krikri::Lint
     end
 
     if show_version
+      Colorize.enabled = true if ENV["ANSIBLE_FORCE_COLOR"]? == "1"
       puts Krikri.version_info("krikri-lint", KRIKRI_LINT_VERSION,
-        "Static analysis for Ansible playbooks and roles (ansible-lint parity target)")
+        "Static analysis for Ansible playbooks and roles (ansible-lint parity target)",
+        color: Colorize.enabled?)
       puts "ansible-lint parity target: #{PARITY_TARGET_ANSIBLE_LINT}"
       exit 0
     end

@@ -755,7 +755,8 @@ begin
     end
 
     parser.on("--version", "Show version information") do
-      puts Krikri.version_info
+      Colorize.enabled = true if ENV["ANSIBLE_FORCE_COLOR"]? == "1"
+      puts Krikri.version_info(color: Colorize.enabled?)
       exit
     end
 
