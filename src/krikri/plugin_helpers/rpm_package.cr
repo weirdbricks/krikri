@@ -1676,8 +1676,9 @@ module Krikri
           # resolved transaction in `results` (issue #1020, with issue
           # #1038 pinning its --check twin) - the same dnf-marking
           # replay every other entry of this shape uses (see
-          # DnfTransactionProbe).
-          return failure_result(PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG, failures, result[:exit_code], dnf_transaction_probe_results(all_names))
+          # DnfTransactionProbe), skipped when every requested spec is
+          # missing and nothing could have been marked (issue #2994).
+          return failure_result(PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG, failures, result[:exit_code], dnf_install_failure_results(all_names, failures))
         end
         unknown_error_failure(result)
       end

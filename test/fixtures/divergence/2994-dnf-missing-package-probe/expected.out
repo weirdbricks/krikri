@@ -1,0 +1,27 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Async dnf install of a missing package] **********************************
+ASYNC FAILED on target: jid=None
+[ERROR]: Task failed: Module failed: Failed to install some of the specified packages
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: Async dnf install of a missing package
+        ^ column 7
+
+fatal: [target]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+...ignoring
+
+TASK [Check whether the redundant transaction probe ran] ***********************
+ok: [target]
+
+TASK [Report the probe marker] *************************************************
+ok: [target] => {
+    "msg": "transaction probe ran=False"
+}
+
+PLAY RECAP *********************************************************************
+target                     : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

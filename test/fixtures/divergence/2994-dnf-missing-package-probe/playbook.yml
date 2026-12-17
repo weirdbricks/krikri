@@ -1,0 +1,26 @@
+# Issue #2994: a failed dnf install whose every requested spec is a plain
+# missing package resolves nothing, so ansible never runs a second
+# transaction solve. The fake python-dnf records a marker only when
+# krikri's embedded transaction probe (its -c script uses base64) imports
+# it; the stat task proves the redundant probe did not run.
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: Async dnf install of a missing package
+      ansible.builtin.dnf:
+        name: python3-virtualenv
+        state: present
+        use_backend: dnf4
+      async: 30
+      poll: 3
+      no_log: true
+      ignore_errors: true
+
+    - name: Check whether the redundant transaction probe ran
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/probe.marker"
+      register: probe_marker
+
+    - name: Report the probe marker
+      ansible.builtin.debug:
+        msg: "transaction probe ran={{ probe_marker.stat.exists }}"
