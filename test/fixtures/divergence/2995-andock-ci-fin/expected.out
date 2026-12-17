@@ -1,0 +1,63 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [andock-ci.fin : Check if the environment already exists] *****************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.stat' failed: Error while resolving value for 'path': 'project_name' is undefined
+
+Task failed.
+Origin: <WORK>/roles/andock-ci.fin/tasks/main.yml:3:5
+
+1 ---
+2 - block:
+3   - name: "Check if the environment already exists"
+      ^ column 5
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.stat' failed.
+Origin: <WORK>/roles/andock-ci.fin/tasks/main.yml:4:5
+
+2 - block:
+3   - name: "Check if the environment already exists"
+4     stat:
+      ^ column 5
+
+<<< caused by >>>
+
+Error while resolving value for 'path'.
+Origin: <WORK>/roles/andock-ci.fin/tasks/main.yml:5:13
+
+3   - name: "Check if the environment already exists"
+4     stat:
+5       path: "{{ environment_path }}"
+              ^ column 13
+
+<<< caused by >>>
+
+'project_name' is undefined
+Origin: <WORK>/roles/andock-ci.fin/defaults/main.yml:6:15
+
+4 andock_home: "{{ ansible_env.HOME }}/andock"
+5
+6 project_home: "{{ andock_home }}/projects/{{ project_name }}"
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.stat' failed: Error while resolving value for 'path': 'project_name' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/andock-ci.fin/defaults/main.yml:4:14
+
+2
+3 # Default andock home
+4 andock_home: "{{ ansible_env.HOME }}/andock"
+               ^ column 14
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

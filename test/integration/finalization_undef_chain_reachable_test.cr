@@ -93,4 +93,43 @@ describe "task-arg undef-chain stanza with multiple failing vars" do
   ensure
     FileUtils.rm_rf(tempdir) if tempdir
   end
+
+  # Issue #2995 - two candidates failed with the same message and only the
+  # intermediate definition between them did NOT name the missing variable, so
+  # the old direct-mention check kept both and dropped the fourth stanza.
+  it "emits the stanza through an intermediate definition between two candidates" do
+    tempdir = File.tempname("undef-chain-intermediate").tap { |dir| Dir.mkdir(dir) }
+    role = File.join(tempdir, "roles", "envrole")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+    playbook = File.join(tempdir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        roles:
+          - envrole
+      YAML
+    defaults_file = File.join(role, "defaults", "main.yml")
+    File.write(defaults_file, <<-YAML)
+      project_home: "{{ andock_home }}/projects/{{ project_name }}"
+      envs_path: "{{ project_home }}/envs"
+      environment_path: "{{ envs_path }}/{{ project_name }}--{{ branch }}"
+      andock_home: /tmp/andock
+      branch: master
+      YAML
+    tasks_file = File.join(role, "tasks", "main.yml")
+    File.write(tasks_file, <<-YAML)
+      - name: "Check if the environment already exists"
+        stat:
+          path: "{{ environment_path }}"
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    text.must_include("Error while resolving value for 'path'.\nOrigin: #{File.expand_path(tasks_file)}:3:11")
+    text.must_include("'project_name' is undefined\nOrigin: #{File.expand_path(defaults_file)}:1:15")
+  ensure
+    FileUtils.rm_rf(tempdir) if tempdir
+  end
 end

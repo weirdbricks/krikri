@@ -7418,7 +7418,7 @@ module Krikri
           matches << {key, FileVarOrigin.new(origin.path, leaf_pos[0], leaf_pos[1]), nil}
         end
       end
-      matches = innermost_failing_vars(matches) if matches.size > 1
+      matches = innermost_failing_vars(matches, merged) if matches.size > 1
       matches.size == 1 ? matches[0][1] : nil
     end
 
@@ -7429,25 +7429,58 @@ module Krikri
     # templating operation is the one whose own declaration sits deepest
     # (live-verified vs 2.21.6: `a: "{{ b }}"` / `b: "{{ d.missing }}"`
     # consumed by `loop: "{{ a }}"` reports b's value token, both for a
-    # bare source and for one behind a filter chain, issue #2432). Only
-    # candidates that statically read another candidate can be ruled out,
-    # so independent definitions failing alike stay ambiguous (no origin
-    # rather than a mislabeled one), and a container leaf carries no text
-    # to inspect and therefore keeps the ambiguity it had.
-    private def innermost_failing_vars(matches : Array({String, FileVarOrigin, String?})) : Array({String, FileVarOrigin, String?})
+    # bare source and for one behind a filter chain, issue #2432). The
+    # chain can pass through INTERMEDIATE definitions that do not
+    # themselves mention the missing name (issue #2995:
+    # `environment_path: "{{ envs_path }}/{{ project_name }}--{{ branch }}"`
+    # reaches `project_home: "...{{ project_name }}"` via `envs_path:
+    # "{{ project_home }}/envs"`), so reachability is transitive over the
+    # merged var values rather than a direct mention check. Only
+    # candidates a candidate can reach can be ruled out, so independent
+    # definitions failing alike (or mutually referencing ones) stay
+    # ambiguous (no origin rather than a mislabeled one), and a container
+    # leaf carries no text to inspect and therefore keeps the ambiguity it
+    # had.
+    private def innermost_failing_vars(matches : Array({String, FileVarOrigin, String?}), merged : Hash(String, JSON::Any)) : Array({String, FileVarOrigin, String?})
+      referenced = {} of String => Set(String)
+      matches.each do |(key, _, text)|
+        next unless text
+        referenced[key] = transitively_referenced_var_keys(merged, text)
+      end
       matches.reject do |(key, _, text)|
         next false unless text
-        matches.any? do |(other_key, _, _)|
-          other_key != key && template_names_var?(text, other_key)
+        reach = referenced[key]?
+        next false unless reach
+        matches.any? do |(other_key, _, other_text)|
+          next false if other_key == key
+          next false unless reach.includes?(other_key)
+          other_reach = other_text ? referenced[other_key]? : nil
+          !(other_reach && other_reach.includes?(key))
         end
       end
     end
 
-    # Whether *text* is template source that reads *name* - the identifier
-    # scan candidate_reachable_keys uses, with quoted literals stripped so
-    # `select('search', 'rel=.last.')` cannot pass for a reference.
-    private def template_names_var?(text : String, name : String) : Bool
-      text.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ").scan(/[A-Za-z_][A-Za-z0-9_]*/).any? { |match| match[0] == name }
+    # Keys in *merged* reachable by following variable references through
+    # *seed*'s text and the intermediate string values, with quoted
+    # literals stripped so `select('search', 'rel=.last.')` cannot pass
+    # for a reference.
+    private def transitively_referenced_var_keys(merged : Hash(String, JSON::Any), seed : String) : Set(String)
+      reachable = Set(String).new
+      frontier = [] of String
+      scan_var_references(seed, merged, reachable, frontier)
+      until frontier.empty?
+        raw = merged[frontier.shift].raw
+        next unless raw.is_a?(String)
+        scan_var_references(raw, merged, reachable, frontier)
+      end
+      reachable
+    end
+
+    private def scan_var_references(text : String, merged : Hash(String, JSON::Any), reachable : Set(String), frontier : Array(String)) : Nil
+      text.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ").scan(/[A-Za-z_][A-Za-z0-9_]*/).each do |match|
+        id = match[0]
+        frontier << id if merged.has_key?(id) && reachable.add?(id)
+      end
     end
 
     # The source position of the unique string leaf inside a container

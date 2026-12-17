@@ -1,0 +1,53 @@
+---
+
+# Default andock home
+andock_home: "{{ ansible_env.HOME }}/andock"
+
+project_home: "{{ andock_home }}/projects/{{ project_name }}"
+
+# Default checkout branch.
+branch: "master"
+
+# Default docroot folder.
+docroot: "docroot"
+
+# Environment root folder.
+envs_path: "{{ project_home }}/envs"
+# Environment folder.
+environment_path: "{{ envs_path }}/{{ project_name }}--{{ branch }}"
+
+# Shares root folder.
+mounts_path: "{{ project_home }}/mounts"
+# Mount environnmet folder.
+mount_path: "{{ mounts_path }}/{{ project_name }}--{{ branch }}"
+
+mounts: []
+
+# Generate fin alias
+alias: "{{ project_name }}.{{ branch }}"
+
+# Default docroot path
+docroot_path: "{{ environment_path }}/{{ docroot }}"
+
+# Additional docksal.env properties.
+docksal_env: []
+
+# Default fin exec command.
+exec_command: "version"
+
+# Default fin exec path.
+exec_path: ""
+
+# Path to ansible template for docksal-local.env
+docksal_local_env_path: templates/.docksal/docksal-local.env
+
+# Path to ansible template for docksal-local.yml
+docksal_local_yml_path: templates/.docksal/docksal-local.yml
+
+file_mode_prepare: u=rwX,g=rwX
+
+file_mode_deployed: u=rX,g=rX,o=rX
+
+target_branch_suffix: ""
+
+git_artifact_repository_path:  "{{ project_home }}/repository/{{ project_name }}.git"

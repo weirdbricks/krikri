@@ -1,0 +1,7 @@
+---
+# issue #2995: run the role's failing first task verbatim against localhost so
+# the var-definition chain through envs_path reaches project_home.
+- hosts: localhost
+  gather_facts: true
+  roles:
+    - andock-ci.fin
