@@ -985,15 +985,16 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
 
 - Unimplemented: the dict-key filters (`keep_keys`, `remove_keys`, `replace_keys`, `dict_kv`,
   `groupby_as_dict`), the `lists_*` family (`lists_union`, `lists_difference`, `lists_intersect`,
-  `lists_symmetric_difference`), `accumulate`, `counter`, `crc32`, `version_sort`, `random_mac`,
+  `lists_symmetric_difference`), `accumulate`, `counter`, `crc32`, `random_mac`,
   `unicode_normalize`, `from_csv`, `from_ini`/`to_ini`, `from_toml`/`to_toml`, `json_diff`,
   `json_patch`, `hashids`, `reveal_ansible_type`, the `to_<time-unit>` family and `to_prettytable`.
 - They ARE reachable by a role (that is how `lists_mergeby` was found), but a Sourcegraph audit of
   public GitHub YAML showed real usage is almost nil: hits are dominated by the collection's own
-  docs/tests and third-party tutorial/vendored copies. The only real-role hits were one `version_sort`,
-  one `keep_keys`, one `counter` and zero for `dict_kv`/`groupby_as_dict`/`remove_keys`/`replace_keys`/
-  `lists_*`, while the same search for `dict2items` matches hundreds of genuine roles. Decision: none
-  go in a backlog on spec; each is implemented on first live hit by a benchmark role.
+  docs/tests and third-party tutorial/vendored copies. The only remaining real-role hits were one
+  `keep_keys`, one `counter` and zero for `dict_kv`/`groupby_as_dict`/`remove_keys`/`replace_keys`/
+  `lists_*`, while the same search for `dict2items` matches hundreds of genuine roles.
+  `version_sort` was the first live hit and is implemented (issue #3012); the rest stay off a backlog
+  on spec and each is implemented on first live hit by a benchmark role.
 - **ansible-core builtins** are fully covered: every name in the `KNOWN_FILTER_NAMES` registry
   dispatches (pinned by `conditional_filter_prepass_test.cr`), and the Jinja2-native names ansible
   exposes are implemented too, including `random` (bit-exact CPython `random.Random` for the same

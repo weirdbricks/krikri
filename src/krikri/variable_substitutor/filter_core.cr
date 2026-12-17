@@ -1735,6 +1735,81 @@ module Krikri
         0
       end
 
+      # community.general.version_sort is sorted(value, key=LooseVersion,
+      # reverse=reverse). Its LooseVersion build splits on the same
+      # digit/lowercase/dot runs as loose_version_components, but unlike that
+      # helper it KEEPS non-matching runs (hyphens, uppercase, ...) as string
+      # components and drops the dots. Python list ordering also compares
+      # int and str components only within a type, refusing a mix with its
+      # TypeError (issue #3012).
+      def self.loose_version_sort_components(s : String) : Array(Int64 | String)
+        tokens = [] of String
+        cursor = 0
+        s.scan(/\d+|[a-z]+|\./) do |match|
+          start = match.byte_begin
+          tokens << s.byte_slice(cursor, start - cursor) if start > cursor
+          token = match[0]
+          tokens << token unless token == "."
+          cursor = match.byte_end
+        end
+        tokens << s.byte_slice(cursor, s.bytesize - cursor) if cursor < s.bytesize
+        tokens.map do |token|
+          token.matches?(/\A\d+\z/) ? token.to_i64.as(Int64 | String) : token.as(Int64 | String)
+        end
+      end
+
+      private def self.compare_loose_version_sort_parts(a : Array(Int64 | String), b : Array(Int64 | String)) : Int32
+        [a.size, b.size].max.times do |i|
+          x = a[i]?
+          y = b[i]?
+          return -1 if x.nil?
+          return 1 if y.nil?
+          x_int = x.is_a?(Int64)
+          y_int = y.is_a?(Int64)
+          cmp = if x_int == y_int
+                  x_int ? (x.as(Int64) <=> y.as(Int64)) : (x.as(String) <=> y.as(String))
+                else
+                  raise VersionCompareError.new(
+                    "'<' not supported between instances of '#{x_int ? "int" : "str"}' and '#{y_int ? "int" : "str"}'")
+                end
+          return cmp unless cmp == 0
+        end
+        0
+      end
+
+      private def self.sorted_operand_type_name(value : JSON::Any) : String
+        case value.raw
+        when Nil     then "NoneType"
+        when Bool    then "bool"
+        when Int64   then "int"
+        when Float64 then "float"
+        when Array   then "list"
+        when Hash    then "dict"
+        else              "str"
+        end
+      end
+
+      def self.version_sort(value : JSON::Any, reverse : Bool = false) : JSON::Any
+        items = case raw = value.raw
+                when Array  then raw
+                when String then raw.chars.map { |char| JSON::Any.new(char.to_s) }
+                when Hash   then raw.keys.map { |key| JSON::Any.new(key) }
+                else
+                  raise "'#{sorted_operand_type_name(value)}' object is not iterable"
+                end
+        keyed = items.map_with_index do |item, index|
+          text = item.as_s?
+          raise "expected string or bytes-like object, got '#{sorted_operand_type_name(item)}'" unless text
+          {item, loose_version_sort_components(text), index}
+        end
+        keyed.sort! do |left, right|
+          comparison = compare_loose_version_sort_parts(left[1], right[1])
+          comparison = -comparison if reverse
+          comparison == 0 ? left[2] <=> right[2] : comparison
+        end
+        JSON::Any.new(keyed.map(&.[0]))
+      end
+
       # distutils StrictVersion (ansible's `strict=True` /
       # `version_type='strict'`): two or three numeric components, patch
       # defaulting to 0 ('0.4' == '0.4.0' - the difference from Loose,

@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Homebrew | Install | Get releases] ***************************************
+skipping: [localhost]
+
+TASK [Homebrew | Install | Get latest release from json array] *****************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'brew_latest_release': object of type 'dict' has no attribute 'json'
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       retries: 9
+20
+21     - name: Homebrew | Install | Get latest release from json array
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20
+21     - name: Homebrew | Install | Get latest release from json array
+22       ansible.builtin.set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'brew_latest_release': object of type 'dict' has no attribute 'json'
+Origin: <WORK>/playbook.yml:23:30
+
+21     - name: Homebrew | Install | Get latest release from json array
+22       ansible.builtin.set_fact:
+23         brew_latest_release: "{{ brew_releases.json
+                                ^ column 30
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'brew_latest_release': object of type 'dict' has no attribute 'json'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

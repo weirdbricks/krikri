@@ -1792,4 +1792,12 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result.as_s.must_equal("1\nb2")
     engine.apply(s("HELLO"), %(regex_replace('hello', 'X', ignorecase=True))).as_s.must_equal("X")
   end
+
+  it "applies community.general.version_sort with LooseVersion ordering and reverse" do
+    result = engine.apply(JSON.parse(%(["v2.1.1", "v2.10.0", "v2.9.0", "v2.1.0"])),
+      "community.general.version_sort")
+    result.as_a.map(&.as_s).must_equal(["v2.1.0", "v2.1.1", "v2.9.0", "v2.10.0"])
+    result = engine.apply(JSON.parse(%(["1.2", "1.10", "1.9"])), "version_sort(reverse=True)")
+    result.as_a.map(&.as_s).must_equal(["1.10", "1.9", "1.2"])
+  end
 end
