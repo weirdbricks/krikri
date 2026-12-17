@@ -57,6 +57,30 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render("worker_processes  {{ nginx_worker_processes }};").must_equal(%(worker_processes  "1";))
   end
 
+  it "renders only the selected dict member on a subscript, leaving its sibling's lookup unrun (issue #3007)" do
+    side = PluginSpecHelper.tmp_path("issue3007_unselected_member_side_effect")
+    v = Hash(String, JSON::Any).new
+    v["sys_key"] = JSON::Any.new("sys")
+    v["p_by_persona"] = JSON.parse(%({"sys": "/x", "usr": "{{ lookup('pipe', 'touch #{side}') }}"}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    renderer.render("{{ p_by_persona[sys_key] }}").must_equal("/x")
+    File.exists?(side).must_equal(false)
+  end
+
+  it "renders a later subscript or whole read of a partially rendered dict without leaving raw template text (issue #3007)" do
+    v = Hash(String, JSON::Any).new
+    v["sys_key"] = JSON::Any.new("sys")
+    v["home"] = JSON::Any.new("/home/me")
+    v["p_by_persona"] = JSON.parse(%({"sys": "/x", "usr": "{{ home }}/u"}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    renderer.render("{{ p_by_persona[sys_key] }}|{{ p_by_persona['usr'] }}").must_equal("/x|/home/me/u")
+    whole = renderer.render("{{ p_by_persona[sys_key] }}|{{ p_by_persona }}")
+    whole.includes?("/home/me/u").must_equal(true)
+    whole.includes?("{{").must_equal(false)
+  end
+
   it "repeats a string by an Int64 count, not just Int32 (the '| int' filter's own output type)" do
     # Real bug found benchmarking jtyr.motd's own MOTD-formatting
     # template: `{{ ' ' * (motd_initial_spaces | int) }}`. Crinja's `*`

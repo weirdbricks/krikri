@@ -1,0 +1,5 @@
+p_by_persona:
+  sys: /x
+  usr: '{{ ansible_env.HOME }}'
+p: '{{ p_by_persona[sys_key] }}'
+b: '{{ p }}/bin'

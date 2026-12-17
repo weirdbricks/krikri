@@ -16,6 +16,13 @@ module Krikri
     # then its undefined value.
     class JinjaVarResolver < KrikriJinja::VariableResolver
       @cache = {} of String => KrikriJinja::AnyValue
+      # A container prepared under a subscript (`p[chosen]`) renders only the
+      # reached members (issue #3007); these record WHICH paths that cached
+      # value holds, so a later whole-value read in the same render (a
+      # template file's second `{{ p }}`) renders the rest instead of
+      # serving raw stored text. Names absent here are fully rendered.
+      @partial_paths = {} of String => Array(Array(String))
+      @partial_prepared = {} of String => JSON::Any
 
       # Depth of the whole-`vars`-dict materialization in progress (see
       # build_vars_dict): that pass resolves EVERY name whether the
@@ -69,6 +76,12 @@ module Krikri
           # per-operation records in VarSubstitutor keep a repeated read
           # inside ONE operation silent, exactly like real's per-tag
           # first-access rule.
+          if rendered = @partial_paths[name]?
+            if updated = refresh_partial(name, rendered)
+              note_resolved_name(name)
+              return updated
+            end
+          end
           note_resolved_name(name)
           return cached
         end
@@ -110,12 +123,22 @@ module Krikri
 
       private def convert(name : String) : KrikriJinja::AnyValue
         raw = @raw_vars[name]
+        paths = partial_render_paths(name, raw)
         boxed_cell = [] of KrikriJinja::AnyValue?
         prepared = if name == "hostvars"
                      JinjaRenderer.prepare_hostvars(raw, @substitutor)
                    else
                      JinjaRenderer.prepare_var(raw, @substitutor, name, boxed_cell)
                    end
+        if prepared && paths
+          @partial_paths[name] = normalize_access_paths(paths)
+          @partial_prepared[name] = prepared
+        end
+        box_prepared(name, raw, prepared, boxed_cell)
+      end
+
+      private def box_prepared(name : String, raw : JSON::Any, prepared : JSON::Any?,
+                               boxed_cell : Array(KrikriJinja::AnyValue?)) : KrikriJinja::AnyValue
         if @strict
           return KrikriJinja::AnyValue.new(KrikriJinja::StrictUndefined.new(name, chainable: true)) unless prepared
         else
@@ -132,6 +155,112 @@ module Krikri
           return boxed
         end
         KrikriJinja.from_json_any(prepared)
+      end
+
+      # The subscript paths a container is first prepared through, or nil
+      # when that preparation is not narrowed (a whole-value read, a
+      # non-container, or a deferred-container pass that never runs leaves).
+      private def partial_render_paths(name : String, raw : JSON::Any) : Array(Array(String))?
+        return nil if name == "hostvars"
+        return nil unless raw.raw.is_a?(Hash)
+        return nil if JinjaVarResolver.materializing_vars?
+        return nil if VarSubstitutor.deferring_container_leaves?
+        return nil if VarSubstitutor.resolved_var_name?(@substitutor.host_name, name)
+        VariableSubstitutor::ExpressionReadPaths.read_paths(name)
+      end
+
+      # A later read of a partially prepared container: nil when its access
+      # stays inside what is already rendered, otherwise the value re-prepared
+      # with the already-rendered members overlaid onto the raw container so
+      # their own templates (lookups included) never run a second time.
+      private def refresh_partial(name : String, rendered : Array(Array(String))) : KrikriJinja::AnyValue?
+        current = VariableSubstitutor::ExpressionReadPaths.read_paths(name)
+        return nil if current && access_paths_covered?(current, rendered)
+        raw = @raw_vars[name]?
+        cached = @partial_prepared[name]?
+        return nil unless raw && cached
+        overlaid = overlay_access_paths(raw, cached, rendered)
+        boxed_cell = [] of KrikriJinja::AnyValue?
+        prepared = JinjaRenderer.prepare_var(overlaid, @substitutor, name, boxed_cell)
+        value = box_prepared(name, raw, prepared, boxed_cell)
+        if prepared
+          @cache[name] = value
+          if current.nil?
+            @partial_paths.delete(name)
+            @partial_prepared.delete(name)
+          else
+            @partial_paths[name] = normalize_access_paths(rendered + current)
+            @partial_prepared[name] = prepared
+          end
+        end
+        value
+      end
+
+      private def access_paths_covered?(needed : Array(Array(String)),
+                                        rendered : Array(Array(String))) : Bool
+        needed.all? do |path|
+          rendered.any? { |done| path.size >= done.size && path[0, done.size] == done }
+        end
+      end
+
+      private def normalize_access_paths(paths : Array(Array(String))) : Array(Array(String))
+        unique = paths.uniq
+        unique.reject do |path|
+          unique.any? { |other| other.size < path.size && path[0, other.size] == other }
+        end
+      end
+
+      private def overlay_access_paths(raw : JSON::Any, cached : JSON::Any,
+                                       paths : Array(Array(String))) : JSON::Any
+        return raw if paths.empty?
+        case raw.raw
+        when Hash
+          overlay_hash_paths(raw, cached.as_h?, paths)
+        when Array
+          overlay_array_paths(raw, cached.as_a?, paths)
+        else
+          raw
+        end
+      end
+
+      private def overlay_hash_paths(raw : JSON::Any, cached : Hash(String, JSON::Any)?,
+                                     paths : Array(Array(String))) : JSON::Any
+        result = Hash(String, JSON::Any).new(initial_capacity: raw.as_h.size)
+        raw.as_h.each do |key, item|
+          whole, deep = member_access_paths(paths, key)
+          result[key] = overlay_selected_member(item, cached.try(&.[key]?), whole, deep)
+        end
+        JSON::Any.new(result)
+      end
+
+      private def overlay_array_paths(raw : JSON::Any, cached : Array(JSON::Any)?,
+                                      paths : Array(Array(String))) : JSON::Any
+        result = raw.as_a.map_with_index do |item, index|
+          whole, deep = member_access_paths(paths, index.to_s)
+          overlay_selected_member(item, cached.try(&.[index]?), whole, deep)
+        end
+        JSON::Any.new(result)
+      end
+
+      private def overlay_selected_member(item : JSON::Any, cached_item : JSON::Any?,
+                                          whole : Bool, deep : Array(Array(String))) : JSON::Any
+        return cached_item if whole && cached_item
+        return overlay_access_paths(item, cached_item, deep) if !deep.empty? && cached_item
+        item
+      end
+
+      private def member_access_paths(paths : Array(Array(String)), key : String) : Tuple(Bool, Array(Array(String)))
+        whole = false
+        deep = [] of Array(String)
+        paths.each do |path|
+          next unless path.first? == key
+          if path.size == 1
+            whole = true
+          else
+            deep << path[1..]
+          end
+        end
+        {whole, deep}
       end
 
       # ansible-core 2.21 deprecates reading a gathered fact's top-level
