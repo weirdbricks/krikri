@@ -320,7 +320,10 @@ private def issue_1756_case : {String, String}
                     end
   unlike = {"aarch64", "arm64"}.includes?(controller_arch) ? "x86_64" : "aarch64"
   probe = File.join(dir, "probe-ssh")
-  File.write(probe, "#!/bin/sh\ncat >/dev/null\necho \"KRIKRI-ARCH #{unlike}\"\n")
+  # Pipelined uploads reach this stub on a pipe and need draining; a
+  # non-pipelined exec gets a local pty on stdin whose master stays open,
+  # so `cat` would block forever.
+  File.write(probe, "#!/bin/sh\nif [ ! -t 0 ]; then cat >/dev/null; fi\necho \"KRIKRI-ARCH #{unlike}\"\n")
   File.chmod(probe, 0o755)
 
   inventory = File.join(dir, "inventory.ini")

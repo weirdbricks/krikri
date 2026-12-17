@@ -1,0 +1,14 @@
+# Issue #2983: raw over ssh must give ssh a local pty on stdin so `-tt`
+# forwards cooked termios modes (ONLCR/Echo/ICANON/ISIG) into the remote
+# pty request. The fake ssh stands in for the remote end so the local
+# stdin-mode difference is observable without a live sshd.
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: raw pty termios
+      raw: stty -a; printf 'LINE1\nLINE2\n'; printf 'ERR1\n' >&2; exit 7
+      register: raw_pty
+      ignore_errors: true
+    - name: show raw result
+      debug:
+        var: raw_pty
