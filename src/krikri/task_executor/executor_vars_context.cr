@@ -1223,6 +1223,12 @@ module Krikri
       if extended = vars_context["ansible_loop"]?
         ctx["ansible_loop"] ||= extended
       end
+      if loop_var_name = vars_context["ansible_loop_var"]?
+        ctx["ansible_loop_var"] ||= loop_var_name
+      end
+      if index_var_name = vars_context["ansible_index_var"]?
+        ctx["ansible_index_var"] ||= index_var_name
+      end
       ctx
     end
 
@@ -8196,9 +8202,9 @@ module Krikri
         # (`- name : foo` -> column 3, live-captured 2.19.11 on
         # infOpen.archive-files, issue #1362). Matching only `name:` made
         # such a task look nameless, demoting it to the two-level block.
-        next unless (name_match = stripped.match(/\A-\s*name[ \t]*:[ \t]*(.+)\z/))
-        next unless name_line_matches?(lines, idx, name_match[1].strip, task.name)
-        col = line.index("name")
+        next unless (name_match = stripped.match(/\A-\s*("name"|'name'|name)[ \t]*:[ \t]*(.+)\z/))
+        next unless name_line_matches?(lines, idx, name_match[2].strip, task.name)
+        col = line.index(name_match[1])
         return {idx, (col || 0) + 1} if col && idx == task.source_line - 1 && task.source_line > 0
         first = {idx, col + 1} if col && !first
       end
@@ -8389,7 +8395,7 @@ module Krikri
     # Origin at the key, live-captured 2.19.11, issue #1362).
     private def locate_module_key_line(lines : Array(String), from_idx : Int32, module_name : String) : {Int32, Int32}?
       short = module_name.split(".").last
-      module_needle = /\A(?:#{Regex.escape(module_name)}|#{Regex.escape(short)})[ \t]*:/
+      module_needle = /\A["']?(?:#{Regex.escape(module_name)}|#{Regex.escape(short)})["']?[ \t]*:/
       ((from_idx + 1)...lines.size).each do |idx|
         line = lines[idx]
         stripped = line.strip

@@ -2786,6 +2786,19 @@ module Krikri
                    end
           next false unless result
           hash = result.as_h?
+          # ansible's failed/succeeded/changed/skipped tests require a
+          # MutableMapping result and raise otherwise; returning false here
+          # hid a non-mapping operand (IT-022: `'x' is failed` returned
+          # false where ansible failed "The 'failed' test expects a
+          # dictionary"). Undefined/missing operands still answer false
+          # above (result nil). succeeded calls not failed(result) in
+          # ansible-core, so its error names the failed test.
+          if hash.nil? && {"failed", "succeeded", "changed", "skipped"}.includes?(test_name)
+            detail_name = test_name == "succeeded" ? "failed" : test_name
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("test", "ansible.builtin.#{registered_name}",
+                "The '#{detail_name}' test expects a dictionary"), 0)
+          end
           next false unless hash
           case test_name
           when "succeeded"

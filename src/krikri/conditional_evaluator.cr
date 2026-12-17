@@ -3058,18 +3058,39 @@ module Krikri
         end
       return false unless result
 
-      failed = result["failed"]?.try(&.as_bool?) || false
+      # ansible's failed/succeeded/changed/skipped tests require a
+      # MutableMapping result and raise the plugin-wrapped wording on any
+      # other value (IT-022); the unguarded `result["failed"]?` below used
+      # to throw Crystal's own "Expected Hash for #[]?" on a string. An
+      # unresolved/missing registration stays false as before.
+      hash = result.as_h?
+      unless hash
+        detail = case test_name
+                 when "failed", "failure", "succeeded", "success", "successful"
+                   "failed"
+                 when "changed", "change"
+                   "changed"
+                 when "skipped", "skip"
+                   "skipped"
+                 else
+                   test_name
+                 end
+        text = PluginFailure.message("test", "ansible.builtin.#{test_name}",
+          "The '#{detail}' test expects a dictionary")
+        raise TestPluginError.new(text, nil)
+      end
+      failed = hash["failed"]?.try(&.as_bool?) || false
       case test_name
       when "succeeded", "success", "successful"
         !failed
       when "failure"
         failed
       when "change"
-        result["changed"]?.try(&.as_bool?) || false
+        hash["changed"]?.try(&.as_bool?) || false
       when "skip"
-        result["skipped"]?.try(&.as_bool?) || false
+        hash["skipped"]?.try(&.as_bool?) || false
       else
-        result[test_name]?.try(&.as_bool?) || false
+        hash[test_name]?.try(&.as_bool?) || false
       end
     end
 

@@ -44,6 +44,11 @@ module Krikri
     # when it cannot state the Python name with certainty).
     @render_error_type_error : String? = nil
 
+    # Overrides the caused-by Origin for a render failure whose cause lives
+    # in another template FILE: a lookup('template') inside this template
+    # unwinds with that looked-up file as its Origin (WS-032).
+    @render_error_type_origin : String? = nil
+
     # Set alongside @render_error when the render died inside a TEST plugin
     # (diodonfrost.ssh_hardening's sshd_config.j2 `is version(...)`,
     # issue #2511): real's Jinja layer lets the plugin's own exception
@@ -302,6 +307,7 @@ module Krikri
           message: @render_error,
           undefined: @render_error_undefined,
           type_error: @render_error_type_error,
+          type_error_origin: @render_error_type_origin,
           plugin_failure: @render_error_plugin_failure,
           plugin_cause: @render_error_plugin_cause,
           storage: @render_error_storage,
@@ -659,6 +665,26 @@ module Krikri
         end
       end
       @render_error = ansible_wording(ex, line_prefix: !@render_error_undefined)
+      # An unhandled engine TemplateError (e.g. a macro called without a
+      # required parameter: "parameter 'b' was not provided") is a real
+      # Jinja render failure that Ansible's template action lets unwind as
+      # the bare message with the TEMPLATE file as its Origin, not krikri's
+      # generic "Failed to render template: line N: ..." fallback. Keep
+      # shapes with a dedicated crash result above untouched, and keep
+      # recursion errors on their existing path (another branch handles
+      # them).
+      unless ex.is_a?(KrikriJinja::TemplateRecursionError) ||
+             ex.is_a?(Krikri::VariableStorageError) ||
+             ex.kind == KrikriJinja::ErrorKind::Loader ||
+             @render_error_undefined ||
+             @render_error_type_error ||
+             @render_error_plugin_failure ||
+             @render_error_template_missing ||
+             @render_error_unknown_filter ||
+             @render_error_unknown_var_filter ||
+             @render_error_template_syntax
+        @render_error_type_error = ex.raw_message
+      end
       # A failed render still trips what the top-level frame's prologue
       # resolved before the failure (see #emit_template_deprecation_probes).
       emit_template_deprecation_probes(parsed_template, template_vars, template_path, failed: true) if @template_render_attempted
@@ -670,6 +696,17 @@ module Krikri
       # the generic wording.
       @render_error = ex.message
       @render_error_lookup = ex.message
+      emit_template_deprecation_probes(parsed_template, template_vars, template_path, failed: true) if @template_render_attempted
+      nil
+    rescue ex : Krikri::TemplateRenderUndefinedError
+      # A lookup('template') file that failed to render - an undefined
+      # variable, or an unhandled engine TemplateError such as a macro
+      # missing a required parameter (WS-032) - unwinds out of the action
+      # plugin the way real's own render failure does: crash shape with
+      # the looked-up template FILE as the caused-by Origin.
+      @render_error = ex.message
+      @render_error_type_error = ex.message
+      @render_error_type_origin = File.expand_path(ex.template_path)
       emit_template_deprecation_probes(parsed_template, template_vars, template_path, failed: true) if @template_render_attempted
       nil
     rescue ex
@@ -2743,6 +2780,26 @@ module Krikri
     # with "unsupported operands for +: String and Nil" where real
     # Jinja2 never even evaluates the untaken branch (round 5460382).
     private def rewrite_crinja_compat(template : String) : String
+      # A `{% raw %}` body is literal text - the text-level rewrites below
+      # must never touch it. Without this, the TAG_IF_ELIF rewrite turned
+      # a raw body's `{% if y %}` into `{% if (y) | pytruthy %}`, so a
+      # template rendered through the template module emitted rewritten
+      # source where ansible emitted the raw bytes verbatim (WS-021).
+      return rewrite_crinja_compat_text(template) unless template.includes?("raw")
+      spans = TemplateDoTagScanner.raw_block_spans(template)
+      return rewrite_crinja_compat_text(template) if spans.empty?
+      String.build do |io|
+        cursor = 0
+        spans.each do |(start, stop)|
+          io << rewrite_crinja_compat_text(template[cursor...start])
+          io << template[start...stop]
+          cursor = stop
+        end
+        io << rewrite_crinja_compat_text(template[cursor..])
+      end
+    end
+
+    private def rewrite_crinja_compat_text(template : String) : String
       # Bounded defense-in-depth against a non-converging rewrite pass -
       # every individual rewrite below is believed idempotent once
       # applied, but this loop already hung the whole process for real

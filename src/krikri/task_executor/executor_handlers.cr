@@ -662,7 +662,11 @@ module Krikri
         vars_context = base_vars_context.dup
         vars_context["item"] = item
         vars_context[loop_var] = item if loop_var
-        vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
+        vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+        if index_var
+          vars_context[index_var] = JSON::Any.new(idx.to_i64)
+          vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+        end
 
         result = execute_handler_plugin_once(handler, host, vars_context)
         merge_ansible_facts(host, result, handler.module_name.ends_with?("set_fact"), handler)
@@ -946,7 +950,11 @@ module Krikri
         else
           vars_context["item"] = item
         end
-        vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
+        vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+        if index_var
+          vars_context[index_var] = JSON::Any.new(idx.to_i64)
+          vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+        end
 
         # The include statement's own when: is evaluated PER ITEM with
         # `item` bound (the non-looped path gets the same check inside

@@ -112,6 +112,46 @@ module Krikri
       nil
     end
 
+    # {start, end} byte ranges of every `{% raw %}...{% endraw %}` block
+    # (literal body included), so text-level compatibility rewrites can
+    # leave raw bodies untouched. Starts at the raw tag opener and ends
+    # just past the matching endraw closer; an unclosed raw block extends
+    # to the end of the text. String literals and comments outside raw
+    # blocks are skipped with the same tokenizer do_tag_error uses, so a
+    # quoted `{% raw %}` inside a tag/expression never starts a span.
+    def self.raw_block_spans(text : String, block_start = "{%", block_end = "%}",
+                             var_start = "{{", var_end = "}}",
+                             comment_start = "{#", comment_end = "#}") : Array({Int32, Int32})
+      spans = [] of {Int32, Int32}
+      i = 0
+      while i < text.size
+        pos, kind = next_token(text, i, var_start, block_start, comment_start) || break
+        case kind
+        when :var
+          close = span_close(text, pos + var_start.size, var_end)
+          break unless close
+          i = close[1]
+        when :comment
+          close_idx = text.index(comment_end, pos + comment_start.size)
+          break unless close_idx
+          i = close_idx + comment_end.size
+        else
+          tag_open = pos + block_start.size
+          close = span_close(text, tag_open, block_end)
+          break unless close
+          close_at, close_end = close
+          if first_tag_word(text[tag_open...close_at]) == "raw"
+            raw_end = scan_raw_body(text, close_end, block_start, block_end)
+            spans << {pos, raw_end || text.size}
+            i = raw_end || text.size
+          else
+            i = close_end
+          end
+        end
+      end
+      spans
+    end
+
     # Position and kind of the earliest `{{`, `{%` or `{#` opener at/after *from*.
     private def self.next_token(text : String, from : Int32, var_start : String,
                                 block_start : String, comment_start : String) : {Int32, Symbol}?

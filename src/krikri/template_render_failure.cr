@@ -35,6 +35,7 @@ module Krikri
       message : String? = nil,
       undefined : Bool = false,
       type_error : String? = nil,
+      type_error_origin : String? = nil,
       plugin_failure : String? = nil,
       plugin_cause : String? = nil,
       storage : {String, String}? = nil,
@@ -107,7 +108,7 @@ module Krikri
     private def self.type_error_result(obs : Observation) : ActionResult?
       wording = obs.type_error
       return nil unless wording
-      ActionResult.crash_failure(wording, obs.template_path)
+      ActionResult.crash_failure(wording, obs.type_error_origin || obs.template_path)
     end
 
     # A bound method or function as the template's whole output: ansible's
