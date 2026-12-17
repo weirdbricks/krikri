@@ -1,0 +1,22 @@
+#!/bin/sh
+# Stands in for the ssh client + remote pty: reports whether the caller
+# gave ssh a local pty whose cooked termios modes -tt would forward.
+attrs=""
+if [ -t 0 ]; then
+  attrs=$(stty -a <&0 2>/dev/null)
+fi
+cooked=no
+case "$attrs" in
+  *"isig icanon"*)
+    case "$attrs" in
+      *"onlcr"*) cooked=yes ;;
+    esac
+    ;;
+esac
+if [ "$cooked" = yes ]; then
+  printf 'LOCAL-PTY modes=preserved\r\nLINE1\r\nLINE2\r\nERR1\r\n'
+else
+  printf 'LOCAL-PTY modes=cleared\nLINE1\nLINE2\nERR1\n'
+fi
+printf 'Shared connection to testhost closed.\r\n' >&2
+exit 7

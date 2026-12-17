@@ -17,6 +17,11 @@ require "./ssm_unreachable_msg"
 require "./ansible_config"
 require "./run_options"
 
+@[Link("util")]
+lib LibSshStdinPty
+  fun openpty = openpty(amaster : LibC::Int*, aslave : LibC::Int*, name : LibC::Char*, termp : Void*, winp : Void*) : LibC::Int
+end
+
 module Krikri
   class SSHManager
     # Default per-command execution timeout for #exec/#exec_script/
@@ -604,19 +609,13 @@ module Krikri
         # False until Process.new succeeds - see LocalExecutor.exec's twin
         # comment for the spawn-vs-ran distinction (#704).
         spawned = false
+        stdin_pty : {IO::FileDescriptor, IO::FileDescriptor}? = nil
         begin
           if ENV["KRIKRI_TEST_FORCE_SPAWN_FAILURE"]?
             raise IO::Error.new("simulated spawn failure (KRIKRI_TEST_FORCE_SPAWN_FAILURE)")
           end
-          process = TimingProfile.measure("transport.ssh_spawn", "transport.spawn") do
-            Process.new(
-              ssh_cmd[0],
-              ssh_cmd[1..],
-              env: sshpass_env(password),
-              output: stdout,
-              error: stderr
-            )
-          end
+          stdin_pty = open_stdin_pty
+          process = spawn_ssh_command(ssh_cmd, password, stdout, stderr, stdin_pty)
           spawned = true
 
           run_with_timeout(process, timeout) do |proc|
@@ -645,12 +644,70 @@ module Krikri
             stdout:    "",
             stderr:    "SSH execution failed: #{ex.message}",
           }
+        ensure
+          close_stdin_pty(stdin_pty)
         end
       }
       retries = retries_for(connection)
       TimingProfile.measure("transport.ssh_exec", "transport") do
         with_ssh_retries(host, retries, ssh_cmd, &run_once)
       end
+    end
+
+    # Ansible's ssh plugin gives ssh a local pty on stdin for every command
+    # that does not pipeline data (ssh.py opens pty.openpty() and passes
+    # stdin=slave). With -tt OpenSSH copies that local pty's termios into the
+    # remote pty request; with a pipe or closed stdin isatty(0) is false and
+    # ssh sends an empty mode list, so sshd resets the remote pty to speed 0
+    # with OPOST/ONLCR/ECHO/ICANON/ISIG all off (issue #2983). Returns nil
+    # when no pty can be allocated, falling back to the pipe like ansible.
+    private def self.open_stdin_pty : {IO::FileDescriptor, IO::FileDescriptor}?
+      master_fd = 0
+      slave_fd = 0
+      ret = LibSshStdinPty.openpty(
+        pointerof(master_fd), pointerof(slave_fd),
+        Pointer(LibC::Char).null, Pointer(Void).null, Pointer(Void).null)
+      return nil if ret != 0
+      master = IO::FileDescriptor.new(master_fd)
+      slave = IO::FileDescriptor.new(slave_fd)
+      master.close_on_exec = true
+      slave.close_on_exec = true
+      {master, slave}
+    end
+
+    private def self.close_stdin_pty(pty : {IO::FileDescriptor, IO::FileDescriptor}?) : Nil
+      return unless pty
+      pty[1].close unless pty[1].closed?
+      pty[0].close unless pty[0].closed?
+    end
+
+    private def self.spawn_ssh_command(ssh_cmd : Array(String), password : String?,
+                                       stdout : IO, stderr : IO,
+                                       stdin_pty : {IO::FileDescriptor, IO::FileDescriptor}?) : Process
+      process = TimingProfile.measure("transport.ssh_spawn", "transport.spawn") do
+        if pty = stdin_pty
+          Process.new(
+            ssh_cmd[0],
+            ssh_cmd[1..],
+            env: sshpass_env(password),
+            input: pty[1],
+            output: stdout,
+            error: stderr
+          )
+        else
+          Process.new(
+            ssh_cmd[0],
+            ssh_cmd[1..],
+            env: sshpass_env(password),
+            output: stdout,
+            error: stderr
+          )
+        end
+      end
+      # The child owns a dup'd copy of the slave now; the parent's copy only
+      # has to go so its finalizer cannot close the fd under the session.
+      stdin_pty.try { |pty| pty[1].close unless pty[1].closed? }
+      process
     end
 
     # Runs *script* on the remote host via `ssh ... bash -s`, piped over
