@@ -1,0 +1,29 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [testhost]
+
+TASK [Install WireGuard] *******************************************************
+[ERROR]: Task failed: Module failed: Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm
+Origin: <WORK>/playbook.yml:8:7
+
+6 - hosts: testhost
+7   tasks:
+8     - name: Install WireGuard
+        ^ column 7
+
+failed: [testhost] (item=wireguard-dkms) => {"ansible_loop_var": "item", "changed": false, "item": "wireguard-dkms", "msg": "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm", "rc": 1, "results": []}
+[ERROR]: Task failed: Module failed: Failed to validate GPG signature for wireguard-tools-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-tools-1.0.20220627-1.el7.noarch.rpm
+Origin: <WORK>/playbook.yml:8:7
+
+6 - hosts: testhost
+7   tasks:
+8     - name: Install WireGuard
+        ^ column 7
+
+failed: [testhost] (item=wireguard-tools) => {"ansible_loop_var": "item", "changed": false, "item": "wireguard-tools", "msg": "Failed to validate GPG signature for wireguard-tools-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-tools-1.0.20220627-1.el7.noarch.rpm", "rc": 1, "results": []}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

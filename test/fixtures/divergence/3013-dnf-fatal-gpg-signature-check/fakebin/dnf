@@ -1,0 +1,34 @@
+#!/bin/sh
+target=wireguard-dkms
+case "$*" in
+  *install*wireguard-tools*)
+    case "$*" in
+      *install*wireguard-dkms*) ;;
+      *) target=wireguard-tools ;;
+    esac
+    ;;
+esac
+cat <<'KRIKRI_FAKE_DNF_STDOUT'
+Last metadata expiration check: 0:04:21 ago on Wed Dec 16 22:14:11 2026.
+Dependencies resolved.
+================================================================================
+ Package          Architecture  Version                  Repository      Size
+================================================================================
+Installing:
+ wireguard-dkms   noarch        1:1.0.20220627-1.el7     wireguard       1.8 M
+Installing dependencies:
+ wireguard-tools  noarch        1:1.0.20220627-1.el7     wireguard       132 k
+
+Transaction Summary
+================================================================================
+Install  2 Packages
+
+Total download size: 1.9 M
+KRIKRI_FAKE_DNF_STDOUT
+{
+  echo "warning: Signature not supported. Hash algorithm SHA1 not available."
+  echo "warning: Signature not supported. Hash algorithm SHA1 not available."
+  echo "Problem opening package ${target}-1.0.20220627-1.el7.noarch.rpm"
+  echo "Error: GPG check FAILED"
+} >&2
+exit 1

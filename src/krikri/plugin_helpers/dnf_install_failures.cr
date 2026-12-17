@@ -454,6 +454,9 @@ module Krikri
 
           return gpg_failure_msg(chosen.nevra, chosen.key_error, chosen.key_urls)
         end
+        if fatal = fatal_gpg_check_msg(output)
+          return fatal
+        end
         key_err = key_error_text(output) || return nil
         nevra = output.match(/Failing package is:\s*(\S+)/).try(&.[1]) || commandline_nevra(output)
         return nil unless nevra
@@ -500,6 +503,52 @@ module Krikri
       private def gpg_failure_msg(nevra : String, key_error : String, key_urls : String) : String
         "Failed to validate GPG signature for #{nevra}: #{key_error}" \
         ". Failing package is: #{nevra}\n GPG Keys are configured as: #{key_urls}"
+      end
+
+      # Issue #3013 (mina-alber.wireguard-ansible, Rocky): rpm refuses a
+      # package whose signature uses an unavailable hash (SHA1), so libdnf's
+      # _sig_check_pkg returns a fatal status (anything but 0 or 1) and
+      # ansible's dnf module raises "Failed to validate GPG signature for
+      # <nevra>: <gpgerr>" with gpgerr being rpm's "Problem opening package
+      # <file>.rpm" line. The CLI prints that line with its preceding
+      # "warning: Signature not supported..." log lines; the downloaded file
+      # name carries no epoch, so the epoch ansible's str(package) includes
+      # comes from the transaction table row matching the file's stem.
+      private def fatal_gpg_check_msg(output : String) : String?
+        file = output.each_line.compact_map do |line|
+          stripped = line.strip
+          next unless stripped.starts_with?("Problem opening package ")
+          stripped.lchop("Problem opening package ")
+        end.first?
+        return nil unless file && file.ends_with?(".rpm")
+        stem = file.rchop(".rpm")
+        nevra = transaction_table_nevra(output, stem) || stem
+        "Failed to validate GPG signature for #{nevra}: Problem opening package #{file}"
+      end
+
+      # The transaction table prints each package's name, arch and
+      # [epoch:]version-release; matching the downloaded file's
+      # name-version-release.arch stem recovers the epoch ansible reports.
+      # A long package name wraps onto its own line ahead of the arch and
+      # version columns.
+      private def transaction_table_nevra(output : String, stem : String) : String?
+        lines = output.lines
+        lines.each_with_index do |line, i|
+          tokens = line.split
+          next if tokens.empty?
+          candidates = [{tokens[0]?, tokens[1]?, tokens[2]?}]
+          if i > 0 && (prev = lines[i - 1].split).size == 1
+            candidates << {prev[0]?, tokens[0]?, tokens[1]?}
+          end
+          candidates.each do |name, arch, ver|
+            next unless name && arch && ver
+            next unless ver.includes?('-')
+            version = ver.sub(/^0:/, "")
+            next unless "#{name}-#{version.sub(/^\d+:/, "")}.#{arch}" == stem
+            return "#{name}-#{version}.#{arch}"
+          end
+        end
+        nil
       end
 
       # The <libdnf error> half of that msg, in the shapes ansible's dnf

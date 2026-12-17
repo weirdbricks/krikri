@@ -544,6 +544,36 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
     end
   end
 
+  it "reports a fatal GPG signature-check failure with the epoch-carrying nevra (issue 3013)" do
+    table = "Last metadata expiration check: 0:04:21 ago on Wed Dec 16 22:14:11 2026.\n" \
+            "Dependencies resolved.\n" \
+            "================================================================================\n" \
+            " Package          Architecture  Version                  Repository      Size\n" \
+            "================================================================================\n" \
+            "Installing:\n" \
+            " wireguard-dkms   noarch        1:1.0.20220627-1.el7     wireguard       1.8 M\n" \
+            "Installing dependencies:\n" \
+            " wireguard-tools  noarch        1:1.0.20220627-1.el7     wireguard       132 k\n"
+    attempt = "warning: Signature not supported. Hash algorithm SHA1 not available.\n" \
+              "warning: Signature not supported. Hash algorithm SHA1 not available.\n" \
+              "Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm\n" \
+              "Error: GPG check FAILED\n"
+    with_failing_dnf_shim(table, attempt + attempt) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "wireguard-dkms", "state" => "latest", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(
+        "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm")
+      result["rc"].as_i.must_equal(1)
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+    end
+  end
+
   it "produces the same shape from package: (use: dnf)" do
     with_failing_dnf_shim(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
       result = PluginSpecHelper.run("package",
