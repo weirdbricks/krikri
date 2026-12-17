@@ -321,8 +321,8 @@ module Krikri
       # A whole-span `{{ item }}`/`{{ var }}` name whose template's native
       # result is the STRING "[]" arrives marked (NON_STRING_PARAM_PREFIX;
       # see substitute_task_params) because its demoted wire text is the
-      # same plain "[]" a real empty-LIST name renders as, and the JSON
-      # bracket decode below would read both as an empty list and no-op
+      # same plain "[]" a real empty-LIST name renders as, and the shared
+      # parser's JSON bracket decode would read both as an empty list and no-op
       # ("Nothing to do"). ansible keeps the str a str: dnf receives name
       # "[]" whole and fails the task with its own shape (live-verified:
       # wangsha.ansible_role_lynis on rocky, round 29880205 - item "[]",
@@ -333,76 +333,21 @@ module Krikri
       # whichever provided the name above.
       native_name = @params.has_key?("name") ? non_string_param("name") : non_string_param("pkg")
       marked_bracket_string = (native = native_name) && native.as_s? == "[]"
-      # `names` is built directly per-branch (never re-derived by
-      # re-splitting the space-joined `name` display string below) - a
-      # group spec element containing a literal space (dnf's own
-      # `@Development tools`) would otherwise get re-fragmented the
-      # instant it sits alongside another list element: `parts`/`parsed`
-      # already have the correct element boundaries the moment they're
-      # computed, but `name.split(' ')` on their space-joined re-flatten
-      # can't tell "gcc" + "@Development tools" (2 real elements) apart
-      # from "gcc" + "@Development" + "tools" (3 space-separated words) -
-      # found live testing `package: {name: [gcc, "@Development tools"]}`
-      # against this exact fix: still produced the original "Unable to
-      # find a match: tools" bug the fix otherwise closes.
-      names = [trimmed]
-      # The marked STRING "[]" skips the bracket decode and keeps the
-      # one-element literal, via the final else below (no space in "[]").
-      if trimmed.starts_with?('[') && trimmed.ends_with?(']') && !marked_bracket_string
-        parsed = begin
-          Array(String).from_json(trimmed)
-        rescue
-          nil
-        end
-        # ONLY valid JSON - never a Python-repr repair pass. A value that
-        # merely LOOKS like a container (a literal `name: "['pkg1']"`
-        # string, or a `{% if %}...{% else %}['pkg1']{% endif %}` block's
-        # rendered output) is a plain STRING in ansible-core -
-        # native typing requires the template's whole AST to be one
-        # output node wrapping one expression, so block-tag output is
-        # never re-parsed. A whole-value `{{ list_var }}` container arg
-        # arrives as the double-quoted JSON the wire serialized it to
-        # (see substitute_task_params's whole-single-span comment), which
-        # the plain JSON parse above already handles. Live-verified vs
-        # ansible-playbook 2.19.11: `package: name: "['probe-pkg-one',
-        # 'probe-pkg-two']"` fails with "No package(s) matching
-        # '['probe-pkg-one'' available" (Ansible comma-splits the
-        # repr-looking string into garbage names and fails looking them
-        # up) - the old single-quote repair here decomposed it into a
-        # real list and installed both packages instead.
-        if parsed
-          names = parsed
-          name = parsed.join(" ")
-        end
-      elsif trimmed.includes?(',')
-        # A *literal* YAML list (`name: [tuned, python3-configobj]`,
-        # unlike the templated-var JSON-bracket case above) is stringified
-        # comma-joined by the parser - "the format every existing
-        # plugin's list params already expect" per playbook_parser.cr's
-        # own stringify_value, but apt-get/dpkg -l/rpm -q all need space-
-        # separated names, not comma-separated (a real single package
-        # name never contains a comma, so this can't misfire). Empty
-        # comma segments are KEPT: Ansible fails the install with
-        # "No package matching '' is available" for one (live-verified
-        # for the apt backend, see apt.cr's parse_package_names).
-        parts = trimmed.split(',').map(&.strip)
-        names = parts
-        name = parts.join(" ")
-      else
-        # Every other string is ONE atomic name. Ansible's list-typed
-        # `package`/`apt`/`dnf` option splits a string only on commas
-        # (module_utils/common/validation.py's check_type_list), so a
-        # name containing a space is a single (invalid) spec that apt
-        # rejects whole - live-verified vs 2.21.6: `package: {name:
-        # "bash coreutils"}` fails "No package matching 'bash coreutils'
-        # is available" where this engine used to split it into two
-        # installable names and report ok. The split also broke dnf
-        # comps groups (`@Development tools` is one spec for dnf's own
-        # group API - andrewrothstein.gcc-toolbox's looped `name:
-        # '{{ item }}'`, round 65000+, failed "Unable to find a match:
-        # tools").
-        names = [trimmed]
-      end
+      # `names` is built directly (never re-derived by re-splitting the
+      # space-joined `name` display string below) - a group spec element
+      # containing a literal space (dnf's own `@Development tools`)
+      # would otherwise get re-fragmented the instant it sits alongside
+      # another list element: `name.split(' ')` on a space-joined
+      # re-flatten can't tell "gcc" + "@Development tools" (2 real
+      # elements) apart from "gcc" + "@Development" + "tools" (3
+      # space-separated words) - found live testing `package: {name:
+      # [gcc, "@Development tools"]}` against this fix: still produced
+      # the original "Unable to find a match: tools" bug the fix
+      # otherwise closes. The split itself is shared with apt.cr so a
+      # bracket branch that fails JSON parsing (issue #2979) cannot
+      # drift between the two plugins.
+      names = parse_package_name_list(trimmed, decode_json: !marked_bracket_string)
+      name = names.join(" ") if names != [trimmed]
 
       # An empty LIST (`name: '{{ ntp_packages_removed }}'` with the var
       # defaulting to `[]`, round 83246 - arriving as the literal text

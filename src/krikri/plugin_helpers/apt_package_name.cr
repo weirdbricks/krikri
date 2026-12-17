@@ -1,3 +1,5 @@
+require "json"
+
 module Krikri
   # The one place the wordings apt.py produces while resolving package
   # NAMES live, and the one rule that picks between them. `apt:` and the
@@ -21,6 +23,46 @@ module Krikri
       else
         "No package matching '#{name}' is available"
       end
+    end
+
+    # Ansible's list-typed package name options (`name:` on package/apt/dnf)
+    # run module_utils/common/validation.py's check_type_list: a real list
+    # arrives as a list, a whole-span `{{ list_var }}` container arg arrives
+    # as double-quoted JSON (`["a","b"]`), and any other STRING splits on
+    # commas only. ONLY valid JSON is decoded - never a Python-repr repair
+    # pass: a literal `"['pkg1']"` string or a `{% if %}...{% else %}
+    # ['pkg1']{% endif %}` block's rendered output is a plain STRING in
+    # ansible-core because native typing needs the whole AST to be one
+    # output node wrapping one expression. A role's
+    # `"{{ base_packages }} + {{ extra_packages }}"` likewise renders two
+    # repr strings joined by ` + `, still a plain string. So a bracket-shaped
+    # string that is not valid JSON MUST still comma-split like any other
+    # string: treating it as one atomic name left the whole
+    # `['htop', ...] + [...]` text intact and made apt report that instead of
+    # the first comma-split token `['htop'` (the glob no-match ansible
+    # reports, issue #2979, live-verified vs ansible-core 2.21.6). Empty
+    # comma segments are KEPT: ansible fails with "No package matching ''
+    # is available" for one (live-verified for `name: ""`, leading, middle
+    # and trailing commas).
+    #
+    # `decode_json: false` is for the NON_STRING_PARAM_PREFIX-marked "[]"
+    # string (see plugins/package.cr), which is a native Python str, not an
+    # empty list, and must stay one literal name.
+    #
+    # One parser for both `apt:` and `package:`'s apt backend: they hand
+    # their name list to the same real apt.py, and keeping a copy in each
+    # plugin is how the bracket branch here drifted from package.cr's.
+    private def parse_package_name_list(name_param : String, decode_json : Bool = true) : Array(String)
+      trimmed = name_param.strip
+      if decode_json && trimmed.starts_with?('[') && trimmed.ends_with?(']')
+        parsed = begin
+          Array(String).from_json(trimmed)
+        rescue
+          nil
+        end
+        return parsed if parsed
+      end
+      trimmed.split(',').map(&.strip)
     end
 
     # install()'s own wording for a spec whose NAME python-apt's cache
