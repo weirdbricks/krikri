@@ -168,6 +168,17 @@ module Krikri
     # distinction: real's raw action reads ONLY `_raw_params`, so a
     # mapping-form raw without one crashes where the bare string runs.
     property? module_args_string_form : Bool = false
+    # Keys merged from the sibling `args:` mapping. module_args_string_form?
+    # is task-wide, but only the module's own free-form scalar is ONE
+    # templating operation in ansible; each `args:` value is its own YAML
+    # scalar and its own operation, so a fact read in `creates:` must not
+    # share the free-form string's deprecation slot (issue #3002).
+    property args_supplied_keys : Set(String) = Set(String).new
+
+    def free_form_param?(key : String) : Bool
+      module_args_string_form? && !args_supplied_keys.includes?(key)
+    end
+
     # A legacy `action:`/`local_action:` (string OR mapping form) whose
     # module name krikri's OWN baked tables prove the controller cannot
     # resolve either (see PlaybookParser.definitively_unresolvable_name? -
@@ -7690,7 +7701,10 @@ module Krikri
       # never being read.
       if args_yaml = task_hash["args"]?.try(&.as_h?)
         args_params = parse_module_params(YAML::Any.new(args_yaml), module_name)
-        args_params.each { |key, value| task.params[key] = value }
+        args_params.each do |key, value|
+          task.params[key] = value
+          task.args_supplied_keys << key
+        end
         if typed_args = literal_param_values(YAML::Any.new(args_yaml), args_params)
           (task.literal_params ||= Hash(String, LiteralParam).new).merge!(typed_args)
         end
