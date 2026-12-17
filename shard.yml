@@ -1,5 +1,5 @@
 name: krikri
-version: 0.9.3941
+version: 0.9.3942
 
 description: |
   Fast, Ansible-compatible automation tool written in Crystal
@@ -10,7 +10,7 @@ authors:
 dependencies:
   krikri-jinja:
     github: weirdbricks/krikri-jinja
-    tag: v1.3.0
+    tag: v1.3.1
   krikri-docker:
     github: weirdbricks/krikri-docker
     tag: v1.0.0
