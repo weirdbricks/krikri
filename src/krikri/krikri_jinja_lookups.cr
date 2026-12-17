@@ -8,6 +8,7 @@ require "./lookups/fileglob_resolver"
 require "./lookups/subelements_lookup"
 require "./lookups/merge_variables_lookup"
 require "./plugin_helpers/ansible_splitlines"
+require "./engine_plugin_argument_error"
 require "./lookup_plugins"
 require "./aws_secret_lookup"
 require "./onepassword_lookup"
@@ -442,6 +443,11 @@ module Krikri
       end
       rendered = begin
         render_nested(ctx, raw)
+      rescue ex : KrikriJinja::TemplateError
+        if wrapped = Krikri::EnginePluginArgumentError.from_template_error(ex, raw)
+          raise Krikri::PythonLookupRunner::LookupError.new(wrapped.message || "")
+        end
+        raw
       rescue
         raw
       end
@@ -1183,6 +1189,9 @@ module Krikri
       # must never be swallowed into nil here.
       if ex.raw_message.includes?("Recursive loop detected in template")
         raise ex
+      end
+      if wrapped = Krikri::EnginePluginArgumentError.from_template_error(ex, content || "")
+        raise Krikri::PythonLookupRunner::LookupError.new(wrapped.message || "")
       end
       # A render failure inside the looked-up file that real words itself -
       # a filter plugin's OWN runtime TypeError, or Python's iteration

@@ -7,6 +7,7 @@ require "../python_filter_runner"
 require "../python_lookup_runner"
 require "../jinja_host_context"
 require "../template_search_path_loader"
+require "../engine_plugin_argument_error"
 require "./jinja_var_resolver"
 require "./tuple_plus_rewrite"
 require "../krikri_jinja_filters"
@@ -127,6 +128,11 @@ module Krikri
           Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
         end
         rendered
+      rescue e : KrikriJinja::TemplateError
+        if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, text)
+          raise wrapped
+        end
+        raise e
       end
 
       # Render *text* while recording each `{{ }}` output node's native value,
@@ -484,6 +490,8 @@ module Krikri
         # lenient fallback let its empty render through as if the variable
         # had been defined (issue #1512).
         raise e
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise e
       rescue e
         # Same recursion carve-out as the TemplateError arm above: a raw
         # TemplateRecursionError re-raised from a nested render lands here
@@ -711,6 +719,9 @@ module Krikri
         # unknown-test retry machinery below, which re-runs the same
         # cycle (the round-5460170 hang).
         Rerender.re_raise_recursion(e)
+        if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, expr)
+          raise wrapped
+        end
         if name = KrikriJinjaFilters.unknown_filter_name(e)
           raise e unless KrikriJinjaFilters.ensure_shared_python_filter(name, @vars)
         elsif test_name = KrikriJinjaFilters.unknown_test_name(e)
@@ -812,6 +823,11 @@ module Krikri
                    end
           structured_result(JinjaRenderer.elide_omitted(result))
         end
+      rescue e : KrikriJinja::TemplateError
+        if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, expr)
+          raise wrapped
+        end
+        raise e
       end
 
       # The conversion + deprecation half every structured evaluation
@@ -1515,6 +1531,11 @@ module Krikri
           Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
         end
         result
+      rescue e : KrikriJinja::TemplateError
+        if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, source)
+          raise wrapped
+        end
+        raise e
       end
 
       # Real bug found benchmarking geerlingguy.postgresql: its own

@@ -737,63 +737,13 @@ module Krikri
   # wrapper is only added once.
   INDENT_FILTER_FAILURE_PREFIX = PluginFailure.message("filter", "ansible.builtin.indent", "")
 
-  # krikri-jinja 1.3's ArgValidation rejects an unknown keyword, missing/
-  # extra positional argument or duplicate binding with CPython's bare
-  # TypeError text naming the underlying Python function (`do_sort() ...`,
-  # `sync_do_join() ...`, `test_sameas() ...`). ansible's plugin wrapper
-  # names the FILTER/TEST plugin instead, so map each Jinja function name
-  # to its registered plugin name before wrapping.
-  ARG_VALIDATION_PLUGIN_NAMES = {
-    "do_upper" => "filter:upper", "do_lower" => "filter:lower",
-    "do_capitalize" => "filter:capitalize", "do_title" => "filter:title",
-    "do_trim" => "filter:trim", "len" => "filter:length",
-    "soft_str" => "filter:string", "escape" => "filter:escape",
-    "do_forceescape" => "filter:forceescape", "do_mark_safe" => "filter:safe",
-    "do_int" => "filter:int", "do_float" => "filter:float",
-    "sync_do_list" => "filter:list", "sync_do_join" => "filter:join",
-    "do_default" => "filter:default", "sync_do_first" => "filter:first",
-    "do_last" => "filter:last", "do_reverse" => "filter:reverse",
-    "sync_do_unique" => "filter:unique", "do_min" => "filter:min",
-    "do_max" => "filter:max", "do_sort" => "filter:sort",
-    "sync_do_sum" => "filter:sum", "abs" => "filter:abs",
-    "do_round" => "filter:round", "do_replace" => "filter:replace",
-    "do_truncate" => "filter:truncate", "do_wordcount" => "filter:wordcount",
-    "do_indent" => "filter:indent", "do_striptags" => "filter:striptags",
-    "do_urlencode" => "filter:urlencode", "do_items" => "filter:items",
-    "sync_do_groupby" => "filter:groupby", "do_batch" => "filter:batch",
-    "sync_do_slice" => "filter:slice", "do_attr" => "filter:attr",
-    "do_tojson" => "filter:to_json", "do_xmlattr" => "filter:xmlattr",
-    "do_wordwrap" => "filter:wordwrap", "do_dictsort" => "filter:dictsort",
-    "do_filesizeformat" => "filter:filesizeformat", "do_center" => "filter:center",
-    "do_pprint" => "filter:pprint", "do_urlize" => "filter:urlize",
-    "test_defined" => "test:defined", "test_undefined" => "test:undefined",
-    "test_none" => "test:none", "test_even" => "test:even",
-    "test_odd" => "test:odd", "test_divisibleby" => "test:divisibleby",
-    "test_string" => "test:string", "test_number" => "test:number",
-    "test_integer" => "test:integer", "test_float" => "test:float",
-    "test_boolean" => "test:boolean", "test_mapping" => "test:mapping",
-    "test_sequence" => "test:sequence", "test_iterable" => "test:iterable",
-    "callable" => "test:callable", "test_sameas" => "test:sameas",
-    "test_true" => "test:true", "test_false" => "test:false",
-    "test_lower" => "test:lower", "test_upper" => "test:upper",
-    "test_escaped" => "test:escaped", "test_filter" => "test:filter",
-    "test_test" => "test:test", "test_in" => "test:in",
-  }
-
   def self.filter_plugin_type_error_message(raw : String) : String?
     return raw if raw.starts_with?(INDENT_FILTER_FAILURE_PREFIX)
     # A plugin failure the engine/filter already wrapped keeps its own
     # plugin-failure chain handling (TemplateActionPlugin/when: split the
-    # wrapper from a chained cause); only the bare ArgValidation wording
-    # below needs wrapping here.
+    # wrapper from a chained cause) - never re-wrap it.
     return nil if raw.starts_with?("The filter plugin '") ||
                   raw.starts_with?("The test plugin '")
-    if match = raw.match(/\A(?<func>[A-Za-z_][A-Za-z0-9_]*)\(\) /)
-      if mapped = ARG_VALIDATION_PLUGIN_NAMES[match["func"]]?
-        kind, name = mapped.split(":", 2)
-        return PluginFailure.message(kind, "ansible.builtin.#{name}", raw)
-      end
-    end
     indent_type_error = raw.includes?("unsupported operand type(s) for +=:") ||
                         raw.includes?("do_indent() got an unexpected keyword argument")
     return nil unless indent_type_error
@@ -2349,6 +2299,8 @@ module Krikri
       VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
     end
     nil
+  rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+    raise e
   rescue e : KrikriJinja::TemplateError
     # A filter PLUGIN that ran and failed is ansible's own task failure, not
     # a "did this expression consume a missing value" verdict - and the
@@ -2895,6 +2847,8 @@ module Krikri
         end
         value
       rescue e : UndefinedVariableError
+        raise e
+      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
         raise e
       rescue e : Krikri::LookupPluginError
         raise e unless VariableSubstitutor::JinjaVarResolver.materializing_vars?
@@ -7074,7 +7028,7 @@ module Krikri
               # raw_message: e.message carries the engine's "line N: " prefix,
               # which real's marker/wording does not carry for this class.
               raise RenderExpressionError.new(e.raw_message)
-            rescue e : UndefinedVariableError
+            rescue e : UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError
               raise e
             rescue e
               raise RenderExpressionError.new(e.message || "expression failed")
