@@ -1,0 +1,7 @@
+---
+- block:
+  - name: "Check if the environment already exists"
+    stat:
+      path: "{{ environment_path }}"
+    register: existing_environment_path_before
+    tags: ['init','up','update','test','stop','rm','exec']
