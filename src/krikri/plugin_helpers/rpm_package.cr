@@ -2350,8 +2350,16 @@ module Krikri
 
         batchable = bases.values.uniq!.select { |base| rpm_probe_batchable?(base) }
         probes = rpm_spec_probes(batchable, RPM_NEVRA_QUERYFORMAT)
-        unprobed = batchable.reject { |base| probes[base]?.try(&.[:installed]) || false }
-        carried = repos_carrying(unprobed)
+        # Only a Provides:-satisfied spec needs the repo-row disambiguation.
+        # When nothing installed provides the name, both arms below answer
+        # false, so asking dnf anyway costs a full CLI startup (~1-3s) that
+        # ansible's single in-process depsolve never pays and pushes an
+        # async install past its first poll tick (issue #2985).
+        needs_carried = batchable.select do |base|
+          probe = probes[base]?
+          probe && !probe[:installed] && probe[:provides]
+        end
+        carried = repos_carrying(needs_carried)
 
         bases.each do |name, base_name|
           # Glob specs (whose row listing would be the whole archive) and

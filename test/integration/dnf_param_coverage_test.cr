@@ -619,12 +619,13 @@ describe "dnf plugin - same-name repo package vs a Provides: match (issue 280)" 
       result.as_h.keys.first(5).must_equal Krikri::PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER
       # Both names travel in ONE install batch - the divergence seen on
       # the real host was gcc silently installing on its own while the
-      # batch only ever saw gcc. Their repo-row probe is batched too
-      # (issue #904), so both names ride in a single `list --available`.
+      # batch only ever saw gcc. Only curl needs the repo-row probe (its
+      # Provides: hit); gcc has no Provides: fallback to disambiguate, so
+      # it skips its own dnf startup (issue #2985).
       File.read_lines(log).last.must_equal(
         "install #{BASELINE_OPTIONS} curl gcc")
       File.read_lines(log).first(1).must_equal([
-        "-q list --available curl gcc",
+        "-q list --available curl",
       ])
     end
   end
@@ -742,7 +743,8 @@ describe "dnf plugin - '*' upgrade-all best handling (issue 299)" do
   # a long list took minutes. Every requested spec has to reach dnf in a
   # single `list --available` invocation.
   it "probes repo availability once for a whole capability-name list" do
-    with_recording_pkg_managers(RECORDING_DNF_ALL) do |log|
+    names = ["perl(strict)", "perl(warnings)", "perl(File::Spec)"]
+    with_issue280_pkg_managers(provides: names, available: [] of String) do |log|
       result = PluginSpecHelper.run("dnf", {
         "name"  => %(["perl(strict)", "perl(warnings)", "perl(File::Spec)"]),
         "state" => "present",
@@ -754,6 +756,26 @@ describe "dnf plugin - '*' upgrade-all best handling (issue 299)" do
       availability[0].includes?("perl(strict)").must_equal(true)
       availability[0].includes?("perl(warnings)").must_equal(true)
       availability[0].includes?("perl(File::Spec)").must_equal(true)
+    end
+  end
+end
+
+# Issue #2985: a plain package nothing installed Provides: already has its
+# answer from the batched rpm probe, so asking the repos about it is a full
+# dnf CLI startup real ansible's single in-process resolve never pays. On
+# the role's async dnf install that extra startup pushed the job past its
+# first poll tick and printed an ASYNC POLL line real never emitted.
+describe "dnf plugin - installed-state probe skips repo rows for plain missing names (issue 2985)" do
+  exclusive!
+
+  it "installs a missing package without a list --available probe first" do
+    with_issue280_pkg_managers(available: ["httpd"]) do |log|
+      result = PluginSpecHelper.run("dnf", {"name" => "httpd", "state" => "present"}, vars: {"ansible_pkg_mgr" => "dnf"})
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.read_lines(log).must_equal([
+        "install #{BASELINE_OPTIONS} httpd",
+      ])
     end
   end
 end

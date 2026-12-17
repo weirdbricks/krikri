@@ -1,0 +1,22 @@
+---
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: Setup operating system packages with dnf
+      ansible.builtin.dnf:
+        name: "{{ packages_package_item.name }}"
+        state: "{{ packages_package_item.state }}"
+        use_backend: dnf4
+      loop:
+        - name: httpd
+          state: present
+      loop_control:
+        loop_var: packages_package_item
+        label: >-
+          {{ packages_package_item.name | default("") }}
+          {{ packages_package_item.state | default("") }}
+      async: 30
+      poll: 1
+      no_log: true
+      environment:
+        PYTHONPATH: "{{ playbook_dir }}/fakelibs"
