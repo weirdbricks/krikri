@@ -14266,13 +14266,30 @@ module Krikri
     # RedHatOfficial.rhel7_stig's "Gather list of packages"). An explicit
     # YAML null is different - real treats it as no clause at all and runs
     # the task (live-verified vs 2.21.6 for `when: [~]`).
+    # the task (live-verified vs 2.21.6 for `when: [~]`).
     def self.condition_to_list(yaml : YAML::Any) : Array(String)?
-      return nil unless list = yaml.as_a?
+      items = condition_list_items(yaml)
+      return nil unless items
 
-      clauses = list.reject { |item| item.raw.nil? }.map { |item| safe_yaml_to_string(item).strip }
+      clauses = items.map(&.[1])
       return nil if clauses.size <= 1
 
       clauses
+    end
+
+    # Each non-null item of a `when:`-style LIST paired with its original
+    # YAML index - the index a source-map Origin lookup needs
+    # (`.../when/<index>`), including when null items were skipped. nil
+    # when the value is not a list.
+    def self.condition_list_items(yaml : YAML::Any) : Array({Int32, String})?
+      return nil unless list = yaml.as_a?
+
+      items = [] of {Int32, String}
+      list.each_with_index do |item, idx|
+        next if item.raw.nil?
+        items << {idx, safe_yaml_to_string(item).strip}
+      end
+      items
     end
 
     # The clauses of a `when:` whose YAML value is not a conditional real

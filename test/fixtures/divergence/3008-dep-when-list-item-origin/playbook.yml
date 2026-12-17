@@ -1,0 +1,8 @@
+---
+# Issue #3008's play, adapted only to run against localhost: the round ran
+# `roles: [davidalger.multi_redis]` and its meta/main.yml dependency's `when:`
+# is what diverged, failing before any host mutation.
+- hosts: local
+  gather_facts: true
+  roles:
+    - multi_redis

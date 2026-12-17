@@ -423,6 +423,38 @@ describe Krikri::RoleLoader do
     tasks.first.when_condition_list.must_equal(["dep_gate", "first_item", "pkg.rc != 0"])
   end
 
+  # Real ansible tags each item of a role entry's `when:` list with its own
+  # scalar token (past the `- `), not with the sequence's dash; a fact read
+  # while that clause evaluates deprecates at that item's column (verified
+  # live against ansible-core 2.21.6, issue #3008).
+  it "points each item of a list-form dependency when: at its own scalar token" do
+    build_role("list_guarded_dep") { |role| role.tasks(<<-YAML) }
+      - name: probe
+        ansible.builtin.debug:
+          msg: nope
+      YAML
+
+    build_role("list_guarded_top") do |role|
+      role.tasks("- ansible.builtin.debug:\n    msg: top\n")
+      role.meta(<<-YAML)
+        dependencies:
+          - role: list_guarded_dep
+            when:
+              - ansible_distribution_major_version|int <= 7
+              - dep_second
+        YAML
+    end
+
+    tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- list_guarded_top"), fresh_play, roles_root)
+
+    tasks.first.when_condition_list.must_equal(
+      ["ansible_distribution_major_version|int <= 7", "dep_second"])
+    origins = tasks.first.role_when_origins || raise "expected role_when_origins"
+    meta = File.expand_path(File.join(roles_root, "roles", "list_guarded_top", "meta", "main.yml"))
+    origins["ansible_distribution_major_version|int <= 7"].must_equal({meta, 4, 9})
+    origins["dep_second"].must_equal({meta, 5, 9})
+  end
+
   # Real bug found benchmarking andrewrothstein.github-release (0.9.622):
   # `src:` is Ansible's own `RoleRequirement` key, used both for a
   # `requirements.yml` entry AND for a role's `meta/main.yml` dependency
