@@ -35,6 +35,22 @@ describe "PluginHelpers::ValidateCommand" do
     end
   end
 
+  it "censors and quotes the reported cmd the way _clean_args does" do
+    outcome = Krikri::PluginHelpers::ValidateCommand.run(
+      "/no/such/tool 'a b' --password=sekrit %s >/dev/null", "/tmp/staged")
+
+    failure = outcome[:exec_failure]
+    if failure.nil?
+      flunk("expected run_command's exec failure result")
+    else
+      # Live-verified against 2.21.6: run_command's OSError path reports
+      # _clean_args(args), which censors password-like tokens and shlex-quotes
+      # every word, so the issue's validator renders as shown in #3000.
+      failure.extra["cmd"].as_s.must_equal(
+        "/no/such/tool 'a b' '--password=********' /tmp/staged '>/dev/null'")
+    end
+  end
+
   it "takes shell metacharacters as ordinary argv words, as a shell-less exec does" do
     outcome = Krikri::PluginHelpers::ValidateCommand.run("/bin/echo hello > /dev/null %s", "/tmp/staged")
 
