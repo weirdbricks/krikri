@@ -1583,7 +1583,7 @@ module Krikri
     # Parse YAML format inventory
     def self.parse_yaml(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       text = File.read(path)
-      UnsafeValues.mark_yaml_text(text)
+      UnsafeValues.mark_yaml_text(text, path)
       parse_yaml(path, YAML.parse(text), playbook_dir, YamlSourceMap.scan(text), defer_vars)
     rescue ex : YAML::ParseException
       raise "Invalid YAML in inventory file: #{ex.message}"
@@ -2525,7 +2525,7 @@ module Krikri
     private def self.apply_one_vars_file(hosts : Array(Host), path : String) : Nil
       begin
         text = Vault.maybe_decrypt(File.read(path))
-        UnsafeValues.mark_yaml_text(text)
+        UnsafeValues.mark_yaml_text(text, path)
         yaml = YAML.parse(text)
       rescue ex : YAML::ParseException
         raise "Invalid YAML in #{path}: #{ex.message}"

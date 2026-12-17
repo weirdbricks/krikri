@@ -842,7 +842,7 @@ module Krikri
       end
 
       text = Vault.maybe_decrypt(File.read(resolved_path))
-      UnsafeValues.mark_yaml_text(text)
+      UnsafeValues.mark_yaml_text(text, resolved_path)
       yaml = YAML.parse(text)
       # A comment-only (or entirely blank) tasks file is a valid include
       # whose task list is empty - the include statement itself still

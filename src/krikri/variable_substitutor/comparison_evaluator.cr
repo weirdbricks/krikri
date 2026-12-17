@@ -303,7 +303,7 @@ module Krikri
           case raw = value.raw
           when String
             if raw.includes?("{%") || raw.includes?("{#")
-              unless VarSubstitutor.unsafe_root?(@vars, name) || UnsafeValues.unsafe_text?(raw)
+              unless VarSubstitutor.unsafe_root?(@vars, name) || VarSubstitutor.verbatim_var?(@vars, name, raw)
                 rendered = JinjaRenderer.new(@vars).render(raw)
                 return Rerender.rendered_value(raw, rendered) if Rerender.zero_output_blank?(raw, rendered)
                 return rendered_string_to_typed(rendered)
@@ -311,7 +311,7 @@ module Krikri
               return JSON::Any.new(raw.strip)
             end
             if raw.includes?("{{")
-              unless VarSubstitutor.unsafe_root?(@vars, name) || UnsafeValues.unsafe_text?(raw)
+              unless VarSubstitutor.unsafe_root?(@vars, name) || VarSubstitutor.verbatim_var?(@vars, name, raw)
                 # A pure `{{ other }}` indirection resolves straight to the
                 # referenced variable's own typed value - render-then-reparse
                 # here turned "3" into Int64 3 and broke `x == '3'` under

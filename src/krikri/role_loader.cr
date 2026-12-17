@@ -59,7 +59,7 @@ module Krikri
     private def self.cached_yaml(path : String) : YAML::Any
       @@parsed_yaml_cache.fetch(path) do
         text = role_file_text(path)
-        UnsafeValues.mark_yaml_text(text)
+        UnsafeValues.mark_yaml_text(text, path)
         # Ansible's DataLoader refuses every file it reads (tasks, vars,
         # meta, ...) whose unquoted template parses as a collection key,
         # not just the playbook itself - role_loader is this codebase's

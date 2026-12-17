@@ -963,7 +963,7 @@ module Krikri
     # such values AnsibleUnsafe. Skipped for unsafe roots: the value is
     # verbatim content, definitionally "defined".
     return if VarSubstitutor.unsafe_root?(vars, source)
-    return if UnsafeValues.unsafe_text?(raw)
+    return if VarSubstitutor.verbatim_value?(vars, source, raw)
     # A stored false else-less inline conditional is Jinja's Undefined. For
     # the filters below real hands it straight to the filter, so this
     # missing-name probe must not refuse it as a storage write (issue
@@ -2418,7 +2418,7 @@ module Krikri
     return nil unless m
     raw = vars[m[1]]?.try(&.as_s?)
     return nil unless raw && raw.includes?("{{") && !raw.includes?("{%") && !raw.includes?("{#")
-    return nil if UnsafeValues.unsafe_text?(raw)
+    return nil if VarSubstitutor.verbatim_var?(vars, m[1], raw)
     begin
       VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
       nil
@@ -2896,7 +2896,7 @@ module Krikri
         return nil unless target
         case t = target.raw
         when String
-          return nil if UnsafeValues.unsafe_text?(t)
+          return nil if VarSubstitutor.verbatim_var?(vars, name, t)
           # The target's value is itself unrendered Jinja: only a further
           # pure indirection can keep the chain's type recoverable here;
           # anything else (filters, surrounding text, block tags) goes
@@ -2918,7 +2918,7 @@ module Krikri
         return value unless (raw = value.raw).is_a?(String) && (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
         return value if VarSubstitutor.unsafe_root?(vars, source_expr)
         return value if HostvarsContext.origin_unsafe?(vars, source_expr)
-        return value if UnsafeValues.unsafe_text?(raw)
+        return value if VarSubstitutor.verbatim_value?(vars, source_expr, raw)
 
         # The other host's scope when the expression read hostvars[host];
         # otherwise the reading host's own. (nil merged_vars can only mean
@@ -2967,7 +2967,7 @@ module Krikri
       def self.render_raw(vars : Hash(String, JSON::Any), raw : String, source_expr : String? = nil) : String
         return raw if VarSubstitutor.unsafe_root?(vars, source_expr)
         return raw if HostvarsContext.origin_unsafe?(vars, source_expr)
-        return raw if UnsafeValues.unsafe_text?(raw)
+        return raw if VarSubstitutor.verbatim_value?(vars, source_expr, raw)
         render_vars = if host = HostvarsContext.origin_host(vars, source_expr)
                         HostvarsContext.merged_vars(host, vars) || vars
                       else
@@ -3899,6 +3899,21 @@ module Krikri
     def self.published_var_origin(host_name : String?, name : String, leaf : Array(String) = [] of String) : String?
       return nil unless host_name
       @@var_origin_lookups[host_name]?.try(&.call(name, leaf))
+    end
+
+    # Per-host resolver from a variable name to its YAML declaration site
+    # key (see UnsafeValues.site_key), published by TaskExecutor's
+    # vars-context build. Lets a taint decision key on the binding's own
+    # declaration instead of a same-text/same-name twin in another scope.
+    @@var_site_lookups = {} of String => (String -> String?)
+
+    def self.register_var_site_lookup(host_name : String, &block : String -> String?) : Nil
+      @@var_site_lookups[host_name] = block
+    end
+
+    def self.published_var_site(host_name : String?, name : String) : String?
+      return nil unless host_name
+      @@var_site_lookups[host_name]?.try(&.call(name))
     end
 
     # One value this fiber resolved out of a named variable, kept with that
@@ -5800,16 +5815,39 @@ module Krikri
     # one (#2965).
     def self.taint_result(vars : Hash(String, JSON::Any), expression : String, result : JSON::Any) : Nil
       return unless any_string_leaf?(result) { |leaf| template_marker?(leaf) }
-      return unless reads_untrusted?(vars, host_from_vars(vars), expression)
       trusted = Set(String).new
       each_variable_name(expression) do |name, called|
         next if called || name == "vars" || name == "hostvars"
         vars[name]?.try { |value| any_string_leaf?(value) { |leaf| trusted << leaf unless UnsafeValues.unsafe_text?(leaf); false } }
       end
+      untrusted = reads_untrusted?(vars, host_from_vars(vars), expression)
+      raw_container = unrendered_container_variable?(vars, expression)
       any_string_leaf?(result) do |leaf|
-        UnsafeValues.mark_unsafe_output(leaf, expression) unless trusted.includes?(leaf)
+        if untrusted && !trusted.includes?(leaf)
+          UnsafeValues.mark_unsafe_output(leaf, expression)
+        elsif !trusted.includes?(leaf) && !UnsafeValues.unsafe_text?(leaf) &&
+              !expression.includes?(leaf) && !raw_container
+          # Output that is not the pass-through of an author template or a
+          # literal embedded-template term in the expression itself is
+          # final data: ansible never re-templates a template's own
+          # output, so a brace-bearing result must not be re-scanned.
+          UnsafeValues.mark_rendered_output(leaf)
+        end
         false
       end
+    end
+
+    # A bare variable reference whose stored value is a container still
+    # holding unrendered template leaves: its stringified result is an
+    # intermediate representation the outer re-render pass still has to
+    # descend into, not final rendered output (issue #415's nested-leaf
+    # finalization chain).
+    private def self.unrendered_container_variable?(vars : Hash(String, JSON::Any), expression : String) : Bool
+      name = expression.strip
+      return false unless name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+      return false unless value = vars[name]?
+      return false unless value.as_a? || value.as_h?
+      any_string_leaf?(value) { |leaf| template_marker?(leaf) }
     end
 
     private def self.template_marker?(text : String) : Bool
@@ -6340,6 +6378,22 @@ module Krikri
       resolved_var_name?(host_from_vars(vars), root)
     end
 
+    # Value-context companion to #unsafe_root?: whether a stored value with
+    # text *raw* resolved through *source_expr* must be passed through
+    # verbatim (an author !unsafe tag, execution data, or final rendered
+    # output) - keyed on the binding's own declaration site when known.
+    def self.verbatim_value?(vars : Hash(String, JSON::Any)?, source_expr : String?, raw : String) : Bool
+      root = source_expr ? expression_root(source_expr) : nil
+      return UnsafeValues.verbatim?(raw) unless root && vars
+      verbatim_var?(vars, root, raw)
+    end
+
+    def self.verbatim_var?(vars : Hash(String, JSON::Any)?, name : String, raw : String) : Bool
+      base = name.split(/[\.\[]/, 2)[0]
+      site = published_var_site(host_from_vars(vars), base)
+      UnsafeValues.unsafe_for?(base, raw, site)
+    end
+
     @vars : Hash(String, JSON::Any)
     @host_name : String
     getter vars, host_name
@@ -6798,7 +6852,7 @@ module Krikri
       case raw
       when String
         return nil unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
-        return nil if UnsafeValues.unsafe_text?(raw)
+        return nil if VarSubstitutor.verbatim_var?(@vars, root, raw)
       when Hash, Array
         nil
       else
@@ -7062,7 +7116,7 @@ module Krikri
       # defined; so is an execution-resolved one (registered result /
       # set_fact / fact) - neither can be the failing template this
       # guard exists for.
-      return false if UnsafeValues.unsafe_text?(text)
+      return false if VarSubstitutor.verbatim_var?(@vars, root, text)
       !VarSubstitutor.resolved_var_name?(@host_name, root)
     end
 
@@ -7118,7 +7172,7 @@ module Krikri
         raise UndefinedVariableError.new(msg)
       end
       @@block_tag_escalation_depth += 1
-      begin
+      rendered = begin
         if capture_chunks && strict
           # A FINAL value that also needs its output nodes' native type (a
           # task argument's block tag, issue #2815): keep #render_strict!'s
@@ -7137,6 +7191,8 @@ module Krikri
       ensure
         @@block_tag_escalation_depth -= 1
       end
+      UnsafeValues.mark_rendered_output(rendered) if rendered != text
+      rendered
     end
 
     # The native-typed wire value for a block-tag template's rendered output,
@@ -7164,7 +7220,7 @@ module Krikri
       return nil if rendered_block == text
       chunks = renderer.captured_chunks
       if chunks.size == 1 && renderer.sole_output_chunk? && (typed = native_block_chunk_value(chunks.first))
-        return Krikri::NATIVE_TYPED_PREFIX + typed.to_json
+        return Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(typed)
       end
       return nil if chunks.empty? && rendered_block.empty?
       Krikri::NATIVE_TYPED_PREFIX + rendered_block.to_json
@@ -7209,7 +7265,7 @@ module Krikri
       # substituted itself, only for variable values, so
       # `msg: !unsafe "{{ x }}"` was rendered like ordinary template text
       # (issue #2908).
-      return text if UnsafeValues.unsafe_text?(text)
+      return text if UnsafeValues.verbatim?(text)
 
       # Re-templating a variable's own unrendered value re-enters
       # substitute for that value's text - a mutually-templated var pair
@@ -8587,7 +8643,7 @@ module Krikri
       # ("strictness following the chain") is exactly the re-scan
       # ansible-core never does on a resolved fact/module result.
       return if VarSubstitutor.resolved_var_name?(@host_name, inner.split(/[\.\[]/, 2)[0])
-      raise_if_nested_value_undefined(resolved)
+      raise_if_nested_value_undefined(resolved, inner)
     end
 
     # A resolved value that is ITSELF unrendered `{{ }}` text (a role
@@ -8618,13 +8674,14 @@ module Krikri
     # string `prefix-{{ x }}-suffix`, several spans in one value, a
     # chain several levels deep - is covered here identically, and its
     # existing depth guards bound the recursion.
-    private def raise_if_nested_value_undefined(value : JSON::Any) : Nil
+    private def raise_if_nested_value_undefined(value : JSON::Any, name : String? = nil) : Nil
       raw = value.raw
       return unless raw.is_a?(String) && raw.includes?("{{")
-      # An `!unsafe`-tagged value is verbatim content, definitionally
-      # defined - the strict probe here RENDERS it (executing any lookup
-      # inside), which is exactly what the tag exists to prevent.
-      return if UnsafeValues.unsafe_text?(raw)
+      # An `!unsafe`-tagged value or final rendered output is verbatim
+      # content, definitionally defined - the strict probe here RENDERS it
+      # (executing any lookup inside), which is exactly what the tag exists
+      # to prevent.
+      return if name ? VarSubstitutor.verbatim_var?(@vars, name, raw) : UnsafeValues.verbatim?(raw)
       # Whole-single-span scalars are probed through the memoized
       # structured evaluation instead of a second strict render - see
       # #substitute's memo comment (a side-effecting lookup in the value
@@ -8703,7 +8760,7 @@ module Krikri
       # Only demote when that chain can recover the wording (no block
       # tags, not unsafe text); anything else keeps the direct raise.
       if VarSubstitutor.strict_span_active? && e.message.try(&.includes?("has no attribute"))
-        return true if raw.includes?("{{") && !raw.includes?("{%") && !raw.includes?("{#") && !UnsafeValues.unsafe_text?(raw)
+        return true if raw.includes?("{{") && !raw.includes?("{%") && !raw.includes?("{#") && !UnsafeValues.verbatim?(raw)
         raise e
       end
       true
@@ -8772,7 +8829,7 @@ module Krikri
     private def resolved_value_has_unsafe_leaf?(value : JSON::Any) : Bool
       case raw = value.raw
       when String
-        UnsafeValues.unsafe_text?(raw)
+        UnsafeValues.verbatim?(raw)
       when Array
         raw.any? { |element| resolved_value_has_unsafe_leaf?(element) }
       when Hash
@@ -8813,6 +8870,12 @@ module Krikri
       # never-defined name.
       return nil if VarSubstitutor.resolved_var_name?(@host_name, expr.split(/[\.\[]/, 2)[0])
       if v = VariableSubstitutor::VariableLookup.new(@vars).resolve(expr)
+        # A value already recorded as rendered output (or !unsafe/execution
+        # data) under this binding is final data, never another template
+        # level to recurse into.
+        if (text = v.as_s?) && VarSubstitutor.verbatim_value?(@vars, expr, text)
+          return nil
+        end
         # Oefenweb.apt (round 195): `name: "{{ apt_dependencies }}"`
         # where the var is a LIST of template strings (each element
         # like `{{ cond | ternary('python-apt', 'python3-apt') }}`).
@@ -8821,9 +8884,27 @@ module Krikri
         # never entered the re-pass, the list rendered with its
         # inner templates still literal, and apt tried to install
         # a package literally named "[{{ (ansible_facts['distribution'] =".
-        return v if contains_template?(v.raw)
+        return v if contains_rerenderable_template?(v.raw, expr)
       end
       nil
+    end
+
+    # #contains_template? with values already inert under *expr*'s binding
+    # (final rendered output, !unsafe/execution data) skipped: a container
+    # holding only such leaves has no template level left to recurse into.
+    private def contains_rerenderable_template?(value : JSON::Any::Type, expr : String, depth : Int32 = 0) : Bool
+      return false if depth > 5
+      case v = value
+      when String
+        (v.includes?("{{") || v.includes?("{%") || v.includes?("{#")) &&
+          !VarSubstitutor.verbatim_value?(@vars, expr, v)
+      when Array(JSON::Any)
+        v.any? { |item| contains_rerenderable_template?(item.raw, expr, depth + 1) }
+      when Hash(String, JSON::Any)
+        v.each_value.any? { |item| contains_rerenderable_template?(item.raw, expr, depth + 1) }
+      else
+        false
+      end
     end
 
     # Recursively scans a resolved raw value (JSON::Any::Type) for any

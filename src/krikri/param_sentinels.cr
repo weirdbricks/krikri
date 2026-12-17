@@ -319,7 +319,7 @@ module Krikri
   # same way.
   def self.native_typed_scalar(value : String?) : JSON::Any?
     return nil unless value && value.starts_with?(NATIVE_TYPED_PREFIX)
-    JSON.parse(value[NATIVE_TYPED_PREFIX.size..])
+    decode_native_wire_json(value[NATIVE_TYPED_PREFIX.size..])
   rescue
     nil
   end
@@ -967,6 +967,63 @@ module Krikri
   # applies this, so a marked key can never reach a module as marker text.
   def self.wire_json(text : String) : String
     unquote_key_marker_json(unquote_bigint_json(text))
+  end
+
+  # Non-finite floats (Infinity/-Infinity/NaN) cannot be written by
+  # Crystal's JSON serializer ("Infinity not allowed in JSON"), yet a
+  # whole-span Jinja expression like `{{ 1e308 * 10 }}` legitimately
+  # evaluates to one and ansible prints it bare (and json.dumps accepts it
+  # inside a container). The internal native-typed wire therefore encodes
+  # each non-finite Float64 as a prefixed JSON string and restores it at
+  # every decode site.
+  NONFINITE_FLOAT_PREFIX = "\u{E000}nonfinite:"
+
+  def self.encode_native_wire_json(value : JSON::Any) : String
+    encode_nonfinite_wire_value(value).to_json
+  end
+
+  private def self.encode_nonfinite_wire_value(value : JSON::Any) : JSON::Any
+    case raw = value.raw
+    when Float64
+      if raw.nan?
+        JSON::Any.new("#{NONFINITE_FLOAT_PREFIX}NaN")
+      elsif raw.infinite? == 1
+        JSON::Any.new("#{NONFINITE_FLOAT_PREFIX}Infinity")
+      elsif raw.infinite? == -1
+        JSON::Any.new("#{NONFINITE_FLOAT_PREFIX}-Infinity")
+      else
+        value
+      end
+    when Array
+      JSON::Any.new(raw.map { |item| encode_nonfinite_wire_value(item) })
+    when Hash
+      JSON::Any.new(raw.transform_values { |item| encode_nonfinite_wire_value(item) })
+    else
+      value
+    end
+  end
+
+  def self.decode_native_wire_json(text : String) : JSON::Any
+    restore_nonfinite_wire_value(JSON.parse(text))
+  end
+
+  private def self.restore_nonfinite_wire_value(value : JSON::Any) : JSON::Any
+    case raw = value.raw
+    when String
+      return value unless raw.starts_with?(NONFINITE_FLOAT_PREFIX)
+      case raw[NONFINITE_FLOAT_PREFIX.size..]
+      when "Infinity"  then JSON::Any.new(Float64::INFINITY)
+      when "-Infinity" then JSON::Any.new(-Float64::INFINITY)
+      when "NaN"       then JSON::Any.new(Float64::NAN)
+      else                  value
+      end
+    when Array
+      JSON::Any.new(raw.map { |item| restore_nonfinite_wire_value(item) })
+    when Hash
+      JSON::Any.new(raw.transform_values { |item| restore_nonfinite_wire_value(item) })
+    else
+      value
+    end
   end
 
   # Ordering comparison of two signed decimal integer strings of

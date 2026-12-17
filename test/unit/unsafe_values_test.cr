@@ -147,4 +147,43 @@ describe Krikri::UnsafeValues do
       Krikri::UnsafeValues.tagged_string_under?("when", "only_2949").must_equal(true)
     end
   end
+
+  describe "site-keyed binding verdicts" do
+    it "resolves a same-name same-text twin by its own declaration site" do
+      unique = "{{ site_twin_spec_#{Random::Secure.hex(8)} }}"
+      path = "/tmp/unsafe-site-twin-#{Random::Secure.hex(6)}.yml"
+      doc = "- hosts: localhost\n  tasks:\n" \
+            "    - vars:\n        x: !unsafe #{unique.to_json}\n" \
+            "    - vars:\n        x: #{unique.to_json}\n"
+      map = Krikri::YamlSourceMap.scan(doc)
+      tagged_pos = map.at?("0/tasks/0/vars/x") || raise "missing tagged position"
+      trusted_pos = map.at?("0/tasks/1/vars/x") || raise "missing trusted position"
+      Krikri::UnsafeValues.mark_yaml_text(doc, path)
+      tagged_site = Krikri::UnsafeValues.site_key(path, tagged_pos[0], tagged_pos[1])
+      trusted_site = Krikri::UnsafeValues.site_key(path, trusted_pos[0], trusted_pos[1])
+      tagged_site.wont_be_nil
+      trusted_site.wont_be_nil
+
+      Krikri::UnsafeValues.unsafe_for?("x", unique, tagged_site).must_equal(true)
+      Krikri::UnsafeValues.unsafe_for?("x", unique, trusted_site).must_equal(false)
+      # Without a binding site the text-keyed fallback stays conservative.
+      Krikri::UnsafeValues.unsafe_for?("x", unique).must_equal(true)
+    end
+
+    it "keeps a rendered output inert unless the author declared that exact text untagged" do
+      raw = "{{ derived_taint_spec_#{Random::Secure.hex(8)} }}"
+      Krikri::UnsafeValues.mark_rendered_output(raw)
+      Krikri::UnsafeValues.unsafe_for?("derived_view", raw).must_equal(true)
+      Krikri::UnsafeValues.rendered_output?(raw).must_equal(true)
+
+      path = "/tmp/unsafe-derived-decl-#{Random::Secure.hex(6)}.yml"
+      doc = "plain_view: #{raw.to_json}\n"
+      map = Krikri::YamlSourceMap.scan(doc)
+      pos = map.at?("plain_view") || raise "missing plain_view position"
+      Krikri::UnsafeValues.mark_yaml_text(doc, path)
+      site = Krikri::UnsafeValues.site_key(path, pos[0], pos[1])
+      Krikri::UnsafeValues.unsafe_for?("plain_view", raw, site).must_equal(false)
+      Krikri::UnsafeValues.unsafe_for?("derived_view", raw).must_equal(true)
+    end
+  end
 end

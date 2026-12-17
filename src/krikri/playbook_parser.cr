@@ -3777,7 +3777,7 @@ module Krikri
       playbook = Playbook.new(path)
 
       begin
-        UnsafeValues.mark_yaml_text(content)
+        UnsafeValues.mark_yaml_text(content, path)
         yaml = YAML.parse(content)
       rescue ex : YAML::ParseException
         raise YamlSyntaxError.new(path, content, ex)
@@ -5718,7 +5718,7 @@ module Krikri
       end
       # A statically imported file can carry `!unsafe` scalars like any
       # other source; unmarked, their conditionals would be evaluated.
-      UnsafeValues.mark_yaml_text(imported_content)
+      UnsafeValues.mark_yaml_text(imported_content, resolved_path)
       # The import target goes through Ansible's DataLoader too, so the
       # unquoted-template refusal applies to it like to any other file
       # (before the parse, matching Ansible's load-time refusal).
@@ -10982,7 +10982,7 @@ module Krikri
       rescue Vault::Error
         raise VaultFileError.new(path, "Decryption failed (no vault secrets were found that could decrypt).")
       end
-      UnsafeValues.mark_yaml_text(text)
+      UnsafeValues.mark_yaml_text(text, path)
       begin
         {YAML.parse(text), YamlSourceMap.scan(text)}
       rescue ex : YAML::ParseException
@@ -12880,7 +12880,7 @@ module Krikri
             # Templated WHOLE values (`msg: "{{ list_var }}"`) are never
             # marked here - the executor's whole-span structural evaluation
             # owns their type, as for every other module.
-            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
+            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
           elsif module_name == "ansible.builtin.assert" && key.to_s.in?({"fail_msg", "msg", "success_msg"}) && (value.as_a? || value.as_h? || value.raw.nil?)
             # assert's fail_msg/msg/success_msg (spec type
             # str_or_list_of_str) keep a LIST native the same way debug's
@@ -12895,7 +12895,7 @@ module Krikri
             # stays the string Ansible keeps. Templated WHOLE values are
             # never marked here - the executor's whole-span structural
             # evaluation owns their type, as for debug's msg.
-            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
+            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
           elsif module_name == "ansible.builtin.fail" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # fail: msg keeps CONTAINER literals native too: Ansible's fail
             # action puts the task arg into result['msg'] verbatim, so
@@ -12962,7 +12962,7 @@ module Krikri
             # convert Bool to a JSON object key") and drop the whole
             # task; the recursive converter stringifies sub-keys instead
             # (issue #2673) - the native sub-key types ride the suffix.
-            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Vault.yaml_value_to_json(value).to_json + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
+            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value)) + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
           elsif (module_name.split('.').last.in?({"dnf", "dnf5", "yum", "dnf_versionlock", "yum_versionlock"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
             # dnf/dnf5/yum's name: is type:list and state: carries
             # choices over the raw value, so a YAML mapping/list there
@@ -14888,7 +14888,7 @@ module Krikri
              when Int64, Int32
                raw.to_s
              when Float64
-               raw.to_s
+               Krikri.encode_native_wire_json(JSON::Any.new(raw))
              when Bool
                raw.to_s
              else

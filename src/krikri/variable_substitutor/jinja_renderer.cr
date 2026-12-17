@@ -1212,7 +1212,8 @@ module Krikri
         # *base_name* decides a `!unsafe` text's verdict: the tag taints
         # the scalar the author wrote, not a different variable that
         # spells the same text (see UnsafeValues.unsafe_for?).
-        if (raw_unsafe = raw_value.raw).is_a?(String) && UnsafeValues.unsafe_for?(base_name, raw_unsafe)
+        site = VarSubstitutor.published_var_site(substitutor.host_name, base_name)
+        if (raw_unsafe = raw_value.raw).is_a?(String) && UnsafeValues.unsafe_for?(base_name, raw_unsafe, site)
           # The value is never re-rendered, but it keeps the native YAML
           # type ansible-core gave the tagged scalar (see
           # UnsafeValues.native_value?) - the engine and every filter must
@@ -1567,7 +1568,8 @@ module Krikri
         # prepare_template_vars_json) was still re-rendered into an
         # executed lookup on the controller. *owner* keeps a `!unsafe`
         # text verbatim only for the binding the author tagged.
-        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_for?(owner, raw)
+        site = owner ? VarSubstitutor.published_var_site(substitutor.host_name, owner) : nil
+        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_for?(owner, raw, site)
 
         if merged = update_then_reread_merge(raw, substitutor)
           return merged

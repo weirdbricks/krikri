@@ -1,4 +1,5 @@
 require "yaml"
+require "./var_origin"
 
 module Krikri
   # Registry of UNSAFE TEXTS - strings that are verbatim content, never
@@ -62,6 +63,24 @@ module Krikri
     # only bindings #unsafe_for? lets a tagged text render under.
     @@trusted_owners = Hash(String, Set(String)).new
 
+    # Declaration sites of tagged and untagged YAML scalars, keyed by
+    # "expanded path:line:column" and holding the scalar's own text. A
+    # binding whose origin is one of these is answered by its OWN
+    # declaration, not by another declaration that happens to spell the
+    # same text under the same variable name in a different task/file
+    # scope (the cross-scope twin case).
+    @@tagged_sites = Hash(String, String).new
+    @@trusted_sites = Hash(String, String).new
+
+    # Rendered template OUTPUT that still carries Jinja markers: final data
+    # that must never be re-scanned as a fresh template source even when it
+    # was computed from ordinary, trusted variables (e.g. two safe halves
+    # concatenated into `{{ lookup(...) }}`). Kept separate from @@texts so
+    # an author template spelling the same text still renders under its own
+    # declaration (see #unsafe_for?); execution-derived output still rides
+    # @@texts/@@execution_texts through #mark_unsafe.
+    @@derived_texts = Set(String).new
+
     # The native YAML type of each tagged scalar, by its text. The
     # `!unsafe` tag suppresses TEMPLATING, never the scalar's implicit
     # type: ansible-core's construct_yaml_unsafe re-resolves the node's
@@ -101,13 +120,13 @@ module Krikri
     # recorded before the failure stay registered - the registry only
     # grows) and the abort is surfaced as a warning, because an
     # unmarked `!unsafe` scalar is a silently disabled security control.
-    def self.mark_yaml_text(text : String) : Nil
-      return unless text.includes?("!unsafe")
+    def self.mark_yaml_text(text : String, path : String? = nil) : Nil
+      return unless text.includes?("!unsafe") || text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
       begin
         YAML::PullParser.new(text) do |parser|
           parser.read_stream do
             parser.read_document do
-              walk(parser, [] of String)
+              walk(parser, [] of String, path)
             end
           end
         end
@@ -132,15 +151,44 @@ module Krikri
     # verbatim under any name. The one exception is a name the author
     # declared with that same text UNTAGGED and never tagged: that binding
     # holds its own template and renders exactly once (issue #2918).
-    def self.unsafe_for?(name : String?, raw : String) : Bool
-      return false unless @@texts.includes?(raw)
-      return true if name.nil? || name.empty? || @@execution_texts.includes?(raw)
+    def self.unsafe_for?(name : String?, raw : String, site : String? = nil) : Bool
+      derived = @@derived_texts.includes?(raw)
+      return false unless @@texts.includes?(raw) || derived
+      if site && !(verdict = site_verdict(site, raw)).nil?
+        return verdict
+      end
+      if @@execution_texts.includes?(raw)
+        return !trusted_name_owner?(name, raw)
+      end
+      return true if name.nil? || name.empty?
       tagged = @@tagged_owners[raw]?
+      if derived && tagged.nil? && !@@texts.includes?(raw)
+        return !trusted_name_owner?(name, raw)
+      end
+      unsafe_for_owners?(name, raw, tagged)
+    end
+
+    # The verdict a scalar's own YAML declaration site gives for *raw*, or
+    # nil when *site* is not a scalar declaration or declares different text.
+    private def self.site_verdict(site : String, raw : String) : Bool?
+      if (tagged_text = @@tagged_sites[site]?) && tagged_text == raw
+        true
+      elsif (trusted_text = @@trusted_sites[site]?) && trusted_text == raw
+        false
+      end
+    end
+
+    private def self.trusted_name_owner?(name : String?, raw : String) : Bool
+      return false unless name
+      @@trusted_owners[raw]?.try(&.includes?(name)) || false
+    end
+
+    private def self.unsafe_for_owners?(name : String, raw : String, tagged : Set(String)?) : Bool
       # Text with no Jinja marker cannot inject anything; all the verdict
       # drives there is the conditional refusal, which stays with the
       # binding the author tagged (issue #2967).
       return !tagged || tagged.includes?(name) unless marked?(raw)
-      return true unless @@trusted_owners[raw]?.try(&.includes?(name))
+      return true unless trusted_name_owner?(name, raw)
       !!tagged.try(&.includes?(name))
     end
 
@@ -149,7 +197,32 @@ module Krikri
     # may be that trusted declaration being read (issue #2918), so it is left
     # to the name-aware gates.
     def self.verbatim?(raw : String) : Bool
-      unsafe_text?(raw) && (@@execution_texts.includes?(raw) || !@@trusted_owners.has_key?(raw))
+      return false unless @@texts.includes?(raw) || @@derived_texts.includes?(raw)
+      !@@trusted_owners.has_key?(raw)
+    end
+
+    # Whether *raw* is final rendered output (see @@derived_texts) rather
+    # than author template source.
+    def self.rendered_output?(raw : String) : Bool
+      @@derived_texts.includes?(raw)
+    end
+
+    # Whether *raw* is tainted data for a value-context gate: an author
+    # !unsafe/execution text OR final rendered output, unless the author
+    # declared the same text untagged under this exact binding.
+    def self.value_verbatim?(name : String?, raw : String, site : String? = nil) : Bool
+      unsafe_for?(name, raw, site)
+    end
+
+    # Canonical declaration-site key shared with FileVarOrigin#site_key.
+    def self.site_key(path : String?, line : Int32, column : Int32) : String?
+      return nil unless path
+      return nil if line <= 0 || column <= 0
+      "#{File.expand_path(path)}:#{line}:#{column}"
+    end
+
+    def self.site_key_for_origin(origin : VarOrigin?) : String?
+      origin.is_a?(FileVarOrigin) ? origin.site_key : nil
     end
 
     # Whether *raw* was written as the value of the keyword *key* (such as
@@ -279,6 +352,28 @@ module Krikri
     # it (or coincides with it, which is the same verdict). Cheap: the
     # scan only runs when the output still contains a Jinja marker, which
     # after a normal render means hostile content survived in it.
+    # Records rendered template OUTPUT carrying Jinja markers as final,
+    # inert data (see @@derived_texts). Only brace-bearing output is stored:
+    # ordinary rendered text can never be re-scanned as a template anyway.
+    def self.mark_rendered_output(text : String) : Nil
+      return unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+      return if @@execution_texts.includes?(text)
+      @@derived_texts.add(text)
+    end
+
+    # Records every brace-bearing string leaf inside *value* as final
+    # rendered output.
+    def self.mark_rendered_value(value : JSON::Any) : Nil
+      case raw = value.raw
+      when String
+        mark_rendered_output(raw)
+      when Array
+        raw.each { |element| mark_rendered_value(element) }
+      when Hash
+        raw.each_value { |element| mark_rendered_value(element) }
+      end
+    end
+
     def self.mark_derived(text : String) : Nil
       return unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
       derived = false
@@ -326,19 +421,23 @@ module Krikri
     # Reads the one node starting at the parser's current kind. *keys* is
     # the mapping-key trail that reached it, the bindings a tagged scalar
     # can be read through (#register_tagged).
-    private def self.walk(parser : YAML::PullParser, keys : Array(String)) : Nil
+    private def self.walk(parser : YAML::PullParser, keys : Array(String), path : String? = nil) : Nil
       case parser.kind
       when .scalar?
         tag = parser.tag
         quoted = !parser.scalar_style.plain?
+        line, column = parser.location
         value = parser.read_scalar
+        site = site_key(path, line, column)
         if tag == "!unsafe"
           @@texts.add(value)
+          @@tagged_sites[site] = value if site
           register_native_type(value)
           register_tagged(value, keys)
           register_clause(@@tagged_clauses, value, keys)
           return
         end
+        @@trusted_sites[site] = value if site
         register_clause(@@trusted_clauses, value, keys)
         register_owners(@@trusted_owners, value, keys) if marked?(value)
         if quoted && (tag.nil? || tag == "tag:yaml.org,2002:str")
@@ -346,10 +445,10 @@ module Krikri
         end
       when .sequence_start?
         parser.read_sequence_start
-        walk_sequence(parser, keys)
+        walk_sequence(parser, keys, path)
       when .mapping_start?
         parser.read_mapping_start
-        walk_mapping(parser, keys)
+        walk_mapping(parser, keys, path)
       when .alias?
         parser.read_alias
       end
@@ -359,7 +458,7 @@ module Krikri
     # the trail of every value below it - a nested `vars:` block adds its
     # outer keys (`all`, `children`, a group name) beside the variable
     # name, and a match on any of them is the binding's own name.
-    private def self.walk_mapping(parser : YAML::PullParser, keys : Array(String)) : Nil
+    private def self.walk_mapping(parser : YAML::PullParser, keys : Array(String), path : String? = nil) : Nil
       loop do
         case parser.kind
         when .mapping_end?
@@ -367,19 +466,19 @@ module Krikri
           return
         when .scalar?
           key = parser.read_scalar
-          walk(parser, keys + [key])
+          walk(parser, keys + [key], path)
         when .mapping_start?, .sequence_start?, .alias?
           # A complex key (`? [a, b]`) names no binding; still read both
           # nodes so a tag inside them is recorded (text-keyed).
-          walk(parser, keys)
-          walk(parser, keys)
+          walk(parser, keys, path)
+          walk(parser, keys, path)
         else
           return
         end
       end
     end
 
-    private def self.walk_sequence(parser : YAML::PullParser, keys : Array(String)) : Nil
+    private def self.walk_sequence(parser : YAML::PullParser, keys : Array(String), path : String? = nil) : Nil
       loop do
         case parser.kind
         when .sequence_end?
@@ -388,7 +487,7 @@ module Krikri
         when .mapping_end?, .stream_end?, .document_end?
           return
         else
-          walk(parser, keys)
+          walk(parser, keys, path)
         end
       end
     end

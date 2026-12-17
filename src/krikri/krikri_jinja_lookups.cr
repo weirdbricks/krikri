@@ -376,7 +376,7 @@ module Krikri
       # source - the same gate every other re-render path consults. A
       # hostile target's `{{ lookup('pipe', ...) }}`-shaped stdout
       # flowing into a lookup term must print verbatim, not execute.
-      return AnyValue.new(raw) if UnsafeValues.unsafe_text?(raw)
+      return AnyValue.new(raw) if UnsafeValues.verbatim?(raw)
       # ALLOW_EMBEDDED_TEMPLATES off: real skips _trust_jinja_constants
       # entirely, so the term reaches the plugin as the constant it is -
       # no re-render, no warning (issue #2948).

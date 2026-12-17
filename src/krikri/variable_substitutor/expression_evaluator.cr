@@ -2533,7 +2533,7 @@ module Krikri
         end
 
         return nil unless raw.is_a?(String)
-        return nil if UnsafeValues.unsafe_text?(raw)
+        return nil if VarSubstitutor.verbatim_value?(@vars, source_expr, raw)
         if raw.includes?("{%") || raw.includes?("{#")
           # Block tags need the full Crinja renderer, not this plain
           # `{{ }}`-only evaluator - see variable_lookup.cr's identical

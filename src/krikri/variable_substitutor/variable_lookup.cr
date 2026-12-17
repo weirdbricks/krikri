@@ -461,7 +461,7 @@ module Krikri
 
       private def rerender_if_templated(value : JSON::Any) : JSON::Any
         return value unless (raw = value.raw).is_a?(String) && templated_value?(raw)
-        return value if UnsafeValues.unsafe_text?(raw)
+        return value if UnsafeValues.verbatim?(raw)
 
         VarSubstitutor.note_bare_fact_template(raw, @vars)
 

@@ -170,7 +170,7 @@ module Krikri
     private def cacheable_native(raw : String) : JSON::Any
       if raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
         begin
-          JSON.parse(raw[Krikri::NATIVE_TYPED_PREFIX.size..])
+          Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..])
         rescue JSON::ParseException
           JSON::Any.new(raw)
         end
@@ -260,7 +260,7 @@ module Krikri
       # legacy string-shape coercion below.
       if value.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
         begin
-          return JSON.parse(value[Krikri::NATIVE_TYPED_PREFIX.size..])
+          return Krikri.decode_native_wire_json(value[Krikri::NATIVE_TYPED_PREFIX.size..])
         rescue JSON::ParseException
           # fall through to the legacy coercion
         end
