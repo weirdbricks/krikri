@@ -3208,7 +3208,7 @@ module Krikri
       # is-defined path rendered them with no Origin to attribute).
       if (raw = resolved.raw).is_a?(String) &&
          !VarSubstitutor.unsafe_root?(vars, var_name) &&
-         !UnsafeValues.unsafe_text?(raw) &&
+         !VarSubstitutor.verbatim_var?(vars, var_name, raw) &&
          VarSubstitutor.with_value_declaration_origin(
            VarSubstitutor.host_from_vars(vars), var_name, resolved) do
            VarSubstitutor.new(vars: vars).unresolvable_template?(raw)
@@ -3323,7 +3323,7 @@ module Krikri
       return unless (raw = value.try(&.raw)).is_a?(String) &&
                     (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
       return if VarSubstitutor.unsafe_root?(vars, source_expr)
-      return if UnsafeValues.unsafe_text?(raw)
+      return if VarSubstitutor.verbatim_value?(vars, source_expr, raw)
       Krikri::VarSubstitutor.new(vars: vars).strict_render(raw)
       nil
     end
@@ -4886,7 +4886,7 @@ module Krikri
         raw.each_value { |value| render_container_leaves_strictly(value, vars) }
       when String
         return unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
-        return if UnsafeValues.unsafe_text?(raw)
+        return if UnsafeValues.verbatim?(raw)
         VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
       end
     end

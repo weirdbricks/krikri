@@ -1626,7 +1626,7 @@ module Krikri
       if at = body.index(Krikri::DATA_KEY_TYPES_SUFFIX)
         body = body[0...at]
       end
-      JSON.parse(body)
+      Krikri.decode_native_wire_json(body)
     rescue JSON::ParseException
       nil
     end
@@ -1638,7 +1638,7 @@ module Krikri
     private def set_stats_boolean(raw : String?, default : Bool) : Bool
       return default if raw.nil? || raw == Krikri::NONE_SENTINEL
       native = if raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-                 (JSON.parse(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
+                 (Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
                else
                  Krikri.non_string_scalar(raw) || JSON::Any.new(raw)
                end

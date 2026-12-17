@@ -141,7 +141,7 @@ module Krikri
         # its rendered value - defined.
         if (vars = @vars) && (raw_string = attr_value.try(&.raw.as?(String))) &&
            (raw_string.includes?("{{") || raw_string.includes?("{%") || raw_string.includes?("{#")) &&
-           !chain_root_unsafe? && !UnsafeValues.unsafe_text?(raw_string)
+           !chain_root_unsafe? && !UnsafeValues.verbatim?(raw_string)
           if test.in?("defined", "undefined")
             substitutor = VarSubstitutor.new(vars: vars)
             attr_value = nil if substitutor.unresolvable_template?(raw_string)

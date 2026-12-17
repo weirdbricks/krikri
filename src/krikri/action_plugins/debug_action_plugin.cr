@@ -50,7 +50,9 @@ module Krikri
       # `{{ expr }}` evaluated structurally) arrives JSON-encoded behind the
       # NATIVE_TYPED_PREFIX - Ansible keeps that exact type in the result.
       native_msg = native_typed_msg(msg)
-      msg = native_msg.as_s? || native_msg.to_json if native_msg
+      if native_msg
+        msg = native_msg.as_s? || (native_msg.raw.nil? ? "" : Krikri.encode_native_wire_json(native_msg))
+      end
 
       # msg and var are mutually exclusive in Ansible.builtin.debug -
       # but that check (like every other option check) belongs to the
@@ -117,12 +119,12 @@ module Krikri
       final = result_json(false, false, msg.to_s, {"_ansible_verbose_always" => JSON::Any.new(true)},
         key_order: ["msg", "failed", "changed"], include_empty_msg: true)
       if (typed = native_msg) && typed.as_s?.nil?
-        return ActionResult.final(JSON.parse({
-          "changed"                 => false,
-          "failed"                  => false,
+        return ActionResult.final(JSON::Any.new({
+          "changed"                 => JSON::Any.new(false),
+          "failed"                  => JSON::Any.new(false),
           "msg"                     => typed,
-          "_ansible_verbose_always" => true,
-        }.to_json))
+          "_ansible_verbose_always" => JSON::Any.new(true),
+        }))
       end
       ActionResult.final(final)
     end
@@ -132,7 +134,7 @@ module Krikri
     # never produce - the prefix is only ever written by this engine).
     private def native_typed_msg(msg : String?) : JSON::Any?
       return nil unless msg && msg.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-      JSON.parse(msg[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil
+      Krikri.decode_native_wire_json(msg[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil
     end
 
     # The task's own `verbosity:` threshold. Ansible's spec types it 'int' and
@@ -494,7 +496,8 @@ module Krikri
         raw = value.as_s
         # The debugged variable IS the binding (`var: token`), so a
         # `!unsafe` text is verbatim only for its own one (issue #2918).
-        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_for?(var_name, raw)
+        site = VarSubstitutor.published_var_site(@host.name, var_name)
+        return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_for?(var_name, raw, site)
         # A `{% do %}` tag fails ansible's compile of the value even when
         # the text has no `{{ }}` span, so the lazy-render gate below must
         # not let it through.

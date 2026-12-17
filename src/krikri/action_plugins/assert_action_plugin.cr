@@ -613,7 +613,7 @@ module Krikri
       raw = @params[key]? || return nil
       return JSON::Any.new(nil) if raw == Krikri::NONE_SENTINEL
       if raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-        parsed = JSON.parse(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil
+        parsed = Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil
         if parsed
           return parsed.as_s? || parsed
         end

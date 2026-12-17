@@ -58,7 +58,7 @@ module Krikri
     # hostile target's `{{ lookup('pipe', ...) }}`-shaped stdout flowing
     # into a lookup term prints verbatim instead of executing.
     def self.templated_leaf?(raw : String) : Bool
-      return false if UnsafeValues.unsafe_text?(raw)
+      return false if UnsafeValues.verbatim?(raw)
       raw.includes?("{{") || raw.includes?("{%")
     end
   end

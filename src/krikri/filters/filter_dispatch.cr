@@ -550,7 +550,7 @@ module Krikri
               extracted = found || JSON::Any.new(nil)
               if (vars = @vars) && (raw_s = extracted.try(&.raw.as?(String))) &&
                  (raw_s.includes?("{{") || raw_s.includes?("{%") || raw_s.includes?("{#")) &&
-                 !chain_root_unsafe? && !UnsafeValues.unsafe_text?(raw_s)
+                 !chain_root_unsafe? && !UnsafeValues.verbatim?(raw_s)
                 JSON::Any.new(VarSubstitutor.new(vars: vars).strict_render(raw_s))
               else
                 extracted

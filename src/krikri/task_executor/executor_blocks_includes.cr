@@ -348,7 +348,7 @@ module Krikri
       run_groups.each do |resolved_path, group_hosts|
         begin
           text = Vault.maybe_decrypt(File.read(resolved_path))
-          UnsafeValues.mark_yaml_text(text)
+          UnsafeValues.mark_yaml_text(text, resolved_path)
           yaml = begin
             YAML.parse(text)
           rescue ex : YAML::ParseException
@@ -3618,7 +3618,7 @@ module Krikri
       end
 
       text = Vault.maybe_decrypt(File.read(resolved_path))
-      UnsafeValues.mark_yaml_text(text)
+      UnsafeValues.mark_yaml_text(text, resolved_path)
       yaml = begin
         YAML.parse(text)
       rescue ex : YAML::ParseException

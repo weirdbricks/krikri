@@ -57,6 +57,13 @@ module Krikri
     def group_key : String
       "#{path}:#{line}:#{column}"
     end
+
+    # Canonical declaration-site key shared with UnsafeValues.site_key: nil
+    # for a line-only origin (column 0), which never names a scalar token.
+    def site_key : String?
+      return nil if column <= 0
+      "#{File.expand_path(path)}:#{line}:#{column}"
+    end
   end
 
   # A value handed to ansible-playbook on the command line.

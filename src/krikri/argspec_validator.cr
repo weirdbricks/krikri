@@ -1759,7 +1759,7 @@ module Krikri
       # TypeError, live-verified vs 2.21.6) and a marked scalar reports
       # its real type instead of passing as a str.
       typed = if raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-                (JSON.parse(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
+                (Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
               end
       if list = (typed || (JSON.parse(raw) rescue nil)).try(&.as_a?)
         return nil if list.all?(&.as_s?)

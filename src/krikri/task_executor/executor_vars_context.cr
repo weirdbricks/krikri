@@ -510,6 +510,9 @@ module Krikri
       # their declarations must resolve against THIS task, not whatever
       # task the previous registration names.
       VarSubstitutor.register_var_origin_lookup(host.name) { |name, leaf| re_rendered_value_origin_block(task, host, name, leaf) }
+      VarSubstitutor.register_var_site_lookup(host.name) do |name|
+        UnsafeValues.site_key_for_origin(var_origin_for(task, host, name))
+      end
       # real injects a fact at the top level under its fact-cache KEY
       # spelling, so setup's `ansible_*` keys are not readable as their
       # bare `ansible_facts` name - see
@@ -2255,7 +2258,8 @@ module Krikri
           vars_context[key] = VarSubstitutor.capture_var_deprecations(key, declaration_owner(task, key)) do
             VarSubstitutor.push_preparing_var(host_name, key, raw.raw.as?(String), raw)
             begin
-              render_task_var_value(raw, vars_context, host_name, stop_at_miss: true)
+              render_task_var_value(raw, vars_context, host_name, stop_at_miss: true,
+                owner: key, site: UnsafeValues.site_key_for_origin(task.vars_origins[key]?))
             ensure
               VarSubstitutor.pop_preparing_var
             end
@@ -2369,13 +2373,13 @@ module Krikri
     # first and a `default(ansible_fqdn)` leaf last, and real printed no
     # INJECT_FACTS_AS_VARS block at all where this pass recorded the last
     # item's read (issue #2252).
-    private def render_task_var_value(value : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, stop_at_miss : Bool = false) : JSON::Any
+    private def render_task_var_value(value : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, stop_at_miss : Bool = false, owner : String? = nil, site : String? = nil) : JSON::Any
       case raw = value.raw
       when Hash
         result_hash = Hash(String, JSON::Any).new
         raw.each do |k, v|
           miss_signal = KrikriJinja.miss_count
-          result_hash[k] = render_task_var_value(v, vars_context, host_name, stop_at_miss)
+          result_hash[k] = render_task_var_value(v, vars_context, host_name, stop_at_miss, owner, site)
           break if stop_at_miss && task_var_render_stops_at?(v, miss_signal, vars_context)
         end
         JSON::Any.new(result_hash)
@@ -2383,21 +2387,31 @@ module Krikri
         rendered = Array(JSON::Any).new(raw.size)
         raw.each do |v|
           miss_signal = KrikriJinja.miss_count
-          rendered << render_task_var_value(v, vars_context, host_name, stop_at_miss)
+          rendered << render_task_var_value(v, vars_context, host_name, stop_at_miss, owner, site)
           break if stop_at_miss && task_var_render_stops_at?(v, miss_signal, vars_context)
         end
         JSON::Any.new(rendered)
       when String
         # Untrusted text (a `!unsafe` scalar or module output handed on
-        # through vars: or a loop binding) is data, never a template.
-        return value if !(raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")) || UnsafeValues.verbatim?(raw)
+        # through vars: or a loop binding) is data, never a template. A
+        # binding-aware verdict first: a same-text twin in another task or
+        # file scope must not drop the mark, and an untagged declaration
+        # must still render (#2918).
+        unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
+          return value
+        end
+        if owner
+          return UnsafeValues.with_native_type(value) if UnsafeValues.unsafe_for?(owner, raw, site)
+        else
+          return value if UnsafeValues.verbatim?(raw)
+        end
 
         # A nested leaf of a container value registers itself as the value
         # being re-rendered (see VarSubstitutor.with_preparing_leaf), so a
         # fact read inside it lands at the LEAF's own declaration - issue
         # #1022's `params.files[0]` pointing at the list item, not the
         # `params:` key.
-        return VarSubstitutor.with_preparing_leaf(raw) do
+        rendered_value = VarSubstitutor.with_preparing_leaf(raw) do
           if native = evaluate_bare_mustache_preserving_type(raw, vars_context)
             native
           else
@@ -2407,6 +2421,10 @@ module Krikri
             parsed || VariableSubstitutor::Rerender.rendered_value(raw, rendered)
           end
         end
+        if (text = rendered_value.as_s?) && text != raw
+          UnsafeValues.mark_rendered_output(text)
+        end
+        rendered_value
       else
         value
       end
@@ -2959,7 +2977,7 @@ module Krikri
       # value must resolve to a 'list', not 'str'" - Ansible
       # resolves the ternary to the actual list and iterates it fine.
       if current && (raw = current.raw).is_a?(String) && (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")) &&
-         !VarSubstitutor.unsafe_root?(vars_context, template) && !UnsafeValues.unsafe_text?(raw)
+         !VarSubstitutor.unsafe_root?(vars_context, template) && !VarSubstitutor.verbatim_value?(vars_context, template, raw)
         # real tags every stored value with its DEFINING position and
         # templating that value is what reads the fact, so this re-render
         # of the referenced value's own text makes the fact read deprecate
@@ -4293,7 +4311,7 @@ module Krikri
       # effect it carries, exactly what the tag forbids. nil hands the
       # value to the plain substitution, which returns the registered
       # text untouched (issue #2908).
-      return nil if UnsafeValues.unsafe_text?(stripped_value)
+      return nil if UnsafeValues.verbatim?(stripped_value)
       expr = stripped_value[2..-3].strip
       # evaluate_structured is lenient about undefined names
       # (`undefined_var['key'] | list` yields []), so the strict check
@@ -4346,7 +4364,7 @@ module Krikri
       if raw.is_a?(String) && raw == OMIT_SENTINEL
         return omit_as_sentinel ? OMIT_SENTINEL : nil
       end
-      Krikri::NATIVE_TYPED_PREFIX + native_value.to_json
+      Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(native_value)
     end
 
     # Whether a whole-span template's rendered TEXT could be the text of a
@@ -4471,7 +4489,7 @@ module Krikri
     private def native_typed_msg_container(stripped_value : String) : JSON::Any?
       return nil unless stripped_value.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
       parsed = begin
-        JSON.parse(stripped_value[Krikri::NATIVE_TYPED_PREFIX.size..])
+        Krikri.decode_native_wire_json(stripped_value[Krikri::NATIVE_TYPED_PREFIX.size..])
       rescue JSON::ParseException
         return nil
       end
@@ -4496,7 +4514,7 @@ module Krikri
     # text around a `{{ }}` span stays mixed text) and re-encodes the
     # NATIVE_TYPED_PREFIX wire; non-string leaves pass through natively.
     private def render_debug_msg_container(substitutor : VarSubstitutor, node : JSON::Any) : String
-      Krikri::NATIVE_TYPED_PREFIX + render_json_container_leaves(substitutor, node).to_json
+      Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(render_json_container_leaves(substitutor, node))
     end
 
     # ansible's template finalizer drops any container member that is
@@ -4535,7 +4553,7 @@ module Krikri
     private def msg_leaf_rendered(substitutor : VarSubstitutor, raw : String) : JSON::Any
       # Same verbatim rule for a container element the author tagged
       # `!unsafe` (issue #2908).
-      return JSON::Any.new(raw) if UnsafeValues.unsafe_text?(raw)
+      return JSON::Any.new(raw) if UnsafeValues.verbatim?(raw)
       if VariableSubstitutor::Rerender.whole_span_top_level?(raw) &&
          (structured = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, VariableSubstitutor::Rerender.template_source(raw)))
         return structured
@@ -4574,7 +4592,7 @@ module Krikri
       end
       typed = rewrite_native_json_leaves(substitutor, parsed)
       return nil unless typed
-      Krikri::NATIVE_TYPED_PREFIX + typed.to_json
+      Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(typed)
     end
 
     # The NATIVE_TYPED_PREFIX-marked counterpart of
@@ -4649,14 +4667,14 @@ module Krikri
         # it anyway (the JSON text around it is not itself registered) -
         # so the leaf comes back untouched and the container keeps its
         # native type (issue #2908).
-        return JSON::Any.new(raw) if UnsafeValues.unsafe_text?(raw)
+        return JSON::Any.new(raw) if UnsafeValues.verbatim?(raw)
         stripped = raw.strip
         if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
           typed = native_typed_value(substitutor, stripped, omit_as_sentinel: true)
           return JSON::Any.new(OMIT_SENTINEL) if typed == OMIT_SENTINEL
           return nil unless typed && typed.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
           begin
-            JSON.parse(typed[Krikri::NATIVE_TYPED_PREFIX.size..])
+            Krikri.decode_native_wire_json(typed[Krikri::NATIVE_TYPED_PREFIX.size..])
           rescue JSON::ParseException
             nil
           end
@@ -4679,7 +4697,7 @@ module Krikri
           return JSON::Any.new(nil) if VariableSubstitutor::Rerender.zero_output_blank?(raw, rendered)
           if rendered.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
             begin
-              return JSON.parse(rendered[Krikri::NATIVE_TYPED_PREFIX.size..])
+              return Krikri.decode_native_wire_json(rendered[Krikri::NATIVE_TYPED_PREFIX.size..])
             rescue JSON::ParseException
               return nil
             end
@@ -7373,7 +7391,7 @@ module Krikri
           # exact-message match below, not this gate, is what keeps a
           # candidate from being mislabeled.
           next unless (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")) &&
-                      !UnsafeValues.unsafe_text?(raw)
+                      !UnsafeValues.verbatim?(raw)
           next if required_text && !whole_identifier_text?(raw, required_text)
           next if raw.includes?("lookup(") || raw.includes?("query(")
           origin = origins[key]?
@@ -7529,7 +7547,7 @@ module Krikri
         end
       when String
         return unless (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")) &&
-                      !UnsafeValues.unsafe_text?(raw)
+                      !UnsafeValues.verbatim?(raw)
         return if required_text && !whole_identifier_text?(raw, required_text)
         return if raw.includes?("lookup(") || raw.includes?("query(")
         begin

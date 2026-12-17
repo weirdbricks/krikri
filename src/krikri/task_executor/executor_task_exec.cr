@@ -75,7 +75,7 @@ module Krikri
 
           begin
             text = Vault.maybe_decrypt(File.read(path))
-            UnsafeValues.mark_yaml_text(text)
+            UnsafeValues.mark_yaml_text(text, path)
             parsed = YAML.parse(text)
             if hash = parsed.as_h?
               hash.each do |key, value|
@@ -2965,7 +2965,7 @@ module Krikri
         end
         JSON::Any.new(rendered_members)
       when String
-        return UnsafeValues.with_native_type(item) if UnsafeValues.unsafe_text?(raw)
+        return UnsafeValues.with_native_type(item) if UnsafeValues.verbatim?(raw)
         # A block-tag-only item (`"{% if x %}a{% else %}[]{% endif %}"`,
         # wangsha.ansible_role_lynis) is templated by Ansible like any
         # other loop-source string, so it must reach the renderer too.
@@ -4717,7 +4717,7 @@ module Krikri
         return JSON::Any.new(members)
       end
       if value.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-        if decoded = (JSON.parse(value[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
+        if decoded = (Krikri.decode_native_wire_json(value[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
           return decoded
         end
       end
@@ -5243,7 +5243,7 @@ module Krikri
         JSON::Any.new(nil)
       elsif raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
         begin
-          JSON.parse(raw[Krikri::NATIVE_TYPED_PREFIX.size..])
+          Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..])
         rescue JSON::ParseException
           JSON::Any.new(raw)
         end
