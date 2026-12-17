@@ -601,6 +601,22 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
     end
   end
 
+  it "does not replay the transaction probe for a plain-spec depsolve failure" do
+    # Issue #2973: a plain package spec marks nothing before resolve(), so
+    # the depsolve failure's results are [] without paying for a second
+    # solve; skipping it keeps an async dnf failure within its first poll
+    # tick on a real host.
+    with_failing_dnf_shim("", DEPSOLVE_STDERR, probe_results: ["Installed: bogus-1.noarch"]) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "curl", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(DEPSOLVE_MSG)
+      result["results"].as_a.must_equal([] of JSON::Any)
+    end
+  end
+
   it "leaves the failures key out of package:'s bare depsolve error (issue 989)" do
     with_failing_dnf_shim("", DEPSOLVE_STDERR) do
       result = PluginSpecHelper.run("package",

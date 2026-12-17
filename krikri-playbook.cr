@@ -371,10 +371,8 @@ if ARGV[0]? == "__async_run"
   # added below, so a shallow copy is equivalent to the round trip, and
   # the round trip's cost scales with the module's whole output.
   result_hash = result.as_h.dup
-  unless (captured_stderr = module_stderr.to_s).empty?
-    result_hash["stderr"] = JSON::Any.new(captured_stderr)
-    result_hash["stderr_lines"] = JSON.parse(Krikri::PluginHelpers::AnsibleSplitlines.split(captured_stderr).to_json)
-  end
+  Krikri::AsyncJobs.merge_module_stderr(result_hash, module_stderr.to_s,
+    preserve_lines: result_hash.has_key?("stderr_lines"))
   # ansible-core 2.19.11's finished poll read renders as the JSON
   # boolean true, not the integer 1 (live-verified).
   #

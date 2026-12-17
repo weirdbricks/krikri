@@ -417,6 +417,28 @@ module Krikri
         run_dnf_transaction_probe(config) || [] of String
       end
 
+      # A depsolve failure's `results` are only the entries the module had
+      # already marked before resolve() raised. Plain package specs mark
+      # silently, so the answer is [] without replaying the whole solve in
+      # a second interpreter; skipping that redundant solve also keeps a
+      # real host's async dnf failure inside its first poll tick instead of
+      # printing an extra ASYNC POLL line real never prints (issue #2973).
+      def dnf_depsolve_failure_results(names : Array(String)) : Array(String)
+        return [] of String if depsolve_results_provably_empty?(names)
+        dnf_transaction_probe_results(names)
+      end
+
+      private def depsolve_results_provably_empty?(names : Array(String)) : Bool
+        return false if true?(@params["update_only"]?)
+        return false if true?(@params["skip_broken"]?)
+        return false unless (@params["state"]? || "installed").in?("installed", "present", "latest")
+        names.all? { |name| !pre_resolve_result_spec?(name) }
+      end
+
+      private def pre_resolve_result_spec?(name : String) : Bool
+        name.starts_with?('@') || name.includes?("://") || name.ends_with?(".rpm") || name.includes?('/')
+      end
+
       # The transaction ansible's dnf module resolves for a REMOVAL, as its
       # own `results` entries ("Installed: <nevra>" for providers the
       # solver adds, "Removed: <nevra>" for everything it erases) - nil

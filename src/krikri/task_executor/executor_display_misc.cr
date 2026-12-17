@@ -1216,8 +1216,9 @@ module Krikri
         next if %w[started finished].includes?(key)
         merged[key] = value
       end
-      if (captured = module_stderr) && !captured.empty? && !status.as_h.has_key?("stderr")
-        merged["stderr"] = JSON::Any.new(captured)
+      if captured = module_stderr
+        AsyncJobs.merge_module_stderr(merged, captured,
+          preserve_lines: status.as_h.has_key?("stderr_lines"))
       end
       JSON::Any.new(merged)
     end

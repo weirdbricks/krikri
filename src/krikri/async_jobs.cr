@@ -1,5 +1,6 @@
 require "json"
 require "./ansible_config"
+require "./plugin_helpers/ansible_splitlines"
 # AsyncJobs#python_repr_string delegates the escaping to ResultDisplay, so
 # the dependency has to be declared here: ResultDisplay requires this file,
 # and an entry point that reaches async_jobs first (a spec requiring one
@@ -118,6 +119,23 @@ module Krikri
     def self.stderr_path(jid : String) : String
       raise InvalidJidError.new("invalid jid: #{jid}") unless valid_jid?(jid)
       File.join(dir, "#{jid}.err")
+    end
+
+    # ansible's async_wrapper folds a module process's captured stderr into
+    # the job result whenever the stream is non-empty (`if stderr:
+    # result['stderr'] = stderr`). The controller's as_result_dict derives
+    # `stderr_lines` from that text when the result carries no lines of its
+    # own; a result that already has lines keeps them. Shared by
+    # `__async_run`'s local job file, the remote poll wrapper and
+    # async_status's sidecar fold so the three paths cannot drift (issue
+    # #2973: the remote wrapper set `stderr` but left the wrapped base
+    # dict's empty `stderr_lines: []` in place).
+    def self.merge_module_stderr(result : Hash(String, JSON::Any), captured : String, *, preserve_lines : Bool) : Nil
+      return if captured.empty?
+      result["stderr"] = JSON::Any.new(captured)
+      return if preserve_lines
+      result["stderr_lines"] = JSON::Any.new(
+        PluginHelpers::AnsibleSplitlines.split(captured).map { |line| JSON::Any.new(line) })
     end
 
     # That sidecar's content, or nil when the job has none. Only a remote

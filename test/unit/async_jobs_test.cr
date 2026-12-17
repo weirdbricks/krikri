@@ -197,4 +197,24 @@ describe Krikri::AsyncJobs do
       FileUtils.rm_rf(home)
     end
   end
+
+  # Issue #2973: the remote async poll wrapper set the captured module
+  # stderr on the result but left the wrapped base dict's empty
+  # stderr_lines in place. All three fold sites share this helper, which
+  # derives lines the way real's as_result_dict does unless the result
+  # already carries its own.
+  it "merges captured module stderr and derives stderr_lines unless lines already exist" do
+    result = {} of String => JSON::Any
+    Krikri::AsyncJobs.merge_module_stderr(result, "", preserve_lines: false)
+    result.has_key?("stderr").must_equal(false)
+
+    Krikri::AsyncJobs.merge_module_stderr(result, "first\nsecond\n", preserve_lines: false)
+    result["stderr"].as_s.must_equal("first\nsecond\n")
+    result["stderr_lines"].as_a.map(&.as_s).must_equal(["first", "second"])
+
+    own = {"stderr_lines" => JSON.parse(%(["kept"]))} of String => JSON::Any
+    Krikri::AsyncJobs.merge_module_stderr(own, "captured\n", preserve_lines: true)
+    own["stderr"].as_s.must_equal("captured\n")
+    own["stderr_lines"].as_a.map(&.as_s).must_equal(["kept"])
+  end
 end

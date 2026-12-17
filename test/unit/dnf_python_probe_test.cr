@@ -84,4 +84,33 @@ describe "python-dnf interpreter probe" do
 
     stderr.starts_with?("#{DNF_PROBE_NOISE}\n").must_equal(true, stderr)
   end
+
+  # Issue #2973: real's AnsibleModule.__init__ runs _check_locale before the
+  # dnf module probes interpreters, so the probe child inherits a usable
+  # locale instead of the task's ungenerated LANG/LC_ALL. Without the
+  # fallback libdnf's own locale warning leaked onto the module's stderr.
+  it "runs the probe under a usable locale for dnf, yum and package" do
+    params_by_plugin = {
+      "dnf"     => {"name" => "foo", "state" => "present", "use_backend" => "dnf4"},
+      "yum"     => {"name" => "foo", "state" => "present"},
+      "package" => {"name" => "foo", "state" => "present", "use" => "dnf"},
+    }
+    vars_by_plugin = {
+      "dnf"     => {} of String => String,
+      "yum"     => {"ansible_pkg_mgr" => "dnf"},
+      "package" => {} of String => String,
+    }
+    params_by_plugin.each do |plugin, params|
+      dir = PluginSpecHelper.tmp_path("dnf-probe-locale-#{plugin}")
+      Dir.mkdir_p(dir)
+      shim = dnf_probe_script(dir, "locale-python",
+        "if [ \"$LC_ALL\" = \"zz_ZZ.UTF-8\" ]; then echo 'Failed to set locale, defaulting to C.UTF-8' >&2; fi\nexit 1")
+      env = {"LANG" => "zz_ZZ.UTF-8", "LC_ALL" => "zz_ZZ.UTF-8", "LANGUAGE" => "zz_ZZ.UTF-8"}
+      vars = vars_by_plugin[plugin].merge({"ansible_python_interpreter" => shim})
+
+      _, stderr = run_rpm_plugin(plugin, vars, params.merge({"_environment" => env.to_json}))
+
+      stderr.includes?("Failed to set locale").must_equal(false, "#{plugin}: #{stderr}")
+    end
+  end
 end

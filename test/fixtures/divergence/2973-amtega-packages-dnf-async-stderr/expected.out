@@ -1,0 +1,24 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Setup operating system packages with dnf] ********************************
+ASYNC FAILED on target: jid=None
+[ERROR]: Task failed: Module failed: Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: Setup operating system packages with dnf
+        ^ column 7
+
+failed: [target] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+...ignoring
+
+TASK [Report the async result's stderr] ****************************************
+ok: [target] => {
+    "msg": "{\"msg\": \"Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])\", \"stderr\": \"Traceback (most recent call last):\\n  File \\\"<string>\\\", line 1, in <module>\\n    import dnf\\n  File \\\"<WORK>/fakelibs/dnf/__init__.py\\\", line 7, in <module>\\n    raise ImportError(\\\"No module named 'dnf'\\\")\\nImportError: No module named 'dnf'\\nTraceback (most recent call last):\\n  File \\\"<string>\\\", line 1, in <module>\\n    import dnf\\n  File \\\"<WORK>/fakelibs/dnf/__init__.py\\\", line 7, in <module>\\n    raise ImportError(\\\"No module named 'dnf'\\\")\\nImportError: No module named 'dnf'\\n\", \"stderr_lines\": [\"Traceback (most recent call last):\", \"  File \\\"<string>\\\", line 1, in <module>\", \"    import dnf\", \"  File \\\"<WORK>/fakelibs/dnf/__init__.py\\\", line 7, in <module>\", \"    raise ImportError(\\\"No module named 'dnf'\\\")\", \"ImportError: No module named 'dnf'\", \"Traceback (most recent call last):\", \"  File \\\"<string>\\\", line 1, in <module>\", \"    import dnf\", \"  File \\\"<WORK>/fakelibs/dnf/__init__.py\\\", line 7, in <module>\", \"    raise ImportError(\\\"No module named 'dnf'\\\")\", \"ImportError: No module named 'dnf'\"]}"
+}
+
+PLAY RECAP *********************************************************************
+target                     : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

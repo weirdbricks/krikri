@@ -1628,7 +1628,7 @@ module Krikri
         # markosamuli.linuxbrew) - so it comes from the same marking
         # replay as every other entry of this shape.
         if depsolve_msg = depsolve_failure_msg(result[:stdout] + "\n" + result[:stderr])
-          return PluginResult.new(changed: false, failed: true, msg: depsolve_msg, results: dnf_transaction_probe_results(all_names), rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER)
+          return PluginResult.new(changed: false, failed: true, msg: depsolve_msg, results: dnf_depsolve_failure_results(all_names), rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER)
         end
         # A repo-metadata download failure (the repo's repomd.xml
         # 404s) matches none of the parse lines and used to reach the
@@ -2150,7 +2150,7 @@ module Krikri
           failed: true,
           msg: depsolve_msg,
           failures: failures,
-          results: dnf_transaction_probe_results(all_names),
+          results: dnf_depsolve_failure_results(all_names),
           rc: result[:exit_code],
           key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_FAILURE_ORDER
         )
