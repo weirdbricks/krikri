@@ -1226,6 +1226,12 @@ module Krikri
       if extended = vars_context["ansible_loop"]?
         ctx["ansible_loop"] ||= extended
       end
+      if loop_var_name = vars_context["ansible_loop_var"]?
+        ctx["ansible_loop_var"] ||= loop_var_name
+      end
+      if index_var_name = vars_context["ansible_index_var"]?
+        ctx["ansible_index_var"] ||= index_var_name
+      end
       ctx
     end
 
@@ -8217,10 +8223,10 @@ module Krikri
         # YAML keys may be quoted (`- "name": "x"` - JSON-style playbooks,
         # and ansible Origins the task level at the KEY's own start: the
         # opening quote's column when quoted, the first letter otherwise).
-        next unless (name_match = stripped.match(/\A-\s*(?:"name"|'name'|name)[ \t]*:[ \t]*(.+)\z/))
-        next unless name_line_matches?(lines, idx, name_match[1].strip, task.name)
-        col = line.index(/["']?name["']?[ \t]*:/)
-        return {idx, col + 1} if col && idx == task.source_line - 1 && task.source_line > 0
+        next unless (name_match = stripped.match(/\A-\s*("name"|'name'|name)[ \t]*:[ \t]*(.+)\z/))
+        next unless name_line_matches?(lines, idx, name_match[2].strip, task.name)
+        col = line.index(name_match[1])
+        return {idx, (col || 0) + 1} if col && idx == task.source_line - 1 && task.source_line > 0
         first = {idx, col + 1} if col && !first
       end
       first

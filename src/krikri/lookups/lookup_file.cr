@@ -2,6 +2,7 @@ require "json"
 require "../plugin_helpers/ansible_splitlines"
 require "./fileglob_resolver"
 require "../template_lookup_recursion"
+require "../template_search_path_loader"
 
 module Krikri
   module VariableSubstitutor
@@ -156,6 +157,22 @@ module Krikri
         "undefined"
       end
 
+      # Ansible's template lookup search path (plugins/lookup/template.py):
+      # the looked-up file's own directory first, then each
+      # ansible_search_path entry as `<p>/templates` and `<p>`.
+      private def template_lookup_loader(resolved_path : String) : TemplateSearchPathLoader
+        paths = [File.dirname(File.expand_path(resolved_path))]
+        if entries = @vars["ansible_search_path"]?.try(&.as_a?)
+          entries.each do |entry|
+            if dir = entry.as_s?
+              paths << File.join(dir, "templates")
+              paths << dir
+            end
+          end
+        end
+        TemplateSearchPathLoader.new(paths)
+      end
+
       private def lookup_template(parts : Array(String), kwargs : Array(String)) : String
         # lookup('template', path[, template_vars=dict(...)]) - renders
         # a local (controller-side) `.j2` file through the same Crinja
@@ -220,7 +237,11 @@ module Krikri
           # prepended to the real JSON and raised "invalid JSON input".
           template_content = strip_jinja2_config_directive(template_content)
 
-          renderer = render_vars.same?(@vars) ? jinja_renderer : JinjaRenderer.new(render_vars, @decode)
+          # A template lookup file can include/extend/import sibling
+          # templates; give the renderer the same search-path loader real
+          # ansible's template lookup builds (template dir first, then
+          # each ansible_search_path entry's templates/ and root).
+          renderer = JinjaRenderer.new(render_vars, @decode, template_lookup_loader(resolved_path))
           # Ansible's template lookup keeps the template's trailing newlines
           # (live-verified vs ansible-core 2.19.11: a file holding exactly
           # "plain text\n" yields "plain text\n", and a role's loop item
@@ -240,7 +261,7 @@ module Krikri
             # probe raises without rendering.
             VarSubstitutor.emit_template_source_hostvars_fact_deprecations(template_content, render_vars)
             fail_template_render_undefined(template_content, render_vars, resolved_path)
-            rendered = TemplateLookupRecursion.with_guard { renderer.render(template_content) }
+            rendered = TemplateLookupRecursion.with_guard { renderer.render_strict!(template_content) }
           ensure
             VarSubstitutor.pop_current_template_file
           end
@@ -257,6 +278,17 @@ module Krikri
           # the calling loop on that entry with
           # "The filter plugin 'ansible.builtin.indent' failed: ...".
           raise e
+        rescue e : KrikriJinja::TemplateError
+          # A template recursion (mutual-variable cycle, engine include
+          # cycle, or this lookup's own depth guard) is never a render gap
+          # this lookup may degrade to "undefined".
+          VariableSubstitutor::Rerender.re_raise_recursion(e)
+          # An unhandled engine render failure inside the looked-up file
+          # (for example a macro called without a required parameter:
+          # "parameter 'b' was not provided") is a hard task failure in
+          # real Ansible, carrying the template FILE as the innermost
+          # cause's Origin - not a lenient render gap.
+          raise template_lookup_render_error(e, resolved_path)
         rescue e
           # A template recursion (mutual-variable cycle, engine include
           # cycle, or this lookup's own depth guard) is never a render gap
@@ -264,6 +296,12 @@ module Krikri
           VariableSubstitutor::Rerender.re_raise_recursion(e)
           "undefined"
         end
+      end
+
+      private def template_lookup_render_error(error : KrikriJinja::TemplateError,
+                                               resolved_path : String?) : TemplateLookupRenderError
+        TemplateLookupRenderError.new(error.raw_message,
+          File.expand_path(resolved_path || ""))
       end
 
       # How many trailing newlines the rendered template still needs. Real's

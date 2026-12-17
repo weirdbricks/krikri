@@ -13,6 +13,7 @@ require "./aws_secret_lookup"
 require "./onepassword_lookup"
 require "./python_lookup_runner"
 require "./jinja_host_context"
+require "./template_search_path_loader"
 require "./vault"
 require "./unsafe_values"
 require "./variable_substitutor/filter_engine"
@@ -276,68 +277,99 @@ module Krikri
       names.uniq
     end
 
-    # Renders a nested template string against the calling template's own
-    # variables (its local scopes, then the lazy scope), plus *extra*.
-    private def self.render_nested(ctx : KrikriJinja::Context, source : String,
-                                   extra : Hash(String, AnyValue) = {} of String => AnyValue) : String
+    # Variables a nested template sees: the calling template's local
+    # scopes (then the lazy scope through the resolver), plus *extra*.
+    private def self.nested_variables(ctx : KrikriJinja::Context,
+                                      extra : Hash(String, AnyValue)) : Hash(String, AnyValue)
       variables = {} of String => AnyValue
       ctx.scopes.each { |scope| scope.each { |key, value| variables[key] = value } }
       extra.each { |key, value| variables[key] = value }
-      parsed = KrikriJinja::Parser.parse(source, KrikriJinja::LexerOptions.new(trim_blocks: true))
-      # A hostvars entry hands back the tagged fact value, so a nested
-      # template reading one (`lookup('template', ...)`) warns with the
-      # FILE as Origin (live-verified vs 2.21.6); emitted before the
-      # render so a later failure still prints it first.
+      variables
+    end
+
+    # Parses a nested template source and emits the hostvars fact
+    # deprecation with the FILE as Origin when it reads hostvars (before
+    # the render, so a later failure still prints it first).
+    private def self.nested_parsed(ctx : KrikriJinja::Context, source : String,
+                                   options : KrikriJinja::LexerOptions) : KrikriJinja::Nodes::TemplateNode
+      parsed = KrikriJinja::Parser.parse(source, options)
       if source.includes?("hostvars")
         VarSubstitutor.emit_template_hostvars_fact_deprecations(parsed, term_probe_vars(ctx))
       end
-      KrikriJinja.default_engine.render_parsed(
+      parsed
+    end
+
+    private def self.nested_engine(ctx : KrikriJinja::Context, options : KrikriJinja::LexerOptions,
+                                   loader : KrikriJinja::Loader?) : KrikriJinja::Engine
+      if loader
+        KrikriJinja.derive_engine(loader, options, ctx.undefined, ctx.host_context)
+      else
+        KrikriJinja.default_engine
+      end
+    end
+
+    # Renders a nested template string against the calling template's own
+    # variables (its local scopes, then the lazy scope), plus *extra*.
+    private def self.render_nested(ctx : KrikriJinja::Context, source : String,
+                                   extra : Hash(String, AnyValue) = {} of String => AnyValue,
+                                   loader : KrikriJinja::Loader? = nil) : String
+      variables = nested_variables(ctx, extra)
+      options = KrikriJinja::LexerOptions.new(trim_blocks: true)
+      parsed = nested_parsed(ctx, source, options)
+      nested_engine(ctx, options, loader).render_parsed(
         parsed, variables, resolver: ctx.resolver, undefined: ctx.undefined, host_context: ctx.host_context
       )
     end
 
-    # Real's template lookup hands back the render's NATIVE value when the
-    # whole file is a single Jinja expression (`{{ 1 + 1 }}` is the int 2,
-    # `{{ [1,2] }}` a list, `{{ true }}` a bool, `{{ none }}` None), and only
-    # a string result keeps a trailing newline (issue #2859). nil keeps the
-    # text render the caller already made - which is also what a template
-    # whose expression calls a lookup/query must use, since the strict probe
-    # and that render have ALREADY run the call.
-    private def self.template_native_value(ctx : KrikriJinja::Context, content : String,
-                                           extra : Hash(String, AnyValue)) : AnyValue?
-      return nil if content.includes?("lookup(") || content.includes?("query(")
-      return nil unless VariableSubstitutor::Rerender.whole_span_exact?(content)
-      native = render_nested_value(ctx, content, extra)
-      return nil unless native
-      raw = native.raw
-      # A lenient undefined keeps the pre-existing empty/string rendering;
-      # only a real typed value replaces the text.
-      return nil if raw.is_a?(String) || raw.is_a?(KrikriJinja::Markup) || raw.is_a?(KrikriJinja::Undefined)
-      native
-    end
-
-    # The NATIVE value of a template whose whole source is one `{{ expr }}`
-    # span: the expression is evaluated through the engine's typed evaluation
-    # (the same one every `{{ }}` span uses) instead of being stringified,
-    # which is what real's Jinja concat hands a one-output template back.
-    # nil when the span is not evaluable that way, so callers keep the text.
-    private def self.render_nested_value(ctx : KrikriJinja::Context, source : String,
-                                         extra : Hash(String, AnyValue) = {} of String => AnyValue) : AnyValue?
-      variables = {} of String => AnyValue
-      ctx.scopes.each { |scope| scope.each { |key, value| variables[key] = value } }
-      extra.each { |key, value| variables[key] = value }
-      inner = VariableSubstitutor::Rerender.template_source(source)[2..-3]
-      # Jinja's whitespace-control markers (`{{- x -}}`) sit inside the
-      # delimiters but are not part of the expression. Checked before
-      # stripping so a spaced unary minus (`{{ -1 }}`) survives.
-      inner = inner[1..] if inner.starts_with?('-') || inner.starts_with?('+')
-      inner = inner[0..-2] if inner.ends_with?('-') || inner.ends_with?('+')
-      parsed = KrikriJinja.default_engine.parsed_expression(inner.strip)
-      KrikriJinja.default_engine.evaluate_parsed(
+    # Like #render_nested, but keeps the render's NATIVE value when it
+    # emitted exactly one `{{ }}` chunk with no literal text (Ansible's
+    # native_concat rule, via the engine's render_parsed_value): a lookup
+    # of `{% set x = [1, 2] %}{{ x }}` returns the list, not its text.
+    private def self.render_nested_result(ctx : KrikriJinja::Context, source : String,
+                                          extra : Hash(String, AnyValue) = {} of String => AnyValue,
+                                          loader : KrikriJinja::Loader? = nil) : AnyValue
+      variables = nested_variables(ctx, extra)
+      options = KrikriJinja::LexerOptions.new(trim_blocks: true)
+      parsed = nested_parsed(ctx, source, options)
+      engine = nested_engine(ctx, options, loader)
+      # render_parsed_value captures chunks AFTER the engine finalize runs,
+      # and ansible's finalize maps a native None to the empty string - so a
+      # whole-template `{{ none }}` came back as "" (debug then printed an
+      # empty msg) where real's template lookup returns None (debug prints
+      # `{}`). Record the pre-finalize chunk values too; a single None chunk
+      # whose finalized text is "" is returned natively.
+      pre_chunks = [] of KrikriJinja::AnyValue
+      original_finalize = engine.finalize
+      engine.finalize = ->(value : KrikriJinja::AnyValue) {
+        pre_chunks << value
+        original_finalize ? original_finalize.call(value) : value
+      }
+      result = engine.render_parsed_value(
         parsed, variables, resolver: ctx.resolver, undefined: ctx.undefined, host_context: ctx.host_context
       )
-    rescue
-      nil
+      if result.raw.is_a?(String) && result.raw == "" && pre_chunks.size == 1 && pre_chunks[0].raw.nil?
+        return pre_chunks[0]
+      end
+      result
+    end
+
+    # Ansible's template lookup search path (plugins/lookup/template.py):
+    # the looked-up file's own directory first, then each
+    # ansible_search_path entry as `<p>/templates` and `<p>`. The default
+    # shared engine has no loader, so a template lookup using
+    # include/extends/import rendered an empty result instead of the file
+    # (WS-038/040/042/043/045/046).
+    private def self.template_lookup_loader(ctx : KrikriJinja::Context, resolved_path : String) : KrikriJinja::Loader
+      paths = [File.dirname(File.expand_path(resolved_path))]
+      if entries = term_probe_vars(ctx)["ansible_search_path"]?.try(&.as_a?)
+        entries.each do |entry|
+          if dir = entry.as_s?
+            paths << File.join(dir, "templates")
+            paths << dir
+          end
+        end
+      end
+      TemplateSearchPathLoader.new(paths)
     end
 
     # Ansible's listify_lookup_plugin_terms: every lookup TERM that is a
@@ -1118,13 +1150,16 @@ module Krikri
             raise TemplateRenderUndefinedError.new(message, resolved)
           end
         end
-        rendered = TemplateLookupRecursion.with_guard { render_nested(ctx, content, extra) }
+        result = TemplateLookupRecursion.with_guard { render_nested_result(ctx, content, extra, template_lookup_loader(ctx, resolved)) }
       ensure
         VarSubstitutor.pop_current_template_file
       end
-      if native = template_native_value(ctx, content, extra)
-        return native
-      end
+      # A native container/scalar (single output chunk, no literal text -
+      # including a {% set %} block's native value) returns as-is; only a
+      # string result keeps the source's trailing newlines and the
+      # zero-output None collapse.
+      rendered = result.raw.as?(String)
+      return result unless rendered
       missing = (content.size - content.rstrip('\n').size) - (rendered.size - rendered.rstrip('\n').size)
       rendered += "\n" * missing if !rendered.empty? && missing > 0
       # Ansible's template lookup yields None, not "", when the render
@@ -1168,6 +1203,15 @@ module Krikri
       # shapes those are - see Krikri.template_type_error_wording.
       if msg = Krikri.template_type_error_wording(ex.raw_message)
         raise Krikri::PythonLookupRunner::LookupError.new(msg)
+      end
+      # Any other render failure inside the looked-up file (for example a
+      # macro called without a required parameter: "parameter 'b' was not
+      # provided") is an unhandled engine TemplateError real lets unwind
+      # through the calling task's arg finalization, pointing the innermost
+      # cause at the template file. Only recursion errors keep their
+      # existing lenient path here (another branch owns surfacing them).
+      if template_path = resolved
+        raise TemplateLookupRenderError.new(ex.raw_message, File.expand_path(template_path))
       end
       AnyValue.new(nil)
     end

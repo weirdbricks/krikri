@@ -275,6 +275,25 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ missing_result is failed }}", vars, host_context: context).must_equal("False")
   end
 
+  # round 2 gap IT-022: ansible's failed/succeeded/changed/skipped tests
+  # require a MutableMapping result and raise the plugin-wrapped wording
+  # otherwise; an undefined/missing registered name still answers False.
+  it "raises on result-field tests given a non-mapping operand" do
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'x' is failed }}") }
+    ex.message.to_s.must_include(
+      "The test plugin 'ansible.builtin.failed' failed: The 'failed' test expects a dictionary"
+    )
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'x' is changed }}") }
+    ex.message.to_s.must_include(
+      "The test plugin 'ansible.builtin.changed' failed: The 'changed' test expects a dictionary"
+    )
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'x' is skipped }}") }
+    ex.message.to_s.must_include(
+      "The test plugin 'ansible.builtin.skipped' failed: The 'skipped' test expects a dictionary"
+    )
+    render("{{ missing_result is failed }}").must_equal("False")
+  end
+
   it "delegates the remaining Ansible filters to Krikri's own implementations" do
     vars = Hash(String, JSON::Any).new
     vars["nested"] = JSON.parse(%([["a", "b"], ["c"]]))

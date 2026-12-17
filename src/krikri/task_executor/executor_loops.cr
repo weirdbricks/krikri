@@ -2713,7 +2713,11 @@ module Krikri
             # "item" Ansible fails as undefined.
             vars_context["item"] = item unless loop_var
             vars_context[loop_var] = item if loop_var
-            vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
+            vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+            if index_var
+              vars_context[index_var] = JSON::Any.new(idx.to_i64)
+              vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+            end
             vars_context["ansible_loop"] = ansible_loop_vars(rendered_items, idx.to_i) if task.loop_extended?
 
             # A task-level vars: that references `item`
@@ -2760,7 +2764,7 @@ module Krikri
             # must always win over an inherited one for the
             # same key.
             task.vars.each do |key, raw_value|
-              next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var
+              next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
               next if loop_set_fact_keys.includes?(key) || set_fact_outranks_task_var?(host.name, key)
               vars_context[key] = raw_value
             end
@@ -3082,7 +3086,11 @@ module Krikri
         # Same loop_var-replaces-item rule as the one-at-a-time path above.
         vars_context["item"] = item unless loop_var
         vars_context[loop_var] = item if loop_var
-        vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
+        vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+        if index_var
+          vars_context[index_var] = JSON::Any.new(idx.to_i64)
+          vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+        end
         vars_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_extended?
 
         # Same per-item task.vars re-render the one-at-a-time path below
@@ -3099,7 +3107,7 @@ module Krikri
         # this item bound mirrors executor_loops's non-batched branch
         # (including its inherited-outer-item skip keys) exactly.
         task.vars.each do |key, raw_value|
-          next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var
+          next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
           next if set_fact_outranks_task_var?(host.name, key)
           vars_context[key] = raw_value
         end
@@ -3389,6 +3397,7 @@ module Krikri
       if loop_var = task.loop_var
         item_context[loop_var] = item
       end
+      item_context["ansible_loop_var"] = JSON::Any.new(task.loop_var || "item")
       item_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_extended?
       # loop_control.index_var is bound during execution -
       # a label referencing it (`label: "LBL-{{ i }}"`)
@@ -3397,6 +3406,7 @@ module Krikri
       # index).
       if index_var = task.index_var
         item_context[index_var] = JSON::Any.new(idx.to_i64)
+        item_context["ansible_index_var"] = JSON::Any.new(index_var)
       end
       # Re-apply the task's own `vars:` with this item bound, same as both
       # execution paths do (see aisbergg.beats' loop_control.label, which
@@ -3405,7 +3415,7 @@ module Krikri
       # loop_var real never binds `item`, so the task's own definition must
       # land here (issue #2201 above).
       task.vars.each do |key, raw_value|
-        next if (key == "item" && task.loop_var.nil?) || key == task.loop_var || key == task.index_var
+        next if (key == "item" && task.loop_var.nil?) || key == task.loop_var || key == task.index_var || key == "ansible_loop_var" || key == "ansible_index_var"
         next if set_fact_outranks_task_var?(host.name, key)
         item_context[key] = raw_value
       end
@@ -4089,10 +4099,14 @@ module Krikri
         # notify: referencing it would see the stale pre-loop value.
         vars_context["item"] = item unless loop_var
         vars_context[loop_var] = item if loop_var
-        vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
+        vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+        if index_var
+          vars_context[index_var] = JSON::Any.new(idx.to_i64)
+          vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+        end
         vars_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_extended?
         task.vars.each do |key, raw_value|
-          next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var
+          next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
           next if set_fact_outranks_task_var?(host.name, key)
           vars_context[key] = raw_value
         end

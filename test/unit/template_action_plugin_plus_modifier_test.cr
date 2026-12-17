@@ -106,4 +106,51 @@ describe Krikri::TemplateActionPlugin do
   ensure
     FileUtils.rm_rf(dir) if dir
   end
+
+  # round 2 gap BW-001/WS-025/WS-026: new krikri-jinja stores a set
+  # block's single output chunk natively; the template module writes the
+  # value's Python str() text (list repr "[1, 2]") and the type probe
+  # inside the template sees the native list, not a string.
+  it "writes a native set-tag container as its Python str() text" do
+    dir = PluginSpecHelper.tmp_path("native-set-container")
+    Dir.mkdir_p(dir)
+    {"container.j2" => "{% set x = [1, 2] %}{{ x }}",
+     "blockset.j2"  => "{% set x %}{{ [1, 2] }}{% endset %}{{ x is string }}:{{ x | length }}"}.each do |name, body|
+      path = File.join(dir, name)
+      File.write(path, body)
+      plugin = Krikri::TemplateActionPlugin.new(
+        {"src" => path, "dest" => File.join(dir, "#{name}.out")} of String => String,
+        {} of String => JSON::Any,
+        Krikri::Host.new("testhost")
+      )
+      result = plugin.execute
+      result.success?.must_equal(true)
+      expected = name == "container.j2" ? "[1, 2]" : "False:2"
+      result.modified_params.not_nil!["content"].must_equal(expected)
+    end
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  # round 2 gap WS-021: the text-level Jinja compat rewrites (TAG_IF_ELIF
+  # wrapping conditions with `| pytruthy`) must not touch a `{% raw %}`
+  # body - ansible emits raw bodies byte-for-byte verbatim.
+  it "keeps {% if %} tags inside a {% raw %} block verbatim" do
+    dir = PluginSpecHelper.tmp_path("raw-block-verbatim")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "raw.j2")
+    File.write(path, "pre\n{% raw %}\n{{ x }}\n{% if y %}z{% endif %}\n{% endraw %}\npost")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "raw.out")} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+    result.success?.must_equal(true)
+    result.modified_params.not_nil!["content"].must_equal(
+      "pre\n\n{{ x }}\n{% if y %}z{% endif %}\npost"
+    )
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
 end

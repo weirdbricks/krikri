@@ -677,6 +677,8 @@ module Krikri
       loaded.each do |loaded_task|
         loaded_task.vars[loop_var] = item_value
         loaded_task.vars[index_var] = index_value if index_var && index_value
+        loaded_task.vars["ansible_loop_var"] = JSON::Any.new(loop_var)
+        loaded_task.vars["ansible_index_var"] = JSON::Any.new(index_var) if index_var
       end
     end
 
@@ -1344,6 +1346,11 @@ module Krikri
             item_context[lv] = item
           else
             item_context["item"] = item
+          end
+          item_context["ansible_loop_var"] = JSON::Any.new(task.loop_var || "item")
+          if index_var = task.index_var
+            item_context[index_var] = JSON::Any.new(loop_index.to_i64)
+            item_context["ansible_index_var"] = JSON::Any.new(index_var)
           end
           item_context["ansible_loop"] = ansible_loop_vars(rendered_items, loop_index) if task.loop_extended?
           # task.vars (e.g. `__vars_file: "{{ role_path }}/vars/{{ item
@@ -3231,7 +3238,11 @@ module Krikri
           else
             vars_context["item"] = rendered_item
           end
-          vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
+          vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+          if index_var
+            vars_context[index_var] = JSON::Any.new(idx.to_i64)
+            vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+          end
           # A looped include's own vars: may depend on the loop item
           # (issue #483: a `vars: first_found` keyed on `item` gated the
           # include's `when:`, and every iteration skipped because `found`
@@ -4448,7 +4459,11 @@ module Krikri
           # under the custom name.
           vars_context["item"] = item unless loop_var
           vars_context[loop_var] = item if loop_var
-          vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
+          vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+          if index_var
+            vars_context[index_var] = JSON::Any.new(idx.to_i64)
+            vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+          end
           # Same per-iteration vars: re-render as the looped include_tasks
           # path above (issue #483): a looped include_role:'s own vars:
           # keyed on the loop item was stuck at the pre-loop render, so

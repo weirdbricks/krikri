@@ -6,6 +6,7 @@ require "../variable_substitutor"
 require "../python_filter_runner"
 require "../python_lookup_runner"
 require "../jinja_host_context"
+require "../template_search_path_loader"
 require "./jinja_var_resolver"
 require "./tuple_plus_rewrite"
 require "../krikri_jinja_filters"
@@ -44,7 +45,14 @@ module Krikri
       @render_chunk_texts : Array(String)?
       @render_node_output : String?
 
-      def initialize(@vars : Hash(String, JSON::Any), @decode : Bool = false)
+      # When set, renders through a derived engine carrying this loader so
+      # `{% include %}`/`{% extends %}`/`{% import %}` inside a template
+      # lookup file resolve against Ansible's template search path - the
+      # default shared engine has no loader (WS-038/040/042/043/045/046).
+      @loader : KrikriJinja::Loader?
+
+      def initialize(@vars : Hash(String, JSON::Any), @decode : Bool = false,
+                     @loader : KrikriJinja::Loader? = nil)
       end
 
       # True if *name* resolves as a filter on the shared engine, including
@@ -185,6 +193,17 @@ module Krikri
         texts.size == 1 && output == texts[0]
       end
 
+      # The shared default engine, or a derived copy carrying this
+      # renderer's template-loader (template lookup files can use
+      # include/extends/import).
+      private def render_engine : KrikriJinja::Engine
+        if loader = @loader
+          KrikriJinja.derive_engine(loader, jinja_options)
+        else
+          KrikriJinja.default_engine
+        end
+      end
+
       private def render_measured!(text : String) : String
         # The lazy variable scope is built once per renderer (@vars is
         # fixed for a renderer's lifetime) and shared with #evaluate_value!;
@@ -211,7 +230,7 @@ module Krikri
         # enter still trips its deprecation - see
         # VarSubstitutor.emit_template_frame_open_reads.
         VarSubstitutor.emit_template_frame_open_reads(template, @vars, jinja_resolver)
-        engine = KrikriJinja.default_engine
+        engine = render_engine
         if chunks = @render_chunks
           # A render! retry (unknown filter/test registered, then re-rendered)
           # re-enters render_measured! - the failed attempt's partial chunks

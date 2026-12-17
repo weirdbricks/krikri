@@ -136,6 +136,16 @@ module Krikri
       end
       notes[name] = " (#{github}#{OWN_SHARDS.includes?(name) ? "" : " fork"}#{suffix})"
     end
+    # A local `path:` override of one of our own shards (development
+    # checkout) carries no github/tag line in shard.yml; still annotate it
+    # with its repository and checked-out version so --version stays
+    # readable (and the own-shard pin is not silently blank).
+    OWN_SHARDS.each do |name|
+      next if notes.has_key?(name)
+      entry = RUNTIME_DEPENDENCY_VERSIONS.find { |(dep, _)| dep == name }
+      next unless entry
+      notes[name] = " (weirdbricks/#{name}, tag v#{entry[1]})"
+    end
     notes
   end
 
