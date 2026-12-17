@@ -1879,11 +1879,21 @@ module Krikri
     # under other options, and the mux would answer for a transport that
     # was never dialed.
     def self.connection_sig(identity_file : String?, extra_args : Array(String), password : String?, ssh_executable : String? = nil) : String
-      global_args = configured_ssh_args
-      return "" if identity_file.nil? && extra_args.empty? && password.nil? && ssh_executable.nil? && global_args.empty?
+      scoped_extra = connection_scope_args(extra_args)
+      scoped_global = connection_scope_args(configured_ssh_args)
+      return "" if identity_file.nil? && scoped_extra.empty? && password.nil? && ssh_executable.nil? && scoped_global.empty?
       digest = OpenSSL::Digest.new("SHA256")
-      digest.update("#{identity_file}\0#{extra_args.join('\u{1}')}\0#{password ? "1" : "0"}\0#{ssh_executable}\0#{global_args.join('\u{1}')}")
+      digest.update("#{identity_file}\0#{scoped_extra.join('\u{1}')}\0#{password ? "1" : "0"}\0#{ssh_executable}\0#{scoped_global.join('\u{1}')}")
       digest.final.hexstring[0, 16]
+    end
+
+    # Pseudo-tty flags are per-session, not connection options: ansible's ssh
+    # plugin creates its ControlPath from host/port/user and appends `-tt`
+    # only to the per-exec argv, so raw reuses the master gather_facts opened
+    # instead of dialing a new one whose first-contact known_hosts warning
+    # leaks into raw's stderr (issue #2984).
+    private def self.connection_scope_args(args : Array(String)) : Array(String)
+      args.reject { |arg| arg == "-T" || arg.matches?(/\A-t+\z/) }
     end
 
     # Get control socket path for connection pooling. *port* may be nil

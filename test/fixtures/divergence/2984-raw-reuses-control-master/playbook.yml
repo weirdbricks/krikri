@@ -1,0 +1,7 @@
+---
+# Issue #2984: raw opens a second ssh master and leaks the first-contact
+# known_hosts warning into the task result's stderr.
+- hosts: target
+  gather_facts: true
+  tasks:
+    - raw: exit 7

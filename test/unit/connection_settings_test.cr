@@ -287,6 +287,19 @@ describe Krikri::ConnectionSettings do
       Krikri::SSHManager.connection_sig(nil, [] of String, nil, "/opt/wrap/ssh")
         .must_equal(Krikri::SSHManager.connection_sig(nil, [] of String, nil, "/opt/wrap/ssh"))
     end
+
+    # Issue #2984: raw passes -tt per exec; ansible's control path is created
+    # from host/port/user and appends -tt to the command separately, so raw
+    # must ride the master gather_facts opened rather than start a second
+    # one (whose first-contact known_hosts warning would land in raw's stderr).
+    it "ignores per-session pseudo-tty flags" do
+      base = Krikri::SSHManager.connection_sig(nil, [] of String, nil)
+      Krikri::SSHManager.connection_sig(nil, ["-tt"], nil).must_equal(base)
+      Krikri::SSHManager.connection_sig(nil, ["-t"], nil).must_equal(base)
+      Krikri::SSHManager.connection_sig(nil, ["-T"], nil).must_equal(base)
+      Krikri::SSHManager.connection_sig(nil, ["-tt", "-o", "BatchMode=yes"], nil)
+        .must_equal(Krikri::SSHManager.connection_sig(nil, ["-o", "BatchMode=yes"], nil))
+    end
   end
 
   describe "split_ssh_args" do

@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""Stub ssh transport for this case: run the "remote" command locally.
+
+The divergence only exists on a non-local connection (see inventory.ini),
+and the corpus cannot provision a second host. Like 1771/2976, an ssh argv
+(options, then user@host, then the command) is parsed and the command is
+executed here. On top of that this stub models OpenSSH's first-contact
+known_hosts warning: the warning is printed to stderr the first time a
+given ControlPath is dialed, and not on later dials that ride the same
+multiplexed master. Real ssh prints it from the master's first dial, whose
+stderr a successful gather_facts task discards; a second master started by
+raw would print it into raw's own stderr.
+"""
+import os
+import sys
+
+args = sys.argv[1:]
+
+control_path = None
+port = None
+use_tty = False
+i = 0
+subsystem = False
+while i < len(args):
+    arg = args[i]
+    if arg == "-O":
+        # ControlMaster op (-O exit/check): nothing to run.
+        sys.exit(0)
+    if arg == "-o" and i + 1 < len(args):
+        opt = args[i + 1]
+        if opt.startswith("ControlPath="):
+            control_path = opt[len("ControlPath="):].strip('"')
+        i += 2
+        continue
+    if arg == "-p" and i + 1 < len(args):
+        port = args[i + 1]
+        i += 2
+        continue
+    if arg == "-s":
+        subsystem = True
+        i += 1
+        continue
+    if arg == "--":
+        i += 2
+        break
+    if arg.startswith("-"):
+        if len(arg) == 2 and arg in ("-i", "-l", "-L", "-R", "-D", "-w", "-b", "-c", "-E", "-e", "-F", "-I", "-J", "-m", "-P", "-Q", "-S", "-W", "-B"):
+            i += 2
+        else:
+            if arg in ("-t", "-tt"):
+                use_tty = True
+            i += 1
+        continue
+    i += 1
+    break
+
+if subsystem:
+    sys.exit(255)
+
+target = args[i - 1] if i > 0 else ""
+if "@" in target:
+    host = target.split("@", 1)[1]
+else:
+    host = target
+
+seen_path = os.path.join(os.getcwd(), ".fake-ssh-masters")
+seen = []
+if os.path.exists(seen_path):
+    with open(seen_path) as fh:
+        seen = [line.rstrip("\n") for line in fh]
+master_key = control_path if control_path is not None else "<none:%s>" % host
+if master_key not in seen:
+    with open(seen_path, "a") as fh:
+        fh.write(master_key + "\n")
+    addr = "[%s]:%s" % (host, port) if port and port != "22" else host
+    sys.stderr.write("Warning: Permanently added '%s' (ED25519) to the list of known hosts.\r\n" % addr)
+
+command = args[i:]
+
+if use_tty:
+    sys.stderr.write("Shared connection to %s closed.\r\n" % host)
+
+if not command:
+    sys.exit(0)
+
+if len(command) == 1:
+    os.execv("/bin/sh", ["/bin/sh", "-c", command[0]])
+
+os.execvp(command[0], command)
