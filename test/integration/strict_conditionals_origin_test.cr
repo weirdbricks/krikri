@@ -342,4 +342,43 @@ describe "strict conditional origin for compound expressions" do
     status.exit_code.must_equal(2)
     output.must_include("Conditional result (False) was derived from value of type 'int' at '#{playbook}:5:8'. Conditionals must have a boolean result.")
   end
+
+  # Issue #2980 (tomhesse.traefik): a bare when: written in outer parens
+  # still tests the variable's own value, so real labels its defining
+  # site (task-level vars here) instead of the when: token.
+  it "labels a parenthesized bare when: at the variable's defining position" do
+    status, output, playbook = run_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      tasks:
+        - name: gated
+          debug: msg="ran"
+          when: (_flag)
+          vars:
+            _flag: "{% if true %}yes{% endif %}"
+    YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("Conditional result (True) was derived from value of type 'str' at '#{playbook}:9:16'. Conditionals must have a boolean result.")
+    output.wont_include("#{playbook}:7:13'. Conditionals must have a boolean result.")
+  end
+
+  # The same outer-paren unwrap reaches the other bare-shaped origins the
+  # shared decorator resolves: a parenthesized default-pass-through.
+  it "labels a parenthesized default pass-through at the tested value's position" do
+    status, output, playbook = run_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        n: 0
+      tasks:
+        - debug: msg="ran"
+          when: (n | default(false))
+    YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("Conditional result (False) was derived from value of type 'int' at '#{playbook}:5:8'. Conditionals must have a boolean result.")
+  end
 end

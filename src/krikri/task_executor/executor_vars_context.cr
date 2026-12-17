@@ -9440,6 +9440,11 @@ module Krikri
       if (inner = whole_span_template_expression(raw))
         raw = inner
       end
+      # Real's data lineage looks through balanced outer parens: a bare
+      # variable spelled `when: (x)` still tests x's own value and is
+      # labeled with its defining site (live-verified vs 2.21.6, issue
+      # #2980 tomhesse.traefik).
+      raw = strip_chain_operand(raw)
       unless raw.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
         # ansible's `default` filter is a pass-through for a defined
         # variable, so the conditional's tested value keeps that
