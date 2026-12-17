@@ -591,7 +591,7 @@ module Krikri
       # "Install extra package.", round 84000: Ansible folded the
       # cache refresh's own changed: in here; this engine saw a present
       # name: param and never did, losing the changed: entirely).
-      no_effective_packages = (raw_name = name_or_pkg_param?).nil? || parse_package_names(raw_name).empty?
+      no_effective_packages = (raw_name = name_or_pkg_param?).nil? || parse_package_name_list(raw_name).empty?
       # upgrade: "no" is the argspec default spelled out - apt.py maps it to
       # None (`if p['upgrade'] == 'no': p['upgrade'] = None`), i.e. no upgrade
       upgrade_requested = (raw_upgrade = @params["upgrade"]?) && raw_upgrade != "no"
@@ -1086,7 +1086,7 @@ module Krikri
       end
 
       # Parse package names - handle both single string and comma-separated list
-      packages = parse_package_names(name_param)
+      packages = parse_package_name_list(name_param)
 
       # A `name:` KEY present but templating down to nothing - `name:
       # '{{ php_packages_extra }}'` with the var defaulting to `[]`
@@ -1221,60 +1221,6 @@ module Krikri
     # Ansible's apt module (`aliases: [package, pkg]`).
     private def name_or_pkg_param? : String?
       @params["name"]? || @params["package"]? || @params["pkg"]?
-    end
-
-    # Parse package names from parameter (handles comma-separated, single,
-    # or a JSON-array-shaped string).
-    private def parse_package_names(name_param : String) : Array(String)
-      # `name: "{{ packages_debian }}"` (konstruktoid-hardening's own
-      # "Debian family package installation" task) templates a *list*
-      # var through a plain `{{ }}` substitution - a whole-span
-      # container arg arrives as the double-quoted JSON
-      # VariableLookup#format_value serialized it to
-      # (`["acct","apparmor-profiles",...]`, see
-      # substitute_task_params's whole-single-span comment). Splitting
-      # that on "," (the plain comma-separated case below) left the
-      # brackets/quotes stuck to the first and last entries ("[acct",
-      # "wamerican]"), which apt then rejected outright as invalid
-      # package names. Detected here and parsed as real JSON instead.
-      #
-      # ONLY valid JSON, though - never a Python-repr repair pass. A
-      # value that merely LOOKS like a container (a literal
-      # `name: "['pkg1']"` string, or a `{% if %}...{% else %}
-      # ['pkg1']{% endif %}` block's rendered output) is a plain STRING
-      # in ansible-core - native typing requires the template's
-      # whole AST to be one output node wrapping one expression, so
-      # block-tag output is never re-parsed (live-verified vs
-      # ansible-playbook 2.19.11: `apt: name: "['probe-pkg-one',
-      # 'probe-pkg-two']"` fails with "No package(s) matching
-      # '['probe-pkg-one'' available" - Ansible comma-splits the
-      # repr-looking string into garbage names and fails looking them
-      # up, exactly what the plain comma-split below now produces,
-      # instead of the old single-quote repair that decomposed it into
-      # a real list and installed both packages). Found live
-      # benchmarking prometheus.prometheus.blackbox_exporter.
-      trimmed = name_param.strip
-      if trimmed.starts_with?('[') && trimmed.ends_with?(']')
-        parsed = begin
-          Array(String).from_json(trimmed)
-        rescue
-          nil
-        end
-        return parsed if parsed
-      end
-
-      # Split by comma and clean up whitespace. Empty segments are KEPT:
-      # Ansible treats each comma-split piece as a real package
-      # name and fails with "No package matching '' is available" for
-      # an empty one (live-verified in check mode for `name: ""`,
-      # leading `",probe-pkg-one"`, middle `"bash,,bash"` - with bash
-      # actually installed - and trailing `"bash,"`), so the old
-      # `.reject(&.empty?)` silently turned `name: ""` (inverse_inc.
-      # gitlab_buildpkg_tools's `name: "{{ lookup('env',
-      # 'DEB_PACKAGES_NAME') }}"` with the env var unset - the lookup
-      # correctly yields "") into "no packages, cache update only" and
-      # reported ok where Ansible fails the task.
-      name_param.split(",").map(&.strip)
     end
 
     # Ansible's apt module supports real apt's own `name=version`
@@ -1555,7 +1501,7 @@ module Krikri
       packages = expanded
 
       # An empty package name (from `name: ""` or an empty comma
-      # segment - parse_package_names keeps those now) is a hard failure
+      # segment - parse_package_name_list keeps those now) is a hard failure
       # in Ansible's apt module, same as any other name missing
       # from the cache: "No package matching '' is available"
       # (live-verified vs ansible-playbook 2.19.11 in check mode for

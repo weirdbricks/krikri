@@ -1,0 +1,17 @@
+
+PLAY [Install base packages (Ubuntu/Debian)] ***********************************
+
+TASK [Install base packages (Ubuntu/Debian)] ***********************************
+[ERROR]: Task failed: Module failed: No package(s) matching '['htop'' available
+Origin: <WORK>/playbook.yml:23:7
+
+21       - aptitude
+22   tasks:
+23     - name: Install base packages (Ubuntu/Debian)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package(s) matching '['htop'' available"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

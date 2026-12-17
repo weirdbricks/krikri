@@ -1,0 +1,26 @@
+---
+# Issue #2979: opsta.host_preparation's "Install base packages
+# (Ubuntu/Debian)" (tasks/packages.yml:44) concatenates the role's two
+# default lists with literal `{{ }} + {{ }}` inside a quoted scalar, so
+# ansible sees one plain string holding both Python reprs. package's
+# list-typed `name` splits it on commas, and the first token `['htop'`
+# carries a glob `[` so apt.py reports "No package(s) matching ...".
+# `state: latest` is the role's own; the failure happens in name
+# resolution before any install runs.
+- name: Install base packages (Ubuntu/Debian)
+  hosts: localhost
+  gather_facts: false
+  vars:
+    host_preparation_base_packages:
+      - htop
+      - iotop
+      - sysstat
+      - iftop
+    host_preparation_base_packages_ubuntu:
+      - python3-apt
+      - aptitude
+  tasks:
+    - name: Install base packages (Ubuntu/Debian)
+      ansible.builtin.package:
+        name: "{{ host_preparation_base_packages }} + {{ host_preparation_base_packages_ubuntu }}"
+        state: latest

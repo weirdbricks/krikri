@@ -128,6 +128,27 @@ describe "package:/apt wildcard name handling (issue 2338)" do
     end
   end
 
+  # Issue #2979 (opsta.host_preparation): a role that writes
+  # `name: "{{ list_a }} + {{ list_b }}"` hands ansible one plain string
+  # holding two Python reprs. check_type_list comma-splits it, so the
+  # first spec is `['krikri-fake-pkg'` (a glob bracket) and fails with
+  # the plural wording. A bracket-shaped string that is not valid JSON
+  # must still comma-split, matching apt.cr through the shared parser.
+  it "comma-splits a bracket-shaped non-JSON expression into raw package names" do
+    with_package_apt_glob_shims do |record, env|
+      result = PluginSpecHelper.run("package", {
+        "name"         => "['krikri-fake-pkg', 'krikri-fake-pkg2'] + ['krikri-fake-pkg3']",
+        "state"        => "present",
+        "use"          => "apt",
+        "_environment" => env,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("No package(s) matching '['krikri-fake-pkg'' available")
+      File.exists?(record).must_equal(false)
+    end
+  end
+
   # Real apt.py's main() strips a bare `*` from the name list for every
   # state but latest's upgrade-all path, leaving install()/remove() an
   # empty list - changed=false, never a glob over the whole archive.
