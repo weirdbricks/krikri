@@ -365,11 +365,17 @@ module Krikri
 
       STR_KEYS.each { |key| values[key] = @params[key] if param_given?(key) }
       BOOL_KEYS.each { |key| values[key] = true?(@params[key]?) ? "1" : "0" if param_given?(key) }
+      # Ansible's check_type_list is a plain Python str.split(",") - no
+      # trimming or dropping of empty elements - so surrounding whitespace
+      # (including a folded YAML scalar's trailing newline) survives into
+      # the joined value. That trailing newline matters beyond the file
+      # bytes: configparser rstrips values on read, so real Ansible keeps
+      # reporting changed on every rerun (issue #3006).
       LIST_KEYS.each do |key|
-        values[key] = @params[key].split(",").map(&.strip).reject(&.empty?).join(" ") if param_given?(key)
+        values[key] = @params[key].split(",", remove_empty: false).join(" ") if param_given?(key)
       end
       NEWLINE_LIST_KEYS.each do |key|
-        values[key] = @params[key].split(",").map(&.strip).reject(&.empty?).join("\n") if param_given?(key)
+        values[key] = @params[key].split(",", remove_empty: false).join("\n") if param_given?(key)
       end
 
       values.keys.sort!.map { |key| {key, values[key]} }
