@@ -2662,14 +2662,19 @@ module Krikri
       # item's result carries only the entries THAT iteration raised - the
       # read of a top-level fact while templating the item's args lands on
       # the item, which matters as soon as the registered results are
-      # printed or iterated (issue #1668, cameronbroe.nvm). One shared
-      # window covers the pass, so mark its size per iteration and slice
-      # the item's own entries back out after the pass.
+      # printed or iterated (issue #1668, cameronbroe.nvm). The batched
+      # path shares one window across the pass and slices each item's
+      # entries back out; the sequential path takes a fresh window per item
+      # so the item can be displayed before the next one starts.
       item_deprecation_ranges = Array(Tuple(Int32, Int32)?).new(rendered_items.size, nil)
-      ResultDisplay.begin_task_deprecation_capture
-      item_results = begin
-        if loop_batch_eligible?(task, host, exec_host, base_vars_context)
-          execute_looped_task_batched(task, host, base_vars_context, rendered_items, skipped_items, tagged_item_paths, item_deprecation_ranges)
+      state = LoopFinishState.new
+      label_base_context = task.loop_label ? (base_vars_context || build_vars_context(task, host)) : nil
+      batched = loop_batch_eligible?(task, host, exec_host, base_vars_context)
+      item_results = Array(JSON::Any?).new(rendered_items.size, nil)
+      ResultDisplay.begin_task_deprecation_capture if batched
+      begin
+        if batched
+          item_results = execute_looped_task_batched(task, host, base_vars_context, rendered_items, skipped_items, tagged_item_paths, item_deprecation_ranges)
         else
           # A running (not re-dup'd-from-base) vars_context
           # carries each iteration's ansible_facts forward
@@ -2693,7 +2698,8 @@ module Krikri
           loop_set_fact_keys = Set(String).new
           loop_var = task.loop_var
           index_var = task.index_var
-          rendered_items.map_with_index do |item, idx|
+          rendered_items.each_with_index do |item, idx|
+            ResultDisplay.begin_task_deprecation_capture
             item_deprecation_start = ResultDisplay.task_deprecation_capture_size
             vars_context = running_vars_context.dup
             VarSubstitutor.loop_item_fact_tagged_paths = (tagged_item_paths[idx]? || [] of Array(String))
@@ -2835,15 +2841,17 @@ module Krikri
                 true # execute_task_once re-evaluates and turns the raise into a real failed result
               end
               unless passes
-                skipped_items[idx] = SkippedLoopItem.new(item_label, @last_false_condition,
+                skipped = SkippedLoopItem.new(item_label, @last_false_condition,
                   ResultDisplay.result_deprecations_since(item_deprecation_start))
+                skipped_items[idx] = skipped
                 # This iteration's own clause reads (a fact, a tagged stored
                 # value) display ahead of its skip line, like every other
                 # item's blocks - real prints them from the item's
                 # DeferredWarningContext, before the line the item's skip
                 # produces (live-verified vs 2.21.6).
                 item_deprecation_ranges[idx] = {item_deprecation_start, ResultDisplay.task_deprecation_capture_size}
-                next nil
+                complete_sequential_loop_item(state, task, host, rendered_items, item, idx, nil, skipped, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, item_deprecations, label_base_context)
+                next
               end
             end
             # No check-mode gate here: real's per-item attempt
@@ -2881,8 +2889,10 @@ module Krikri
             # finish_looped_task in iteration order.
             if result.nil? && task.unavailable_module && python_module_source_for(task).nil?
               perform_skip(task, host, item_label, defer_stats: true, defer_display: true, item: item, vars_context: vars_context)
-              skipped_items[idx] = SkippedLoopItem.new(item_label, nil)
-              next nil
+              skipped = SkippedLoopItem.new(item_label, nil)
+              skipped_items[idx] = skipped
+              complete_sequential_loop_item(state, task, host, rendered_items, item, idx, nil, skipped, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, item_deprecations, label_base_context)
+              next
             end
             if result && (facts = result["ansible_facts"]?) && (facts_hash = facts.as_h?)
               set_fact_result = task.module_name.ends_with?("set_fact")
@@ -2891,7 +2901,8 @@ module Krikri
                 loop_set_fact_keys << key if set_fact_result
               end
             end
-            result
+            item_results[idx] = result
+            complete_sequential_loop_item(state, task, host, rendered_items, item, idx, result, nil, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, item_deprecations, label_base_context)
           end
         end
       rescue ex : Exception
@@ -2906,8 +2917,10 @@ module Krikri
         item_deprecations.concat(ResultDisplay.take_task_deprecation_capture)
       end
 
-      attach_looped_item_result_deprecations(item_results, item_deprecation_ranges, item_deprecations)
-      finish_looped_task(task, host, rendered_items, item_results, fact_hosts, base_vars_context, delegate_hosts, skipped_items, tagged_item_paths, item_deprecations, item_deprecation_ranges)
+      if batched
+        attach_looped_item_result_deprecations(item_results, item_deprecation_ranges, item_deprecations)
+      end
+      finish_looped_task(task, host, rendered_items, item_results, fact_hosts, base_vars_context, delegate_hosts, skipped_items, tagged_item_paths, item_deprecations, item_deprecation_ranges, state, !batched, label_base_context)
     end
 
     # Files each iteration's own controller-side deprecation entries on that
@@ -2938,6 +2951,24 @@ module Krikri
       lower = Math.min(range[0], upper)
       return nil if lower >= upper
       pending[lower...upper]
+    end
+
+    # Closes THIS item's own deprecation window and displays the item
+    # immediately (ansible emits the item result before starting the next
+    # iteration), then attaches the held blocks to the item's result so a
+    # later task reading the registered aggregate still sees them.
+    private def complete_sequential_loop_item(state : LoopFinishState, task : Task, host : Host, loop_items : Array(JSON::Any),
+                                              item : JSON::Any, idx : Int32, result : JSON::Any?, skipped : SkippedLoopItem?,
+                                              fact_hosts : Array(Host), base_vars_context : Hash(String, JSON::Any),
+                                              delegate_hosts : Array(Host), tagged_item_paths : Array(Array(Array(String))),
+                                              item_deprecations : Array(ResultDisplay::PendingDeprecation),
+                                              label_base_context : Hash(String, JSON::Any)?) : Nil
+      pending = ResultDisplay.take_task_deprecation_capture
+      item_deprecations.concat(pending)
+      if result
+        ResultDisplay.attach_result_deprecations(result, ResultDisplay.result_deprecations_in_range(pending, 0, pending.size))
+      end
+      process_looped_item(state, task, host, loop_items, item, idx, result, skipped, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, pending, label_base_context)
     end
 
     # Whether execute_looped_task can send every surviving item through
@@ -3253,6 +3284,22 @@ module Krikri
     # iterates carry them too (issue #2360).
     private record SkippedLoopItem, label : String, false_condition : String?, deprecations : Array(JSON::Any) = [] of JSON::Any
 
+    # Per-loop bookkeeping accumulated as each item displays. Ansible emits
+    # each item's result callback immediately after that item runs, so the
+    # one-at-a-time path fills this during execution while the batched path
+    # (whose items all complete together) fills it in finish_looped_task.
+    private class LoopFinishState
+      getter results = [] of JSON::Any
+      property? any_changed = false
+      property? any_failed = false
+      property? any_unreachable = false
+      property? any_when_failed = false
+      property? any_pre_keyword_failure = false
+      property? any_post_templating_failure = false
+      property? any_unresolved_ignore_errors = false
+      property executed_count = 0
+    end
+
     # The INJECT_FACTS_AS_VARS block ansible prints while it LABELS a loop
     # item whose bound value IS a deprecated fact's own value (live-verified
     # against 2.21.6, issue #1221). A loop_control.label is rendered as its
@@ -3398,57 +3445,278 @@ module Krikri
       JSON::Any.new(aggregate.merge({"results" => JSON::Any.new(censored)}))
     end
 
+    # One loop item's display and result-entry construction. The
+    # one-at-a-time path calls this right after an item completes so the
+    # item's result line lands before the next item's own output (ansible's
+    # _run_loop sends each item callback as it finishes); the batched path
+    # calls it once the shared round trip has finished.
+    private def process_looped_item(state : LoopFinishState, task : Task, host : Host, loop_items : Array(JSON::Any), item : JSON::Any, idx : Int32, result : JSON::Any?, skipped : SkippedLoopItem?, fact_hosts : Array(Host)?, base_vars_context : Hash(String, JSON::Any)?, delegate_hosts : Array(Host)?, tagged_item_paths : Array(Array(Array(String)))?, held : Array(ResultDisplay::PendingDeprecation), label_base_context : Hash(String, JSON::Any)?) : Nil
+      unless held.empty?
+        ResultDisplay.defer_captured_deprecations_for_display(held)
+      end
+      # ansible labels the item AFTER it ran, by templating the loop
+      # variable's own NAME (or loop_control.label) as a fresh template -
+      # reading an item that IS a deprecated fact's own value trips the
+      # deprecation there, so this block lands after the item's when:/args
+      # blocks and before its line. See #emit_loop_item_label_fact_deprecation.
+      # A when:-skipped item is labelled only while real DISPLAYS its
+      # result, so a skip whose export died (see
+      # ResultDisplay.skip_result_displayed?) never gets this block - the
+      # shared verdict is asked once here and reused by the line below
+      # (issue #2384). An executed item always displays.
+      item_displayed = skipped.nil? || Krikri::ResultDisplay.skip_result_displayed?(task, item_level: true, vars_context: base_vars_context)
+      if item_displayed
+        emit_loop_item_label_fact_deprecation(task, loop_item_tagged_paths(task, host, idx, tagged_item_paths), label_base_context || base_vars_context || {} of String => JSON::Any)
+      end
+      # A per-item `when:`-false iteration prints in iteration order so the
+      # "skipping:" line interleaves with the executed items exactly as
+      # Ansible does.
+      if skipped
+        # Real shows the held blocks ahead of the skip line (see
+        # perform_skip's own replay for the solo path).
+        ResultDisplay.flush_task_deprecation_capture_for_display
+        connection_host = host.name
+        shown = skipped_loop_item_censored_label(task, base_vars_context) || skipped.label
+        item_no_log = task.no_log_raw_truthy? || resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
+        base_vars_context.try { |vars| warn_skipped_no_log(task, vars) }
+        # Same module-keyed -v dump rule the skipped-block printer uses
+        # (see skipped_loop_item_suffix_for): debug shows the short
+        # {false_condition, item} dump, everything else the full cleaned
+        # per-item skip result (live-verified vs 2.19.11).
+        # Under the oneline stdout callback the per-item skip lines are
+        # not rendered at all - the loop's single aggregate line carries
+        # the skipped items in its results array. Real's callback also
+        # prints nothing when exporting the item result raises (the
+        # `displayed` verdict above, issue #2378).
+        unless Krikri::Oneline.enabled? || !item_displayed
+          puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx, no_log: item_no_log)}".colorize(:cyan)
+        end
+        # Real records EVERY iterated item in the registered `results`,
+        # the when:-false ones included - dropping them left a later
+        # `loop: "{{ registered.results }}"` iterating an empty list and
+        # printing a single bare `skipping:` where Ansible prints one line
+        # per skipped item (konstruktoid.hardening's audit loop over an
+        # earlier all-skipped loop's results).
+        state.results << JSON::Any.new(loop_item_skip_result(task, item, idx, skipped.false_condition, skipped.deprecations))
+        return
+      end
+
+      unless result
+        # Nothing to display for this item (its skip line already
+        # printed): do not leak the held blocks into a later item.
+        ResultDisplay.flush_task_deprecation_capture_for_display
+        return
+      end
+
+      # A looped until: item's retry lines belong to THIS item's output:
+      # ansible's retry callback fires while the item runs and the item's
+      # result is displayed right after its last attempt, so the lines sit
+      # between the item's own attempts and its status line - not every
+      # item's attempt lines packed ahead of every item's result, which is
+      # what printing them inline (before this in-order display) produced.
+      if result_hash = result.as_h?
+        result_hash.delete("_ansible_retry_lines").try(&.as_a?).try &.each do |line|
+          puts line.as_s? || line.to_s
+        end
+      end
+
+      # loop_control.label renders against this item, so it needs a
+      # context carrying it - this method is handed only the results.
+      # No label configured -> no context needed at all.
+      item_label = loop_item_display_label(task, item, idx, loop_items, label_base_context, host)
+
+      # A plugin can voluntarily skip a single loop item by returning
+      # "skipped": true itself (unarchive's creates:-already-exists
+      # check being the canonical case) - the single-task path has
+      # always honored that, but this looped path treated such a
+      # result as a normal execution: it printed "ok:", counted in
+      # ok=/changed=, and even fed merge_ansible_facts. Ansible
+      # instead prints each individually-skipped item as its own
+      # "skipping: [host] => (item=...)" line (cyan) and leaves it out
+      # of the executed set entirely - only the items that actually
+      # ran decide the task's ok=/changed= recap bucket. Found via
+      # jahrik.nerd_fonts round 813005 plus a live repro against
+      # ansible-playbook (ansible-core 2.19).
+      if result["skipped"]?.try(&.as_bool) || false
+        # Real displays a result's captured deprecations with that
+        # result, ahead of its own status line - a check-mode-skipped
+        # item's args/label reads included (the module skip happens
+        # after arg finalization). This branch prints the skip line
+        # inline instead of going through display_result, which owns
+        # that flush for executed items. The item's module warnings come
+        # first, like every other result display path (see
+        # ResultDisplay.emit_result_warnings).
+        ResultDisplay.emit_result_warnings(result)
+        ResultDisplay.flush_task_deprecation_capture_for_display
+        connection_host = host.name
+        # no_log censors the loop item on the skipping line too (Ansible prints `(item=(censored due to no_log))` - the item
+        # can itself be the secret)
+        item_no_log = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
+        item_shown = item_no_log ? "(censored due to no_log)" : item_label
+        unless Krikri::Oneline.enabled?
+          puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_var, module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
+        end
+      else
+        state.executed_count += 1
+        merge_ansible_facts(fact_hosts.try(&.[idx]) || host, result, task.module_name.ends_with?("set_fact"), task)
+
+        changed = Krikri.result_changed_flag(result)
+        failed = Krikri.result_failed_flag(result)
+        state.any_changed = true if changed
+        state.any_failed = true if failed
+        state.any_unreachable = true if unreachable_task_result?(result)
+        state.any_when_failed = true if failed && result["_ansible_task_error_msg_only"]?.try(&.as_bool) == true
+        if failed
+          state.any_unresolved_ignore_errors = true if Krikri.unresolved_ignore_errors_result?(result)
+          if pre_keyword_failure_result?(result)
+            state.any_pre_keyword_failure = true
+          else
+            state.any_post_templating_failure = true
+          end
+        end
+
+        item_delegate = delegate_hosts.try(&.[idx])
+        delegate_target = item_delegate && item_delegate != host ? item_delegate.name : nil
+
+        # An SSH-level unreachable loop item displays as ansible's own
+        # per-item `failed:` line (the result carries no `failed` flag,
+        # so the generic display below used to show it as bare `ok:` -
+        # issue #275's looped unreachable-delegate repro). Real instead
+        # prints the item's [ERROR]/"Task failed." connection block
+        # right before its `failed:` line (identical repeats dedup at
+        # Display level, so a whole loop against one dead delegate shows
+        # the block once); the msg is the task-level error brief + the
+        # ssh transport's own error, never the "Failed to upload ..."
+        # framing this engine's dispatch produces, because ansible's
+        # exception there is raised by the ssh connection plugin.
+        # The msg names the connection host ansible actually dialled -
+        # the DELEGATE's own ansible_host (issue #1688: for a local
+        # origin delegating to an ssh host, real's msg names the
+        # delegate's 192.0.2.x, never the origin's inventory name) - so
+        # a delegated item composes it off the delegate host, the same
+        # host the dispatch itself resolved.
+        # The block's shape: one plain segment for a DELEGATED item
+        # whatever the ORIGIN host's own connection is (issue #1688,
+        # live-verified vs 2.21.6 - same rule the non-looped
+        # report_unreachable path already follows, issue #650), and the
+        # chain shape only for a non-delegated item on a local origin
+        # (see loop_unreachable_error_node for real's two shapes).
+        if unreachable_task_result?(result) && !Krikri::Oneline.enabled?
+          # A censored item keeps the same lines with the transport's
+          # text and the item's payload hidden (live-verified vs 2.21.6,
+          # issue #2970).
+          item_censored = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
+          msg_host = delegate_target && item_delegate ? item_delegate : host
+          unreachable_msg = item_censored ? "Task failed: Failed to connect to the host via ssh: <error censored due to no log>" : unreachable_loop_item_msg(result, base_vars_context, msg_host)
+          if result_h = result.as_h?
+            # ansible's converted item result carries no transport
+            # stderr and no module invocation (the module never ran);
+            # the exception placeholder is what real's aggregate fatal
+            # shows per entry.
+            result_h.delete("stderr")
+            result_h.delete("invocation")
+            result_h["msg"] = JSON::Any.new(unreachable_msg)
+            result_h["exception"] = JSON::Any.new("(traceback unavailable)")
+          end
+          ResultDisplay.flush_task_deprecation_capture_for_display
+          ErrorBlock.emit(ResultDisplay.loop_unreachable_error_node(
+            unreachable_msg,
+            ResultDisplay.error_origin_context(task),
+            local_origin: delegate_target.nil? && PluginManager.local_connection?(host, base_vars_context || {} of String => JSON::Any),
+          ))
+          host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
+          dump = JSON::Any.new({
+            "ansible_loop_var" => JSON::Any.new(task.loop_var || "item"),
+            "changed"          => JSON::Any.new(changed),
+            "msg"              => JSON::Any.new(unreachable_msg),
+            "unreachable"      => JSON::Any.new(true),
+          })
+          append_loop_item_bindings(task, dump.as_h, item, idx)
+          # Real's per-item dump strips the exception the block above
+          # already displayed (only the aggregate fatal's own results
+          # array keeps it).
+          display_dump = JSON::Any.new(dump.as_h.reject("exception"))
+          if item_censored
+            puts %(failed: [#{host_label}] (item=(censored due to no_log)) => {"censored": #{ResultDisplay::NO_LOG_CENSORED_MESSAGE.to_json}, "changed": false}).colorize(:red)
+            state.results << censored_unreachable_entry
+            return
+          end
+          puts "failed: [#{host_label}] (item=#{item_label}) => #{ResultDisplay.python_json_dump(display_dump)}".colorize(:red)
+          result_hash = unreachable_loop_entry(dump)
+          # The iteration's own DeferredWarningContext rides the aggregate
+          # even though the item line above strips it: real's results array
+          # keeps the blocks the delegate/label reads raised (issue #2438's
+          # `fatal: ... UNREACHABLE!` payload, live-verified against
+          # 2.21.6).
+          unless held.empty?
+            ResultDisplay.attach_result_deprecations(
+              result_hash, ResultDisplay.result_deprecations_in_range(held, 0, held.size))
+          end
+          state.results << result_hash
+          return
+        end
+
+        # A when:-evaluation failure's [ERROR] chain prints immediately
+        # before THIS item's failed line, once per failing item
+        # (ansible interleaves block and failed line per item,
+        # live-verified vs 2.19.11: two failing items each print their
+        # own block - the per-item lineage origin in the msg makes the
+        # texts distinct, so the chain's Display-level dedup only
+        # collapses identical repeats). The looped paths defer the
+        # emission here from their catch sites (a solo task emits at
+        # its own catch, before its fatal line); the msg is already
+        # decorated with the failing item's own origin, so the chain
+        # re-uses it verbatim.
+        #
+        # The result's own marker decides, not the msg's wording: an
+        # ACTION's conditional-shaped failure (assert:'s `that:` syntax
+        # error) carries the same wording but was never a when:
+        # evaluation, and real prints only the action's own chain for
+        # it (issue #1645, standardtech_bot.substrate_deployer). That
+        # second block went unnoticed while the task had no `when:` of
+        # its own - both texts then pinned the same Origin and
+        # Display's dedup dropped the repeat - and printed as a bogus
+        # duplicate under any `when:`, the role's import_tasks: line
+        # included.
+        if failed && result["_ansible_when_error_emitted"]?.try(&.as_bool?) == true &&
+           (fail_msg = result["msg"]?.try(&.as_s?))
+          ResultDisplay.flush_task_deprecation_capture_for_display
+          emit_when_error_chain(task, fail_msg, host, loop_item: item, loop_index: idx,
+            cause_text: result["_ansible_conditional_cause"]?.try(&.as_s?))
+        end
+        # A batch-prepared (or solo) finalization failure carries its
+        # [ERROR] chain block stashed on the result (see
+        # stash_finalization_error_block) - print it in iteration order,
+        # just before this item's failed line, where Ansible puts it.
+        TaskExecutor.flush_deferred_finalization_error_block(result)
+        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, base_vars_context), item_label: item_label, ignore_errors: resolve_failure_ignore_errors(task, result, base_vars_context), no_log: resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host), module_name: task.module_name, delegate_target: delegate_target, source_task: task, loop_item: item, loop_var_name: task.loop_var, loop_index_var: task.index_var, loop_index: idx)
+      end
+
+      result_hash = result.as_h.dup
+      # Each failed item keeps its own exception placeholder in results[].
+      backfill_failure_exception(result_hash, suppress: result_hash.has_key?("_ansible_no_exception_backfill"))
+      # Same private-key strip register_result does - a looped task's
+      # per-item results land in the registered aggregate, and
+      # Ansible never exposes `_ansible_*` keys there.
+      result_hash.reject! { |key, _| key.starts_with?("_ansible_") }
+      # Ansible's as_result_dict derives stdout_lines/stderr_lines for
+      # every result carrying stdout/stderr, per ITEM as well as solo (a
+      # looped pause item registers `..., user_input, stdout_lines,
+      # stderr_lines`), and appends them after the plugin's own keys -
+      # which is why this runs BEFORE the bindings are added, leaving
+      # normalize!'s loop-item restack to move ansible_loop_var/item
+      # ahead of the payload and the derived lines last (issue #2657).
+      result_hash = with_command_lines_augmented(JSON::Any.new(result_hash)).as_h
+      append_loop_item_bindings(task, result_hash, item, idx)
+      state.results << JSON::Any.new(result_hash)
+    end
+
     # Shared aggregation for a completed loop's per-item results (used by
     # both the batched and one-at-a-time paths) so register:/notify:/
     # stats/halt bookkeeping stays byte-identical regardless of which
     # transport produced the results.
-    private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, tagged_item_paths : Array(Array(Array(String)))? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation, item_deprecation_ranges : Array(Tuple(Int32, Int32)?) = [] of Tuple(Int32, Int32)?) : Nil
-      results = [] of JSON::Any
-      any_changed = false
-      any_failed = false
-      any_unreachable = false
-      # True when at least one executed item failed at the TASK level (a
-      # when:-evaluation failure routed through when_error_result, whose
-      # marker ResultDisplay consumes) rather than at the module level -
-      # Ansible 2.19.11 prints the aggregate fatal for that shape only:
-      # module item failures show per-item lines with no trailing fatal,
-      # and the aggregate itself is module-keyed too (same debug-family
-      # rule as the fatal dump in when_error_result): a when-failed item
-      # on a debug: ends with
-      # `fatal: [host]: FAILED! => {"msg": "One or more items failed"}`
-      # while every other module's when-failed item shows the full
-      # per-item dump and NO trailing fatal (live-verified vs 2.19.11
-      # across debug/fail/file).
-      any_when_failed = false
-      # Whether any failed item is a pre-post-validation failure (a
-      # `when:`/loop-source raise) and whether any failed item is not.
-      # ansible ORs ignore_errors: across the loop's item results, and a
-      # pre-keyword item's share of that is only ever its literal boolean
-      # form (see Task#ignore_errors_before_keyword_templating?).
-      any_pre_keyword_failure = false
-      any_post_templating_failure = false
-      any_unresolved_ignore_errors = false
-
-      executed_count = 0
-      # The base context (everything except the per-item bindings) is
-      # host- and task-level and cannot change between loop items - the
-      # tiered merge + hostvars/groups + magic vars this builds is the
-      # single most expensive call in the engine, so build it ONCE here
-      # and shallow-copy per item (key assignment on the copy), not once
-      # per item. Tradeoff, documented: a looped set_fact:'s mid-loop
-      # fact changes are not reflected in a LATER item's loop_control.
-      # label - display-only, and consistent with this file's established
-      # "first host" precedent for banner rendering.
-      # Reuse the caller's own context (built just before the loop ran)
-      # instead of rebuilding it here, and skip the per-item copies
-      # entirely when the task has no loop_control.label - item_label_for
-      # falls straight through to item_display unless a label is
-      # configured, so the context was pure waste in the common case.
-      # Tradeoff, documented: a looped set_fact:'s mid-loop fact changes
-      # are not reflected in a LATER item's loop_control.label -
-      # display-only, and consistent with this file's established "first
-      # host" precedent for banner rendering.
-      label_base_context = task.loop_label ? (base_vars_context || build_vars_context(task, host)) : nil
+    private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, tagged_item_paths : Array(Array(Array(String)))? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation, item_deprecation_ranges : Array(Tuple(Int32, Int32)?) = [] of Tuple(Int32, Int32)?, state : LoopFinishState = LoopFinishState.new, items_already_processed : Bool = false, label_base_context : Hash(String, JSON::Any)? = nil) : Nil
+      label_base_context ||= task.loop_label ? (base_vars_context || build_vars_context(task, host)) : nil
       # The blocks each iteration raised (see execute_looped_task's capture
       # window) display with THAT item's own result, after its module
       # warnings - real runs every iteration in its own
@@ -3458,269 +3726,21 @@ module Krikri
       # (issue #2438); the block a later item merely repeats still collapses
       # into the earlier one through the run-wide dedupe.
       all_item_deprecations = item_deprecations
-      loop_items.each_with_index do |item, idx|
-        if held = loop_item_held_deprecations(all_item_deprecations, item_deprecation_ranges, idx)
-          ResultDisplay.defer_captured_deprecations_for_display(held)
+      unless items_already_processed
+        loop_items.each_with_index do |item, idx|
+          held = loop_item_held_deprecations(all_item_deprecations, item_deprecation_ranges, idx) || [] of ResultDisplay::PendingDeprecation
+          process_looped_item(state, task, host, loop_items, item, idx, item_results[idx], skipped_items[idx]?, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, held, label_base_context)
         end
-        skipped = skipped_items[idx]?
-        # ansible labels the item AFTER it ran, by templating the loop
-        # variable's own NAME (or loop_control.label) as a fresh template -
-        # reading an item that IS a deprecated fact's own value trips the
-        # deprecation there, so this block lands after the item's when:/args
-        # blocks and before its line. See #emit_loop_item_label_fact_deprecation.
-        # A when:-skipped item is labelled only while real DISPLAYS its
-        # result, so a skip whose export died (see
-        # ResultDisplay.skip_result_displayed?) never gets this block - the
-        # shared verdict is asked once here and reused by the line below
-        # (issue #2384). An executed item always displays.
-        item_displayed = skipped.nil? || Krikri::ResultDisplay.skip_result_displayed?(task, item_level: true, vars_context: base_vars_context)
-        if item_displayed
-          emit_loop_item_label_fact_deprecation(task, loop_item_tagged_paths(task, host, idx, tagged_item_paths), label_base_context || base_vars_context || {} of String => JSON::Any)
-        end
-        # A per-item `when:`-false iteration (batched path only - the
-        # one-at-a-time path prints its own skips inline in execute_task_
-        # once): print it here, in iteration order, so the "skipping:" line
-        # interleaves with the executed items exactly as Ansible does.
-        if skipped
-          # Real shows the held blocks ahead of the skip line (see
-          # perform_skip's own replay for the solo path).
-          ResultDisplay.flush_task_deprecation_capture_for_display
-          connection_host = host.name
-          shown = skipped_loop_item_censored_label(task, base_vars_context) || skipped.label
-          item_no_log = task.no_log_raw_truthy? || resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
-          base_vars_context.try { |vars| warn_skipped_no_log(task, vars) }
-          # Same module-keyed -v dump rule the skipped-block printer uses
-          # (see skipped_loop_item_suffix_for): debug shows the short
-          # {false_condition, item} dump, everything else the full cleaned
-          # per-item skip result (live-verified vs 2.19.11).
-          # Under the oneline stdout callback the per-item skip lines are
-          # not rendered at all - the loop's single aggregate line carries
-          # the skipped items in its results array. Real's callback also
-          # prints nothing when exporting the item result raises (the
-          # `displayed` verdict above, issue #2378).
-          unless Krikri::Oneline.enabled? || !item_displayed
-            puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx, no_log: item_no_log)}".colorize(:cyan)
-          end
-          # Real records EVERY iterated item in the registered `results`,
-          # the when:-false ones included - dropping them left a later
-          # `loop: "{{ registered.results }}"` iterating an empty list and
-          # printing a single bare `skipping:` where Ansible prints one line
-          # per skipped item (konstruktoid.hardening's audit loop over an
-          # earlier all-skipped loop's results).
-          results << JSON::Any.new(loop_item_skip_result(task, item, idx, skipped.false_condition, skipped.deprecations))
-          next
-        end
-
-        result = item_results[idx]
-        unless result
-          # Nothing to display for this item (its skip line already
-          # printed): do not leak the held blocks into a later item.
-          ResultDisplay.flush_task_deprecation_capture_for_display
-          next
-        end
-
-        # A looped until: item's retry lines belong to THIS item's output:
-        # ansible's retry callback fires while the item runs and the item's
-        # result is displayed right after its last attempt, so the lines sit
-        # between the item's own attempts and its status line - not every
-        # item's attempt lines packed ahead of every item's result, which is
-        # what printing them inline (before this in-order display) produced.
-        if result_hash = result.as_h?
-          result_hash.delete("_ansible_retry_lines").try(&.as_a?).try &.each do |line|
-            puts line.as_s? || line.to_s
-          end
-        end
-
-        # loop_control.label renders against this item, so it needs a
-        # context carrying it - this method is handed only the results.
-        # No label configured -> no context needed at all.
-        item_label = loop_item_display_label(task, item, idx, loop_items, label_base_context, host)
-
-        # A plugin can voluntarily skip a single loop item by returning
-        # "skipped": true itself (unarchive's creates:-already-exists
-        # check being the canonical case) - the single-task path has
-        # always honored that, but this looped path treated such a
-        # result as a normal execution: it printed "ok:", counted in
-        # ok=/changed=, and even fed merge_ansible_facts. Ansible
-        # instead prints each individually-skipped item as its own
-        # "skipping: [host] => (item=...)" line (cyan) and leaves it out
-        # of the executed set entirely - only the items that actually
-        # ran decide the task's ok=/changed= recap bucket. Found via
-        # jahrik.nerd_fonts round 813005 plus a live repro against
-        # ansible-playbook (ansible-core 2.19).
-        if result["skipped"]?.try(&.as_bool) || false
-          # Real displays a result's captured deprecations with that
-          # result, ahead of its own status line - a check-mode-skipped
-          # item's args/label reads included (the module skip happens
-          # after arg finalization). This branch prints the skip line
-          # inline instead of going through display_result, which owns
-          # that flush for executed items. The item's module warnings come
-          # first, like every other result display path (see
-          # ResultDisplay.emit_result_warnings).
-          ResultDisplay.emit_result_warnings(result)
-          ResultDisplay.flush_task_deprecation_capture_for_display
-          connection_host = host.name
-          # no_log censors the loop item on the skipping line too (Ansible prints `(item=(censored due to no_log))` - the item
-          # can itself be the secret)
-          item_no_log = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
-          item_shown = item_no_log ? "(censored due to no_log)" : item_label
-          unless Krikri::Oneline.enabled?
-            puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_var, module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
-          end
-        else
-          executed_count += 1
-          merge_ansible_facts(fact_hosts.try(&.[idx]) || host, result, task.module_name.ends_with?("set_fact"), task)
-
-          changed = Krikri.result_changed_flag(result)
-          failed = Krikri.result_failed_flag(result)
-          any_changed ||= changed
-          any_failed ||= failed
-          any_unreachable ||= unreachable_task_result?(result)
-          any_when_failed ||= failed && result["_ansible_task_error_msg_only"]?.try(&.as_bool) == true
-          if failed
-            any_unresolved_ignore_errors ||= Krikri.unresolved_ignore_errors_result?(result)
-            if pre_keyword_failure_result?(result)
-              any_pre_keyword_failure = true
-            else
-              any_post_templating_failure = true
-            end
-          end
-
-          item_delegate = delegate_hosts.try(&.[idx])
-          delegate_target = item_delegate && item_delegate != host ? item_delegate.name : nil
-
-          # An SSH-level unreachable loop item displays as ansible's own
-          # per-item `failed:` line (the result carries no `failed` flag,
-          # so the generic display below used to show it as bare `ok:` -
-          # issue #275's looped unreachable-delegate repro). Real instead
-          # prints the item's [ERROR]/"Task failed." connection block
-          # right before its `failed:` line (identical repeats dedup at
-          # Display level, so a whole loop against one dead delegate shows
-          # the block once); the msg is the task-level error brief + the
-          # ssh transport's own error, never the "Failed to upload ..."
-          # framing this engine's dispatch produces, because ansible's
-          # exception there is raised by the ssh connection plugin.
-          # The msg names the connection host ansible actually dialled -
-          # the DELEGATE's own ansible_host (issue #1688: for a local
-          # origin delegating to an ssh host, real's msg names the
-          # delegate's 192.0.2.x, never the origin's inventory name) - so
-          # a delegated item composes it off the delegate host, the same
-          # host the dispatch itself resolved.
-          # The block's shape: one plain segment for a DELEGATED item
-          # whatever the ORIGIN host's own connection is (issue #1688,
-          # live-verified vs 2.21.6 - same rule the non-looped
-          # report_unreachable path already follows, issue #650), and the
-          # chain shape only for a non-delegated item on a local origin
-          # (see loop_unreachable_error_node for real's two shapes).
-          if unreachable_task_result?(result) && !Krikri::Oneline.enabled?
-            # A censored item keeps the same lines with the transport's
-            # text and the item's payload hidden (live-verified vs 2.21.6,
-            # issue #2970).
-            item_censored = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
-            msg_host = delegate_target && item_delegate ? item_delegate : host
-            unreachable_msg = item_censored ? "Task failed: Failed to connect to the host via ssh: <error censored due to no log>" : unreachable_loop_item_msg(result, base_vars_context, msg_host)
-            if result_h = result.as_h?
-              # ansible's converted item result carries no transport
-              # stderr and no module invocation (the module never ran);
-              # the exception placeholder is what real's aggregate fatal
-              # shows per entry.
-              result_h.delete("stderr")
-              result_h.delete("invocation")
-              result_h["msg"] = JSON::Any.new(unreachable_msg)
-              result_h["exception"] = JSON::Any.new("(traceback unavailable)")
-            end
-            ResultDisplay.flush_task_deprecation_capture_for_display
-            ErrorBlock.emit(ResultDisplay.loop_unreachable_error_node(
-              unreachable_msg,
-              ResultDisplay.error_origin_context(task),
-              local_origin: delegate_target.nil? && PluginManager.local_connection?(host, base_vars_context || {} of String => JSON::Any),
-            ))
-            host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
-            dump = JSON::Any.new({
-              "ansible_loop_var" => JSON::Any.new(task.loop_var || "item"),
-              "changed"          => JSON::Any.new(changed),
-              "msg"              => JSON::Any.new(unreachable_msg),
-              "unreachable"      => JSON::Any.new(true),
-            })
-            append_loop_item_bindings(task, dump.as_h, item, idx)
-            # Real's per-item dump strips the exception the block above
-            # already displayed (only the aggregate fatal's own results
-            # array keeps it).
-            display_dump = JSON::Any.new(dump.as_h.reject("exception"))
-            if item_censored
-              puts %(failed: [#{host_label}] (item=(censored due to no_log)) => {"censored": #{ResultDisplay::NO_LOG_CENSORED_MESSAGE.to_json}, "changed": false}).colorize(:red)
-              results << censored_unreachable_entry
-              next
-            end
-            puts "failed: [#{host_label}] (item=#{item_label}) => #{ResultDisplay.python_json_dump(display_dump)}".colorize(:red)
-            result_hash = unreachable_loop_entry(dump)
-            # The iteration's own DeferredWarningContext rides the aggregate
-            # even though the item line above strips it: real's results array
-            # keeps the blocks the delegate/label reads raised (issue #2438's
-            # `fatal: ... UNREACHABLE!` payload, live-verified against
-            # 2.21.6).
-            if (held = loop_item_held_deprecations(all_item_deprecations, item_deprecation_ranges, idx))
-              ResultDisplay.attach_result_deprecations(
-                result_hash, ResultDisplay.result_deprecations_in_range(held, 0, held.size))
-            end
-            results << result_hash
-            next
-          end
-
-          # A when:-evaluation failure's [ERROR] chain prints immediately
-          # before THIS item's failed line, once per failing item
-          # (ansible interleaves block and failed line per item,
-          # live-verified vs 2.19.11: two failing items each print their
-          # own block - the per-item lineage origin in the msg makes the
-          # texts distinct, so the chain's Display-level dedup only
-          # collapses identical repeats). The looped paths defer the
-          # emission here from their catch sites (a solo task emits at
-          # its own catch, before its fatal line); the msg is already
-          # decorated with the failing item's own origin, so the chain
-          # re-uses it verbatim.
-          #
-          # The result's own marker decides, not the msg's wording: an
-          # ACTION's conditional-shaped failure (assert:'s `that:` syntax
-          # error) carries the same wording but was never a when:
-          # evaluation, and real prints only the action's own chain for
-          # it (issue #1645, standardtech_bot.substrate_deployer). That
-          # second block went unnoticed while the task had no `when:` of
-          # its own - both texts then pinned the same Origin and
-          # Display's dedup dropped the repeat - and printed as a bogus
-          # duplicate under any `when:`, the role's import_tasks: line
-          # included.
-          if failed && result["_ansible_when_error_emitted"]?.try(&.as_bool?) == true &&
-             (fail_msg = result["msg"]?.try(&.as_s?))
-            ResultDisplay.flush_task_deprecation_capture_for_display
-            emit_when_error_chain(task, fail_msg, host, loop_item: item, loop_index: idx,
-              cause_text: result["_ansible_conditional_cause"]?.try(&.as_s?))
-          end
-          # A batch-prepared (or solo) finalization failure carries its
-          # [ERROR] chain block stashed on the result (see
-          # stash_finalization_error_block) - print it in iteration order,
-          # just before this item's failed line, where Ansible puts it.
-          TaskExecutor.flush_deferred_finalization_error_block(result)
-          ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, base_vars_context), item_label: item_label, ignore_errors: resolve_failure_ignore_errors(task, result, base_vars_context), no_log: resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host), module_name: task.module_name, delegate_target: delegate_target, source_task: task, loop_item: item, loop_var_name: task.loop_var, loop_index_var: task.index_var, loop_index: idx)
-        end
-
-        result_hash = result.as_h.dup
-        # Each failed item keeps its own exception placeholder in results[].
-        backfill_failure_exception(result_hash, suppress: result_hash.has_key?("_ansible_no_exception_backfill"))
-        # Same private-key strip register_result does - a looped task's
-        # per-item results land in the registered aggregate, and
-        # Ansible never exposes `_ansible_*` keys there.
-        result_hash.reject! { |key, _| key.starts_with?("_ansible_") }
-        # Ansible's as_result_dict derives stdout_lines/stderr_lines for
-        # every result carrying stdout/stderr, per ITEM as well as solo (a
-        # looped pause item registers `..., user_input, stdout_lines,
-        # stderr_lines`), and appends them after the plugin's own keys -
-        # which is why this runs BEFORE the bindings are added, leaving
-        # normalize!'s loop-item restack to move ansible_loop_var/item
-        # ahead of the payload and the derived lines last (issue #2657).
-        result_hash = with_command_lines_augmented(JSON::Any.new(result_hash)).as_h
-        append_loop_item_bindings(task, result_hash, item, idx)
-        results << JSON::Any.new(result_hash)
       end
+      results = state.results
+      any_changed = state.any_changed?
+      any_failed = state.any_failed?
+      any_unreachable = state.any_unreachable?
+      any_when_failed = state.any_when_failed?
+      any_pre_keyword_failure = state.any_pre_keyword_failure?
+      any_post_templating_failure = state.any_post_templating_failure?
+      any_unresolved_ignore_errors = state.any_unresolved_ignore_errors?
+      executed_count = state.executed_count
 
       # Guard for anything a display point never reached (an item with no
       # display at all): replaying claims each block's dedupe, so an entry

@@ -69,6 +69,28 @@ private def local_inventory : String
   path
 end
 
+private def run_looped_async_playbook : {Process::Status, String}
+  home = PluginSpecHelper.tmp_path("loop-async-home")
+  Dir.mkdir_p(home)
+  playbook = PluginSpecHelper.tmp_path("loop-async.yml")
+  File.write(playbook, <<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      tasks:
+        - name: two async items
+          ansible.builtin.shell: "sleep 0.1; echo {{ item }}"
+          loop: [first, second]
+          async: 10
+          poll: 1
+    YAML
+  output = IO::Memory.new
+  status = Process.run(BINARY, ["-i", local_inventory, playbook], output: output, error: output, env: {"HOME" => home})
+  {status, output.to_s}
+ensure
+  File.delete(playbook) if playbook && File.exists?(playbook)
+end
+
 describe "async job failure output" do
   it "prints ASYNC FAILED and the wrapped result for a local polled failure" do
     status, output, _home = run_async_failure_playbook(local_inventory, "localhost")
@@ -110,5 +132,20 @@ describe "async job failure output" do
     output.wont_include("#{home}/.ansible_async")
   ensure
     File.delete(inventory) if inventory && File.exists?(inventory)
+  end
+
+  # Regression for issue #2993: ansible's _run_loop sends each item's result
+  # callback right after that item's _execute, so an item's result line has to
+  # appear before the next item starts (and therefore before its ASYNC lines).
+  it "prints each loop item's result before the next async item's callback" do
+    status, output = run_looped_async_playbook
+
+    status.success?.must_equal(true, output)
+    lines = output.lines.map(&.chomp).select { |line| line.starts_with?("ASYNC OK") || line.starts_with?("changed:") }
+    lines.size.must_equal(4, output)
+    lines[0].must_match(/\AASYNC OK on localhost: jid=j\S+\z/)
+    lines[1].must_equal("changed: [localhost] => (item=first)", output)
+    lines[2].must_match(/\AASYNC OK on localhost: jid=j\S+\z/)
+    lines[3].must_equal("changed: [localhost] => (item=second)", output)
   end
 end

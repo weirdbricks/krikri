@@ -1,0 +1,12 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [two async items] *********************************************************
+ASYNC OK on localhost: jid=None
+changed: [localhost] => (item=(censored due to no_log))
+ASYNC OK on localhost: jid=None
+changed: [localhost] => (item=(censored due to no_log))
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

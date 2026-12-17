@@ -1,0 +1,14 @@
+---
+# issue #2993: each loop item's result line must print before the next item
+# runs, so it lands after that item's async callback and before the next
+# item's async callback. no_log pins both ASYNC OK jids to None, the only
+# spelling a replay can reproduce.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: two async items
+      ansible.builtin.shell: "sleep 0.2; echo {{ item }}"
+      loop: [first, second]
+      async: 10
+      poll: 1
+      no_log: true
