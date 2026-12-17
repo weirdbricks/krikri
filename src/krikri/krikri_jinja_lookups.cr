@@ -1134,7 +1134,7 @@ module Krikri
       # renders its empty custom_templates list as "None" vs our ""). A
       # source with no block/comment markup, an empty file, or an
       # expression yielding "" still renders "" exactly as Ansible does.
-      return AnyValue.new(nil) if rendered.empty? && (content.includes?("{%") || content.includes?("{#"))
+      return AnyValue.new(nil) if VariableSubstitutor::Rerender.zero_output_blank?(content, rendered)
       AnyValue.new(rendered)
     rescue ex : KrikriJinja::TemplateError
       # A render failure inside the looked-up file that real words itself -

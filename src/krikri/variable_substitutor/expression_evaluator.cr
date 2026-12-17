@@ -2540,6 +2540,7 @@ module Krikri
           # fix for the full rationale (found via prometheus.prometheus's
           # own _common role's `_common_dependencies` default).
           rendered = JinjaRenderer.new(render_vars, @decode).render(raw)
+          return Rerender.rendered_value(raw, rendered) if Rerender.zero_output_blank?(raw, rendered)
           return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
         end
 

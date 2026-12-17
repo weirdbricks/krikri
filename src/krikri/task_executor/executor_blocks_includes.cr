@@ -710,7 +710,7 @@ module Krikri
     private def render_include_role_var_value(value : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String) : JSON::Any
       case raw = value.raw
       when String
-        return value unless raw.includes?("{{")
+        return value unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
         if native = evaluate_bare_mustache_preserving_type(raw, vars_context)
           return native
         end
@@ -734,7 +734,7 @@ module Krikri
           substitutor.substitute(raw)
         end
         parsed = (rendered.starts_with?('{') || rendered.starts_with?('[')) ? (JSON.parse(rendered) rescue nil) : nil
-        parsed || JSON::Any.new(rendered)
+        parsed || VariableSubstitutor::Rerender.rendered_value(raw, rendered)
       when Array
         JSON::Any.new(raw.map { |item| render_include_role_var_value(item, vars_context, host_name) })
       when Hash
