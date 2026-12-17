@@ -1,0 +1,15 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Create repos directory] **************************************************
+changed: [localhost]
+
+TASK [Install redirection.io repository] ***************************************
+changed: [localhost]
+
+TASK [Install redirection.io repository] ***************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

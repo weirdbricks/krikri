@@ -1,0 +1,41 @@
+# Issue #3006: redirectionio.apache_module's folded YAML baseurl ends in a
+# newline. Ansible's yum_repository keeps it (str.split(","), no strip), so
+# configparser rstrips it back on read and the warm rerun reports changed.
+- hosts: local
+  gather_facts: false
+  vars:
+    redirectionio_packages_url: "https://packages.redirection.io/"
+    redirectionio_apache_module_channel: "stable"
+    redirectionio_apache_module_main_version: 2
+    ansible_distribution_major_version: "9"
+    repos_dir: "{{ playbook_dir }}/repos"
+  tasks:
+    - name: Create repos directory
+      ansible.builtin.file:
+        path: "{{ repos_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install redirection.io repository
+      ansible.builtin.yum_repository:
+        name: redirectionio
+        description: redirection.io
+        baseurl: >
+          {{ redirectionio_packages_url }}rpm/{{ redirectionio_apache_module_channel }}/{{ redirectionio_apache_module_main_version }}/
+          centos_{{ ansible_distribution_major_version }}
+        enabled: true
+        gpgcheck: true
+        state: present
+        reposdir: "{{ repos_dir }}"
+
+    - name: Install redirection.io repository
+      ansible.builtin.yum_repository:
+        name: redirectionio
+        description: redirection.io
+        baseurl: >
+          {{ redirectionio_packages_url }}rpm/{{ redirectionio_apache_module_channel }}/{{ redirectionio_apache_module_main_version }}/
+          centos_{{ ansible_distribution_major_version }}
+        enabled: true
+        gpgcheck: true
+        state: present
+        reposdir: "{{ repos_dir }}"

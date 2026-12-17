@@ -201,6 +201,29 @@ describe "yum_repository plugin" do
     content.must_include("gpgkey = https://example.com/key1\n")
   end
 
+  # Ansible's check_type_list is a bare str.split(","): no trimming and no
+  # dropped empty elements, so a folded YAML scalar's trailing newline
+  # survives into the file. configparser rstrips that newline back on read,
+  # so real Ansible reports changed on every rerun (issue #3006).
+  it "preserves list-param whitespace and empty elements verbatim" do
+    params = {
+      "name"        => "verbatimlist",
+      "description" => "d",
+      "baseurl"     => "https://a.example.com/centos_9\n",
+      "exclude"     => "a,,b,",
+      "reposdir"    => repo_dir,
+    }
+
+    first = PluginSpecHelper.run("yum_repository", params)
+    first["changed"].as_bool.must_equal(true)
+    content = File.read(repo_path("verbatimlist"))
+    content.must_include("baseurl = https://a.example.com/centos_9\n\t\n")
+    content.must_include("exclude = a  b \n")
+
+    second = PluginSpecHelper.run("yum_repository", params)
+    second["changed"].as_bool.must_equal(true)
+  end
+
   it "writes newly-added tuning knobs as plain key = value lines" do
     PluginSpecHelper.run("yum_repository", {
       "name"        => "knobstest",
