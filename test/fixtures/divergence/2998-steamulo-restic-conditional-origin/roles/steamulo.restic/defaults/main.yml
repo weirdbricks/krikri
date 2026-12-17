@@ -1,0 +1,56 @@
+---
+
+restic_version: 0.13.0
+restic_path: /usr/local/bin/restic
+restic_scripts_directory: /opt/restic
+restic_cache_directory: /opt/restic/cache
+
+restic_email_failure_dest: ""
+
+restic_repositories: {}
+#  test:
+#    location: /backup
+#    password: securepassword1
+#    check: true
+#    check_args: "--read-data-subset=10%"
+#    forget: true
+#    forget_args: "--prune --group-by paths,tags --keep-within-daily 14d --keep-within-weekly 4m --keep-within-monthly 1y"
+#    environment_variables: {}
+
+restic_folders: []
+#  - paths: []
+#    excludes: []
+#    repositories: []
+#    tags:
+#    pre_backup_cmd:
+#    post_backup_cmd:
+restic_stdouts: []
+#  - cmd:
+#    temp_files:
+#      - filename: ""
+#        content: ""
+#    filename:
+#    repositories: []
+#    tags:
+
+restic_json_log_format: false
+
+# limit in KiB/s
+restic_download_limit: 0
+restic_upload_limit: 0
+
+
+# Linux only
+restic_systemd_timer_on_calendar: '*-*-* 03:00:00'
+restic_systemd_timer_randomized_delay_sec: 3600
+restic_systemd_hardening_options: true
+
+restic_syslog_identifier: "restic-backup"
+
+# Darwin only
+restic_crontab_schedule_minute: "0"
+restic_crontab_schedule_hour: "3"
+restic_crontab_schedule_day: "*"
+restic_crontab_schedule_month: "*"
+restic_crontab_schedule_weekday: "*"
+restic_crontab_log_path: /var/log/restic-backup.log

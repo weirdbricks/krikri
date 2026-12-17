@@ -2327,6 +2327,22 @@ module Krikri
       nil
     end
 
+    # The top-level `or`/`and` split of a condition as {is_or, operands}, or
+    # nil when it holds no top-level boolean operator or mixes both. The
+    # scan honors parens/brackets/quotes, so an operator nested inside a
+    # parenthesized sub-expression (`(a or b) and c`) stays with its
+    # operand instead of splitting (or vetoing) the outer chain.
+    def self.split_boolean_chain(condition : String) : {Bool, Array(String)}?
+      or_parts = split_by_operator(condition, " or ")
+      and_parts = split_by_operator(condition, " and ")
+      or_split = split_progressed?(or_parts, condition)
+      and_split = split_progressed?(and_parts, condition)
+      return nil if or_split && and_split
+      return {true, or_parts} if or_split
+      return {false, and_parts} if and_split
+      nil
+    end
+
     private def self.split_progressed?(parts : Array(String), condition : String) : Bool
       parts.size > 1 || (parts.size == 1 && parts[0].strip != condition.strip)
     end

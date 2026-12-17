@@ -1,0 +1,38 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [steamulo.restic : include_tasks] *****************************************
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'list' at '<WORK>/roles/steamulo.restic/defaults/main.yml:27:17'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/roles/steamulo.restic/tasks/main.yml:2:3
+
+1 ---
+2 - when: (restic_folders or restic_stdouts) and restic_repositories
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/roles/steamulo.restic/tasks/main.yml:2:9
+
+1 ---
+2 - when: (restic_folders or restic_stdouts) and restic_repositories
+          ^ column 9
+
+<<< caused by >>>
+
+Conditional result (False) was derived from value of type 'list' at '<WORK>/roles/steamulo.restic/defaults/main.yml:27:17'. Conditionals must have a boolean result.
+Origin: <WORK>/roles/steamulo.restic/tasks/main.yml:2:9
+
+1 ---
+2 - when: (restic_folders or restic_stdouts) and restic_repositories
+          ^ column 9
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'list' at '<WORK>/roles/steamulo.restic/defaults/main.yml:27:17'. Conditionals must have a boolean result."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

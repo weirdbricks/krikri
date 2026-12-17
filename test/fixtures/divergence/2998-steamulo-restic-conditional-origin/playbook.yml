@@ -1,0 +1,11 @@
+---
+# The "include_tasks: create_script.yml" task from steamulo.restic's
+# tasks/main.yml, verbatim, and the role's own defaults/main.yml (verbatim, so
+# restic_stdouts' `[]` keeps line 27, column 17 that real's lineage names). The
+# conditional fails before create_script.yml could be included, so the rest of
+# the role - which needs a real host - is not shipped.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - steamulo.restic

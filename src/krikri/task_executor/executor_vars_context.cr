@@ -9972,10 +9972,8 @@ module Krikri
       # Operands after the deciding one are never evaluated (short-circuit),
       # so they may be comparisons (`nvm_dir and nvm_profile == '.bashrc'`
       # with nvm_dir "" is labeled by nvm_dir).
-      is_or = expr.matches?(/\sor\s/)
-      return nil if is_or && expr.matches?(/\sand\s/)
-      operands = expr.split(is_or ? /\s+or\s+/ : /\s+and\s+/)
-      return nil if operands.size < 2
+      chain = ConditionalEvaluator.split_boolean_chain(expr) || return nil
+      is_or, operands = chain
       vars = build_vars_context(task, host)
       operands.each do |operand|
         operand = strip_chain_operand(operand)
@@ -10019,14 +10017,24 @@ module Krikri
         # value real labels with the clause token - and when it cannot be
         # judged at all, the caller's clause-token labeling stays in charge.
         truthy = chain_operand_truthy?(operand, vars)
-        return nil if truthy.nil? || truthy == is_or
+        return nil if truthy.nil?
+        # A parenthesized and/or operand returns its own deciding operand's
+        # value when it decides the outer chain, so trace the lineage into
+        # that variable rather than treating the sub-chain as a fresh
+        # value: `(a or b) and c` over empty defaults returns b's value from
+        # the inner `or` (issue #2998, steamulo.restic).
+        if ConditionalEvaluator.split_boolean_chain(operand)
+          return deciding_bare_operand(task, host, operand) if truthy == is_or
+          next
+        end
+        return nil if truthy == is_or
       end
       # No operand decided the chain, so every operand's truthiness matched
       # the operator: Jinja keeps evaluating and the chain returns the LAST
       # operand's own value (`True and "x"` is "x"), which is exactly the
       # non-boolean result the strict check rejected.
       last = strip_chain_operand(operands.last)
-      operand_variable(task, host, last)
+      operand_variable(task, host, last) || deciding_bare_operand(task, host, last)
     end
 
     # The variable whose own stored value *operand* tests: a bare name, or
