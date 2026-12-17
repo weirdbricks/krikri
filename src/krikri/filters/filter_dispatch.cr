@@ -301,6 +301,13 @@ module Krikri
           end
           JSON::Any.new(sort_json(as_array(value), reverse: reverse,
             case_sensitive: case_sensitive, attribute: attribute))
+        when "version_sort"
+          # community.general.version_sort (issue #3012): sorted(value,
+          # key=LooseVersion, reverse=False), shared with the engine
+          # registration through FilterCore.
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["reverse"])
+          reverse = truthy?(positional[0]? || kwargs["reverse"]? || JSON::Any.new(false))
+          FilterCore.version_sort(value, reverse)
         when "unique"
           seen = Set(String).new
           JSON::Any.new(as_array(value).select { |item| seen.add?(item.to_json) })

@@ -523,4 +523,12 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex = assert_raises(KrikriJinja::TemplateError) { render("{{ url | urlsplit('nope') }}", {"url" => JSON::Any.new("https://x/y")}) }
     ex.message.to_s.must_include("urlsplit: unknown URL component: nope")
   end
+
+  # issue #3012: community.general.version_sort uses LooseVersion ordering.
+  it "registers community.general.version_sort with LooseVersion ordering" do
+    render("{{ ['v2.10.0', 'v2.9.0', 'v2.1.0'] | community.general.version_sort | to_json }}")
+      .must_equal(%(["v2.1.0", "v2.9.0", "v2.10.0"]))
+    render("{{ ['1.2', '1.10', '1.9'] | version_sort(reverse=True) | to_json }}")
+      .must_equal(%(["1.10", "1.9", "1.2"]))
+  end
 end

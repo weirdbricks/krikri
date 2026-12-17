@@ -44,7 +44,7 @@ module Krikri
     DISPATCH = %w[
       fileglob realpath default d upper lower capitalize title trim
       dirname basename win_dirname win_basename win_splitdrive
-      length count replace split sort unique
+      length count replace split sort unique version_sort
       flatten reverse join list first last min max int float string
       bool abs map select reject selectattr rejectattr to_datetime sum combine
       dict2items items2dict regex_search regex_findall regex_replace

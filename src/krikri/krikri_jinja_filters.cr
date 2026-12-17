@@ -2536,6 +2536,18 @@ module Krikri
         KrikriJinja::AnyValue.new(decorated.map(&.[1]))
       end
 
+      # community.general.version_sort (issue #3012) is shared with the
+      # hand-rolled evaluator through FilterCore.
+      KrikriJinja.register_default_json_filter("version_sort") do |value, args, kwargs|
+        reverse_arg = args[0]? || kwargs["reverse"]?
+        begin
+          VariableSubstitutor::FilterCore.version_sort(value, reverse_arg ? py_truthy(reverse_arg) : false)
+        rescue ex
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "community.general.version_sort", ex.message || ""), 0)
+        end
+      end
+
       # `subelements(obj, 'key', skip_missing=false)`: [element, subelement]
       # pairs, the filter form of `with_subelements`. A list of field names
       # descends through nested elements; a missing key raises unless
