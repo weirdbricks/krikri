@@ -958,7 +958,14 @@ module Krikri
       # stdout matter, since `alias` units (e.g. udev -> systemd-udevd) exit 0
       # but Ansible still calls `enable` for them. See SystemdEnabledState.
       result = remote_exec("systemctl is-enabled #{shell_single_quote(name)} -l 2>/dev/null")
-      is_enabled = SystemdEnabledState.enabled_from_is_enabled?(result[:exit_code], result[:stdout])
+      scope_system = (@params["scope"]?.try(&.to_s) || "system") == "system"
+      is_enabled = SystemdEnabledState.enabled_from_is_enabled?(
+        result[:exit_code],
+        result[:stdout],
+        scope_system: scope_system,
+        is_initd: !@svc_initscript.nil?,
+        sysv_enabled: @rc_start_links > 0
+      )
       return unchanged if should_enable == is_enabled
 
       action = should_enable ? "enable" : "disable"

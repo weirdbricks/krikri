@@ -26,9 +26,29 @@ module Krikri
     # exact (if quirky) real-Ansible string comparison, `-l` and all, so
     # both engines make the identical enable/no-op decision on an
     # aliased unit. Live-reverified on a real Atlantic Ubuntu 22.04 host.
-    def self.enabled_from_is_enabled?(exit_code : Int32, stdout : String) : Bool
-      return false unless exit_code == 0
-      !{"enabled-runtime", "indirect", "alias"}.includes?(stdout.rstrip)
+    # Ansible's systemd module also falls back to the SysV runlevel links for
+    # an init-script service when `is-enabled` exits 1 without saying
+    # "disabled": on Ubuntu's masked unattended-upgrades.service (which still
+    # has /etc/init.d + rc?.d S?? links) Ansible treats the service as already
+    # enabled, skips `enable`, and fails at `start` instead. Scope is only the
+    # system manager because user units have no SysV init scripts.
+    def self.enabled_from_is_enabled?(exit_code : Int32, stdout : String,
+                                      scope_system : Bool = false,
+                                      is_initd : Bool = false,
+                                      sysv_enabled : Bool = false) : Bool
+      if exit_code == 0
+        return !{"enabled-runtime", "indirect", "alias"}.includes?(stdout.rstrip)
+      end
+      return false unless exit_code == 1
+      scope_system && is_initd && !stdout.strip.ends_with?("disabled") && sysv_enabled
+    end
+
+    # module_utils' sysv_is_enabled(): any S?? runlevel link for the service
+    # under the Debian-style /etc/rc?.d tree (falling back to init.d/rc?.d
+    # where /etc/rc0.d is absent).
+    def self.sysv_enabled?(name : String) : Bool
+      rc_dir = File.directory?("/etc/rc0.d/") ? "/etc/rc?.d" : "/etc/init.d/rc?.d"
+      !Dir.glob("#{rc_dir}/S??#{name}").empty?
     end
   end
 end
