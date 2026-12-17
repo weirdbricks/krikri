@@ -42,4 +42,31 @@ describe "Krikri::SystemdEnabledState.enabled_from_is_enabled?" do
     # which always looks like this bare case, not the real multi-line one.
     Krikri::SystemdEnabledState.enabled_from_is_enabled?(0, "alias\n").must_equal(false)
   end
+
+  it "falls back to SysV runlevel links on rc=1 for an init script (issue #2990)" do
+    # Ubuntu's unattended-upgrades.service is masked (is-enabled rc=1,
+    # stdout "masked") while /etc/init.d + rc?.d S?? links still exist:
+    # Ansible treats it as enabled, skips enable, and the task fails on
+    # start instead of enable.
+    Krikri::SystemdEnabledState.enabled_from_is_enabled?(
+      1, "masked\n",
+      scope_system: true, is_initd: true, sysv_enabled: true
+    ).must_equal(true)
+    Krikri::SystemdEnabledState.enabled_from_is_enabled?(
+      1, "disabled\n",
+      scope_system: true, is_initd: true, sysv_enabled: true
+    ).must_equal(false)
+    Krikri::SystemdEnabledState.enabled_from_is_enabled?(
+      1, "masked\n",
+      scope_system: false, is_initd: true, sysv_enabled: true
+    ).must_equal(false)
+    Krikri::SystemdEnabledState.enabled_from_is_enabled?(
+      1, "masked\n",
+      scope_system: true, is_initd: false, sysv_enabled: true
+    ).must_equal(false)
+    Krikri::SystemdEnabledState.enabled_from_is_enabled?(
+      1, "masked\n",
+      scope_system: true, is_initd: true, sysv_enabled: false
+    ).must_equal(false)
+  end
 end

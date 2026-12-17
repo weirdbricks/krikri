@@ -262,7 +262,7 @@ module Krikri
         # Ansible's is_initd (its sysv_exists(), /etc/init.d/<name> minus a
         # trailing .service) - a SysV script alone makes the unit "found"
         # even with no systemd unit file at all.
-        is_initd = File.exists?("/etc/init.d/#{name.to_s.sub(/\.service\z/, "")}")
+        is_initd = initd_exists?(name.to_s)
         unless is_initd
           probe = remote_exec("#{scope_env_prefix}systemctl#{scope_flag} show #{shell_single_quote(name.to_s)}")
           if no_bus_failure?(probe[:stderr])
@@ -627,7 +627,25 @@ module Krikri
     # logic without a real `systemctl` or this plugin's STDIN entry point.
     private def enabled?(name : String) : Bool
       result = remote_exec("#{scope_env_prefix}systemctl#{scope_flag} is-enabled #{shell_single_quote(name.to_s)} -l 2>/dev/null")
-      SystemdEnabledState.enabled_from_is_enabled?(result[:exit_code], result[:stdout])
+      is_initd = initd_exists?(name)
+      SystemdEnabledState.enabled_from_is_enabled?(
+        result[:exit_code],
+        result[:stdout],
+        scope_system: system_scope?,
+        is_initd: is_initd,
+        sysv_enabled: is_initd && SystemdEnabledState.sysv_enabled?(name)
+      )
+    end
+
+    private def initd_exists?(name : String) : Bool
+      File.exists?("/etc/init.d/#{name.sub(/\.service\z/, "")}")
+    end
+
+    private def system_scope? : Bool
+      case @params["scope"]?
+      when nil, "system" then true
+      else                    false
+      end
     end
 
     # Whether the unit is masked.
