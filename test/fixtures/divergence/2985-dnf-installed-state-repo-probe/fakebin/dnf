@@ -1,0 +1,17 @@
+#!/bin/sh
+case "$*" in
+  *"list --available"*)
+    # Krikri's installed-state probe used to ask the repos whether a plain
+    # missing package is carried. That extra dnf CLI startup pushed the
+    # async job past its first poll tick; the delay makes the extra
+    # ASYNC POLL line deterministic. Real ansible never reaches this script
+    # (it resolves in-process through fakelibs/dnf).
+    sleep 2
+    echo "httpd.x86_64  2.4.62-1.el9  appstream"
+    exit 0
+    ;;
+esac
+touch "$HOME/.fake-dnf-installed"
+echo "Installed:"
+echo "  httpd-2.4.62-1.el9.x86_64"
+exit 0

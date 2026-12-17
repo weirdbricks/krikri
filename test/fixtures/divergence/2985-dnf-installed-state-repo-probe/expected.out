@@ -1,0 +1,10 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Setup operating system packages with dnf] ********************************
+ASYNC OK on target: jid=None
+changed: [target] => (item=(censored due to no_log))
+
+PLAY RECAP *********************************************************************
+target                     : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
