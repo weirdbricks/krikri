@@ -1,0 +1,3 @@
+---
+- when: (restic_folders or restic_stdouts) and restic_repositories
+  include_tasks: create_script.yml

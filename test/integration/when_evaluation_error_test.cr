@@ -876,6 +876,95 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
   end
 
+  # Issue #2998: a parenthesized and/or sub-chain hidden inside an outer
+  # chain used to veto the walk (both operators showed in the raw text) or
+  # read as a fresh value, so real's lineage naming the inner deciding
+  # variable's role-default position was replaced by the when: token.
+  # Live-verified vs 2.21.6 on steamulo.restic's `(restic_folders or
+  # restic_stdouts) and restic_repositories` over empty defaults.
+  it "labels a nested parenthesized or-chain with its inner deciding variable's role-default position" do
+    dir = File.tempname("when-nested-or-chain-origin", ".d")
+    Dir.mkdir(dir)
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
+      restic_folders: []
+
+      restic_stdouts: []
+
+      restic_repositories: {}
+      YAML
+    File.write(File.join(dir, "roles", "testrole", "tasks", "main.yml"), <<-YAML)
+      - name: include
+        ansible.builtin.debug:
+          msg: never runs
+        when: (restic_folders or restic_stdouts) and restic_repositories
+      YAML
+    playbook = File.join(dir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - testrole
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    status.exit_code.must_equal(2)
+    # restic_stdouts' `[]` value token sits at column 17 of line 3.
+    origin = "#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:3:17"
+    output.to_s.must_include("was derived from value of type 'list' at '#{origin}'", output.to_s)
+    output.to_s.must_include(%({"msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'list' at '#{origin}'. Conditionals must have a boolean result."}), output.to_s)
+    output.to_s.wont_include("was derived from value of type 'list' at '#{File.join(dir, "roles", "testrole", "tasks", "main.yml")}:4:9'", output.to_s)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
+
+  # The assert that: path shares deciding_bare_operand through
+  # decorate_assert_that_origin, so a nested parenthesized or-chain must
+  # name the inner deciding variable's defining site there too.
+  it "labels a nested parenthesized or-chain in an assert that: with its inner deciding variable's position" do
+    dir = File.tempname("assert-that-nested-or-chain-origin", ".d")
+    Dir.mkdir(dir)
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
+      restic_folders: []
+
+      restic_stdouts: []
+
+      restic_repositories: {}
+      YAML
+    File.write(File.join(dir, "roles", "testrole", "tasks", "main.yml"), <<-YAML)
+      - name: assert
+        ansible.builtin.assert:
+          that:
+            - "(restic_folders or restic_stdouts) and restic_repositories"
+      YAML
+    playbook = File.join(dir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - testrole
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    status.exit_code.must_equal(2)
+    origin = "#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:3:17"
+    output.to_s.must_include("was derived from value of type 'list' at '#{origin}'", output.to_s)
+    output.to_s.wont_include("was derived from value of type 'list' at '#{File.join(dir, "roles", "testrole", "tasks", "main.yml")}:4:15'", output.to_s)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
+
   # An assert:'s folded that: list whose EARLIER items are wrapped YAML
   # scalars (a multi-line `in [...]` membership test) used to end the
   # Origin locator's item scan at the first continuation line, so a

@@ -2863,4 +2863,22 @@ describe Krikri::ConditionalEvaluator do
       end
     end
   end
+
+  describe "top-level boolean chain splitting (issue #2998)" do
+    it "keeps an operator nested in parentheses inside its operand" do
+      Krikri::ConditionalEvaluator.split_boolean_chain("(a or b) and c").must_equal({false, ["(a or b)", "c"]})
+    end
+
+    it "returns nil for a chain that mixes both operators at top level" do
+      Krikri::ConditionalEvaluator.split_boolean_chain("a and b or c").must_be_nil
+    end
+
+    it "ignores operators inside quotes" do
+      Krikri::ConditionalEvaluator.split_boolean_chain("['a', 'b and c']").must_be_nil
+    end
+
+    it "reports the operator for a plain top-level chain" do
+      Krikri::ConditionalEvaluator.split_boolean_chain("a or b or c").must_equal({true, ["a", "b", "c"]})
+    end
+  end
 end
