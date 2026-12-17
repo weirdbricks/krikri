@@ -305,6 +305,7 @@ module Krikri
             if raw.includes?("{%") || raw.includes?("{#")
               unless VarSubstitutor.unsafe_root?(@vars, name) || UnsafeValues.unsafe_text?(raw)
                 rendered = JinjaRenderer.new(@vars).render(raw)
+                return Rerender.rendered_value(raw, rendered) if Rerender.zero_output_blank?(raw, rendered)
                 return rendered_string_to_typed(rendered)
               end
               return JSON::Any.new(raw.strip)

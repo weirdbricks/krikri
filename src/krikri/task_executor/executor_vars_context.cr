@@ -2390,7 +2390,7 @@ module Krikri
       when String
         # Untrusted text (a `!unsafe` scalar or module output handed on
         # through vars: or a loop binding) is data, never a template.
-        return value if !raw.includes?("{{") || UnsafeValues.verbatim?(raw)
+        return value if !(raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")) || UnsafeValues.verbatim?(raw)
 
         # A nested leaf of a container value registers itself as the value
         # being re-rendered (see VarSubstitutor.with_preparing_leaf), so a
@@ -2404,7 +2404,7 @@ module Krikri
             substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
             rendered = substitutor.substitute(raw)
             parsed = (rendered.starts_with?('{') || rendered.starts_with?('[')) ? (JSON.parse(rendered) rescue nil) : nil
-            parsed || JSON::Any.new(rendered)
+            parsed || VariableSubstitutor::Rerender.rendered_value(raw, rendered)
           end
         end
       else
@@ -3049,7 +3049,7 @@ module Krikri
         # behavior) silently iterated the cold case.
         renderer = VariableSubstitutor::JinjaRenderer.new(vars_context)
         rendered = renderer.render(raw)
-        value = JSON::Any.new(rendered)
+        value = VariableSubstitutor::Rerender.rendered_value(raw, rendered)
         raw.scan(/\{\{(.*?)\}\}/m) do |span_match|
           span = span_match[1].strip
           next if span.empty?
@@ -4551,12 +4551,11 @@ module Krikri
       # Real ansible renders a msg element that produces ZERO output nodes
       # (block tags or comments only, no literal text, no `{{ }}` spans) to
       # None, so a list msg dumps `null` there, not "". Same gate as the
-      # other three zero-node sites (GitHub issue #388): an emptiness coming
+      # other zero-node sites (GitHub issue #388): an emptiness coming
       # from spans themselves (`{{ '' }}`) keeps the "" those spans own.
       # dtoch56.test's own for-loop CPU-flag element is the real case
       # (issue #1196).
-      return JSON::Any.new(nil) if (raw.includes?("{%") || raw.includes?("{#")) && rendered == ""
-      JSON::Any.new(rendered)
+      VariableSubstitutor::Rerender.rendered_value(raw, rendered)
     end
 
     # Whole-single-span template leaves of a JSON-container set_fact
@@ -4677,7 +4676,7 @@ module Krikri
           rendered = rendered.gsub(OMIT_SENTINEL, "") if rendered.includes?(OMIT_SENTINEL)
           # A block tag emitting nothing is a real None, the same whole-value
           # rule substitute_task_params applies (see its own comment).
-          return JSON::Any.new(nil) if rendered.empty?
+          return JSON::Any.new(nil) if VariableSubstitutor::Rerender.zero_output_blank?(raw, rendered)
           if rendered.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
             begin
               return JSON.parse(rendered[Krikri::NATIVE_TYPED_PREFIX.size..])
@@ -5294,7 +5293,7 @@ module Krikri
         # below - a block tag that's only PART of a larger value and
         # happens to contribute nothing keeps the surrounding literal
         # text.
-        if (value.includes?("{%") || value.includes?("{#")) && substituted_value.empty?
+        if VariableSubstitutor::Rerender.zero_output_blank?(value, substituted_value)
           substituted_value = Krikri::NONE_SENTINEL
         end
 

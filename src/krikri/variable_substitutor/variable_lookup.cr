@@ -511,11 +511,9 @@ module Krikri
                    parse_rendered_or_wrap(JinjaRenderer.new(render_vars).render(raw))
         # Same observed ansible behaviour as JinjaRenderer#
         # rerender_string_value (GitHub issue #388): a template that
-        # produces ZERO output nodes - block tags only, no literal text,
-        # no `{{ }}` spans - is None in real ansible, not "". Gated on
-        # "{%" so an emptiness coming from spans themselves
-        # (`{{ '' }}{{ '' }}`) keeps the string "" those spans own.
-        return JSON::Any.new(nil) if raw.includes?("{%") && rendered.as_s? == ""
+        # produces ZERO output nodes - block tags/comments only, no literal
+        # text, no `{{ }}` spans - is None in real ansible, not "".
+        return JSON::Any.new(nil) if (text = rendered.as_s?) && Rerender.zero_output_blank?(raw, text)
         rendered
       end
 

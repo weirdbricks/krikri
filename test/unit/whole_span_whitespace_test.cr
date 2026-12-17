@@ -141,4 +141,10 @@ describe "Krikri::VarSubstitutor (whole_span_whitespace_test.cr)" do
     out.must_include(%("flag": false))
     out.must_include(%("names": [\n        "acl",\n        "apparmor"\n    ]))
   end
+
+  it "maps a zero-output-node block template to None but an empty span to \"\"" do
+    Krikri::VariableSubstitutor::Rerender.rendered_value("{% if false %}x{% endif %}", "").raw.must_equal(nil)
+    Krikri::VariableSubstitutor::Rerender.rendered_value("{# comment #}", "").raw.must_equal(nil)
+    Krikri::VariableSubstitutor::Rerender.rendered_value("{{ '' }}", "").as_s.must_equal("")
+  end
 end

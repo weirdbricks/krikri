@@ -2674,6 +2674,23 @@ module Krikri
         end
       end
 
+      # Real ansible renders a template whose AST produces ZERO output
+      # nodes (only block tags/comments, no literal text and no `{{ }}`
+      # spans) to None, not "". An emptiness coming from spans themselves
+      # (`{{ '' }}{{ '' }}`) keeps the string "" those spans own. Every
+      # re-render and conditional-result site decides this through here so
+      # the gate cannot drift between them (GitHub issue #388, #2991).
+      def self.zero_output_blank?(raw : String, rendered : String) : Bool
+        (raw.includes?("{%") || raw.includes?("{#")) && rendered.empty?
+      end
+
+      # The JSON value a template's rendered text stands for: None when the
+      # template produced zero output nodes, the rendered string otherwise.
+      def self.rendered_value(raw : String, rendered : String) : JSON::Any
+        return JSON::Any.new(nil) if zero_output_blank?(raw, rendered)
+        JSON::Any.new(rendered)
+      end
+
       # Whether *raw* is exactly one `{{ }}` span owning the whole value -
       # the native-typing verdict (set_fact and any action plugin whose
       # result keeps the arg's own type, a debug/assert msg element, a
@@ -2930,13 +2947,7 @@ module Krikri
               # failed with "The `loop` value must resolve to a 'list',
               # not 'str'." instead of silently iterating the bogus list.
               block_rendered = JinjaRenderer.new(render_vars).render(raw)
-              # Same observed ansible behaviour as JinjaRenderer#
-              # rerender_string_value (GitHub issue #388): a block-tag-only
-              # template producing ZERO output nodes renders to None in real
-              # ansible, not "" - gated on "{%" so an emptiness coming from
-              # spans themselves (`{{ '' }}{{ '' }}`) keeps the string "".
-              next JSON::Any.new(nil) if raw.includes?("{%") && block_rendered == ""
-              next JSON::Any.new(block_rendered)
+              next Rerender.rendered_value(raw, block_rendered)
             end
 
             if structured = whole_span_structured(render_vars, raw)

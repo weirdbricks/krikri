@@ -525,8 +525,7 @@ module Krikri
           # no nodes), and real debug prints it as null; a whole `{{ '' }}`
           # span keeps the empty string (live-verified 2.21.6) - same split
           # the executor's task-param substitution applies.
-          return JSON::Any.new(nil) if substituted.empty? && (raw.includes?("{%") || raw.includes?("{#"))
-          JSON::Any.new(substituted)
+          VariableSubstitutor::Rerender.rendered_value(raw, substituted)
         end
       when Array
         JSON::Any.new(value.as_a.map_with_index { |item, index| render_lazy_templates(item, var_name, path + [index.to_s]) })

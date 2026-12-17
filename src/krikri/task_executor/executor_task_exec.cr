@@ -216,13 +216,15 @@ module Krikri
     private def render_spec_arg_value(substitutor : VarSubstitutor, value : JSON::Any, leaf : Array(String) = [] of String) : JSON::Any
       case raw = value.raw
       when String
-        return value unless raw.includes?("{{") || raw.includes?("{%")
+        return value unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
         begin
           # A leaf of a container option lets a top-level fact read deprecate
           # at that leaf's own declaration, the way real attributes a read
           # inside a stored value (issue #2481).
           VarSubstitutor.with_preparing_leaf(raw) do
-            Krikri.parse_json_or_python_literal(substitutor.substitute(raw, strict: true))
+            rendered = substitutor.substitute(raw, strict: true)
+            next VariableSubstitutor::Rerender.rendered_value(raw, rendered) if VariableSubstitutor::Rerender.zero_output_blank?(raw, rendered)
+            Krikri.parse_json_or_python_literal(rendered)
           end
         rescue ex : UndefinedVariableError
           raise SpecArgValueTemplateError.new(ex.message || "", leaf)
@@ -3127,12 +3129,11 @@ module Krikri
         # false (see each site's own comment).
         rendered_item = substitutor.substitute(raw, strict: strict)
         # Same observed ansible behaviour as JinjaRenderer#
-        # rerender_string_value (GitHub issue #388): a block-tag-only
-        # template producing ZERO output nodes renders to None in real
-        # ansible, not "" - gated on "{%" so an emptiness coming from
-        # spans themselves (`{{ '' }}{{ '' }}`) keeps the string "".
-        return JSON::Any.new(nil) if raw.includes?("{%") && rendered_item == ""
-        JSON::Any.new(rendered_item)
+        # rerender_string_value (GitHub issue #388): a template that
+        # produces ZERO output nodes - block tags/comments only, no literal
+        # text, no `{{ }}` spans - renders to None in real ansible, not "";
+        # span-sourced emptiness (`{{ '' }}{{ '' }}`) stays the string "".
+        return VariableSubstitutor::Rerender.rendered_value(raw, rendered_item)
       else
         item
       end

@@ -311,7 +311,7 @@ module Krikri
           texts.concat(untrusted_texts(text, vars, depth + 1))
         elsif registered_result?(vars, segments.first) ||
               (!UnsafeValues.native_value?(text) &&
-               UnsafeValues.unsafe_for?(segments.reverse_each.find { |segment| !segment.to_i? }, text))
+              UnsafeValues.unsafe_for?(segments.reverse_each.find { |segment| !segment.to_i? }, text))
           texts << text
         end
       end
@@ -5237,7 +5237,8 @@ module Krikri
         # truthiness is checked - otherwise the raw, non-empty template
         # text itself is treated as a truthy string, so `vault_enterprise`
         # always evaluated true regardless of the real (false) default.
-        if (raw = value.raw).is_a?(String) && raw.includes?("{{")
+        if (raw = value.raw).is_a?(String) &&
+           (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
           # Same nested-undefined strictness as the filter-chain branch:
           # under a task-level `when:`/`assert:` (raise_undefined) the
           # value's own unrendered Jinja must render STRICTLY - the
@@ -5285,6 +5286,11 @@ module Krikri
               # The only shape Ansible accepts, recovered at the one
               # point the type is still known.
               return typed_raw
+            when Nil
+              # A block-tag-only template with zero output nodes is None
+              # in real ansible (issue #2991), and the strict gate below
+              # reports it as NoneType.
+              return nil
             when String
               # The template's result is genuinely a str - the same
               # non-boolean shape the strict String gate below rejects,
@@ -5394,13 +5400,14 @@ module Krikri
     # stored value is a str no matter what the rendered text says -
     # "True" from `{% if x %}True{% endif %}` is still a str and still
     # fails the strict check there; the caller gets that rendered text
-    # itself as the typed value.
+    # itself as the typed value. A block tag template that renders ZERO
+    # output nodes is None instead (shared Rerender gate, issue #2991).
     private def self.strict_typed_whole_span_value(vars : Hash(String, JSON::Any), raw : String, rendered : String, raise_undefined : Bool) : JSON::Any?
       return nil if allow_broken_conditionals?
       stripped = raw.strip
       unless (raw.split("{{").size - 1) == 1 && (raw.split("}}").size - 1) == 1 &&
              stripped.starts_with?("{{") && stripped.ends_with?("}}")
-        return JSON::Any.new(rendered)
+        return VariableSubstitutor::Rerender.rendered_value(raw, rendered)
       end
       # One whole span: the same memoized structured evaluation the
       # re-render paths already use (`Rerender.whole_span_structured`)

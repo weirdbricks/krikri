@@ -1264,7 +1264,8 @@ module Krikri
             # 'rstrip'" there. inofix.yapkg's `yapkg_list` (a for-loop over
             # an empty list) hit this; krikri kept "" and ran the task
             # Ansible fails.
-            if rendered && (src = raw_value.raw).is_a?(String) && src.includes?("{%") && rendered.raw == ""
+            if rendered && (src = raw_value.raw).is_a?(String) &&
+               (text = rendered.as_s?) && Rerender.zero_output_blank?(src, text)
               return JSON::Any.new(nil)
             end
             rendered
@@ -1623,10 +1624,10 @@ module Krikri
           # Real ansible (confirmed against upstream, GitHub issue #388)
           # renders a template that produces ZERO output nodes - block
           # tags only, no literal text, no `{{ }}` spans - to None, not
-          # "": its native concat of an empty node list is None. Gated on
-          # "{%" so an emptiness coming from spans themselves
-          # (`{{ '' }}{{ '' }}`) keeps the string "" those spans own.
-          return JSON::Any.new(nil) if raw.includes?("{%") && rendered == ""
+          # "": its native concat of an empty node list is None. The
+          # shared gate keeps span-sourced emptiness (`{{ '' }}{{ '' }}`)
+          # the string "" those spans own.
+          return JSON::Any.new(nil) if Rerender.zero_output_blank?(raw, rendered)
           if block_tags && (typed = Krikri.native_typed_scalar(rendered))
             return typed
           end
