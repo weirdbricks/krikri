@@ -667,7 +667,7 @@ module Krikri
     # binding at all on the handler path, so its included file's first
     # task failed with "'keepalived_restart_host' is undefined" where real
     # ansible restarted keepalived (issue #2480).
-    private def propagate_include_loop_binding(include_task : Task, vars_context : Hash(String, JSON::Any), loaded : Array(Task)) : Nil
+    private def propagate_include_loop_binding(include_task : Task, vars_context : Hash(String, JSON::Any), loaded : Array(Task), item_tagged_paths : Array(Array(String)) = [] of Array(String)) : Nil
       return if loaded.empty?
       loop_var = include_task.loop_var || "item"
       item_value = vars_context[loop_var]?
@@ -679,6 +679,9 @@ module Krikri
         loaded_task.vars[index_var] = index_value if index_var && index_value
         loaded_task.vars["ansible_loop_var"] = JSON::Any.new(loop_var)
         loaded_task.vars["ansible_index_var"] = JSON::Any.new(index_var) if index_var
+        unless item_tagged_paths.empty?
+          loaded_task.inherited_loop_item_fact = {loop_var, item_tagged_paths}
+        end
       end
     end
 
@@ -3489,13 +3492,29 @@ module Krikri
     # looped include that read its item from a `when:` clause
     # (riemers.ansible-gitlab-runner's config-runner.yml:25:7,
     # live-verified against 2.21.6, issue #2177).
-    private def with_loop_item_fact_state(task : Task, item_tagged_paths : Array(Array(String)), & : -> T) : T forall T
-      VarSubstitutor.push_loop_item_fact_state(task.loop_var || "item")
+    private def with_loop_item_fact_state(loop_var : String, item_tagged_paths : Array(Array(String)), & : -> T) : T forall T
+      VarSubstitutor.push_loop_item_fact_state(loop_var)
       VarSubstitutor.loop_item_fact_tagged_paths = item_tagged_paths
       begin
         yield
       ensure
         VarSubstitutor.pop_loop_item_fact_state
+      end
+    end
+
+    private def with_loop_item_fact_state(task : Task, item_tagged_paths : Array(Array(String)), & : -> T) : T forall T
+      with_loop_item_fact_state(task.loop_var || "item", item_tagged_paths) { yield }
+    end
+
+    # Runs *block* inside the loop-item fact state a looped include_tasks:
+    # handed to this loaded task, so a read of the propagated loop variable
+    # in the included file warns at the reading task's own token as real
+    # does (issue #3019).
+    private def with_task_inherited_loop_item_fact(task : Task, & : -> T) : T forall T
+      if inherited = task.inherited_loop_item_fact
+        with_loop_item_fact_state(inherited[0], inherited[1]) { yield }
+      else
+        yield
       end
     end
 
@@ -3743,7 +3762,7 @@ module Krikri
       # This iteration's item and index reach each included task's own
       # scope through the one shared binder - the include statement's own
       # vars:/name still render against vars_context directly.
-      propagate_include_loop_binding(task, vars_context, included_tasks)
+      propagate_include_loop_binding(task, vars_context, included_tasks, item_tagged_paths)
       # NOTE: the included tasks' own `name:` strings are deliberately NOT
       # pre-substituted here anymore. The old eager pass baked every name
       # once at include-entry time, against a context that had this

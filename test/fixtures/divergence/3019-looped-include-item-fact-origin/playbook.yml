@@ -1,0 +1,15 @@
+---
+# Issue #3019's looped include_tasks: reading a loop item that is a
+# top-level fact's own value from a task in the included file.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    users:
+      - user: "{{ ansible_user_id }}"
+  tasks:
+    - name: Include per-user tasks
+      ansible.builtin.include_tasks: inner.yml
+      loop: "{{ users }}"
+      loop_control:
+        loop_var: u

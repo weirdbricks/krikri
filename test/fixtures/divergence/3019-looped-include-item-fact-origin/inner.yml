@@ -1,0 +1,8 @@
+---
+- name: Make dir
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/krikri-audit-root2"
+    state: directory
+    mode: 0750
+    owner: "{{ u.user }}"
+    group: "{{ u.user }}"
