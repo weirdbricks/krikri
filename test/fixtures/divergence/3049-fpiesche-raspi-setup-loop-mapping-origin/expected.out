@@ -1,0 +1,27 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [fpiesche.raspi_setup : Disable IPv6] *************************************
+skipping: [localhost] => (item={'name': 'net.ipv6.conf.all.disable_ipv6', 'value': 1}) 
+skipping: [localhost] => (item={'name': 'net.ipv6.conf.default.disable_ipv6', 'value': 1}) 
+skipping: [localhost] => (item={'name': 'net.ipv6.conf.lo.disable_ipv6', 'value': 1}) 
+skipping: [localhost] => (item={'name': 'net.ipv6.conf.test0.disable_ipv6', 'value': 1}) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/fpiesche.raspi_setup/tasks/main.yml:14:15
+
+12       - name: net.ipv6.conf.lo.disable_ipv6
+13         value: 1
+14       - name: net.ipv6.conf.{{ network_interface | default(ansible_default_ipv4.interface) }}.disable_ipv6
+                 ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

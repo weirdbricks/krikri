@@ -101,17 +101,10 @@ module Krikri
       nil
     end
 
-    # Every source position under *prefix* (the path itself included), in
-    # document order - a container's stored leaves, for callers that must
-    # find which nested value of a YAML subtree names something.
-    def leaves_under(prefix : String) : Array(Pos)
-      @positions.select { |path, _| path == prefix || path.starts_with?("#{prefix}/") }.values
-    end
-
     # Every node under *prefix* (the path itself included) WITH its path,
-    # in document order - the path-carrying form of #leaves_under?, for a
-    # caller that has to label each nested leaf with its own position (the
-    # fact cache's serialized Origin tags, issue #2841).
+    # in document order - for a caller that has to label each nested leaf
+    # with its own position (the fact cache's serialized Origin tags,
+    # issue #2841).
     def nodes_under(prefix : String) : Array({String, Pos})
       @positions.select { |path, _| path == prefix || path.starts_with?("#{prefix}/") }.to_a
     end

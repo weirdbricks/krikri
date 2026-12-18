@@ -3602,6 +3602,19 @@ module Krikri
         return nil if name && !key_line.includes?(name)
         return param_value_origin(path, source_line, key)
       end
+      # A block-sequence loop source: ansible tags every stored YAML scalar
+      # with its defining position and renders each item through the templar,
+      # so a fact read belongs to the VALUE scalar that named it - a mapping
+      # item's value token (`- name: net...{{ ansible_default_ipv4 }}`), a
+      # quoted scalar's opening quote, a nested leaf, or a block scalar's
+      # indicator (issues #956, #1602, #1871, #3049; live-verified against
+      # 2.21.6). Resolve that leaf through the source map before the line
+      # scan, whose `- ` column is only the item's container start.
+      if name
+        if origin = loop_source_leaf_origin(path, idx, key, name)
+          return origin
+        end
+      end
       ((idx + 1)...lines.size).each do |val_idx|
         val_line = lines[val_idx]
         val_stripped = val_line.strip
@@ -3624,8 +3637,7 @@ module Krikri
         # which is where ansible anchors it.
         return ErrorBlock.origin_context(path, val_idx + 1, val_indent + 3)
       end
-      return nil unless name
-      loop_source_member_origin(path, lines, idx, key, name)
+      nil
     end
 
     # `- >-`, `- |`, `- >+2` - a block scalar indicator as the item's whole
@@ -3654,21 +3666,15 @@ module Krikri
       false
     end
 
-    # The Origin of a fact read inside a loop-source ITEM that is itself a
-    # collection (`with_items: - { baseurl: '...{{ ansible_os_family }}' }`):
-    # the `- ` scan above only sees the item's own start (`{`), while real
-    # tags every stored YAML scalar, so the block points at the LEAF that
-    # named the fact - the baseurl value's opening quote - one level into
-    # the item (issue #1602, wasilak.centos-docker's repo entries; live-
-    # verified against 2.21.6, which also reports a bare-fact read there).
-    private def self.loop_source_member_origin(path : String, lines : Array(String), key_line_idx : Int32, key : String, name : String) : String?
+    # The Origin of a fact read inside a block-sequence loop source item that
+    # named it: the first (document-order) stored YAML scalar under the loop
+    # key whose own value text includes *name*, exactly where ansible tags it.
+    private def self.loop_source_leaf_origin(path : String, key_line_idx : Int32, key : String, name : String) : String?
       map = YamlSourceMap.scan(File.read(path))
       base = map.key_value_after(key, key_line_idx + 1).try(&.[0]) || return nil
-      map.leaves_under(base).each do |pos|
-        row = lines[pos[0] - 1]?
-        next unless row && row.includes?(name)
-        return ErrorBlock.origin_context(path, pos[0], pos[1])
-      end
+      pos = map.leaf_naming(base, name) || return nil
+      ErrorBlock.origin_context(path, pos[0], pos[1])
+    rescue
       nil
     end
 

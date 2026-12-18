@@ -1,0 +1,4 @@
+---
+- name: Reboot Pi
+  debug:
+    msg: reboot
