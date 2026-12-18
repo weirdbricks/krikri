@@ -3410,3 +3410,64 @@ describe "INJECT_FACTS_AS_VARS and play_hosts block order" do
     assert compat_at.not_nil! < files_at.not_nil!, stderr
   end
 end
+
+describe "INJECT_FACTS_AS_VARS deprecation from a template dict iteration" do
+  it "attributes a dict.items() value's fact read to the default's declaration" do
+    _stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - r
+      PLAYBOOK
+      "roles/r/defaults/main.yml" => <<-YAML,
+      ---
+      role_task:
+        data:
+          http_bind_address: "{{ ansible_default_ipv4.address | default('0.0.0.0') }}:9000"
+      YAML
+      "roles/r/tasks/main.yml" => <<-YAML,
+      ---
+      - name: configure graylog_config
+        ansible.builtin.template:
+          src: conf.j2
+          dest: "{{ playbook_dir }}/out.txt"
+      YAML
+      "roles/r/templates/conf.j2" => "{% for key, value in role_task.data.items() -%}\n{{ key }} = {{ value }}\n{% endfor -%}\n",
+    })
+
+    stderr.must_include(FACT_DEPRECATION_TEXT)
+    stderr.must_include("Origin: #{dir}/roles/r/defaults/main.yml:4:24\n")
+    stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
+  end
+
+  it "stays silent for a dict.keys() iteration that reads no value" do
+    stdout, stderr, _dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - r
+      PLAYBOOK
+      "roles/r/defaults/main.yml" => <<-YAML,
+      ---
+      role_task:
+        data:
+          http_bind_address: "{{ ansible_default_ipv4.address | default('0.0.0.0') }}:9000"
+      YAML
+      "roles/r/tasks/main.yml" => <<-YAML,
+      ---
+      - name: configure graylog_config
+        ansible.builtin.template:
+          src: conf.j2
+          dest: "{{ playbook_dir }}/out.txt"
+      YAML
+      "roles/r/templates/conf.j2" => "{% for key in role_task.data.keys() -%}\n{{ key }}\n{% endfor -%}\n",
+    })
+
+    stdout.wont_include("FAILED")
+    stderr.wont_include(FACT_DEPRECATION_TEXT)
+  end
+end

@@ -1,0 +1,4 @@
+---
+- name: trimmed install placeholder
+  ansible.builtin.debug:
+    msg: trimmed

@@ -5555,15 +5555,19 @@ module Krikri
         # configure/debian.yml, one level up from file_dir but still
         # inside tasks/, not all the way up at the role root.
         # The same raw-join rule as the direct candidate above applies to
-        # whichever of these fallback roots actually holds the file:
-        # Ansible builds every candidate as os.path.join(root, source)
-        # and returns the found one untouched, so a source carrying a
-        # redundant separator keeps it in the `included:` line
-        # (diademiemi.syncthing's `setup/common//configure.yml` under
-        # tasks/setup/ prints `<role>/tasks/setup/common//configure.yml`).
-        # File.expand_path would collapse it, so probe the raw join first.
-        {File.join(role_root, "tasks"), role_root}.each do |root|
-          unless file_rel.starts_with?("/")
+        # the role's tasks/handlers tree root: Ansible's first candidate
+        # is os.path.join(role_path, dirname, source), returned untouched,
+        # so a source carrying a redundant separator keeps it in the
+        # `included:` line (diademiemi.syncthing's
+        # `setup/common//configure.yml` under tasks/setup/ prints
+        # `<role>/tasks/setup/common//configure.yml`). Every later
+        # candidate goes through unfrackpath (abspath), which is why a
+        # role-root candidate (`<role>/./tasks/foo.yml`) prints normalised
+        # as `<role>/tasks/foo.yml` (#3035). File.expand_path collapses
+        # the raw form, so probe the raw join for the tree root first.
+        tree_root = role_task_tree_root(file_dir)
+        {tree_root, role_root}.each do |root|
+          if root == tree_root && !file_rel.starts_with?("/")
             raw = File.join(root, file_rel)
             return raw if File.exists?(raw)
           end
@@ -8897,7 +8901,7 @@ module Krikri
           unquoted = value_text
           if unquoted.size >= 2 &&
              ((unquoted.starts_with?('"') && unquoted.ends_with?('"')) ||
-              (unquoted.starts_with?('\'') && unquoted.ends_with?('\'')))
+             (unquoted.starts_with?('\'') && unquoted.ends_with?('\'')))
             unquoted = unquoted[1..-2]
           end
           next unless unquoted == name

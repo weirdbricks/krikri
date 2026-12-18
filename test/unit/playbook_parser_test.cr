@@ -4681,6 +4681,24 @@ describe Krikri::PlaybookParser do
       FileUtils.rm_rf(scratch) if scratch
     end
 
+    it "normalises a ./tasks/ source resolved through the role-root fallback" do
+      # Issue #3035 (darexsu.graylog): tasks/main.yml's
+      # `include_tasks: "./tasks/01_...yml"` misses the raw tasks-root
+      # candidate (`<role>/tasks/./tasks/...`) and the normalised one, so
+      # real falls through to its unfrackpath'd role-root candidate
+      # (`<role>/./tasks/...` -> `<role>/tasks/...`). This engine raw-joined
+      # the role-root candidate and kept the `./`.
+      role_root = File.tempname("role-root-dot-tasks")
+      Dir.mkdir_p(File.join(role_root, "tasks"))
+      File.write(File.join(role_root, "tasks", "01_install.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
+
+      resolved = Krikri::PlaybookParser.resolve_include_path("./tasks/01_install.yml", File.join(role_root, "tasks"))
+      resolved.must_equal(File.join(role_root, "tasks", "01_install.yml"))
+      File.exists?(resolved).must_equal(true)
+    ensure
+      FileUtils.rm_rf(role_root) if role_root
+    end
+
     it "normalises a `..` source from a nested role task file, the way real's abspath candidate does" do
       # Issue #2335 (ansible-lockdown.rhel9_stig): tasks/Cat2/
       # RHEL-09-411xxx.yml's own `include_tasks: file: ../parse_etc_
