@@ -1,0 +1,5 @@
+#!/bin/sh
+# curl double: a peer resetting or closing during the TLS handshake makes
+# real curl exit 35, which krikri's apt_key used to leak as an unknown error.
+echo 'curl: (35) Recv failure: Connection reset by peer' >&2
+exit 35

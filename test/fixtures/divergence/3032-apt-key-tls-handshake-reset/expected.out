@@ -1,0 +1,26 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Add GPG key.] ************************************************************
+[ERROR]: Task failed: Module failed: Failed to download key at https://127.0.0.1:1/key: Request failed: <urlopen error [Errno 111] Connection refused>
+Origin: <WORK>/playbook.yml:13:7
+
+11     PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+12   tasks:
+13     - name: "Add GPG key."
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to download key at https://127.0.0.1:1/key: Request failed: <urlopen error [Errno 111] Connection refused>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/playbook.yml:14:7
+
+12   tasks:
+13     - name: "Add GPG key."
+14       apt_key:
+         ^ column 7
+

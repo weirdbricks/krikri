@@ -1,4 +1,8 @@
+require "base64"
+require "json"
 require "socket"
+require "../shell"
+require "./python_lib_gate"
 require "./socket_connect"
 
 module Krikri
@@ -100,6 +104,93 @@ module Krikri
         time_connect = status[/\A\d+ ([\d.]+)/, 1]?.try(&.to_f?) || 0.0
         rest = status[/\A\d+ [\d.]+ (.*)\z/m, 1]?.to_s
         CurlWriteOut.new(code: code, time_connect: time_connect, rest: rest)
+      end
+
+      # How the probes shell out through a plugin's remote_exec.
+      alias RemoteExec = Proc(String, Int32, NamedTuple(exit_code: Int32, stdout: String, stderr: String))
+
+      # The "<urlopen error ...>" text Python's urllib raises when it
+      # re-fetches *url* on the target, or nil when no interpreter there
+      # can answer. Exactly what fetch_url catches in its URLError branch
+      # ("Request failed: %s" % e), so a failed fetch is re-run under the
+      # target's own python instead of guessing its wording - which matters
+      # most for TLS failures, where the text embeds that build's own
+      # CPython source line number (e.g. (_ssl.c:1029)).
+      def self.python_urlopen_error_text(url : String, interpreters : Array(String), remote_exec : RemoteExec) : String?
+        # base64 keeps the -c script free of quotes/metacharacters of its
+        # own: it rides through remote_exec's shell path untouched.
+        wrapped = "import base64;exec(base64.b64decode(\"#{Base64.strict_encode(URLOPEN_PROBE_PROGRAM)}\"))"
+        interpreters.each do |interpreter|
+          result = remote_exec.call("#{interpreter} -c '#{wrapped}' #{Shell.single_quote(url)}", 60)
+          # 0 = the probe ran and the fetch raised a urlopen-shaped error
+          # (its text on stdout); 1 = it ran but the fetch raised no such
+          # error - that verdict is authoritative, so stop rather than
+          # consult another interpreter. Anything else (127: no such
+          # interpreter) is this candidate failing to run at all.
+          next unless result[:exit_code] == 0 || result[:exit_code] == 1
+          text = result[:stdout].strip
+          return text if text.starts_with?("<urlopen error ")
+          return nil
+        end
+        nil
+      end
+
+      # The interpreters to probe with: the one this task's vars pin for its
+      # python modules is the interpreter ansible's own fetch_url would run
+      # under, so its source line numbers are the ones ansible prints; the
+      # unpinned case falls back to ansible's own interpreter-discovery order.
+      def self.urlopen_probe_interpreters(vars : Hash(String, JSON::Any)?) : Array(String)
+        pinned = Krikri.interpreter_from_vars(vars)
+        (pinned ? [pinned] : [] of String) + Krikri::INTERPRETER_FALLBACK
+      end
+
+      # Runs urlopen and prints str() of whatever it raised - urllib's own
+      # "<urlopen error ...>" wrapping included - or exits 1 for anything
+      # that is not one (a scheme urllib refuses before opening, a fetch
+      # that even succeeded because this target's CA store differs from
+      # curl's).
+      URLOPEN_PROBE_PROGRAM = <<-PYTHON
+        import sys
+        import urllib.request
+
+        try:
+            urllib.request.urlopen(sys.argv[1], timeout=30)
+        except Exception as e:
+            text = str(e)
+            if text.startswith("<urlopen error "):
+                sys.stdout.write(text)
+                sys.exit(0)
+        sys.exit(1)
+        PYTHON
+
+      # libcrypto's reason text out of curl's "(60) SSL certificate
+      # problem: <reason>" line - X509_verify_cert_error_string, which
+      # CPython's ssl module prints word for word as the <reason> of its
+      # "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed" error.
+      def self.curl_ssl_problem_reason(stderr : String) : String?
+        first = stderr.lines.first? || return nil
+        first[/\Acurl: \(60\) SSL certificate problem: (.+)/, 1]?
+      end
+
+      # A peer resetting or closing during the TLS handshake (curl 35) reaches
+      # urllib as a connection error / SSLError, which fetch_url reports
+      # through its URLError branch as "Request failed: <urlopen error ...>" -
+      # never curl's own "(35) Recv failure" text. Which errno or _ssl.c line
+      # the text names depends on where the handshake died and the target
+      # python's build, so the failed fetch is re-run there and its str() rides
+      # through verbatim. When no interpreter can answer, rebuild the reset
+      # wording from curl's own errno text, the one failure deterministic
+      # without a python. Returns the "<urlopen error ...>" segment or nil.
+      def self.curl_tls_connect_error(exit_code : Int32, url : String, stderr : String,
+                                      interpreters : Array(String), remote_exec : RemoteExec) : String?
+        return nil unless exit_code == 35
+        if text = python_urlopen_error_text(url, interpreters, remote_exec)
+          return text
+        end
+        if stderr.includes?("Connection reset by peer")
+          return "<urlopen error [Errno 104] Connection reset by peer>"
+        end
+        nil
       end
 
       # fetch_url's info['msg'] for an exception urls.py reports through

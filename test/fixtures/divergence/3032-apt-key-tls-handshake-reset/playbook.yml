@@ -1,0 +1,15 @@
+---
+# webarchitect609.skype's "Add GPG key." task (issue #3032), copied from
+# tasks/setup-repo-Ubuntu.yml. The role's key URL reset the TLS handshake;
+# a fixed public URL cannot be relied on in the corpus, so the URL points at
+# loopback port 1 (refused instantly) and bin/curl stands in on krikri's
+# side with curl's exit 35 (TLS connect failure). Both engines then report
+# the same urllib URLError branch wording.
+- hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+  tasks:
+    - name: "Add GPG key."
+      apt_key:
+        url: "https://127.0.0.1:1/key"

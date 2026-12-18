@@ -2,13 +2,11 @@
 
 require "json"
 require "http/status"
-require "base64"
 require "uri"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_splitlines"
 require "../src/krikri/plugin_helpers/apt_locale"
 require "../src/krikri/plugin_helpers/fetch_url_failure"
-require "../src/krikri/plugin_helpers/python_lib_gate"
 
 module Krikri
   # Apt_key plugin - imports/removes a GPG key into apt's legacy trusted
@@ -670,6 +668,17 @@ module Krikri
           if reason = {6 => "[Errno -2] Name or service not known", 7 => "[Errno 111] Connection refused"}[result[:exit_code]]?
             return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: Request failed: <urlopen error #{reason}>")
           end
+          # A peer that resets or closes during the TLS handshake (curl 35)
+          # reaches urllib as a connection error / SSLError, so fetch_url
+          # reports its URLError branch ("Request failed: <urlopen error
+          # ...>") - never an unknown error carrying curl's own "(35) Recv
+          # failure" stderr (issue #3032, webarchitect609.skype's "Add GPG
+          # key." hitting a key URL that resets mid-handshake).
+          if result[:exit_code] == 35
+            if detail = curl_tls_connect_error(result[:exit_code], current, result[:stderr])
+              return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: Request failed: #{detail}")
+            end
+          end
           # A TLS rejection (curl 60 - bad chain, expired cert, wrong
           # name) is where Ansible reports fetch_url's URLError branch:
           # "Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED]
@@ -695,7 +704,7 @@ module Krikri
             # X509_verify_cert_error_string, word for word the <reason>
             # CPython prints - under the line number http_download.cr
             # already pins for want of a live interpreter.
-            if reason = curl_ssl_problem_reason(result[:stderr])
+            if reason = PluginHelpers::FetchUrlFailure.curl_ssl_problem_reason(result[:stderr])
               return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>")
             end
           end
@@ -775,31 +784,27 @@ module Krikri
       unwrapped
     end
 
-    # The "<urlopen error ...>" text Python's urllib raises when it
-    # re-fetches *url* on the target, or nil when no interpreter there
-    # can answer. Exactly what ansible's fetch_url catches in its URLError
-    # branch ("Request failed: %s" % e), so the caller drops it into the
-    # same message without guessing Python's wording - which matters most
-    # for certificate rejections, where the text embeds that build's own
-    # CPython source line number (see the curl-60 branch above).
+    # Delegates to FetchUrlFailure's shared probe with this plugin's
+    # remote_exec and the task's pinned interpreter, so the text carries the
+    # same CPython build's wording ansible would print.
     private def python_urlopen_error_text(url : String) : String?
-      # base64 keeps the -c script free of quotes/metacharacters of its
-      # own: it rides through remote_exec's shell path untouched (same
-      # trick as DnfTransactionProbe's probe).
-      wrapped = "import base64;exec(base64.b64decode(\"#{Base64.strict_encode(URLOPEN_PROBE_PROGRAM)}\"))"
-      urlopen_probe_interpreters.each do |interpreter|
-        result = remote_exec("#{interpreter} -c '#{wrapped}' #{shell_single_quote(url)}", timeout: 60)
-        # 0 = the probe ran and the fetch raised a urlopen-shaped error
-        # (its text on stdout); 1 = it ran but the fetch raised no such
-        # error - that verdict is authoritative, so stop rather than
-        # consult another interpreter. Anything else (127: no such
-        # interpreter) is this candidate failing to run at all.
-        next unless result[:exit_code] == 0 || result[:exit_code] == 1
-        text = result[:stdout].strip
-        return text if text.starts_with?("<urlopen error ")
-        return nil
-      end
-      nil
+      PluginHelpers::FetchUrlFailure.python_urlopen_error_text(
+        url,
+        PluginHelpers::FetchUrlFailure.urlopen_probe_interpreters(@vars),
+        fetch_url_remote_exec)
+    end
+
+    # A TLS handshake failure (curl 35) re-run under the target's python, or
+    # the shared reset fallback when none can answer.
+    private def curl_tls_connect_error(exit_code : Int32, url : String, stderr : String) : String?
+      PluginHelpers::FetchUrlFailure.curl_tls_connect_error(
+        exit_code, url, stderr,
+        PluginHelpers::FetchUrlFailure.urlopen_probe_interpreters(@vars),
+        fetch_url_remote_exec)
+    end
+
+    private def fetch_url_remote_exec : PluginHelpers::FetchUrlFailure::RemoteExec
+      ->(cmd : String, timeout : Int32) { remote_exec(cmd, timeout: timeout) }
     end
 
     # The scheme of the URL being fetched, for the one timeout message that
@@ -811,44 +816,6 @@ module Krikri
       URI.parse(url).scheme.to_s
     rescue URI::Error
       ""
-    end
-
-    # Runs urlopen and prints str() of whatever it raised - urllib's own
-    # "<urlopen error ...>" wrapping included - or exits 1 for anything
-    # that is not one (a scheme urllib refuses before opening, a fetch
-    # that even succeeded because this target's CA store differs from
-    # curl's).
-    URLOPEN_PROBE_PROGRAM = <<-PYTHON
-      import sys
-      import urllib.request
-
-      try:
-          urllib.request.urlopen(sys.argv[1], timeout=30)
-      except Exception as e:
-          text = str(e)
-          if text.startswith("<urlopen error "):
-              sys.stdout.write(text)
-              sys.exit(0)
-      sys.exit(1)
-      PYTHON
-
-    # The interpreters to probe with: the one this task's vars pin for its
-    # python modules (python_lib_gate's ansible ladder) is the interpreter
-    # ansible's own fetch_url would run under, so its source line numbers
-    # are the ones ansible prints; the unpinned case falls back to
-    # ansible's own interpreter-discovery order.
-    private def urlopen_probe_interpreters : Array(String)
-      pinned = Krikri.interpreter_from_vars(@vars)
-      (pinned ? [pinned] : [] of String) + Krikri::INTERPRETER_FALLBACK
-    end
-
-    # libcrypto's own reason text out of curl's "(60) SSL certificate
-    # problem: <reason>" line - X509_verify_cert_error_string, which
-    # CPython's ssl module prints word for word as the <reason> of its
-    # "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed" error.
-    private def curl_ssl_problem_reason(stderr : String) : String?
-      first = stderr.lines.first? || return nil
-      first[/\Acurl: \(60\) SSL certificate problem: (.+)/, 1]?
     end
 
     # mask_url's masking: a credentialed netloc's userinfo becomes
