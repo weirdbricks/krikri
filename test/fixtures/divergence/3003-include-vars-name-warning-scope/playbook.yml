@@ -1,0 +1,37 @@
+---
+# The #3003 audit's name-scoping gap for include_vars's reserved-name
+# warnings, live-verified against ansible-core 2.21.6: real's vars-apply
+# warn_if_reserved fires per stored top-level NAME, so a `name:`-scoped
+# load warns only for the name: value itself (its own value token as
+# Origin) and never for the file's own reserved keys - `name: scoped` over
+# a file carrying `handlers:` prints 0 warnings where krikri printed 1,
+# `name: handlers` prints one at the task's name: token, and an unscoped
+# load warns per reserved file key at the key's own position. A
+# failed-when:-suppressed missing-file load defines the name as an empty
+# hash and warns the same way.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: Named load scoped
+      include_vars:
+        file: scoped.yml
+        name: scoped
+
+    - name: Named load reserved name
+      include_vars:
+        file: scoped.yml
+        name: handlers
+
+    - name: Plain load reserved keys
+      include_vars:
+        file: scoped.yml
+
+    - name: Suppressed missing with reserved name
+      include_vars:
+        file: missing.yml
+        name: handlers
+      failed_when: false
+
+    - name: Check
+      debug:
+        msg: "scoped={{ scoped | default('MISSING') }} foo={{ foo | default('MISSING') }}"

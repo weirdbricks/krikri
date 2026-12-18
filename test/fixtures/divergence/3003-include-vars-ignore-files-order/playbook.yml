@@ -1,0 +1,17 @@
+---
+# The #3003 audit's ordering residual for the bare-string `ignore_files:`
+# deprecation, live-verified against ansible-core 2.21.6: real files it in
+# include_vars's _set_dir_defaults - AFTER the args rendered (so the
+# arg-read INJECT_FACTS_AS_VARS block is filed first and the two display
+# in that order) and after _set_args's own checks - and its block carries
+# the `ignore_files:` VALUE token as Origin plus the "Use a list of strings
+# instead." help line. The load's reserved-name [WARNING] rides the
+# vars-apply point ahead of both. krikri printed the deprecation first,
+# bare, at arg-validation time.
+- hosts: local
+  gather_facts: true
+  tasks:
+    - name: Dir load with bare ignore_files
+      include_vars:
+        dir: "{{ ansible_system }}/ignored"
+        ignore_files: skipme

@@ -1,0 +1,47 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Named load scoped] *******************************************************
+ok: [localhost]
+
+TASK [Named load reserved name] ************************************************
+ok: [localhost]
+
+TASK [Plain load reserved keys] ************************************************
+ok: [localhost]
+
+TASK [Suppressed missing with reserved name] ***********************************
+ok: [localhost]
+
+TASK [Check] *******************************************************************
+ok: [localhost] => {
+    "msg": "scoped={'foo': 1, 'handlers': ['a']} foo=1"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Found variable using reserved name 'handlers'.
+Origin: <WORK>/playbook.yml:23:15
+
+21       include_vars:
+22         file: scoped.yml
+23         name: handlers
+                 ^ column 15
+
+[WARNING]: Found variable using reserved name 'handlers'.
+Origin: <WORK>/vars/scoped.yml:3:1
+
+1 ---
+2 foo: 1
+3 handlers:
+  ^ column 1
+
+[WARNING]: Found variable using reserved name 'handlers'.
+Origin: <WORK>/playbook.yml:32:15
+
+30       include_vars:
+31         file: missing.yml
+32         name: handlers
+                 ^ column 15
+

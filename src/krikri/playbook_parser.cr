@@ -6632,7 +6632,7 @@ module Krikri
       elsif with_first_found = task_hash["with_first_found"]?
         task.loop_first_found = parse_first_found(with_first_found)
         task.loop_first_found_skip = first_found_skip?(with_first_found)
-        task.loop_first_found_string_form = with_first_found.as_a?.nil?
+        task.loop_first_found_string_form = first_found_string_form?(with_first_found)
         task.loop_first_found_paths = parse_first_found_paths(with_first_found)
       elsif with_fileglob = task_hash["with_fileglob"]?
         task.loop_fileglob = if with_fileglob.as_a?
@@ -8134,19 +8134,34 @@ module Krikri
     # themselves. Frzk.nftables writes a paths:-only first term followed
     # by the files: term, so reading only the first entry loses the files
     # entirely and the lookup ends in "No file was found".
+    # The dict form also arrives WITHOUT its list wrapper
+    # (`with_first_found: {files: [...], paths: [...]}`): real's
+    # with_<lookup>: machinery feeds the bare mapping to the lookup as ONE
+    # dict term - identical to the canonical one-element list - while this
+    # parser fell through to the scalar arm and died on the Hash cast
+    # ("Skipping task in play ...: Cast from Hash(YAML::Any, YAML::Any) to
+    # String failed"), silently dropping the whole task (live-verified vs
+    # 2.21.6).
     private def self.parse_first_found(yaml : YAML::Any) : Array(String)
       if list = yaml.as_a?
         return list.flat_map do |entry|
-          if hash = entry.as_h?
-            files = hash["files"]? || next [] of String
-            files.as_a?.try { |a| first_found_candidates(a) } || [files.as_s]
-          else
-            first_found_candidates([entry])
-          end
+          first_found_term_candidates(entry)
         end
       end
+      return first_found_term_candidates(yaml) if yaml.as_h?
 
       [yaml.as_s]
+    end
+
+    # One with_first_found: term's candidate files: a dict term contributes
+    # its `files:` list (a paths:-only term nothing at all), anything else
+    # is a candidate of its own (see #first_found_candidates).
+    private def self.first_found_term_candidates(entry : YAML::Any) : Array(String)
+      if hash = entry.as_h?
+        files = hash["files"]? || return [] of String
+        return files.as_a?.try { |a| first_found_candidates(a) } || [files.as_s]
+      end
+      first_found_candidates([entry])
     end
 
     # A non-string entry (criecm.common's `- skip: True` written inside the
@@ -8157,10 +8172,23 @@ module Krikri
     end
 
     private def self.first_found_skip?(yaml : YAML::Any) : Bool
+      # The wrapper-less dict form carries its skip: like a dict term does.
+      if hash = yaml.as_h?
+        return hash["skip"]?.try(&.as_bool?) || false
+      end
       return false unless list = yaml.as_a?
       list.any? do |entry|
         entry.as_h?.try(&.["skip"]?.try(&.as_bool?)) || false
       end
+    end
+
+    # Whether with_first_found: was given its scalar string form
+    # (`with_first_found: "{{ var }}"`) rather than a list or the
+    # wrapper-less dict form: only that form's single candidate renders
+    # strictly (see resolve_first_found_path), so the dict spelling must
+    # not inherit it.
+    private def self.first_found_string_form?(yaml : YAML::Any) : Bool
+      yaml.as_a?.nil? && yaml.as_h?.nil?
     end
 
     # with_first_found:'s own paths: sub-key - only present in the dict
@@ -8179,6 +8207,11 @@ module Krikri
     # paths: would wrongly redirect every later term's files away from
     # the role's vars/ search stack.
     private def self.parse_first_found_paths(yaml : YAML::Any) : Array(String)?
+      # The wrapper-less dict form is one dict term of its own (see
+      # #parse_first_found).
+      if bare_term = yaml.as_h?
+        return first_found_term_paths(bare_term)
+      end
       return nil unless list = yaml.as_a?
       list.each do |entry|
         next unless hash = entry.as_h?
@@ -8188,6 +8221,17 @@ module Krikri
         return paths.as_a?.try(&.map(&.as_s)) || [paths.as_s]
       end
       nil
+    end
+
+    # The wrapper-less dict form's own paths:, under the same rule the list
+    # walk above applies to its first files:-naming term: a term that names
+    # no files: decides nothing, and one that names files: but no paths:
+    # keeps the default search roots.
+    private def self.first_found_term_paths(hash : Hash(YAML::Any, YAML::Any)) : Array(String)?
+      return nil unless hash["files"]?
+      paths = hash["paths"]?
+      return nil unless paths
+      paths.as_a?.try(&.map(&.as_s)) || [paths.as_s]
     end
 
     # include_vars: - a controller-side pseudo-module ("_include_vars").
@@ -8791,6 +8835,79 @@ module Krikri
       warn_reserved_toplevel_vars(path, keys)
     rescue
       nil
+    end
+
+    # The reserved-name warning for an include_vars: load's own `name:`
+    # argument. A name:-scoped load stores the whole file under that ONE
+    # key, so ansible-core's warn_if_reserved fires at the vars-apply point
+    # for exactly one variable name - the name: value - and never for the
+    # file's own reserved top-level keys (live-verified vs 2.21.6: an
+    # `include_vars: {file: ..., name: scoped}` load of a file carrying a
+    # reserved `handlers:` key prints 0 warnings, while `name: handlers`
+    # prints one, its Origin at the name: VALUE token in the task's own
+    # YAML; a failed-when:-suppressed missing-file load defines the name as
+    # an empty hash and warns the same way). Only a truthy STRING name
+    # names a variable at all (see TaskExecutor's include_vars_store_key),
+    # so a truthy native (`name: 27`) warns nothing - real's dict key is
+    # then 27, never a reserved name. Called at the vars-apply point, never
+    # at load (issue #3003's rule); deduped on the whole formatted block
+    # like Display's own warnings.
+    def self.warn_reserved_include_vars_name(source_file : String?, from_line : Int32, name : String) : Nil
+      return unless RESERVED_VAR_NAMES.includes?(name)
+      return unless sf = source_file
+      return unless File.file?(sf)
+      lines = source_lines(sf) || return
+      found = locate_include_vars_name_value(lines, from_line, name) || return
+      emit_reserved_warning(name, sf, lines, found, nil, true)
+    end
+
+    # The `name:` argument's own VALUE token within its task's lines - the
+    # tag source ansible reports the warning at. The task's own `- name:`
+    # opens the mapping with the same key at a shallower column, so the
+    # DEEPEST `name:` whose value text matches wins (the argument sits
+    # nested under `include_vars:`, in block or flow form). Best-effort like
+    # every locator here: an unlocatable value warns nothing rather than
+    # mislabeling the Origin.
+    private def self.locate_include_vars_name_value(lines : Array(String), from_line : Int32, name : String) : Tuple(Int32, Int32)?
+      best : Tuple(Int32, Int32)? = nil
+      best_col = -1
+      ((from_line - 1)...lines.size).each do |idx|
+        line = lines[idx]
+        break if idx > (from_line - 1) && line.strip.empty? == false && line.strip.starts_with?("- ") && line.size - line.lstrip.size < 4
+        search = 0
+        while (at = line.index("name:", search))
+          search = at + "name:".size
+          prefix = at > 0 ? line[0...at].rstrip : ""
+          # Only a mapping key: nothing before it but whitespace (the
+          # nested block form) or a flow-mapping separator (`{`/`,`); a
+          # task's own `- name:` title line is never the argument.
+          next unless prefix.empty? || prefix.ends_with?('{') || prefix.ends_with?(',')
+          value_start = at + "name:".size
+          while value_start < line.size && line[value_start] == ' '
+            value_start += 1
+          end
+          next if value_start >= line.size
+          value_end = line.size
+          if prefix.ends_with?('{') || prefix.ends_with?(',')
+            if stop = line.index(/[,\}]/, value_start)
+              value_end = stop
+            end
+          end
+          value_text = line[value_start...value_end].strip
+          unquoted = value_text
+          if unquoted.size >= 2 &&
+             ((unquoted.starts_with?('"') && unquoted.ends_with?('"')) ||
+              (unquoted.starts_with?('\'') && unquoted.ends_with?('\'')))
+            unquoted = unquoted[1..-2]
+          end
+          next unless unquoted == name
+          if value_start + 1 > best_col
+            best_col = value_start + 1
+            best = {idx, value_start + 1}
+          end
+        end
+      end
+      best
     end
 
     # A third-party strategy plugin named *name*, when one of Ansible's
@@ -9479,7 +9596,7 @@ module Krikri
       if with_first_found = task_hash["with_first_found"]?
         task.loop_first_found = parse_first_found(with_first_found)
         task.loop_first_found_skip = first_found_skip?(with_first_found)
-        task.loop_first_found_string_form = with_first_found.as_a?.nil?
+        task.loop_first_found_string_form = first_found_string_form?(with_first_found)
         task.loop_first_found_paths = parse_first_found_paths(with_first_found)
       elsif with_fileglob = task_hash["with_fileglob"]?
         # `with_fileglob:` (geerlingguy.php_versions' own "Include OS-

@@ -1,0 +1,20 @@
+---
+- name: Load via bare-dict first_found
+  include_vars: "{{ item }}"
+  with_first_found:
+    files:
+      - one.yml
+    paths:
+      - distribution
+
+- name: Load via list first_found
+  include_vars: "{{ item }}"
+  with_first_found:
+    - files:
+        - two.yml
+      paths:
+        - Linux
+
+- name: Check
+  debug:
+    msg: "one={{ one | default('MISSING') }} two={{ two | default('MISSING') }}"

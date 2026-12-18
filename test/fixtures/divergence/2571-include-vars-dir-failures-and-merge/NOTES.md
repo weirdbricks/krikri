@@ -49,9 +49,10 @@ Still divergent at this commit, deliberately not fixed here (all are the
   setting krikri does not model. The task-level `hash_behaviour: merge`
   argument merges in both engines regardless, which is why the fix keys off
   the argument alone.
-- the deprecation warning for a bare-string `ignore_files:` prints without
+- the deprecation warning for a bare-string `ignore_files:` printed without
   real's `Origin:` + source excerpt + "Use a list of strings instead." hint
-  (cosmetic warning tier).
+  (cosmetic warning tier). FIXED later, along with its placement, in the
+  #3003 audit follow-ups - see `3003-include-vars-ignore-files-order/`.
 
 `expected.out` was captured with `bin/krikri-capture-case` from
 ansible-core 2.21.6, never from krikri.

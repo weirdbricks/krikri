@@ -1,0 +1,13 @@
+---
+# The #3003 audit's parse-shape gap, live-verified against ansible-core
+# 2.21.6: `with_first_found:`'s dict form arrives WITHOUT its list wrapper
+# (`with_first_found: {files: [...], paths: [...]}`) in real-world roles,
+# and real's with_<lookup>: machinery feeds the bare mapping to the lookup
+# as ONE dict term - identical to the canonical one-element list below.
+# krikri's parser only walked list terms, so the bare mapping fell into the
+# scalar arm and died on a Hash cast ("Skipping task in play ...: Cast from
+# Hash(YAML::Any, YAML::Any) to String failed"), silently dropping the task.
+- hosts: local
+  gather_facts: false
+  roles:
+    - t

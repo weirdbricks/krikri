@@ -114,4 +114,40 @@ describe "reserved variable name warning in include_vars files" do
   ensure
     FileUtils.rm_rf(src_dir) if src_dir && Dir.exists?(src_dir)
   end
+
+  # A name:-scoped load stores the whole file under that ONE key, so real's
+  # apply-point warn_if_reserved sees exactly one variable name - the name:
+  # value - and never the file's own reserved keys (live-verified vs
+  # 2.21.6: `name: scoped` over a file with a reserved key prints nothing,
+  # `name: <reserved>` prints one at the name: VALUE token in the task).
+  it "warns only for the name: value of a name:-scoped include_vars" do
+    src_dir = File.tempname("include-vars-reserved-name")
+    Dir.mkdir_p(src_dir)
+    vf = File.join(src_dir, "vf.yml")
+    File.write(vf, "---\nvars_files: x\n")
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - include_vars:
+              file: vf.yml
+              name: scoped
+          - include_vars:
+              file: vf.yml
+              name: vars_files
+      YAML
+
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: src_dir)
+    text = output.to_s
+
+    text.scan("Found variable using reserved name").size.must_equal(1)
+    text.must_include("[WARNING]: Found variable using reserved name 'vars_files'.")
+    # The Origin is the name: VALUE token in the task, not the file's key.
+    text.must_include("Origin: #{playbook}:9:15")
+    refute(text.includes?("Origin: #{vf}"))
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir && Dir.exists?(src_dir)
+  end
 end

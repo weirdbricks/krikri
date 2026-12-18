@@ -1,0 +1,41 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Dir load with bare ignore_files] *****************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Found variable using reserved name 'handlers'.
+Origin: <WORK>/Linux/ignored/one.yml:3:1
+
+1 ---
+2 foo: 1
+3 handlers:
+  ^ column 1
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: Dir load with bare ignore_files
+15       include_vars:
+16         dir: "{{ ansible_system }}/ignored"
+                ^ column 14
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: Specifying 'ignore_files' as a string is deprecated. This feature will be removed from action plugin 'include_vars' in ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:17:23
+
+15       include_vars:
+16         dir: "{{ ansible_system }}/ignored"
+17         ignore_files: skipme
+                         ^ column 23
+
+Use a list of strings instead.
+
