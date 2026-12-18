@@ -51,7 +51,7 @@ deleted from here.
 Do not re-litigate without new evidence - and if new evidence turns up, open an issue rather than
 arguing with the note in place.
 
-### `ansible_shell_type` is validated; `ansible_shell_executable` and `ansible_remote_tmp` are no-ops
+### `ansible_shell_type` is validated; `ansible_shell_executable` is honored on SSH; `ansible_remote_tmp` is a no-op
 
 Real builds a shell plugin for every connection a task makes and hands the module payload to that
 shell. This engine has no shell plugin layer: a module is a compiled binary exec'd directly, locally
@@ -74,15 +74,15 @@ temp tree under a per-task `ansible-tmp-*` directory.
   `Task failed: the shell plugin '<value>' cannot be executed by krikri-playbook (Windows shells are
   not supported)`. AWS SSM keeps its own documented Windows refusal instead
   (`SsmSettings#windows_target?`).
-- **`ansible_shell_executable` is accepted and ignored on every connection (issue #2879).** Real
-  uses it as the shell plugin's executable (and, when `ansible_shell_type` is unset, derives the
-  shell family from its basename), so `ansible_shell_executable=/nonexistent/shell_x` makes it go
-  UNREACHABLE trying to create the per-task remote temp directory (exit 127) and
-  `ansible_shell_executable=/bin/bash` changes which shell a `command:`/`shell:` runs under.
-  Neither can be honoured here: no shell launches the module (it is exec'd directly), and the
-  `shell:` module picks its own interpreter (`/bin/sh`, or its `executable:` argument) while
-  `command:` never runs one. The value is accepted so inventories keep working, and it never fails
-  the task.
+- **`ansible_shell_executable` is honored on SSH connections (issue #3048).** Real wraps every
+  low-level remote command as `<executable> -c <quoted>`, with `C.DEFAULT_EXECUTABLE` (`/bin/sh` or
+  `ANSIBLE_EXECUTABLE` / `[defaults] executable`) when no variable sets it. krikri's SSH transport
+  now wraps remote commands, stdin-fed scripts (`<shell> -s`) and the persistent daemon launch the
+  same way, so `ansible_shell_executable=/bin/bash` retargets them and the default `/bin/sh` matches
+  real rather than the old hardcoded bash. The local connection still execs its compiled plugin
+  binaries directly, so there `ansible_shell_executable` is accepted without retargeting the
+  module process (the `shell:` module keeps its own `/bin/sh` or `executable:` argument, and
+  `command:` never runs a shell).
 - **`ansible_remote_tmp` is accepted and ignored on every connection (issue #2879).** Real expands
   it on the target and creates `ansible-tmp-<time>-<pid>-<rnd>` under it, so
   `ansible_remote_tmp=/nonexistent/...` goes UNREACHABLE with `Failed to create temporary directory
@@ -90,9 +90,9 @@ temp tree under a per-task `ansible-tmp-*` directory.
   (plugin binaries are pre-uploaded; its own staging directories are separate and driven by its
   upload protocol), so there is nothing to relocate and nothing to fail.
 
-A user cannot expect: a module to run under a shell family other than `sh`; `ansible_remote_tmp` or
-`ansible_shell_executable` to relocate or re-target anything; or a bad path in either setting to make
-a local task fail the way real's temp-directory creation does.
+A user cannot expect: a module to run under a shell family other than `sh`; `ansible_remote_tmp` to
+relocate anything; `ansible_shell_executable` to retarget a LOCAL module process; or a bad path in
+`ansible_remote_tmp` to fail a local task the way real's temp-directory creation does.
 
 ### AWS SSM connections: deliberate v1 limits
 

@@ -18,7 +18,7 @@ require "digest/md5"
 # operation is a plugin-staging round trip, so the masking has two
 # separate first dials:
 #
-# - cold: the staging listing (`bash -s`) is the first dial, and the
+# - cold: the staging listing (`/bin/sh -s`) is the first dial, and the
 #   upload's rsync/scp retries used to supply the masked text.
 # - warm: a plugin-state record makes the resident daemon's spawn the
 #   first dial; its stderr used to be closed, so the one-shot fallback's
@@ -38,7 +38,7 @@ private TRANSPORT_DETAIL_MODULE_TASK  = "ansible.builtin.command: \"true\""
 private TRANSPORT_DETAIL_RAW_COMMAND  = "echo hi"
 
 # The transfer stubs plus an ssh stub: `--daemon` spawns answer
-# *daemon_stderr*, the staging listing (`bash -s`) answers *list_stderr*,
+# *daemon_stderr*, the staging listing (`/bin/sh -s`) answers *list_stderr*,
 # a raw command dial answers *raw_stderr* when one is given, and anything
 # else (a later dial over a dead master's socket) answers the mux notice.
 # Returns the ssh stub path.
@@ -47,7 +47,7 @@ private def transport_detail_stubs(dir : String, daemon_stderr : String, list_st
   ssh = File.join(dir, "ssh-stub")
   branches = [
     "*--daemon*) echo \"#{daemon_stderr}\" >&2; exit 255 ;;",
-    "*\"bash -s\"*) echo \"#{list_stderr}\" >&2; exit 255 ;;",
+    "*\"/bin/sh -s\"*) echo \"#{list_stderr}\" >&2; exit 255 ;;",
   ]
   if raw_stderr
     branches << "*\"#{TRANSPORT_DETAIL_RAW_COMMAND}\"*) echo \"#{raw_stderr}\" >&2; exit 255 ;;"

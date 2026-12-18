@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Install more robust Nano syntax highlighting] ****************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "git" in paths: /nonexistent-git-path:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: Install more robust Nano syntax highlighting
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"git\" in paths: /nonexistent-git-path:/sbin:/usr/sbin:/usr/local/sbin"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
