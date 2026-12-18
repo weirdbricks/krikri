@@ -1624,10 +1624,10 @@ module Krikri
             aggregate["failed"] = JSON::Any.new(failed)
             aggregate["skipped"] = JSON::Any.new(true) if !failed && !executed
             aggregate["msg"] = JSON::Any.new(if failed
-                                              "One or more items failed"
-                                            else
-                                              executed ? "All items completed" : "All items skipped"
-                                            end)
+              "One or more items failed"
+            else
+              executed ? "All items completed" : "All items skipped"
+            end)
             aggregate["results"] = JSON::Any.new(item_results)
             ResultShape.normalize_registered!(aggregate)
             store_registered_var(host, register_name, JSON::Any.new(aggregate))
@@ -2932,7 +2932,7 @@ module Krikri
       stripped = raw.strip
       return false unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
       value = begin
-        substitutor.evaluate_structured_strict(stripped[2..-3].strip)
+        substitutor.evaluate_structured_strict(VarSubstitutor.whole_span_expression(stripped))
       rescue
         return false
       end
@@ -2969,7 +2969,7 @@ module Krikri
       # 'rstrip'` (live-verified vs 2.21.6, Origin'd at the value itself).
       value = begin
         VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "include_vars", raw)
-        substitutor.evaluate_structured_strict(stripped[2..-3].strip)
+        substitutor.evaluate_structured_strict(VarSubstitutor.whole_span_expression(stripped))
       rescue
         return nil
       ensure

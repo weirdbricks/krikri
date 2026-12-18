@@ -98,7 +98,7 @@ module Krikri
       text = item.as_s? || return nil
       stripped = text.strip
       return nil unless ConditionalEvaluator.all_template_conditional?(stripped)
-      expr = stripped[2..-3].strip
+      expr = VarSubstitutor.whole_span_expression(stripped)
       value = begin
         substitutor.check_strict_undefined(expr)
         substitutor.evaluate_structured_strict(expr)
@@ -487,7 +487,7 @@ module Krikri
     # item's raw text as its `assertion:`).
     private def whole_template_substituted(condition : String, substitutor : VarSubstitutor) : String?
       return nil unless ConditionalEvaluator.all_template_conditional?(condition.strip)
-      expr = condition.strip[2..-3].strip
+      expr = VarSubstitutor.whole_span_expression(condition)
       begin
         substitutor.check_strict_undefined(expr)
       rescue ex : UndefinedVariableError

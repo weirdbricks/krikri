@@ -147,4 +147,61 @@ describe "Krikri::VarSubstitutor (whole_span_whitespace_test.cr)" do
     Krikri::VariableSubstitutor::Rerender.rendered_value("{# comment #}", "").raw.must_equal(nil)
     Krikri::VariableSubstitutor::Rerender.rendered_value("{{ '' }}", "").as_s.must_equal("")
   end
+
+  # GitHub issue #3044 (andrewrothstein.stunnel): a whole-span block scalar
+  # wrapped in Jinja whitespace-control markers (`{{- ... -}}`) must evaluate
+  # the expression without the markers, while a `-` away from the delimiter
+  # stays a unary minus (`{{ -n }}` is -5, not 5).
+  it "extracts a whole-span expression without its adjacent trim markers" do
+    Krikri::VarSubstitutor.whole_span_expression("{{- 42 -}}").must_equal("42")
+    Krikri::VarSubstitutor.whole_span_expression("{{ 42 -}}").must_equal("42")
+    Krikri::VarSubstitutor.whole_span_expression("{{- -n }}").must_equal("-n")
+    Krikri::VarSubstitutor.whole_span_expression("{{ -n }}").must_equal("-n")
+    Krikri::VarSubstitutor.whole_span_expression("{{ -n -}}").must_equal("-n")
+  end
+
+  it "evaluates trim-marked whole spans across templating, loops, when and assert" do
+    status, out, err = run_whitespace_playbook(<<-YAML
+      ---
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          a: 40
+          b: 2
+          l: [x, y]
+          n: 5
+        tasks:
+          - name: Role-shaped block scalar
+            ansible.builtin.set_fact:
+              x: |-
+                {{- a
+                    + b -}}
+          - name: Show value
+            ansible.builtin.debug:
+              var: x
+          - name: Loop source
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            loop: "{{- l -}}"
+          - name: Conditional
+            ansible.builtin.debug:
+              msg: conditional
+            when: "{{- a > b -}}"
+          - name: Assertion
+            ansible.builtin.assert:
+              that: "{{- l | length == 2 -}}"
+          - name: Unary minus
+            ansible.builtin.debug:
+              msg: "{{ -n }}"
+      YAML
+    )
+    assert status.success?, "playbook failed: #{err}"
+    out.must_include(%("x": 42))
+    out.must_include("(item=x)")
+    out.must_include("(item=y)")
+    out.must_include(%("msg": "conditional"))
+    out.must_include(%("msg": "All assertions passed"))
+    out.must_include(%("msg": -5))
+  end
 end

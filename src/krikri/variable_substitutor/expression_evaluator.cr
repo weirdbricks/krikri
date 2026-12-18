@@ -2624,7 +2624,7 @@ module Krikri
           return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
         end
         if whole_span
-          inner = ws[2..-3].strip
+          inner = VarSubstitutor.whole_span_expression(ws)
           rendered = render_vars.same?(@vars) ? evaluate(inner) : ExpressionEvaluator.new(render_vars, @decode).evaluate(inner)
           if none = none_whole_span_value(render_vars, raw, rendered)
             return none

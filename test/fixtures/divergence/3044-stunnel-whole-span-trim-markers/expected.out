@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Install gcc/make related OS packages...] *********************************
+ok: [localhost] => {
+    "msg": [
+        "gcc",
+        "make",
+        "automake",
+        "autoconf"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -273,7 +273,7 @@ module Krikri
     private def self.untrusted_indirection?(raw : String, vars : Hash(String, JSON::Any)) : Bool
       clause = raw.strip
       return false unless all_template_conditional?(clause)
-      inner = clause[2...-2]
+      inner = VarSubstitutor.whole_span_expression(clause)
       texts = untrusted_texts(inner, vars)
       return false if texts.empty? || Krikri.probe_has_side_effecting_call?(inner)
 
@@ -587,7 +587,7 @@ module Krikri
     # broken-conditional error.
     def self.evaluate_all_template(condition : String, vars : Hash(String, JSON::Any),
                                    raise_undefined : Bool = false, & : -> Nil) : Bool
-      inner = condition.strip[2...-2]
+      inner = VarSubstitutor.whole_span_expression(condition)
       rendered = VariableSubstitutor::JinjaRenderer.new(vars, decode: true).evaluate_value!(inner)
       if rendered.nil?
         # Real's render raises AnsibleUndefinedVariable, which the

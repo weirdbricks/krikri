@@ -1117,7 +1117,7 @@ module Krikri
       return nil unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
       return nil unless stripped.scan("{{").size == 1
       return nil if stripped.includes?("{%") || stripped.includes?("{#")
-      inner = stripped[2..-3].strip
+      inner = VarSubstitutor.whole_span_expression(stripped)
       return nil if inner.empty? || inner.includes?("{{") || inner.includes?("}}")
       inner
     end
@@ -2348,7 +2348,7 @@ module Krikri
         return nil unless r.includes?("{{") || r.includes?("{%") || r.includes?("{#")
         stripped = r.strip
         if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
-          Krikri.strict_undefined_probe_message(stripped[2..-3].strip, vars_context)
+          Krikri.strict_undefined_probe_message(VarSubstitutor.whole_span_expression(stripped), vars_context)
         else
           VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(r, vars_context)
         end
@@ -2472,11 +2472,11 @@ module Krikri
       stripped = raw.strip
       return nil unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
 
-      inner = stripped[2..-3]
+      inner = VarSubstitutor.whole_span_expression(stripped)
       return nil if inner.includes?("{{") || inner.includes?("}}")
 
       VariableSubstitutor::JinjaRenderer.evaluate_structured(
-        inner.strip, vars_context, strict: true
+        inner, vars_context, strict: true
       )
     rescue
       nil
@@ -4428,7 +4428,7 @@ module Krikri
       # value to the plain substitution, which returns the registered
       # text untouched (issue #2908).
       return nil if UnsafeValues.verbatim?(stripped_value)
-      expr = stripped_value[2..-3].strip
+      expr = VarSubstitutor.whole_span_expression(stripped_value)
       # evaluate_structured is lenient about undefined names
       # (`undefined_var['key'] | list` yields []), so the strict check
       # #substitute would have run happens here first - and raises.
@@ -5461,7 +5461,7 @@ module Krikri
         if whole_single_span && substituted_value.empty?
           structured = begin
             VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
-              .evaluate_structured(stripped_value[2..-3].strip)
+              .evaluate_structured(VarSubstitutor.whole_span_expression(stripped_value))
           rescue
             nil
           end
@@ -5489,7 +5489,7 @@ module Krikri
         if whole_single_span && substituted_value == "[]"
           structured = begin
             VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
-              .evaluate_structured(stripped_value[2..-3].strip)
+              .evaluate_structured(VarSubstitutor.whole_span_expression(stripped_value))
           rescue
             nil
           end
@@ -5554,7 +5554,7 @@ module Krikri
             # the fallback for anything the structured path doesn't cover
             # (a var whose stored value is already a YAML int).
             native = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, stripped) ||
-                     VariableSubstitutor::VariableLookup.new(substitutor.vars).resolve(stripped[2..-3].strip)
+                     VariableSubstitutor::VariableLookup.new(substitutor.vars).resolve(VarSubstitutor.whole_span_expression(stripped))
             if native && (raw = native.raw).is_a?(Int64)
               substituted_value = raw.to_s(8).rjust(4, '0')
             end
@@ -8073,7 +8073,7 @@ module Krikri
       return false unless stripped.size > 4 &&
                           stripped.starts_with?("{{") && stripped.ends_with?("}}") &&
                           !stripped[2...-2].includes?("{{")
-      segments = markup_filter_segments(stripped[2...-2].strip)
+      segments = markup_filter_segments(VarSubstitutor.whole_span_expression(stripped))
       markup = false
       segments.each_with_index do |segment, idx|
         next if idx == 0
@@ -8954,7 +8954,7 @@ module Krikri
         end
       end
       return unless whole_delimiters_span
-      inner = conditional[2...-2].strip
+      inner = VarSubstitutor.whole_span_expression(conditional)
       # The value probe re-evaluates the expression a second time; skip
       # side-effectful lookups so they never run twice.
       return if inner.includes?("lookup(") || inner.includes?("query(")
@@ -9759,7 +9759,7 @@ module Krikri
     private def whole_span_template_expression(raw : String) : String?
       text = raw.strip
       return nil unless text.size > 4 && text.starts_with?("{{") && text.ends_with?("}}")
-      inner = text[2...-2].strip
+      inner = VarSubstitutor.whole_span_expression(text)
       return nil if inner.empty?
       return nil if inner.includes?("{{") || inner.includes?("}}") ||
                     inner.includes?("{%") || inner.includes?("%}") ||
@@ -9919,7 +9919,7 @@ module Krikri
       return nil unless (write = VarSubstitutor.set_fact_value_text(host.name, name))
       stripped = write.strip
       return nil unless stripped.size > 4 && stripped.starts_with?("{{") && stripped.ends_with?("}}")
-      inner = stripped[2...-2].strip
+      inner = VarSubstitutor.whole_span_expression(stripped)
       return nil if inner.includes?("{{")
       chain = VariableSubstitutor::FilterEngine.split_chain(inner)
       return nil if chain.size < 2
@@ -11393,7 +11393,7 @@ module Krikri
         return nil
       end
       native = if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
-                 VariableSubstitutor::VariableLookup.new(substitutor.vars).resolve(stripped[2..-3].strip)
+                 VariableSubstitutor::VariableLookup.new(substitutor.vars).resolve(VarSubstitutor.whole_span_expression(stripped))
                end
 
       resolved_object = native.try(&.as_h?)

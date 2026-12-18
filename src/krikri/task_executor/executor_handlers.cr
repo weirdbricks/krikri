@@ -103,7 +103,7 @@ module Krikri
       if stripped.starts_with?("{{") && stripped.ends_with?("}}")
         structural = begin
           VariableSubstitutor::JinjaRenderer.evaluate_structured(
-            stripped[2..-3].strip, vars_context, strict: true
+            VarSubstitutor.whole_span_expression(stripped), vars_context, strict: true
           )
         rescue
           nil

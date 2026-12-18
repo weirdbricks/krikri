@@ -64,7 +64,7 @@ module Krikri
       stripped = term.strip
       return [term] if UnsafeValues.verbatim?(term)
       if stripped.includes?("{{") && !mixed_template_text?(stripped)
-        bare = stripped.size > 4 ? stripped[2..-3].strip : ""
+        bare = stripped.size > 4 ? VarSubstitutor.whole_span_expression(stripped) : ""
         if !bare.empty? && (structured = structured_loop_source_value(bare, vars_context))
           if list = structured.as_a?
             if scalar
@@ -476,7 +476,7 @@ module Krikri
         # hand the bare expression to the filter-chain evaluator.
         bare = template.strip
         if bare.starts_with?("{{") && bare.ends_with?("}}")
-          bare = bare[2..-3].strip
+          bare = VarSubstitutor.whole_span_expression(bare)
         end
         # A loop source whose value is undefined but which passes
         # through a filter first (`loop: "{{ environment_list |
@@ -955,7 +955,7 @@ module Krikri
       return term unless str && str.includes?("{{") && !UnsafeValues.verbatim?(str)
       stripped = str.strip
       if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
-        bare = stripped[2..-3].strip
+        bare = VarSubstitutor.whole_span_expression(stripped)
         value = VariableSubstitutor::ExpressionEvaluator.new(vars_context).evaluate_structured(bare)
         raise UndefinedVariableError.new(Krikri.strict_undefined_message(bare, vars_context)) unless value
         return value
@@ -1037,7 +1037,7 @@ module Krikri
       return term unless str && str.includes?("{{") && !UnsafeValues.verbatim?(str)
       stripped = str.strip
       if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
-        bare = stripped.size > 4 ? stripped[2..-3].strip : ""
+        bare = stripped.size > 4 ? VarSubstitutor.whole_span_expression(stripped) : ""
         if value = structured_loop_source_value(bare, vars_context)
           return value
         end
@@ -1118,7 +1118,7 @@ module Krikri
         # one username).
         stripped = raw.strip
         if !value && stripped.starts_with?("{{") && stripped.ends_with?("}}")
-          bare = stripped[2..-3].strip
+          bare = VarSubstitutor.whole_span_expression(stripped)
           rendered = expression_evaluator_for(vars_context).evaluate(bare)
           # Real bug found benchmarking devsec.hardening.mysql_hardening
           # (round 24 role 2): the source `{{ mysql_users_wo_passwords
@@ -1288,7 +1288,7 @@ module Krikri
         unless value
           bare = raw.strip
           if bare.starts_with?("{{") && bare.ends_with?("}}")
-            bare = bare[2..-3].strip
+            bare = VarSubstitutor.whole_span_expression(bare)
             # Ansible fails a nested/together source whose filter chain
             # pipes a genuinely undefined variable through a strict filter
             # (issue #242: `{{ groups.x | union(cert) }}` with no such
@@ -1430,7 +1430,7 @@ module Krikri
         unless value
           bare = raw.strip
           if bare.starts_with?("{{") && bare.ends_with?("}}")
-            bare = bare[2..-3].strip
+            bare = VarSubstitutor.whole_span_expression(bare)
             # Ansible fails a nested/together source whose filter chain
             # pipes a genuinely undefined variable through a strict filter
             # (issue #242: `{{ groups.x | union(cert) }}` with no such

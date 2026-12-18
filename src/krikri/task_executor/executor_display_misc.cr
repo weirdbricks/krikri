@@ -329,7 +329,7 @@ module Krikri
         if raw_template
           origin = var_origin_for(task, host, name)
           if single_span_template?(raw_template)
-            inner = raw_template.strip[2..-3].strip
+            inner = VarSubstitutor.whole_span_expression(raw_template)
             if inner.match(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
               # A value that IS exactly one bare-variable reference keeps
               # the propagation semantics: its failure joins THIS context
@@ -406,7 +406,7 @@ module Krikri
         next unless raw.includes?("{{") && !raw.includes?("{%") && !raw.includes?("{#")
         origin = var_origin_for(task, host, ident)
         if single_span_template?(raw)
-          inner = raw.strip[2..-3].strip
+          inner = VarSubstitutor.whole_span_expression(raw)
           if inner.match(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
             out = marker_render_chunks(raw, active_substitutor, span_vars, task, host, ctx, state, depth + 1, origin || error_origin)
             if out.includes?(state.placeholder_prefix)

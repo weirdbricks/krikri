@@ -1933,7 +1933,7 @@ module Krikri
           # stringify-then-reparse round trip" need) instead of
           # giving up to a plain string recovers the real
           # array/dict without the JSON-text detour at all.
-          inner = stripped[2..-3].strip
+          inner = VarSubstitutor.whole_span_expression(stripped)
           structured = begin
             JinjaRenderer.new(substitutor.vars).evaluate_value!(inner)
           rescue e
