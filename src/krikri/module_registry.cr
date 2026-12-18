@@ -913,6 +913,11 @@ module Krikri
       # spelling reaches this entry through ansible_builtin_runtime.yml's
       # own redirect - see redirect_deprecation_lookup.
       "community.digitalocean.digital_ocean" => {warning_text: "see plugin documentation for details", collection: "community.digitalocean", version: "2.0.0"},
+      # community.postgresql 4.2.0's meta/runtime.yml deprecates
+      # postgresql_set in favor of postgresql_alter_system (removal 5.0.0);
+      # the role writes the bare spelling, so the console line echoes the
+      # resolved FQCN with a position-less Origin (issue #3009).
+      "community.postgresql.postgresql_set" => {warning_text: "Use postgresql_alter_system instead.", collection: "community.postgresql", version: "5.0.0"},
       # ansible-core's own builtin-runtime deprecations for apt_repository
       # and apt_key (ansible_builtin_runtime.yml, removal_version "2.25",
       # warning_text "Use deb822_repository instead." - the console tail

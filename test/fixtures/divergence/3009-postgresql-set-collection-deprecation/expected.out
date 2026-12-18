@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Pre-configure postgresql] ************************************************
+skipping: [localhost] => (item={'name': 'unix_socket_directories', 'value': '/var/run/postgresql,/tmp/postgresql'}) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: community.postgresql.postgresql_set has been deprecated. Use postgresql_alter_system instead. This feature will be removed from collection 'community.postgresql' version 5.0.0.
+Origin: <unknown>
+
+community.postgresql.postgresql_set
+
