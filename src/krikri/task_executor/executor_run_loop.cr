@@ -1100,7 +1100,9 @@ module Krikri
       # the way real's WorkerProcess does - naming this host and task.
       label = -> { "TASK: #{task_role_prefix(task)}#{render_task_name_for_display(task, host)}" }
       PythonFilterRunner.with_worker_task(host.name, label) do
-        execute_task_body(task, host)
+        with_task_inherited_loop_item_fact(task) do
+          execute_task_body(task, host)
+        end
       end
     end
 

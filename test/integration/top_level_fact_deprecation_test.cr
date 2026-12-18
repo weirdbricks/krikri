@@ -1129,6 +1129,48 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
+  it "attributes an included task's read of its looped include item to the reading token" do
+    # Issue #3019: the looped include propagates the item into the loaded
+    # tasks as plain data, so reading u.user inside inner.yml must keep the
+    # item's fact tag and warn at each value token the task templates, in
+    # the order real's task post-validation renders them.
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          users:
+            - user: "{{ ansible_user_id }}"
+        tasks:
+          - name: Include per-user tasks
+            ansible.builtin.include_tasks: inner.yml
+            loop: "{{ users }}"
+            loop_control:
+              loop_var: u
+      PLAYBOOK
+      "inner.yml" => <<-YAML,
+      ---
+      - name: Make dir
+        ansible.builtin.file:
+          path: "{{ playbook_dir }}/looped-item-dir"
+          state: directory
+          mode: 0750
+          owner: "{{ u.user }}"
+          group: "{{ u.user }}"
+      YAML
+    })
+
+    inner = File.join(dir, "inner.yml")
+    stdout.wont_include("FAILED")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(3)
+    stderr.must_include("Origin: #{inner}:8:12\n")
+    stderr.must_include("Origin: #{inner}:7:12\n")
+    group_at = stderr.index("Origin: #{inner}:8:12\n")
+    owner_at = stderr.index("Origin: #{inner}:7:12\n")
+    assert group_at.not_nil! < owner_at.not_nil!, stderr
+  end
+
   it "attributes a debug var: read through another variable to its declaration" do
     # Same shape as #1904's non-loop half: `var: "{{ fact_name_var }}"` -
     # the template passes the stored value through, so real blames the

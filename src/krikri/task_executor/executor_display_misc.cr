@@ -223,7 +223,9 @@ module Krikri
       # `TASK [configure daemon]`, and a template rendering to an empty
       # tail like "Install thing {{ v }}" with v="" prints `TASK [Install
       # thing]`) - krikri used to print the raw whitespace verbatim.
-      untrimmed_task_name_for_display(task, host).strip
+      with_task_inherited_loop_item_fact(task) do
+        untrimmed_task_name_for_display(task, host).strip
+      end
     end
 
     private def untrimmed_task_name_for_display(task : Task, host : Host) : String

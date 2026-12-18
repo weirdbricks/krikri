@@ -811,6 +811,14 @@ module Krikri
     # to `mount.path`, `mount.owner`, etc. rather than always `item`. Kept
     # verbatim and resolved at execution time; nil means the default "item".
     property loop_var : String?
+    # The deprecation tag on the loop item a looped include_tasks: loaded
+    # this task from: the loop variable name and the key/index paths whose
+    # values are a top-level fact's own value. propagate_include_loop_binding
+    # copies the already-rendered item into Task#vars so the included task
+    # can read it; without the tag riding along, a read inside the included
+    # file resolved plain data and printed no INJECT_FACTS_AS_VARS block
+    # (issue #3019).
+    property inherited_loop_item_fact : {String, Array(Array(String))}? = nil
     # loop_control.index_var - exposes the current loop iteration's
     # zero-based index under this variable name (Ansible's own
     # `loop_control: { index_var: idx }`, commonly paired with a
