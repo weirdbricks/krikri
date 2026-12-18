@@ -1,0 +1,26 @@
+---
+# thulium_drake.ansible_semaphore's "Ensure Semaphore installed (Debian-like
+# from file)" task (issue #3050): apt's deb: parameter points at a file:// URL,
+# so real ansible's apt main() fetches it via fetch_file (urllib's FileHandler
+# copies the local file) before install_deb. The role's GitHub download is
+# replaced by a .deb built in the scratch tree; bin/dpkg and bin/dpkg-query
+# double the dpkg install so the case never mutates the host.
+- hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+  tasks:
+    - name: Build a minimal .deb in the scratch tree
+      ansible.builtin.shell: |
+        mkdir -p debpkg/DEBIAN
+        printf 'Package: krikri-spec-deb\nVersion: 1.0\nArchitecture: all\nMaintainer: spec <spec@local>\nDescription: krikri apt deb case\n' > debpkg/DEBIAN/control
+        dpkg-deb --build --root-owner-group debpkg krikri-spec-deb.deb
+      args:
+        chdir: "{{ playbook_dir }}"
+        creates: "{{ playbook_dir }}/krikri-spec-deb.deb"
+
+    - name: 'Ensure Semaphore installed (Debian-like from file)'
+      ansible.builtin.apt:
+        deb: "file://{{ playbook_dir }}/krikri-spec-deb.deb"
+        allow_unauthenticated: true
+        state: 'present'

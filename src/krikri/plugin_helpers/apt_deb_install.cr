@@ -74,7 +74,7 @@ module Krikri
       path = deb_source
       downloaded_tmp : String? = nil
 
-      if deb_source.starts_with?("http://") || deb_source.starts_with?("https://")
+      if deb_source.starts_with?("http://") || deb_source.starts_with?("https://") || deb_source.starts_with?("file://")
         # Ansible's main() runs `if '://' in p['deb']: p['deb'] =
         # fetch_file(module, p['deb'])` with no check_mode guard, because
         # install_deb decides what to do - skip as already installed, or
@@ -85,6 +85,12 @@ module Krikri
         # (2: No such file or directory)" while Ansible reported ok or
         # changed (issue #1434, mahdi22.puppet_agent's "Install Repo for
         # Puppet 6" task).
+        # file:// URLs go through fetch_file's urllib FileHandler too, so
+        # they download (copy the local file) rather than being handed to
+        # python-apt as a literal path; passing "file:///tmp/semaphore.deb"
+        # through produced "E:Could not open file file:///..." where real
+        # ansible installed the package (thulium_drake.ansible_semaphore,
+        # issue #3050).
         # File.tempfile (unguessable name + O_EXCL + 0600), not the
         # URL's own basename: /tmp/<basename> was fully predictable,
         # and curl -o follows a symlink planted there, clobbering an

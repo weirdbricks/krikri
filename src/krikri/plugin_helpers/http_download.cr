@@ -167,6 +167,28 @@ module Krikri
         cookie_jar : CookieJar? = nil,
         redirect_visited : Hash(String, Int32)? = nil,
       ) : Result
+        # file:// is a legitimate source for Ansible's fetch_url (urllib's
+        # FileHandler), so every fetch_url-shaped consumer - get_url, apt's
+        # deb: URL fetch, deb822_repository - must copy a local file through
+        # the same staging path as an HTTP download. urllib ignores the
+        # request method for file URLs, so this runs before the HTTP client
+        # is ever built and regardless of a --check HEAD.
+        if path = local_file_path(url)
+          return download_local_file(url, path, dest)
+        end
+
+        http_download_with_info(url, dest, options, redirects_left, auth_attempted, cookie_jar, redirect_visited)
+      end
+
+      private def self.http_download_with_info(
+        url : String,
+        dest : String,
+        options : Options,
+        redirects_left : Int32,
+        auth_attempted : Bool,
+        cookie_jar : CookieJar?,
+        redirect_visited : Hash(String, Int32)?,
+      ) : Result
         # fetch_url creates a fresh jar per call (urls.py), so a nil jar
         # here is always the top-level entry; every hop reuses the one jar
         jar = cookie_jar || CookieJar.new
@@ -193,6 +215,75 @@ module Krikri
         hop_response(client, uri, request_target, headers, url, dest, options, redirects_left, auth_attempted, jar, visited)
       ensure
         close_quietly(client)
+      end
+
+      # file:// URL to a local path: nil when the URL isn't a file:// URL
+      # (let it fall through to the HTTP helper). Percent-decoding matches
+      # urllib's unquote of the path component; a missing path is an error
+      # (real: the local file simply cannot be opened).
+      private def self.local_file_path(url : String) : String?
+        return nil unless url.starts_with?("file:")
+        uri = URI.parse(url)
+        return nil unless uri.scheme == "file"
+        path = uri.path
+        raise "no path in file URL: #{url}" if path.nil? || path.empty?
+        URI.decode(path)
+      end
+
+      # urllib's FileHandler only serves a file:// URL whose host is EMPTY
+      # or resolves to one of this host's own addresses
+      # (FileHandler.open_local_file: "not port and
+      # _safe_gethostbyname(host) in self.get_names()"), and otherwise ends
+      # with URLError('file not on local host'). An explicit port on the
+      # host also disqualifies it.
+      private def self.local_file_host?(host : String?) : Bool
+        return true if host.nil? || host.empty?
+        return false if host.includes?(':')
+
+        Socket::Addrinfo.resolve(host, 80, Socket::Family::UNSPEC, Socket::Type::STREAM, Socket::Protocol::TCP) do |addrinfo|
+          return true if addrinfo.ip_address.loopback?
+        end
+        false
+      rescue
+        false
+      end
+
+      # Copies a local file:// source into `dest`, returning fetch_url's
+      # result shape: urllib's FileHandler opens the file itself and wraps
+      # any OSError in a URLError, so the errors below are the ones
+      # fetch_url folds into info['msg'] ("Request failed: <urlopen error
+      # ...>"). Its response reports the copied file's size as a
+      # Content-Length header, and get_url's success msg is built from that
+      # header ("OK (<n> bytes)") - live-verified against ansible-core
+      # 2.19.11, which for file:// reports status_code: null.
+      private def self.download_local_file(url : String, path : String, dest : String) : Result
+        if !File.exists?(path)
+          raise FetchError.new(
+            FetchError::Kind::UrlError,
+            "Request failed: <urlopen error [Errno 2] No such file or directory: '#{path}'>"
+          )
+        end
+        if File.directory?(path)
+          raise FetchError.new(
+            FetchError::Kind::UrlError,
+            "Request failed: <urlopen error [Errno 21] Is a directory: '#{path}'>"
+          )
+        end
+        if !local_file_host?(URI.parse(url).host)
+          raise FetchError.new(
+            FetchError::Kind::UrlError,
+            "Request failed: <urlopen error file not on local host>"
+          )
+        end
+        # Stage through a fresh 0666 open so the staging file carries the
+        # HTTP path's perms (0666 & ~umask, which is what Ansible's
+        # atomic_move gives a NEW dest) rather than the source's mode.
+        File.open(dest, "w", 0o666) do |staged|
+          File.open(path) { |src| IO.copy(src, staged) }
+        end
+        headers = HTTP::Headers.new
+        headers["Content-Length"] = File.size(path).to_s
+        Result.new(final_url: url, headers: headers)
       end
 
       # timeout: 0 makes urllib's socket non-blocking, so the connect

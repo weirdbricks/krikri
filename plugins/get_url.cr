@@ -980,55 +980,6 @@ module Krikri
     end
 
     private def download(url : String, tmp_path : String, force = false, last_mod_time : Time? = nil, check_mode = false) : PluginHelpers::HTTPDownload::Result
-      # file:// is a legitimate source for Ansible's get_url too
-      # (urllib's FileHandler): a local mirror, a previously-fetched
-      # artifact, an offline install. Found via an ad-hoc CLI comparison
-      # sweep against Ansible (2026-09-13) - krikri previously
-      # failed every file:// URL with "Unsupported scheme: file" because
-      # HTTP::Client.new rejects anything non-http(s). Copy the local
-      # file into the same staging path the HTTP flow uses, so the rest
-      # of the pipeline (checksum verification, changed-comparison,
-      # atomic move, attribute reconciliation) is shared unchanged.
-      if path = local_file_path(url)
-        # urllib's FileHandler opens the file itself and wraps any OSError
-        # in a URLError, so the messages below are the ones fetch_url
-        # folds into info['msg'] ("Request failed: <urlopen error ...>").
-        if !File.exists?(path)
-          raise PluginHelpers::HTTPDownload::FetchError.new(
-            PluginHelpers::HTTPDownload::FetchError::Kind::UrlError,
-            "Request failed: <urlopen error [Errno 2] No such file or directory: '#{path}'>"
-          )
-        end
-        if File.directory?(path)
-          raise PluginHelpers::HTTPDownload::FetchError.new(
-            PluginHelpers::HTTPDownload::FetchError::Kind::UrlError,
-            "Request failed: <urlopen error [Errno 21] Is a directory: '#{path}'>"
-          )
-        end
-        if !local_file_host?(URI.parse(url).host)
-          raise PluginHelpers::HTTPDownload::FetchError.new(
-            PluginHelpers::HTTPDownload::FetchError::Kind::UrlError,
-            "Request failed: <urlopen error file not on local host>"
-          )
-        end
-        # Stage through a fresh 0666 open so the staging file carries the
-        # HTTP path's perms (0666 & ~umask, which is what Ansible's
-        # atomic_move gives a NEW dest) rather than the source's mode.
-        File.open(tmp_path, "w", 0o666) do |staged|
-          File.open(path) { |src| IO.copy(src, staged) }
-        end
-        # urllib's own file handler reports the copied file's size as a
-        # Content-length header, and get_url's success msg is built from
-        # exactly that header ("OK (<n> bytes)") - live-verified against
-        # ansible-core 2.19.11, which for file:// reports
-        # msg="OK (1670 bytes)" with status_code: null (info['status'] is
-        # unset for a local file, and the final exit_json's
-        # info.get('status', '') becomes None).
-        file_headers = HTTP::Headers.new
-        file_headers["Content-Length"] = File.size(path).to_s
-        return PluginHelpers::HTTPDownload::Result.new(final_url: url, headers: file_headers)
-      end
-
       # ftp:// is urllib's FTPHandler, which does a genuine FTP transfer
       # (USER/PASS, PASV, RETR) - Crystal's HTTP::Client rejects any
       # non-http(s) scheme, so without this branch a real ansible task
@@ -1062,37 +1013,6 @@ module Krikri
       # is, so those branches above stage the real bytes even under
       # --check (see #check_mode_result).
       PluginHelpers::HTTPDownload.download_with_info(url, tmp_path, download_options(url, force, last_mod_time, check_mode))
-    end
-
-    # file:// URL to a local path: nil when the URL isn't a file:// URL
-    # (let it fall through to the HTTP helper). Percent-decoding matches
-    # urllib's unquote of the path component; a missing path is an error
-    # (real: the local file simply cannot be opened).
-    private def local_file_path(url : String) : String?
-      return nil unless url.starts_with?("file:")
-      uri = URI.parse(url)
-      return nil unless uri.scheme == "file"
-      path = uri.path
-      raise "no path in file URL: #{url}" if path.nil? || path.empty?
-      URI.decode(path)
-    end
-
-    # urllib's FileHandler only serves a file:// URL whose host is EMPTY
-    # or resolves to one of this host's own addresses
-    # (FileHandler.open_local_file: "not port and
-    # _safe_gethostbyname(host) in self.get_names()"), and otherwise ends
-    # with URLError('file not on local host'). An explicit port on the
-    # host also disqualifies it.
-    private def local_file_host?(host : String?) : Bool
-      return true if host.nil? || host.empty?
-      return false if host.includes?(':')
-
-      Socket::Addrinfo.resolve(host, 80, Socket::Family::UNSPEC, Socket::Type::STREAM, Socket::Protocol::TCP) do |addrinfo|
-        return true if addrinfo.ip_address.loopback?
-      end
-      false
-    rescue
-      false
     end
 
     private record FtpTarget, host : String, port : Int32, path : String, user : String?, password : String?

@@ -251,6 +251,42 @@ describe "apt plugin deb: URL download-then-install" do
     end
   end
 
+  it "copies a file:// deb: URL before installing, like fetch_file (issue #3050)" do
+    with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
+      url = "file://#{fixture}"
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => url,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      result["msg"]?.must_be_nil
+      result["stdout"].as_s.must_include("Setting up krikri-spec-deb (1.0)")
+
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      install_calls = dpkg_calls.select(&.includes?(" -i "))
+      install_calls.size.must_equal(1)
+      install_calls.first.wont_include(url)
+      install_calls.first.split(" ").last.ends_with?(".deb").must_equal(true)
+      File.exists?(apt_log).must_equal(false)
+    end
+  end
+
+  it "reports fetch_file's download error for a missing file:// deb: URL" do
+    missing = "#{File.tempname("krikri-spec-missing")}.deb"
+    result = PluginSpecHelper.run("apt", {
+      "deb"   => "file://#{missing}",
+      "state" => "present",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Failure downloading file://#{missing}, Request failed: <urlopen error [Errno 2] No such file or directory: '#{missing}'>")
+  end
+
   it "downloads a deb: URL in check mode too, then installs it with dpkg --simulate (issue #1434)" do
     # Ansible's main() fetches the deb URL before install_deb with no
     # check_mode guard, so a --check run reads the downloaded control
