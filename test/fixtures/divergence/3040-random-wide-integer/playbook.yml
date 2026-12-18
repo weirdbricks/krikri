@@ -1,0 +1,11 @@
+# Issue #3040: a Python int wider than Int64 piped into ansible.builtin.random
+# must draw from Python's arbitrary-precision randrange, not fail as a
+# non-iterable int.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    n: 9999999999999999999999
+  tasks:
+    - name: random wide int
+      debug:
+        msg: "{{ n | random(seed=1) }}"

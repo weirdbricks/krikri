@@ -23,6 +23,7 @@
 #     (pre-3.11 used `int(random() * len(seq))` instead - a host still
 #     running Python 3.10 would get different values for the LIST form;
 #     the int/randrange form is identical across all versions).
+require "big"
 require "digest"
 
 module Krikri
@@ -36,8 +37,12 @@ module Krikri
     @mt : Array(UInt32) = Array(UInt32).new(N, 0_u32)
     @index : Int32 = N
 
-    def initialize(seed : String | Int)
-      key = seed.is_a?(String) ? self.class.seed_key_words(seed) : self.class.int_key_words(seed.to_i64)
+    def initialize(seed : String | Int | BigInt)
+      key = case seed
+            when String then self.class.seed_key_words(seed)
+            when BigInt then self.class.big_int_key_words(seed)
+            else             self.class.int_key_words(seed.to_i64)
+            end
       init_by_array(key)
     end
 
@@ -56,9 +61,24 @@ module Krikri
     def self.int_key_words(seed : Int64) : Array(UInt32)
       return [0_u32] if seed == 0
       words = [] of UInt32
-      value = seed.to_u64
+      value = seed < 0 ? (-(seed.to_i128 + 1)).to_u64 + 1 : seed.to_u64
       while value > 0
         words << (value & 0xffffffff).to_u32!
+        value >>= 32
+      end
+      words
+    end
+
+    # CPython's int seed path takes the absolute value and feeds its 32-bit
+    # words to init_by_array lowest first, so a Python int wider than Int64
+    # hashes the same way here.
+    def self.big_int_key_words(seed : BigInt) : Array(UInt32)
+      return [0_u32] if seed == 0
+      value = seed < 0 ? -seed : seed
+      mask = BigInt.new(0xffffffff)
+      words = [] of UInt32
+      while value > 0
+        words << (value & mask).to_u32!
         value >>= 32
       end
       words
@@ -180,6 +200,34 @@ module Krikri
       k = n.to_u64.bit_length
       loop do
         r = getrandbits(k)
+        return r if r < n
+      end
+    end
+
+    # _randommodule.c's getrandbits with Python's unbounded int result:
+    # `words = (k - 1) / 32 + 1` 32-bit words assembled little-endian, the
+    # final word shifted right when k is not a multiple of 32.
+    def getrandbits_big(k : Int32) : BigInt
+      raise ArgumentError.new("getrandbits supports k >= 1") unless k >= 1
+      words = (k - 1) // 32 + 1
+      result = BigInt.new(0)
+      bits = k
+      words.times do |index|
+        word = genrand_u32
+        word >>= (32 - bits) if bits < 32
+        result += BigInt.new(word) << (32 * index)
+        bits -= 32
+      end
+      result
+    end
+
+    # Lib/random.py `_randbelow_with_getrandbits` for an arbitrary-precision
+    # bound (randrange over a range wider than Int64).
+    def randbelow_big(n : BigInt) : BigInt
+      return BigInt.new(0) if n <= 0
+      bits = n.bit_length
+      loop do
+        r = getrandbits_big(bits)
         return r if r < n
       end
     end

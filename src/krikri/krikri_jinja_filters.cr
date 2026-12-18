@@ -12,6 +12,7 @@ require "./python_test_runner"
 require "./jinja_host_context"
 require "./variable_substitutor/filter_engine"
 require "./py_random"
+require "./random_filter"
 require "./vault"
 require "./task_executor/result_display"
 require "./krikri_jinja_lookups"
@@ -1405,6 +1406,14 @@ module Krikri
 
     def self.register : Nil
       KrikriJinja.default_engine.finalize = ->(value : KrikriJinja::AnyValue) { ansible_finalize(value) }
+      # The engine's own random filter only recognises Int64/Bool as ints,
+      # so a Python int wider than Int64 is treated as a sequence and fails
+      # with "'int' object is not iterable"; ansible's rand() also reports
+      # its own plugin failures rather than the engine's sequence/range
+      # wording (issue #3040, live-verified vs 2.21.6).
+      KrikriJinja.register_default_filter("random") do |value, args, kwargs, ctx|
+        RandomFilter.call(value, args, kwargs, ctx)
+      end
       # Jinja2 has no `strip` filter (only `trim`), but the engine also
       # exposes the Python string-method names as filters, so a `| strip`
       # resolved here while real ansible-core 2.21.6 refuses the template at

@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "big"
 require "../support/jinja_render_helper"
 require "../../src/krikri/py_random"
 require "../../src/krikri/krikri_jinja_filters"
@@ -36,6 +37,17 @@ describe Krikri::PyRandom do
   it "reproduces CPython's choice for a string seed" do
     hosts = ["es1.example.com", "es2.example.com", "es3.example.com"]
     Krikri::PyRandom.new("host1").choice(hosts).must_equal("es2.example.com")
+  end
+
+  it "reproduces CPython's arbitrary-precision getrandbits and randbelow" do
+    Krikri::PyRandom.new(1).getrandbits_big(74).to_s.must_equal("16003827070037846766069")
+    Krikri::PyRandom.new(1).randbelow_big(BigInt.new("9999999999999999999999")).to_s
+      .must_equal("1194680775655620165168")
+  end
+
+  it "seeds negative and wide integer seeds like CPython" do
+    Krikri::PyRandom.new(-5).randbelow(1000).must_equal(637)
+    Krikri::PyRandom.new(BigInt.new("9999999999999999999999")).randbelow(1000).must_equal(58)
   end
 end
 
@@ -96,8 +108,11 @@ describe "Krikri::VariableSubstitutor::FilterEngine (py_random_filter_test.cr)" 
       ["es1.example.com", "es2.example.com", "es3.example.com"].must_include(picked)
     end
 
-    it "yields nil for an empty sequence (do_random's IndexError -> undefined)" do
-      engine.apply(JSON::Any.new([] of JSON::Any), "random(seed='host1')").raw.must_be_nil
+    it "fails an empty sequence with ansible's filter-plugin wording" do
+      ex = assert_raises(KrikriJinja::TemplateError) do
+        engine.apply(JSON::Any.new([] of JSON::Any), "random(seed='host1')")
+      end
+      ex.message.to_s.must_include("The filter plugin 'ansible.builtin.random' failed: Cannot choose from an empty sequence")
     end
   end
 
