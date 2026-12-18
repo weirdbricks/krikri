@@ -144,6 +144,16 @@ module Krikri
     # marks its key here and later contacts on the same connection - a
     # looped task's items, a retried attempt - never re-discover.
     @interpreter_discovery_done = Set(String).new
+    # The ONE loop pass currently executing, as its own shared task-vars
+    # `ansible_facts` namespace (see #begin_loop_task_vars_facts): real's
+    # worker shares one task_vars dict across a loop's items (2.21's
+    # TaskContext.start_loop shallow-copies _base_task_vars per item - the
+    # top level keys isolate, the nested `ansible_facts` dict stays shared),
+    # and the action plugin's discovery write lands in that shared dict, so
+    # only the first item ever discovers. {task, namespace} - the task guards
+    # the write against a nested task run (a looped include_tasks: item
+    # executing its included tasks) polluting the outer loop's namespace.
+    @loop_task_vars_facts : {Task, Hash(String, JSON::Any)}?
     # Per-host connection-keyword failures caught for the implicit
     # Gathering Facts task (a PlayContext post-validation error, see
     # gather_connection_password_failure): the report prints ansible's
