@@ -89,11 +89,12 @@ module Krikri
       DNF5_LIST_ORDER   = %w[msg results rc]
       DNF_FAILURE_ORDER = %w[msg failures results rc failed]
       # The 2.21 dnf module's blanket-handler failure order (see
-      # unknown_error_failure): msg, results and rc from the embedded
+      # unknown_error_failure and DnfInstallFailures::
+      # DNF_UNKNOWN_ERROR_ORDER, where it is defined for every
+      # blanket-shape emitter): msg, results and rc from the embedded
       # script's own dict, `changed` from the module wrapper and `failed`
       # from the controller - with no `failures` key, which the wrapper
       # only forwards when the list is non-empty (issue #932).
-      DNF_UNKNOWN_ERROR_ORDER = %w[msg results rc failed]
 
       # The transaction success key order an includer emits - dnf4/yum
       # (the response-dict order) by default, dnf5's kwargs order where
@@ -1680,7 +1681,16 @@ module Krikri
           # missing and nothing could have been marked (issue #2994).
           return failure_result(PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG, failures, result[:exit_code], dnf_install_failure_results(all_names, failures))
         end
-        unknown_error_failure(result)
+        # Ansible's dnf module reports every failure its own handlers do
+        # not claim through fail_json(msg=, results=, rc=) with the
+        # libdnf exception text as the msg - the DownloadError catch
+        # ("Failed to download packages: <errmap>") and the blanket
+        # `except Exception` (the CLI's "Error: <text>" line, the staged
+        # rpm "Unable to retrieve a key for a commandline package" text)
+        # alike, never a raw CLI dump (issue #3028). Only output none of
+        # those classes claims keeps the caller's raw-dump fallback.
+        unknown_error_failure(result) ||
+          last_resort_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code], ->{ dnf_transaction_probe_results(all_names) })
       end
 
       # Issue #1050 (kurron.resilio-sync, Rocky 9 --check): ansible's dnf
@@ -2232,6 +2242,14 @@ module Krikri
             return {changed: false, message: nil, output: result[:stdout], failure: scriptlet_failure}
           end
           if failure = unknown_error_failure(result)
+            return {changed: false, message: nil, output: result[:stdout], failure: failure}
+          end
+          # The same last-resort classes an install batch reports (issue
+          # #3028): an update transaction's download failure and blanket
+          # libdnf errors reach ansible's module exactly like an
+          # install's, so only output none of them claims keeps the raw
+          # "Failed to update packages" dump below.
+          if failure = last_resort_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code], ->{ dnf_transaction_probe_results(to_update) })
             return {changed: false, message: nil, output: result[:stdout], failure: failure}
           end
           return {changed: false, message: nil, output: result[:stdout], failure: failure_result("Failed to update packages", error_lines(result), result[:exit_code])}

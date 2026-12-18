@@ -1,0 +1,15 @@
+# Issue #3028: a transaction whose packages cannot be downloaded fails
+# ansible's dnf module with its own DownloadError catch's msg
+# "Failed to download packages: <errmap>" (the "<str(pkg)>: <error>" line
+# per failing package), the RESOLVED transaction in `results`, rc 1 and no
+# stderr/failures key - not the raw dnf stderr dump under "Failed to
+# install <name>: <stderr>". The local spec host has no dnf, so `use: dnf`
+# pins the backend on both engines while the fakebin/fakelibs shims give
+# both the same package manager.
+- hosts: testhost
+  tasks:
+    - name: Install tree
+      package:
+        name: tree
+        state: present
+        use: dnf

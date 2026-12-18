@@ -1019,6 +1019,8 @@ module Krikri
       output = probe[:stdout] + "\n" + probe[:stderr]
       unless gpg_validation_failure_msg(output, names) || depsolve_failure_msg(output) ||
              repo_metadata_failure_msg(output) || group_not_available_msg(output) ||
+             download_failure_msg(output) || commandline_key_failure_msg(output) ||
+             blanket_error_failure_msg(output) ||
              parse_dnf_install_failures(probe[:stdout], probe[:stderr])
         return {pending: true, failure: nil}
       end
@@ -1148,6 +1150,19 @@ module Krikri
           key_order: PluginHelpers::DnfInstallFailures::DNF_INSTALL_FAILURE_ORDER
         )
       else
+        # Issue #3028: ansible's dnf module reports the failure classes
+        # its own handlers do not claim - a download failure ("Failed to
+        # download packages: <errmap>" with the resolved transaction in
+        # results) or a blanket libdnf exception (the CLI's "Error:
+        # <text>" line, the staged-rpm "Unable to retrieve a key for a
+        # commandline package" text) - through its own fail_json shapes,
+        # never a raw stderr dump under an invented msg with a stderr key.
+        # Only output none of those classes claims keeps that raw dump as
+        # the terminal fallback.
+        if last_resort = last_resort_failure_result(
+             install_result[:stdout] + "\n" + install_result[:stderr], install_result[:exit_code], ->{ dnf_transaction_probe_results(names) })
+          return last_resort
+        end
         PluginResult.new(
           changed: false,
           failed: true,

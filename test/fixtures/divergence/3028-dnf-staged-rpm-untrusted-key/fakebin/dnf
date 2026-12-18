@@ -1,0 +1,28 @@
+#!/bin/sh
+# The dnf 4.14 CLI's own output for the staged-rpm untrusted-key failure
+# captured on Rocky 9.9 (ansible-core 2.21.6 + dnf 4.14.0 with localpkg_gpgcheck,
+# issue #3028): the resolved transaction table with its @commandline row,
+# then - on stderr - gpgsigcheck's logged ValueError line and its
+# "Error: GPG check FAILED" raise.
+cat <<'KRIKRI_FAKE_DNF_STDOUT'
+Last metadata expiration check: 0:05:04 ago on Fri Dec 18 08:13:59 2026.
+Dependencies resolved.
+================================================================================
+ Package      Architecture   Version                 Repository            Size
+================================================================================
+Installing:
+ tree         x86_64         1.8.0-10.el9            @commandline          55 k
+
+Transaction Summary
+================================================================================
+Install  1 Package
+
+Total size: 55 k
+Installed size: 113 k
+Downloading Packages:
+KRIKRI_FAKE_DNF_STDOUT
+cat <<'KRIKRI_FAKE_DNF_STDERR' >&2
+Unable to retrieve a key for a commandline package: tree-1.8.0-10.el9.x86_64
+Error: GPG check FAILED
+KRIKRI_FAKE_DNF_STDERR
+exit 1

@@ -1,0 +1,37 @@
+#!/bin/sh
+# The dnf 4.14 CLI's own output for the download failure captured on
+# Rocky 9.9 (ansible-core 2.21.6 + dnf 4.14.0, issue #3028): the
+# resolved transaction table, the download attempt's per-package
+# [MIRROR]/[FAILED] progress lines, and - on stderr - main.py's
+# "Error: Error downloading packages:" with the errmap indented two
+# spaces per line.
+cat <<'KRIKRI_FAKE_DNF_STDOUT'
+httprepo                                         82 kB/s | 1.2 kB     00:00
+Dependencies resolved.
+================================================================================
+ Package       Architecture    Version                  Repository         Size
+================================================================================
+Installing:
+ tree          x86_64          1.8.0-10.el9             httprepo           55 k
+
+Transaction Summary
+================================================================================
+Install  1 Package
+
+Total download size: 55 k
+Installed size: 113 k
+Downloading Packages:
+[MIRROR] tree-1.8.0-10.el9.x86_64.rpm: Status code: 404 for http://127.0.0.1:8123/repo/tree-1.8.0-10.el9.x86_64.rpm (IP: 127.0.0.1)
+[MIRROR] tree-1.8.0-10.el9.x86_64.rpm: Status code: 404 for http://127.0.0.1:8123/repo/tree-1.8.0-10.el9.x86_64.rpm (IP: 127.0.0.1)
+[MIRROR] tree-1.8.0-10.el9.x86_64.rpm: Status code: 404 for http://127.0.0.1:8123/repo/tree-1.8.0-10.el9.x86_64.rpm (IP: 127.0.0.1)
+[MIRROR] tree-1.8.0-10.el9.x86_64.rpm: Status code: 404 for http://127.0.0.1:8123/repo/tree-1.8.0-10.el9.x86_64.rpm (IP: 127.0.0.1)
+[FAILED] tree-1.8.0-10.el9.x86_64.rpm: No more mirrors to try - All mirrors were already tried without success
+
+The downloaded packages were saved in cache until the next successful transaction.
+You can remove cached packages by executing 'dnf clean packages'.
+KRIKRI_FAKE_DNF_STDOUT
+cat <<'KRIKRI_FAKE_DNF_STDERR' >&2
+Error: Error downloading packages:
+  tree-1.8.0-10.el9.x86_64: Cannot download, all mirrors were already tried without success
+KRIKRI_FAKE_DNF_STDERR
+exit 1

@@ -1,0 +1,16 @@
+# Issue #3028: a staged (commandline) rpm whose signature check says "a
+# key might help" lands in the embedded dnf backend's GPG loop, where
+# dnf/base.py's _get_key_for_package raises ValueError("Unable to retrieve
+# a key for a commandline package: <str(po)>") - a non-dnf exception that
+# escapes into the script's blanket `except Exception`, so ansible reports
+# that text verbatim as the msg with results [], rc 1 and no
+# stderr/failures key. The local spec host has no dnf, so `use_backend:
+# dnf4` pins the backend on both engines while the fakebin/fakelibs shims
+# give both the same package manager.
+- hosts: testhost
+  tasks:
+    - name: Install staged rpm
+      ansible.builtin.dnf:
+        name: tree-1.8.0-10.el9.x86_64.rpm
+        state: present
+        use_backend: dnf4

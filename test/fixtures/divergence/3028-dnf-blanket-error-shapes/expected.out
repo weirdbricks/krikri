@@ -1,0 +1,32 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [testhost]
+
+TASK [Install tree from a broken local repo] ***********************************
+[ERROR]: Task failed: Module failed: Some packages from local repository have incorrect checksum
+Origin: <WORK>/playbook.yml:13:7
+
+11 - hosts: testhost
+12   tasks:
+13     - name: Install tree from a broken local repo
+         ^ column 7
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Some packages from local repository have incorrect checksum", "rc": 1, "results": []}
+...ignoring
+
+TASK [Install busybox into a transaction rpm refuses to run] *******************
+[ERROR]: Task failed: Module failed: Could not run transaction.
+Origin: <WORK>/playbook.yml:19:7
+
+17         use: dnf
+18       ignore_errors: true
+19     - name: Install busybox into a transaction rpm refuses to run
+         ^ column 7
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Could not run transaction.", "rc": 1, "results": []}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=1   
+
