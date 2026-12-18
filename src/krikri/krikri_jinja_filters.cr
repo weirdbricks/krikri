@@ -1744,6 +1744,23 @@ module Krikri
         end
       end
 
+      # Ansible's reverse filter wraps the TypeError of a non-iterable operand
+      # as "argument must be iterable: ..."; the engine's own builtin raises a
+      # bare Crystal-classed error instead (issue #3042, live-verified vs
+      # 2.21.6).
+      builtin_reverse = KrikriJinja.default_engine.filters["reverse"]
+      KrikriJinja.register_default_filter("reverse") do |value, args, kwargs, context|
+        case value.raw
+        when Array, KrikriJinja::GeneratorValue, String, KrikriJinja::Markup,
+             KrikriJinja::TupleValue, Hash, KrikriJinja::Undefined
+          builtin_reverse.call(value, args, kwargs, context)
+        else
+          raise KrikriJinja::TemplateError.new(
+            "The filter plugin 'ansible.builtin.reverse' failed: " \
+            "argument must be iterable: '#{KrikriJinja.type_label(value)}' object is not iterable", 0)
+        end
+      end
+
       # Jinja2's do_groupby (ansible.builtin.groupby is sync_do_groupby) is
       # do_groupby(environment, value, attribute, default=None,
       # case_sensitive=False): the pairs are _GroupTuple namedtuples and the
@@ -2536,7 +2553,15 @@ module Krikri
         reverse = sort_flag(args[0]?, kwargs["reverse"]?)
         case_sensitive = sort_flag(args[1]?, kwargs["case_sensitive"]?)
         attribute = (args[2]? || kwargs["attribute"]?).try(&.raw.as?(String))
-        items = KrikriJinja.to_iterable(value)
+        items = case value.raw
+                when Array, KrikriJinja::GeneratorValue, String, KrikriJinja::Markup,
+                     KrikriJinja::TupleValue, Hash, KrikriJinja::Undefined
+                  KrikriJinja.to_iterable(value)
+                else
+                  raise KrikriJinja::TemplateError.new(
+                    PluginFailure.message("filter", "ansible.builtin.sort",
+                      "'#{KrikriJinja.type_label(value)}' object is not iterable"), 0)
+                end
         keys = items.map do |item|
           key = attribute ? (KrikriJinja.get_attr(item, attribute) || KrikriJinja::AnyValue.new(ctx.undefined)) : item
           if !case_sensitive && (text = key.raw.as?(String))

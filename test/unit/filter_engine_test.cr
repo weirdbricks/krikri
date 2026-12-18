@@ -697,7 +697,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
       engine.apply(JSON::Any.new(nil), "first")
     end
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
-      "The filter plugin 'ansible.builtin.last' failed: 'NoneType' object is not iterable") do
+      "The filter plugin 'ansible.builtin.last' failed: 'NoneType' object is not reversible") do
       engine.apply(JSON::Any.new(nil), "last")
     end
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
@@ -709,6 +709,22 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     hash = JSON.parse(%({"a": 1, "b": 2}))
     engine.apply(hash, "first").as_s.must_equal("a")
     engine.apply(hash, "last").as_s.must_equal("b")
+  end
+
+  it "rejects a wide integer literal operand as an int, not a float" do
+    bigint = JSON::Any.new(Krikri.bigint_sentinel("9999999999999999999999"))
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.reverse' failed: argument must be iterable: 'int' object is not iterable") do
+      engine.apply(bigint, "reverse")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.sort' failed: 'int' object is not iterable") do
+      engine.apply(bigint, "sort")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.last' failed: 'int' object is not reversible") do
+      engine.apply(bigint, "last")
+    end
   end
 
   it "strips the last path component with dirname, and keeps only it with basename" do

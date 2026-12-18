@@ -35,6 +35,16 @@ module Krikri
         cause.starts_with?("Invalid value for epoch value (")
     end
 
+    ARGUMENT_MUST_BE_ITERABLE_PREFIX = "argument must be iterable: "
+
+    # Ansible's reverse filter raises "argument must be iterable" from the
+    # TypeError reversed() raised, so Display keeps that sentence on the
+    # wrapper stanza and chains only the TypeError's own text after it.
+    def self.argument_must_be_iterable_cause(cause : String) : String?
+      return nil unless cause.starts_with?(ARGUMENT_MUST_BE_ITERABLE_PREFIX)
+      cause[ARGUMENT_MUST_BE_ITERABLE_PREFIX.size..]
+    end
+
     # Splits a wrapper's full text into the stanza real prints as its
     # caused-by record and, when the plugin wrapped an underlying Python
     # exception, the extra record that follows it. Shared by every surface
@@ -46,6 +56,9 @@ module Krikri
       match = text.match(/\A(The (?:test|filter) plugin '[^']+' failed): (.*)\z/m)
       return {text, nil} unless match
       cause = match[2]
+      if inner = argument_must_be_iterable_cause(cause)
+        return {"#{match[1]}: argument must be iterable", inner}
+      end
       return {text, nil} unless chained_cause?(cause)
       {"#{match[1]}.", cause}
     end
