@@ -2534,12 +2534,10 @@ module Krikri
     # argument text (possibly empty, for Python's own no-arg whitespace-
     # split form), $3 = an optional trailing literal numeric index
     # (`apache_version.split('.')[1]` - split()'s result is almost
-    # always indexed immediately). Crinja can parse `(EXPR).1` (dot-
-    # numeric indexing on a parenthesized expression) but NOT `(EXPR)[1]`
-    # (bracket indexing on one) - confirmed by direct testing, not
-    # assumed - so a captured trailing `[N]` is rewritten to `.N` rather
-    # than carried through as-is; #rewrite_crinja_compat's own gsub
-    # call is responsible for making that substitution (see below).
+    # always indexed immediately), re-emitted as an index on the
+    # filtered list so `split('.')[2]` picks the third field instead
+    # of capping splits at two (`split(sep, maxsplit)` means something
+    # else).
     #
     # Group 1 alternates `.ident`/`[...]` suffixes in any order - real
     # bug found benchmarking githubixx.ansible_role_wireguard's own
@@ -2846,12 +2844,9 @@ module Krikri
         end
         # Then rewrite `.split(...)` method calls to the split filter.
         once = once.gsub(SPLIT_METHOD) do
-          if index = $3?
-            sep_arg = $2.strip.empty? ? "''" : $2
-            "(#{$1} | split(#{sep_arg}, #{index}))"
-          else
-            "(#{$1} | split(#{$2}))"
-          end
+          rewritten = $2.strip.empty? ? "(#{$1} | split())" : "(#{$1} | split(#{$2}))"
+          rewritten += "[#{$3}]" if $3?
+          rewritten
         end
         # Then wrap every `{% if %}`/`{% elif %}` condition with
         # `| pytruthy` (see the comment inside the block below).

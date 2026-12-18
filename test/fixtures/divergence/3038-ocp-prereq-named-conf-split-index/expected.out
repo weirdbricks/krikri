@@ -1,0 +1,23 @@
+
+PLAY [local] *******************************************************************
+
+TASK [luisarizmendi.ocp_prereq_role : Write out named file] ********************
+[ERROR]: Task failed: object of type 'list' has no attribute 2
+
+Task failed.
+Origin: <WORK>/roles/luisarizmendi.ocp_prereq_role/tasks/main.yml:2:3
+
+1 ---
+2 - name: Write out named file
+    ^ column 3
+
+<<< caused by >>>
+
+object of type 'list' has no attribute 2
+Origin: <WORK>/roles/luisarizmendi.ocp_prereq_role/templates/named.conf.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: object of type 'list' has no attribute 2"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
