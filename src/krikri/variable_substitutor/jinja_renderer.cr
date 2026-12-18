@@ -1666,7 +1666,9 @@ module Krikri
           # INJECT_FACTS_AS_VARS deprecation points at the leaf's own
           # declaration (issue #1030).
           VarSubstitutor.with_preparing_leaf(raw) do
-            VarSubstitutor.with_stored_value_render { render_leaf_value(raw, value, substitutor, boxed_cell) }
+            rendered = VarSubstitutor.with_stored_value_render { render_leaf_value(raw, value, substitutor, boxed_cell) }
+            VarSubstitutor.note_bare_fact_value(raw, substitutor.vars, rendered)
+            rendered
           end
         rescue e : Krikri::UndefinedVariableError
           # The defer_unresolved carve-out (see the cheat-sheet comment on

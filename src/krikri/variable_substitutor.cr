@@ -4947,6 +4947,57 @@ module Krikri
       expression.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) && top_level_fact_name?(expression, vars)
     end
 
+    # A loop SOURCE filtered through a pipeline (`users | flatten(1)`) is
+    # evaluated before the loop's item render, so the raw item text no longer
+    # carries the `{{ }}` leaves the fact-read probe normally finds. Collect
+    # the values those bare fact leaves resolved to while the source renders,
+    # then match them back onto the resolved items' members so a later read
+    # (`u.user` in a task param) warns at its own site the way ansible's lazy
+    # value tags do (live-verified against 2.21.6, issue #3018).
+    class FactValueProbe
+      getter tagged_values = [] of JSON::Any
+
+      def record(value : JSON::Any) : Nil
+        tagged_values << value unless tagged_values.any? { |existing| existing == value }
+      end
+    end
+
+    @@fact_value_probes = {} of Fiber => Array(FactValueProbe)
+
+    def self.with_fact_value_probe(& : -> T) : {T, Array(JSON::Any)} forall T
+      fiber = Fiber.current
+      probe = FactValueProbe.new
+      probes = (@@fact_value_probes[fiber] ||= Array(FactValueProbe).new)
+      probes.push(probe)
+      begin
+        result = yield
+        {result, probe.tagged_values}
+      ensure
+        probes.pop
+        @@fact_value_probes.delete(fiber) if probes.empty?
+      end
+    end
+
+    def self.note_bare_fact_value(template : String, vars : Hash(String, JSON::Any), value : JSON::Any) : Nil
+      return if current_leaf_unreached?
+      return unless bare_fact_template?(template, vars)
+      @@fact_value_probes[Fiber.current]?.try(&.last?).try(&.record(value))
+    end
+
+    @@pending_loop_source_tagged_values = {} of Fiber => Array(JSON::Any)
+
+    def self.pending_loop_source_tagged_values=(values : Array(JSON::Any)) : Nil
+      @@pending_loop_source_tagged_values[Fiber.current] = values unless values.empty?
+    end
+
+    def self.take_pending_loop_source_tagged_values : Array(JSON::Any)
+      @@pending_loop_source_tagged_values.delete(Fiber.current) || [] of JSON::Any
+    end
+
+    def self.clear_pending_loop_source_tagged_values : Nil
+      @@pending_loop_source_tagged_values.delete(Fiber.current)
+    end
+
     # Set when a loop source was an explicit one-element array around a bare
     # top-level fact reference (`loop: ["{{ ansible_user_id }}"]`): its
     # single item IS the deprecated fact value, so later reads of it trip
