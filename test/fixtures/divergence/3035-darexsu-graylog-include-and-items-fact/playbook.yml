@@ -1,0 +1,9 @@
+---
+# The round's playbook, trimmed to the two diverging areas: the role's
+# `./tasks/...` include paths and the template loop over graylog_config.data
+# whose value reads ansible_default_ipv4 (issue #3035).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - darexsu.graylog

@@ -1,0 +1,11 @@
+---
+# Trimmed to the two `./tasks/...` include_tasks: lines (issue #3035); the
+# role's merge block, dependency roles, service_facts and service task need
+# host state and are not part of the divergence.
+- name: "-> 01_Graylog_install_{{ ansible_os_family }}.yml"
+  include_tasks: "./tasks/01_Graylog_install_{{ ansible_os_family }}.yml"
+  when: graylog_install.enabled
+
+- name: "-> 02_Graylog_config.yml"
+  include_tasks: "./tasks/02_Graylog_config.yml"
+  when: graylog_config.enabled

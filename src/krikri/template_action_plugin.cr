@@ -1374,6 +1374,24 @@ module Krikri
       end
     end
 
+    # A dict method that walks stored VALUES makes the receiver a
+    # whole-container read: `role_task.data.items()` prints the
+    # INJECT_FACTS_AS_VARS block at a fact-reading member's declaration
+    # even when the loop body only touches the key (live-verified against
+    # 2.21.6, issue #3035), while `.keys()` reads no value and stays
+    # narrowed. The method name itself is never a dict member, so drop
+    # the attribute component for those materializing methods.
+    private def materialized_receiver(func : KrikriJinja::Nodes::ExprNode) : KrikriJinja::Nodes::ExprNode
+      getattr = func.as?(KrikriJinja::Nodes::GetattrNode)
+      return func unless getattr
+      case getattr.attr
+      when "items", "values"
+        getattr.obj
+      else
+        func
+      end
+    end
+
     private def read_path_component(node : KrikriJinja::Nodes::ExprNode) : String?
       case value = node.as?(KrikriJinja::Nodes::ConstNode).try(&.value)
       when String
@@ -1555,7 +1573,7 @@ module Krikri
           (node.stop.try { |expr| template_reads_name?(matcher, expr, bound) } || false) ||
           (node.step.try { |expr| template_reads_name?(matcher, expr, bound) } || false)
       when KrikriJinja::Nodes::CallExprNode
-        template_reads_name?(matcher, node.func, bound) ||
+        template_reads_name?(matcher, materialized_receiver(node.func), bound) ||
           exprs_read_names?(matcher, node.args, bound) ||
           node.kwargs.any? { |kwarg| template_reads_name?(matcher, kwarg[1], bound) }
       when KrikriJinja::Nodes::CondExprNode

@@ -1,0 +1,6 @@
+---
+- name: configure graylog_config
+  ansible.builtin.template:
+    src: "{{ graylog_config.src }}"
+    dest: "{{ playbook_dir }}/server.conf"
+  when: graylog_config.enabled

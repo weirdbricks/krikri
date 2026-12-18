@@ -1,0 +1,44 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [darexsu.graylog : -> 01_Graylog_install_Debian.yml] **********************
+included: <WORK>/roles/darexsu.graylog/tasks/01_Graylog_install_Debian.yml for localhost
+
+TASK [darexsu.graylog : trimmed install placeholder] ***************************
+ok: [localhost] => {
+    "msg": "trimmed"
+}
+
+TASK [darexsu.graylog : -> 02_Graylog_config.yml] ******************************
+included: <WORK>/roles/darexsu.graylog/tasks/02_Graylog_config.yml for localhost
+
+TASK [darexsu.graylog : configure graylog_config] ******************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/darexsu.graylog/tasks/main.yml:5:9
+
+3 # role's merge block, dependency roles, service_facts and service task need
+4 # host state and are not part of the divergence.
+5 - name: "-> 01_Graylog_install_{{ ansible_os_family }}.yml"
+          ^ column 9
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/darexsu.graylog/defaults/main.yml:38:24
+
+36     data_dir: "/var/lib/graylog-server"
+37     plugin_dir: "/usr/share/graylog-server/plugin"
+38     http_bind_address: "{{ ansible_default_ipv4.address | default('0.0.0.0') }}:9000"
+                          ^ column 24
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
