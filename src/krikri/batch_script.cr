@@ -207,11 +207,16 @@ module Krikri
         # finding - same check, same style.
         io << "if [ -L \"$D\" ] || [ \"$(stat -c %u \"$D\" 2>/dev/null)\" != \"$(id -u)\" ]; then echo 'krikri batch dir unsafe (symlink or foreign owner)' >&2; exit 75; fi\n"
         io << dump_function << "\n"
+        io << env_fingerprint_function << "\n"
         # $D is chmod 700 explicitly, so step .out/.err stay owner-private
         # under the restored umask.
         io << "umask \"$U\"\n"
+        io << "ENV_SIG=$(env_fingerprint)\n"
 
         steps.each_with_index do |step, idx|
+          if idx > 0
+            io << "if [ \"$(env_fingerprint)\" != \"$ENV_SIG\" ]; then rm -rf \"$D\"; echo 'RESTART " << idx << "'; exit 0; fi\n"
+          end
           encoded = Base64.strict_encode(step.config_json)
           io << "echo " << shell_single_quote(encoded) << " | base64 -d | " << step.plugin_target
           io << " > \"$D/#{idx}.out\" 2> \"$D/#{idx}.err\"\n"
@@ -263,6 +268,29 @@ module Krikri
       s
     end
 
+    private def self.env_fingerprint_function : String
+      <<-BASH
+      env_fingerprint() {
+        {
+          for f in "${HOME:-}/.bashrc" "${HOME:-}/.bash_profile" "${HOME:-}/.bash_login" "${HOME:-}/.profile" "${HOME:-}/.bash_aliases" "${HOME:-}/.bash_env" /etc/bashrc /etc/bash.bashrc /etc/profile /etc/environment /etc/zshrc /etc/zprofile /etc/zshenv; do
+            if [ -e "$f" ]; then stat -c '%n %s %y' "$f" 2>/dev/null; else printf '%s -\\n' "$f"; fi
+          done
+          for d in "${HOME:-}/.bashrc.d" "${HOME:-}/.profile.d" /etc/profile.d /etc/environment.d; do
+            if [ -e "$d" ]; then
+              stat -c '%n %s %y' "$d" 2>/dev/null
+              for f in "$d"/*; do [ -e "$f" ] || continue; stat -c '%n %s %y' "$f" 2>/dev/null; done
+            else
+              printf '%s -\\n' "$d"
+            fi
+          done
+          if [ -n "${BASH_ENV:-}" ]; then
+            if [ -e "$BASH_ENV" ]; then stat -c '%n %s %y' "$BASH_ENV" 2>/dev/null; else printf '%s -\\n' "$BASH_ENV"; fi
+          fi
+        } 2>/dev/null
+      }
+      BASH
+    end
+
     private def self.dump_function : String
       <<-BASH
       dump_one() {
@@ -292,6 +320,17 @@ module Krikri
     # primitive).
     private def self.shell_single_quote(str : String) : String
       Shell.single_quote(str)
+    end
+
+    # The step index a script stopped at because the target's shell startup
+    # files changed since it started (see build's RESTART line), or nil.
+    def self.restart_index(raw_stdout : String) : Int32?
+      raw_stdout.each_line do |line|
+        if m = line.match(/\ARESTART (\d+)\z/)
+          return m[1].to_i
+        end
+      end
+      nil
     end
 
     # Parses a batch script's stdout (as captured from the single SSH

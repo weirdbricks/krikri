@@ -3204,6 +3204,8 @@ module Krikri
         # changed_when: from reinterpreting a result no module actually
         # produced (see apply_changed_failed_when).
         daemon_dispatch_unknown_result(ex, SSHUnreachableMsg.pipelining_enabled?(vars), host.connection_host)
+      rescue SSHManager::DaemonEnvStaleError
+        nil
       rescue ex
         # A daemon whose own ssh could not reach the host carries ssh's
         # stderr (SSHManager#spawn_daemon). That is Ansible's unreachable

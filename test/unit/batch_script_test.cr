@@ -5,8 +5,12 @@ require "../../src/krikri/batch_script"
 # involved, this is exercising the script's own logic: base64 framing,
 # fail-fast, ignore_errors:, halting), the same way BATCH_DESIGN.md's own
 # manual verification did before this was wired into TaskExecutor.
-private def run_script(script : String) : String
-  process = Process.new("bash", input: Process::Redirect::Pipe, output: Process::Redirect::Pipe, error: Process::Redirect::Pipe)
+private def run_script(script : String, env : Hash(String, String)? = nil) : String
+  process = if env
+              Process.new("bash", env: env, input: Process::Redirect::Pipe, output: Process::Redirect::Pipe, error: Process::Redirect::Pipe)
+            else
+              Process.new("bash", input: Process::Redirect::Pipe, output: Process::Redirect::Pipe, error: Process::Redirect::Pipe)
+            end
   process.input.print(script)
   process.input.close
   output = process.output.gets_to_end
@@ -339,5 +343,25 @@ describe Krikri::BatchScript do
     parsed = Krikri::BatchScript.parse("")
     result = Krikri::BatchScript.stamp_missing_on_nonzero_exit(parsed, 0, "", 2)
     result.size.must_equal(0)
+  end
+
+  it "stops before the next step when a startup file changes mid-batch" do
+    home = PluginSpecHelper.tmp_path("batch-env-startup-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(home)
+    File.write(File.join(home, ".bashrc"), "first\n")
+    steps = [
+      Krikri::BatchScript::Step.new(%(/bin/sh -c 'echo changed >> "$HOME/.bashrc"'; printf '{"changed":false}'), %({"changed":false}), false),
+      Krikri::BatchScript::Step.new("/bin/cat", %({"changed":false,"failed":false,"msg":"never runs"}), false),
+    ]
+
+    begin
+      output = run_script(build("t-env-restart", steps), {"HOME" => home})
+      output.must_include("RESTART 1")
+      results = Krikri::BatchScript.parse(output)
+      results[0]?.wont_be_nil
+      results[1]?.must_be_nil
+    ensure
+      FileUtils.rm_rf(home)
+    end
   end
 end

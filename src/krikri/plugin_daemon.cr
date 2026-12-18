@@ -1,5 +1,6 @@
 require "json"
 require "./bigint_json"
+require "./shell_env_state"
 
 module Krikri
   # Perf items 1-3 (formerly
@@ -66,7 +67,20 @@ module Krikri
     # `run_task_for_hosts_in_parallel` spawns one fiber PER HOST, not
     # per task) - so there is never a second request racing this one on
     # the same daemon connection, no correlation ID needed.
+    @@startup_env_signature : String? = nil
+
+    private def self.capture_startup_env_signature : Nil
+      @@startup_env_signature = ShellEnvState.ssh_session? ? ShellEnvState.fingerprint : nil
+    end
+
+    private def self.startup_env_stale? : Bool
+      signature = @@startup_env_signature
+      return false unless signature
+      ShellEnvState.fingerprint != signature
+    end
+
     def self.serve(& : String, JSON::Any -> String) : Nil
+      capture_startup_env_signature
       # Greeting before the first read, so the controller can tell this
       # daemon from a plugin binary that merely accepts `--daemon`. Ansible
       # never needs this: it runs every task as a fresh one-shot process and
@@ -135,6 +149,8 @@ module Krikri
 
       if batch = request["batch"]?
         run_batch(batch) { |name, config| yield name, config }
+      elsif startup_env_stale?
+        {"__krikri_env_stale" => true}.to_json
       else
         yield request["module"].as_s, request["config"]
       end
@@ -174,6 +190,13 @@ module Krikri
       results = {} of String => JSON::Any
 
       batch.as_a.each_with_index do |step, index|
+        if startup_env_stale?
+          body = Hash(String, JSON::Any).new
+          body["results"] = JSON::Any.new(results)
+          body["__krikri_env_stale"] = JSON::Any.new(true)
+          body["__krikri_env_resume"] = JSON::Any.new(index.to_i64)
+          return body.to_json
+        end
         raw = yield step["module"].as_s, step["config"]
 
         parsed = begin

@@ -982,6 +982,19 @@ module Krikri
       end
     end
 
+    # The daemon noticed its shell startup files changed since it was
+    # spawned (a task copied /root/.bashrc, issue #3045) and stopped before
+    # running the next step. The daemon has been killed; callers fall back
+    # to a fresh SSH connection, whose login shell sources the current files.
+    class DaemonEnvStaleError < Exception
+      getter completed : Hash(Int32, JSON::Any)
+      getter resume_index : Int32
+
+      def initialize(@completed : Hash(Int32, JSON::Any) = Hash(Int32, JSON::Any).new, @resume_index : Int32 = 0)
+        super("daemon shell startup files changed; reopening the shell")
+      end
+    end
+
     # Raised when the transport itself failed before any remote command
     # could run, with ssh's own stderr as the message. Ansible books such
     # a failure UNREACHABLE carrying exactly that stderr
@@ -1074,7 +1087,7 @@ module Krikri
 
       @@daemon_failures.delete(key)
 
-      begin
+      parsed = begin
         BigJson.parse(response)
       rescue ex
         @@daemon_failures[key] += 1
@@ -1083,6 +1096,11 @@ module Krikri
         # unusable. Whatever produced it already ran - never re-execute.
         raise DaemonDispatchUnknownError.new("daemon response for '#{module_name}' was not valid JSON (#{ex.message})", ex)
       end
+      if parsed["__krikri_env_stale"]?.try(&.as_bool?)
+        kill_daemon(host, user, port, become_user, key[4])
+        raise DaemonEnvStaleError.new
+      end
+      parsed
     end
 
     # A lost daemon response is a TRANSPORT death when the pipe itself
@@ -1168,17 +1186,27 @@ module Krikri
 
       @@daemon_failures.delete(key)
 
-      results = Hash(Int32, JSON::Any).new
-      begin
-        BigJson.parse(response)["results"].as_h.each do |index, value|
-          results[index.to_i] = value
-        end
+      parsed = begin
+        BigJson.parse(response)
       rescue ex
         @@daemon_failures[key] += 1
         kill_daemon(host, user, port, become_user, key[4])
         raise DaemonDispatchUnknownError.new("daemon batch response was not valid JSON (#{ex.message})", ex)
       end
+      results = Hash(Int32, JSON::Any).new
+      if raw_results = parsed["results"]?.try(&.as_h?)
+        raw_results.each do |index, value|
+          results[index.to_i] = value
+        end
+      end
+      if parsed["__krikri_env_stale"]?.try(&.as_bool?)
+        kill_daemon(host, user, port, become_user, key[4])
+        resume = parsed["__krikri_env_resume"]?.try(&.as_i?) || 0
+        raise DaemonEnvStaleError.new(results, resume)
+      end
       results
+    rescue ex : DaemonEnvStaleError
+      raise ex
     rescue ex
       @@daemon_failures[{host, user, port, become_user, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable)}] += 1
       kill_daemon(host, user, port, become_user, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable))
