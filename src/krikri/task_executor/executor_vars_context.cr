@@ -7907,21 +7907,23 @@ module Krikri
     # ansible-core 2.19.11's task-arg finalization plays its parameter
     # values through variable storage, which warns whenever the value is
     # still a jinja2 Markup (a str subclass) instead of a plain str: the
-    # `safe` filter hands back Markup, and the string-shaping filters that
-    # route through markupsafe's soft_str (trim, string, default, d,
-    # lower, upper, capitalize, title) leave it a Markup. Storage can't
-    # keep the subclass, so ansible converts it to 'str' and prints
+    # `safe`, `escape`/`e`, `forceescape` and `tojson` filters hand back
+    # Markup, and the string-shaping filters that route through
+    # markupsafe's soft_str (trim, string, default, d, lower, upper,
+    # capitalize, title) leave it a Markup. Storage can't keep the
+    # subclass, so ansible converts it to 'str' and prints
     # "[WARNING]: Type 'Markup' is unsupported in variable storage,
     # converting to 'str'." with an Origin block at the param's value
     # token (the opening quote for a quoted block-style value), deduped
-    # to one display for a loop's items (live-verified vs 2.19.11).
+    # to one display for a loop's items (live-verified vs 2.21.6).
     # Text-level approximation of ansible's value-type check -
     # live-verified shapes: "{{ item|safe|trim }}" / "{{ d | safe }}" /
-    # "{{ d | safe | string }}" / "{{ d | safe | default('q') }}" warn;
+    # "{{ d | safe | string }}" / "{{ d | safe | default('q') }}" /
+    # "{{ v | escape }}" / "{{ v | e | trim }}" / "{{ d | tojson }}" warn;
     # a chain filter that rebuilds the value from scratch (replace, ...)
-    # has already un-Markup'd it, and text around the expression
-    # ("{{ d | safe }}/x") never yields a lone whole-value Markup, so
-    # neither warns.
+    # has already un-Markup'd it, `urlize` does not warn in ansible, and
+    # text around the expression ("{{ d | safe }}/x") never yields a lone
+    # whole-value Markup, so none of those warn.
     @@markup_storage_warnings = Set(String).new
 
     private def warn_markup_storage(task : Task) : Nil
@@ -7943,23 +7945,31 @@ module Krikri
       end
     end
 
-    MARKUP_STORAGE_PRESERVING_FILTERS = %w[trim safe string default d lower upper capitalize title]
+    MARKUP_PRODUCING_FILTERS          = %w[safe escape e forceescape tojson]
+    MARKUP_STORAGE_PRESERVING_FILTERS = %w[trim string default d lower upper capitalize title]
 
     # True when the whole param (stripped) is one `{{ ... }}` expression
-    # whose `safe`-producing Markup survives its remaining chain: every
-    # filter after the last `safe` must be in
-    # MARKUP_STORAGE_PRESERVING_FILTERS (any other filter hands back a
-    # plain str, so storage never sees a Markup).
+    # whose chain ends on a Markup: walk the filters after the base
+    # expression, a Markup-producing filter turns the state on, a
+    # soft_str-preserving filter keeps whatever state it had, and any
+    # other filter rebuilds a plain str (turn it off).
     private def markup_reaches_storage?(value : String) : Bool
       stripped = value.strip
       return false unless stripped.size > 4 &&
                           stripped.starts_with?("{{") && stripped.ends_with?("}}") &&
                           !stripped[2...-2].includes?("{{")
       segments = markup_filter_segments(stripped[2...-2].strip)
-      safe_idx = nil
-      segments.each_index { |idx| safe_idx = idx if idx > 0 && markup_filter_name(segments[idx]) == "safe" }
-      return false unless safe_idx
-      segments[(safe_idx + 1)..].all? { |segment| markup_filter_name(segment).in?(MARKUP_STORAGE_PRESERVING_FILTERS) }
+      markup = false
+      segments.each_with_index do |segment, idx|
+        next if idx == 0
+        name = markup_filter_name(segment)
+        if name.in?(MARKUP_PRODUCING_FILTERS)
+          markup = true
+        elsif !name.in?(MARKUP_STORAGE_PRESERVING_FILTERS)
+          markup = false
+        end
+      end
+      markup
     end
 
     # A filter chain's `|`-separated segments split only at the chain's

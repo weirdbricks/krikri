@@ -1,0 +1,13 @@
+# Issue #3009: juju4.semaphoreui sets a fact from
+# lookup('community.general.random_string', ...) | escape; the escape
+# filter returns Markup, so ansible's variable storage warns.
+- hosts: local
+  gather_facts: false
+  vars:
+    secretlength: 32
+    secretbase64: true
+  tasks:
+    - name: Set fact salt - new
+      ansible.builtin.set_fact:  # noqa no-handler
+        secret: "{{ lookup('community.general.random_string', length=secretlength, base64=secretbase64) | escape }}"
+      no_log: true

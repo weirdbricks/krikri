@@ -1,0 +1,17 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Set fact salt - new] *****************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Type 'Markup' is unsupported in variable storage, converting to 'str'.
+Origin: <WORK>/playbook.yml:12:17
+
+10     - name: Set fact salt - new
+11       ansible.builtin.set_fact:  # noqa no-handler
+12         secret: "{{ lookup('community.general.random_string', length=secretlength, base64=secretbase64) | escape }}"
+                   ^ column 17
+
