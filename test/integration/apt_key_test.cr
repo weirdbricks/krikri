@@ -815,6 +815,41 @@ describe "apt_key plugin" do
     result["msg"].as_s.must_equal("Failed to download key at https://keyserver.example.com/key.gpg: Connection failure: The read operation timed out")
   end
 
+  it "reports a TLS handshake reset (curl exit 35) through urllib's Request failed wording (issue #3032)" do
+    # webarchitect609.skype's "Add GPG key." hit a key server that reset the
+    # TLS handshake: real apt_key's fetch_url catches urllib's URLError and
+    # reports "Request failed: <urlopen error [Errno 104] Connection reset by
+    # peer>", where krikri fell through to the unknown-error catch-all
+    # leaking curl's "(35) Recv failure: Connection reset by peer". Curl 35
+    # can also be a handshake EOF whose text embeds the target python's
+    # _ssl.c line, so the failed fetch is re-run under the pinned interpreter.
+    shim_dir = PluginSpecHelper.tmp_path("curl-tls-reset-shim")
+    Dir.mkdir(shim_dir)
+    fake_curl = File.join(shim_dir, "curl")
+    File.write(fake_curl, <<-'SH')
+      #!/bin/bash
+      echo 'curl: (35) Recv failure: Connection reset by peer' >&2
+      exit 35
+      SH
+    File.chmod(fake_curl, 0o755)
+    fake_python = File.join(shim_dir, "python3")
+    File.write(fake_python, <<-'SH')
+      #!/bin/bash
+      echo '<urlopen error [Errno 104] Connection reset by peer>'
+      exit 0
+      SH
+    File.chmod(fake_python, 0o755)
+    File.write(File.join(shim_dir, "apt-key"), APT_KEY_SHIM)
+    File.chmod(File.join(shim_dir, "apt-key"), 0o755)
+    state = PluginSpecHelper.tmp_path("apt-key-state")
+    result = PluginSpecHelper.run("apt_key", {"state" => "present", "url" => "https://repo.skype.com/data/SKYPE-GPG-KEY"},
+      vars: {"ansible_python_interpreter" => fake_python},
+      env: apt_key_shim_env(shim_dir, state))
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Failed to download key at https://repo.skype.com/data/SKYPE-GPG-KEY: Request failed: <urlopen error [Errno 104] Connection reset by peer>")
+  end
+
   it "reports a TLS rejection (curl 60) as the target python's own urlopen error text" do
     # Issue #1186 (racqspace.cert_manager's "Add helm key to apt"):
     # ansible reports fetch_url's URLError branch - "Request failed:

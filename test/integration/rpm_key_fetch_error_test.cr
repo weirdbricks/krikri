@@ -213,6 +213,29 @@ describe "rpm_key URL fetch timeout (issue #2375)" do
       result["msg"].as_s.must_equal("failed to fetch key at #{url} , error was: Request failed: <urlopen error timed out>")
     end
   end
+
+  it "words a TLS handshake reset (curl exit 35) through the shared urlopen probe" do
+    # Second call site of the shared FetchUrlFailure TLS wording: rpm_key's
+    # curl download must map exit 35 to fetch_url's URLError branch instead
+    # of leaking curl's own "(35) Recv failure" stderr.
+    with_rpm_key_curl_shim("", "curl: (35) Recv failure: Connection reset by peer", 35) do |shim|
+      fake_python = File.join(shim, "python3")
+      File.write(fake_python, <<-'SH')
+        #!/bin/bash
+        echo '<urlopen error [Errno 104] Connection reset by peer>'
+        exit 0
+        SH
+      File.chmod(fake_python, 0o755)
+      url = "https://127.0.0.1:1/software/al-agent-pkg-key.asc"
+      result = PluginSpecHelper.run("rpm_key",
+        {"key" => url, "state" => "present"},
+        vars: {"ansible_python_interpreter" => fake_python},
+        env: {"PATH" => "#{shim}:#{ENV["PATH"]?}"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("failed to fetch key at #{url} , error was: Request failed: <urlopen error [Errno 104] Connection reset by peer>")
+    end
+  end
 end
 
 # Issue #1438 (Amazon Linux 2023): state=absent with a `key:` URL failed with

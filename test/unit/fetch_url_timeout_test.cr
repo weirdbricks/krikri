@@ -49,6 +49,20 @@ describe "fetch_url timeout wording" do
     args.must_equal("--connect-timeout 10 --speed-limit 1 --speed-time 10")
     Krikri::PluginHelpers::FetchUrlFailure::CURL_TIME_CONNECT_FIELD.must_equal("%{time_connect}")
   end
+
+  it "words a TLS handshake failure (curl exit 35) with the target python, else urllib's reset errno" do
+    failure = Krikri::PluginHelpers::FetchUrlFailure
+    probing = ->(_cmd : String, _timeout : Int32) do
+      {exit_code: 0, stdout: "<urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1029)>", stderr: ""}
+    end
+    failure.curl_tls_connect_error(35, "https://example.test/key", "", ["python3"], probing)
+      .must_equal("<urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1029)>")
+
+    no_probe = ->(_cmd : String, _timeout : Int32) { {exit_code: 1, stdout: "", stderr: ""} }
+    failure.curl_tls_connect_error(35, "https://example.test/key", "curl: (35) Recv failure: Connection reset by peer", ["python3"], no_probe)
+      .must_equal("<urlopen error [Errno 104] Connection reset by peer>")
+    failure.curl_tls_connect_error(56, "https://example.test/key", "", ["python3"], probing).must_be_nil
+  end
 end
 
 describe "curl -w line parsing" do

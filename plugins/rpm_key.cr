@@ -10,7 +10,6 @@ require "digest/sha256"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/fetch_url_failure"
 require "../src/krikri/plugin_helpers/socket_connect"
-require "../src/krikri/plugin_helpers/python_lib_gate"
 
 module Krikri
   # Rpm_key plugin - imports/removes a GPG key into the target's RPM
@@ -961,6 +960,15 @@ module Krikri
         return "failed to fetch key at #{displayed} , error was: Request failed: #{detail}"
       end
 
+      # A peer resetting or closing during the TLS handshake (curl 35)
+      # reaches urllib as a connection error / SSLError, so fetch_url reports
+      # its URLError branch ("Request failed: <urlopen error ...>") - never
+      # curl's own "(35) Recv failure" stderr. The shared helper re-runs the
+      # failed fetch under the target's python for the exact wording.
+      if detail = curl_tls_connect_error(result[:exit_code], key, result[:stderr])
+        return "failed to fetch key at #{displayed} , error was: Request failed: #{detail}"
+      end
+
       # A TLS rejection (curl 60 - bad chain, expired cert, wrong name)
       # is fetch_url's URLError branch too: "[SSL: CERTIFICATE_VERIFY_FAILED]
       # certificate verify failed: <reason> (_ssl.c:<line>)>" - re-run
@@ -971,7 +979,7 @@ module Krikri
         if text = python_urlopen_error_text(key)
           return "failed to fetch key at #{displayed} , error was: Request failed: #{text}"
         end
-        if reason = curl_ssl_problem_reason(result[:stderr])
+        if reason = PluginHelpers::FetchUrlFailure.curl_ssl_problem_reason(result[:stderr])
           return "failed to fetch key at #{displayed} , error was: Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>"
         end
       end
@@ -1040,46 +1048,26 @@ module Krikri
       7 => "<urlopen error [Errno 111] Connection refused>",
     }
 
-    # Re-run the failed fetch under the target's own python and take
-    # urllib's own str() verbatim (apt_key.cr's probe): the
-    # (_ssl.c:<line>) suffix is a CPython build line no constant can
-    # match everywhere.
-    URLOPEN_PROBE_PROGRAM = <<-PYTHON
-      import sys
-      import urllib.request
-
-      try:
-          urllib.request.urlopen(sys.argv[1], timeout=30)
-      except Exception as e:
-          text = str(e)
-          if text.startswith("<urlopen error "):
-              sys.stdout.write(text)
-              sys.exit(0)
-      sys.exit(1)
-      PYTHON
-
+    # Delegates to FetchUrlFailure's shared probe with this plugin's
+    # remote_exec and the task's pinned interpreter.
     private def python_urlopen_error_text(url : String) : String?
-      wrapped = "import base64;exec(base64.b64decode(\"#{Base64.strict_encode(URLOPEN_PROBE_PROGRAM)}\"))"
-      urlopen_probe_interpreters.each do |interpreter|
-        result = remote_exec("#{interpreter} -c '#{wrapped}' #{shell_single_quote(url)}", timeout: 60)
-        next unless result[:exit_code] == 0 || result[:exit_code] == 1
-        text = result[:stdout].strip
-        return text if text.starts_with?("<urlopen error ")
-        return nil
-      end
-      nil
+      PluginHelpers::FetchUrlFailure.python_urlopen_error_text(
+        url,
+        PluginHelpers::FetchUrlFailure.urlopen_probe_interpreters(@vars),
+        fetch_url_remote_exec)
     end
 
-    private def urlopen_probe_interpreters : Array(String)
-      pinned = Krikri.interpreter_from_vars(@vars)
-      (pinned ? [pinned] : [] of String) + Krikri::INTERPRETER_FALLBACK
+    # A TLS handshake failure (curl 35) re-run under the target's python, or
+    # the shared reset fallback when none can answer.
+    private def curl_tls_connect_error(exit_code : Int32, url : String, stderr : String) : String?
+      PluginHelpers::FetchUrlFailure.curl_tls_connect_error(
+        exit_code, url, stderr,
+        PluginHelpers::FetchUrlFailure.urlopen_probe_interpreters(@vars),
+        fetch_url_remote_exec)
     end
 
-    # libcrypto's reason text out of curl's "(60) SSL certificate
-    # problem: <reason>" line (apt_key.cr's helper).
-    private def curl_ssl_problem_reason(stderr : String) : String?
-      first = stderr.lines.first? || return nil
-      first[/\Acurl: \(60\) SSL certificate problem: (.+)/, 1]?
+    private def fetch_url_remote_exec : PluginHelpers::FetchUrlFailure::RemoteExec
+      ->(cmd : String, timeout : Int32) { remote_exec(cmd, timeout: timeout) }
     end
 
     # fingerprint: is a documented LIST param (Ansible's own
