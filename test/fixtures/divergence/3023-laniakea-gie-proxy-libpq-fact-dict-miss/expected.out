@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [usegalaxy_eu.gie_proxy : Install `libpq` and build tools] ****************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'Debian'
+
+Task failed.
+Origin: <WORK>/roles/usegalaxy_eu.gie_proxy/tasks/main.yml:2:3
+
+1 ---
+2 - name: Install `libpq` and build tools
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional.
+Origin: <WORK>/roles/usegalaxy_eu.gie_proxy/tasks/main.yml:6:9
+
+4   # needed make the GIE Proxy work with PostgreSQL
+5   include_tasks: libpq.yml
+6   when: gie_proxy_setup_libpq
+          ^ column 9
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'Debian'
+Origin: <WORK>/roles/usegalaxy_eu.gie_proxy/defaults/main.yml:47:24
+
+45 # install `libpq` to build `pg-native`, a nodejs package required to use the
+46 # interactive tools proxy with PostgreSQL
+47 gie_proxy_setup_libpq: |-
+                          ^ column 24
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'Debian'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

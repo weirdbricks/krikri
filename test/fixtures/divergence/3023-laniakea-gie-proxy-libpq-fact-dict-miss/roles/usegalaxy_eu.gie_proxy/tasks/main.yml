@@ -1,0 +1,6 @@
+---
+- name: Install `libpq` and build tools
+  # used to build `pg-native` from the npm registry,
+  # needed make the GIE Proxy work with PostgreSQL
+  include_tasks: libpq.yml
+  when: gie_proxy_setup_libpq
