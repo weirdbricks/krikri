@@ -1,0 +1,10 @@
+---
+# The "Install `libpq` and build tools" task from usegalaxy_eu.gie_proxy's
+# tasks/main.yml, with the role's defaults/main.yml verbatim. The conditional
+# fails before libpq.yml could be included, so the rest of the role (which
+# needs a real host) is not shipped.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - usegalaxy_eu.gie_proxy

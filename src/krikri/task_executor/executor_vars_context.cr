@@ -7361,6 +7361,13 @@ module Krikri
         if facts = @facts[h.name]?
           facts.each { |key, value| merged[key] ||= value }
         end
+        # The same facts under the `ansible_facts.<name>` spelling
+        # (issue #3023: a defining value that subscripts a literal dict
+        # with `ansible_facts.os_family` failed its re-render on
+        # `'ansible_facts' is undefined` and lost the chain's third
+        # record; real's `ansible_facts` dict is the unprefixed fact
+        # keys, always present even when empty).
+        merged["ansible_facts"] ||= JSON::Any.new(facts_dict_for(h.name))
         # The same gap for a miss that bottoms out in a HOSTVARS entry
         # (`hostvars[inventory_hostname]['ansible_' + iface]` on a host
         # without that interface): real names the per-host HostVarsVars
@@ -10683,7 +10690,7 @@ module Krikri
         cause_stanza = ConditionalUndefinedCause.record(missing) + "\n" +
                        origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
       elsif (m = inner.match(/\AError while evaluating conditional: ('#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object' has no attribute '')\z/)) &&
-            (origin = value_failure_var_origin(task, m[1], reachable_from: raw))
+            (origin = value_failure_var_origin(task, m[1], reachable_from: raw, host: host))
         # Empty-key `groups[...]` miss inside a var the when: reads: the
         # same shortened middle link and var-definition cause (live-verified
         # 2.19.11, issue #319) - clause-labelled as above.
@@ -10691,7 +10698,7 @@ module Krikri
         cause_stanza = "#{m[1]}\n" +
                        origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
       elsif (m = inner.match(/\AError while evaluating conditional: (object of type '[^']+' has no attribute '[^']+')\z/)) &&
-            (origin = value_failure_var_origin(task, m[1], reachable_from: raw))
+            (origin = value_failure_var_origin(task, m[1], reachable_from: raw, host: host))
         # A non-empty dict-subscript miss inside a var the when: reads gets
         # the SAME third record real 2.19.11 adds for the empty-key miss
         # above - live-verified 2.19.11 on a role default
@@ -10699,7 +10706,10 @@ module Krikri
         # under `when: inventory_hostname == galera_mysql_first_node` with
         # no such group: the templar's dict-typed rewording ("object of
         # type 'dict' has no attribute '...'") still chains through the
-        # defining var's value. Clause-labelled as above.
+        # defining var's value. Clause-labelled as above. The host's facts
+        # are needed for the re-render when the defining value reads a fact
+        # (issue #3023: a literal dict subscripted by
+        # `ansible_facts.os_family` must still reproduce the miss).
         mid = "#{clause_label}Error while evaluating conditional."
         cause_stanza = "#{m[1]}\n" +
                        origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)

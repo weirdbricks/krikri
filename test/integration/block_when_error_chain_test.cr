@@ -181,4 +181,48 @@ describe "when: block-inherited conditional failure chain" do
   ensure
     FileUtils.rm_rf(root) if root
   end
+
+  # Issue #3023 (laniakea.galaxy_interactive_tools): a when: reading a var
+  # whose value subscripts a literal dict with a FACT
+  # (`ansible_facts.os_family`) must still reproduce the dict-miss message
+  # in the third chain record; without the host's facts the re-render fails
+  # on an undefined name instead and the record is dropped.
+  it "chains the defining var's Origin for a fact-backed dict miss" do
+    root = PluginSpecHelper.tmp_path("block-when-chain-3023")
+    playbook = File.join(root, "pb.yml")
+    FileUtils.mkdir_p(root)
+    File.write(playbook, <<-YAML)
+      ---
+      - hosts: localhost
+        gather_facts: true
+        connection: local
+        vars:
+          gie_proxy_install: true
+          gie_proxy_setup_libpq: |-
+            {{
+                {
+                  'RedHat': true,
+                  'Other': false,
+                }[ansible_facts.os_family | default('Other')]
+            }} and gie_proxy_install
+        tasks:
+          - name: Install `libpq` and build tools
+            debug:
+              msg: hi
+            when: gie_proxy_setup_libpq
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), playbook],
+      output: output, error: output, input: IO::Memory.new)
+
+    text = output.to_s
+    status.success?.must_equal(false)
+    text.must_include("[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'Debian'")
+    text.must_include("<<< caused by >>>\n\nA 'when' expression failed: Error while evaluating conditional.\nOrigin: #{playbook}:18:13")
+    text.must_include("<<< caused by >>>\n\nobject of type 'dict' has no attribute 'Debian'\nOrigin: #{playbook}:7:28")
+    text.scan("<<< caused by >>>").size.must_equal(2)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
 end
