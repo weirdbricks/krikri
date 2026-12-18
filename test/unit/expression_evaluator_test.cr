@@ -163,6 +163,28 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
+  it "keeps a wide template integer literal an int instead of demoting it to Float64" do
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    evaluator.evaluate("9999999999999999999999").must_equal("9999999999999999999999")
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.reverse' failed: argument must be iterable: 'int' object is not iterable") do
+      evaluator.evaluate("9999999999999999999999 | reverse")
+    end
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.sort' failed: 'int' object is not iterable") do
+      evaluator.evaluate("9999999999999999999999 | sort")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.first' failed: 'int' object is not iterable") do
+      evaluator.evaluate("9999999999999999999999 | first")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.last' failed: 'int' object is not reversible") do
+      evaluator.evaluate("9999999999999999999999 | last")
+    end
+  end
+
   it "answers an empty LIST for jinja's generator filters over none" do
     # do_select/do_map/do_selectattr/do_rejectattr/do_reject open with
     # `if value:`, so a falsy None yields nothing and real 2.21.6 answers

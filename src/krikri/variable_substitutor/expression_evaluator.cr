@@ -2762,9 +2762,23 @@ module Krikri
       private def numeric_literal(expr : String) : JSON::Any?
         if int_val = expr.to_i64?
           JSON::Any.new(int_val)
+        elsif digits = bigint_literal_digits(expr)
+          # Jinja/Python integer literals are arbitrary precision; Crystal's
+          # to_i64? overflow fell through to to_f64?, demoting a wide literal
+          # to a float (issue #3042). Keep the exact digits the way YAML wide
+          # integers already do.
+          JSON::Any.new(Krikri.bigint_sentinel(digits))
         elsif float_val = expr.to_f64?
           JSON::Any.new(float_val)
         end
+      end
+
+      private def bigint_literal_digits(expr : String) : String?
+        return nil unless expr.matches?(/\A[-+]?\d[\d_]*\z/)
+        return nil if expr.matches?(/\A[-+]?0\d/)
+        digits = expr.delete('_')
+        digits = digits[1..] if digits.starts_with?('+')
+        digits.matches?(/\A-?(0|[1-9]\d*)\z/) ? digits : nil
       end
 
       # A bare `true`/`false`/`True`/`False` literal operand - real

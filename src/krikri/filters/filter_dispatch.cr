@@ -75,18 +75,53 @@ module Krikri
       # message is raised bare so #apply wraps it as "The filter plugin
       # '<fqcn>' failed: ...", exactly like Python's own filter
       # exceptions.
-      private def python_iterable_items(value : JSON::Any) : Array(JSON::Any)
+      private def python_iterable_items(value : JSON::Any, reversible : Bool = false) : Array(JSON::Any)
+        # `last` drives reversed(seq) in Jinja's do_last, whose TypeError names
+        # "not reversible" where list(seq) and the other iterable filters name
+        # "not iterable" (live-verified vs 2.21.6).
+        kind = reversible ? "reversible" : "iterable"
         case raw = value.raw
         when Array then value.as_a
         when Hash  then raw.keys.map { |key| JSON::Any.new(key) }
         when String
-          raise "'int' object is not iterable" if Krikri.bigint_digits(raw)
+          raise "'int' object is not #{kind}" if Krikri.bigint_digits(raw)
           raw.chars.map { |char| JSON::Any.new(char.to_s) }
-        when Nil     then raise "'NoneType' object is not iterable"
-        when Bool    then raise "'bool' object is not iterable"
-        when Float64 then raise "'float' object is not iterable"
-        when Int64   then raise "'int' object is not iterable"
-        else              raise "'#{raw.class}' object is not iterable"
+        when Nil     then raise "'NoneType' object is not #{kind}"
+        when Bool    then raise "'bool' object is not #{kind}"
+        when Float64 then raise "'float' object is not #{kind}"
+        when Int64   then raise "'int' object is not #{kind}"
+        else              raise "'#{raw.class}' object is not #{kind}"
+        end
+      end
+
+      # Python's type name for the operand of a non-iterable filter failure.
+      private def python_iterable_type_name(value : JSON::Any) : String
+        case raw = value.raw
+        when Nil          then "NoneType"
+        when Bool         then "bool"
+        when Float64      then "float"
+        when Int64, Int32 then "int"
+        when String       then Krikri.bigint_digits(raw) ? "int" : "str"
+        when Array        then "list"
+        when Hash         then "dict"
+        else                   raw.class.to_s
+        end
+      end
+
+      # Ansible's reverse filter returns text reversed, sequences reversed,
+      # and wraps the TypeError of any other operand as "argument must be
+      # iterable: ..." (live-verified vs 2.21.6).
+      private def reverse_python_value(value : JSON::Any) : JSON::Any
+        case raw = value.raw
+        when Array
+          JSON::Any.new(raw.reverse)
+        when Hash
+          JSON::Any.new(raw.keys.reverse!.map { |key| JSON::Any.new(key) })
+        when String
+          raise "argument must be iterable: 'int' object is not iterable" if Krikri.bigint_digits(raw)
+          JSON::Any.new(raw.reverse)
+        else
+          raise "argument must be iterable: '#{python_iterable_type_name(value)}' object is not iterable"
         end
       end
 
@@ -299,7 +334,7 @@ module Krikri
           attribute = (positional[2]? || kwargs["attribute"]?).try do |arg|
             arg.raw.as?(String) || raise "attribute name must be string, not '#{python_arg_type_name(arg)}'"
           end
-          JSON::Any.new(sort_json(as_array(value), reverse: reverse,
+          JSON::Any.new(sort_json(python_iterable_items(value), reverse: reverse,
             case_sensitive: case_sensitive, attribute: attribute))
         when "version_sort"
           # community.general.version_sort (issue #3012): sorted(value,
@@ -364,14 +399,7 @@ module Krikri
                       end
           JSON::Any.new(flatten_array(as_array(container), levels, skip_nulls))
         when "reverse"
-          case value.raw
-          when Array
-            JSON::Any.new(value.as_a.reverse)
-          when String
-            JSON::Any.new(value.as_s.reverse)
-          else
-            value
-          end
+          reverse_python_value(value)
         when "join"
           # Jinja2's do_join is `sep.join(map(str, value))`: a str operand
           # iterates per CHARACTER and a dict over its KEYS, but a
@@ -431,7 +459,7 @@ module Krikri
           raise FilterFailureError.new("No first item, sequence was empty.") if items.empty?
           items.first
         when "last"
-          items = python_iterable_items(value)
+          items = python_iterable_items(value, reversible: true)
           raise FilterFailureError.new("No last item, sequence was empty.") if items.empty?
           items.last
         when "min"

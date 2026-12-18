@@ -6448,9 +6448,14 @@ module Krikri
         l3 = m[1] + "."
         plugin_cause = m[2]
       end
-      if plugin_cause.nil? && (m = msg.match(filter_plugin_pattern)) && PluginFailure.chained_cause?(m[2])
-        l3 = m[1] + "."
-        plugin_cause = m[2]
+      if plugin_cause.nil? && (m = msg.match(filter_plugin_pattern))
+        if inner = PluginFailure.argument_must_be_iterable_cause(m[2])
+          l3 = "#{m[1]}: argument must be iterable"
+          plugin_cause = inner
+        elsif PluginFailure.chained_cause?(m[2])
+          l3 = m[1] + "."
+          plugin_cause = m[2]
+        end
       end
 
       # A FILTER plugin that failed on an ARGUMENT whose type ansible rejects

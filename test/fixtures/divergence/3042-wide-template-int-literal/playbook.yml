@@ -1,0 +1,9 @@
+# Issue #3042: a template integer literal wider than Int64 is a Python int
+# in Jinja2, not a Float64; reverse must fail with Python's TypeError instead
+# of rendering the demoted float back as 1e+22.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: reverse wide literal
+      debug:
+        msg: "{{ 9999999999999999999999 | reverse }}"
