@@ -77,6 +77,43 @@ describe "raw: direct dispatch" do
     argv = File.read(File.join(dir, "fake-ssh-argv.txt")).lines
     argv.must_include("-tt")
     argv.any? { |arg| arg.ends_with?("@raw.example") }.must_equal(true)
+    argv.must_include("/bin/sh -c 'echo hi'")
+  end
+
+  it "runs a remote raw command through ansible_shell_executable when set" do
+    dir = PluginSpecHelper.tmp_path("raw-direct-shell-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    exe = File.join(dir, "krikri-playbook")
+    File.link(BINARY, exe)
+
+    fake_ssh = File.join(dir, "fake-ssh")
+    File.write(fake_ssh, <<-'SCRIPT')
+      #!/bin/sh
+      printf '%s\n' "$@" > fake-ssh-argv.txt
+      printf 'raw-remote-ok\r\n'
+      SCRIPT
+    File.chmod(fake_ssh, 0o755)
+
+    inventory = File.join(dir, "inventory.ini")
+    File.write(inventory, <<-INI)
+      [rawhost]
+      raw.example ansible_connection=ssh ansible_ssh_executable=#{fake_ssh} ansible_shell_executable=/bin/bash ansible_host=raw.example
+      INI
+    playbook = File.join(dir, "playbook.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: rawhost
+        gather_facts: false
+        tasks:
+          - ansible.builtin.raw: echo hi
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(exe, ["-i", inventory, playbook],
+      chdir: dir, output: output, error: output,
+      env: {"KRIKRI_PLUGIN_PATH" => nil})
+
+    status.success?.must_equal(true)
+    argv = File.read(File.join(dir, "fake-ssh-argv.txt")).lines
     argv.must_include("/bin/bash -c 'echo hi'")
   end
 end

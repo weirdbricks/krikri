@@ -1337,6 +1337,9 @@ module Krikri
       # the controller itself would (issue #1483); a path carries no
       # secret, so shipping it to the remote binary is harmless.
       "ansible_ssh_executable",
+      # Controller-only plugins rebuild their own SSH connection and run
+      # remote commands through the same shell executable (issue #3048).
+      "ansible_shell_executable",
       "playbook_dir", "ansible_pkg_mgr",
       # The interpreter keys the mysql_* plugins' driver gate probes with
       # (mysql_connection.cr): a task pinning ansible_python_interpreter

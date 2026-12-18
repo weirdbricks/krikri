@@ -16,6 +16,7 @@ require "./ssm_transport"
 require "./ssm_unreachable_msg"
 require "./ansible_config"
 require "./run_options"
+require "./shell_type_setting"
 
 @[Link("util")]
 lib LibSshStdinPty
@@ -556,6 +557,21 @@ module Krikri
       end
     end
 
+    # Real's ActionBase wraps every low-level remote command as
+    # `<executable> -c <shlex.quote(command)>` using the connection's shell
+    # executable (C.DEFAULT_EXECUTABLE = /bin/sh unless
+    # ansible_shell_executable overrides it). Using /bin/sh rather than
+    # the old hardcoded /bin/bash keeps the shell family real runs and
+    # honors ansible_shell_executable (issue #3048).
+    def self.wrap_remote_command(command : String, shell_executable : String? = nil) : String
+      executable = shell_executable || ShellTypeSetting.default_executable
+      "#{executable} -c #{shell_quote(command)}"
+    end
+
+    private def self.resolved_shell_executable(connection : ConnectionSettings?, shell_executable : String?) : String
+      shell_executable || connection.try(&.shell_executable) || ShellTypeSetting.default_executable
+    end
+
     # Execute command on remote host
     # *port* nil means "let ssh resolve it" (no -p flag; ~/.ssh/config and
     # /etc/ssh/ssh_config apply) - only an explicit port overrides.
@@ -571,6 +587,7 @@ module Krikri
       raise_spawn_errors : Bool = false,
       ssh_executable : String? = nil,
       connection : ConnectionSettings? = nil,
+      shell_executable : String? = nil,
     ) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       if conn = connection
         if conn.ssm?
@@ -592,11 +609,12 @@ module Krikri
       # mask exactly the host death it exists to detect (issue #400).
       control_path = fresh_connection ? "none" : get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable))
 
-      # Important: We pass the command through bash -c to ensure proper shell
-      # interpretation on the remote side. This prevents the local shell from
-      # interpreting operators like ||, &&, |, >, etc.
-      # We use /bin/bash instead of /bin/sh for better compatibility
-      wrapped_command = "/bin/bash -c #{shell_quote(command)}"
+      # Pass the command through the configured shell executable so the
+      # remote side interprets operators like ||, &&, |, > exactly as
+      # real's `_low_level_execute_command` does; the default /bin/sh
+      # (not /bin/bash) is ansible's own DEFAULT_EXECUTABLE (issue #3048).
+      shell = resolved_shell_executable(connection, shell_executable)
+      wrapped_command = wrap_remote_command(command, shell)
 
       ssh_cmd = ssh_argv(control_path, identity_file, port, user, host, [wrapped_command], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
 
@@ -710,16 +728,17 @@ module Krikri
       process
     end
 
-    # Runs *script* on the remote host via `ssh ... bash -s`, piped over
+    # Runs *script* on the remote host via `ssh ... <shell> -s`, piped over
     # that single invocation's own stdin - used by TaskExecutor's batch
     # path (batching, on by default; --no-batching disables it) to run
     # several plugin invocations
     # in one SSH round trip. Deliberately separate from `exec`: `exec`
-    # wraps a command through `bash -c <string>`, which has no stdin of
-    # its own to carry a whole script through; this uses `bash -s`
+    # wraps a command through `<shell> -c <string>`, which has no stdin of
+    # its own to carry a whole script through; this uses `<shell> -s`
     # (reads its script from stdin) specifically so the caller can hand
     # over a multi-step script without needing to escape it into a
-    # single command-line string.
+    # single command-line string. The shell is ansible_shell_executable
+    # like real's low-level commands, defaulting to /bin/sh (issue #3048).
     def self.exec_script(
       host : String,
       user : String,
@@ -731,6 +750,7 @@ module Krikri
       raise_spawn_errors : Bool = false,
       ssh_executable : String? = nil,
       connection : ConnectionSettings? = nil,
+      shell_executable : String? = nil,
     ) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       if conn = connection
         if conn.ssm?
@@ -745,7 +765,8 @@ module Krikri
       password = password_for(host, user, port)
       control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable))
 
-      ssh_cmd = ssh_argv(control_path, identity_file, port, user, host, ["bash", "-s"], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
+      shell = resolved_shell_executable(connection, shell_executable)
+      ssh_cmd = ssh_argv(control_path, identity_file, port, user, host, [shell, "-s"], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
 
       # One transport attempt; each retry gets a fresh pair of buffers and
       # re-feeds the script over its own stdin, exactly like real's retried
@@ -1020,11 +1041,12 @@ module Krikri
       ssh_executable : String? = nil,
       term : String? = nil,
       connection : ConnectionSettings? = nil,
+      shell_executable : String? = nil,
     ) : JSON::Any
       init
       key = {host, user, port, become_user, daemon_key_sig(connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), daemon_scope)}
       process = @@daemon_processes[key]? ||
-                spawn_daemon(host, user, port, remote_binary_path, identity_file, become_user, become_password, extra_args, key[4], ssh_executable, term, connection)
+                spawn_daemon(host, user, port, remote_binary_path, identity_file, become_user, become_password, extra_args, key[4], ssh_executable, term, connection, shell_executable)
 
       request = {"module" => module_name, "config" => config}.to_json
 
@@ -1109,11 +1131,12 @@ module Krikri
       ssh_executable : String? = nil,
       term : String? = nil,
       connection : ConnectionSettings? = nil,
+      shell_executable : String? = nil,
     ) : Hash(Int32, JSON::Any)
       init
       key = {host, user, port, become_user, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable)}
       process = @@daemon_processes[key]? ||
-                spawn_daemon(host, user, port, remote_binary_path, identity_file, become_user, become_password, extra_args, key[4], ssh_executable, term, connection)
+                spawn_daemon(host, user, port, remote_binary_path, identity_file, become_user, become_password, extra_args, key[4], ssh_executable, term, connection, shell_executable)
 
       payload = steps.map do |step|
         {
@@ -1189,9 +1212,10 @@ module Krikri
     # narration comes from the same helper the one-shot path uses; a first
     # attempt that was refused (issue #2880's flapping endpoint) gets its
     # second dial here instead of failing the task.
-    private def self.spawn_daemon(host : String, user : String, port : Int32?, remote_binary_path : String, identity_file : String?, become_user : String? = nil, become_password : String? = nil, extra_args : Array(String) = [] of String, sig : String = "", ssh_executable : String? = nil, term : String? = nil, connection : ConnectionSettings? = nil) : Process
+    private def self.spawn_daemon(host : String, user : String, port : Int32?, remote_binary_path : String, identity_file : String?, become_user : String? = nil, become_password : String? = nil, extra_args : Array(String) = [] of String, sig : String = "", ssh_executable : String? = nil, term : String? = nil, connection : ConnectionSettings? = nil, shell_executable : String? = nil) : Process
       control_path = get_control_path(host, user, port, sig)
       password = password_for(host, user, port)
+      shell = resolved_shell_executable(connection, shell_executable)
 
       sudo_needs_password = false
       if become_user && become_password
@@ -1203,13 +1227,14 @@ module Krikri
           identity_file: identity_file,
           extra_args: extra_args,
           ssh_executable: ssh_executable,
-          connection: connection
+          connection: connection,
+          shell_executable: shell
         )
         sudo_needs_password = probe[:exit_code] != 0
       end
 
       ssh_cmd = ssh_argv(control_path, identity_file, port, user, host,
-        [daemon_remote_command(remote_binary_path, become_user, sudo_needs_password, term)], password, extra_options: extra_args, ssh_executable: ssh_executable,
+        [daemon_remote_command(remote_binary_path, become_user, sudo_needs_password, term, shell)], password, extra_options: extra_args, ssh_executable: ssh_executable,
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
       retries = retries_for(connection)
@@ -1353,24 +1378,30 @@ module Krikri
     # codes there and plain text without TERM (issues #606, #1564).
     # Callers pass nil under pipelining, where ansible's module process
     # keeps the target's own TERM.
-    def self.daemon_remote_command(remote_binary_path : String, become_user : String?, sudo_needs_password : Bool = false, term : String? = nil) : String
+    def self.daemon_remote_command(remote_binary_path : String, become_user : String?, sudo_needs_password : Bool = false, term : String? = nil, shell_executable : String? = nil) : String
       term_prefix = term && !term.empty? ? "TERM=#{shell_quote(term)} " : ""
       # Issue #1747: RHEL-family bash builds (SSH_SOURCE_BASHRC) source
       # ~/.bashrc - and through /etc/bashrc every /etc/profile.d script -
       # for an sshd-invoked `bash -c`, so that shell already exports PS1
       # by the time it launches us. Ansible's module process never sees
       # PS1 (its command runs through `/bin/sh -c`, and bash-as-sh drops
-      # PS1 for non-interactive children), and neither does krikri's
-      # one-shot path (`bash -s` drops it). A resident daemon exec'd
+      # PS1 for non-interactive children). A resident daemon exec'd
       # straight from this shell would hand PS1 to every task it serves,
       # so drop it here, before the plugin starts.
       ps1_prefix = "unset PS1; "
-      return "#{ps1_prefix}#{term_prefix}#{shell_quote(remote_binary_path)} --daemon" unless become_user
-      # -H (set HOME to the become user's) is part of ansible's sudo
-      # become plugin's own defaults - without it the daemon keeps
-      # HOME=/root and ~/.ansible/tmp resolves wrong (issue #629).
-      flags = sudo_needs_password ? "-H -S -p ''" : "-H -n"
-      "#{ps1_prefix}#{term_prefix}sudo #{flags} -u #{shell_quote(become_user)} -- #{shell_quote(remote_binary_path)} --daemon"
+      # Issue #3048: real launches every remote command through the
+      # configured shell executable (default /bin/sh), not a login
+      # bash; wrap the daemon launch the same way.
+      inner = if become_user
+                # -H (set HOME to the become user's) is part of ansible's
+                # sudo become plugin's own defaults - without it the daemon
+                # keeps HOME=/root and ~/.ansible/tmp resolves wrong (#629).
+                flags = sudo_needs_password ? "-H -S -p ''" : "-H -n"
+                "#{ps1_prefix}#{term_prefix}sudo #{flags} -u #{shell_quote(become_user)} -- #{shell_quote(remote_binary_path)} --daemon"
+              else
+                "#{ps1_prefix}#{term_prefix}#{shell_quote(remote_binary_path)} --daemon"
+              end
+      wrap_remote_command(inner, shell_executable)
     end
 
     private def self.write_daemon_frame(io : IO, payload : String) : Nil

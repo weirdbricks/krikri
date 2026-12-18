@@ -5,6 +5,7 @@ require "./admin_users"
 require "./connection_types"
 require "./ssm_settings"
 require "./run_options"
+require "./shell_type_setting"
 require "system/user"
 
 module Krikri
@@ -57,6 +58,13 @@ module Krikri
     # ssh_executable option (`ansible_ssh_executable`; issue #1483). nil is
     # that option's own default: plain `ssh` from PATH.
     getter ssh_executable : String?
+    # The target shell executable remote low-level commands run through -
+    # ansible's shell `executable` option (`ansible_shell_executable`),
+    # defaulting to C.DEFAULT_EXECUTABLE (/bin/sh). Real's default
+    # non-bash shell keeps an RHEL-family login profile's PATH/profile.d
+    # exports out of the shell krikri uses for remote commands and its
+    # persistent daemon (issue #3048).
+    getter shell_executable : String
     # ssh.py's reconnection_retries option (`ansible_ssh_retries`,
     # ANSIBLE_SSH_RETRIES, [connection]/[ssh_connection] retries): how many
     # EXTRA dials the ssh transport makes after a failed one. 0 is the
@@ -105,6 +113,10 @@ module Krikri
       # validates it like every other connection setting, so a task-level
       # entry must render, tier and solo exactly like the rest.
       "ansible_shell_type",
+      # The shell plugin's executable option - real wraps every remote
+      # low-level command as `<executable> -c <quoted>`, so a task that
+      # changes it must render and solo like the other connection vars.
+      "ansible_shell_executable",
       # The ssh plugin's timeout/transfer_method options. Real resolves them
       # from the task vars like every other connection option, so a templated
       # value must be rendered before the conversion/choices validation reads
@@ -164,7 +176,8 @@ module Krikri
                    @connection_type : String? = nil, @ssm : SsmSettings? = nil,
                    @host_key_checking : Bool? = nil,
                    @admin_users : Array(String) = AdminUsers::DEFAULT,
-                   @retries : Int32 = 0)
+                   @retries : Int32 = 0,
+                   @shell_executable : String = ShellTypeSetting.default_executable)
     end
 
     def self.resolve(host : Host, vars : Hash(String, JSON::Any)?) : ConnectionSettings
@@ -207,7 +220,8 @@ module Krikri
       new(conn_host, user, port, identity_file, password, common_args, extra_args,
         executable_setting(vars, host), host.name, connection_type,
         ssm_settings_for(host, vars, connection_type), host_key_checking,
-        AdminUsers.resolve(vars, host.vars), retries_setting(vars, host))
+        AdminUsers.resolve(vars, host.vars), retries_setting(vars, host),
+        shell_executable_setting(vars, host))
     end
 
     # The vars-layer host_key_checking of one connection: the deprecated
@@ -232,6 +246,12 @@ module Krikri
     # (ConfigManager's vars-before-env order, like the identity file above).
     private def self.executable_setting(vars : Hash(String, JSON::Any)?, host : Host) : String?
       tiered_var(vars, host, "ansible_ssh_executable") || configured_ssh_executable
+    end
+
+    # ansible_shell_executable outranks C.DEFAULT_EXECUTABLE (env
+    # ANSIBLE_EXECUTABLE, then [defaults] executable, then /bin/sh).
+    private def self.shell_executable_setting(vars : Hash(String, JSON::Any)?, host : Host) : String
+      tiered_var(vars, host, "ansible_shell_executable") || ShellTypeSetting.default_executable
     end
 
     # ssh.py's reconnection_retries ladder: the `ansible_ssh_retries`
@@ -382,7 +402,7 @@ module Krikri
     def fingerprint : String
       [conn_host, user, port.to_s, identity_file.to_s, password.to_s,
        common_args.join('\u{1}'), extra_args.join('\u{1}'),
-       ssh_executable.to_s, ssm.try(&.identity_key).to_s].join('\u{2}')
+       ssh_executable.to_s, shell_executable, ssm.try(&.identity_key).to_s].join('\u{2}')
     end
 
     # The `-o`-style argv every ssh/scp/rsync invocation for THIS

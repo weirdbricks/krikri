@@ -1,4 +1,5 @@
 require "json"
+require "./ansible_config"
 
 module Krikri
   # Ansible's shell-plugin resolution, as far as this engine can honour it.
@@ -13,16 +14,20 @@ module Krikri
   # against ansible-core 2.21.6: `ansible_shell_type=bash` prints
   # "Could not find the shell plugin required (bash)."
   #
-  # This engine has no shell plugin at all: a module is a compiled
-  # binary exec'd directly (locally, or over the connection's own command
-  # path), so the shell real hands a module payload to never launches
-  # anything here. The setting is therefore VALIDATED, not used -
-  # silently ignoring it reported `ok` for a playbook real refuses before
-  # the module runs (issue #2879).
+  # `ansible_shell_type` is still VALIDATED rather than selecting a
+  # plugin: this engine's local transport execs its compiled plugin
+  # binaries directly, and its SSH transport wraps low-level remote
+  # commands with the configured shell executable (`sh`'s "/bin/sh"
+  # default). Silently ignoring an unknown type reported `ok` for a
+  # playbook real refuses before the module runs (issue #2879).
   module ShellTypeSetting
     # The one shell family this engine can stand behind. Real's default
     # (an unset or empty ansible_shell_type) resolves to this same value.
     SH = "sh"
+
+    # Real's DEFAULT_EXECUTABLE default; `ansible_shell_executable`,
+    # ANSIBLE_EXECUTABLE and [defaults] executable outrank it.
+    DEFAULT_EXECUTABLE = "/bin/sh"
 
     # Every shell plugin name real's loader resolves. The other two are
     # Windows shells this engine ships no transport for (see
@@ -64,6 +69,15 @@ module Krikri
     def self.refusal_message?(message : String) : Bool
       message.starts_with?("Task failed: #{NOT_FOUND_PREFIX}") ||
         message.starts_with?(UNSUPPORTED_PREFIX)
+    end
+
+    # Real's C.DEFAULT_EXECUTABLE: env ANSIBLE_EXECUTABLE outranks the
+    # [defaults] executable ini key, which outranks /bin/sh. Used whenever
+    # a connection carries no explicit ansible_shell_executable.
+    def self.default_executable : String
+      ENV["ANSIBLE_EXECUTABLE"]?.presence ||
+        AnsibleConfig.get("defaults", "executable").presence ||
+        DEFAULT_EXECUTABLE
     end
   end
 end

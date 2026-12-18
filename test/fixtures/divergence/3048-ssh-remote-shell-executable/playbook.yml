@@ -1,0 +1,11 @@
+# Issue #3048: the role's failing task verbatim, adapted to localhost (the
+# round's SSH-only shell environment cannot be reproduced in-process; the
+# missing-git failure payload is the output the issue pinned).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Install more robust Nano syntax highlighting
+      ansible.builtin.git:
+        repo: 'https://github.com/scopatz/nanorc.git'
+        dest: /root/.nano
