@@ -1,0 +1,20 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [testhost]
+
+TASK [Install unsigned package] ************************************************
+[ERROR]: Task failed: Module failed: Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm is not signed
+Origin: <WORK>/playbook.yml:13:7
+
+11 - hosts: testhost
+12   tasks:
+13     - name: Install unsigned package
+         ^ column 7
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm is not signed", "rc": 1, "results": []}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

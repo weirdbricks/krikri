@@ -1,0 +1,21 @@
+#!/bin/sh
+cat <<'KRIKRI_FAKE_DNF_STDOUT'
+Last metadata expiration check: 0:04:21 ago on Wed Dec 16 22:14:11 2026.
+Dependencies resolved.
+================================================================================
+ Package          Architecture  Version                  Repository      Size
+================================================================================
+Installing:
+ wireguard-dkms   noarch        1:1.0.20220627-1.el7     wireguard       1.8 M
+
+Transaction Summary
+================================================================================
+Install  1 Package
+
+Total download size: 1.8 M
+KRIKRI_FAKE_DNF_STDOUT
+{
+  echo "Package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm is not signed"
+  echo "Error: GPG check FAILED"
+} >&2
+exit 1

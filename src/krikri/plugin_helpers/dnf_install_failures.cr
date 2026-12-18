@@ -440,55 +440,125 @@ module Krikri
       # requested spec instead: dnf's module walks
       # base.transaction.install_set, where libsolv lists the user's own
       # packages ahead of their dependencies.
+      #
+      # The msg spells the package the way str(package) does:
+      # name-[epoch:]version-release.arch with the epoch kept when nonzero
+      # (issue #3010's "wireguard-dkms-1:1.0.20220627-1.el7.noarch"), and
+      # the <libdnf error> half is either the decorated exception text of a
+      # key-import attempt (gpgres 1: "<key error>. Failing package is:
+      # <str(po)>\n GPG Keys are configured as: <urls>", _prov_key_data in
+      # dnf/base.py) or _sig_check_pkg's own one-line error (gpgres 2,
+      # fatal: "Problem opening package <file>", "Package <file> is not
+      # signed" or "Public key for <file> is not installed" - each naming
+      # the package FILE, basename of localPkg(), no epoch).
+      #
+      # The CLI (dnf/cli/cli.py's gpgsigcheck) walks its own package order
+      # and prints one entry per failing package, so the entry ansible
+      # raised on is picked the way pick_gpg_failure does it: the entry
+      # whose nevra answers a requested spec, in request order, else the
+      # first entry printed.
       private def gpg_validation_failure_msg(output : String, requested : Array(String)) : String?
-        failures = gpg_failure_blocks(output)
+        failures = gpg_failure_candidates(output)
         if chosen = pick_gpg_failure(failures, requested)
-          # The repo-level "already installed but they are not correct"
-          # text belongs to a package of the repo whose key state raised
-          # it, so only a block configured with the same key URLs may
-          # lend it to the chosen package.
-          repo_level = failures.find do |failure|
-            failure.key_error.starts_with?(GPG_KEY_NOT_CORRECT) && failure.key_urls == chosen.key_urls
-          end
-          return gpg_failure_msg(chosen.nevra, repo_level.key_error, repo_level.key_urls) if repo_level
+          if chosen.decorated
+            # The repo-level "already installed but they are not correct"
+            # text belongs to a package of the repo whose key state raised
+            # it, so only a block configured with the same key URLs may
+            # lend it to the chosen package.
+            repo_level = failures.find do |failure|
+              failure.decorated && failure.key_error.starts_with?(GPG_KEY_NOT_CORRECT) &&
+                failure.key_urls == chosen.key_urls
+            end
+            return gpg_failure_msg(chosen.nevra, repo_level.key_error, repo_level.key_urls) if repo_level
 
-          return gpg_failure_msg(chosen.nevra, chosen.key_error, chosen.key_urls)
+            return gpg_failure_msg(chosen.nevra, chosen.key_error, chosen.key_urls)
+          end
+          return "Failed to validate GPG signature for #{chosen.nevra}: #{chosen.key_error}"
         end
-        if fatal = fatal_gpg_check_msg(output)
-          return fatal
-        end
+        # Exotic shapes no per-line pattern claims (a "Key import failed"
+        # text whose decoration wrapped) keep the historical whole-output
+        # reading.
         key_err = key_error_text(output) || return nil
         nevra = output.match(/Failing package is:\s*(\S+)/).try(&.[1]) || commandline_nevra(output)
         return nil unless nevra
         "Failed to validate GPG signature for #{nevra}: #{key_err}"
       end
 
-      # One package's GPG failure as the CLI prints it: the libdnf key
-      # error, then the failing nevra and the repo's configured key URLs
-      # that dnf appends to it (_prov_key_data). Ansible forwards that
-      # whole string, so the three pieces stay apart.
-      private record GpgFailure, key_error : String, nevra : String, key_urls : String
+      # One package's GPG failure as the CLI prints it: the nevra ansible
+      # names the package by, the <error> half of its msg, and whether that
+      # half is the decorated key-import text (rendered with the decoration
+      # re-attached from its parsed pieces) or a fatal check's bare line.
+      private record GpgFailure, key_error : String, nevra : String, key_urls : String, decorated : Bool
 
       GPG_KEY_NOT_CORRECT = "The GPG keys listed for the "
 
       GPG_NOT_CORRECT_TAIL = "Check that the correct key URLs are configured for this repository."
 
-      private def gpg_failure_blocks(output : String) : Array(GpgFailure)
+      # Every GPG failure entry in output order, decorated key-import
+      # blocks and fatal bare lines alike - the CLI's gpgsigcheck prints
+      # one entry per failing package in its own package order.
+      private def gpg_failure_candidates(output : String) : Array(GpgFailure)
         failures = [] of GpgFailure
         lines = output.lines
         lines.each_with_index do |line, i|
-          m = line.match(/(.*)\. Failing package is: (\S+)\z/)
-          urls = m.try { lines[i + 1]?.try(&.match(/\A GPG Keys are configured as: (.*)\z/)).try(&.[1]) }
-          next unless m && urls
-          key_error = m[1]
-          # "not correct" is the one key error dnf prints over two lines,
-          # its first half on the line above the decoration.
-          if key_error == GPG_NOT_CORRECT_TAIL && i > 0 && lines[i - 1].starts_with?(GPG_KEY_NOT_CORRECT)
-            key_error = "#{lines[i - 1]}\n#{key_error}"
+          # A key-import failure prints the decorated exception text:
+          # "<key error>. Failing package is: <nevra>" with the repo's
+          # configured key URLs on the line below.
+          if m = line.match(/(.*)\. Failing package is: (\S+)\z/)
+            urls = lines[i + 1]?.try(&.match(/\A GPG Keys are configured as: (.*)\z/)).try(&.[1])
+            if urls
+              key_error = m[1]
+              # "not correct" is the one key error dnf prints over two lines,
+              # its first half on the line above the decoration.
+              if key_error == GPG_NOT_CORRECT_TAIL && i > 0 && lines[i - 1].starts_with?(GPG_KEY_NOT_CORRECT)
+                key_error = "#{lines[i - 1]}\n#{key_error}"
+              end
+              failures << GpgFailure.new(key_error: key_error, nevra: m[2], key_urls: urls, decorated: true)
+              next
+            end
           end
-          failures << GpgFailure.new(key_error: key_error, nevra: m[2], key_urls: urls)
+          if bare = bare_gpg_failure(output, line)
+            failures << bare
+          end
         end
         failures
+      end
+
+      # A fatal _sig_check_pkg error - the one-line <file>-naming text
+      # ansible forwards as gpgerr verbatim. The #60 shape decorates that
+      # same line with ". Failing package is:" only (no key URLs line),
+      # where ansible's msg still carries the bare text.
+      private def bare_gpg_failure(output : String, line : String) : GpgFailure?
+        line = line.strip
+        if line.starts_with?("Problem opening package ")
+          file = line.lchop("Problem opening package ")
+          return nil unless file.ends_with?(".rpm")
+          return bare_failure_result(output, line, "Problem opening package #{file}", file, stem_fallback: true)
+        end
+        if m = line.match(/(Package (\S+\.rpm) is not signed)/)
+          return bare_failure_result(output, line, m[1], m[2], stem_fallback: false)
+        end
+        if m = line.match(/(Public key for (\S+) is not installed)/)
+          return bare_failure_result(output, line, m[1], m[2], stem_fallback: false)
+        end
+        nil
+      end
+
+      # The bare failure's nevra: the same line's "Failing package is:"
+      # decoration when it carries one (issue #60's shape), else the
+      # package named by the transaction-table row the file stem matches
+      # (a repo package's file is name-version-release.arch.rpm), else the
+      # @commandline row (a staged file's name is arbitrary), else - for
+      # "Problem opening package" only, whose historical shape always
+      # reported something - the bare stem.
+      private def bare_failure_result(output : String, line : String, text : String, file : String, stem_fallback : Bool) : GpgFailure?
+        stem = file.ends_with?(".rpm") ? file.rchop(".rpm") : file
+        nevra = line.match(/Failing package is: (\S+)/).try(&.[1]) ||
+                transaction_table_nevra(output, stem) ||
+                commandline_nevra(output) ||
+                (stem_fallback ? stem : nil)
+        return nil unless nevra
+        GpgFailure.new(key_error: text, nevra: nevra, key_urls: "", decorated: false)
       end
 
       private def pick_gpg_failure(failures : Array(GpgFailure), requested : Array(String)) : GpgFailure?
@@ -505,32 +575,25 @@ module Krikri
         ". Failing package is: #{nevra}\n GPG Keys are configured as: #{key_urls}"
       end
 
-      # Issue #3013 (mina-alber.wireguard-ansible, Rocky): rpm refuses a
-      # package whose signature uses an unavailable hash (SHA1), so libdnf's
-      # _sig_check_pkg returns a fatal status (anything but 0 or 1) and
-      # ansible's dnf module raises "Failed to validate GPG signature for
-      # <nevra>: <gpgerr>" with gpgerr being rpm's "Problem opening package
-      # <file>.rpm" line. The CLI prints that line with its preceding
-      # "warning: Signature not supported..." log lines; the downloaded file
-      # name carries no epoch, so the epoch ansible's str(package) includes
-      # comes from the transaction table row matching the file's stem.
-      private def fatal_gpg_check_msg(output : String) : String?
-        file = output.each_line.compact_map do |line|
-          stripped = line.strip
-          next unless stripped.starts_with?("Problem opening package ")
-          stripped.lchop("Problem opening package ")
-        end.first?
-        return nil unless file && file.ends_with?(".rpm")
-        stem = file.rchop(".rpm")
-        nevra = transaction_table_nevra(output, stem) || stem
-        "Failed to validate GPG signature for #{nevra}: Problem opening package #{file}"
+      # The <libdnf error> half of that msg, in the shapes ansible's dnf
+      # module forwards it: the signature checks report one line, a key
+      # import failure reports the decorated multi-line text.
+      private def key_error_text(output : String) : String?
+        if m = output.match(/(Public key for \S+ is not installed)/)
+          m[1]
+        elsif m = output.match(/(Package \S+\.rpm is not signed)/)
+          m[1]
+        else
+          output.match(/Key import failed \(code \d+\)\. Failing package is: \S+\n GPG Keys are configured as: .*/).try(&.[0])
+        end
       end
 
       # The transaction table prints each package's name, arch and
       # [epoch:]version-release; matching the downloaded file's
-      # name-version-release.arch stem recovers the epoch ansible reports.
-      # A long package name wraps onto its own line ahead of the arch and
-      # version columns.
+      # name-version-release.arch stem recovers the epoch ansible reports
+      # (a repo package's cached file name carries no epoch). A long
+      # package name wraps onto its own line ahead of the arch and version
+      # columns.
       private def transaction_table_nevra(output : String, stem : String) : String?
         lines = output.lines
         lines.each_with_index do |line, i|
@@ -551,23 +614,12 @@ module Krikri
         nil
       end
 
-      # The <libdnf error> half of that msg, in the shapes ansible's dnf
-      # module forwards it: the signature checks report one line, a key
-      # import failure reports the decorated multi-line text.
-      private def key_error_text(output : String) : String?
-        if m = output.match(/(Public key for \S+ is not installed)/)
-          m[1]
-        elsif m = output.match(/(Package \S+\.rpm is not signed)/)
-          m[1]
-        else
-          output.match(/Key import failed \(code \d+\)\. Failing package is: \S+\n GPG Keys are configured as: .*/).try(&.[0])
-        end
-      end
-
-      # dnf 4.14 (EL9) never prints "Failing package is:"; the downloaded
-      # .rpm only shows up as an "@commandline" row of the transaction table
-      # (name, arch, [epoch:]version-release), and a long name wraps onto its
-      # own line. Ansible renders that package as name-version-release.arch.
+      # dnf 4.14 (EL9) never prints "Failing package is:" for a fatal
+      # check; a staged .rpm only shows up as an "@commandline" row of the
+      # transaction table (name, arch, [epoch:]version-release), and a long
+      # name wraps onto its own line. Ansible renders that package the way
+      # str(package) spells it - name-[epoch:]version-release.arch with the
+      # epoch kept when nonzero (issue #3010), only a zero epoch dropped.
       private def commandline_nevra(output : String) : String?
         lines = output.lines
         lines.each_with_index do |line, i|
@@ -581,7 +633,7 @@ module Krikri
           else
             next
           end
-          return "#{name}-#{ver.sub(/^\d+:/, "")}.#{arch}"
+          return "#{name}-#{ver.sub(/^0:/, "")}.#{arch}"
         end
         nil
       end

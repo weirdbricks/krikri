@@ -1,0 +1,17 @@
+# Issue #3026: a fatal dnf GPG signature check on a REPO package reports
+# the module-level "Failed to validate GPG signature for <nevra>: Package
+# <file> is not signed", where the nevra is str(package) -
+# name-[epoch:]version-release.arch with the epoch kept when nonzero - not
+# the raw CLI stderr dump under "Failed to install <name>: <stderr>". For a
+# repo package the nevra only exists in the transaction-table row (the
+# Repository column is the repo id, never "@commandline"), and the file the
+# error names carries no epoch. The local spec host has no dnf, so
+# `use: dnf` pins the backend on both engines while the fakebin/fakelibs
+# shims give both the same package manager.
+- hosts: testhost
+  tasks:
+    - name: Install unsigned package
+      package:
+        name: wireguard-dkms
+        state: latest
+        use: dnf

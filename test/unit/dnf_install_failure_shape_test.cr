@@ -574,6 +574,127 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
     end
   end
 
+  it "reports a repo package's fatal not-signed check with the table's epoch-carrying nevra" do
+    # dnf's _sig_check_pkg returns its "Package <file> is not signed"
+    # fatal (dnf/base.py: sigresult 4 -> gpgres 2) naming the CACHED file,
+    # which carries no epoch, while ansible's msg names the package the way
+    # str(package) spells it - name-[epoch:]version-release.arch with the
+    # epoch kept when nonzero (issue #3010's
+    # "wireguard-dkms-1:1.0.20220627-1.el7.noarch"). For a repo package the
+    # nevra only exists in the transaction-table row, whose Repository
+    # column is the repo id - never "@commandline" - so the old recovery
+    # (the @commandline row only) fell through to the raw stderr dump.
+    table = "Last metadata expiration check: 0:04:21 ago on Wed Dec 16 22:14:11 2026.\n" \
+            "Dependencies resolved.\n" \
+            "================================================================================\n" \
+            " Package          Architecture  Version                  Repository      Size\n" \
+            "================================================================================\n" \
+            "Installing:\n" \
+            " wireguard-dkms   noarch        1:1.0.20220627-1.el7     wireguard       1.8 M\n"
+    with_failing_dnf_shim(table,
+      "Package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm is not signed\nError: GPG check FAILED\n") do
+      result = PluginSpecHelper.run("package",
+        {"name" => "wireguard-dkms", "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(
+        "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm is not signed")
+      result["rc"].as_i.must_equal(1)
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+    end
+  end
+
+  it "keeps the epoch in the @commandline nevra of a fatal check" do
+    # The staged .rpm's file name carries no epoch, and the @commandline
+    # row's Version column shows the epoch dnf's str(package) keeps when
+    # nonzero - dropping it spelled
+    # "pgdg-redhat-repo-42.0-70.rhel9PGDG.noarch" where ansible's dnf
+    # module raises with "pgdg-redhat-repo-1:42.0-70.rhel9PGDG.noarch".
+    table = " Package          Arch     Version     Repository     Size\n" \
+            "Installing:\n" \
+            " pgdg-redhat-repo     noarch   1:42.0-70.rhel9PGDG    @commandline   18 k\n"
+    with_failing_dnf_shim(table,
+      "Public key for pgdg-redhat-repo-42.0-70.rhel9PGDG.noarchpaoog44m.rpm is not installed\nError: GPG check FAILED\n") do
+      rpm = PluginSpecHelper.tmp_path("pgdg-redhat-repo-42.0-70.rhel9PGDG.noarchpaoog44m.rpm")
+      File.write(rpm, "")
+      result = PluginSpecHelper.run("package",
+        {"name" => rpm, "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(
+        "Failed to validate GPG signature for pgdg-redhat-repo-1:42.0-70.rhel9PGDG.noarch: Public key for pgdg-redhat-repo-42.0-70.rhel9PGDG.noarchpaoog44m.rpm is not installed")
+      result["rc"].as_i.must_equal(1)
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+
+  it "names the @commandline nevra for a fatal Problem opening check on a staged rpm" do
+    # Issue #2996's class of staged file: ansible's dnf module names the
+    # package as str(package) (name-version-release.arch from the rpm
+    # header), never the staged file's "<stem><rand8>.rpm" name, which is
+    # what the raw-stem fallback used to report.
+    table = " Package          Arch     Version     Repository     Size\n" \
+            "Installing:\n" \
+            " remi-release     noarch   7.9-6.el7.remi    @commandline   30 k\n"
+    with_failing_dnf_shim(table,
+      "Problem opening package remi-release-7a94rgdcy.rpm\nError: GPG check FAILED\n") do
+      rpm = PluginSpecHelper.tmp_path("remi-release-7.9-6.el7.remi.noarch.rpm")
+      File.write(rpm, "")
+      result = PluginSpecHelper.run("package",
+        {"name" => rpm, "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(
+        "Failed to validate GPG signature for remi-release-7.9-6.el7.remi.noarch: Problem opening package remi-release-7a94rgdcy.rpm")
+      result["rc"].as_i.must_equal(1)
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+
+  it "reports the requested package's fatal check over a dependency's key failure" do
+    # The issue #2244 order rule across failure kinds: the CLI prints one
+    # entry per failing package in ITS order (a weak dependency first,
+    # its download order), but ansible raises for the first failing
+    # package of base.transaction.install_set, where the user's own
+    # packages come ahead of their dependencies - so the requested
+    # package's fatal check wins over the dependency's decorated key
+    # failure even when the CLI printed the dependency's entry first.
+    table = "Last metadata expiration check: 0:04:21 ago on Wed Dec 16 22:14:11 2026.\n" \
+            "Dependencies resolved.\n" \
+            "================================================================================\n" \
+            " Package          Architecture  Version                  Repository      Size\n" \
+            "================================================================================\n" \
+            "Installing:\n" \
+            " wireguard-dkms   noarch        1:1.0.20220627-1.el7     wireguard       1.8 M\n" \
+            "Installing dependencies:\n" \
+            " weak-dep-pkg     noarch        1.0-1                   wireguard       12 k\n"
+    stderr = "Public key for weak-dep-pkg-1.0-1.noarch.rpm is not installed. Failing package is: weak-dep-pkg-1.0-1.noarch\n" \
+             " GPG Keys are configured as: https://example.invalid/key.asc\n" \
+             "Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm\n" \
+             "Error: GPG check FAILED\n"
+    with_failing_dnf_shim(table, stderr) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "wireguard-dkms", "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(
+        "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm")
+      result["rc"].as_i.must_equal(1)
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+
   it "produces the same shape from package: (use: dnf)" do
     with_failing_dnf_shim(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
       result = PluginSpecHelper.run("package",
