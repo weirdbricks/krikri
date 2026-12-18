@@ -557,4 +557,20 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       ex.message.to_s.must_include("The filter plugin 'ansible.builtin.random' failed: #{detail}")
     end
   end
+
+  # issue #3041: a YAML/template int wider than Int64 reaches the JSON layer
+  # as BIGINT_SENTINEL_PREFIX + digits, but real ansible sees a Python int;
+  # string/hash filters stringify it as its bare decimal digits.
+  it "decodes bigint sentinels before string filters" do
+    render("{{ 9999999999999999999999 | to_uuid }}").must_equal("3c052f19-e00e-5411-8741-45ec8c4ac941")
+    render("{{ ('9999999999999999999999' | int) | to_uuid }}").must_equal("3c052f19-e00e-5411-8741-45ec8c4ac941")
+    render("{{ (9999999999999999999999 + 0) | to_uuid }}").must_equal("3c052f19-e00e-5411-8741-45ec8c4ac941")
+    render("{{ 9999999999999999999999 | md5 }}").must_equal("26668804dd732439219ba22630ccfeee")
+    render("{{ 9999999999999999999999 | sha1 }}").must_equal("3ef7c46a330e8005e9d8dcbb4cec098112eb1876")
+    render("{{ 9999999999999999999999 | b64encode }}").must_equal("OTk5OTk5OTk5OTk5OTk5OTk5OTk5OQ==")
+    render("{{ 9999999999999999999999 | quote }}").must_equal("9999999999999999999999")
+    render("{{ 9999999999999999999999 | human_to_bytes }}").must_equal("10000000000000000000000")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 9999999999999999999999 | comment }}") }
+    ex.message.to_s.must_include("The filter plugin 'ansible.builtin.comment' failed: 'int' object has no attribute 'replace'")
+  end
 end

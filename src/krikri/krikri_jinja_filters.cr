@@ -372,12 +372,12 @@ module Krikri
     # Python's type name for a JSON value, as Ansible's error messages
     # report it.
     def self.py_type_name(value : JSON::Any) : String
-      case value.raw
+      case raw = value.raw
       when Nil     then "NoneType"
       when Bool    then "bool"
       when Int64   then "int"
       when Float64 then "float"
-      when String  then "str"
+      when String  then Krikri.bigint_digits(raw) ? "int" : "str"
       when Array   then "list"
       else              "dict"
       end
@@ -711,7 +711,13 @@ module Krikri
     # text (path and pattern tests).
     def self.py_str(value : JSON::Any) : String
       case raw = value.raw
-      when String         then raw
+      when String
+        # A BIGINT_SENTINEL_PREFIX-marked string is an integer too wide for
+        # Int64 (issue #699); Python str(int) is the bare decimal digits, and
+        # real's string/hash filters (to_uuid, md5, sha1, quote, b64encode,
+        # human_to_bytes, checksum, ...) pass the int through str()/to_text()
+        # before hashing or quoting it (issue #3041).
+        Krikri.bigint_digits(raw) || raw
       when Nil            then "None"
       when Bool           then raw ? "True" : "False"
       when Int64, Float64 then raw.to_s
@@ -1938,10 +1944,16 @@ module Krikri
       KrikriJinja.register_default_json_filter("comment") do |value, args, kwargs|
         # Real's comment calls str.replace on its operand, so a container
         # fails with the operand's own class rather than being stringified
-        # into this engine's internals (issue #2870).
-        text = value.as_s? || raise KrikriJinja::TemplateError.new(
-          PluginFailure.message("filter", "ansible.builtin.comment",
-            "'#{lazy_container_simple_name(value)}' object has no attribute 'replace'"), 0)
+        # into this engine's internals (issue #2870). A wide int travels as
+        # a BIGINT_SENTINEL_PREFIX string but is still a Python int, which
+        # real reports the same way (issue #3041).
+        text = if (raw = value.raw.as?(String)) && !Krikri.bigint_digits(raw)
+                 raw
+               else
+                 raise KrikriJinja::TemplateError.new(
+                   PluginFailure.message("filter", "ansible.builtin.comment",
+                     "'#{lazy_container_simple_name(value)}' object has no attribute 'replace'"), 0)
+               end
         style = (args[0]? || kwargs["style"]? || JSON::Any.new("plain")).as_s
         beginning, decoration, ending = case style
                                         when "erlang" then {"", "% ", ""}
