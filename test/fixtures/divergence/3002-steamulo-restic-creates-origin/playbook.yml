@@ -1,0 +1,9 @@
+---
+# Issue #3002's Extract restic task from steamulo.restic tasks/install.yml,
+# with the role's restic_version default. The round's earlier get_url task is
+# omitted (it needs network); the command itself fails on the missing input
+# file after templating its args, which is where the deprecation belongs.
+- hosts: local
+  gather_facts: true
+  roles:
+    - steamulo.restic

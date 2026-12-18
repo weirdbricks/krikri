@@ -4845,4 +4845,24 @@ describe Krikri::PlaybookParser do
       task.loop_filetree.must_equal(["{{ role_path }}/templates/etc/xymon"])
     end
   end
+
+  describe "free-form params vs sibling args:" do
+    it "marks only keys from the module string as free-form deprecation ops" do
+      command_task = single_task(<<-YAML)
+        - name: Extract restic
+          command: "bzip2 -d {{ ansible_system }}.bz2"
+          args:
+            creates: "/tmp/restic_{{ ansible_system }}"
+        YAML
+      command_task.free_form_param?("cmd").must_equal(true)
+      command_task.free_form_param?("creates").must_equal(false)
+
+      kv_task = single_task(<<-YAML)
+        - name: free-form key=value args
+          debug: msg=hello verbosity=1
+        YAML
+      kv_task.free_form_param?("msg").must_equal(true)
+      kv_task.free_form_param?("verbosity").must_equal(true)
+    end
+  end
 end
