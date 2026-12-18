@@ -911,6 +911,35 @@ module Krikri
       end
     end
 
+    # The bare-string `ignore_files:` deprecation (include_vars.py's
+    # _set_dir_defaults): the console line, then - real passes the argument
+    # VALUE as display.deprecated's `obj` - the value token's own Source
+    # block and ansible's help line (live-verified vs 2.21.6: the Origin
+    # names the `ignore_files:` value column and the block closes with
+    # "Use a list of strings instead."). Deduped per distinct Origin like
+    # the fact-read blocks; *origin* nil (a value krikri cannot place)
+    # prints the bare line rather than mislabeling.
+    IGNORE_FILES_DEPRECATION_MSG  = "Specifying 'ignore_files' as a string is deprecated."
+    IGNORE_FILES_DEPRECATION_TEXT = "#{IGNORE_FILES_DEPRECATION_MSG} This feature will be removed from action plugin 'include_vars' in ansible-core version 2.24."
+
+    @@ignore_files_deprecation_origins = Set(String).new
+
+    def self.emit_include_vars_ignore_files_deprecation(origin : String?) : Nil
+      key = origin || IGNORE_FILES_DEPRECATION_TEXT
+      lines = [
+        "[DEPRECATION WARNING]: #{IGNORE_FILES_DEPRECATION_TEXT}".colorize(:light_magenta).to_s,
+      ]
+      if origin
+        lines << origin.colorize(:light_magenta).to_s
+        lines << ""
+      end
+      lines << "Use a list of strings instead.".colorize(:light_magenta).to_s
+      lines << ""
+      entry = ModuleUtilsDeprecations.deprecation_result_entry(IGNORE_FILES_DEPRECATION_MSG)
+      return if hold_task_deprecation(@@ignore_files_deprecation_origins, key, lines, entry)
+      emit_or_defer_deprecation(@@ignore_files_deprecation_origins, key, lines, entry)
+    end
+
     # The one-time "can be disabled" hint Ansible prints before a run's
     # first deprecation of ANY kind - shared by every deprecation emitter
     # so a later source never repeats it. Only ever printed alongside a

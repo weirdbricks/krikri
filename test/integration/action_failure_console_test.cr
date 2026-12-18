@@ -2,15 +2,19 @@ require "../minitest_helper"
 
 # Console output and registered results of FAILING controller-side actions,
 # live-verified against ansible-core 2.19.11 (every expectation below is Ansible's
-# own output, with tmp paths/timestamps masked).
+# own output, with tmp paths/timestamps masked); the include_vars suppressed
+# shape re-verified against 2.21.6.
 #
 # include_vars with a missing file (register: + ignore_errors:) - real registers
 # the action's own failed result, so `r` stays DEFINED afterwards:
 #   {failed, message, ansible_included_var_files, ansible_facts, changed,
 #    exception, msg}
 # and a relative `file:` additionally lists every searched path in `message`.
-# The suppressed (failed_when: false) variant registers the same keys with
-# failed: false plus the failed_when: verdict, and no msg/exception.
+# The suppressed (failed_when: false) variant registers 2.21's field-led
+# order (changed, failed, ansible_facts, failed_when_result,
+# failed_when_suppressed_exception, message, ansible_included_var_files) -
+# the captured exception moves under failed_when, and no msg is generated
+# because the controller-side raise never happens.
 #
 # set_fact with an invalid variable name - the registered key order already
 # matched real; what was missing is the two-segment [ERROR] block whose cause
@@ -199,11 +203,17 @@ describe "include_vars failure registration" do
       "        register: r",
     ])
 
+    # 2.21's field-led order for a failed result its failed_when:
+    # un-failed (live-verified vs 2.21.6): the action's captured exception
+    # MOVES to failed_when_suppressed_exception, and the controller-side
+    # raise that would have generated `msg` never happens (failed is
+    # False), so the shape carries no msg at all.
     result.as_h.keys.must_equal(
-      ["failed", "message", "ansible_included_var_files", "ansible_facts", "changed", "failed_when_result"]
+      ["changed", "failed", "ansible_facts", "failed_when_result", "failed_when_suppressed_exception", "message", "ansible_included_var_files"]
     )
     result["failed"].as_bool.must_equal(false)
     result["failed_when_result"].as_bool.must_equal(false)
+    result["failed_when_suppressed_exception"].as_s.must_equal("(traceback unavailable)")
     result["message"].as_s.must_equal(
       "Could not find or access '/nonexistent/definitely_missing.yml' on the Ansible Controller."
     )

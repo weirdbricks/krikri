@@ -1,0 +1,74 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Load and fail_when] ******************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.
+Origin: <WORK>/playbook.yml:21:7
+
+19   gather_facts: false
+20   tasks:
+21     - name: Load and fail_when
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {"foo": 1}, "ansible_included_var_files": ["<WORK>/vars/scoped.yml"], "changed": false, "failed_when_result": true, "msg": "Task failed: Action failed: A 'failed_when' expression evaluated to 'True'."}
+...ignoring
+
+TASK [Check foo visibility] ****************************************************
+ok: [localhost] => {
+    "msg": "foo=MISSING"
+}
+
+TASK [Load with failed_when false] *********************************************
+ok: [localhost]
+
+TASK [Dump register] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"foo\": 1}, \"failed_when_result\": false, \"ansible_included_var_files\": [\"<WORK>/vars/scoped.yml\"]}"
+}
+
+TASK [Loop with per-item failed_when] ******************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.
+Origin: <WORK>/playbook.yml:41:7
+
+39         msg: "{{ r | to_json }}"
+40
+41     - name: Loop with per-item failed_when
+         ^ column 7
+
+failed: [localhost] (item=one.yml) => {"ansible_facts": {"one": 1}, "ansible_included_var_files": ["<WORK>/vars/Linux/one.yml"], "ansible_loop_var": "item", "changed": false, "failed_when_result": true, "item": "one.yml", "msg": "Task failed: Action failed: A 'failed_when' expression evaluated to 'True'."}
+ok: [localhost] => (item=two.yml)
+...ignoring
+
+TASK [Dump loop register] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"msg\": \"One or more items failed\", \"results\": [{\"changed\": false, \"failed\": true, \"ansible_facts\": {\"one\": 1}, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.\", \"failed_when_result\": true, \"ansible_loop_var\": \"item\", \"item\": \"one.yml\", \"ansible_included_var_files\": [\"<WORK>/vars/Linux/one.yml\"]}, {\"changed\": false, \"failed\": false, \"ansible_facts\": {\"two\": 2}, \"failed_when_result\": false, \"ansible_loop_var\": \"item\", \"item\": \"two.yml\", \"ansible_included_var_files\": [\"<WORK>/vars/Linux/two.yml\"]}]}"
+}
+
+TASK [Check loop visibility] ***************************************************
+ok: [localhost] => {
+    "msg": "one=MISSING two=MISSING"
+}
+
+TASK [Suppressed missing file] *************************************************
+ok: [localhost]
+
+TASK [Dump suppressed register] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"npm\": {}}, \"failed_when_result\": false, \"failed_when_suppressed_exception\": \"(traceback unavailable)\", \"message\": \"Could not find or access 'missing.yml'\\nSearched in:\\n\\t<WORK>/vars/missing.yml\\n\\t<WORK>/missing.yml\\n\\t<WORK>/vars/missing.yml\\n\\t<WORK>/missing.yml on the Ansible Controller.\", \"ansible_included_var_files\": []}"
+}
+
+TASK [First found load failure ignored] ****************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:70:7
+
+68         msg: "{{ rs | to_json }}"
+69
+70     - name: First found load failure ignored
+         ^ column 7
+
+failed: [localhost] (item=<WORK>/vars/Linux/broken.yml) => {"ansible_facts": {}, "ansible_included_var_files": [], "ansible_loop_var": "item", "changed": false, "item": "<WORK>/vars/Linux/broken.yml", "message": "YAML parsing failed: While parsing a flow node did not find expected node content.", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

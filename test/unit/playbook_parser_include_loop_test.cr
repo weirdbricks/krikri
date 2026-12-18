@@ -89,4 +89,47 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
       YAML
     task.loop_first_found.must_equal(["a.yml"])
   end
+
+  # The dict form WITHOUT its list wrapper (issue #3003's audit): real's
+  # with_<lookup>: machinery feeds the bare mapping to the lookup as ONE
+  # dict term - identical to the canonical one-element list - while the
+  # parser used to fall into the scalar arm and die on the Hash cast.
+  it "reads a wrapper-less with_first_found dict as one term" do
+    task = include_task(<<-YAML)
+      - include_vars: "{{ item }}"
+        with_first_found:
+          files:
+            - one.yml
+          paths:
+            - distribution
+      YAML
+    task.loop_first_found.must_equal(["one.yml"])
+    task.loop_first_found_paths.must_equal(["distribution"])
+    # The strict-render scalar form is its own spelling - the dict must not
+    # inherit it.
+    task.loop_first_found_string_form?.must_equal(false)
+    task.loop_first_found_skip?.must_equal(false)
+  end
+
+  it "reads skip: from a wrapper-less with_first_found dict" do
+    task = include_task(<<-YAML)
+      - include_vars: "{{ item }}"
+        with_first_found:
+          files:
+            - one.yml
+          skip: true
+      YAML
+    task.loop_first_found.must_equal(["one.yml"])
+    task.loop_first_found_skip?.must_equal(true)
+    task.loop_first_found_paths.must_be_nil
+  end
+
+  it "keeps the scalar with_first_found string form flagged" do
+    task = include_task(<<-YAML)
+      - include_vars: "{{ item }}"
+        with_first_found: "{{ candidates }}"
+      YAML
+    task.loop_first_found.must_equal(["{{ candidates }}"])
+    task.loop_first_found_string_form?.must_equal(true)
+  end
 end

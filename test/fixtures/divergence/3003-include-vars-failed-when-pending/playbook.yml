@@ -1,0 +1,74 @@
+---
+# The #3003 audit's include_vars success-path gaps, live-verified against
+# ansible-core 2.21.6:
+#
+# 1. `failed_when:` is NOT ignored on the include_vars success path - a
+#    True verdict over a successful load fails the task with "Task failed:
+#    Action failed: A 'failed_when' expression evaluated to 'True'." (the
+#    [ERROR] block, the fatal dump carrying the loaded ansible_facts, and
+#    `...ignoring` under ignore_errors:).
+# 2. include_vars registers its vars through PendingChanges, applied only
+#    when the task SUCCEEDS - so that failed load's vars never reach later
+#    tasks, and a loop whose aggregate fails (a per-item failed_when, or a
+#    later item's load failure) drops EVERY item's load, earlier successful
+#    ones included.
+# 3. The changed_when:/failed_when: clauses see the just-loaded keys (real
+#    reflects the queued layer into task vars before evaluating them), and
+#    the registered shapes are 2.21's field-led order.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: Load and fail_when
+      include_vars:
+        file: scoped.yml
+      failed_when: true
+      ignore_errors: true
+
+    - name: Check foo visibility
+      debug:
+        msg: "foo={{ foo | default('MISSING') }}"
+
+    - name: Load with failed_when false
+      include_vars:
+        file: scoped.yml
+      failed_when: false
+      register: r
+
+    - name: Dump register
+      debug:
+        msg: "{{ r | to_json }}"
+
+    - name: Loop with per-item failed_when
+      include_vars:
+        file: "vars/Linux/{{ item }}"
+      loop:
+        - one.yml
+        - two.yml
+      failed_when: item == 'one.yml'
+      ignore_errors: true
+      register: rl
+
+    - name: Dump loop register
+      debug:
+        msg: "{{ rl | to_json }}"
+
+    - name: Check loop visibility
+      debug:
+        msg: "one={{ one | default('MISSING') }} two={{ two | default('MISSING') }}"
+
+    - name: Suppressed missing file
+      include_vars:
+        file: missing.yml
+        name: npm
+      failed_when: false
+      register: rs
+
+    - name: Dump suppressed register
+      debug:
+        msg: "{{ rs | to_json }}"
+
+    - name: First found load failure ignored
+      include_vars: "{{ item }}"
+      with_first_found:
+        - vars/Linux/broken.yml
+      ignore_errors: true
