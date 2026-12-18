@@ -1,0 +1,14 @@
+# Issue #3030: robertdebock.atom's dnf task names a local /tmp/*.rpm the
+# role's download left non-RPM. ansible's dnf module hands it to libdnf's
+# add_remote_rpms, whose except wraps the "Could not open: <path>" error
+# as "Error occurred attempting remote rpm operation: <e>" with results=[]
+# and rc=1. The local spec host has no dnf, so use_backend pins the backend
+# while fakebin/fakelibs give both engines the same package manager.
+- hosts: testhost
+  tasks:
+    - name: install atom rpm dnf
+      ansible.builtin.dnf:
+        name: "{{ playbook_dir }}/atom.x86_64.rpm"
+        state: present
+        disable_gpg_check: yes
+        use_backend: dnf4

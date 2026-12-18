@@ -88,6 +88,7 @@ module Krikri
       DNF4_LIST_ORDER   = %w[msg results]
       DNF5_LIST_ORDER   = %w[msg results rc]
       DNF_FAILURE_ORDER = %w[msg failures results rc failed]
+
       # The 2.21 dnf module's blanket-handler failure order (see
       # unknown_error_failure and DnfInstallFailures::
       # DNF_UNKNOWN_ERROR_ORDER, where it is defined for every
@@ -1453,15 +1454,7 @@ module Krikri
         # (robertdebock.atom, round 5410000; dnf.py:801/854-863). The
         # readability pre-check reproduces the witnessed shape.
         if rpm_file = names.find { |name| file_spec_missing?(name) }
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "Error occurred attempting remote rpm operation: Could not open: #{rpm_file.strip}",
-            include_empty_msg: true,
-            results: [] of String,
-            rc: 1,
-            key_order: %w[changed msg rc failed]
-          )
+          return remote_rpm_failure_result(rpm_file.strip)
         end
 
         classified = classify_install_packages(names, update_only)
@@ -1646,6 +1639,16 @@ module Krikri
         if group_msg = group_not_available_msg(result[:stdout] + "\n" + result[:stderr])
           return PluginResult.new(changed: false, failed: true, msg: group_msg, results: [] of String, rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER)
         end
+        # A local rpm FILE that exists but cannot be parsed as an RPM reaches
+        # the CLI as "Can not load RPM file: <path>." + "Could not open:
+        # <path>"; libdnf's add_remote_rpms raises the same "Could not open"
+        # exception ansible wraps as "Error occurred attempting remote rpm
+        # operation: <e>" (robertdebock.atom, issue #3030). The missing-file
+        # pre-check above never sees this case.
+        local_files = all_names.select { |name| local_rpm_file?(name) }
+        if failure = local_rpm_load_failure_result(result[:stdout] + "\n" + result[:stderr], local_files)
+          return failure
+        end
         # A failed transaction test (the resolved packages' files conflict
         # with what is already installed) matches none of the parsers above
         # and used to reach the raw-dump fallback: real reports libdnf's own
@@ -1690,7 +1693,7 @@ module Krikri
         # alike, never a raw CLI dump (issue #3028). Only output none of
         # those classes claims keeps the caller's raw-dump fallback.
         unknown_error_failure(result) ||
-          last_resort_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code], ->{ dnf_transaction_probe_results(all_names) })
+          last_resort_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code], -> { dnf_transaction_probe_results(all_names) })
       end
 
       # Issue #1050 (kurron.resilio-sync, Rocky 9 --check): ansible's dnf
@@ -2249,7 +2252,7 @@ module Krikri
           # libdnf errors reach ansible's module exactly like an
           # install's, so only output none of them claims keeps the raw
           # "Failed to update packages" dump below.
-          if failure = last_resort_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code], ->{ dnf_transaction_probe_results(to_update) })
+          if failure = last_resort_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code], -> { dnf_transaction_probe_results(to_update) })
             return {changed: false, message: nil, output: result[:stdout], failure: failure}
           end
           return {changed: false, message: nil, output: result[:stdout], failure: failure_result("Failed to update packages", error_lines(result), result[:exit_code])}
