@@ -62,4 +62,35 @@ describe "Markup storage warning for safe-filtered task params" do
     warnings.must_include("Origin: #{playbook}:7:14")
     warnings.must_include("^ column 14")
   end
+
+  it "warns for escape and tojson chains, not for a chain that rebuilds the value" do
+    playbook = tmp_path("markup-escape-warning.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          d: "a+b"
+        tasks:
+          - set_fact:
+              a: "{{ d | escape }}"
+          - set_fact:
+              b: "{{ d | tojson }}"
+          - set_fact:
+              c: "{{ d | escape | replace('a', 'x') }}"
+          - debug:
+              var: c
+      YAML
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook],
+      output: stdout, error: stderr, chdir: File.dirname(playbook))
+    out = stdout.to_s
+    warnings = stderr.to_s
+
+    out.must_include("\"c\": \"x+b\"")
+    warnings.scan("Type 'Markup' is unsupported in variable storage").size.must_equal(2)
+    warnings.must_include("Origin: #{playbook}:7:12")
+    warnings.must_include("Origin: #{playbook}:9:12")
+  end
 end
