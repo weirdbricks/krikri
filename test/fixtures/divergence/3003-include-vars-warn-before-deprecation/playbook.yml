@@ -1,0 +1,13 @@
+---
+# Issue #3003's shape (Akman.ioncube_loader tasks/main.yml's
+# `include_vars: "{{ ansible_os_family }}.yml"`), adapted to run against
+# localhost: the file argument reads an injected fact and the loaded vars
+# file carries a reserved top-level name, so the load's [WARNING] and the
+# argument render's [DEPRECATION WARNING] share one task result. The second
+# task is the looped form - one result per iteration - whose per-item order
+# the fix pins too. `ansible_system` stands in for `ansible_os_family` so
+# the loaded file name is the same on every capture host.
+- hosts: local
+  gather_facts: true
+  roles:
+    - t

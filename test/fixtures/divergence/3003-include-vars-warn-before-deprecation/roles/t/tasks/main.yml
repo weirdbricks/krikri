@@ -1,0 +1,20 @@
+---
+- name: Include vars
+  include_vars: "{{ ansible_system }}.yml"
+
+- name: Include vars looped
+  include_vars: "{{ ansible_system }}/{{ item }}"
+  loop:
+    - one.yml
+    - two.yml
+
+# The vars-apply rule's failure half: the aggregate fails on the missing
+# file, so real drops three.yml's reserved-name warning with the vars and
+# prints one trailing `...ignoring` for the caught failure.
+- name: Include vars looped with a missing file
+  include_vars: "{{ ansible_system }}/{{ item }}"
+  loop:
+    - three.yml
+    - missing.yml
+  ignore_errors: true
+

@@ -1,0 +1,84 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [t : Include vars] ********************************************************
+ok: [localhost]
+
+TASK [t : Include vars looped] *************************************************
+ok: [localhost] => (item=one.yml)
+ok: [localhost] => (item=two.yml)
+
+TASK [t : Include vars looped with a missing file] *****************************
+ok: [localhost] => (item=three.yml)
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/roles/t/tasks/main.yml:14:3
+
+12 # file, so real drops three.yml's reserved-name warning with the vars and
+13 # prints one trailing `...ignoring` for the caught failure.
+14 - name: Include vars looped with a missing file
+     ^ column 3
+
+failed: [localhost] (item=missing.yml) => {"ansible_facts": {}, "ansible_included_var_files": [], "ansible_loop_var": "item", "changed": false, "item": "missing.yml", "message": "Could not find or access 'Linux/missing.yml'\nSearched in:\n\t<WORK>/roles/t/vars/Linux/missing.yml\n\t<WORK>/roles/t/Linux/missing.yml\n\t<WORK>/roles/t/tasks/vars/Linux/missing.yml\n\t<WORK>/roles/t/tasks/Linux/missing.yml\n\t<WORK>/vars/Linux/missing.yml\n\t<WORK>/Linux/missing.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Found variable using reserved name 'handlers'.
+Origin: <WORK>/roles/t/vars/Linux.yml:3:1
+
+1 ---
+2 foo: 1
+3 handlers:
+  ^ column 1
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/t/tasks/main.yml:3:17
+
+1 ---
+2 - name: Include vars
+3   include_vars: "{{ ansible_system }}.yml"
+                  ^ column 17
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/t/tasks/main.yml:6:17
+
+4
+5 - name: Include vars looped
+6   include_vars: "{{ ansible_system }}/{{ item }}"
+                  ^ column 17
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[WARNING]: Found variable using reserved name 'handlers'.
+Origin: <WORK>/roles/t/vars/Linux/one.yml:3:1
+
+1 ---
+2 foo: 1
+3 handlers:
+  ^ column 1
+
+[WARNING]: Found variable using reserved name 'handlers'.
+Origin: <WORK>/roles/t/vars/Linux/two.yml:3:1
+
+1 ---
+2 foo: 1
+3 handlers:
+  ^ column 1
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/t/tasks/main.yml:15:17
+
+13 # prints one trailing `...ignoring` for the caught failure.
+14 - name: Include vars looped with a missing file
+15   include_vars: "{{ ansible_system }}/{{ item }}"
+                   ^ column 17
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
