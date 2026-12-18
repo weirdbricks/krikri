@@ -153,4 +153,49 @@ describe Krikri::TemplateActionPlugin do
   ensure
     FileUtils.rm_rf(dir) if dir
   end
+
+  # Issue #3038: a template's `.split(sep)[N]` must index the split result,
+  # not pass N as maxsplit to the split filter, and a no-arg `.split()[N]`
+  # must keep the whitespace-splitting form instead of an empty separator.
+  it "indexes a template's Python-style split result instead of capping maxsplit" do
+    dir = PluginSpecHelper.tmp_path("split-method-index")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "zone.j2")
+    File.write(path, "{{ ip.split('.')[2] }} {{ words.split()[1] }}")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "zone.out")} of String => String,
+      {"ip" => JSON::Any.new("10.20.30.40"), "words" => JSON::Any.new("one  two three")} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(true)
+    result.modified_params.not_nil!["content"].must_equal("30 two")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  # Real ansible words an out-of-range subscript on a plain list/tuple as
+  # "object of type '<type>' has no attribute <index>" (live-verified vs
+  # 2.21.6, including the filter-produced list `.split()[2]` used by
+  # luisarizmendi.ocp_prereq_role's named.conf.j2).
+  it "words an out-of-range split index like ansible-core" do
+    dir = PluginSpecHelper.tmp_path("split-method-index-miss")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "zone.j2")
+    File.write(path, "{{ ip.split('.')[2] }}")
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "zone.out")} of String => String,
+      {"ip" => JSON::Any.new("")} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(false)
+    result.error_message.must_equal("Task failed: object of type 'list' has no attribute 2")
+    result.error_detail?.must_equal("object of type 'list' has no attribute 2")
+    result.error_origin?.must_equal(path)
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
 end

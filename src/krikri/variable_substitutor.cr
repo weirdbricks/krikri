@@ -1307,9 +1307,12 @@ module Krikri
   end
 
   # The engine's own attribute-miss wording ("'dict object' has no
-  # attribute 'k'") rewritten into ansible-core's, including the
-  # empty-string-key exception dict_attribute_miss_message covers and the
-  # sandbox refusal a denied dunder read raises instead.
+  # attribute 'k'", "list object has no element 2") rewritten into
+  # ansible-core's, including the empty-string-key exception
+  # dict_attribute_miss_message covers and the sandbox refusal a denied
+  # dunder read raises instead. Plain list/tuple out-of-range subscripts
+  # carry ansible-core's has-no-attribute wording, while its lazy
+  # containers keep their own "has no element" text (issue #3038).
   def self.jinja_attribute_miss_wording(engine_message : String) : String
     if m = engine_message.match(/'([A-Za-z_]\w*) object' has no attribute '([^']*)'/)
       if unsafe = AttributeMissWording.unsafe_wording(m[1], m[2])
@@ -1319,6 +1322,7 @@ module Krikri
     engine_message
       .gsub(/'([A-Za-z_]\w*) object' has no attribute ''\z/, "'#{LAZY_TEMPLATE_DICT_TYPE} object' has no attribute ''")
       .gsub(/'([A-Za-z_]\w*) object' has no attribute/, "object of type '\\1' has no attribute")
+      .gsub(/\b(list|tuple) object has no element (-?\d+)\b/) { "object of type '#{$1}' has no attribute #{$2}" }
   end
 
   # The one grammar dict_attribute_miss_name can walk: a root identifier

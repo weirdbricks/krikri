@@ -1,0 +1,13 @@
+---
+# luisarizmendi.ocp_prereq_role's tasks/ocp-dns.yml "Write out named file"
+# task, which diverged when dnsipaddr was empty and split('.')[2] indexed
+# past the one-element result list (issue #3038).
+- hosts: local
+  gather_facts: false
+  vars:
+    dnsipaddr: ""
+    dns:
+      subdomain: ocp
+      domain: example.com
+  roles:
+    - luisarizmendi.ocp_prereq_role

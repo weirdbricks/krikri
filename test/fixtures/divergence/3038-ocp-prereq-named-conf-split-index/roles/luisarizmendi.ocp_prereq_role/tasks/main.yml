@@ -1,0 +1,5 @@
+---
+- name: Write out named file
+  template:
+    src: named.conf.j2
+    dest: "{{ playbook_dir }}/named.conf"
