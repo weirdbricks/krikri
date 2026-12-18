@@ -1184,7 +1184,37 @@ module Krikri
       nil
     end
 
+    # ansible-core warns on a loaded vars file's reserved top-level keys at
+    # the VARS-APPLY point, never at load: the include_vars action's
+    # register_host_variables queues PendingChanges that apply only when
+    # the task SUCCEEDS, so the [WARNING] rides the success verdict - ahead
+    # of a plain task's displayed deprecations, behind every loop item's -
+    # and a failed task prints none at all (live-verified vs 2.21.6: a loop
+    # whose later item fails prints no warning for an earlier item's loaded
+    # file, and `failed_when: true` over a successful load suppresses it
+    # too; issue #3003). The callers collect the loaded files' paths and
+    # flush them at their verdicts; a failure path simply never flushes.
+    private def warn_reserved_include_vars(paths : Array(String)) : Nil
+      paths.each { |path| PlaybookParser.warn_reserved_toplevel_vars_file(path) }
+    end
+
     private def execute_include_vars(task : Task, host : Host) : Nil
+      # Real runs the whole task inside a DeferredWarningContext (executor/
+      # task_executor.py's _execute), so every deprecation its controller-side
+      # work raises - the INJECT_FACTS_AS_VARS read templating the file path -
+      # rides the task's result and displays at the result's display point,
+      # AFTER the success verdict's reserved-name [WARNING] block (issue
+      # #3003: krikri printed the deprecation at read time, ahead of the
+      # warning). Hold the plain-task reads in a capture window; the display
+      # points (ResultDisplay.display_result, finish_single_task) and the
+      # closing flush below replay them at the result's display point.
+      # Looped shapes (loop:, with_first_found:) deliberately read at READ
+      # time instead: real's _get_loop_items templates the source outside
+      # any per-task context (issue #1421's placement), and each item's own
+      # deprecations display at its item result - AHEAD of the aggregate's
+      # apply-time warnings - which read-time emission keeps in order.
+      capture_depth = ResultDisplay.task_deprecation_capture_depth
+      ResultDisplay.begin_task_deprecation_capture
       begin
         vars_context = build_vars_context(task, host)
       rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
@@ -1207,6 +1237,9 @@ module Krikri
       # Every path below therefore calls include_vars_early_failure only
       # after its when: verdict (or per item, for a loop).
       name_key, name_unhashable = include_vars_name_shape(task)
+      # Loaded files whose reserved-name warning waits for the success
+      # verdict (see #warn_reserved_include_vars).
+      warn_paths = [] of String
 
       # The dir: form (load every vars file in a directory) runs through
       # its own path below - before the loop machinery, which keys off
@@ -1249,6 +1282,15 @@ module Krikri
       # task itself ("'the_var' is undefined"), not silently try to load
       # a file literally named "undefined" (the old bug: the engine's
       # own "undefined" sentinel string leaking through as a filename).
+      #
+      # The loop-source renders (here and the with_first_found: lookup
+      # below) display at READ time in real: run()'s _get_loop_items
+      # templates them before any _execute opens its own
+      # DeferredWarningContext, so a fact read inside a literal item
+      # prints immediately (issue #1421's placement). Close the task
+      # capture before resolving; only the plain (loopless) task below
+      # reopens one.
+      ResultDisplay.flush_task_deprecation_capture_to_depth(capture_depth)
       begin
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
         loop_vars_context = loop_source_vars_context(task, host, vars_context)
@@ -1488,9 +1530,9 @@ module Krikri
             item_results << JSON::Any.new({"item" => item, "changed" => JSON::Any.new(false), "failed" => JSON::Any.new(true), "ansible_facts" => include_vars_failure_facts(name_key)} of String => JSON::Any)
             next
           end
-          # ansible-core warns on the file's reserved top-level keys as
-          # include_vars loads it, before the task's own result line.
-          PlaybookParser.warn_reserved_toplevel_vars_file(path)
+          # The reserved-name warning waits for the aggregate's success
+          # verdict (see #warn_reserved_include_vars).
+          warn_paths << path
           record_include_var_origins(host, path, loaded)
           item_behaviour = task.include_vars_hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
           loaded = include_vars_apply_hash_behaviour(item_behaviour, item_context, name_key, loaded)
@@ -1527,10 +1569,14 @@ module Krikri
           # Same ignore_errors: gap as finish_include_vars_failure's own
           # fix - a looped include_vars: (with_first_found:/loop:) that
           # fails on one of its items must count as ok+ignored under
-          # ignore_errors:, not failed, matching Ansible.
+          # ignore_errors:, not failed, matching Ansible. The single
+          # trailing `...ignoring` is the aggregate's own (real prints it
+          # at v2_runner_on_failed, after every item line - the per-item
+          # displays never carry one; live-verified vs 2.21.6).
           if task.ignore_errors?
             @results[host.name]["ok"] += 1
             @results[host.name]["ignored"] += 1
+            puts "...ignoring".colorize(:red)
           else
             @results[host.name]["failed"] += 1
             book_failure_halt(host)
@@ -1540,7 +1586,11 @@ module Krikri
           # item registers, and none at all when the loop's aggregate
           # failed - its strategy walks the layers only on a success
           # verdict, `ignore_errors:` included (live-verified vs 2.21.6,
-          # issue #2840). This branch is the success verdict.
+          # issue #2840). This branch is the success verdict - also where
+          # the loaded files' reserved-name warnings print, behind every
+          # deprecation block the items displayed (see
+          # #warn_reserved_include_vars).
+          warn_reserved_include_vars(warn_paths)
           write_empty_cacheable_fact_layer(host, task)
           @results[host.name]["ok"] += 1
         else
@@ -1646,6 +1696,16 @@ module Krikri
       # because it is the loop item, so both verdicts below carry it.
       first_found_item = items.try(&.first?)
       first_found_item_label = first_found_item ? item_display(first_found_item) : nil
+      # Everything from the conditional on is this one result's own
+      # controller-side work (real's _execute): reopen the capture the
+      # loop-source phase closed, so the clause's and the path template's
+      # fact reads replay at this result's display point - AFTER the load's
+      # reserved-name warnings (issue #3003). A with_first_found: task is a
+      # ONE-ITEM LOOP in real, whose deprecations display at the item's
+      # result - ahead of the apply-time warnings - so it keeps the
+      # loop-source phase's read-time display instead (live-verified vs
+      # 2.21.6).
+      ResultDisplay.begin_task_deprecation_capture if first_found_item.nil?
       begin
         when_verdict = when_passes?(task, vars_context, host,
           item_label: first_found_item_label,
@@ -1771,9 +1831,9 @@ module Krikri
           first_found_item, first_found_item_label)
         return
       end
-      # ansible-core warns on the file's reserved top-level keys as
-      # include_vars loads it, before the task's own result line.
-      PlaybookParser.warn_reserved_toplevel_vars_file(path)
+      # The reserved-name warning waits for the success verdict (see
+      # #warn_reserved_include_vars).
+      warn_paths << path
       record_include_var_origins(host, path, loaded)
       behaviour = task.include_vars_hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
       loaded = include_vars_apply_hash_behaviour(behaviour, vars_context, name_key, loaded)
@@ -1808,7 +1868,10 @@ module Krikri
       # include_vars books its result itself (never through
       # merge_ansible_facts), so its empty cacheable-fact layer - real's
       # action plugin always registers one - is applied here, at the
-      # success verdict (issue #2840).
+      # success verdict (issue #2840). The loaded file's reserved-name
+      # warning prints at the same verdict - ahead of this result's
+      # displayed deprecations (see #warn_reserved_include_vars).
+      warn_reserved_include_vars(warn_paths)
       write_empty_cacheable_fact_layer(host, task)
       # A delegated include_vars: still prints the `-> delegate` label on
       # its ok line (CallbackBase.host_label reads the task keyword even
@@ -1817,6 +1880,11 @@ module Krikri
       ok_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
       puts "ok: [#{ok_host_label}]#{ok_suffix}".colorize(:green)
       @results[host.name]["ok"] += 1
+    ensure
+      # Close whatever result window is still open (the plain task's, or
+      # the dir: task's) - the display points above already consumed theirs.
+      # With no window open (every looped shape) this is a no-op.
+      ResultDisplay.flush_task_deprecation_capture_to_depth(capture_depth)
     end
 
     # include_vars: with `dir:` - Ansible's directory form
@@ -1953,7 +2021,9 @@ module Krikri
       # include_vars books its result itself (never through
       # merge_ansible_facts), so its empty cacheable-fact layer - real's
       # action plugin always registers one - is applied here, at the
-      # success verdict (issue #2840).
+      # success verdict (issue #2840). The loaded files' reserved-name
+      # warnings print at the same verdict (see #warn_reserved_include_vars).
+      warn_reserved_include_vars(included)
       write_empty_cacheable_fact_layer(host, task)
       # A delegated include_vars: dir: load prints the `-> delegate`
       # label on its ok line, same as the file: form (CallbackBase.
@@ -2007,9 +2077,8 @@ module Krikri
         rescue ex
           return {include_vars_parse_failure_message(path, ex), included.dup}
         end
-        # ansible-core warns on each dir file's reserved top-level keys as
-        # it loads them, before the task's own result line.
-        PlaybookParser.warn_reserved_toplevel_vars_file(path)
+        # The reserved-name warning waits for the walk's success verdict
+        # (see #warn_reserved_include_vars).
         loaded.each { |key, value| combined[key] = value }
         record_include_var_origins(host, path, loaded)
         included << path

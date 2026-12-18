@@ -1446,6 +1446,33 @@ module Krikri
       pending.each { |entry| replay_deprecation(entry) }
     end
 
+    # How many task-deprecation capture windows are open on this fiber: the
+    # number a scope snapshots before it opens its own window, so its closing
+    # flush can stop at exactly that depth (see
+    # #flush_task_deprecation_capture_to_depth).
+    def self.task_deprecation_capture_depth : Int32
+      @@task_deprecation_captures[Fiber.current]?.try(&.size) || 0
+    end
+
+    # The depth-guarded closing flush: pops and replays windows until only
+    # *depth* frames remain. A scope that opens a window may already have had
+    # it consumed by a display point inside (ResultDisplay.display_result's
+    # own flush pops the innermost window), and the closing flush must then
+    # pop nothing more - a caller's outer window has to stay open. The
+    # include_vars path closes its own window this way (issue #3003). nil
+    # (an ensure whose scope never got to snapshot the depth) is a no-op.
+    def self.flush_task_deprecation_capture_to_depth(depth : Int32?) : Nil
+      return if depth.nil?
+      fiber = Fiber.current
+      frames = @@task_deprecation_captures[fiber]?
+      return unless frames
+      while frames.size > depth
+        pending = frames.pop
+        pending.each { |entry| replay_deprecation(entry) }
+      end
+      @@task_deprecation_captures.delete(fiber) if frames.empty?
+    end
+
     # Pops the innermost window and hands its blocks back WITHOUT replaying
     # them. A loop iteration opens one per item (real runs each item in the
     # worker's own DeferredWarningContext) so the item's result can carry
