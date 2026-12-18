@@ -157,25 +157,6 @@ module Krikri
         )
       end
 
-      # An explicit null command source (a templated null, or YAML `cmd:`
-      # with no value): real's run_command receives Python None and raises
-      # TypeError('Argument 'args' to run_command must be list or string'),
-      # which fail_json reports as rc 257 with cmd kept NULL on the wire -
-      # no stdout/stderr keys at all (2.21 live-verified; the 2.19-era
-      # shape ran the empty command through the shell instead). The
-      # exception placeholder rides for the failed_when suppression flow.
-      if (explicit_null_param?("cmd") || explicit_null_param?("_raw_params")) && !argv
-        result = PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Argument 'args' to run_command must be list or string",
-          cmd: nil,
-          rc: 257
-        )
-        result.extra["exception"] = JSON::Any.new("(traceback unavailable)")
-        return result
-      end
-
       # Bool-typed params: AnsibleModule type-converts them at module
       # setup, after the required-args gate above - now via the shared
       # BasePlugin#validate_bool_params! (see its block comment).
@@ -189,15 +170,36 @@ module Krikri
       # which would re-introduce exactly the quoting argv exists to
       # avoid (kyl191.openvpn's own `-subj /CN={{ openvpn_ca_cn[:64]
       # }}/` argv element, containing spaces from a CN value, must reach
-      # openssl as ONE argument). `cmd` is left nil (not the joined
-      # argv) for `changed_when:`/display purposes - Ansible's own
-      # `result['cmd']` is the argv LIST itself in this shape, but this
-      # plugin's PluginResult#cmd is typed String; the argv path skips
-      # the `unless cmd` check above via the OR, so this is unreachable
-      # with cmd nil only via that path.
+      # openssl as ONE argument).
       argv_parts = argv.try { |raw| parse_argv_list(raw) }
-      # Ansible returns the (shlex-split, unexpanded) argv list as `cmd` on every path
-      cmd_list = argv_parts || (cmd ? parse_command(cmd) : [] of String)
+
+      # real command.py's args resolution, verbatim (post-validation):
+      #   args = module.params['_raw_params'] or module.params['cmd']
+      #   if not shell and args: args = shlex.split(args)
+      #   args = args or argv
+      #   r['cmd'] = args
+      # Every falsy step matters: an explicit-null (the wire demotes YAML
+      # `cmd:` to "") or EMPTY source falls through to the next, a
+      # whitespace-only string shlex-splits to the EMPTY list which is
+      # falsy again - so `cmd: '   '` ends as args None (run_command's
+      # "Argument 'args' to run_command must be list or string" TypeError
+      # with cmd kept null on the wire) while `argv: []` ends as the empty
+      # LIST (Popen's IndexError, reported as the "list index out of
+      # range" generic failure with cmd "") - live-verified vs 2.21.6.
+      # Both shapes are emitted at the run_command call site below (after
+      # chdir:/creates:/removes:/check mode, exactly where real's
+      # run_command raises them), not here.
+      raw_source = @params["_raw_params"]?
+      source = (raw_source && !raw_source.empty?) ? raw_source : @params["cmd"]?
+      args_list = if source && !source.empty?
+                    parts = parse_command(source)
+                    parts.empty? ? nil : parts
+                  end
+      effective_args = args_list || argv_parts
+      # Ansible returns the (shlex-split, unexpanded) args as `cmd` on every
+      # path - the argv LIST for argv:, the split list for a string source,
+      # null when the args chain above resolved to None.
+      cmd_list = effective_args
 
       # Check creates parameter (idempotency). Ansible reports this
       # as an ORDINARY "ok" result (changed: false), never a task-level
@@ -427,14 +429,13 @@ module Krikri
       stdout = IO::Memory.new
       stderr = IO::Memory.new
 
-      # Parse command into array (simple split on spaces)
-      # Note: This doesn't handle quoted arguments perfectly
-      # but works for most cases
+      # The resolved command as real's `args = args or argv` chain left it
+      # (see the chain above): a non-empty argv list, or nothing at all.
       # Declared here (not inside the begin below) so the normal-result
       # PluginResult after the begin/rescue can carry it as the result's
       # `cmd` key - Ansible's command module returns the argv LIST
       # itself (live-verified against 2.19.4: `cmd: ["echo", "hi"]`).
-      cmd_parts = argv_parts || (cmd ? parse_command(cmd) : [] of String)
+      cmd_parts = effective_args || [] of String
       # Ansible reports the argv as given (live-verified vs 2.19.11:
       # `command: test -e ~/x` -> "cmd": ["test","-e","~/x"]) even though
       # run_command expands `~`/`$VAR` on the copy it executes.
@@ -457,10 +458,29 @@ module Krikri
         if true?(@params["expand_argument_vars"]?, default: true)
           cmd_parts = cmd_parts.map { |part| expand_user_and_vars(part) }
         end
-        # An empty argv: hands real's run_command an empty list, and
-        # Popen([]) raises IndexError before any child exists - reported by
-        # run_command's generic exception branch with that text. Crystal's
-        # Array#first said "Empty enumerable" instead (issue #2615).
+        # real's run_command raises the two no-run shapes HERE - after the
+        # chdir:/creates:/removes:/check-mode gates above, since command.py
+        # only calls it at this point - and the shapes differ: an args
+        # chain that resolved to None (an empty or whitespace-only
+        # `cmd:`/free-form source with no argv:) raises TypeError("Argument
+        # 'args' to run_command must be list or string") - fail_json rc 257
+        # with cmd kept null on the wire and no stdout/stderr keys at all
+        # (2.21 live-verified; the 2.19-era shape ran the empty command
+        # through the shell instead) - while the empty LIST of `argv: []`
+        # reaches Popen([]), whose IndexError takes run_command's generic
+        # exception branch ("list index out of range"). The exception
+        # placeholder rides for the failed_when suppression flow.
+        if effective_args.nil?
+          result = PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "Argument 'args' to run_command must be list or string",
+            cmd: nil,
+            rc: 257
+          )
+          result.extra["exception"] = JSON::Any.new("(traceback unavailable)")
+          return with_executable_warning(result)
+        end
         if cmd_parts.empty?
           return with_executable_warning(
             PluginHelpers::RunCommandFailure.generic_failure("list index out of range", ""))
@@ -477,6 +497,24 @@ module Krikri
         # expansion Python's own expanduser does.
         command_name = expand_tilde(command_name)
         args = cmd_parts[1..]
+
+        # An EMPTY executable (`argv: ['']`, `cmd: "''"`) is a bare name
+        # whose execvpe PATH search stats every `dir/` candidate - each one
+        # is a directory, so every execve fails EACCES and glibc's
+        # seen_eacces fallback reports Permission denied (live-verified vs
+        # 2.21.6: `argv: ['']` fails "[Errno 13] Permission denied: b''"
+        # with `"cmd": "''"`). Crystal's posix_spawn reports that spawn as
+        # ENOENT instead, so the verdict is made here - the same pre-check
+        # class as the ENOEXEC probe below. A PATH of only empty components
+        # (one empty candidate, execve("") -> ENOENT, no seen_eacces) is
+        # the one spelling real reports as "No such file or directory".
+        if command_name.empty?
+          path_lookup = ((task_path_env = task_environment) && task_path_env["PATH"]?) || ENV["PATH"]?
+          errno = path_lookup.try(&.split(':').any? { |component| !component.empty? }) ? 13 : 2
+          return with_executable_warning(
+            PluginHelpers::RunCommandFailure.exec_failure("", errno,
+              PluginHelpers::RunCommandFailure.clean_args(cmd_parts)))
+        end
 
         # Process.new's `env:` sets the CHILD's environment, but the
         # executable lookup itself (execvp) searches the PARENT's PATH -

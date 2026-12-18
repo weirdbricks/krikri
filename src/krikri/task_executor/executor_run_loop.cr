@@ -3813,6 +3813,7 @@ module Krikri
       # non-batched ones. raw: with no `_raw_params` never reaches them:
       # real's raw action crashes/skips before any module-side validation
       # would run (see the helper's own comment).
+      substituted_params = drop_empty_free_form_command(task, substituted_params)
       substituted_params = raw_missing_command_params(task, substituted_params)
       if raw_skip = raw_check_mode_skip(task, resolve_task_check_mode(task, vars_context))
         return apply_batch_build_changed_failed_when(task, raw_skip, vars_context, host)
@@ -4981,6 +4982,7 @@ module Krikri
       # would run (see the helper's own comment). ActionBase.run also
       # refuses async for raw (it never sets _supports_async), and that
       # refusal fires BEFORE raw's own check-mode skip.
+      substituted_params = drop_empty_free_form_command(task, substituted_params)
       substituted_params = raw_missing_command_params(task, substituted_params)
       if RAW_MODULES.includes?(task.action_name || task.module_name) &&
          (async_error = raw_async_error(task, vars_context, task.action_name || "raw"))
@@ -5405,6 +5407,36 @@ module Krikri
       "This action (#{action_name}) does not support async."
     end
 
+    # real's mod_args → parse_kv run on a templated string task arg never
+    # creates the free-form command key when the string is EMPTY: parse_kv's
+    # raw_params list stays empty and `_raw_params` is never added (for the
+    # free-form command family krikri's wire name for that key is `cmd`).
+    # `command: ''` / `shell: ''` / `raw: ''` therefore carry NO command
+    # source into the module - real fails its required_one_of gate ("one of
+    # the following is required: _raw_params, cmd, argv"), and `argv:` beside
+    # such a value runs without any mutex complaint - while a mapping-form
+    # `cmd: ''` keeps its key and reaches run_command as the falsy args that
+    # raise the "Argument 'args' to run_command must be list or string"
+    # TypeError (live-verified vs 2.21.6). The decision must be made on the
+    # SUBSTITUTED value (a templated free-form rendering to '' drops the key
+    # in real at finalization, not parse time), and only for the string task
+    # form: a `cmd:` the sibling `args:` mapping supplied is a real dict-form
+    # key and survives (it is exactly the mapping-form case above).
+    # Public (not private) in the same spirit as the other spec-pinned
+    # helpers here.
+    def drop_empty_free_form_command(task : Task, params : Hash(String, String)) : Hash(String, String)
+      return params unless task.module_args_string_form?
+      dropped = false
+      result = params.dup
+      {"cmd", "_raw_params"}.each do |key|
+        next unless result[key]?.try(&.empty?)
+        next if task.args_supplied_keys.includes?(key)
+        result.delete(key)
+        dropped = true
+      end
+      dropped ? result : params
+    end
+
     # The executable-present half of raw:'s missing-`_raw_params` behavior:
     # real's raw action reads ONLY `_raw_params` and `executable` off the
     # task args and silently ignores every other parameter - `free_form:`
@@ -5425,7 +5457,12 @@ module Krikri
     # that shape is the crash gate's, not this helper's.
     private def raw_missing_command_params(task : Task, params : Hash(String, String)) : Hash(String, String)
       return params unless RAW_MODULES.includes?(task.action_name || task.module_name)
-      return params if task.module_args_string_form?
+      # A bare-string raw only skips this fill when its command SURVIVED
+      # drop_empty_free_form_command: `raw: ''` renders to an empty command
+      # real's parse_kv drops, leaving the same no-command-source shape the
+      # MAPPING form has - and with `executable:` that shape still RUNS
+      # (`<executable> -c ''`, issue #766), which is exactly this fill.
+      return params if task.module_args_string_form? && params.has_key?("cmd")
       return params if params.has_key?("_raw_params")
       return params unless (executable = params["executable"]?) && !executable.empty?
       kept = params.select { |key, _| key == "executable" || key.starts_with?("_ansible_") || key.starts_with?("__") }
@@ -5455,9 +5492,12 @@ module Krikri
       return nil if params.has_key?("_raw_params")
       # A bare-string raw (`raw: echo hi`) is real's _raw_params shape:
       # krikri stores the same command under `cmd` for the aliased shell
-      # plugin, and it must keep running - only the MAPPING form can leave
-      # `_raw_params` unset (see Task#module_args_string_form).
-      return nil if task.module_args_string_form?
+      # plugin, and it must keep running - only the MAPPING form (and a
+      # bare string whose empty command drop_empty_free_form_command
+      # removed, `raw: ''` - real's parse_kv creates no `_raw_params` for
+      # it either) can leave the command source unset (see
+      # Task#module_args_string_form).
+      return nil if task.module_args_string_form? && params.has_key?("cmd")
       if check_mode
         return JSON.parse({"skipped" => true, "failed" => false, "changed" => false}.to_json)
       end
