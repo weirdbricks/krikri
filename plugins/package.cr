@@ -1017,8 +1017,10 @@ module Krikri
       # "Operation aborted." (rc 1).
       return {pending: false, failure: nil} if probe[:exit_code] == 0
       output = probe[:stdout] + "\n" + probe[:stderr]
+      local_files = names.select { |pkg| local_rpm_file?(pkg) }
       unless gpg_validation_failure_msg(output, names) || depsolve_failure_msg(output) ||
              repo_metadata_failure_msg(output) || group_not_available_msg(output) ||
+             local_rpm_load_failure_result(output, local_files) ||
              download_failure_msg(output) || commandline_key_failure_msg(output) ||
              blanket_error_failure_msg(output) ||
              parse_dnf_install_failures(probe[:stdout], probe[:stderr])
@@ -1111,6 +1113,13 @@ module Krikri
           key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER
         )
       end
+      # An existing local .rpm file dnf cannot parse reaches ansible's
+      # dnf module as the remote-rpm wrap (see DnfInstallFailures);
+      # package: dispatches to that same module on an RPM host (issue #3030).
+      local_files = names.select { |pkg| local_rpm_file?(pkg) }
+      if failure = local_rpm_load_failure_result(install_result[:stdout] + "\n" + install_result[:stderr], local_files)
+        return failure
+      end
       # A failed transaction test names the conflicting files rather than
       # a missing spec, and ansible reports libdnf's own error text once,
       # with neither the CLI's "Error: " prefix nor the compound's second
@@ -1160,7 +1169,7 @@ module Krikri
         # Only output none of those classes claims keeps that raw dump as
         # the terminal fallback.
         if last_resort = last_resort_failure_result(
-             install_result[:stdout] + "\n" + install_result[:stderr], install_result[:exit_code], ->{ dnf_transaction_probe_results(names) })
+             install_result[:stdout] + "\n" + install_result[:stderr], install_result[:exit_code], -> { dnf_transaction_probe_results(names) })
           return last_resort
         end
         PluginResult.new(

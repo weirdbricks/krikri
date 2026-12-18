@@ -1863,3 +1863,59 @@ describe "dnf blanket Error line - ansible's blanket shape (issue 3028)" do
     end
   end
 end
+
+# Issue #3030 (robertdebock.atom): an existing local .rpm file that dnf
+# cannot parse (the role's get_url left a non-RPM file at /tmp) is routed
+# by ansible's dnf module through base.add_remote_rpms, whose except wraps
+# libdnf's "Could not open: <path>" as "Error occurred attempting remote
+# rpm operation: <e>" with results=[] and rc=1. The plugin's readability
+# pre-check only caught a MISSING file, so the CLI's "Can not load RPM
+# file"/"Could not open" output fell through to the raw failures dump.
+describe "dnf existing unparseable local rpm - remote-rpm wrap (issue 3030)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
+  it "reports the CLI's unloadable file with the remote-rpm wrap" do
+    rpm_file = File.join(PluginSpecHelper.tmp_path("invalid-local-rpm"), "atom.x86_64.rpm")
+    Dir.mkdir_p(File.dirname(rpm_file))
+    File.write(rpm_file, "<html>not an rpm package</html>\n")
+    stderr = "Can not load RPM file: #{rpm_file}.\n" \
+             "Could not open: #{rpm_file}\n" \
+             "Last metadata expiration check: 0:05:04 ago on Fri Dec 18 08:13:59 2026.\n"
+
+    with_failing_dnf_shim("", stderr) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => rpm_file, "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Error occurred attempting remote rpm operation: Could not open: #{rpm_file}")
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+
+  it "reports the same wrap through package: use dnf" do
+    rpm_file = File.join(PluginSpecHelper.tmp_path("invalid-local-rpm-package"), "atom.x86_64.rpm")
+    Dir.mkdir_p(File.dirname(rpm_file))
+    File.write(rpm_file, "<html>not an rpm package</html>\n")
+    stderr = "Can not load RPM file: #{rpm_file}.\n" \
+             "Could not open: #{rpm_file}\n" \
+             "Last metadata expiration check: 0:05:04 ago on Fri Dec 18 08:13:59 2026.\n"
+
+    with_failing_dnf_shim("", stderr) do
+      result = PluginSpecHelper.run("package",
+        {"name" => rpm_file, "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Error occurred attempting remote rpm operation: Could not open: #{rpm_file}")
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+end

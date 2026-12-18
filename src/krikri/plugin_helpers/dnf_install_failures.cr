@@ -280,6 +280,43 @@ module Krikri
         block.join
       end
 
+      # Ansible's dnf module routes every local/remote .rpm FILE through
+      # libdnf's add_remote_rpms (_embed/dnf.py _install_remote_rpms),
+      # whose except wraps ANY failure as "Error occurred attempting
+      # remote rpm operation: <e>" with results=[] and rc=1. A file that
+      # is not there is caught before the CLI runs (see
+      # RpmPackage#file_spec_missing?), but an existing file libdnf
+      # cannot parse fails in the CLI with "Can not load RPM file: <path>."
+      # and "Could not open: <path>" - the same libdnf error wrapped by
+      # the module (robertdebock.atom, issue #3030). Both emitters build
+      # the wrap here so its shape cannot drift between them.
+      def remote_rpm_failure_result(path : String) : PluginResult
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "Error occurred attempting remote rpm operation: Could not open: #{path}",
+          include_empty_msg: true,
+          results: [] of String,
+          rc: 1,
+          key_order: %w[changed msg rc failed]
+        )
+      end
+
+      def local_rpm_load_failure_result(output : String, file_specs : Array(String)) : PluginResult?
+        paths = file_specs.map { |spec| spec.strip.lchop("file://") }.reject(&.empty?)
+        output.each_line do |raw|
+          stripped = raw.strip
+          candidate = if match = stripped.match(/\ACould not open: (.+)\z/)
+                        match[1].strip
+                      elsif match = stripped.match(/\ACan not load RPM file: (.+?)\.?\z/)
+                        match[1].strip
+                      end
+          next unless candidate
+          return remote_rpm_failure_result(candidate) if paths.includes?(candidate)
+        end
+        nil
+      end
+
       # The registered result for that failure, matching the same embedded
       # script's blanket handler: results [], rc 1 and NO failures key
       # (its dict carries `failures: []`, which the module wrapper only

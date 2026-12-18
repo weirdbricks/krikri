@@ -1,0 +1,11 @@
+#!/bin/sh
+path=""
+for arg in "$@"; do
+  path="$arg"
+done
+cat <<KRIKRI_FAKE_DNF_STDERR >&2
+Can not load RPM file: $path.
+Could not open: $path
+Last metadata expiration check: 0:05:04 ago on Fri Dec 18 08:13:59 2026.
+KRIKRI_FAKE_DNF_STDERR
+exit 1
