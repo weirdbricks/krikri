@@ -900,10 +900,12 @@ module Krikri
           # PyRandom semantics for both integer and string seeds, so the
           # deterministic register:'d password value is identical to
           # ansible-playbook's.
-          positional, kwargs = split_positional_and_kwargs(filter_args, ["seed"])
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["seed", "start", "step"])
           args = positional.map(&.to_json)
-          if seed = kwargs["seed"]?
-            args << "seed=#{seed.to_json}"
+          ["start", "step", "seed"].each do |name|
+            if kwarg = kwargs[name]?
+              args << "#{name}=#{kwarg.to_json}"
+            end
           end
           result = KrikriJinja.evaluate_expression(
             "__value__ | random(#{args.join(", ")})", {"__value__" => value},

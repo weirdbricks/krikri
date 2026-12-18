@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "big"
 require "../../src/krikri/variable_substitutor"
 require "../../src/krikri/variable_substitutor/filter_engine"
 require "../../src/krikri/krikri_jinja_filters"
@@ -530,5 +531,30 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       .must_equal(%(["v2.1.0", "v2.9.0", "v2.10.0"]))
     render("{{ ['1.2', '1.10', '1.9'] | version_sort(reverse=True) | to_json }}")
       .must_equal(%(["1.10", "1.9", "1.2"]))
+  end
+
+  # issue #3040: ansible.builtin.random accepts Python ints wider than Int64
+  # and reports its own sequence/range failures.
+  it "random handles Python ints wider than Int64 like ansible" do
+    wide = "9999999999999999999999"
+    render("{{ n | random(seed=1) }}", {"n" => JSON::Any.new(Krikri.bigint_sentinel(wide))})
+      .must_equal("1194680775655620165168")
+    render("{{ 9999999999999999999999 | random(seed=1) }}").must_equal("1194680775655620165168")
+    render("{{ '9999999999999999999999' | int | random(seed=1) }}").must_equal("1194680775655620165168")
+    render("{{ 100000000000000000000 | random(5, 9999999999999999999999, seed=1) }}").must_equal("5")
+    unpicked = render("{{ n | random }}", {"n" => JSON::Any.new(Krikri.bigint_sentinel(wide))})
+    expect(unpicked.matches?(/\A\d+\z/)).must_equal(true)
+    expect(BigInt.new(unpicked) < BigInt.new(wide)).must_equal(true)
+  end
+
+  it "random matches ansible's plugin failure wording" do
+    {"{{ 3.5 | random }}"             => "random can only be used on sequences and integers",
+     "{{ none | random }}"            => "random can only be used on sequences and integers",
+     "{{ [1, 2] | random(start=1) }}" => "start and step can only be used with integer values",
+     "{{ -5 | random }}"              => "empty range in randrange(0, -5)",
+     "{{ [] | random(seed=1) }}"      => "Cannot choose from an empty sequence"}.each do |tpl, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(tpl) }
+      ex.message.to_s.must_include("The filter plugin 'ansible.builtin.random' failed: #{detail}")
+    end
   end
 end
