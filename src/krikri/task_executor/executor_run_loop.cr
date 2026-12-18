@@ -2951,7 +2951,10 @@ module Krikri
       group_registers = Set(String).new
       # Index of the first member that cannot share this round trip: its
       # args (or one of its keywords) would be finalized against variables a
-      # member of this run has not written yet.
+      # member of this run has not written yet, or its effective connection
+      # fingerprint differs from the shared round trip's (which must then
+      # stop before it, or the member would run ahead of the members before
+      # it - see the fingerprint-mismatch branch below).
       deferred_at : Int32? = nil
 
       group.each_with_index do |task, group_index|
@@ -3111,26 +3114,65 @@ module Krikri
           member_conn = ConnectionSettings.resolve(host, vars_context)
           if first = first_step_conn
             if member_conn.fingerprint != first.fingerprint
-              # A member whose effective connection differs from the
-              # group's first step cannot share the round trip: run it
-              # through the exact solo path instead (execute_task_once
-              # applies changed_when:/failed_when: like the batch path
-              # does after interpretation), and cache its result here -
-              # the task-major consumer reads this cache either way.
-              # Its when: was already checked above and passed; the
-              # re-check inside execute_task_once re-passes on identical
-              # vars without any counter effect.
-              if result = execute_task_once(task, host, vars_context, shared: member_substitutor)
-                cache[task] = {result, vars_context}
-                # Mirror the JSON::Any branch's halting: a failed (and not
-                # ignored) detour member stops later members of the group
-                # exactly as a failed batch step would have.
-                failed = result["failed"]?.try(&.as_bool) || false
-                halted = true if failed && !resolve_failure_ignore_errors(task, result, vars_context)
-              else
-                cache[task] = {nil, vars_context}
+              if task == trigger_task
+                # The consumer reads THIS member's result the moment this
+                # call returns, so a re-queued run would come too late - the
+                # trigger keeps the solo path. This is the exotic shape where
+                # the consumer reached a mid-group member before the group's
+                # own first member; its out-of-order run is the pre-existing
+                # behaviour there and is left alone.
+                #
+                # A member whose effective connection differs from the
+                # group's first step cannot share the round trip: run it
+                # through the exact solo path instead (execute_task_once
+                # applies changed_when:/failed_when: like the batch path
+                # does after interpretation), and cache its result here -
+                # the task-major consumer reads this cache either way.
+                # Its when: was already checked above and passed; the
+                # re-check inside execute_task_once re-passes on identical
+                # vars without any counter effect.
+                if result = execute_task_once(task, host, vars_context, shared: member_substitutor)
+                  cache[task] = {result, vars_context}
+                  # Mirror the JSON::Any branch's halting: a failed (and not
+                  # ignored) detour member stops later members of the group
+                  # exactly as a failed batch step would have.
+                  failed = result["failed"]?.try(&.as_bool) || false
+                  halted = true if failed && !resolve_failure_ignore_errors(task, result, vars_context)
+                else
+                  cache[task] = {nil, vars_context}
+                end
+                next
               end
-              next
+              # A member whose effective connection differs from the group's
+              # first step cannot share the round trip - and it must not run
+              # out of order either. Running it solo HERE (at batch-build
+              # time) put it ahead of every earlier member's own step, whose
+              # round trip had not run yet, and ahead of an earlier member's
+              # deferred argspec-violation stamp (see
+              # defer_interpreter_discovery_stamp): real runs members in task
+              # order, so a clean early run of THIS member persisted
+              # interpreter discovery and made an earlier member's pending
+              # stamp print the plain shape where real stamps it (and made
+              # this member itself stamp where an earlier clean member's run
+              # had already persisted - real prints plain). Treat it exactly
+              # like the register-deferral above: stop this run here and
+              # re-queue the member with the rest of the tail as their own
+              # group, which the task-major loop runs when it reaches them -
+              # by then the members above have run and left behind exactly
+              # the discovery state real would have. The re-queued member
+              # anchors the new group's connection, so its own neighbors
+              # with the same fingerprint still share one round trip, and a
+              # failing member halts the host through the ordinary consumer
+              # path (no cache entry, @halted_hosts guard).
+              deferred_at = group_index
+              # This member's captured window belongs to its re-queued run's
+              # own build - drop the stored copy, which that build re-captures
+              # exactly as the register-deferral path drops its own.
+              if host_warnings = @batch_captured_warnings[host.name]?
+                host_warnings.delete(task)
+                @batch_captured_warnings.delete(host.name) if host_warnings.empty?
+              end
+              break
             end
           else
             first_step_conn = member_conn
@@ -3141,7 +3183,8 @@ module Krikri
         end
       end
 
-      # The deferred member and everything after it get their own grouping,
+      # The deferred member (a register-deferred or fingerprint-split one)
+      # and everything after it get their own grouping,
       # which the task-major loop then runs when it reaches them - by then
       # the members above have been consumed, so their registers are in the
       # host's vars and the deferred member renders exactly as ansible

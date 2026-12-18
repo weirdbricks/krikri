@@ -1227,7 +1227,62 @@ module Krikri
       interpreter, found_any = FactsGatherer.discover_python_interpreter
       warnings, display_warnings = FactsGatherer.discovery_warning_messages(host.name, interpreter, found_any, silent)
       @interpreter_discovery_done << key if stamp_fact && persist
+      record_discovery_in_loop_task_vars(task, interpreter) if stamp_fact
       {interpreter, warnings, display_warnings}
+    end
+
+    # The loop-pass half of real's shared-task_vars discovery write
+    # (action/__init__.py's `_configure_module`:
+    # `task_vars['ansible_facts'][discovered_key] = self._discovered_interpreter`).
+    # Real's worker shares ONE task_vars dict across a loop's items - 2.21's
+    # TaskContext.start_loop shallow-copies _base_task_vars per item ("isolate
+    # changes to task vars between loop items": top-level keys isolate, the
+    # nested `ansible_facts` dict stays shared) - so the first item's
+    # discovery satisfies every later item's _get_shebang gate and ONLY that
+    # item's result carries the fact (live-verified vs 2.21.6: `command:
+    # /nonexistent/x` over `loop: [a, b]` stamps item a and prints item b
+    # plain; a looped module-argspec rejection behaves the same). Krikri
+    # computed each item's stamp against a context that never saw the earlier
+    # items' write - and a failure's non-persisting discovery (#2684) kept
+    # the done-flag from ever setting - so every item re-stamped.
+    #
+    # Only a NON-delegated run gets the write: real's gate reads the
+    # delegated vars namespace for a delegated run
+    # (`_configure_module`'s `use_vars = task_vars['ansible_delegated_vars']
+    # [delegate_to]`), which `get_delegated_vars_and_hostname` rebuilds per
+    # loop item - so a delegated item never rides an earlier item's discovery
+    # and EVERY delegated item re-discovers (live-verified vs 2.21.6: a
+    # `delegate_to:`/`delegate_facts: true` loop stamps its fact on both
+    # items). Written ONLY into the running loop pass's own shared namespace
+    # (@loop_task_vars_facts, see #begin_loop_task_vars_facts): a plain
+    # task's vars_context aliases #facts_dict_for's per-host dict, and a
+    # FAILED task's discovery must never persist into that (it would silence
+    # the re-stamp of the next task, where real re-discovers - #2684).
+    private def record_discovery_in_loop_task_vars(task : Task, interpreter : String) : Nil
+      return if task.delegate_to
+      return unless shared = @loop_task_vars_facts
+      return unless shared[0].same?(task)
+      shared[1]["discovered_interpreter_python"] = JSON::Any.new(interpreter)
+    end
+
+    # Registers one loop pass's shared task-vars `ansible_facts` namespace -
+    # a COPY of the base context's facts dict (never #facts_dict_for's cached
+    # per-host dict, whose in-place mutation would persist across tasks) that
+    # every item's vars_context then references by that same entry. The copy
+    # is what makes the stamp-once write (#record_discovery_in_loop_task_vars)
+    # and the _get_shebang-shaped gate above see each other across items while
+    # keeping the per-host dict clean. Returns the previous registration for
+    # #end_loop_task_vars_facts to restore - a loop pass can nest (a looped
+    # include_tasks: whose items run included tasks, themselves looped).
+    private def begin_loop_task_vars_facts(task : Task, base_vars_context : Hash(String, JSON::Any)) : {Hash(String, JSON::Any), {Task, Hash(String, JSON::Any)}?}
+      previous = @loop_task_vars_facts
+      facts = (base_vars_context["ansible_facts"]?.try(&.as_h?) || Hash(String, JSON::Any).new).dup
+      @loop_task_vars_facts = {task, facts}
+      {facts, previous}
+    end
+
+    private def end_loop_task_vars_facts(previous : {Task, Hash(String, JSON::Any)}?) : Nil
+      @loop_task_vars_facts = previous
     end
 
     private def interpreter_discovery_key(host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any)) : String?

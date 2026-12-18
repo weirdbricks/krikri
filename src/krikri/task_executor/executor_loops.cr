@@ -2702,10 +2702,18 @@ module Krikri
       label_base_context = task.loop_label ? (base_vars_context || build_vars_context(task, host)) : nil
       batched = loop_batch_eligible?(task, host, exec_host, base_vars_context)
       item_results = Array(JSON::Any?).new(rendered_items.size, nil)
+      # One shared task-vars `ansible_facts` namespace for the whole pass (see
+      # #begin_loop_task_vars_facts): real's worker shares one task_vars dict
+      # across a loop's items, and the action plugin's discovery write lands
+      # in that shared dict - so the first item's interpreter discovery
+      # satisfies every later item's _get_shebang gate and only the first
+      # item's result stamps the fact (issue #3029). Every item's
+      # vars_context references this one namespace.
+      loop_facts, loop_facts_prev = begin_loop_task_vars_facts(task, base_vars_context)
       ResultDisplay.begin_task_deprecation_capture if batched
       begin
         if batched
-          item_results = execute_looped_task_batched(task, host, base_vars_context, rendered_items, skipped_items, tagged_item_paths, item_deprecation_ranges)
+          item_results = execute_looped_task_batched(task, host, base_vars_context, rendered_items, skipped_items, tagged_item_paths, item_deprecation_ranges, loop_facts)
         else
           # A running (not re-dup'd-from-base) vars_context
           # carries each iteration's ansible_facts forward
@@ -2717,6 +2725,11 @@ module Krikri
           # iteration N-1's accumulated list, not the loop's
           # starting value every time.
           running_vars_context = base_vars_context.dup
+          # The pass's shared `ansible_facts` namespace replaces the base
+          # dict snapshot every item inherits (see above) - the per-item
+          # dups below all reference this same namespace, so the stamp-once
+          # discovery write reaches them all.
+          running_vars_context["ansible_facts"] = JSON::Any.new(loop_facts)
           # set_fact names THIS loop has already written (see the
           # per-item ansible_facts merge below) - they outrank the
           # task's own vars: for every later iteration even though
@@ -2949,6 +2962,7 @@ module Krikri
         raise ex
       ensure
         VarSubstitutor.pop_loop_item_fact_state
+        end_loop_task_vars_facts(loop_facts_prev)
         item_deprecations.concat(ResultDisplay.take_task_deprecation_capture)
       end
 
@@ -3101,6 +3115,7 @@ module Krikri
       skipped_items : Hash(Int32, SkippedLoopItem),
       tagged_item_paths : Array(Array(Array(String))),
       item_deprecation_ranges : Array(Tuple(Int32, Int32)?),
+      loop_facts : Hash(String, JSON::Any),
     ) : Array(JSON::Any?)
       item_results = Array(JSON::Any?).new(loop_items.size, nil)
       item_contexts = Hash(Int32, Hash(String, JSON::Any)).new
@@ -3157,6 +3172,13 @@ module Krikri
         rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
           raise WhenEvaluationError.new(ex.message)
         end
+        # The pass's shared `ansible_facts` namespace (see
+        # #begin_loop_task_vars_facts) replaces the base snapshot this item's
+        # dup inherited - every item references the one namespace real's
+        # shared task_vars dict represents, so the first item's stamp-once
+        # discovery write (#record_discovery_in_loop_task_vars) gates every
+        # later item's stamp in the ordered result walk below.
+        vars_context["ansible_facts"] = JSON::Any.new(loop_facts)
         item_contexts[idx] = vars_context
 
         # Per item, not per call: each iteration builds its own context
