@@ -623,4 +623,16 @@ describe "systemd plugin - unit that systemd does not know" do
     }, env: {"PATH" => "#{bin_dir}:#{ENV["PATH"]? || "/usr/bin:/bin"}"})
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
   end
+
+  it "rejects glob metacharacters in the unit name before probing systemctl" do
+    # systemd_service.py's own guard runs before get_bin_path/systemctl; the
+    # service module's systemd dispatch shares it.
+    result = systemd_run({
+      "name"  => "[] + [ 'varnish' ]",
+      "state" => "restarted",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].to_s.must_equal(
+      "This module does not currently support using glob patterns, found '[' in service name: [] + [ 'varnish' ]")
+  end
 end

@@ -1,0 +1,12 @@
+# Issue #3037: the service action plugin dispatches to the systemd module
+# on a systemd host, and that module rejects glob metacharacters in the
+# unit name before running any systemctl command.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: restart varnish
+      service:
+        name: "{{ item }}"
+        state: restarted
+      with_items:
+        - "[] + [ 'varnish' ]"

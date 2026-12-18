@@ -4,6 +4,7 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/systemd_enabled_state"
 require "../src/krikri/plugin_helpers/systemd_cli_flags"
+require "../src/krikri/plugin_helpers/systemd_glob_pattern"
 require "../src/krikri/plugin_helpers/systemd_unit_found"
 
 module Krikri
@@ -178,6 +179,14 @@ module Krikri
            "masked"  => ["name"],
          })
         return PluginResult.new(changed: false, failed: true, msg: msg)
+      end
+
+      # systemd_service.py rejects glob characters in the unit name before
+      # running any systemctl command (or even resolving the binary), so the
+      # message wins over a missing-unit failure. An explicitly-null name is
+      # skipped the same way real's `if unit is not None` does.
+      if param_given?("name") && (glob_msg = SystemdGlobPattern.rejection_message(name.to_s))
+        return PluginResult.new(changed: false, failed: true, msg: glob_msg)
       end
 
       changed = false
