@@ -1,0 +1,17 @@
+
+PLAY [local] *******************************************************************
+
+TASK [restart varnish] *********************************************************
+[ERROR]: Task failed: Module failed: This module does not currently support using glob patterns, found '[' in service name: [] + [ 'varnish' ]
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - name: restart varnish
+        ^ column 7
+
+failed: [localhost] (item=[] + [ 'varnish' ]) => {"ansible_loop_var": "item", "changed": false, "item": "[] + [ 'varnish' ]", "msg": "This module does not currently support using glob patterns, found '[' in service name: [] + [ 'varnish' ]"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

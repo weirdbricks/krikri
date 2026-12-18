@@ -4,6 +4,7 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/service_mgr_fact"
 require "../src/krikri/plugin_helpers/systemd_enabled_state"
+require "../src/krikri/plugin_helpers/systemd_glob_pattern"
 
 module Krikri
   # Service Plugin - Manage system services
@@ -685,6 +686,13 @@ module Krikri
     # decisions, so this does the same - one `systemctl show` instead of
     # one per branch.
     private def use_systemd(name : String) : String?
+      # The service action plugin dispatches to the systemd module on a
+      # systemd host, and that module rejects glob metacharacters in the
+      # unit name before any daemon-reload or systemctl probe.
+      if glob_msg = SystemdGlobPattern.rejection_message(name)
+        return glob_msg
+      end
+
       @manager = Manager::Systemd
       cmd = @tools["systemctl"]? || "systemctl"
       @svc_cmd = cmd
