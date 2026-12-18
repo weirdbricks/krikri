@@ -146,21 +146,6 @@ module Krikri
         )
       end
 
-      # Same explicit-null shape as command.cr's branch (shell IS
-      # command.py with _uses_shell=True - the same run_command TypeError,
-      # rc 257, cmd kept null, no stdout/stderr keys; 2.21 live-verified).
-      if (explicit_null_param?("cmd") || explicit_null_param?("_raw_params")) && !argv
-        result = PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Argument 'args' to run_command must be list or string",
-          cmd: nil,
-          rc: 257
-        )
-        result.extra["exception"] = JSON::Any.new("(traceback unavailable)")
-        return result
-      end
-
       # Bool-typed params: AnsibleModule type-converts them at module
       # setup, after the required-args gate above - now via the shared
       # BasePlugin#validate_bool_params! (see its block comment).
@@ -180,6 +165,41 @@ module Krikri
       # never whitespace-splits an element - that's the whole point of
       # argv: over cmd:/free-form.
       argv_parts = argv.try { |raw| parse_argv_list(raw) }
+
+      # real command.py's args resolution, verbatim (post-validation):
+      #   args = module.params['_raw_params'] or module.params['cmd']
+      #   args = args or argv          # (the `if not shell and args`
+      #                                #  shlex split never runs for shell)
+      #   r['cmd'] = args
+      # Every falsy step matters: an explicit-null (the wire demotes YAML
+      # `cmd:` to "") or EMPTY source falls through to the argv list, and
+      # a whitespace-only source stays TRUTHY here (there is no shlex
+      # split for shell) and runs `sh -c '   '` - only the empty source
+      # with no argv: resolves to None, which run_command raises its
+      # "Argument 'args' to run_command must be list or string" TypeError
+      # for (rc 257, cmd kept null on the wire; live-verified vs 2.21.6).
+      # That shape is emitted at the run_command call site below (after
+      # chdir:/creates:/removes:/check mode, exactly where real's
+      # run_command raises it), not here.
+      raw_source = @params["_raw_params"]?
+      source = (raw_source && !raw_source.empty?) ? raw_source : @params["cmd"]?
+      # A raw: dispatch through this plugin has NO run_command TypeError to
+      # raise - raw.py is an action plugin with no module side and hands the
+      # command text straight to the connection - so the empty `_raw_params`
+      # raw_missing_command_params filled for a no-command-source raw with
+      # `executable:` (issue #766) is the EMPTY COMMAND `<executable> -c ''`
+      # runs, not a falsy-args failure. The executor's crash gate has
+      # already failed the executable-less cases (issue #765) before this
+      # plugin ever runs.
+      raw_dispatch = true?(@params["_ansible_raw_dispatch"]?) ||
+                     (@params["_module_name"]? || "ansible.builtin.shell").split(".").last == "raw"
+      effective_args = (source && !source.empty?) ? source : (raw_dispatch ? "" : argv_parts)
+      # Ansible reports the result's `cmd` key as r['cmd'] = args: the raw
+      # command STRING (the pre-chdir form) for a string source, the argv
+      # LIST for argv:, null when the args chain above resolved to None -
+      # never the joined/quoted text the shell actually runs and not the
+      # `cd X && ...` prefixed form either.
+      reported_cmd = effective_args
 
       # Check creates parameter (idempotency). `path_or_glob_exists?`
       # (not the old `remote_file_exists?`, which - literal-only and
@@ -223,7 +243,7 @@ module Krikri
             changed: false,
             failed: false,
             msg: skip_msg,
-            cmd: cmd,
+            cmd: reported_cmd,
             rc: 0,
             stdout: skipped_stdout,
             stdout_lines: [skipped_stdout],
@@ -248,7 +268,7 @@ module Krikri
             changed: false,
             failed: false,
             msg: skip_msg,
-            cmd: cmd,
+            cmd: reported_cmd,
             rc: 0,
             stdout: skipped_stdout,
             stdout_lines: [skipped_stdout],
@@ -262,11 +282,13 @@ module Krikri
         end
       end
 
-      # Ansible's shell module reports the result's `cmd` key as the raw
-      # command string (the pre-chdir form), not the argv list command
-      # uses and not the `cd X && ...` prefixed form the shell actually
-      # runs - needed here already by the chdir: failure below.
-      command_string = argv_parts ? argv_parts.map { |arg| shell_single_quote(arg) }.join(" ") : cmd.to_s
+      # The command text the shell actually interprets (pre-chdir): the
+      # argv: form is shlex-quoted element-wise and joined (see above), a
+      # string source is passed through verbatim. The result's `cmd` key
+      # is NOT this text - that is r['cmd'] = args (reported_cmd above) -
+      # but the chdir: failure and the spawn below need the actual shell
+      # text here already.
+      command_string = effective_args.is_a?(Array(String)) ? effective_args.map { |arg| shell_single_quote(arg) }.join(" ") : effective_args.to_s
 
       # real command.py os.chdir()s BEFORE its check-mode branch, so a
       # missing chdir: fails the task even under --check. Live-verified
@@ -282,7 +304,7 @@ module Krikri
           failed: true,
           msg: "Unable to change directory before execution.",
           _ansible_error_detail: chdir_error_detail(expand_tilde(chdir)),
-          cmd: command_string,
+          cmd: reported_cmd,
           stdout: "",
           stdout_lines: [] of String,
           stderr: "",
@@ -323,7 +345,7 @@ module Krikri
             changed: true,
             failed: false,
             msg: "Command would have run if not in check mode",
-            cmd: cmd,
+            cmd: reported_cmd,
             rc: 0,
             stdout: "",
             stdout_lines: [] of String,
@@ -340,7 +362,7 @@ module Krikri
           failed: false,
           msg: "Command would have run if not in check mode",
           skipped: true,
-          cmd: cmd,
+          cmd: reported_cmd,
           rc: 0,
           stdout: "",
           stdout_lines: [] of String,
@@ -351,6 +373,26 @@ module Krikri
           delta: nil,
           key_order: SUCCESS_KEY_ORDER
         )
+      end
+
+      # real's run_command raises the no-run args shape HERE (after the
+      # chdir:/creates:/removes:/check-mode gates - command.py only calls
+      # it at this point): the args chain resolved to None (an empty
+      # `cmd:`/free-form source with no argv:) raises TypeError("Argument
+      # 'args' to run_command must be list or string") - fail_json rc 257
+      # with cmd kept null on the wire and no stdout/stderr keys at all
+      # (2.21 live-verified). The exception placeholder rides for the
+      # failed_when suppression flow.
+      if effective_args.nil?
+        result = PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "Argument 'args' to run_command must be list or string",
+          cmd: nil,
+          rc: 257
+        )
+        result.extra["exception"] = JSON::Any.new("(traceback unavailable)")
+        return result
       end
 
       # Get optional parameters
@@ -596,7 +638,7 @@ module Krikri
         # so the invoked name decides which text ships.
         msg: result[:exit_code] == 0 ? "" : non_zero_rc_msg,
         include_empty_msg: true,
-        cmd: command_string,
+        cmd: reported_cmd,
         stdout: final_stdout,
         stdout_lines: PluginHelpers::AnsibleSplitlines.split(final_stdout),
         stderr: final_stderr,

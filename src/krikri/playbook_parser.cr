@@ -12743,7 +12743,12 @@ module Krikri
         # split_args path as playbook task free-form strings in
         # Ansible, so the line-continuation strip applies here too.
         cmd, special = extract_command_special_params(strip_line_continuation_tokens(raw_args))
-        params["cmd"] = cmd
+        # Same empty-free-form rule as TaskExecutor.drop_empty_free_form_
+        # command (which the ad-hoc Task never reaches - only raw: marks
+        # module_args_string_form): real's parse_kv adds no command key
+        # when the string is empty (`-m command -a 'creates=/x'`), so the
+        # required_one_of gate sees no command source at all.
+        params["cmd"] = cmd unless cmd.empty?
         special.each { |key, value| params[key] = value }
       else
         # Same "_raw_params" rule as the playbook-task string branch of
