@@ -1927,6 +1927,13 @@ playbook.plays.each_with_index do |play, _play_index|
       # (live-verified vs 2.21.6, issue #1454).
       STDERR.print ex.render
       exit 1
+    rescue ex : Krikri::TaskExecutor::StrategyOmitFatalError
+      # `run_once:`/`any_errors_fatal:` templated by the linear strategy
+      # resolving to omit is an uncaught AnsibleValueOmittedError: the
+      # [ERROR] block goes to STDERR and the run ends with rc=1, no fatal:
+      # line and no PLAY RECAP (live-verified vs 2.21.6).
+      STDERR.print ex.render
+      exit 1
     rescue ex : Krikri::TaskExecutor::BypassHostLoopFatalError
       # free/host_pinned refuses a pause:/add_host: task as it dequeues it
       # (it bypasses the host loop real's strategy relies on). That is a

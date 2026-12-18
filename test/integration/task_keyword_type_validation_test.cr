@@ -211,3 +211,142 @@ describe "task keyword value type validation" do
     output.must_include(%("msg": "COLLECTIONS-UNKNOWN-RAN"))
   end
 end
+
+private def run_keyword_omit_playbook(name : String, yaml : String) : {Process::Status, String}
+  playbook = File.tempname(name, ".yml")
+  File.write(playbook, yaml)
+  output = IO::Memory.new
+  status = Process.run(BINARY, ["-c", "local", "-i", INVENTORY, playbook], output: output, error: output)
+  {status, output.to_s}
+ensure
+  File.delete(playbook) if playbook && File.exists?(playbook)
+end
+
+describe "templated task keywords resolving to omit (issue #3024)" do
+  it "runs a task whose become keywords resolve to omit" do
+    status, output = run_keyword_omit_playbook("keyword-omit-become", <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars: {podman_rootless: false, podman_user_account: podman}
+        tasks:
+          - name: Ensure Podman services
+            ansible.builtin.debug: {msg: "{{ service }}"}
+            become: "{{ (podman_rootless) | ternary(true, omit) }}"
+            become_user: "{{ (podman_rootless) | ternary(podman_user_account, omit) }}"
+            loop: [podman.socket, podman-auto-update.timer]
+            loop_control: {loop_var: service}
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_include(%("msg": "podman.socket"))
+    output.must_include(%("msg": "podman-auto-update.timer"))
+    output.wont_include("__crystal_ansible_omit__")
+  end
+
+  it "resets check_mode, diff, timeout and port to their defaults when templated to omit" do
+    status, output = run_keyword_omit_playbook("keyword-omit-bool-int", <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Omitted keywords
+            ansible.builtin.debug: {msg: hi}
+            check_mode: "{{ (false) | ternary(true, omit) }}"
+            diff: "{{ (false) | ternary(true, omit) }}"
+            timeout: "{{ (false) | ternary(5, omit) }}"
+            port: "{{ (false) | ternary(2222, omit) }}"
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_include(%("msg": "hi"))
+    output.wont_include("__crystal_ansible_omit__")
+  end
+
+  it "fails the run on a templated run_once or any_errors_fatal resolving to omit" do
+    status, output = run_keyword_omit_playbook("keyword-omit-run-once", <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Omitted run_once
+            ansible.builtin.debug: {msg: RUN-ONCE-RAN}
+            run_once: "{{ (false) | ternary(true, omit) }}"
+      YAML
+
+    status.exit_code.must_equal(1, output)
+    output.must_include("[ERROR]: A template was resolved to an Omit scalar.")
+    output.must_include("Callers must be prepared to handle this value.")
+    output.wont_include(%("msg": "RUN-ONCE-RAN"))
+    output.wont_include("PLAY RECAP")
+
+    status, output = run_keyword_omit_playbook("keyword-omit-any-errors-fatal", <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Omitted any_errors_fatal
+            ansible.builtin.debug: {msg: ANY-ERRORS-RAN}
+            any_errors_fatal: "{{ (false) | ternary(true, omit) }}"
+      YAML
+
+    status.exit_code.must_equal(1, output)
+    output.must_include("TASK [Omitted any_errors_fatal]")
+    output.must_include("[ERROR]: A template was resolved to an Omit scalar.")
+    output.wont_include(%("msg": "ANY-ERRORS-RAN"))
+    output.wont_include("PLAY RECAP")
+  end
+
+  it "reports throttle omit as the wrapped Omit-scalar conversion failure" do
+    status, output = run_keyword_omit_playbook("keyword-omit-throttle", <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Omitted throttle
+            ansible.builtin.debug: {msg: THROTTLE-RAN}
+            throttle: "{{ (false) | ternary(1, omit) }}"
+      YAML
+
+    status.exit_code.must_equal(1, output)
+    output.must_include("Failed to convert the throttle value to an integer: A template was resolved to an Omit scalar.")
+    output.must_include("<<< caused by >>>")
+    output.wont_include("__crystal_ansible_omit__")
+  end
+
+  it "ignores a failure when ignore_errors inherits true from the play across an omit template" do
+    status, output = run_keyword_omit_playbook("keyword-omit-ignore-errors", <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        ignore_errors: true
+        tasks:
+          - name: Omitted ignore_errors
+            ansible.builtin.debug: {msg: hi}
+            ignore_errors: "{{ (false) | ternary(true, omit) }}"
+            failed_when: true
+          - name: After
+            ansible.builtin.debug: {msg: after}
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_include("...ignoring")
+    output.must_include(%("msg": "after"))
+  end
+
+  it "masks output when no_log inherits true from the play across an omit template" do
+    status, output = run_keyword_omit_playbook("keyword-omit-no-log", <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        no_log: true
+        tasks:
+          - name: Omitted no_log
+            ansible.builtin.debug: {msg: SECRETVALUE}
+            no_log: "{{ (false) | ternary(true, omit) }}"
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.wont_include("SECRETVALUE")
+  end
+end
