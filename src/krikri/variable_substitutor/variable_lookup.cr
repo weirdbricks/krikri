@@ -487,7 +487,9 @@ module Krikri
           # the value was reached through a container's subscript chain
           # (issue #1030).
           VarSubstitutor.with_preparing_leaf(raw) do
-            VarSubstitutor.with_stored_value_render { rerender_if_templated_inner(raw, render_vars) }
+            rendered = VarSubstitutor.with_stored_value_render { rerender_if_templated_inner(raw, render_vars) }
+            VarSubstitutor.note_bare_fact_value(raw, render_vars, rendered)
+            rendered
           end
         end
       end

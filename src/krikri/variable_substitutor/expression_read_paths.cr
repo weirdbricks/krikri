@@ -28,6 +28,7 @@ module Krikri
       @root_chain : Bool? = nil
       @filter_root : Bool? = nil
       @member_preserving : Bool? = nil
+      @list_operand_walks : Bool? = nil
       @node : KrikriJinja::Nodes::ExprNode?
 
       def initialize(@expr : String, @vars : Hash(String, JSON::Any))
@@ -252,17 +253,17 @@ module Krikri
       def self.reached?(name : String, container : JSON::Any?, text : String) : Bool
         return true unless stack = @@scopes[Fiber.current]?
         path = VarSubstitutor.leaf_components(container, text) || return true
-        reached_through_scopes?(stack, name, path)
+        reached_through_scopes?(stack, name, path, !container.try(&.as_a?).nil?)
       end
 
       # #reached? for a member already placed at *path*: the innermost scope
       # naming *name* decides, and an OPERAND read of it is one level deep
       # (see #operand?).
       private def self.reached_through_scopes?(stack : Array(ExpressionReadPaths), name : String,
-                                               path : Array(String)) : Bool
+                                               path : Array(String), list_container : Bool = false) : Bool
         stack.reverse_each do |candidate|
           next unless candidate.mentions?(name)
-          return candidate.reached?(name, path)
+          return candidate.reached?(name, path, list_container)
         end
         true
       end
@@ -466,7 +467,7 @@ module Krikri
         paths.try(&.[name]?)
       end
 
-      def reached?(name : String, path : Array(String)) : Bool
+      def reached?(name : String, path : Array(String), list_container : Bool = false) : Bool
         map = paths || return true
         if map.has_key?(name)
           accesses = map[name] || return true
@@ -480,9 +481,20 @@ module Krikri
           # `{{ certificate_directive | dict2items }}`, issue #2430). Every
           # other consumer walks only the DIRECT members.
           return true if member_preserving?
+          return true if list_container && list_operand_walks?
           return path.size == 1
         end
         true
+      end
+
+      # Whether the operation's outermost filter builds a result ansible
+      # finalizes over every list element's members (`users | flatten(1)`,
+      # `users | list`), unlike a structure-only consumer such as `| length`
+      # that never renders the elements themselves (live-verified against
+      # 2.21.6, issue #3018).
+      private def list_operand_walks? : Bool
+        paths
+        @list_operand_walks || false
       end
 
       # Name -> the subscript paths the expression reads it through, or nil
@@ -500,6 +512,7 @@ module Krikri
           @filter_root = root.is_a?(KrikriJinja::Nodes::FilterNode) || root.is_a?(KrikriJinja::Nodes::CallExprNode)
           @operand_names = operands
           @member_preserving = member_preserving_filter_node?(root)
+          @list_operand_walks = list_operand_walking_node?(root)
           collect(root, [] of String, collected, operands) ? collected : nil
         rescue
           nil
@@ -518,6 +531,22 @@ module Krikri
           member_preserving_filter_node?(node.target)
         when KrikriJinja::Nodes::CallExprNode
           member_preserving_filter_node?(node.func)
+        else
+          false
+        end
+      end
+
+      STRUCTURE_ONLY_FILTERS = %w[length count type_debug]
+
+      # Whether *node*'s outermost consumer returns a container built from a
+      # list operand's elements, which ansible's top-level finalization then
+      # walks recursively to every member.
+      private def list_operand_walking_node?(node : KrikriJinja::Nodes::ExprNode) : Bool
+        case node
+        when KrikriJinja::Nodes::FilterNode
+          !STRUCTURE_ONLY_FILTERS.includes?(node.name.split('.').last)
+        when KrikriJinja::Nodes::TestNode, KrikriJinja::Nodes::CallExprNode
+          true
         else
           false
         end

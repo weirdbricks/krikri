@@ -508,7 +508,11 @@ module Krikri
         signal_before = KrikriJinja.miss_count
         result = begin
           with_loop_source_container(template, vars_context) do
-            expression_evaluator_for(vars_context).evaluate(bare)
+            evaluated, tagged_values = VarSubstitutor.with_fact_value_probe do
+              expression_evaluator_for(vars_context).evaluate(bare)
+            end
+            VarSubstitutor.pending_loop_source_tagged_values = tagged_values
+            evaluated
           end
         rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
           # A filter that raised over a value the lenient chain had already
@@ -1587,6 +1591,7 @@ module Krikri
       # skip printer) must not leave its one-element-array fact tether for
       # the next task's loop to pick up.
       VarSubstitutor.clear_loop_source_fact_tether
+      VarSubstitutor.clear_pending_loop_source_tagged_values
       # While the loop's own value renders (scalar template, lookup terms,
       # per-candidate first_found strings), register WHERE that value sits
       # in the playbook file under its YAML keyword so the embedded-template
@@ -2317,6 +2322,30 @@ module Krikri
       end
     end
 
+    # A filtered loop source (`users | flatten(1)`) resolves its items before
+    # the item render, so the item's own text no longer carries the fact leaf;
+    # place the fact's resolved value where it landed inside each item instead,
+    # by value identity, so later reads of that member warn at their own sites.
+    private def seed_source_tagged_item_paths(items : Array(JSON::Any),
+                                              tagged_item_paths : Array(Array(Array(String))),
+                                              tagged_values : Array(JSON::Any)) : Nil
+      return if tagged_values.empty?
+      items.each_with_index do |item, index|
+        next unless index < tagged_item_paths.size
+        seeded = [] of Array(String)
+        tagged_values.each do |value|
+          if item == value
+            seeded << ([] of String)
+          elsif found = VarSubstitutor.unique_nested_value_path(item, value)
+            seeded << found
+          end
+        end
+        next if seeded.empty?
+        existing = tagged_item_paths[index]
+        tagged_item_paths[index] = existing + seeded.reject { |path| existing.includes?(path) }
+      end
+    end
+
     # Ansible resolves a task's module/action plugin before it ever
     # looks at what the loop would iterate over - an unresolvable module
     # is a fatal error regardless of whether the loop it's attached to
@@ -2357,6 +2386,7 @@ module Krikri
       emit_when_error : Bool = true,
     ) : Array(JSON::Any)?
       host_name = host.name
+      source_tagged_values = VarSubstitutor.take_pending_loop_source_tagged_values
       begin
         unsafe_items = loop_items_derive_from_unsafe_data?(task, host_name)
         # Unsafe-derived items are already rendered data (their whole source
@@ -2425,6 +2455,7 @@ module Krikri
           end
         end
         mark_unsafe_loop_items(rendered_items) if unsafe_items
+        seed_source_tagged_item_paths(rendered_items, tagged_item_paths, source_tagged_values)
         seed_stored_tagged_item_paths(task, vars_context, host_name, rendered_items, tagged_item_paths)
         rendered_items
       rescue ex : UndefinedVariableError

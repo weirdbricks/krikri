@@ -4246,3 +4246,51 @@ describe "INJECT_FACTS_AS_VARS deprecation from a span after one that failed" do
     stdout.to_s.must_include("The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)")
   end
 end
+
+# A list-of-dicts loop source handed to a filter (`users | flatten(1)`,
+# `users | list`): ansible renders the fact-bearing leaf at its declaration
+# and keeps the tag on the resolved item member, so each later read of that
+# member (`owner:`, `group:`, `loop_control.loop_var`) prints its own block
+# (live-verified against 2.21.6, issue #3018).
+describe "INJECT_FACTS_AS_VARS deprecation through a filtered loop source" do
+  private def filtered_loop_playbook(loop_expression : String) : String
+    <<-PLAYBOOK
+      ---
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          users:
+            - user: "{{ ansible_user_id }}"
+        tasks:
+          - name: filtered loop
+            ansible.builtin.file:
+              path: "{{ playbook_dir }}/made"
+              state: directory
+              mode: 0750
+              owner: "{{ u.user }}"
+              group: "{{ u.user }}"
+            loop: "#{loop_expression}"
+            loop_control:
+              loop_var: u
+      PLAYBOOK
+  end
+
+  it "keeps the declaration block and every item-member read for flatten(1)" do
+    err = run_playbook(filtered_loop_playbook("{{ users | flatten(1) }}"))
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(4)
+    err.must_include("play.yml:7:15")
+    err.must_include("play.yml:15:16")
+    err.must_include("play.yml:14:16")
+    err.must_include("play.yml:18:19")
+  end
+
+  it "keeps the declaration block and every item-member read for list" do
+    err = run_playbook(filtered_loop_playbook("{{ users | list }}"))
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(4)
+    err.must_include("play.yml:7:15")
+    err.must_include("play.yml:15:16")
+    err.must_include("play.yml:14:16")
+    err.must_include("play.yml:18:19")
+  end
+end
