@@ -1,0 +1,14 @@
+---
+# Issue #3024: templated task keywords resolving to omit must reset to the
+# inherited/default value instead of surfacing the internal omit sentinel.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars: {podman_rootless: false, podman_user_account: podman, podman_containers: []}
+  tasks:
+    - name: Ensure Podman services
+      ansible.builtin.debug: {msg: "{{ service }}"}
+      become: "{{ (podman_rootless) | ternary(true, omit) }}"
+      become_user: "{{ (podman_rootless) | ternary(podman_user_account, omit) }}"
+      loop: [podman.socket, podman-auto-update.timer]
+      loop_control: {loop_var: service}

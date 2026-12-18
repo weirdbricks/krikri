@@ -310,6 +310,18 @@ module Krikri
       end
     end
 
+    # `run_once:`/`any_errors_fatal:` templated by the linear strategy
+    # (plugins/strategy/linear.py) raises AnsibleValueOmittedError when the
+    # template resolves to omit - unlike Base.post_validate_attribute,
+    # which would reset the keyword, this escapes the play with rc 1.
+    class StrategyOmitFatalError < Exception
+      getter render : String
+
+      def initialize(message : String?, @render : String)
+        super(message)
+      end
+    end
+
     # Real's per-host conversion of a task's effective `throttle:`
     # (task > block > play, see ThrottleValue), run where the strategy
     # queues the task - after its banner, before any when:/skip decision.
@@ -325,6 +337,38 @@ module Krikri
           next
         end
         check_rendered_throttle(value, expr, vars, host)
+      end
+    end
+
+    # `run_once:` is templated by the strategy before the task banner, and
+    # `any_errors_fatal:` after it; both fail the whole run on an Omit
+    # scalar instead of being converted.
+    private def check_strategy_keyword_omit!(task : Task, keyword : String, hosts : Array(Host)) : Nil
+      expr = keyword == "run_once" ? task.run_once_expr : task.any_errors_fatal_expr
+      return unless expr
+      hosts.each do |host|
+        vars = begin
+          build_vars_context(task, host)
+        rescue
+          next
+        end
+        rendered = begin
+          VarSubstitutor.new(vars: vars, host_name: host.name).substitute(expr, strict: true)
+        rescue
+          next
+        end
+        next unless rendered == Krikri::OMIT_SENTINEL
+        raise StrategyOmitFatalError.new("A template was resolved to an Omit scalar.", strategy_omit_render(task, keyword))
+      end
+    end
+
+    private def strategy_omit_render(task : Task, keyword : String) : String
+      String.build do |io|
+        io << "[ERROR]: A template was resolved to an Omit scalar.\n"
+        if context = keyword_value_origin(task, keyword)
+          io << context << "\n\n"
+        end
+        io << "Callers must be prepared to handle this value. This is most likely a bug in the code requesting templating.\n\n"
       end
     end
 
@@ -370,9 +414,31 @@ module Krikri
       rescue e
         raise_throttle_conversion(value, e.message || expr)
       end
+      if rendered == Krikri::OMIT_SENTINEL
+        raise_throttle_omit_failure(value)
+      end
       if detail = ThrottleValue.int_error(rendered)
         raise_throttle_conversion(value, detail)
       end
+    end
+
+    # Real's strategy wraps the templar's AnsibleValueOmittedError with its
+    # own "Failed to convert the throttle value to an integer." AnsibleError,
+    # so the block carries both records and the error's help text.
+    private def raise_throttle_omit_failure(value : ThrottleValue) : NoReturn
+      detail = "A template was resolved to an Omit scalar."
+      message = "Failed to convert the throttle value to an integer: #{detail}"
+      render = String.build do |io|
+        io << "[ERROR]: " << message << "\n"
+        if source = value.origin
+          context = ErrorBlock.origin_context(source[0], source[1], source[2])
+          io << "\nFailed to convert the throttle value to an integer.\n"
+          io << context << "\n\n<<< caused by >>>\n\n"
+          io << detail << "\n" << context << "\n"
+          io << "\nCallers must be prepared to handle this value. This is most likely a bug in the code requesting templating.\n\n"
+        end
+      end
+      raise ThrottleConversionFatalError.new(message, render)
     end
 
     private def raise_throttle_conversion(value : ThrottleValue, detail : String) : NoReturn
@@ -791,6 +857,7 @@ module Krikri
         end
 
         render_strategy_action_reads(task, active_hosts.first? || hosts.first)
+        check_strategy_keyword_omit!(task, "run_once", active_hosts)
 
         if task.block?
           flush_pending_probe_output(pending_probe_output)
@@ -863,6 +930,7 @@ module Krikri
         # banner - so the wrapper must not convert ahead of the children
         # whose banner real shows.
         validate_throttle!(task, active_hosts) unless task.include_role? && task.is_static_import?
+        check_strategy_keyword_omit!(task, "any_errors_fatal", active_hosts) unless task.include_role? && task.is_static_import?
 
         # real's linear strategy dispatches a meta: flush_handlers for every
         # host - each dispatch prints its own banner and META: line - and
@@ -6768,12 +6836,32 @@ module Krikri
     private def resolve_task_timeout(task : Task, substitutor : VarSubstitutor) : {Int64?, JSON::Any?}
       if expr = task.timeout_expr
         rendered = substitutor.substitute(expr)
+        return resolve_inherited_task_timeout(task, substitutor) if rendered == Krikri::OMIT_SENTINEL
         if period = rendered.strip.to_i64?
           return validate_task_timeout(period)
         end
         return {nil, task_timeout_conversion_failure(task, rendered)}
       end
       validate_task_timeout(task.timeout)
+    end
+
+    # A templated timeout: resolving to omit resets to the inherited
+    # block/play value (or no timeout) instead of failing int conversion.
+    private def resolve_inherited_task_timeout(task : Task, substitutor : VarSubstitutor) : {Int64?, JSON::Any?}
+      if expr = task.inherited_timeout_expr
+        rendered = begin
+          substitutor.substitute(expr)
+        rescue
+          nil
+        end
+        if rendered && rendered != Krikri::OMIT_SENTINEL
+          if period = rendered.strip.to_i64?
+            return validate_task_timeout(period)
+          end
+          return {nil, task_timeout_conversion_failure(task, rendered)}
+        end
+      end
+      validate_task_timeout(task.inherited_timeout)
     end
 
     private def validate_task_timeout(period : Int64?) : {Int64?, JSON::Any?}
@@ -7206,6 +7294,8 @@ module Krikri
                                task.no_log_parent_scope
       inherited.check_mode = task.include_apply_check_mode
       inherited.check_mode_expr = task.include_apply_check_mode_expr
+      inherited.run_once_expr = task.run_once_expr
+      inherited.any_errors_fatal_expr = task.any_errors_fatal_expr
       # `throttle:` is parent-inherited in real too, and every task a static
       # import_role: expands to is queued (and converted) under its own
       # banner - so the statement's effective value has to reach the loaded

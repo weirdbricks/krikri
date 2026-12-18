@@ -323,6 +323,13 @@ module Krikri
     # inherited. Real labels a port conversion failure's chain at that
     # token, and the child's own file need not contain one at all.
     property port_origin : {String, Int32, Int32}? = nil
+    # What the parent chain supplies when this task's own templated port:
+    # resolves to omit; real's Base.post_validate_attribute resets to the
+    # inherited value/default on AnsibleValueOmittedError.
+    property inherited_port : Int32? = nil
+    property inherited_port_expr : String? = nil
+    property inherited_port_invalid : String? = nil
+    property inherited_port_origin : {String, Int32, Int32}? = nil
     # `debugger:` at task scope - see Play#debugger.
     property debugger : String? = nil
     # `timeout:` - the per-task wall-clock limit in seconds (ansible-core's
@@ -341,6 +348,12 @@ module Krikri
     # above - the task's own, or an enclosing block's/play's when inherited
     # (real labels a timeout conversion failure's chain at that token).
     property timeout_origin : {String, Int32, Int32}? = nil
+    # Parent-chain fallback when a templated timeout: resolves to omit
+    # (real resets the FieldAttribute to its inherited/default value).
+    property inherited_timeout : Int64? = nil
+    property inherited_timeout_expr : String? = nil
+    property inherited_timeout_invalid : String? = nil
+    property inherited_timeout_origin : {String, Int32, Int32}? = nil
     # A LITERAL debugger: value outside ansible's fixed choice list -
     # issue #2922. Real's _post_validate_debugger refuses it before the
     # task runs.
@@ -520,6 +533,13 @@ module Krikri
     # module runs, so the task fails instead of running with the value
     # silently read as "no".
     property ignore_errors_invalid : String? = nil
+    # Parent-chain fallback when this task's own templated ignore_errors:
+    # resolves to omit - real keeps the inherited value instead of the
+    # parse-time guess.
+    property? inherited_ignore_errors : Bool = false
+    property inherited_ignore_errors_expr : String? = nil
+    property inherited_ignore_errors_invalid : String? = nil
+    property? inherited_ignore_errors_set : Bool = false
 
     # `ignore_errors:` as ansible applies it to a failure raised BEFORE the
     # task's keywords are post-validated - a `when:` or loop-source
@@ -543,6 +563,10 @@ module Krikri
     # `become_expr` uses, and evaluated in TaskExecutor#
     # resolve_task_check_mode against live vars.
     property check_mode_expr : String?
+    # Parent-chain fallback when this task's own templated check_mode:
+    # resolves to omit (real resets to the inherited value/default).
+    property inherited_check_mode : Bool? = nil
+    property inherited_check_mode_expr : String? = nil
     property? diff_mode : Bool?
     # Raw `{{ ... }}` text when diff: is a templated expression rather
     # than a literal boolean - same deferred-evaluation shape
@@ -584,6 +608,11 @@ module Krikri
     # Whether the task wrote its own become: - a play/block/import value
     # only reaches the tasks that did not.
     property? become_explicit : Bool = false
+    # Parent-chain fallback when a task-level templated become-family
+    # keyword resolves to omit - real resets the attribute to the
+    # inherited value/default on AnsibleValueOmittedError.
+    property? inherited_become : Bool = false
+    property inherited_become_expr : String? = nil
     property become_user : String?
     # Raw `become_flags:` keyword text (Ansible appends it to the sudo
     # become plugin's fixed argument set); templating happens at execution
@@ -593,6 +622,9 @@ module Krikri
     # (default `sudo`), which decides the whole escalation command line.
     # Templated per host at execution time, like become_user's.
     property become_method : String?
+    property inherited_become_user : String? = nil
+    property inherited_become_flags : String? = nil
+    property inherited_become_method : String? = nil
     # The file/line/col of become-family keyword VALUE tokens this task
     # did not write itself but took from an ambient default - an
     # import_tasks: line's become:/become_user:/become_flags: (see
@@ -902,6 +934,10 @@ module Krikri
     # Whether the task wrote its own run_once: - a play-level value only
     # reaches the tasks that did not.
     property? run_once_explicit : Bool = false
+    # Raw templated run_once: expression - linear's strategy templates it
+    # before the task banner, and an Omit result raises
+    # AnsibleValueOmittedError instead of being a boolean.
+    property run_once_expr : String? = nil
     # any_errors_fatal: - abort the play for ALL hosts once one host fails
     # this task (the play-level value is inherited by each task).
     property? any_errors_fatal : Bool = false
@@ -915,6 +951,9 @@ module Krikri
     # Whether the task wrote its own any_errors_fatal: - a play-level value
     # only reaches the tasks that did not.
     property? any_errors_fatal_explicit : Bool = false
+    # Raw templated any_errors_fatal: expression - templated by the linear
+    # strategy after the task banner, with the same Omit-scalar refusal.
+    property any_errors_fatal_expr : String? = nil
     # async: / poll: - run the module in the background (as a detached OS
     # process, not a Fiber, so it outlives the poll loop) up to async:
     # seconds, checking every poll: seconds (default 10, matching
@@ -1890,6 +1929,8 @@ module Krikri
     # before the play runs.
     property vars_prompt : Array(Hash(String, String)) = [] of Hash(String, String)
     property? any_errors_fatal : Bool = false
+    property run_once_expr : String? = nil
+    property any_errors_fatal_expr : String? = nil
     property max_fail_percentage : Float64? = nil
 
     def initialize(@name : String, @hosts : String | Array(String))
@@ -5072,7 +5113,10 @@ module Krikri
       # fails instead). A templated value is resolved by real per task;
       # until krikri does the same it keeps the pre-existing lenient parse.
       if run_once_yaml = yaml["run_once"]?
-        unless template_expression(run_once_yaml)
+        if expr = template_expression(run_once_yaml)
+          play.run_once_expr = expr
+          apply_play_run_once_expr(play.tasks, expr, play_keyword_origin(source_file, source_map, index, "run_once"))
+        else
           apply_play_run_once(play.tasks,
             run_once_boolean_value(run_once_yaml),
             invalid_bool_keyword_text(run_once_yaml),
@@ -5100,7 +5144,12 @@ module Krikri
       # resolved by real per task; until krikri does the same it keeps the
       # pre-existing lenient parse.
       if any_errors_fatal_yaml = yaml["any_errors_fatal"]?
-        unless template_expression(any_errors_fatal_yaml)
+        if expr = template_expression(any_errors_fatal_yaml)
+          play.any_errors_fatal_expr = expr
+          origin = play_keyword_origin(source_file, source_map, index, "any_errors_fatal")
+          apply_play_strategy_expr(play.tasks, "any_errors_fatal", expr, origin)
+          apply_play_strategy_expr(play.handlers, "any_errors_fatal", expr, origin)
+        else
           invalid = invalid_bool_keyword_text(any_errors_fatal_yaml)
           origin = play_keyword_origin(source_file, source_map, index, "any_errors_fatal")
           apply_play_any_errors_fatal(play.tasks, invalid, origin)
@@ -5127,8 +5176,14 @@ module Krikri
 
     private def self.apply_play_ignore_errors(tasks : Array(Task), value : Bool, expr : String?) : Nil
       tasks.each do |task|
-        # An explicit block value was already inherited by its children.
-        next if task.ignore_errors_explicit?
+        if task.ignore_errors_explicit?
+          unless task.inherited_ignore_errors_set?
+            task.inherited_ignore_errors = value
+            task.inherited_ignore_errors_expr = expr
+            task.inherited_ignore_errors_set = true
+          end
+          next
+        end
         task.ignore_errors = value
         task.ignore_errors_expr = expr
         [task.block_tasks, task.rescue_tasks, task.always_tasks].each do |children|
@@ -5179,6 +5234,37 @@ module Krikri
         end
         [task.block_tasks, task.rescue_tasks, task.always_tasks].each do |children|
           children.try { |list| apply_play_any_errors_fatal(list, invalid, origin) }
+        end
+      end
+    end
+
+    private def self.apply_play_run_once_expr(tasks : Array(Task), expr : String, origin : {String, Int32, Int32}?) : Nil
+      apply_play_strategy_expr(tasks, "run_once", expr, origin)
+    end
+
+    private def self.apply_play_strategy_expr(tasks : Array(Task), keyword : String, expr : String, origin : {String, Int32, Int32}?) : Nil
+      tasks.each do |task|
+        if keyword == "run_once"
+          unless task.run_once_explicit?
+            task.run_once_expr = expr
+            if origin
+              origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
+              origins["run_once"] = origin
+              task.inherited_become_origins = origins
+            end
+          end
+        else
+          unless task.any_errors_fatal_explicit?
+            task.any_errors_fatal_expr = expr
+            if origin
+              origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
+              origins["any_errors_fatal"] = origin
+              task.inherited_become_origins = origins
+            end
+          end
+        end
+        [task.block_tasks, task.rescue_tasks, task.always_tasks].each do |children|
+          children.try { |list| apply_play_strategy_expr(list, keyword, expr, origin) }
         end
       end
     end
@@ -6067,7 +6153,13 @@ module Krikri
         # from the play (same precedence reasoning as
         # apply_play_ignore_errors: the nearest definition wins).
         if import_ignore_written
-          unless task.ignore_errors_explicit?
+          if task.ignore_errors_explicit?
+            unless task.inherited_ignore_errors_set?
+              task.inherited_ignore_errors = import_ignore || false
+              task.inherited_ignore_errors_expr = import_ignore_expr
+              task.inherited_ignore_errors_set = true
+            end
+          else
             task.ignore_errors = import_ignore || false
             task.ignore_errors_expr = import_ignore_expr
           end
@@ -7777,6 +7869,8 @@ module Krikri
         task.check_mode = play.check_mode?
         task.check_mode_expr = play.check_mode_expr
       else
+        task.inherited_check_mode = play.check_mode?
+        task.inherited_check_mode_expr = play.check_mode_expr
         task.check_mode = own_check_mode
         task.check_mode_expr = own_check_mode_expr
       end
@@ -7944,11 +8038,15 @@ module Krikri
       task.run_once = parse_become_value(task_hash["run_once"]?) || false
       task.run_once_explicit = !task_hash["run_once"]?.nil?
       task.run_once_invalid = invalid_bool_keyword_text(task_hash["run_once"]?)
+      task.run_once_expr = template_expression(task_hash["run_once"]?) ||
+                           (task_hash["run_once"]?.nil? ? play.run_once_expr : nil)
       # any_errors_fatal: is a per-task keyword too (block/task scope
       # overrides the play's inherited value), post-validated the same way.
       task.any_errors_fatal = parse_become_value(task_hash["any_errors_fatal"]?) || false
       task.any_errors_fatal_explicit = !task_hash["any_errors_fatal"]?.nil?
       task.any_errors_fatal_invalid = invalid_bool_keyword_text(task_hash["any_errors_fatal"]?)
+      task.any_errors_fatal_expr = template_expression(task_hash["any_errors_fatal"]?) ||
+                                   (task_hash["any_errors_fatal"]?.nil? ? play.any_errors_fatal_expr : nil)
 
       # Parse async / poll
       # A literal parses to seconds right away; a template only becomes a
@@ -7985,7 +8083,14 @@ module Krikri
           # had already halted (exphost.create_user's create_user block,
           # round 5250000). A child's own ignore_errors: wins (nearest
           # scope), so children that wrote one are left alone.
-          unless child.ignore_errors_explicit?
+          if child.ignore_errors_explicit?
+            if block.ignore_errors_explicit? && !child.inherited_ignore_errors_set?
+              child.inherited_ignore_errors = block.ignore_errors?
+              child.inherited_ignore_errors_expr = block.ignore_errors_expr
+              child.inherited_ignore_errors_invalid = block.ignore_errors_invalid
+              child.inherited_ignore_errors_set = true
+            end
+          else
             child.ignore_errors = block.ignore_errors?
             child.ignore_errors_expr = block.ignore_errors_expr
             child.ignore_errors_invalid = block.ignore_errors_invalid
@@ -8942,6 +9047,12 @@ module Krikri
       unless vars_kind == "Block"
         own_port = PortKeyword.parse(task_hash["port"]?)
         if own_port.written?
+          if play
+            task.inherited_port = play.port
+            task.inherited_port_expr = play.port_expr
+            task.inherited_port_invalid = play.port_invalid
+            task.inherited_port_origin = play.port_origin
+          end
           task.port = own_port.number
           task.port_expr = own_port.expr
           task.port_invalid = own_port.invalid
@@ -8976,6 +9087,12 @@ module Krikri
         task.timeout_invalid = play.task_timeout_invalid
         task.timeout_origin = play.task_timeout_origin
       else
+        if play && (own_timeout_expr || own_timeout_invalid)
+          task.inherited_timeout = play.task_timeout
+          task.inherited_timeout_expr = play.task_timeout_expr
+          task.inherited_timeout_invalid = play.task_timeout_invalid
+          task.inherited_timeout_origin = play.task_timeout_origin
+        end
         task.timeout = own_timeout
         task.timeout_expr = own_timeout_expr
         task.timeout_invalid = own_timeout_invalid
@@ -9043,6 +9160,8 @@ module Krikri
           task.check_mode = play.try(&.check_mode?)
           task.check_mode_expr = play.try(&.check_mode_expr)
         else
+          task.inherited_check_mode = play.try(&.check_mode?)
+          task.inherited_check_mode_expr = play.try(&.check_mode_expr)
           task.check_mode = own_check_mode
           task.check_mode_expr = own_check_mode_expr
         end
@@ -9053,9 +9172,13 @@ module Krikri
         task.run_once = parse_become_value(task_hash["run_once"]?) || false
         task.run_once_explicit = !task_hash["run_once"]?.nil?
         task.run_once_invalid = invalid_bool_keyword_text(task_hash["run_once"]?)
+        task.run_once_expr = template_expression(task_hash["run_once"]?) ||
+                             (task_hash["run_once"]?.nil? ? play.try(&.run_once_expr) : nil)
         task.any_errors_fatal = parse_become_value(task_hash["any_errors_fatal"]?) || false
         task.any_errors_fatal_explicit = !task_hash["any_errors_fatal"]?.nil?
         task.any_errors_fatal_invalid = invalid_bool_keyword_text(task_hash["any_errors_fatal"]?)
+        task.any_errors_fatal_expr = template_expression(task_hash["any_errors_fatal"]?) ||
+                                     (task_hash["any_errors_fatal"]?.nil? ? play.try(&.any_errors_fatal_expr) : nil)
       end
     end
 
@@ -14710,6 +14833,11 @@ module Krikri
     # inherited layer's source positions ride along for the keywords the
     # task took from it.
     private def self.apply_become_keywords(task : Task, task_hash : Hash(YAML::Any, YAML::Any), play : Play) : Nil
+      task.inherited_become = play.become?
+      task.inherited_become_expr = play.become_expr
+      task.inherited_become_user = play.become_user
+      task.inherited_become_flags = play.become_flags
+      task.inherited_become_method = play.become_method
       task.become = resolve_become(task_hash, play)
       # A task that wrote no become: of its own takes the parse window's
       # ambient expression (play, block or import line), so the template is

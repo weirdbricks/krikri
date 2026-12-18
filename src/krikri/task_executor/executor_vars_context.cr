@@ -3315,12 +3315,31 @@ module Krikri
         # rendered non-bool falls back to the CLI flag (the pre-execution
         # boolean_keyword_invalid_error probe fails the task first on the
         # paths that carry the task's real vars context).
+        return resolve_inherited_check_mode(task, vars) if rendered == Krikri::OMIT_SENTINEL
         decided = ansible_become_string_boolean(rendered)
         return decided unless decided.nil?
         return @check_mode
       end
 
       value = task.check_mode?
+      value.nil? ? @check_mode : value
+    end
+
+    # Real's Base.post_validate_attribute resets an attribute whose template
+    # resolved to omit back to its inherited/default value.
+    private def resolve_inherited_check_mode(task : Task, vars : Hash(String, JSON::Any)) : Bool
+      if expr = task.inherited_check_mode_expr
+        rendered = begin
+          VarSubstitutor.new(vars: vars).substitute(expr)
+        rescue
+          nil
+        end
+        if rendered && rendered != Krikri::OMIT_SENTINEL
+          decided = ansible_become_string_boolean(rendered)
+          return decided unless decided.nil?
+        end
+      end
+      value = task.inherited_check_mode
       value.nil? ? @check_mode : value
     end
 
@@ -3342,6 +3361,7 @@ module Krikri
         # Same strict boolean() conversion resolve_task_check_mode now
         # applies (issue #735): a rendered "1"/"0"/"t"/"f" decides, a
         # rendered non-bool falls back to the CLI flag.
+        return @diff_mode if rendered == Krikri::OMIT_SENTINEL
         decided = ansible_become_string_boolean(rendered)
         return decided unless decided.nil?
         return @diff_mode
@@ -3617,8 +3637,29 @@ module Krikri
         # rather than inventing a conversion error real words differently.
         return {nil, nil, nil}
       end
+      return resolve_inherited_keyword_port(task, vars_context) if typed.try(&.as_s?) == Krikri::OMIT_SENTINEL
       number, invalid = PortKeyword.from_json(typed)
       {number, invalid, nil}
+    end
+
+    # A templated port: resolving to omit resets the FieldAttribute to its
+    # inherited/default value instead of failing int conversion.
+    private def resolve_inherited_keyword_port(task : Task, vars_context : Hash(String, JSON::Any)) : {Int32?, String?, TaskKeywordError?}
+      if expr = task.inherited_port_expr
+        typed = begin
+          render_keyword_port_expr(expr, vars_context)
+        rescue
+          nil
+        end
+        if typed && typed.as_s? != Krikri::OMIT_SENTINEL
+          number, invalid = PortKeyword.from_json(typed)
+          return {number, invalid, nil}
+        end
+      end
+      if raw = task.inherited_port_invalid
+        return {nil, raw, nil}
+      end
+      {task.inherited_port, nil, nil}
     end
 
     # A whole `{{ ... }}` expression is evaluated for its TYPED value so a
@@ -3641,6 +3682,7 @@ module Krikri
       # unresolvable name) is not a real rendered value - degrading to the
       # CLI flag beats failing on a string the task never actually had.
       return nil if rendered == "undefined"
+      return nil if rendered == Krikri::OMIT_SENTINEL
       decided = ansible_become_string_boolean(rendered)
       return nil unless decided.nil?
       KeywordBooleanError.new(keyword, rendered)
@@ -3886,12 +3928,30 @@ module Krikri
       ensure
         VarSubstitutor.pop_current_task_param
       end
+      return resolve_inherited_become_flag(task, host, vars_context, substitutor) if rendered == Krikri::OMIT_SENTINEL
       decided = ansible_become_string_boolean(rendered)
       return decided unless decided.nil?
       # KeywordBooleanError (not a plain message) so the failure result
       # can render Ansible's own three-link chain with each link Origin'd
       # at its own source position - see become_conversion_failure_json.
       raise KeywordBooleanError.new("become", rendered)
+    end
+
+    # Real resets a become: template that resolved to omit back to the
+    # inherited play/block/role value or the false default.
+    private def resolve_inherited_become_flag(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Bool
+      if expr = task.inherited_become_expr
+        rendered = begin
+          become_keyword_substitutor(task, host, vars_context, substitutor).substitute(expr, strict: true)
+        rescue
+          nil
+        end
+        if rendered && rendered != Krikri::OMIT_SENTINEL
+          decided = ansible_become_string_boolean(rendered)
+          return decided unless decided.nil?
+        end
+      end
+      task.inherited_become?
     end
 
     # The effective become_user, with the same var-over-keyword origin
@@ -3919,7 +3979,7 @@ module Krikri
       # `ansible_ssh_user` legacy alias here, direct or routed through a
       # role default (issue #420).
       task.become_user.try do |raw_user|
-        begin
+        rendered = begin
           # Registered like become:'s own render above: a top-level fact
           # read inside the keyword prints its INJECT_FACTS_AS_VARS block
           # Origin'd at this value token. PlayContext templates become:
@@ -3933,6 +3993,7 @@ module Krikri
         ensure
           VarSubstitutor.pop_current_task_param
         end
+        rendered == Krikri::OMIT_SENTINEL ? render_inherited_become_string(task, host, vars_context, substitutor, task.inherited_become_user) : rendered
       end
     end
 
@@ -3950,11 +4011,12 @@ module Krikri
         end
       end
       task.become_flags.try do |raw_flags|
-        begin
+        rendered = begin
           become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_flags, strict: true)
         rescue e : UndefinedVariableError
           raise TaskKeywordError.new("become_flags", e.message)
         end
+        rendered == Krikri::OMIT_SENTINEL ? render_inherited_become_string(task, host, vars_context, substitutor, task.inherited_become_flags) : rendered
       end
     end
 
@@ -3973,12 +4035,23 @@ module Krikri
         end
       end
       task.become_method.try do |raw_method|
-        begin
+        rendered = begin
           become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_method, strict: true)
         rescue e : UndefinedVariableError
           raise TaskKeywordError.new("become_method", e.message)
         end
+        rendered == Krikri::OMIT_SENTINEL ? render_inherited_become_string(task, host, vars_context, substitutor, task.inherited_become_method) : rendered
       end
+    end
+
+    private def render_inherited_become_string(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor, fallback : String?) : String?
+      return nil unless fallback
+      rendered = begin
+        become_keyword_substitutor(task, host, vars_context, substitutor).substitute(fallback, strict: true)
+      rescue
+        return fallback
+      end
+      rendered == Krikri::OMIT_SENTINEL ? nil : rendered
     end
 
     # ansible boolean()'s accepted forms (convert_bool.BOOLEANS_TRUE /
@@ -4059,8 +4132,25 @@ module Krikri
       # explicitly instead, falling back to the parse-time guess rather
       # than trusting an evaluation that was never really about the
       # task's own expression at all.
+      return resolve_inherited_ignore_errors(task, vars) if rendered == Krikri::OMIT_SENTINEL
       return task.ignore_errors? if rendered == "undefined"
       ConditionalEvaluator.evaluate(rendered, vars) rescue task.ignore_errors?
+    end
+
+    # A templated ignore_errors: resolving to omit resets to the inherited
+    # block/play value (or false) rather than the parse-time template guess.
+    private def resolve_inherited_ignore_errors(task : Task, vars : Hash(String, JSON::Any)) : Bool
+      if expr = task.inherited_ignore_errors_expr
+        rendered = begin
+          VarSubstitutor.new(vars: vars).substitute(expr)
+        rescue
+          nil
+        end
+        if rendered && rendered != Krikri::OMIT_SENTINEL && rendered != "undefined"
+          return ConditionalEvaluator.evaluate(rendered, vars) rescue task.inherited_ignore_errors?
+        end
+      end
+      task.inherited_ignore_errors?
     end
 
     # Runtime resolution of a templated `no_log:` (Task#no_log_expr).
@@ -4088,8 +4178,28 @@ module Krikri
       vars = vars_context || {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any
       substitutor = VarSubstitutor.new(vars: vars)
       rendered = substitutor.substitute(expr)
+      return resolve_inherited_no_log(task, vars) if rendered == Krikri::OMIT_SENTINEL
       return task.no_log? if rendered == "undefined"
       ConditionalEvaluator.evaluate(rendered, vars) rescue task.no_log?
+    end
+
+    # no_log: templating to omit resets to what the parent chain wrote (or
+    # the false default) - keeping a play/block no_log: true masked.
+    private def resolve_inherited_no_log(task : Task, vars : Hash(String, JSON::Any)) : Bool
+      if scope = task.no_log_parent_scope
+        if expr = scope.expr
+          rendered = begin
+            VarSubstitutor.new(vars: vars).substitute(expr)
+          rescue
+            nil
+          end
+          if rendered && rendered != Krikri::OMIT_SENTINEL && rendered != "undefined"
+            return ConditionalEvaluator.evaluate(rendered, vars) rescue scope.value?
+          end
+        end
+        return scope.value?
+      end
+      false
     end
 
     # ansible post-validates no_log while a skipped result is recorded too,
