@@ -1694,3 +1694,172 @@ describe "dnf/yum transaction test failure - libdnf's own error text (issue 1729
     end
   end
 end
+
+# Issue #3028 (package-manager failure-wrapper audit): the last-resort
+# wrappers ("Failed to install <name>: <stderr>" + stderr key in
+# plugins/package.cr, "Failed to install packages" raw dump in
+# rpm_package.cr) are strings ansible-core 2.21.6 never prints. The
+# embedded dnf backend (module_utils/_embed/dnf.py) reports a download
+# failure through its one DownloadError catch as "Failed to download
+# packages: <errmap>" (the "<str(pkg)>: <error>" line per failing package),
+# and every exception it does not classify - the staged-rpm
+# _get_key_for_package ValueError and plain libdnf Errors alike - through
+# its blanket `except Exception` as str(e) verbatim, which is exactly the
+# text dnf/cli/main.py's ex_Error prints after "Error: ". All three carry
+# rc 1 and no stderr/failures key. The texts below are captured live from
+# dnf 4.14.0 on Rocky 9.9 (the CLI side) and ansible-core 2.21.6 (the
+# module side), see the 3028-dnf-* corpus cases.
+DOWNLOAD_FAILURE_STDERR = "Error: Error downloading packages:\n" \
+                          "  tree-1.8.0-10.el9.x86_64: Cannot download, all mirrors were already tried without success\n"
+DOWNLOAD_FAILURE_MSG = "Failed to download packages: tree-1.8.0-10.el9.x86_64: Cannot download, all mirrors were already tried without success"
+
+COMMANDLINE_KEY_STDERR = "Unable to retrieve a key for a commandline package: tree-1.8.0-10.el9.x86_64\n" \
+                         "Error: GPG check FAILED\n"
+COMMANDLINE_KEY_MSG = "Unable to retrieve a key for a commandline package: tree-1.8.0-10.el9.x86_64"
+
+BLANKET_CHECKSUM_STDERR = "Error opening /work/repo/tree-1.8.0-10.el9.x86_64.rpm: No such file or directory\n" \
+                          "Package \"tree-1.8.0-10.el9.x86_64\" from local repository \"workrepo\" has incorrect checksum\n" \
+                          "Error: Some packages from local repository have incorrect checksum\n"
+BLANKET_CHECKSUM_MSG = "Some packages from local repository have incorrect checksum"
+
+BLANKET_TRANSACTION_STDERR = "Transaction couldn't start:\n" \
+                             "unpacking of archive failed on file /usr/bin/busybox;6a2f1c9d: cpio: open\n" \
+                             "Error: Could not run transaction.\n"
+BLANKET_TRANSACTION_MSG = "Could not run transaction."
+
+describe "DnfInstallFailures download_failure_msg (issue 3028)" do
+  it "de-indents the CLI block back into ansible's errmap text" do
+    DnfFailuresParseHarness.new.download_failure_msg(DOWNLOAD_FAILURE_STDERR).must_equal(DOWNLOAD_FAILURE_MSG)
+  end
+
+  it "joins a multi-line errmap with newlines after the prefix" do
+    stderr = "Error: Error downloading packages:\n  foo-1.0-1.x86_64: Cannot download, all mirrors were already tried without success\n  bar-2.0-1.x86_64: Status code: 404 for http://example.invalid/bar.rpm\n"
+    DnfFailuresParseHarness.new.download_failure_msg(stderr).must_equal(
+      "Failed to download packages: foo-1.0-1.x86_64: Cannot download, all mirrors were already tried without success\n" \
+      "bar-2.0-1.x86_64: Status code: 404 for http://example.invalid/bar.rpm")
+  end
+
+  it "keeps only the first block of the dnf/yum compound" do
+    DnfFailuresParseHarness.new.download_failure_msg(DOWNLOAD_FAILURE_STDERR + DOWNLOAD_FAILURE_STDERR).must_equal(DOWNLOAD_FAILURE_MSG)
+  end
+
+  it "returns nil without the Error downloading packages: marker" do
+    DnfFailuresParseHarness.new.download_failure_msg(BLANKET_CHECKSUM_STDERR).must_be_nil
+    DnfFailuresParseHarness.new.download_failure_msg("").must_be_nil
+  end
+end
+
+describe "DnfInstallFailures commandline_key_failure_msg (issue 3028)" do
+  it "claims the ValueError line the blanket handler reports verbatim" do
+    DnfFailuresParseHarness.new.commandline_key_failure_msg(COMMANDLINE_KEY_STDERR).must_equal(COMMANDLINE_KEY_MSG)
+  end
+
+  it "returns nil for outputs without the commandline-package text" do
+    DnfFailuresParseHarness.new.commandline_key_failure_msg(DOWNLOAD_FAILURE_STDERR).must_be_nil
+    DnfFailuresParseHarness.new.commandline_key_failure_msg("").must_be_nil
+  end
+end
+
+describe "DnfInstallFailures blanket_error_failure_msg (issue 3028)" do
+  it "reports the CLI's Error: line text as the blanket msg" do
+    DnfFailuresParseHarness.new.blanket_error_failure_msg(BLANKET_CHECKSUM_STDERR).must_equal(BLANKET_CHECKSUM_MSG)
+    DnfFailuresParseHarness.new.blanket_error_failure_msg(BLANKET_TRANSACTION_STDERR).must_equal(BLANKET_TRANSACTION_MSG)
+  end
+
+  it "takes the LAST Error: line - earlier ones can be log lines" do
+    stderr = "Error: Failed to download metadata for repo 'gone': skipping\n" \
+             "Error: Could not run transaction.\n"
+    DnfFailuresParseHarness.new.blanket_error_failure_msg(stderr).must_equal("Could not run transaction.")
+  end
+
+  it "never claims the CLI-only aggregate texts" do
+    DnfFailuresParseHarness.new.blanket_error_failure_msg(COMMANDLINE_KEY_STDERR).must_be_nil
+    DnfFailuresParseHarness.new.blanket_error_failure_msg("Transaction failed\nError: Transaction failed\n").must_be_nil
+  end
+
+  it "returns nil without any Error: line" do
+    DnfFailuresParseHarness.new.blanket_error_failure_msg("Operation aborted.\n").must_be_nil
+    DnfFailuresParseHarness.new.blanket_error_failure_msg("").must_be_nil
+  end
+end
+
+describe "dnf download failure - ansible's DownloadError shape (issue 3028)" do
+  it "reports the errmap msg with the resolved transaction in results" do
+    with_failing_dnf_shim("", DOWNLOAD_FAILURE_STDERR, probe_results: PROBE_RESULTS) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "tree", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(DOWNLOAD_FAILURE_MSG)
+      result["results"].as_a.map(&.as_s).must_equal(PROBE_RESULTS)
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+    end
+  end
+end
+
+describe "dnf staged-rpm untrusted key - ansible's blanket shape (issue 3028)" do
+  it "reports the ValueError text verbatim with results []" do
+    with_failing_dnf_shim("", COMMANDLINE_KEY_STDERR) do
+      # A staged .rpm spec whose file is missing takes the plugin's own
+      # "Error occurred attempting remote rpm operation: Could not open:"
+      # pre-check (itself pinned to dnf.py's add_remote_rpms wrap), so the
+      # shape under test needs a readable file of any content.
+      rpm_file = File.join(PluginSpecHelper.tmp_path("staged-rpm"), "tree-1.8.0-10.el9.x86_64.rpm")
+      Dir.mkdir_p(File.dirname(rpm_file))
+      File.write(rpm_file, "not really an rpm\n")
+
+      result = PluginSpecHelper.run("dnf",
+        {"name" => rpm_file, "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(COMMANDLINE_KEY_MSG)
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result.as_h.keys.first(4).must_equal(["msg", "results", "rc", "failed"])
+    end
+  end
+end
+
+describe "dnf blanket Error line - ansible's blanket shape (issue 3028)" do
+  it "reports the local-repo checksum text instead of the raw dump" do
+    with_failing_dnf_shim("", BLANKET_CHECKSUM_STDERR) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "tree", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(BLANKET_CHECKSUM_MSG)
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result.as_h.keys.first(4).must_equal(["msg", "results", "rc", "failed"])
+    end
+  end
+
+  it "reports the could-not-run-transaction text instead of the raw dump" do
+    with_failing_dnf_shim("", BLANKET_TRANSACTION_STDERR) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "busybox", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(BLANKET_TRANSACTION_MSG)
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+end

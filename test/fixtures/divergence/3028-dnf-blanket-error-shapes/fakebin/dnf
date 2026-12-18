@@ -1,0 +1,64 @@
+#!/bin/sh
+# Two CLI failures, both real dnf 4.14 shapes (issue #3028):
+#  - "tree" replays the local-repo checksum failure captured live on
+#    Rocky 9.9 (ansible-core 2.21.6 + dnf 4.14.0): the cache-verification
+#    criticals and main.py's "Error: " line with the plain exception text.
+#  - anything else replays _run_transaction's global-failure raise
+#    ("Transaction couldn't start:" + rpm's error lines, then main.py's
+#    "Error: Could not run transaction." - text source-pinned from
+#    dnf/base.py and dnf/cli/main.py, see NOTES.md).
+case "$*" in
+  *tree*)
+    cat <<'KRIKRI_FAKE_DNF_STDOUT'
+workrepo                                         54 kB/s | 1.2 kB     00:00
+Dependencies resolved.
+================================================================================
+ Package       Architecture    Version                  Repository         Size
+================================================================================
+Installing:
+ tree          x86_64          1.8.0-10.el9             workrepo           55 k
+
+Transaction Summary
+================================================================================
+Install  1 Package
+
+Total download size: 55 k
+Installed size: 113 k
+KRIKRI_FAKE_DNF_STDOUT
+    cat <<'KRIKRI_FAKE_DNF_STDERR' >&2
+Error opening /work/repo/tree-1.8.0-10.el9.x86_64.rpm: No such file or directory
+Package "tree-1.8.0-10.el9.x86_64" from local repository "workrepo" has incorrect checksum
+Error: Some packages from local repository have incorrect checksum
+KRIKRI_FAKE_DNF_STDERR
+    ;;
+  *)
+    cat <<'KRIKRI_FAKE_DNF_STDOUT'
+workrepo                                         54 kB/s | 1.2 kB     00:00
+Dependencies resolved.
+================================================================================
+ Package       Architecture    Version                  Repository         Size
+================================================================================
+Installing:
+ busybox       x86_64          1.36.0-1.el9             workrepo          600 k
+
+Transaction Summary
+================================================================================
+Install  1 Package
+
+Total download size: 600 k
+Installed size: 1.2 M
+Downloading Packages:
+Running transaction check
+Transaction check succeeded.
+Running transaction test
+Transaction test succeeded.
+Running transaction
+KRIKRI_FAKE_DNF_STDOUT
+    cat <<'KRIKRI_FAKE_DNF_STDERR' >&2
+Transaction couldn't start:
+unpacking of archive failed on file /usr/bin/busybox;6a2f1c9d: cpio: open
+Error: Could not run transaction.
+KRIKRI_FAKE_DNF_STDERR
+    ;;
+esac
+exit 1

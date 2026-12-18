@@ -1,0 +1,2 @@
+KRIKRI-DUMMY-RPM-FILE: the fakelibs never parse it; it exists so the
+readability pre-check real reproduces passes (issue #3028).

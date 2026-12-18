@@ -297,6 +297,222 @@ module Krikri
         )
       end
 
+      # The 2.21 dnf module's blanket-handler failure order: msg, results
+      # and rc from the embedded script's own dict, `changed` from the
+      # module wrapper and `failed` from the controller - with no
+      # `failures` key, which the wrapper only forwards when the list is
+      # non-empty (issue #932, live-verified against ansible-core 2.21.6
+      # on rockylinux:10).
+      DNF_UNKNOWN_ERROR_ORDER = %w[msg results rc failed]
+
+      # A transaction whose packages cannot be downloaded reaches ansible's
+      # dnf module as dnf.exceptions.DownloadError around
+      # base.download_packages() (_embed/dnf.py's one DownloadError catch),
+      # reported as "Failed to download packages: {e}" where str(e) is the
+      # errmap rendered one "<str(pkg)>: <error>" line per failing package
+      # (dnf/exceptions.py DownloadError.errmap2str), with the RESOLVED
+      # transaction - "Installed: <nevra>" per install_set package, entries
+      # the module appended right after resolve() - in `results`, rc 1 and
+      # no failures key (its `failures` is empty, and the wrapper only
+      # forwards non-empty lists). The CLI wraps the same error before it
+      # raises it (dnf/cli/cli.py: "Error downloading packages:" plus the
+      # errmap indented two spaces per line via format.indent_block), so
+      # dnf/cli/main.py's ex_Error prints "Error: Error downloading
+      # packages:\n  <errmap>". The `dnf ... || yum ...` compound prints
+      # the block once per binary; only the first block is what real
+      # reports. Captured live against ansible-core 2.21.6 + dnf 4.14 on
+      # Rocky 9.9 (issue #3028).
+      DOWNLOAD_FAILURE_MARKER = "Error downloading packages:"
+
+      def download_failure_msg(output : String) : String?
+        lines = output.lines(chomp: false)
+        start = lines.index do |line|
+          stripped = line.strip
+          stripped == "Error: #{DOWNLOAD_FAILURE_MARKER}" || stripped == DOWNLOAD_FAILURE_MARKER
+        end
+        return nil unless start
+        block = [] of String
+        lines[(start + 1)..].each do |line|
+          break unless line.starts_with?("  ")
+          block << line[2..].chomp
+        end
+        return nil if block.empty?
+        "Failed to download packages: #{block.join("\n")}"
+      end
+
+      # The registered result for that failure: the module's own msg and
+      # the resolved transaction in `results` (the caller's marking
+      # replay - called only once the class matched, so a non-download
+      # failure never pays for the probe), rc 1 and no failures key - the
+      # same empty-failures fail_json wrapper shape as a bare depsolve
+      # error.
+      def download_failure_result(output : String, rc : Int32, results : Proc(Array(String))) : PluginResult?
+        msg = download_failure_msg(output) || return nil
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: msg,
+          results: results.call,
+          rc: rc,
+          key_order: DNF_DEPSOLVE_EMPTY_FAILURE_ORDER
+        )
+      end
+
+      # A staged (commandline) rpm whose signature check says "a key might
+      # help" but carries no repo key URL lands in the embedded script's
+      # GPG loop as gpgres 1, which calls base._get_key_for_package - and
+      # dnf/base.py raises ValueError("Unable to retrieve a key for a
+      # commandline package: %s" % po) there for a _from_cmdline package
+      # (dnf 4.14's _sig_check_pkg even reports the untrusted-key status as
+      # "a key might help" for commandline packages). A ValueError is not a
+      # dnf.exceptions.Error, so it escapes the loop's own catch AND the
+      # resolve()-only handlers into the script's blanket `except Exception`
+      # - the module reports it verbatim as the msg with results [], rc 1
+      # and no failures key. The CLI's gpgsigcheck catches the same
+      # ValueError and logs its text before raising "GPG check FAILED", so
+      # the CLI prints the ValueError line (no "Error: " prefix) followed by
+      # "Error: GPG check FAILED". Captured live against ansible-core 2.21.6
+      # + dnf 4.14 on Rocky 9.9 (issue #3028).
+      COMMANDLINE_KEY_ERROR_PREFIX = "Unable to retrieve a key for a commandline package: "
+
+      def commandline_key_failure_msg(output : String) : String?
+        output.each_line do |line|
+          stripped = line.strip
+          return stripped if stripped.starts_with?(COMMANDLINE_KEY_ERROR_PREFIX)
+        end
+        nil
+      end
+
+      # The registered result for that failure - the blanket handler's own
+      # shape (see DNF_UNKNOWN_ERROR_ORDER).
+      def commandline_key_failure_result(output : String, rc : Int32) : PluginResult?
+        msg = commandline_key_failure_msg(output) || return nil
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: msg,
+          results: [] of String,
+          rc: rc,
+          key_order: DNF_UNKNOWN_ERROR_ORDER
+        )
+      end
+
+      # Every dnf exception the embedded script does NOT classify itself
+      # (its blanket `except Exception`) reaches the module as str(e)
+      # verbatim - and dnf/cli/main.py's ex_Error prints exactly that text
+      # after "Error: " for the same exception. So the CLI's final
+      # "Error: <text>" line IS the msg ansible reports, with results [],
+      # rc 1 and no failures key (the blanket dict's `failures: []` is
+      # dropped by the module wrapper). This is the last-resort twin of
+      # repo_metadata_failure_msg/transaction_test_failure_msg for the
+      # classes no dedicated parser claims - "Some packages from local
+      # repository have incorrect checksum" and "Could not run
+      # transaction." captured live against ansible-core 2.21.6 + dnf 4.14
+      # on Rocky 9.9 (issue #3028). The LAST "Error: " line wins: earlier
+      # ones can be log lines that merely look like it (fill_sack's
+      # skip_if_unavailable warning, the transaction-check banner), and the
+      # `dnf ... || yum ...` compound's two copies carry the same text.
+      # Two CLI-only aggregate texts are never claimed: gpgsigcheck's
+      # "GPG check FAILED" and the failed-transaction "Transaction failed"
+      # raise are both dnf-CLI spellings ansible's module never reports
+      # (its own GPG/transaction failures carry different, already-parsed
+      # shapes), so an output none of those parsers claimed keeps its raw
+      # fallback rather than inventing this shape for them.
+      GENERAL_ERROR_LINE_EXCLUDES = ["GPG check FAILED", "Transaction failed"]
+
+      def blanket_error_failure_msg(output : String) : String?
+        msg = nil
+        output.each_line do |line|
+          stripped = line.strip
+          next unless stripped.starts_with?("Error: ")
+          text = stripped.lchop("Error: ").strip
+          next if text.empty? || text.in?(GENERAL_ERROR_LINE_EXCLUDES)
+          msg = text
+        end
+        msg
+      end
+
+      # The registered result for that general failure - the blanket
+      # handler's own shape (see DNF_UNKNOWN_ERROR_ORDER).
+      def blanket_error_failure_result(output : String, rc : Int32) : PluginResult?
+        msg = blanket_error_failure_msg(output) || return nil
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: msg,
+          results: [] of String,
+          rc: rc,
+          key_order: DNF_UNKNOWN_ERROR_ORDER
+        )
+      end
+
+      # dnf5's transaction-level GPG check (libdnf5
+      # Transaction.check_gpg_signatures) fails with the module's own
+      # wording - ansible's dnf5 module reports
+      # "Failed to validate GPG signatures: <problems>" where <problems>
+      # is the libdnf5 problem strings joined by "," with NO space
+      # (dnf5.py's ERROR_GPG_CHECK branch: fail_json(msg=, failures=[],
+      # rc=1) - an EXPLICIT empty failures key, unlike every dnf4 shape,
+      # and no results key). Each problem is the "OpenPGP check for
+      # package \"<nevra>\" (<file>) from repo \"<repo>\" has failed:
+      # <reason>" line (libdnf5's transaction problem template; the
+      # reasons are "The repository does not have any OpenPGP keys
+      # configured.", "Public key is not installed.", "The signature is
+      # valid, but the key is not trusted.", "The package is not signed."
+      # and "Public key import failed."), which the dnf5 CLI prints one
+      # per line under its "Transaction failed: Signature verification
+      # failed." marker (transaction_result_to_string of the ERROR_GPG_CHECK
+      # run result) - the CLI's lines and the module's problem strings are
+      # byte-identical. Captured live against ansible-core 2.21.6's dnf5
+      # module and dnf5 5.4.9's CLI (issue #3028).
+      DNF5_GPG_FAILURE_MARKER   = "Transaction failed: Signature verification failed."
+      DNF5_GPG_PROBLEM_PREFIX   = "OpenPGP check for package "
+      DNF5_GPG_FAILURE_MSG_HEAD = "Failed to validate GPG signatures: "
+
+      def dnf5_gpg_signature_failure_msg(output : String) : String?
+        return nil unless output.each_line.any? { |line| line.strip == DNF5_GPG_FAILURE_MARKER }
+        problems = [] of String
+        output.each_line do |line|
+          stripped = line.strip
+          problems << stripped if stripped.starts_with?(DNF5_GPG_PROBLEM_PREFIX)
+        end
+        return nil if problems.empty?
+        "#{DNF5_GPG_FAILURE_MSG_HEAD}#{problems.join(",")}"
+      end
+
+      # The registered result for that failure: the module's fail_json
+      # kwargs order (failures, rc) plus fail_json's failed/msg update -
+      # with the EXPLICIT empty failures key dnf5.py passes and no results
+      # key at all.
+      DNF5_GPG_FAILURE_ORDER = %w[failures rc failed msg]
+
+      def dnf5_gpg_signature_failure_result(output : String, rc : Int32) : PluginResult?
+        msg = dnf5_gpg_signature_failure_msg(output) || return nil
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: msg,
+          failures: [] of String,
+          rc: rc,
+          key_order: DNF5_GPG_FAILURE_ORDER
+        )
+      end
+
+      # The last-resort classification for a failed install/update batch:
+      # ansible's dnf module reports these classes in its own shapes (the
+      # dnf5 GPG check, the DownloadError catch and the blanket handler),
+      # never a raw CLI dump - so a caller's raw-dump fallback is only for
+      # output none of them claims. `results` answers the resolved
+      # transaction the download class reports; it is a lazy proc so the
+      # caller's marking replay only runs for that one class (the #2973/
+      # #2994 redundant-probe rule).
+      def last_resort_failure_result(output : String, rc : Int32, results : Proc(Array(String))) : PluginResult?
+        dnf5_gpg_signature_failure_result(output, rc) ||
+          download_failure_result(output, rc, results) ||
+          commandline_key_failure_result(output, rc) ||
+          blanket_error_failure_result(output, rc)
+      end
+
       # The registered result for a transaction the resolved goal turned
       # into that rpm refused to run to the end - a package whose
       # %pre/%post scriptlet exited nonzero is the usual cause. Ansible's

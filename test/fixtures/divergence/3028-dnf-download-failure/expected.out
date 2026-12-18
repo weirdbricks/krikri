@@ -1,0 +1,20 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [testhost]
+
+TASK [Install tree] ************************************************************
+[ERROR]: Task failed: Module failed: Failed to download packages: tree-1.8.0-10.el9.x86_64: Cannot download, all mirrors were already tried without success
+Origin: <WORK>/playbook.yml:11:7
+
+ 9 - hosts: testhost
+10   tasks:
+11     - name: Install tree
+         ^ column 7
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Failed to download packages: tree-1.8.0-10.el9.x86_64: Cannot download, all mirrors were already tried without success", "rc": 1, "results": ["Installed: tree-1.8.0-10.el9.x86_64"]}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

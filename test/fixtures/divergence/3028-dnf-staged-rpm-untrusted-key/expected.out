@@ -1,0 +1,20 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [testhost]
+
+TASK [Install staged rpm] ******************************************************
+[ERROR]: Task failed: Module failed: Unable to retrieve a key for a commandline package: tree-1.8.0-10.el9.x86_64
+Origin: <WORK>/playbook.yml:12:7
+
+10 - hosts: testhost
+11   tasks:
+12     - name: Install staged rpm
+         ^ column 7
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Unable to retrieve a key for a commandline package: tree-1.8.0-10.el9.x86_64", "rc": 1, "results": []}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

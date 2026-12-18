@@ -1,0 +1,23 @@
+# Issue #3028: every dnf exception the embedded dnf backend does not
+# classify itself lands in its blanket `except Exception`, which reports
+# str(e) verbatim as the msg - the same text the CLI prints after
+# "Error: " - with results [], rc 1 and no stderr/failures key. This
+# engine's last resort used to be a raw stderr dump under an invented msg
+# ("Failed to install <name>: <stderr>" with a stderr key / "Failed to
+# install packages" with the error lines in `failures`), neither of which
+# ansible-core 2.21.6 ever prints. The local spec host has no dnf, so the
+# two tasks pin the backend on both engines while the fakebin/fakelibs
+# shims give both the same package manager.
+- hosts: testhost
+  tasks:
+    - name: Install tree from a broken local repo
+      package:
+        name: tree
+        state: present
+        use: dnf
+      ignore_errors: true
+    - name: Install busybox into a transaction rpm refuses to run
+      ansible.builtin.dnf:
+        name: busybox
+        state: present
+        use_backend: dnf4
