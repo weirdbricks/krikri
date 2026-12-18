@@ -1,0 +1,12 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - command: {chdir: /tmp}
+      ignore_errors: true
+    - command: {cmd: '', argv: [/bin/echo, hi]}
+      ignore_errors: true
+      register: r2
+    - debug: msg="{{ r2 | to_json }}"
+    - command: /bin/true
+    - command: {chdir: /tmp}

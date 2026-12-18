@@ -1117,6 +1117,47 @@ module Krikri
       end
     end
 
+    # Defers the interpreter-discovery stamp of a batched member's
+    # controller-side module-argspec violation (see prepare_batch_step's
+    # module-validation hook): real validates a module's arguments INSIDE
+    # the module binary, i.e. after this connection's discovery, so the
+    # violation carries the same first-module stamp every other module
+    # failure does - but batch-build computes the violation BEFORE the
+    # group's earlier members have run, so a stamp decision taken at build
+    # time would fire even when an earlier clean member has already
+    # persisted discovery (where real prints the plain shape), and would
+    # miss one whose earlier member's failure left discovery pending. The
+    # marker rides the result to the group's ordered result phase
+    # (execute_batch_group / execute_looped_task_batched), which applies
+    # the stamp in task position via #apply_deferred_discovery_stamp. It is
+    # `_ansible_`-prefixed like every controller-internal result key, so a
+    # result that somehow skips the deferred stamp still never leaks the
+    # marker into register: or the console (both strip by prefix).
+    private def defer_interpreter_discovery_stamp(result : JSON::Any) : JSON::Any
+      hash = result.as_h?.try(&.dup) || return result
+      hash["_ansible_deferred_discovery_stamp"] = JSON::Any.new(true)
+      JSON::Any.new(hash)
+    end
+
+    # Whether *result* carries #defer_interpreter_discovery_stamp's marker:
+    # the batched result phases' ordered walk stamps exactly these, in task
+    # position, and leaves every other controller-side build result alone.
+    private def deferred_discovery_stamp?(result : JSON::Any) : Bool
+      result.as_h?.try(&.["_ansible_deferred_discovery_stamp"]?.try(&.as_bool?)) == true
+    end
+
+    # The deferred half of #defer_interpreter_discovery_stamp: clears the
+    # marker and applies the stamp the batched call site could not decide
+    # yet, through #stamp_interpreter_discovery itself - so the stamp-once /
+    # failure-doesn't-persist semantics (#2684) are exactly the ones a
+    # dispatched module result gets. Returns the result untouched when it
+    # carries no marker.
+    private def apply_deferred_discovery_stamp(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any), result : JSON::Any) : JSON::Any
+      hash = result.as_h?.try(&.dup) || return result
+      return result unless hash.delete("_ansible_deferred_discovery_stamp")
+      stamp_interpreter_discovery(task, host, exec_host, vars_context, JSON::Any.new(hash))
+    end
+
     private def interpreter_discovery_applies?(task : Task, vars_context : Hash(String, JSON::Any)) : Bool
       name = (task.action_name || task.module_name).split(".").last
       return false if name.in?("raw", "script", "setup", "gather_facts", "debug", "assert", "fail", "pause", "set_fact", "set_stats", "group_by", "add_host", "reboot")

@@ -1,0 +1,50 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Module failed: one of the following is required: _raw_params, cmd, argv
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - command: {chdir: /tmp}
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {"discovered_interpreter_python": "/usr/bin/python3.13"}, "changed": false, "msg": "one of the following is required: _raw_params, cmd, argv"}
+...ignoring
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Module failed: parameters are mutually exclusive: _raw_params|cmd|argv
+Origin: <WORK>/playbook.yml:7:7
+
+5     - command: {chdir: /tmp}
+6       ignore_errors: true
+7     - command: {cmd: '', argv: [/bin/echo, hi]}
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {"discovered_interpreter_python": "/usr/bin/python3.13"}, "changed": false, "msg": "parameters are mutually exclusive: _raw_params|cmd|argv"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered.\"], \"ansible_facts\": {\"discovered_interpreter_python\": \"/usr/bin/python3.13\"}, \"exception\": \"(traceback unavailable)\", \"msg\": \"parameters are mutually exclusive: _raw_params|cmd|argv\"}"
+}
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Module failed: one of the following is required: _raw_params, cmd, argv
+Origin: <WORK>/playbook.yml:12:7
+
+10     - debug: msg="{{ r2 | to_json }}"
+11     - command: /bin/true
+12     - command: {chdir: /tmp}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "one of the following is required: _raw_params, cmd, argv"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=2   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

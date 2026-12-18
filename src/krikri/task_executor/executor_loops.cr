@@ -3106,6 +3106,14 @@ module Krikri
       item_contexts = Hash(Int32, Hash(String, JSON::Any)).new
       steps = [] of BatchScript::Step
       step_indices = [] of Int32
+      # The result-time work in ITEM order - a step's interpretation and a
+      # deferred argspec-violation discovery stamp (see
+      # defer_interpreter_discovery_stamp) interleave exactly as the items
+      # run: real decides each violation's stamp after the items before it
+      # have either persisted discovery (a clean run) or left it pending (a
+      # failure, #2684). Entries: {nil, item index} for a deferred stamp,
+      # {step position, item index} for a step.
+      result_order = [] of {Int32?, Int32}
       loop_var = task.loop_var
       index_var = task.index_var
 
@@ -3220,6 +3228,7 @@ module Krikri
           pre_become_user_error: pre_become_user_error)
         when JSON::Any
           item_results[idx] = outcome
+          result_order << {nil, idx} if deferred_discovery_stamp?(outcome)
         when BatchScript::Step
           # ignore_errors: is per-*task*, but forced true here regardless
           # of the task's own value: today's loop always attempts every
@@ -3232,6 +3241,7 @@ module Krikri
           steps << BatchScript::Step.new(outcome.plugin_target, outcome.config_json, true,
             outcome.module_name, outcome.become_user, outcome.params, outcome.become_flags, outcome.become_method)
           step_indices << idx
+          result_order << {steps.size - 1, idx}
         end
         # Same per-item label read the one-at-a-time path files after its own
         # item ran: real's _populate_item_label runs when the item's result is
@@ -3242,26 +3252,39 @@ module Krikri
         item_deprecation_ranges[idx] = {item_deprecation_start, ResultDisplay.task_deprecation_capture_size}
       end
 
-      return item_results if steps.empty?
+      step_results = if steps.empty?
+                       # Controller-side item results only (a deferred stamp
+                       # still needs its position, so the walk below runs even
+                       # with no round trip).
+                       Hash(Int32, JSON::Any).new
+                     else
+                       run_batch_steps(host, ConnectionSettings.resolve(host, item_contexts[step_indices.first]), steps, vars: item_contexts[step_indices.first])
+                     end
 
-      loop_conn = ConnectionSettings.resolve(host, item_contexts[step_indices.first])
-      step_results = run_batch_steps(host, loop_conn, steps, vars: item_contexts[step_indices.first])
-
-      steps.each_index do |i|
-        next unless interpreted = step_results[i]?
-
-        idx = step_indices[i]
+      result_order.each do |step_pos, idx|
         vars_context = item_contexts[idx]
-        # Same invocation.module_args attach the one-at-a-time path does
-        # inside execute_task_once - the batched path's per-item results
-        # silently lacked it (pre-strict templates read `item.invocation`
-        # as undefined, 2.19-parity strictness fails the task: Turgon37.
-        # ssh_server's own `{{ ... | union([item.invocation.module_args.
-        # creates]) }}` set_fact over the registered results).
-        interpreted = attach_batch_step_invocation(task, steps[i], interpreted, InvocationInjection.enabled?(vars_context))
-        interpreted = shape_script_result(task, interpreted)
-        interpreted = stamp_interpreter_discovery(task, host, host, vars_context, interpreted)
-        item_results[idx] = apply_batch_build_changed_failed_when(task, interpreted, vars_context, host)
+        if step_pos
+          next unless interpreted = step_results[step_pos]?
+
+          # Same invocation.module_args attach the one-at-a-time path does
+          # inside execute_task_once - the batched path's per-item results
+          # silently lacked it (pre-strict templates read `item.invocation`
+          # as undefined, 2.19-parity strictness fails the task: Turgon37.
+          # ssh_server's own `{{ ... | union([item.invocation.module_args.
+          # creates]) }}` set_fact over the registered results).
+          interpreted = attach_batch_step_invocation(task, steps[step_pos], interpreted, InvocationInjection.enabled?(vars_context))
+          interpreted = shape_script_result(task, interpreted)
+          interpreted = stamp_interpreter_discovery(task, host, host, vars_context, interpreted)
+          item_results[idx] = apply_batch_build_changed_failed_when(task, interpreted, vars_context, host)
+        else
+          next unless (violation = item_results[idx])
+          # A batched loop is never delegated (loop_batch_eligible? refuses
+          # delegate_to:), so this resolves to the host itself - resolved
+          # anyway so the stamp stays honest if that ever changes, the exec
+          # host execute_task_once's identical hook gets from its caller.
+          exec_host = resolve_delegate_host(task, host, vars_context)
+          item_results[idx] = apply_deferred_discovery_stamp(task, host, exec_host, vars_context, violation)
+        end
       end
 
       item_results
