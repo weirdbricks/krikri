@@ -1,0 +1,22 @@
+---
+- name: Disable IPv6
+  ansible.posix.sysctl:
+      name: "{{ line.name }}"
+      value: "{{ line.value }}"
+      reload: true
+  loop:
+      - name: net.ipv6.conf.all.disable_ipv6
+        value: 1
+      - name: net.ipv6.conf.default.disable_ipv6
+        value: 1
+      - name: net.ipv6.conf.lo.disable_ipv6
+        value: 1
+      - name: net.ipv6.conf.{{ network_interface | default(ansible_default_ipv4.interface) }}.disable_ipv6
+        value: 1
+  loop_control:
+      loop_var: line
+  when: disable_ipv6
+  notify:
+      - Reboot Pi
+  become: true
+  ignore_errors: true

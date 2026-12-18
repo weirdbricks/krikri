@@ -2941,6 +2941,35 @@ describe "INJECT_FACTS_AS_VARS deprecation from a fact read inside a loop item's
     stderr.must_include("13       when: hostvars[inventory_hostname][\"ansible_distribution\"] == \"CentOS\"\n")
     stderr.must_include("               ^ column 13")
   end
+
+  # Issue #3049, fpiesche.raspi_setup: a block-sequence loop source whose
+  # mapping item names a fact in its inline first key's VALUE. Real tags that
+  # value scalar, so the Origin is the value's first character, not the key
+  # after `- ` (live-verified against 2.21.6).
+  it "origins a block mapping item's inline value token" do
+    stderr = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: disable ipv6
+            debug:
+              msg: "{{ item.name }}"
+            loop:
+              - name: net.ipv6.conf.all.disable_ipv6
+                value: 1
+              - name: net.ipv6.conf.{{ network_interface | default(ansible_default_ipv4.interface) }}.disable_ipv6
+                value: 1
+            when: false
+      PLAYBOOK
+
+    stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
+    stderr.must_include("Origin: ")
+    stderr.must_include(":11:17\n")
+    stderr.must_include(" 9         - name: net.ipv6.conf.all.disable_ipv6\n")
+    stderr.must_include("11         - name: net.ipv6.conf.{{ network_interface | default(ansible_default_ipv4.interface) }}.disable_ipv6\n")
+    stderr.must_include("                   ^ column 17")
+  end
 end
 
 # Issue #1773 (Anthony25.letsencrypt, round 29925788): under --check a
