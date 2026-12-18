@@ -2070,7 +2070,7 @@ module Krikri
           # indistinguishable from real's rendered string and the
           # re-evaluation below is what real does with it.
           if substituted_condition == "undefined" && ConditionalEvaluator.all_template_conditional?(when_condition.strip)
-            if msg = Krikri.strict_undefined_probe_message(when_condition.strip[2...-2], vars_context)
+            if msg = Krikri.strict_undefined_probe_message(VarSubstitutor.whole_span_expression(when_condition), vars_context)
               raise ConditionalEvaluator::UndefinedVariableError.new(msg)
             end
           end
@@ -5821,7 +5821,7 @@ module Krikri
         elsif !Krikri.probe_has_side_effecting_call?(raw)
           rendered = begin
             VariableSubstitutor::ExpressionEvaluator.new(vars)
-              .evaluate_structured(raw.strip[2..-3].strip)
+              .evaluate_structured(VarSubstitutor.whole_span_expression(raw))
           rescue
             nil
           end
@@ -5835,7 +5835,7 @@ module Krikri
       return substituted if Krikri.probe_has_side_effecting_call?(raw)
       structured = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars)
-          .evaluate_structured(raw.strip[2..-3].strip)
+          .evaluate_structured(VarSubstitutor.whole_span_expression(raw))
       rescue
         nil
       end

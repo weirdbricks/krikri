@@ -1572,7 +1572,7 @@ module Krikri
     private def bare_template_expression(text : String) : String?
       stripped = text.strip
       return nil unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
-      inner = stripped[2...-2].strip
+      inner = VarSubstitutor.whole_span_expression(stripped)
       return nil if inner.includes?("{{") || inner.includes?("}}") || inner.includes?("{#") || inner.includes?("{%")
       inner
     end

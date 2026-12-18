@@ -2998,6 +2998,7 @@ module Krikri
         # Rerender.whole_span_exact? is that whole-value rule, including
         # Jinja's own single trailing-newline drop.
         if VariableSubstitutor::Rerender.whole_span_exact?(raw)
+          expression = VarSubstitutor.whole_span_expression(stripped)
           # Ansible templates the loop-source list with module-arg
           # strict-undefined semantics (see the substitute call's own
           # comment at the bottom of this method), and that strictness
@@ -3017,8 +3018,8 @@ module Krikri
           # it (render_loop_items_strict_or_raise's rescue).
           native = begin
             VarSubstitutor.enter_strict_span if strict
-            VarSubstitutor.note_bare_fact_reference(stripped[2..-3].strip, vars_context, path)
-            VariableSubstitutor::VariableLookup.new(vars_context).resolve(stripped[2..-3].strip)
+            VarSubstitutor.note_bare_fact_reference(expression, vars_context, path)
+            VariableSubstitutor::VariableLookup.new(vars_context).resolve(expression)
           ensure
             VarSubstitutor.exit_strict_span if strict
           end
@@ -3043,7 +3044,7 @@ module Krikri
             # ... %}"`, issue #1219). Only a plain name is registered: a
             # dotted/indexed reference renders a nested LEAF, whose own
             # declaration this record cannot name.
-            ref = stripped[2..-3].strip
+            ref = expression
             if ref.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) &&
                (native_text = native.raw.as?(String)) &&
                (native_text.includes?("{{") || native_text.includes?("{%") || native_text.includes?("{#"))
@@ -3084,7 +3085,7 @@ module Krikri
             # the engine and bypasses JinjaRenderer's parse-level gate, so
             # the span text decides here (issue #307).
             Krikri::PythonFilterRunner.scan_for_filter_expression(
-              stripped[2..-3].strip, vars_context["playbook_dir"]?.try(&.as_s?)
+              expression, vars_context["playbook_dir"]?.try(&.as_s?)
             )
             # Through JinjaRenderer (which evaluates against the lazy
             # JinjaVarResolver scope) rather than KrikriJinja's
@@ -3098,7 +3099,7 @@ module Krikri
             # every install method, where real renders the value first
             # (issue #1516).
             evaluated = VariableSubstitutor::JinjaRenderer.evaluate_structured(
-              stripped[2..-3].strip, vars_context, strict: strict
+              expression, vars_context, strict: strict
             )
             # A bool result stays a real bool for the same reason: the
             # stringified "True" would later fail a strict `when: item`

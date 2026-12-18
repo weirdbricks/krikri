@@ -1,0 +1,17 @@
+# Issue #3044: andrewrothstein.gcc_toolbox's package task templates its whole
+# `name:` argument as a `|-` block scalar wrapped in Jinja whitespace-control
+# markers (`{{- ... -}}`). The divergence is at arg finalization before the
+# module runs, so `package:` is swapped for `debug:` to avoid mutating a host.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    gcc_toolbox_cc_os_pkgs: [gcc]
+    gcc_toolbox_addl_os_pkgs: []
+    gcc_toolbox_make_os_pkgs: [make, automake, autoconf]
+  tasks:
+    - name: Install gcc/make related OS packages...
+      ansible.builtin.debug:
+        msg: |-
+          {{- gcc_toolbox_cc_os_pkgs
+              + gcc_toolbox_addl_os_pkgs
+              + gcc_toolbox_make_os_pkgs -}}

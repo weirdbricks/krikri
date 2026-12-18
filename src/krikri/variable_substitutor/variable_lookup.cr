@@ -587,7 +587,7 @@ module Krikri
           return rerender_full_template(render_vars, raw)
         end
 
-        inner = inner[2..-3].strip if whole_span
+        inner = VarSubstitutor.whole_span_expression(inner) if whole_span
         # Whole-single-span values keep the expression's NATIVE type
         # (ansible-core 2.19 native typing - see
         # Rerender.whole_span_structured): `{{ 42 }}` is the int 42,

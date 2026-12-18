@@ -2824,7 +2824,7 @@ module Krikri
         end
         value = with_depth_guard do
           signal_before = KrikriJinja.miss_count
-          inner_expr = inner[2..-3].strip
+          inner_expr = VarSubstitutor.whole_span_expression(inner)
           typed = if preserve_cond_undefined
                     ExpressionEvaluator.new(vars).evaluate_structured_typed_preserving_cond_undefined(inner_expr)
                   else
@@ -3055,7 +3055,7 @@ module Krikri
             return Krikri::VarSubstitutor.new(vars: render_vars).substitute(raw, strict: true, output: !VarSubstitutor.single_top_level_span?(raw))
           end
           if Rerender.whole_span_exact?(raw)
-            ExpressionEvaluator.new(render_vars).evaluate(inner[2..-3].strip)
+            ExpressionEvaluator.new(render_vars).evaluate(VarSubstitutor.whole_span_expression(inner))
           else
             # Mixed text (literal characters outside the `{{ }}` spans) is a
             # plain str in real Jinja - whose interpolation of a container
@@ -4304,7 +4304,7 @@ module Krikri
         return container_carries_tagged_leaf?(container, vars, depth, name, history)
       end
       if single_top_level_span?(stripped) && (stored = vars[name]?) && (stored.as_h? || stored.as_a?)
-        return true if container_value_keeps_tagged_leaf?(stripped[2..-3].strip, vars, depth, name, history)
+        return true if container_value_keeps_tagged_leaf?(whole_span_expression(stripped), vars, depth, name, history)
       end
       tagged_fact_copy_text?(stripped, vars, depth, name, history)
     end
@@ -4514,7 +4514,7 @@ module Krikri
         return container_carries_tagged_leaf?(container, vars, depth, name, history)
       end
       return false unless single_top_level_span?(stripped)
-      container_value_keeps_tagged_leaf?(stripped[2..-3].strip, vars, depth, name, history)
+      container_value_keeps_tagged_leaf?(whole_span_expression(stripped), vars, depth, name, history)
     end
 
     # The container a set_fact param's as-written wire text carries. A
@@ -4549,7 +4549,7 @@ module Krikri
     # still reads a tagged value.
     private def self.tagged_fact_copy_text?(stripped : String, vars : Hash(String, JSON::Any), depth : Int32, owner : String? = nil, history : Hash(String, Int32)? = nil) : Bool
       return false unless single_top_level_span?(stripped)
-      tagged_fact_expression_text?(stripped[2..-3].strip, vars, depth, owner, history)
+      tagged_fact_expression_text?(whole_span_expression(stripped), vars, depth, owner, history)
     end
 
     # Whether one `{{ }}` expression hands a tagged object back as its
@@ -4947,7 +4947,7 @@ module Krikri
     def self.bare_fact_template?(template : String, vars : Hash(String, JSON::Any)) : Bool
       stripped = template.strip
       return false unless stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
-      expression = stripped[2..-3].strip
+      expression = whole_span_expression(stripped)
       expression.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) && top_level_fact_name?(expression, vars)
     end
 
@@ -5320,7 +5320,7 @@ module Krikri
         return found
       end
       return found unless single_top_level_span?(stripped)
-      referenced = stripped[2..-3].strip
+      referenced = whole_span_expression(stripped)
       return found unless referenced.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
       return [[] of String] if top_level_fact_name?(referenced, vars)
       # A bare copy of an untagged name: the tag rides whatever that name's
@@ -5357,7 +5357,7 @@ module Krikri
     def self.bare_reference_name(text : String) : String?
       stripped = text.strip
       return nil unless single_top_level_span?(stripped)
-      referenced = stripped[2..-3].strip
+      referenced = whole_span_expression(stripped)
       referenced.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) ? referenced : nil
     end
 
@@ -6105,7 +6105,7 @@ module Krikri
     def self.set_fact_default_fact_tagged_value?(text : String, vars : Hash(String, JSON::Any)) : Bool
       stripped = text.strip
       return false unless single_top_level_span?(stripped)
-      chain = VariableSubstitutor::FilterEngine.split_chain(stripped[2..-3].strip)
+      chain = VariableSubstitutor::FilterEngine.split_chain(whole_span_expression(stripped))
       return false if chain.size < 2
       base = chain[0]
       return false unless base.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
@@ -6144,7 +6144,7 @@ module Krikri
     def self.vars_dict_tagged_value?(text : String, substitutor : VarSubstitutor) : Bool
       stripped = text.strip
       return false unless single_top_level_span?(stripped)
-      chain = VariableSubstitutor::FilterEngine.split_chain(stripped[2..-3].strip)
+      chain = VariableSubstitutor::FilterEngine.split_chain(whole_span_expression(stripped))
       return false if chain.empty?
       base = chain[0]
       return false unless chain[1..].all? { |segment| identity_preserving_filter?(segment) }
@@ -6249,7 +6249,7 @@ module Krikri
       return nil unless template
       text = template.strip
       return nil unless text.starts_with?("{{") && text.ends_with?("}}")
-      unfiltered_loop_source_chain(text[2..-3].strip)
+      unfiltered_loop_source_chain(whole_span_expression(text))
     end
 
     # The base variable a bare or dotted plain chain (`name`, `name.sub`)
@@ -6332,7 +6332,7 @@ module Krikri
     private def self.member_copying_loop_source?(template : String) : Bool
       text = template.strip
       return false unless text.starts_with?("{{") && text.ends_with?("}}")
-      expression = text[2..-3].strip
+      expression = whole_span_expression(text)
       chain = unfiltered_loop_source_chain(expression) || return false
       return false if chain.size >= expression.size
       expression[chain.size..].strip.matches?(/\A\|\s*dict2items\z/)
@@ -6417,7 +6417,7 @@ module Krikri
       return nil unless term
       text = term.strip
       if text.starts_with?("{{") && text.ends_with?("}}")
-        text = text[2..-3].strip
+        text = whole_span_expression(text)
       end
       return nil unless text.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
       value = vars[text]?
@@ -9078,7 +9078,19 @@ module Krikri
       end
     end
 
-    private def apply_trim_markers(inner : String) : {String, Bool, Bool}
+    # The expression inside a whole `{{ ... }}` span for evaluation.
+    # Ansible's Jinja lexer reads a `-` flush against the delimiters as a
+    # whitespace-control marker, not an operator: `{{- a + b -}}` evaluates
+    # `a + b`. Slicing the delimiters off the raw text left a trailing `-`
+    # as a dangling binary operator and a leading `-` as unary negation
+    # (andrewrothstein.stunnel, issue #3044). A `-` separated by whitespace
+    # (`{{ -x }}`) stays part of the expression.
+    def self.whole_span_expression(raw : String) : String
+      inner, _, _ = apply_trim_markers(raw.strip[2..-3])
+      inner.strip
+    end
+
+    def self.apply_trim_markers(inner : String) : {String, Bool, Bool}
       # Jinja2's trim markers are ADJACENT to the tag delimiters - the
       # `-` must be the very first/last character of the tag body
       # (`{{- expr }}`/`{{ expr -}}`). A `-` after intervening
@@ -9131,7 +9143,7 @@ module Krikri
             # the surrounding-whitespace TRIM EFFECT the marker also
             # implies is applied below, once the marker's presence is
             # known.
-            inner, lstrip_marker, rstrip_marker = apply_trim_markers(inner)
+            inner, lstrip_marker, rstrip_marker = self.class.apply_trim_markers(inner)
 
             # `{{- expr }}`: strip trailing whitespace already written to
             # the builder (Jinja2 strips back to, and including, the
