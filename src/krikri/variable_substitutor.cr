@@ -5059,6 +5059,19 @@ module Krikri
       @@loop_item_fact_states[Fiber.current]?.try(&.last?).try(&.index = index)
     end
 
+    # Loop item fact states stack: a looped include_tasks: hands the included
+    # task its outer item under a loop variable of its own (issue #3019), and
+    # when that included task itself loops, its iteration state sits above the
+    # inherited one. A read of either loop variable must find its own state,
+    # the innermost winning a shared name (issue #3017).
+    private def self.loop_item_fact_state_for(name : String) : LoopItemFactState?
+      return nil unless stack = @@loop_item_fact_states[Fiber.current]?
+      stack.reverse_each do |state|
+        return state if state.loop_var == name
+      end
+      nil
+    end
+
     # Emits the INJECT_FACTS_AS_VARS deprecation for a READ of the loop
     # variable itself when the item bound to it holds a deprecated fact's
     # own value: ansible tags the VALUE (not just the name), so a read that
@@ -5072,8 +5085,8 @@ module Krikri
     # item whose `name` leaf is a fact's value, issue #2183). Returns true
     # when it emitted.
     def self.emit_loop_item_fact_deprecation(name : String) : Bool
-      state = @@loop_item_fact_states[Fiber.current]?.try(&.last?)
-      return false unless state && state.loop_var == name
+      state = loop_item_fact_state_for(name)
+      return false unless state
       return false unless reads_tagged_item_path?(state, name)
       origin = current_deprecation_origin(name) || loop_item_read_value_origin
       return false unless origin
@@ -5258,8 +5271,8 @@ module Krikri
     # engine its whole scope up front with no per-read resolver hook, so the
     # walk asks the same question statically and both stay in step.
     def self.tagged_read_at?(name : String, access : Array(String)?, vars : Hash(String, JSON::Any)) : Bool
-      if state = @@loop_item_fact_states[Fiber.current]?.try(&.last?)
-        if state.loop_var == name && tagged_value_reached_by_access?(state.tagged_paths, access)
+      if state = loop_item_fact_state_for(name)
+        if tagged_value_reached_by_access?(state.tagged_paths, access)
           return true
         end
       end
