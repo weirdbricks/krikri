@@ -424,8 +424,14 @@ describe "copy argspec-failure checksum (template carries it, copy only on the _
     # 2.19.11)
     text.scan(%("checksum": "#{Digest::SHA1.hexdigest("hello")}")).size.must_equal(1)
     text.scan(%("checksum": "#{Digest::SHA1.hexdigest(File.read("#{__DIR__}/../minitest_helper.cr"))}")).size.must_equal(1)
-    # exactly one of the three fatal dumps carries NO checksum key
-    text.scan(%(FAILED! => {"changed": false, "msg": "Unsupported parameters)).size.must_equal(1)
+    # exactly one of the three fatal dumps carries NO checksum key. Every
+    # dump carries the first-module discovery stamp: real validates the
+    # args inside the module binary, after interpreter discovery, and all
+    # three failures leave discovery unpersisted so each re-stamps (issue
+    # #3027, live-verified vs 2.21.6) - so the no-checksum shape is matched
+    # through the machine-specific interpreter path (a dump WITH a checksum
+    # has it between "changed" and "msg", which this shape cannot match).
+    text.scan(/FAILED! => \{"ansible_facts": \{"discovered_interpreter_python": "[^"]+"\}, "changed": false, "msg": "Unsupported parameters/).size.must_equal(1)
   end
 
   it "hashes a non-UTF-8 template source's original bytes for the failure checksum" do

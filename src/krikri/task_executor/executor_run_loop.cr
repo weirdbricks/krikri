@@ -2927,8 +2927,15 @@ module Krikri
       cache = (@batch_cache[host.name] ||= Hash(Task, {JSON::Any?, Hash(String, JSON::Any)}).new)
 
       steps = [] of BatchScript::Step
-      step_tasks = [] of Task
       step_vars = [] of Hash(String, JSON::Any)
+      # The group's result-time work in TASK order - a step's interpretation
+      # and a deferred argspec-violation discovery stamp
+      # (see defer_interpreter_discovery_stamp) interleave exactly as the
+      # members run: real decides each violation's stamp after the members
+      # before it have either persisted discovery (a clean run) or left it
+      # pending (a failure, #2684). Entries: {nil, task} for a deferred
+      # stamp, {step index, task} for a step.
+      result_order = [] of {Int32?, Task}
       halted = false
       # The connection settings the first BatchScript step resolved to -
       # every later step must match it or the group cannot share one SSH
@@ -3097,6 +3104,7 @@ module Krikri
         case step_outcome = outcome
         when JSON::Any
           cache[task] = {step_outcome, vars_context}
+          result_order << {nil, task} if deferred_discovery_stamp?(step_outcome)
           failed = step_outcome["failed"]?.try(&.as_bool) || false
           halted = true if failed && !resolve_failure_ignore_errors(task, step_outcome, vars_context)
         when BatchScript::Step
@@ -3128,8 +3136,8 @@ module Krikri
             first_step_conn = member_conn
           end
           steps << step_outcome
-          step_tasks << task
           step_vars << vars_context
+          result_order << {steps.size - 1, task}
         end
       end
 
@@ -3149,26 +3157,42 @@ module Krikri
         end
       end
 
-      return if steps.empty?
+      step_results = if steps.empty?
+                       # All the group's members produced controller-side
+                       # results (a deferred stamp still needs its position,
+                       # so the walk below runs even with no round trip).
+                       Hash(Int32, JSON::Any).new
+                     else
+                       run_batch_steps(host, ConnectionSettings.resolve(host, step_vars.first), steps, vars: step_vars.first)
+                     end
 
-      conn = ConnectionSettings.resolve(host, step_vars.first)
-      step_results = run_batch_steps(host, conn, steps, vars: step_vars.first)
+      result_order.each do |step_index, task|
+        if step_index
+          next unless interpreted = step_results[step_index]?
 
-      steps.each_index do |idx|
-        next unless interpreted = step_results[idx]?
-
-        task = step_tasks[idx]
-        vars_context = step_vars[idx]
-        # Same invocation.module_args attach the non-batched path does inside
-        # execute_task_once - a batched task's REGISTERED result needs the
-        # block exactly as much as a solo one (Turgon37.ssh_server reads
-        # `item.invocation.module_args.creates` out of registered results),
-        # and it silently didn't exist here: pre-strict templates read it as
-        # an undefined value, 2.19-parity strictness fails the task on it.
-        interpreted = attach_batch_step_invocation(task, steps[idx], interpreted, InvocationInjection.enabled?(vars_context))
-        interpreted = shape_script_result(task, interpreted)
-        interpreted = stamp_interpreter_discovery(task, host, host, vars_context, interpreted)
-        cache[task] = {apply_batch_build_changed_failed_when(task, interpreted, vars_context, host), vars_context}
+          vars_context = step_vars[step_index]
+          # Same invocation.module_args attach the non-batched path does inside
+          # execute_task_once - a batched task's REGISTERED result needs the
+          # block exactly as much as a solo one (Turgon37.ssh_server reads
+          # `item.invocation.module_args.creates` out of registered results),
+          # and it silently didn't exist here: pre-strict templates read it as
+          # an undefined value, 2.19-parity strictness fails the task on it.
+          interpreted = attach_batch_step_invocation(task, steps[step_index], interpreted, InvocationInjection.enabled?(vars_context))
+          interpreted = shape_script_result(task, interpreted)
+          interpreted = stamp_interpreter_discovery(task, host, host, vars_context, interpreted)
+          cache[task] = {apply_batch_build_changed_failed_when(task, interpreted, vars_context, host), vars_context}
+        else
+          cached = cache[task]?
+          next unless cached && (violation = cached[0])
+          vars_context = cached[1]
+          # Batched members never carry delegate_to: (TaskBatcher forces
+          # them solo), so this resolves to the host itself - resolved
+          # anyway so the stamp stays honest if that ever changes, the
+          # exec host execute_task_once's identical hook gets from its
+          # caller.
+          exec_host = resolve_delegate_host(task, host, vars_context)
+          cache[task] = {apply_deferred_discovery_stamp(task, host, exec_host, vars_context, violation), vars_context}
+        end
       end
     end
 
@@ -3823,7 +3847,17 @@ module Krikri
         return raw_failure
       end
       if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: false, check_mode: resolve_task_check_mode(task, vars_context), task_environment: substituted_env)
-        return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
+        # Same interpreter-discovery stamp execute_task_once's identical hook
+        # applies (see there for why a module-spec rejection carries one:
+        # issue #3027) - but DEFERRED: batch-build computes this result
+        # before the group's earlier members have run, so a stamp decided
+        # here would fire even when an earlier clean member has already
+        # persisted discovery (where real prints the plain shape), and would
+        # miss one whose earlier member's failure left discovery pending.
+        # The marker rides the result to the group's ordered result phase
+        # (execute_batch_group / execute_looped_task_batched), which stamps
+        # it in task position via apply_deferred_discovery_stamp.
+        return apply_batch_build_changed_failed_when(task, defer_interpreter_discovery_stamp(violation), vars_context, host)
       end
 
       become = begin
@@ -5031,7 +5065,20 @@ module Krikri
       end
       unless PluginManager.local_become_would_fail?(!(goes_remote || controller_only), become, become_user, become_password, sudo_noninteractive)
         if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: false, check_mode: resolve_task_check_mode(task, vars_context), task_environment: substituted_env)
-          return apply_changed_failed_when(task, violation, vars_context, host)
+          # Real validates a module's own arguments INSIDE the module binary
+          # on the target - after this connection's first module contact has
+          # resolved the interpreter (module_common's _get_shebang gates the
+          # payload build on discovery) - so a spec rejection carries the same
+          # first-module discovery stamp every other module failure does:
+          # `ansible_facts.discovered_interpreter_python` + the discovery
+          # warning while discovery is still pending, and the plain
+          # `{"changed": false, "msg": ...}` shape once a prior CLEAN module
+          # task persisted it (issue #3027, live-verified vs 2.21.6). This
+          # engine validates controller-side before the dispatch, so the
+          # stamp rides the violation here; stamp_interpreter_discovery's
+          # stamp-once / failure-doesn't-persist semantics (#2684) pick
+          # exactly the shape real shows.
+          return apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, violation), vars_context, host)
         end
       end
 
