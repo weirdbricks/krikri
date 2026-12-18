@@ -1,0 +1,31 @@
+---
+# Issue #3041: wide YAML/template ints reach krikri's JSON layer as the
+# BIGINT_SENTINEL_PREFIX marker string, but real ansible has a Python int;
+# string/hash filters must stringify it as its bare decimal digits and
+# comment must reject it as an int.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    n: 9999999999999999999999
+  tasks:
+    - name: to_uuid wide int
+      debug:
+        msg: "{{ n | to_uuid }}"
+    - name: md5 wide int
+      debug:
+        msg: "{{ 9999999999999999999999 | md5 }}"
+    - name: sha1 wide int
+      debug:
+        msg: "{{ 9999999999999999999999 | sha1 }}"
+    - name: b64encode wide int
+      debug:
+        msg: "{{ 9999999999999999999999 | b64encode }}"
+    - name: quote wide int
+      debug:
+        msg: "{{ 9999999999999999999999 | quote }}"
+    - name: human_to_bytes wide int
+      debug:
+        msg: "{{ 9999999999999999999999 | human_to_bytes }}"
+    - name: comment wide int
+      debug:
+        msg: "{{ 9999999999999999999999 | comment }}"

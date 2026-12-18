@@ -1108,18 +1108,18 @@ module Krikri
       # human_to_bytes(default_unit=None, isbits=False) - the inverse of
       # human_readable, matching formatters.human_to_bytes: the unit is
       # keyed off its FIRST letter (so '1K', '12M', '1.15 GB' all
-      # convert), the result is a Python int (banker's-rounded), and
-      # anything PyYAML's regex/suffix validation rejects raises the
-      # ValueError text mathstuff.human_to_bytes wraps.
+      # convert), the result is a Python int, and anything PyYAML's
+      # regex/suffix validation rejects raises the ValueError text
+      # mathstuff.human_to_bytes wraps.
       def self.human_to_bytes(text : String, default_unit : String? = nil, isbits : Bool = false) : JSON::Any
         match = /\A([0-9]*\.?[0-9]+)(?:\s*([A-Za-z]+))?\s*\z/.match(text)
         raise ArgumentError.new("human_to_bytes() can't interpret following string: #{text}") unless match
         number = match[1]
         unit = match[2]? || default_unit
-        return round_human_to_bytes(number, BigInt.new(1)) if unit.nil?
+        return round_human_to_bytes(number, 1.0) if unit.nil?
 
         bits = human_to_bytes_bits(unit, isbits, text)
-        round_human_to_bytes(number, BigInt.new(1) << bits)
+        round_human_to_bytes(number, 2.0 ** bits)
       end
 
       # The unit-suffix validation formatters.human_to_bytes performs: the
@@ -1150,29 +1150,19 @@ module Krikri
         bits
       end
 
-      # Python's round() over num*limit with the numeric text kept exact
-      # (half-to-even on the decimal digits), then an int return -
-      # including a bigint-sentinel string for a result wider than Int64,
-      # which is how every renderer prints Ansible's Python int.
-      private def self.round_human_to_bytes(number : String, limit : BigInt) : JSON::Any
-        if dot = number.index('.')
-          digits = number.gsub(".", "").lstrip("0")
-          digits = "0" if digits.empty?
-          value = BigInt.new(digits)
-          denominator = BigInt.new(10) ** (number.size - dot - 1)
-        else
-          digits = number.lstrip("0")
-          value = BigInt.new(digits.empty? ? "0" : digits)
-          denominator = BigInt.new(1)
-        end
-        total = value * limit
-        quotient = total // denominator
-        remainder = total % denominator
-        doubled = remainder * 2
-        quotient += 1 if doubled > denominator || (doubled == denominator && quotient.odd?)
-        return JSON::Any.new(quotient.to_i64) if quotient <= Int64::MAX.to_big_i
+      # Real parses the number with Python's float(m.group(1)) and returns
+      # int(round(num * limit)), so wide integers lose precision through a
+      # binary float (9999999999999999999999 becomes 1e22, rounded to
+      # 10000000000000000000000 - issue #3041). Keep the same binary-float
+      # product and half-to-even rounding, then emit a bigint sentinel when
+      # the result is wider than Int64, which every renderer prints as
+      # Ansible's Python int.
+      private def self.round_human_to_bytes(number : String, limit : Float64) : JSON::Any
+        rounded = sprintf("%.0f", number.to_f64 * limit)
+        big = BigInt.new(rounded)
+        return JSON::Any.new(big.to_i64) if big <= Int64::MAX.to_big_i
 
-        JSON::Any.new(Krikri.bigint_sentinel(quotient.to_s))
+        JSON::Any.new(Krikri.bigint_sentinel(big.to_s))
       end
 
       # type_debug - Python's type name for the value (matching

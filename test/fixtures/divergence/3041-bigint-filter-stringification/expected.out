@@ -1,0 +1,69 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [to_uuid wide int] ********************************************************
+ok: [localhost] => {
+    "msg": "3c052f19-e00e-5411-8741-45ec8c4ac941"
+}
+
+TASK [md5 wide int] ************************************************************
+ok: [localhost] => {
+    "msg": "26668804dd732439219ba22630ccfeee"
+}
+
+TASK [sha1 wide int] ***********************************************************
+ok: [localhost] => {
+    "msg": "3ef7c46a330e8005e9d8dcbb4cec098112eb1876"
+}
+
+TASK [b64encode wide int] ******************************************************
+ok: [localhost] => {
+    "msg": "OTk5OTk5OTk5OTk5OTk5OTk5OTk5OQ=="
+}
+
+TASK [quote wide int] **********************************************************
+ok: [localhost] => {
+    "msg": "9999999999999999999999"
+}
+
+TASK [human_to_bytes wide int] *************************************************
+ok: [localhost] => {
+    "msg": 10000000000000000000000
+}
+
+TASK [comment wide int] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed: 'int' object has no attribute 'replace'
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       debug:
+28         msg: "{{ 9999999999999999999999 | human_to_bytes }}"
+29     - name: comment wide int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28         msg: "{{ 9999999999999999999999 | human_to_bytes }}"
+29     - name: comment wide int
+30       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed: 'int' object has no attribute 'replace'
+Origin: <WORK>/playbook.yml:31:14
+
+29     - name: comment wide int
+30       debug:
+31         msg: "{{ 9999999999999999999999 | comment }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed: 'int' object has no attribute 'replace'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
