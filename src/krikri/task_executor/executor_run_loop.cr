@@ -3383,7 +3383,18 @@ module Krikri
     end
 
     private def interpret_batch_script(host : Host, conn : ConnectionSettings, steps : Array(BatchScript::Step)) : Hash(Int32, JSON::Any)
-      script_results = run_batch_script(host, conn, steps)
+      script_results, restart = run_batch_script(host, conn, steps)
+      interpreted = interpret_script_results(host, conn, steps, script_results)
+      if idx = restart
+        return interpreted if idx >= steps.size
+        interpret_batch_script(host, conn, steps[idx..]).each do |sub_idx, result|
+          interpreted[sub_idx + idx] = result
+        end
+      end
+      interpreted
+    end
+
+    private def interpret_script_results(host : Host, conn : ConnectionSettings, steps : Array(BatchScript::Step), script_results : Hash(Int32, BatchScript::StepResult)) : Hash(Int32, JSON::Any)
       interpreted = Hash(Int32, JSON::Any).new
       script_results.each do |idx, step_result|
         step = steps[idx]
@@ -3498,6 +3509,24 @@ module Krikri
           results[idx] = PluginManager.normalize_module_result(result)
         end
         results
+      rescue ex : SSHManager::DaemonEnvStaleError
+        if ex.resume_index <= 0
+          nil
+        else
+          partial = Hash(Int32, JSON::Any).new
+          ex.completed.each do |idx, result|
+            partial[idx] = PluginManager.normalize_module_result(result)
+          end
+          rest = steps[ex.resume_index..]
+          if rest.empty?
+            partial
+          else
+            run_batch_steps(host, conn, rest, vars).each do |idx, result|
+              partial[idx + ex.resume_index] = result
+            end
+            partial
+          end
+        end
       rescue ex : SSHManager::DaemonDispatchUnknownError
         # The batch reached the daemon and its answer did not come back: the
         # steps may have run, so every member gets the unknown-dispatch
@@ -3510,7 +3539,7 @@ module Krikri
       end
     end
 
-    private def run_batch_script(host : Host, conn : ConnectionSettings, steps : Array(BatchScript::Step)) : Hash(Int32, BatchScript::StepResult)
+    private def run_batch_script(host : Host, conn : ConnectionSettings, steps : Array(BatchScript::Step)) : {Hash(Int32, BatchScript::StepResult), Int32?}
       batch_id = Random::Secure.hex(8)
       script = BatchScript.build(batch_id, steps, conn.staging_user)
       raw = SSHManager.exec_script(conn.conn_host, conn.user, script, conn.port, identity_file: conn.identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn)
@@ -3558,7 +3587,7 @@ module Krikri
       # stamp_missing_on_nonzero_exit for the round that exposed it.
       BatchScript.stamp_missing_on_nonzero_exit(parsed, raw[:exit_code], raw[:stderr], steps.size)
 
-      parsed
+      {parsed, BatchScript.restart_index(raw[:stdout])}
     end
 
     # Prepares one batch-group member up to (but not including) the

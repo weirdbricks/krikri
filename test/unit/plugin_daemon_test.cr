@@ -59,8 +59,8 @@ describe "fat plugin binary --daemon mode" do
   # Spawns the real --daemon binary and consumes its greeting, the first
   # frame every fresh daemon sends (PluginDaemon.serve). The request helpers
   # below read responses only, so they must start after the greeting.
-  private def spawn_fat_daemon : Process
-    process = Process.new(daemon_binary, ["--daemon"],
+  private def spawn_fat_daemon(env : Hash(String, String?) = {} of String => String?) : Process
+    process = Process.new(daemon_binary, ["--daemon"], env: env,
       input: Process::Redirect::Pipe, output: Process::Redirect::Pipe, error: Process::Redirect::Close)
     Krikri::PluginDaemon.await_ready(process.output)
     process
@@ -438,5 +438,28 @@ describe "fat plugin binary --daemon mode" do
     backups = Dir.glob("#{dest}.*~").sort
     backups.size.must_equal(2)
     backups.map { |backup| File.read(backup) }.sort!.must_equal(["one\n", "seed\n"])
+  end
+
+  it "signals a stale shell environment after a task rewrites a startup file" do
+    skip "fat plugin binary not built (run ./build.sh first)" unless File.exists?(daemon_binary)
+
+    home = PluginSpecHelper.tmp_path("daemon-env-stale-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(home)
+    File.write(File.join(home, ".bashrc"), "first\n")
+    process = spawn_fat_daemon({"HOME" => home, "SSH_CLIENT" => "127.0.0.1 1234 22"})
+
+    begin
+      base_config = {"host" => {"name" => "localhost", "user" => ENV["USER"]? || "root", "port" => 22}, "vars" => {"ansible_connection" => "local"}}
+      first = daemon_send(process, "command", base_config.merge({"params" => {"_raw_params" => "echo first"}}))
+      first["stdout"]?.try(&.as_s).must_equal("first")
+
+      File.open(File.join(home, ".bashrc"), "a", &.puts("changed"))
+      stale = daemon_send(process, "command", base_config.merge({"params" => {"_raw_params" => "echo second"}}))
+      stale["__krikri_env_stale"]?.try(&.as_bool?).must_equal(true)
+    ensure
+      process.input.close rescue nil
+      process.wait rescue nil
+      FileUtils.rm_rf(home)
+    end
   end
 end
