@@ -1,0 +1,71 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [l3d.i3wm : Create i3 config file] ****************************************
+included: <WORK>/roles/l3d.i3wm/tasks/config.yml for localhost => (item={'user': 'labros', 'home': '<WORK>/home'})
+
+TASK [l3d.i3wm : Create directory ~/.config/i3blocks/] *************************
+changed: [localhost]
+
+TASK [l3d.i3wm : Copy i3blocks config] *****************************************
+changed: [localhost] => (item=volume.sh)
+changed: [localhost] => (item=wlan.py)
+changed: [localhost] => (item=battery.py)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/l3d.i3wm/defaults/main.yml:4:11
+
+2 # deploy config to these users:
+3 i3wm_user_list:
+4   - user: "{{ ansible_user_id }}"
+            ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/l3d.i3wm/tasks/config.yml:8:12
+
+6     mode: '0750'
+7     owner: "{{ i3wm_usr.user }}"
+8     group: "{{ i3wm_usr.user }}"
+             ^ column 12
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/l3d.i3wm/tasks/config.yml:7:12
+
+5     state: directory
+6     mode: '0750'
+7     owner: "{{ i3wm_usr.user }}"
+             ^ column 12
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/l3d.i3wm/tasks/config.yml:16:12
+
+14     mode: 0750
+15     owner: "{{ i3wm_usr.user }}"
+16     group: "{{ i3wm_usr.user }}"
+              ^ column 12
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/l3d.i3wm/tasks/config.yml:15:12
+
+13     dest: "{{ i3wm_usr.home }}/.config/i3blocks/{{ item }}"
+14     mode: 0750
+15     owner: "{{ i3wm_usr.user }}"
+              ^ column 12
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

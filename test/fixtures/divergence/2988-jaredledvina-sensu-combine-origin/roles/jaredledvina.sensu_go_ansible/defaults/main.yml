@@ -1,0 +1,10 @@
+---
+sensu_go_repos:
+  apt:
+    deb: deb https://packagecloud.io/sensu/stable/{{ ansible_distribution | lower }}/ {{ ansible_distribution_release | lower }} main
+sensu_go_repos_overrides: {}
+
+sensu_go_community_repos:
+  apt:
+    deb: deb https://packagecloud.io/sensu/community/{{ ansible_distribution | lower }}/ {{ ansible_distribution_release | lower }} main
+sensu_go_community_repos_overrides: {}

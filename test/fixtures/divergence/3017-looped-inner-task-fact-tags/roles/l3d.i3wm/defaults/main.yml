@@ -1,0 +1,5 @@
+---
+# deploy config to these users:
+i3wm_user_list:
+  - user: "{{ ansible_user_id }}"
+    home: "{{ ansible_env.HOME | default('/home/{{ ansible_user_id }}') }}"

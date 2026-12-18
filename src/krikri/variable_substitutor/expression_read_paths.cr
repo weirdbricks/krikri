@@ -29,6 +29,7 @@ module Krikri
       @filter_root : Bool? = nil
       @member_preserving : Bool? = nil
       @list_operand_walks : Bool? = nil
+      @filter_argument_undefined : Bool? = nil
       @node : KrikriJinja::Nodes::ExprNode?
 
       def initialize(@expr : String, @vars : Hash(String, JSON::Any))
@@ -474,6 +475,11 @@ module Krikri
           return accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
         end
         if operand_names.try(&.includes?(name))
+          # A filter whose own argument names an unset variable fails before
+          # the filter runs in real ansible; its container target is still a
+          # lazy object, so no leaf template is rendered and no deprecation
+          # fires (issue #2339's undefined combine argument).
+          return false if filter_argument_undefined?
           # A filter whose RESULT still holds the operand's own members hands
           # them back for the operation's own finalization, which walks them
           # at any depth - real renders every one, not just the direct members
@@ -497,6 +503,42 @@ module Krikri
         @list_operand_walks || false
       end
 
+      private def filter_argument_undefined? : Bool
+        paths
+        @filter_argument_undefined || false
+      end
+
+      # Whether any filter in *node*'s chain passes an argument naming a
+      # variable that is set nowhere: real Jinja evaluates filter arguments
+      # before the filter runs, and a lazy container target renders none of
+      # its leaves on the way to that failure.
+      private def undefined_filter_argument_node?(node : KrikriJinja::Nodes::ExprNode) : Bool
+        case node
+        when KrikriJinja::Nodes::FilterNode
+          return true if node.args.any? { |arg| undefined_bare_reference?(arg) } ||
+                         node.kwargs.any? { |kwarg| undefined_bare_reference?(kwarg[1]) }
+          undefined_filter_argument_node?(node.target)
+        else
+          false
+        end
+      end
+
+      private def undefined_bare_reference?(node : KrikriJinja::Nodes::ExprNode) : Bool
+        case node
+        when KrikriJinja::Nodes::NameNode
+          name = node.name
+          return false if Krikri::NON_VAR_ROOT_NAMES.includes?(name)
+          return false if Krikri::JINJA_LITERAL_BAREWORDS.includes?(name)
+          !@vars.has_key?(name)
+        when KrikriJinja::Nodes::GetattrNode
+          undefined_bare_reference?(node.obj)
+        when KrikriJinja::Nodes::GetitemNode
+          undefined_bare_reference?(node.obj)
+        else
+          false
+        end
+      end
+
       # Name -> the subscript paths the expression reads it through, or nil
       # for a whole-value read. Nil overall when the expression cannot be
       # parsed or holds a node type this walk does not know: an unread shape
@@ -513,6 +555,7 @@ module Krikri
           @operand_names = operands
           @member_preserving = member_preserving_filter_node?(root)
           @list_operand_walks = list_operand_walking_node?(root)
+          @filter_argument_undefined = undefined_filter_argument_node?(root)
           collect(root, [] of String, collected, operands) ? collected : nil
         rescue
           nil
@@ -559,10 +602,13 @@ module Krikri
       end
 
       # Filters that hand the operand's own members back inside their RESULT
-      # (`dict2items` wraps each value unchanged) instead of deriving a fresh
+      # (`dict2items` wraps each value unchanged, `combine` merges the operand's
+      # nested dicts into its own result) instead of deriving a fresh scalar
       # value from them, so the operation's own finalization still walks
-      # every member an access would (see #reached?).
-      MEMBER_PRESERVING_FILTERS = %w[dict2items items2dict]
+      # every member an access would (see #reached?; live-verified against
+      # 2.21.6 on jaredledvina.sensu_go_ansible's defaults-repo combine,
+      # issue #2988).
+      MEMBER_PRESERVING_FILTERS = %w[dict2items items2dict combine]
 
       # Whether the expression being evaluated applies one of those filters.
       private def member_preserving? : Bool

@@ -1,0 +1,8 @@
+---
+- name: Merge sensu_go_repos overrides w/ defaults
+  set_fact:
+    sensu_go_final_repos: "{{ sensu_go_repos | combine(sensu_go_repos_overrides, recursive=True) }}"
+
+- name: Merge sensu_go_community_repos overrides w/ defaults
+  set_fact:
+    sensu_go_final_community_repos: "{{ sensu_go_community_repos | combine(sensu_go_community_repos_overrides, recursive=True) }}"

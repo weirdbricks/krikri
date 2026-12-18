@@ -3900,6 +3900,23 @@ describe "INJECT_FACTS_AS_VARS deprecation from a filter chain over a role defau
     stderr.must_include(%(path: "/etc/ssl/node/{{ ansible_hostname }}"))
   end
 
+  it "warns at a combine result's fact-reading nested leaf" do
+    # Issue #2988: jaredledvina.sensu_go_ansible's defaults dict nests its
+    # fact-reading repo lines under repos.apt.deb, and the set_fact combine
+    # that consumes the whole dict makes real finalize every nested leaf.
+    stdout, stderr = run_dict2items_role_playbook(<<-YAML)
+      ---
+      - name: Merge the directive
+        set_fact:
+          merged: "{{ directive | combine({}, recursive=True) }}"
+      YAML
+
+    stdout.must_include("ok: [localhost]")
+    stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
+    stderr.must_include("defaults/main.yml:6:11")
+    stderr.must_include(%(path: "/etc/ssl/node/{{ ansible_hostname }}"))
+  end
+
   it "stays silent for a chain whose result drops the container's members" do
     _stdout, stderr = run_dict2items_role_playbook(<<-YAML)
       ---

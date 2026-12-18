@@ -1,0 +1,20 @@
+---
+- name: Create directory ~/.config/i3blocks/
+  ansible.builtin.file:
+    path: "{{ i3wm_usr.home }}/.config/i3blocks/"
+    state: directory
+    mode: '0750'
+    owner: "{{ i3wm_usr.user }}"
+    group: "{{ i3wm_usr.user }}"
+
+- name: Copy i3blocks config
+  ansible.builtin.copy:
+    src: "files/i3blocks/{{ item }}"
+    dest: "{{ i3wm_usr.home }}/.config/i3blocks/{{ item }}"
+    mode: 0750
+    owner: "{{ i3wm_usr.user }}"
+    group: "{{ i3wm_usr.user }}"
+  loop:
+    - 'volume.sh'
+    - 'wlan.py'
+    - 'battery.py'
