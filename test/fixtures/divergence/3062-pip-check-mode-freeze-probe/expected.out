@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create the venv bin dir] *************************************************
+changed: [localhost]
+
+TASK [Materialize the venv's activate script] **********************************
+changed: [localhost]
+
+TASK [Materialize the venv's pip3] *********************************************
+changed: [localhost]
+
+TASK [Create venv and install pip] *********************************************
+[ERROR]: Task failed: Module failed: 
+:stderr: Traceback (most recent call last):
+  File "<WORK>/pyluks-venv/bin/pip3", line 5, in <module>
+    from pip._internal.cli.main import main
+ModuleNotFoundError: No module named 'pip._internal'
+
+Origin: <WORK>/playbook.yml:41:7
+
+39       check_mode: false
+40
+41     - name: Create venv and install pip
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["<WORK>/pyluks-venv/bin/pip3", "freeze"], "msg": "\n:stderr: Traceback (most recent call last):\n  File \"<WORK>/pyluks-venv/bin/pip3\", line 5, in <module>\n    from pip._internal.cli.main import main\nModuleNotFoundError: No module named 'pip._internal'\n"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=3    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
