@@ -2616,24 +2616,24 @@ module Krikri
     # every candidate is exhausted - the caller then fails the task with
     # Ansible's exact "Could not find or access" wording.
     # Ansible's path_dwim_relative_stack shape: an absolute (or ~)
-    # src is checked as-is with NO candidate list, a relative one is
-    # searched through the task's search stack (ansible_search_path,
-    # minus the trailing basedir entry Ansible's job var appends - the dwim
-    # lookup adds the basedir separately and unconditionally) plus the
-    # playbook basedir. Returns {resolved path or nil, candidate list}.
+    # src takes the absolute branch and builds NO candidate list, a
+    # relative one is searched through the task's search stack
+    # (ansible_search_path, minus the trailing basedir entry Ansible's job
+    # var appends - the dwim lookup adds the basedir separately and
+    # unconditionally) plus the playbook basedir. Returns {resolved path or
+    # nil, candidate list}.
     private def resolve_controller_src(src : String) : {String?, Array(String)}
       if src.starts_with?('/') || src.starts_with?("~")
-        test_path = File.expand_path(src)
-        return {File.exists?(test_path) ? test_path : nil, [] of String}
+        lookup = Krikri::NeedleLookup.resolve([] of String, Dir.current, "templates", src)
+        return {lookup.resolved, [] of String}
       end
 
       playbook_dir = @vars["playbook_dir"]?.try(&.as_s?)
       return {nil, [] of String} unless playbook_dir && !playbook_dir.empty?
 
       stack = raw_search_stack(playbook_dir)
-      candidates = Krikri::NeedleLookup.candidates(stack, File.expand_path(playbook_dir), "templates", src)
-      resolved = candidates.find { |candidate| File.exists?(candidate) }
-      {resolved, candidates}
+      lookup = Krikri::NeedleLookup.resolve(stack, File.expand_path(playbook_dir), "templates", src)
+      {lookup.resolved, lookup.candidates}
     end
 
     # The raw dwim search stack reconstructed from ansible_search_path

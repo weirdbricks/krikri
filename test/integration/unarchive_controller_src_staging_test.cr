@@ -132,3 +132,55 @@ describe "unarchive: remote_src:false controller-side src: staging" do
     staged.must_be_instance_of(Hash(String, String))
   end
 end
+
+# Ansible's unarchive action plugin is the one action that calls
+# os.path.expanduser on a controller-side src before _find_needle
+# (unarchive.py:75), so `~/Downloads/...` resolves against $HOME and a miss
+# reports the expanded absolute path (live-verified vs 2.21.6, issue #3074).
+describe "unarchive: controller-side ~ src expansion" do
+  exclusive!
+
+  it "expands a leading ~ against HOME before reporting a controller miss" do
+    home = PluginSpecHelper.tmp_path("unarchive-tilde-home-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(home)
+    original_home = ENV["HOME"]?
+    ENV["HOME"] = home
+    begin
+      expanded = File.join(home, "Downloads/jdk-7u60-linux-x64.tar.gz")
+      host = Krikri::Host.new("unreachable-spec-host", "root", 1)
+      params = {"src" => "~/Downloads/jdk-7u60-linux-x64.tar.gz", "dest" => "/opt/spec"}
+
+      staged = UnarchiveStageProbeExecutor.new([host] of Krikri::Host, [unarchive_task] of Krikri::Task)
+        .probe(unarchive_task, params, host, {} of String => JSON::Any)
+
+      failure = staged.as(JSON::Any)
+      failure["failed"].as_bool.must_equal(true)
+      failure["msg"].as_s.must_equal("Task failed: Could not find or access '#{expanded}' on the Ansible Controller.")
+    ensure
+      original_home ? (ENV["HOME"] = original_home) : ENV.delete("HOME")
+    end
+  end
+
+  it "hands an existing ~ archive to a local connection as its absolute path" do
+    home = PluginSpecHelper.tmp_path("unarchive-tilde-present-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(File.join(home, "Downloads"))
+    archive = File.join(home, "Downloads", "jdk-7u60-linux-x64.tar.gz")
+    File.write(archive, "archive")
+    original_home = ENV["HOME"]?
+    ENV["HOME"] = home
+    begin
+      host = Krikri::Host.new("spec-local", "root", 1)
+      host.vars["ansible_connection"] = JSON::Any.new("local")
+      params = {"src" => "~/Downloads/jdk-7u60-linux-x64.tar.gz", "dest" => "/opt/spec"}
+
+      staged = UnarchiveStageProbeExecutor.new([host] of Krikri::Host, [unarchive_task] of Krikri::Task)
+        .probe(unarchive_task, params, host, {} of String => JSON::Any)
+
+      resolved = staged.as(Hash(String, String))
+      resolved["src"]?.must_equal(archive)
+      resolved["__original_src_basename"]?.must_equal("jdk-7u60-linux-x64.tar.gz")
+    ensure
+      original_home ? (ENV["HOME"] = original_home) : ENV.delete("HOME")
+    end
+  end
+end

@@ -1,0 +1,19 @@
+# Issue #3074: alexanderjardim.oracle_jdk's "unpacks Jdk7" task
+# (roles/alexanderjardim.oracle_jdk/tasks/main.yml:13). Its defaults set
+# oracle_jdk_download_dir to ~/Downloads, so the controller-side unarchive
+# src carries a leading ~. Adapted only to run against localhost, with the
+# destination under the case's scratch tree.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    oracle_jdk_download_dir: '~/Downloads'
+    oracle_jdk_package: 'jdk-7u60-linux-x64.tar.gz'
+    oracle_jdk_installation_dir: "{{ playbook_dir }}/jdk"
+    oracle_jdk_version: '1.7.0_60'
+  tasks:
+    - name: unpacks Jdk7
+      ansible.builtin.unarchive:
+        src: "{{ oracle_jdk_download_dir }}/{{ oracle_jdk_package }}"
+        dest: "{{ oracle_jdk_installation_dir }}"
+        creates: "{{ oracle_jdk_installation_dir }}/jdk{{ oracle_jdk_version }}/bin/java"
+        force: no

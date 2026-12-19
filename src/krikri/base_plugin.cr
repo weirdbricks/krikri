@@ -12,6 +12,7 @@ require "./connection_settings"
 require "./local_executor"
 require "./surrogate_escape"
 require "./param_sentinels"
+require "./needle_lookup"
 require "./collection_index"
 require "./module_utils_deprecations"
 require "./plugin_helpers/strict_bool_params"
@@ -1860,22 +1861,7 @@ module Krikri
     # role's fault (Ansible's own AnsibleModule expands `~` for
     # every path-type arg, creates/removes/chdir included).
     protected def expand_tilde(path : String) : String
-      return path unless path.starts_with?('~')
-
-      rest = path[1..]
-      username, _, remainder = rest.partition('/')
-      home = if username.empty?
-               # Python's own os.path.expanduser checks $HOME FIRST for the
-               # bare `~` case, only falling back to the passwd entry if HOME
-               # is unset - matches plugin_helpers/mysql_connection.cr's own
-               # copy of this same expansion, which already had it right.
-               ENV["HOME"]? || System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory)
-             else
-               System::User.find_by?(name: username).try(&.home_directory)
-             end
-      return path unless home
-
-      remainder.empty? ? home : File.join(home, remainder)
+      NeedleLookup.expand_user(path)
     end
 
     # command:/shell:'s own `creates:`/`removes:` idempotency check -

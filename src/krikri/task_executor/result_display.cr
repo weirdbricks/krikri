@@ -2612,7 +2612,7 @@ module Krikri
         # AnsibleFileNotFound as its cause: real prints that event's help
         # text as a paragraph of its own, which also keeps the block from
         # collapsing into the single header segment.
-        if msg.starts_with?("Could not find or access '") && msg.ends_with?(" on the Ansible Controller.")
+        if NeedleLookup.not_found_message?(msg)
           cause.help_text = CONTROLLER_FILE_NOT_FOUND_HELP
         end
         # The template action's undefined-chain marker (the executor
@@ -4275,7 +4275,7 @@ module Krikri
         # two-segment handling chain (live-verified against 2.19.11:
         # newline_sequence: 15 collapses, a missing relative src does
         # not).
-        if msg.starts_with?("Could not find or access '")
+        if NeedleLookup.not_found_message_prefix?(msg)
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg).with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new(msg)))
         elsif msg == "failed to validate"
           # The validate: check runs inside the copy MODULE that template's
@@ -4370,14 +4370,14 @@ module Krikri
           module_failure_chain(root, msg)
         else
           inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
-          if inner.starts_with?("Could not find or access '") && inner.ends_with?(" on the Ansible Controller.")
+          if NeedleLookup.not_found_message?(inner)
             root.with_chain(ErrorBlock::DIRECT_CAUSE, true, controller_file_not_found_node(inner))
           else
             root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(inner))
           end
         end
       when "script"
-        if msg.starts_with?("Could not find or access '")
+        if NeedleLookup.not_found_message_prefix?(msg)
           # script:'s controller-side src miss: real re-raises the
           # loader's file-not-found inside `except` - the same two-segment
           # handling chain as template's (live-verified against 2.19.11).
@@ -4459,9 +4459,9 @@ module Krikri
         # question.
         if (not_found = NeedleLookup.action_fail_not_found(msg))
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Unexpected AnsibleActionFail error.").with_chain(ErrorBlock::DIRECT_CAUSE, true, controller_file_not_found_node(not_found)))
-        elsif msg.starts_with?("Task failed: Could not find or access '") && msg.ends_with?(" on the Ansible Controller.")
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, controller_file_not_found_node(msg["Task failed: ".size..]))
-        elsif msg.starts_with?("Task failed: Could not find or access '")
+        elsif (inner = NeedleLookup.task_failed_not_found_inner(msg))
+          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, controller_file_not_found_node(inner))
+        elsif NeedleLookup.task_failed_not_found_prefix?(msg)
           # uri's action still spells the remote_src sentence inside msg
           # (the pre-2.21 shape); adding the help text there would repeat
           # it, so that spelling keeps its old collapsed chain.
