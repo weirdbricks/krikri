@@ -41,10 +41,10 @@ describe "a deferred container leaf that a span reads (issue #422)" do
     output.must_include("Error while resolving value for 'msg': 'nosuch' is undefined")
   end
 
-  it "fails a default()-guarded read too (ansible's default does not rescue it)" do
+  it "lets default() rescue a read of the deferred leaf (issue #3075)" do
     status, output = run_access_playbook(%("{{ n.a | default('dflt') }}"))
-    status.success?.must_equal(false)
-    output.must_include("Error while resolving value for 'msg': 'nosuch' is undefined")
+    status.success?.must_equal(true)
+    output.must_include(%("msg": "dflt"))
   end
 
   it "keeps a read of the rendered sibling succeeding" do

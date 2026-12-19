@@ -2689,10 +2689,9 @@ describe Krikri::ConditionalEvaluator do
     end
 
     it "raises with the innermost name when the condition reads the leaf" do
-      # The raise arrives from the shared templating error (the leaf's own
-      # strict render at its access point), which evaluate_when wraps in
-      # "Task failed: Error while evaluating conditional: ...".
-      assert_raises_message(Krikri::UndefinedVariableError, /'ansible_port' is undefined/) do
+      # The raise arrives from the strict-undefined probe's evaluation of the
+      # condition (the leaf is an undefined value at its access point).
+      assert_raises_message(Krikri::ConditionalEvaluator::UndefinedVariableError, /'ansible_port' is undefined/) do
         Krikri::ConditionalEvaluator.evaluate(
           "BOOTSTRAP.ssh.port | int > 0", lazy_bootstrap_vars, strict: true, raise_undefined: true
         )

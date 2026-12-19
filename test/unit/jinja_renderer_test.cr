@@ -2264,6 +2264,40 @@ describe "JinjaRenderer.rerender_nested_templates chain-undefined leaf marking (
     end
   end
 
+  it "treats a deferred container member as undefined for is defined and default (issue #3075)" do
+    # Live-verified vs ansible-core 2.21.6: a member whose own template
+    # bottoms out at an unset name answers `is defined` False and lets
+    # default() rescue it, while a consuming read still reports the leaf's
+    # innermost missing name.
+    vars = {
+      "d" => JSON.parse(%({"RedHat": "{{ missing_a }}/x"})),
+    }
+    sub = Krikri::VarSubstitutor.new(vars: vars)
+
+    sub.substitute(%(defined={{ d['RedHat'] is defined }}), strict: true).must_equal("defined=False")
+    sub.substitute(%(default={{ d['RedHat'] | default('D') }}), strict: true).must_equal("default=D")
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing_a' is undefined/) do
+      sub.substitute(%({{ d['RedHat'] }}), strict: true)
+    end
+  end
+
+  it "marks a chained default over deferred container members unresolvable (issue #3075)" do
+    # The role-shaped checkmk_agent_url chain: every lookup is either a
+    # missing key or the deferred RedHat member, so the whole stored value
+    # bottoms out at checkmk_site_url and must answer `is defined` False.
+    vars = {
+      "ansible_distribution"               => JSON::Any.new("Rocky"),
+      "ansible_os_family"                  => JSON::Any.new("RedHat"),
+      "ansible_distribution_major_version" => JSON::Any.new("9"),
+      "_checkmk_agent_url"                 => JSON.parse(%({"RedHat": "{{ checkmk_site_url }}/x.rpm"})),
+      "checkmk_agent_url"                  => JSON::Any.new("{{ _checkmk_agent_url[ansible_distribution ~ '_' ~ ansible_distribution_major_version]|default(_checkmk_agent_url[ansible_os_family])|default(_checkmk_agent_url['default']) }}"),
+    }
+    sub = Krikri::VarSubstitutor.new(vars: vars)
+
+    sub.unresolvable_template?(vars["checkmk_agent_url"].as_s).must_equal(true)
+    Krikri::ConditionalEvaluator.evaluate("checkmk_agent_url is defined", vars).must_equal(false)
+  end
+
   it "fails a strict whole-dict read with a deferred member, as ansible does" do
     # The same read through a dict container: `{{ d }}` finalizes every
     # value, so the deferred member's missing name fails the span even

@@ -1,0 +1,14 @@
+# Issue #3075: a container member whose template bottoms out at an undefined name
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      RedHat: "{{ missing_a }}/x"
+  tasks:
+    - name: check definedness
+      debug:
+        msg: "defined={{ d['RedHat'] is defined }}"
+    - name: check default
+      debug:
+        msg: "default={{ d['RedHat'] | default('D') }}"
