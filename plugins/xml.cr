@@ -156,6 +156,13 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
       end
 
+      if xp = xpath
+        validate_xpath(xp)
+        if fr = @failed_result
+          return fr
+        end
+      end
+
       if xmlstring
         parse_doc(xmlstring, xmlstring)
       else
@@ -336,6 +343,11 @@ module Krikri
       result.diff = diff if diff
       result.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file != ""
       result
+    rescue ex : XPathEvalError
+      PluginResult.new(changed: false, failed: true, msg: ex.message || "")
+    end
+
+    class XPathEvalError < Exception
     end
 
     @namespaces : Hash(String, String) = {} of String => String
@@ -403,14 +415,80 @@ module Krikri
       nil
     end
 
+    # Real's validate_xpath compiles with etree.XPath(xpath) before the XML
+    # source is even opened; lxml reports a syntax error as
+    # "Invalid expression" (the issue's /web-app/[ shape).
+    private def validate_xpath(xp : String) : Nil
+      KXML::XPath::Parser.parse(xp)
+    rescue KXML::XPath::Error
+      @failed_result = PluginResult.new(changed: false, failed: true,
+        msg: "Syntax error in xpath expression: #{xp} (Invalid expression)")
+    end
+
     private def match_nodes(doc : KXML::Document, xp : String?) : Array(KXML::Node | KXML::Attribute)
       return [] of (KXML::Node | KXML::Attribute) unless xp
-      begin
-        result = KXML::XPath.evaluate(xp, doc, ns_map: @namespaces)
-        result.is_a?(KXML::XPath::NodeSet) ? result : [] of (KXML::Node | KXML::Attribute)
-      rescue KXML::XPath::Error
-        [] of (KXML::Node | KXML::Attribute)
+      result = evaluate_xpath(doc, xp)
+      result.is_a?(KXML::XPath::NodeSet) ? result : [] of (KXML::Node | KXML::Attribute)
+    end
+
+    # The engine's evaluator silently resolves a prefix missing from ns_map to
+    # an empty namespace, while lxml's tree.xpath(namespaces=...) raises
+    # "Undefined namespace prefix" during evaluation. Check the parsed
+    # expression first so the failure surfaces with lxml's wording.
+    private def evaluate_xpath(doc : KXML::Document, xp : String) : KXML::XPath::Value
+      expr = KXML::XPath::Parser.parse(xp)
+      if undefined_namespace_prefix?(expr)
+        raise XPathEvalError.new("Undefined namespace prefix")
       end
+      KXML::XPath::Evaluator.new(expr, @namespaces).eval(doc, 1, 1)
+    rescue ex : KXML::XPath::Error
+      raise XPathEvalError.new(translate_xpath_error(ex.message))
+    end
+
+    private def translate_xpath_error(message : String?) : String
+      msg = message || ""
+      if msg.includes?("unknown function")
+        "Unregistered function"
+      elsif msg.includes?("undefined variable") || msg.includes?("variables are not supported")
+        "Undefined variable"
+      else
+        msg.sub(/ \(at character \d+\)\z/, "")
+      end
+    end
+
+    private def undefined_namespace_prefix?(expr : KXML::XPath::Expr) : Bool
+      case expr
+      when KXML::XPath::OrExpr, KXML::XPath::AndExpr,
+           KXML::XPath::EqExpr, KXML::XPath::RelExpr,
+           KXML::XPath::AddExpr, KXML::XPath::MulExpr,
+           KXML::XPath::UnionExpr
+        undefined_namespace_prefix?(expr.left) || undefined_namespace_prefix?(expr.right)
+      when KXML::XPath::NegExpr
+        undefined_namespace_prefix?(expr.operand)
+      when KXML::XPath::PathExpr
+        steps_use_undefined_prefix?(expr.steps)
+      when KXML::XPath::FilterPathExpr
+        undefined_namespace_prefix?(expr.primary) ||
+          expr.predicates.any? { |pred| undefined_namespace_prefix?(pred) } ||
+          steps_use_undefined_prefix?(expr.steps)
+      when KXML::XPath::FunctionCall
+        expr.args.any? { |arg| undefined_namespace_prefix?(arg) }
+      else
+        false
+      end
+    end
+
+    private def steps_use_undefined_prefix?(steps : Array(KXML::XPath::Step)) : Bool
+      steps.any? do |step|
+        test = step.test
+        (test.is_a?(KXML::XPath::NameTest) && prefix_undefined?(test.prefix)) ||
+          step.predicates.any? { |pred| undefined_namespace_prefix?(pred) }
+      end
+    end
+
+    private def prefix_undefined?(prefix : String?) : Bool
+      return false if prefix.nil? || prefix == "*" || prefix == "xml"
+      !@namespaces.has_key?(prefix)
     end
 
     private def node_matches?(doc : KXML::Document, xp : String?) : Bool
@@ -470,6 +548,10 @@ module Krikri
         end
       end
       changed
+    rescue ex : XPathEvalError
+      @failed_result = PluginResult.new(changed: false, failed: true,
+        msg: "Couldn't delete xpath target: #{xp} (#{ex.message})")
+      false
     end
 
     private def sibling_after(node : KXML::Node) : KXML::Node?
@@ -565,15 +647,22 @@ module Krikri
       # exist afterwards. With create_if_missing=false (community.general
       # >= 13.0.0) a no-match returns BEFORE that creation attempt and
       # before the "does not reference a node" failure - set_target then
-      # finishes the module with changed=false, a plain success.
-      if !node_matches?(doc, xp)
-        return false unless create_if_missing
-        check_or_make_target(doc, xp)
-        return false if @failed_result
+      # finishes the module with changed=false, a plain success. Both
+      # lookups sit inside real's try/except, which turns an XPath
+      # evaluation error into the module's "causes a failure" message.
+      begin
+        if !node_matches?(doc, xp)
+          return false unless create_if_missing
+          check_or_make_target(doc, xp)
+          return false if @failed_result
+        end
+      rescue ex : XPathEvalError
+        fail_xpath_tree(doc, xp, ex.message || "")
+        return false
       end
       unless node_matches?(doc, xp)
         @failed_result = PluginResult.new(changed: false, failed: true,
-          msg: "Xpath #{xp} does not reference a node! tree is b'#{doc.not_nil!.to_xml(pretty: true).sub(/\n\z/, "")}'")
+          msg: "Xpath #{xp} does not reference a node! tree is #{tree_bytes_repr(doc)}")
         return false
       end
 
@@ -596,11 +685,55 @@ module Krikri
       changed
     end
 
+    private def fail_xpath_tree(doc : KXML::Document, xp : String, reason : String) : Nil
+      missing_namespace = ""
+      if root = doc.root
+        if !xp.includes?(":") && root_declares_namespace?(root)
+          missing_namespace = "XML document has namespace(s) defined, but no namespace prefix(es) used in xpath!\n"
+        end
+      end
+      @failed_result = PluginResult.new(changed: false, failed: true,
+        msg: "#{missing_namespace}Xpath #{xp} causes a failure: #{reason}\n  -- tree is #{tree_bytes_repr(doc)}")
+    end
+
+    private def root_declares_namespace?(root : KXML::Element) : Bool
+      root.attributes.any? do |attr|
+        attr.prefix == "xmlns" || (attr.prefix.nil? && attr.local_name == "xmlns")
+      end
+    end
+
+    # Python interpolates etree.tostring()'s bytes with bytes.__repr__:
+    # literal \n escapes and the b'...' wrapper are part of the message.
+    private def tree_bytes_repr(doc : KXML::Document) : String
+      text = doc.to_xml(pretty: true)
+      quote = text.includes?('\'') && !text.includes?('"') ? '"' : '\''
+      String.build do |io|
+        io << 'b' << quote
+        text.each_byte do |byte|
+          char = byte.unsafe_chr
+          case char
+          when quote then io << '\\' << char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          else
+            if byte < 0x20 || byte >= 0x7f
+              io << "\\x" << byte.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+        io << quote
+      end
+    end
+
     private def check_or_make_target(doc : KXML::Document, xp : String) : Bool
       inner_xpath, changes = split_xpath_last(xp)
       if inner_xpath == xp || changes.empty?
         @failed_result = PluginResult.new(changed: false, failed: true,
-          msg: "Can't process Xpath #{xp} in order to spawn nodes!")
+          msg: "Can't process Xpath #{xp} in order to spawn nodes! tree is #{tree_bytes_repr(doc)}")
         return false
       end
 

@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [invalid xpath expression] ************************************************
+[ERROR]: Task failed: Module failed: Syntax error in xpath expression: /web-app/[ (Invalid expression)
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: invalid xpath expression
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Syntax error in xpath expression: /web-app/[ (Invalid expression)"}
+...ignoring
+
+TASK [undefined namespace prefix] **********************************************
+[ERROR]: Task failed: Module failed: Xpath /ns:web-app/ns:session-config/ns:session-timeout causes a failure: Undefined namespace prefix
+  -- tree is b'<web-app xmlns="http://java.sun.com/xml/ns/javaee" version="3.1">\n  <display-name>Jira</display-name>\n</web-app>\n'
+Origin: <WORK>/playbook.yml:13:7
+
+11       ignore_errors: true
+12
+13     - name: undefined namespace prefix
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Xpath /ns:web-app/ns:session-config/ns:session-timeout causes a failure: Undefined namespace prefix\n  -- tree is b'<web-app xmlns=\"http://java.sun.com/xml/ns/javaee\" version=\"3.1\">\\n  <display-name>Jira</display-name>\\n</web-app>\\n'"}
+...ignoring
+
+TASK [non-simple xpath needing spawn] ******************************************
+[ERROR]: Task failed: Module failed: Can't process Xpath / in order to spawn nodes! tree is b'<web-app>\n  <display-name>J</display-name>\n</web-app>\n'
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20
+21     - name: non-simple xpath needing spawn
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Can't process Xpath / in order to spawn nodes! tree is b'<web-app>\\n  <display-name>J</display-name>\\n</web-app>\\n'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

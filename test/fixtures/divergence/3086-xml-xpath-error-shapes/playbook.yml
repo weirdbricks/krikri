@@ -1,0 +1,27 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: invalid xpath expression
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: "/web-app/["
+        value: "30"
+        state: present
+      ignore_errors: true
+
+    - name: undefined namespace prefix
+      community.general.xml:
+        path: "{{ playbook_dir }}/ns.xml"
+        xpath: "/ns:web-app/ns:session-config/ns:session-timeout"
+        value: "30"
+        state: present
+      ignore_errors: true
+
+    - name: non-simple xpath needing spawn
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: "//zzz"
+        value: "30"
+        state: present
+      ignore_errors: true
