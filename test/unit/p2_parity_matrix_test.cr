@@ -118,8 +118,12 @@ describe "P2.16 cross-engine parity matrix" do
     "isnan on a NaN float"            => {"{{ float_nan is isnan }}", "True"},
     "nan on a real number"            => {"{{ int_val is nan }}", "False"},
     "uri test positive"               => {"{{ web_url is uri }}", "True"},
-    "uri test negative"               => {"{{ not_url is uri }}", "False"},
-    "url test positive"               => {"{{ web_url is url }}", "True"},
+    # uri.py's `is uri` wraps urlparse, which accepts every string - a
+    # scheme-less one is a URI (issue #3108, live-verified vs 2.21.6), and
+    # only `is url` rejects it (no netloc, no file scheme).
+    "uri test on a scheme-less string" => {"{{ not_url is uri }}", "True"},
+    "url test negative (scheme-less)"  => {"{{ not_url is url }}", "False"},
+    "url test positive"                => {"{{ web_url is url }}", "True"},
     # The name is the tested VALUE (`'upper' is filter`); ansible-core
     # fails `text is filter('upper')` outright.
     "filter meta-test (registered name)" => {"{{ 'upper' is filter }}", "True"},

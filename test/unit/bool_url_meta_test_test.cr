@@ -86,13 +86,19 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
       Krikri::ConditionalEvaluator.evaluate("url_str is url", vars).must_equal(true)
     end
 
-    it "rejects scheme-less strings (hand-rolled evaluator)" do
-      Krikri::ConditionalEvaluator.evaluate("not_url is uri", vars).must_equal(false)
+    it "accepts scheme-less strings as URIs but not URLs (hand-rolled evaluator)" do
+      # uri.py wraps urllib.parse.urlparse, which accepts EVERY string -
+      # `example.com/a` parses (empty scheme, path 'example.com/a'), so it
+      # is a URI; only a non-empty netloc or a file scheme makes it a URL.
+      # live-verified vs ansible-core 2.21.6 (issue #3108: the old
+      # scheme://regex answered the opposite for `is uri`).
+      Krikri::ConditionalEvaluator.evaluate("not_url is uri", vars).must_equal(true)
       Krikri::ConditionalEvaluator.evaluate("not_url is url", vars).must_equal(false)
     end
 
     it "supports the is not negation (hand-rolled evaluator)" do
-      Krikri::ConditionalEvaluator.evaluate("not_url is not uri", vars).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("url_str is not uri", vars).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("not_url is not url", vars).must_equal(true)
     end
   end
 

@@ -1926,6 +1926,13 @@ module Krikri
             current = base[index]
             next
           end
+          # An INT key's miss keeps the wording this walk always carried:
+          # the lazy index-0 exception above, the plain attribute wording
+          # for every other index (both live-verified shapes - a computed
+          # key's wording is the literal one's, issue #3108). Only a
+          # non-int key (a float index) falls through to the shared
+          # falsy/truthy split below.
+          return AttributeMissWording.attribute_miss_repr_wording("list", index.to_s)
         end
         return subscript_miss_message("list", sub_key)
       when String
