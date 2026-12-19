@@ -57,12 +57,21 @@ module Krikri
       # registry cross-check spec's binary pairing stays uniform. See
       # plugins/gather_facts.cr.
       "ansible.builtin.gather_facts",
-      # facts: - the binary exists (plugins/facts.cr, built and uploaded
-      # by plugin_manager's own facts-gathering path) but had no entry
-      # here, so a role writing `facts:` directly was silently dropped
-      # as "Plugin not available" even though setup: worked (Ansible treats facts as setup's alias). Found by the registry
-      # cross-check spec, not a live round.
-      "ansible.builtin.facts",
+      # facts has NO task-name entry on purpose (issue #3114): the
+      # plugins/facts.cr binary is the gather engine's own fact-collection
+      # module, uploaded and dispatched directly by plugin_manager's
+      # facts-gathering path (`plugins.add("facts") if play.gather_facts?`)
+      # - not a module name a task may write. The pinned ansible-core
+      # 2.21.6 ships no facts module file, no action plugin and no routing
+      # entry (ansible_builtin_runtime.yml carries none), so real REFUSES
+      # the whole run at load for `facts:`/`ansible.builtin.facts:` with
+      # "couldn't resolve module/action 'facts'" (live-verified vs 2.21.6,
+      # even behind `when: false`). The entry that used to sit here was
+      # added only because the registry cross-check demanded one entry per
+      # binary, on the premise "Ansible treats facts as setup's alias" -
+      # stale since 2.21 removed the internal facts module - and made
+      # krikri RUN a task real refuses. The binary keeps its coverage in
+      # test/integration/facts_test.cr by invoking it directly.
       "ansible.builtin.package_facts",
       # mount_facts (0.9.1279): the ansible-core 2.18 successor to setup's
       # ansible_mounts, returning mount_points/aggregate_mounts from a

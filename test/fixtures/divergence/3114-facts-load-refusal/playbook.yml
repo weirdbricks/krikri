@@ -1,0 +1,14 @@
+---
+# Issue #3114: `facts` is not a module ansible-core 2.21.6 ships - no
+# module file, no action plugin, no ansible_builtin_runtime.yml routing
+# entry - so real refuses the whole run at load for a `facts:` task (rc=4,
+# no PLAY output, even behind `when:`). krikri registered the gather
+# engine's own fact-collection binary (plugins/facts.cr, an internal
+# engine module) under the task-name registry on the stale premise that
+# "Ansible treats facts as setup's alias", and RAN the task real refuses.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - facts:
+      when: false
+    - debug: msg="ran anyway"
