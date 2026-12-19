@@ -446,7 +446,9 @@ module Krikri
 
       list_cmd, probe_out, probe_err = list_packages(pip_bin)
       unless list_cmd
-        argv = pip_bin.split(' ').reject(&.empty?) + ["list", "--format=freeze"]
+        # _get_packages fails with the fallback `pip freeze` command, not
+        # the first probe it tried (issue #3062).
+        argv = pip_bin.split(' ').reject(&.empty?) + ["freeze"]
         return PluginResult.new(changed: false, failed: true,
           msg: pip_failure_msg(probe_out, probe_err), include_empty_msg: true, cmd: argv)
       end

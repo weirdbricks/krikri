@@ -29,6 +29,20 @@ describe "pip: requirements freeze snapshot" do
     end
   end
 
+  it "fails a check-mode probe with the fallback freeze argv" do
+    with_freeze_probe_failing_pip do |script, _requirements|
+      result = PluginSpecHelper.run("pip", {
+        "executable"          => script,
+        "name"                => "pip",
+        "_ansible_check_mode" => "true",
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["cmd"].as_a.map(&.as_s).must_equal([script, "freeze"])
+      result["msg"].as_s.must_include("No module named 'distutils.cmd'")
+    end
+  end
+
   it "reports changed from the before/after snapshot, not pip's own output" do
     with_freeze_after_install_pip("bar==2.0") do |script, requirements|
       result = PluginSpecHelper.run("pip", {

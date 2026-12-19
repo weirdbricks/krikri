@@ -1,0 +1,46 @@
+# The task laniakea.luks_encryption hit (tasks/dependencies.yml: "Create
+# venv and install pip"), with the role's defaults inlined. The role's venv
+# pip could not import pip's own package, so real ansible's check-mode probe
+# dies (cmd [<venv>/bin/pip3, "freeze"]). The broken venv cannot be
+# committed, so the setup tasks (run even in --check via check_mode: false)
+# build one under {{ playbook_dir }}: bin/activate present, so neither engine
+# tries to create the venv, and a bin/pip3 failing the way that pip did.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pip_version: '21.3.1'
+    pyluks_venv: "{{ playbook_dir }}/pyluks-venv"
+  tasks:
+    - name: Create the venv bin dir
+      file:
+        path: "{{ pyluks_venv }}/bin"
+        state: directory
+      check_mode: false
+
+    - name: Materialize the venv's activate script
+      copy:
+        dest: "{{ pyluks_venv }}/bin/activate"
+        mode: "644"
+        content: ""
+      check_mode: false
+
+    - name: Materialize the venv's pip3
+      copy:
+        dest: "{{ pyluks_venv }}/bin/pip3"
+        mode: "755"
+        content: |
+          #!/bin/sh
+          echo "Traceback (most recent call last):" >&2
+          echo "  File \"$0\", line 5, in <module>" >&2
+          echo "    from pip._internal.cli.main import main" >&2
+          echo "ModuleNotFoundError: No module named 'pip._internal'" >&2
+          exit 1
+      check_mode: false
+
+    - name: Create venv and install pip
+      pip:
+        name: pip
+        version: '{{ pip_version }}'
+        virtualenv: '{{ pyluks_venv }}'
+        virtualenv_command: python3 -m virtualenv
