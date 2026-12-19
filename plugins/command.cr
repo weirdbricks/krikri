@@ -441,7 +441,9 @@ module Krikri
       # run_command expands `~`/`$VAR` on the copy it executes.
       reported_cmd = cmd_parts
 
-      started_at = Time.utc
+      # command.py records datetime.datetime.now() - the target's local
+      # wall clock, not UTC (live-verified against 2.21.6 under TZ=America/New_York).
+      started_at = Time.local
       begin
         # Ansible's AnsibleModule.run_command (expand_user_and_vars,
         # driven by the command module's expand_argument_vars, default true)
@@ -605,7 +607,7 @@ module Krikri
 
         status = process.wait
         exit_code = status.exit_code
-        ended_at = Time.utc
+        ended_at = Time.local
       rescue ex
         # A failed SPAWN never reaches the command module's own result
         # shape: Ansible's AnsibleModule.run_command catches the
@@ -681,8 +683,8 @@ module Krikri
         stderr: final_stderr,
         stderr_lines: PluginHelpers::AnsibleSplitlines.split(final_stderr),
         rc: exit_code,
-        # command.py's start/end/delta (str(datetime) forms, UTC-naive local
-        # time in real; never byte-matchable - the parity harness masks them)
+        # command.py's start/end/delta (str(datetime) forms in local wall
+        # time; never byte-matchable - the parity harness masks them)
         start: started_at.to_s("%F %H:%M:%S.%6N"),
         end: ended_at.to_s("%F %H:%M:%S.%6N"),
         delta: python_delta(ended_at - started_at),

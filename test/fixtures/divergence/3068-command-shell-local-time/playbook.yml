@@ -1,0 +1,43 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: command
+      command: /bin/true
+      register: c
+
+    - name: shell
+      shell: /bin/true
+      register: s
+
+    - name: check command start and end are local wall time
+      command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - |
+            import datetime, sys
+            for value in sys.argv[1:]:
+                stamp = datetime.datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f")
+                print(abs((stamp - datetime.datetime.now()).total_seconds()) < 60)
+          - "{{ c.start }}"
+          - "{{ c.end }}"
+      register: command_check
+
+    - name: check shell start and end are local wall time
+      command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - |
+            import datetime, sys
+            for value in sys.argv[1:]:
+                stamp = datetime.datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f")
+                print(abs((stamp - datetime.datetime.now()).total_seconds()) < 60)
+          - "{{ s.start }}"
+          - "{{ s.end }}"
+      register: shell_check
+
+    - name: report local-time checks
+      debug:
+        msg: "command={{ command_check.stdout_lines | join(' ') }} shell={{ shell_check.stdout_lines | join(' ') }}"

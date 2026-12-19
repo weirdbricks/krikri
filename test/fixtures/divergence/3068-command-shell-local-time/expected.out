@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [check command start and end are local wall time] *************************
+changed: [localhost]
+
+TASK [check shell start and end are local wall time] ***************************
+changed: [localhost]
+
+TASK [report local-time checks] ************************************************
+ok: [localhost] => {
+    "msg": "command=True True shell=True True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
