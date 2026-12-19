@@ -1,0 +1,29 @@
+
+PLAY [local] *******************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'novar_flow_first' is undefined
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - debug: {msg: "{{ novar_flow_first }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'novar_flow_first' is undefined
+Origin: <WORK>/playbook.yml:10:20
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - debug: {msg: "{{ novar_flow_first }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'novar_flow_first' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
