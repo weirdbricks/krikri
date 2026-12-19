@@ -1,0 +1,78 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mismatched end tag] ******************************************************
+[ERROR]: Task failed: Module failed: Error while parsing document: <WORK>/m1.xml (Opening and ending tag mismatch: unclosed line 3 and a, line 4, column 5 (m1.xml, line 4))
+Origin: <WORK>/playbook.yml:16:7
+
+14   gather_facts: false
+15   tasks:
+16     - name: mismatched end tag
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error while parsing document: <WORK>/m1.xml (Opening and ending tag mismatch: unclosed line 3 and a, line 4, column 5 (m1.xml, line 4))"}
+...ignoring
+
+TASK [premature end] ***********************************************************
+[ERROR]: Task failed: Module failed: Error while parsing document: <WORK>/m2.xml (Premature end of data in tag b line 2, line 2, column 7 (m2.xml, line 2))
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23
+24     - name: premature end
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error while parsing document: <WORK>/m2.xml (Premature end of data in tag b line 2, line 2, column 7 (m2.xml, line 2))"}
+...ignoring
+
+TASK [extra content] ***********************************************************
+[ERROR]: Task failed: Module failed: Error while parsing document: <WORK>/m3.xml (Extra content at the end of the document, line 3, column 1 (m3.xml, line 3))
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: extra content
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error while parsing document: <WORK>/m3.xml (Extra content at the end of the document, line 3, column 1 (m3.xml, line 3))"}
+...ignoring
+
+TASK [empty document] **********************************************************
+[ERROR]: Task failed: Module failed: Error while parsing document: <WORK>/m4.xml (Document is empty, line 1, column 1 (m4.xml, line 1))
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39
+40     - name: empty document
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error while parsing document: <WORK>/m4.xml (Document is empty, line 1, column 1 (m4.xml, line 1))"}
+...ignoring
+
+TASK [xmlstring premature] *****************************************************
+[ERROR]: Task failed: Module failed: Error while parsing document: xml_string (Opening and ending tag mismatch: b line 1 and a, line 1, column 11 (<string>, line 1))
+Origin: <WORK>/playbook.yml:48:7
+
+46       ignore_errors: true
+47
+48     - name: xmlstring premature
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error while parsing document: xml_string (Opening and ending tag mismatch: b line 1 and a, line 1, column 11 (<string>, line 1))"}
+...ignoring
+
+TASK [xmlstring empty] *********************************************************
+[ERROR]: Task failed: Module failed: stat: path should be string, bytes, os.PathLike or integer, not NoneType
+Origin: <WORK>/playbook.yml:56:7
+
+54       ignore_errors: true
+55
+56     - name: xmlstring empty
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: stat: path should be string, bytes, os.PathLike or integer, not NoneType"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

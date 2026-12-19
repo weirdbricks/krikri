@@ -1,0 +1,56 @@
+---
+# Issue #3109: lxml's set/add children mutate the tree with MOVE
+# semantics and tail bookkeeping krikri did not reproduce. Real builds
+# the new children ONCE and `match.extend(children)`/`replace_children_of`
+# reuses the same element objects per match, so with several matches the
+# children end up under the LAST match (the earlier ones lose them), and
+# `match.remove(element)` deletes each old child's tail text with it.
+# The idempotency probe compares etree.tostring(child) WITH its tail, so
+# a tailed pretty-printed child always triggers the replacement. krikri
+# kept the tails behind and cloned children per match.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: add children multi match
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/servlet
+        add_children:
+          - newkid
+      ignore_errors: true
+
+    - name: set children multi match
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/servlet
+        set_children:
+          - only
+      ignore_errors: true
+
+    - name: set children replaces tailed children
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        set_children:
+          - display-name
+          - fresh
+      ignore_errors: true
+
+    - name: pretty print rewrite
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/display-name
+        value: Pretty
+        pretty_print: true
+        state: present
+      ignore_errors: true
+
+    - name: slurp final document
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/x.xml"
+      register: final_doc
+
+    - name: show final document
+      ansible.builtin.debug:
+        msg: "{{ final_doc.content }}"

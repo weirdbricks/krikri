@@ -13499,6 +13499,24 @@ module Krikri
             # #parse_argv_list decodes it back into an Array(String).
             argv_items = value.as_a.map { |item| stringify_value(item) }
             params[param_key] = argv_items.to_json
+          elsif module_name.split('.').last == "xml" && key.to_s.in?({"set_children", "add_children"}) && value.as_a?
+            # community.general.xml's `set_children:`/`add_children:` are
+            # `type='list', elements='raw'`: Ansible's check_type_list
+            # hands the module body a REAL list whose members keep their
+            # YAML types (a dict member is a nested element spec, a
+            # non-string member fails "Invalid child type: <class 'int'>.
+            # Children must be either strings or hashes."), and ONE member
+            # containing a comma stays ONE child (live-verified vs 2.21.6:
+            # `add_children: ["a,b"]` fails "Invalid tag name 'a,b'" while
+            # `add_children: "c1,c2"` creates two elements - the string arg
+            # is comma-split by check_type_list, the list member is not).
+            # The generic wires below erase both axes (a scalar list
+            # comma-joins into the very text a string arg arrives as), so
+            # the native container rides the whole-value literal marker -
+            # the same wire `fail: msg:`'s container takes - and
+            # XmlPlugin#children_param decodes it back with check_type_list's
+            # own rules.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
           elsif value.as_a?.try(&.empty?)
             # A literal empty-list param value (any module, any key -
             # Ansible keeps a literal YAML `[]` a natively-typed

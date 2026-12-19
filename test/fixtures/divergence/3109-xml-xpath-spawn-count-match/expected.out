@@ -1,0 +1,57 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [predicate autocreate] ****************************************************
+changed: [localhost]
+
+TASK [function xpath fails] ****************************************************
+[ERROR]: Task failed: Module failed: Xpath count(/web-app/servlet) causes a failure: 'float' object is not subscriptable
+  -- tree is b'<web-app id="w1">\n  <display-name>App</display-name>\n  <servlet>\n    <servlet-name>one</servlet-name>\n  </servlet>\n  <servlet>\n    <servlet-name>two</servlet-name>\n  </servlet>\n<servlet name="zzz">1</servlet></web-app>\n'
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22
+23     - name: function xpath fails
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Xpath count(/web-app/servlet) causes a failure: 'float' object is not subscriptable\n  -- tree is b'<web-app id=\"w1\">\\n  <display-name>App</display-name>\\n  <servlet>\\n    <servlet-name>one</servlet-name>\\n  </servlet>\\n  <servlet>\\n    <servlet-name>two</servlet-name>\\n  </servlet>\\n<servlet name=\"zzz\">1</servlet></web-app>\\n'"}
+...ignoring
+
+TASK [count probe] *************************************************************
+ok: [localhost]
+
+TASK [print match probe] *******************************************************
+ok: [localhost]
+
+TASK [print match unique name] *************************************************
+ok: [localhost]
+
+TASK [print match attribute crashes] *******************************************
+[ERROR]: Task failed: Module failed: Argument 'element' has incorrect type (expected lxml.etree._Element, got lxml.etree._ElementUnicodeResult)
+Origin: <WORK>/playbook.yml:52:7
+
+50       register: ru
+51
+52     - name: print match attribute crashes
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Argument 'element' has incorrect type (expected lxml.etree._Element, got lxml.etree._ElementUnicodeResult)"}
+...ignoring
+
+TASK [show probe results] ******************************************************
+ok: [localhost] => {
+    "msg": {
+        "count": "found 3.0 nodes",
+        "matches": "selector '//servlet' match: [\"/web-app/servlet[1]\", \"/web-app/servlet[2]\", \"/web-app/servlet[3]\"]",
+        "unique": "selector '//display-name' match: [\"/web-app/display-name\"]"
+    }
+}
+
+TASK [show final document] *****************************************************
+ok: [localhost] => {
+    "msg": "<?xml version='1.0' encoding='UTF-8'?>\n<web-app id=\"w1\">\n  <display-name>App</display-name>\n  <servlet>\n    <servlet-name>one</servlet-name>\n  </servlet>\n  <servlet>\n    <servlet-name>two</servlet-name>\n  </servlet>\n<servlet name=\"zzz\">1</servlet></web-app>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

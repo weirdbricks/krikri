@@ -1,0 +1,135 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [empty prefix wrapped failure] ********************************************
+[ERROR]: Task failed: Module failed: XML document has namespace(s) defined, but no namespace prefix(es) used in xpath!
+Xpath /web-app/session-config/session-timeout causes a failure: empty namespace prefix is not supported in XPath
+  -- tree is b'<web-app xmlns="http://java.sun.com/xml/ns/javaee">\n  <session-config>\n    <session-timeout>15</session-timeout>\n  </session-config>\n</web-app>\n'
+Origin: <WORK>/playbook.yml:16:7
+
+14   gather_facts: false
+15   tasks:
+16     - name: empty prefix wrapped failure
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "XML document has namespace(s) defined, but no namespace prefix(es) used in xpath!\nXpath /web-app/session-config/session-timeout causes a failure: empty namespace prefix is not supported in XPath\n  -- tree is b'<web-app xmlns=\"http://java.sun.com/xml/ns/javaee\">\\n  <session-config>\\n    <session-timeout>15</session-timeout>\\n  </session-config>\\n</web-app>\\n'"}
+...ignoring
+
+TASK [empty prefix with prefixed xpath] ****************************************
+[ERROR]: Task failed: Module failed: Xpath /d:web-app/d:session-config/d:session-timeout causes a failure: empty namespace prefix is not supported in XPath
+  -- tree is b'<web-app xmlns="http://java.sun.com/xml/ns/javaee">\n  <session-config>\n    <session-timeout>15</session-timeout>\n  </session-config>\n</web-app>\n'
+Origin: <WORK>/playbook.yml:26:7
+
+24       ignore_errors: true
+25
+26     - name: empty prefix with prefixed xpath
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Xpath /d:web-app/d:session-config/d:session-timeout causes a failure: empty namespace prefix is not supported in XPath\n  -- tree is b'<web-app xmlns=\"http://java.sun.com/xml/ns/javaee\">\\n  <session-config>\\n    <session-timeout>15</session-timeout>\\n  </session-config>\\n</web-app>\\n'"}
+...ignoring
+
+TASK [empty prefix plain doc] **************************************************
+[ERROR]: Task failed: Module failed: Xpath /web-app/display-name causes a failure: empty namespace prefix is not supported in XPath
+  -- tree is b'<web-app id="w1">\n  <display-name>App</display-name>\n</web-app>\n'
+Origin: <WORK>/playbook.yml:37:7
+
+35       ignore_errors: true
+36
+37     - name: empty prefix plain doc
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Xpath /web-app/display-name causes a failure: empty namespace prefix is not supported in XPath\n  -- tree is b'<web-app id=\"w1\">\\n  <display-name>App</display-name>\\n</web-app>\\n'"}
+...ignoring
+
+TASK [empty prefix delete] *****************************************************
+[ERROR]: Task failed: Module failed: Couldn't delete xpath target: /web-app/display-name (empty namespace prefix is not supported in XPath)
+Origin: <WORK>/playbook.yml:47:7
+
+45       ignore_errors: true
+46
+47     - name: empty prefix delete
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Couldn't delete xpath target: /web-app/display-name (empty namespace prefix is not supported in XPath)"}
+...ignoring
+
+TASK [empty prefix ensure exists] **********************************************
+[ERROR]: Task failed: Module failed: empty namespace prefix is not supported in XPath
+Origin: <WORK>/playbook.yml:56:7
+
+54       ignore_errors: true
+55
+56     - name: empty prefix ensure exists
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: empty namespace prefix is not supported in XPath"}
+...ignoring
+
+TASK [empty prefix count] ******************************************************
+[ERROR]: Task failed: Module failed: empty namespace prefix is not supported in XPath
+Origin: <WORK>/playbook.yml:65:7
+
+63       ignore_errors: true
+64
+65     - name: empty prefix count
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: empty namespace prefix is not supported in XPath"}
+...ignoring
+
+TASK [empty prefix print match] ************************************************
+[ERROR]: Task failed: Module failed: empty namespace prefix is not supported in XPath
+Origin: <WORK>/playbook.yml:74:7
+
+72       ignore_errors: true
+73
+74     - name: empty prefix print match
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: empty namespace prefix is not supported in XPath"}
+...ignoring
+
+TASK [empty prefix content text] ***********************************************
+[ERROR]: Task failed: Module failed: empty namespace prefix is not supported in XPath
+Origin: <WORK>/playbook.yml:83:7
+
+81       ignore_errors: true
+82
+83     - name: empty prefix content text
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: empty namespace prefix is not supported in XPath"}
+...ignoring
+
+TASK [empty prefix set children] ***********************************************
+[ERROR]: Task failed: Module failed: empty namespace prefix is not supported in XPath
+Origin: <WORK>/playbook.yml:92:7
+
+90       ignore_errors: true
+91
+92     - name: empty prefix set children
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: empty namespace prefix is not supported in XPath"}
+...ignoring
+
+TASK [empty prefix add children] ***********************************************
+[ERROR]: Task failed: Module failed: empty namespace prefix is not supported in XPath
+Origin: <WORK>/playbook.yml:102:7
+
+100       ignore_errors: true
+101
+102     - name: empty prefix add children
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: empty namespace prefix is not supported in XPath"}
+...ignoring
+
+TASK [show final document] *****************************************************
+ok: [localhost] => {
+    "msg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<web-app id=\"w1\">\n  <display-name>App</display-name>\n</web-app>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=10  
+
