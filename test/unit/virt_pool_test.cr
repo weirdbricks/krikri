@@ -317,3 +317,53 @@ describe "virt_pool plugin - argument validation before the HAS_VIRT probe" do
     result["msg"].as_s.must_match(/is not a valid boolean/)
   end
 end
+
+# Issue #3112 (kpg virt_pool rows): real's conn.destroy() looks the pool
+# up BEFORE its check-mode branch - `if self.find_entry(entryid).
+# isActive(): exit_json(changed=True)` - and find_entry is NOT wrapped in
+# a try there (unlike create/build/delete), so `command: stop` on a name
+# nothing defines fails "storage pool X not found" even under --check.
+# Krikri's lookup-less check branch answered ok, so a check-mode run of
+# the kpg virt_pool repro stopped (failed) at different tasks on the two
+# engines. The same lookup-first shape guards the real-run side of
+# start/stop/build/delete, where real's find_entry raises the same
+# message before any tool runs.
+describe "virt_pool plugin - missing pool lookup order (issue 3112)" do
+  it "fails stop on a missing pool in check mode, like real's find_entry" do
+    with_virsh_pool_shim do |path|
+      result = PluginSpecHelper.run("virt_pool", {
+        "command"             => "stop",
+        "name"                => "kpgpool",
+        "_ansible_check_mode" => "true",
+      }, env: {"PATH" => path})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("storage pool kpgpool not found")
+    end
+  end
+
+  it "fails stop on a missing pool in a real run too" do
+    with_virsh_pool_shim do |path|
+      result = PluginSpecHelper.run("virt_pool", {
+        "command" => "stop",
+        "name"    => "kpgpool",
+      }, env: {"PATH" => path})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("storage pool kpgpool not found")
+    end
+  end
+
+  it "still swallows the miss into changed for start under --check (real's except)" do
+    with_virsh_pool_shim do |path|
+      result = PluginSpecHelper.run("virt_pool", {
+        "command"             => "start",
+        "name"                => "kpgpool",
+        "_ansible_check_mode" => "true",
+      }, env: {"PATH" => path})
+
+      result["changed"].as_bool.must_equal(true)
+      result.as_h.has_key?("failed").must_equal(false)
+    end
+  end
+end
