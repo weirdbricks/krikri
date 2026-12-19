@@ -3788,7 +3788,7 @@ module Krikri
     # line's own text plus every continuation line indented deeper than the
     # item's dash, joined the way YAML folds a plain scalar. A one-line item
     # comes back unchanged.
-    private def self.folded_list_item_text(lines : Array(String), item_idx : Int32, item_indent : Int32) : String
+    def self.folded_list_item_text(lines : Array(String), item_idx : Int32, item_indent : Int32) : String
       pieces = [strip_yaml_comment(lines[item_idx].strip[2..].strip)]
       ((item_idx + 1)...lines.size).each do |idx|
         line = lines[idx]

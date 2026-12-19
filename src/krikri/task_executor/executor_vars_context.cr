@@ -9399,7 +9399,7 @@ module Krikri
               next
             end
             item_dash_indent ||= item_indent
-            item = strip_yaml_node_properties(item_stripped[2..]).strip
+            item = strip_yaml_node_properties(ResultDisplay.folded_list_item_text(lines, item_idx, item_indent)).strip
             # ansible pins the Origin on the clause's own text, and a
             # clause can legitimately END in a quote character (e.g.
             # `user_setup_group != "root"`): stripping quotes from both

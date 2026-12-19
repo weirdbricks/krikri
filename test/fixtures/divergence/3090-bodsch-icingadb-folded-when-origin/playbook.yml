@@ -1,0 +1,8 @@
+---
+# Issue #3090's play, adapted only to run against localhost: the round ran
+# `roles: [bodsch.icingadb]` and its tasks/prepare.yml `archlinux based`
+# block's folded when: list is what diverged, skipping before any host mutation.
+- hosts: local
+  gather_facts: true
+  roles:
+    - bodsch.icingadb
