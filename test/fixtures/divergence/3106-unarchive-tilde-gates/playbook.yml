@@ -1,0 +1,48 @@
+# Issue #3106: unarchive's `~` gates resolve TWO different homes. Real's
+# action plugin runs _remote_expand_user over dest:/creates: (`echo
+# ~<remote_user>`, the passwd home, never $HOME) for its own gates, then
+# the module re-expands the RAW values with os.path.expanduser ($HOME).
+# The creates: marker therefore only stops the run when it sits in the
+# passwd home, and a dest dir that exists only in the passwd home passes
+# the action gate just for the module to fail "Destination '<HOME>/...' is
+# not a directory". The case's own HOME is the scratch home (the replay
+# and the capture both point HOME there), so the two homes disagree and
+# every message stays machine-independent (the passwd home is only ever
+# READ or created via getent and cleaned up again).
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Touch the creates marker under HOME
+      ansible.builtin.file:
+        path: "~/kpg-u-creates"
+        state: touch
+
+    - name: Prepare the absolute extract dir
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/u-creates-dest"
+        state: directory
+
+    - name: Unarchive with a tilde creates marker
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/archive.tar"
+        dest: "{{ playbook_dir }}/u-creates-dest"
+        remote_src: true
+        creates: "~/kpg-u-creates"
+
+    - name: Make the dest dir in the passwd home only
+      ansible.builtin.shell:
+        cmd: "mkdir -p \"$(getent passwd \"$(id -u)\" | cut -d: -f6)/kpg-u-dest\""
+      changed_when: false
+
+    - name: Unarchive into a tilde dest
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/archive.tar"
+        dest: "~/kpg-u-dest"
+        remote_src: true
+      ignore_errors: true
+
+    - name: Clean up the passwd-home dest dir
+      ansible.builtin.shell:
+        cmd: "rm -rf \"$(getent passwd \"$(id -u)\" | cut -d: -f6)/kpg-u-dest\""
+      changed_when: false

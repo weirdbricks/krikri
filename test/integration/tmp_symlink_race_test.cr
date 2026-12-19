@@ -68,6 +68,11 @@ describe "plugin temp-file symlink race hardening" do
     result = PluginSpecHelper.run("unarchive", {
       "src"  => "#{RACE_BASE}/race.tar.gz",
       "dest" => dest,
+      # Real's action plugin refuses a URI src when remote_src is falsy
+      # ("Unsupported option, an URI src ...", pinned by the #3106 corpus
+      # case), so the fetch_file download path this probe hardens is only
+      # reachable with remote_src: true.
+      "remote_src" => "true",
     })
 
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)

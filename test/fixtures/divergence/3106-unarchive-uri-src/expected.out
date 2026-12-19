@@ -1,0 +1,18 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [URI src without remote_src] **********************************************
+[ERROR]: Task failed: Unsupported option, an URI src (http://127.0.0.1:18761/kpg-missing.tar) is only supported when remote_src is True
+Origin: <WORK>/playbook.yml:12:7
+
+10   gather_facts: false
+11   tasks:
+12     - name: URI src without remote_src
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported option, an URI src (http://127.0.0.1:18761/kpg-missing.tar) is only supported when remote_src is True"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

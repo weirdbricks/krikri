@@ -5,6 +5,7 @@ require "http/client"
 require "uri"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/http_download"
+require "../src/krikri/plugin_helpers/url_mask"
 require "../src/krikri/plugin_helpers/multiext_split"
 require "../src/krikri/plugin_helpers/script_remote_staging"
 
@@ -160,6 +161,11 @@ module Krikri
       if result = creates_skip_result
         return result
       end
+
+      if result = uri_src_refusal_result
+        return result
+      end
+
       # Real bug found benchmarking geerlingguy.node_exporter's own
       # "Download and unarchive node_exporter into temporary location."
       # task: `src: "{{ node_exporter_download_url }}"` (a real HTTPS
@@ -178,17 +184,33 @@ module Krikri
       # runs; a URL src: is only fetched later, INSIDE the module. A role
       # unarchiving a 522-dead download into a missing dest therefore
       # reports the dest error, not "Failure downloading ..." (issue #1255).
-      unless remote_dir_exists?(dest)
+      #
+      # This gate is ActionBase._remote_expand_user's (`echo ~<user>`,
+      # the remote user's passwd home, never $HOME), while the module
+      # below re-expands the RAW dest with os.path.expanduser ($HOME) -
+      # the #3106 matrix saw real report "dest '<passwd home>/x' must be
+      # an existing dir" here and "Destination '<HOME>/x' is not a
+      # directory" from the module on the same task.
+      gate_dest = remote_expand_tilde(dest_param)
+      unless remote_dir_exists?(gate_dest)
         # real: AnsibleActionFail in the controller-side action plugin - a bare
         # "Task failed: <msg>" block with no "Module failed." segment
-        return PluginResult.new(changed: false, failed: true, msg: "dest '#{dest}' must be an existing dir", _ansible_action_level: true,
+        return PluginResult.new(changed: false, failed: true, msg: "dest '#{gate_dest}' must be an existing dir", _ansible_action_level: true,
           # Ansible's unarchive action-failure order (unarchive.cr's plugin
           # binary does not link base_action_plugin.cr, so the shared
           # Krikri::FAILED_KEY_ORDER_EXCEPTION_FIRST list is spelled out).
           key_order: ["failed", "exception", "msg", "changed"])
       end
 
-      resolved = resolve_src(src_param)
+      # The module's own src is a type: path arg, so AnsibleModule
+      # re-expands it with check_type_path (os.path.expanduser of
+      # os.path.expandvars) before main() looks at it - a `~/x` src with
+      # remote_src: true resolves against $HOME and every failure message
+      # names the EXPANDED value ("Source '<HOME>/x' does not exist",
+      # verified vs 2.21.6 in the #3106 matrix).
+      module_src = expand_tilde(expand_dollar_vars(src_param))
+
+      resolved = resolve_src(module_src)
       return resolved if resolved.is_a?(PluginResult)
       src, tmp_download_path = resolved
 
@@ -212,6 +234,14 @@ module Krikri
 
       original_src = src
       src = stage_controller_src(src)
+
+      # The module body's own dest check (unarchive.py main(): `if not
+      # os.path.isdir(b_dest)`) - reachable only after the action gate
+      # above passed, i.e. when the two expansions disagree (see
+      # #dest_not_a_directory_result).
+      if result = dest_not_a_directory_result(dest)
+        return result
+      end
 
       begin
         res = run(src, dest)
@@ -260,7 +290,11 @@ module Krikri
 
     private def creates_skip_result : PluginResult?
       creates = @params["creates"]? || return nil
-      expanded_creates = expand_tilde(creates)
+      # ActionBase._remote_expand_user on creates too (the passwd home,
+      # not $HOME) - a `creates: "~/x"` marker file under $HOME does NOT
+      # stop real's run when the passwd home lacks it (#3106 matrix:
+      # real changed where this engine skipped).
+      expanded_creates = remote_expand_tilde(creates)
       return nil unless remote_file_exists?(expanded_creates) || remote_dir_exists?(expanded_creates)
 
       # skipped: true - finish_single_task turns this into
@@ -274,10 +308,54 @@ module Krikri
       PluginResult.new(changed: false, failed: false, msg: "Skipped: #{creates} already exists", skipped: true)
     end
 
+    # The action plugin refuses a URI src when remote_src is falsy
+    # (action/unarchive.py: "Unsupported option, an URI src (%s) is only
+    # supported when remote_src is True"), BEFORE its dest gate and
+    # after its creates: short-circuit - which is why execute runs this
+    # between those two rather than in the module body. mask_url covers
+    # any credentials (verified vs 2.21.6 in the #3106 matrix: a
+    # `src: http://...` without remote_src failed with exactly this text
+    # while this engine downloaded the URL and reported changed).
+    private def uri_src_refusal_result : PluginResult?
+      raw_src = @params["src"]?
+      return nil if remote_src_param? || raw_src.nil? || !raw_src.includes?("://")
+
+      PluginResult.new(changed: false, failed: true,
+        msg: "Unsupported option, an URI src (#{PluginHelpers::UrlMask.mask(raw_src)}) is only supported when remote_src is True",
+        _ansible_action_level: true,
+        # Ansible's unarchive action-failure order (unarchive.cr's plugin
+        # binary does not link base_action_plugin.cr, so the shared
+        # Krikri::FAILED_KEY_ORDER_EXCEPTION_FIRST list is spelled out).
+        key_order: ["failed", "exception", "msg", "changed"])
+    end
+
+    # The module body's own dest check (unarchive.py main(): `if not
+    # os.path.isdir(b_dest)` over the abspath of the os.path.expanduser
+    # dest) - reachable only after the action gate passed, i.e. when the
+    # two expansions disagree (#3106 matrix's q1 shape: the passwd home
+    # HAS the dir, $HOME does not - real reports this module failure
+    # where the action message would have named the other home). nil
+    # when the dest is a directory. main() warns on a relative dest at
+    # its very top, before this check - so the failure result carries
+    # the warning like every other module-body result.
+    private def dest_not_a_directory_result(dest : String) : PluginResult?
+      return nil if remote_dir_exists?(command_dest(dest))
+
+      result = PluginResult.new(changed: false, failed: true, msg: "Destination '#{dest}' is not a directory")
+      warning = relative_dest_warning(dest)
+      warning ? attach_warning(result, warning) : result
+    end
+
     # Returns {src, tmp_download_path} on success, or a failed
     # PluginResult when a URL src: failed to download.
     private def resolve_src(src : String) : PluginResult | {String, String?}
-      return {src, nil} unless src.starts_with?("http://") || src.starts_with?("https://")
+      # fetch_file's dispatch is `'://' in src` - any scheme, not just
+      # http(s): a `file://` src is served by urllib's FileHandler and
+      # lands in the module's tmpdir like any other download (the #3106
+      # matrix: real extracted `src: file://<abs>.tar` with remote_src:
+      # true where this engine reported "Source 'file://...' does not
+      # exist").
+      return {src, nil} unless src.includes?("://")
 
       # Ansible's unarchive downloads URL srcs into its own module
       # tmpdir and echoes that staged path back as `src` - including
@@ -314,7 +392,8 @@ module Krikri
       rescue ex
         File.delete(tmp_download_path) rescue nil
         Dir.delete(tmpdir) rescue nil
-        return PluginResult.new(changed: false, failed: true, msg: "Failure downloading #{src}, #{download_failure_detail(ex)}")
+        # fetch_file masks the url through mask_url before quoting it.
+        return PluginResult.new(changed: false, failed: true, msg: "Failure downloading #{PluginHelpers::UrlMask.mask(src)}, #{download_failure_detail(ex)}")
       end
       {tmp_download_path, tmp_download_path}
     end
@@ -732,9 +811,7 @@ module Krikri
       # inserted before changed), changed, files (only with list_files),
       # then add_path_info's uid/gid/owner/group/mode/state/size -
       # live-verified vs 2.19.11 via `{{ r | to_json }}` for both the
-      # extract and the already-extracted rerun. krikri always carries
-      # `files` (empty without list_files), which lands in files' real
-      # position.
+      # extract and the already-extracted rerun.
       #
       # extract_results carries the extraction command's
       # {cmd, rc, out, err} on the changed path only (unarchive.py's
@@ -743,6 +820,13 @@ module Krikri
       # used to make `changed_when: result.extract_results.rc != 0`
       # fatal with "object of type 'dict' has no attribute
       # 'extract_results'" (marverix.chromium's tasks/download.yml).
+      #
+      # `files` is likewise ONLY present with list_files: true
+      # (`if module.params['list_files']: res_args['files'] = ...`) - real
+      # omits the key entirely otherwise, where this engine used to carry
+      # `files: []` into every registered dump (#3106 kpg row: the same
+      # `{{ r | to_json }}` shape showed krikri's empty list three dumps
+      # deep and real showed no key at all).
       plugin_result = PluginResult.new(
         changed: changed,
         failed: false,
@@ -757,9 +841,9 @@ module Krikri
         owner: stat_fields[:owner],
         group: stat_fields[:group],
         mode: stat_fields[:mode],
-        files: files || [] of String,
         key_order: %w[handler dest src extract_results changed files uid gid owner group mode state secontext size]
       )
+      plugin_result.extra["files"] = JSON.parse(files.to_json) if files
       plugin_result.extra["extract_results"] = extract_results if extract_results
       plugin_result
     end

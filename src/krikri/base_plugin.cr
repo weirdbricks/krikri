@@ -1890,6 +1890,21 @@ module Krikri
       expand_tilde("~/.ansible/tmp/ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{random}/.source#{File.extname(dest)}")
     end
 
+    # The OTHER `~` expansion: ActionBase._remote_expand_user, which
+    # ansible's action plugins run over the paths THEY gate on before
+    # the module ever sees them (unarchive's dest:/creates:, copy's
+    # dest, fetch's src). It resolves a bare `~` against the TARGET's
+    # passwd entry of the remote/become user and deliberately ignores
+    # $HOME (ShellBase.expand_user: "We just ignore $HOME"), so it
+    # disagrees with #expand_tilde above whenever HOME is not that
+    # user's passwd home - verified vs 2.21.6 in the #3106 matrix.
+    # The module then re-expands the RAW value with os.path.expanduser
+    # (#expand_tilde) for everything it does itself, so one param can
+    # legitimately resolve to two different paths in one task.
+    protected def remote_expand_tilde(path : String) : String
+      NeedleLookup.expand_remote_user(path)
+    end
+
     # command:/shell:'s own `creates:`/`removes:` idempotency check -
     # Ansible's own module (Python's `glob.glob(path)`, then "any
     # match") treats the path as a GLOB PATTERN, not a literal path -

@@ -238,7 +238,7 @@ describe "wait_for plugin result key order" do
 end
 
 describe "unarchive plugin result key order" do
-  it "serializes an extract as handler, dest, src, extract_results (rc 0), changed, then the stat block (files empty)" do
+  it "serializes an extract as handler, dest, src, extract_results (rc 0), changed, then the stat block (no files key)" do
     work = unique_tmp("unarchive-order")
     Dir.mkdir_p(work)
     src_dir = File.join(work, "srcdir")
@@ -251,8 +251,11 @@ describe "unarchive plugin result key order" do
 
     result = PluginSpecHelper.run("unarchive", {"src" => archive, "dest" => dest})
     result["changed"].as_bool.must_equal(true)
+    # No `files` key without list_files: unarchive.py only adds the member
+    # list when asked (`if module.params['list_files']`), pinned from real
+    # 2.21.6 by the #3106 corpus case.
     result.as_h.keys.must_equal([
-      "handler", "dest", "src", "extract_results", "changed", "files",
+      "handler", "dest", "src", "extract_results", "changed",
       "uid", "gid", "owner", "group", "mode", "state", "size",
     ])
     # Real Ansible only sets extract_results when it actually extracted
@@ -302,7 +305,7 @@ describe "unarchive plugin result key order" do
     FileUtils.rm_r(work) if work && Dir.exists?(work)
   end
 
-  it "serializes the already-extracted rerun in the same order with changed false and no extract_results" do
+  it "serializes the already-extracted rerun in the same order with changed false, no extract_results and no files key" do
     work = unique_tmp("unarchive-order2")
     Dir.mkdir_p(work)
     src_dir = File.join(work, "srcdir")
@@ -317,7 +320,7 @@ describe "unarchive plugin result key order" do
     result = PluginSpecHelper.run("unarchive", {"src" => archive, "dest" => dest})
     result["changed"].as_bool.must_equal(false)
     result.as_h.keys.must_equal([
-      "handler", "dest", "src", "changed", "files",
+      "handler", "dest", "src", "changed",
       "uid", "gid", "owner", "group", "mode", "state", "size",
     ])
   ensure

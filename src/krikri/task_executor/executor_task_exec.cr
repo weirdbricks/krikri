@@ -3703,8 +3703,14 @@ module Krikri
       # check downstream, exactly like the empty string always did.
       src = "" if src == Krikri::NONE_SENTINEL
       return params if src.nil? || src.empty?
-      # URL sources are downloaded by the plugin itself - never stage.
-      return params if src.starts_with?("http://") || src.starts_with?("https://")
+      # URL sources are handled by the plugin itself - never stage: a
+      # fetch_file download for remote_src: true, or the action gate's
+      # "Unsupported option, an URI src ..." refusal for remote_src:
+      # false. `://` is the split real's own action uses (`'://' in
+      # source`), so a file:// or ftp:// src must reach that same split
+      # rather than die in this controller-side needle lookup with
+      # "Could not find or access 'file://...'" (#3106 matrix).
+      return params if src.includes?("://")
 
       # Ansible's unarchive action calls os.path.expanduser on src BEFORE
       # _find_needle (unarchive.py:75), unlike copy/template/script: so a

@@ -4349,7 +4349,8 @@ module Krikri
            msg.starts_with?("failed to unpack ") ||
            msg.starts_with?("Unexpected error when accessing exploded file") ||
            PluginHelpers::FileAttrs.syscall_failure?(msg) ||
-           (msg.starts_with?("Source '") && msg.ends_with?("' does not exist"))
+           (msg.starts_with?("Source '") && msg.ends_with?("' does not exist")) ||
+           (msg.starts_with?("Destination '") && msg.ends_with?("' is not a directory"))
           # pick_handler's and fetch_file's failures are raised by the MODULE
           # itself (AnsibleModule.fail_json in unarchive.py), not the
           # controller-side action plugin - real renders the generic
@@ -4357,7 +4358,11 @@ module Krikri
           # live-verified vs 2.19.11), unlike the src-miss failure below.
           # So is the src-existence gate once remote_src: is truthy: the
           # action plugin hands the whole task to the module there, which
-          # fails it with its own "Source '<src>' does not exist".
+          # fails it with its own "Source '<src>' does not exist" - and so
+          # is main()'s own dest check ("Destination '<dest>' is not a
+          # directory", reachable when the action's _remote_expand_user
+          # dest gate and the module's os.path.expanduser dest disagree,
+          # #3106).
           # "Unexpected error when accessing exploded file." is main()'s
           # own fail_json around the attribute pass' OSError
           # (unarchive.py:1154/1169), so it keeps that same chain -

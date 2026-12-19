@@ -74,6 +74,40 @@ module Krikri
       home + path[index..]
     end
 
+    # ActionBase._remote_expand_user: the `~` expansion ansible's ACTION
+    # plugins apply to the paths they gate on themselves (unarchive's
+    # dest:/creates:, copy's dest, fetch's src, ...). It deliberately
+    # ignores $HOME - ShellBase.expand_user builds `echo ~<remote_user>`
+    # ("We just ignore $HOME"), so a bare `~` resolves the TARGET's
+    # passwd entry of the remote user (the become user under become; the
+    # plugin process runs as that very user here), `~user` reads that
+    # user's entry, and an unknown user stays literal (what
+    # `echo ~nosuch` prints). Only an empty remote user (a failed
+    # getpass) leaves real sending bare `echo ~`, which the shell
+    # resolves against HOME - the one HOME fallback below.
+    #
+    # Not the same as .expand_user above (os.path.expanduser semantics,
+    # HOME first): the two answer different real code paths, and with
+    # HOME pointing somewhere other than the passwd home they disagree -
+    # verified vs 2.21.6 in the #3106 matrix, where `dest: "~/x"` failed
+    # with "dest '<passwd home>/x' must be an existing dir" (the action
+    # gate) while the module's own message named "<HOME>/x".
+    def self.expand_remote_user(path : String) : String
+      return path unless path.starts_with?('~')
+
+      slash = path.index('/', 1)
+      index = slash || path.size
+      home = if index == 1
+               entry = System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory)
+               (entry && !entry.empty?) ? entry : ENV["HOME"]?
+             else
+               System::User.find_by?(name: path[1...index]).try(&.home_directory)
+             end
+      return path unless home && !home.empty?
+
+      home + path[index..]
+    end
+
     # path_dwim_relative_stack's absolute branch checks existence with
     # unfrackpath(source, follow=False): expanduser + normpath, never
     # resolving symlinks. The reported source stays *src* unless the

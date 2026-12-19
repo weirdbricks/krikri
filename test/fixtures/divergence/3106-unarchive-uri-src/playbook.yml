@@ -1,0 +1,16 @@
+# Issue #3106: unarchive's action plugin refuses a URI src when
+# remote_src is falsy - "Unsupported option, an URI src (<url>) is only
+# supported when remote_src is True" (mask_url over the credentials) -
+# BEFORE its dest-existence gate, so a missing dest does not change which
+# failure is reported. The port is dead by design: real never contacts it,
+# and a pre-fix engine that downloaded the URL instead reported the
+# connection failure.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: URI src without remote_src
+      ansible.builtin.unarchive:
+        src: "http://127.0.0.1:18761/kpg-missing.tar"
+        dest: "{{ playbook_dir }}/u-noremote-dest"
+      ignore_errors: true
