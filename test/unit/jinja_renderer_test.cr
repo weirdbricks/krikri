@@ -2249,6 +2249,34 @@ describe "JinjaRenderer.rerender_nested_templates chain-undefined leaf marking (
     rendered.wont_include("{{")
     rendered.wont_include("undefined")
   end
+
+  it "fails a strict span whose container result still carries a deferred member" do
+    # A whole container task arg or set_fact reads every member, so a
+    # quoted `"{{ postgresql_version }}"` in the serialized list is not
+    # untouched lazy content - real ansible fails the task (issue #3058).
+    vars = {
+      "postgresql_packages" => JSON.parse(%(["postgresql-{{ postgresql_version }}", "postgresql-contrib"])),
+    }
+    sub = Krikri::VarSubstitutor.new(vars: vars)
+
+    assert_raises_message(Krikri::UndefinedVariableError, /'postgresql_version' is undefined/) do
+      sub.substitute(%({{ postgresql_packages | list }}), strict: true)
+    end
+  end
+
+  it "fails a strict whole-dict read with a deferred member, as ansible does" do
+    # The same read through a dict container: `{{ d }}` finalizes every
+    # value, so the deferred member's missing name fails the span even
+    # though the sibling key is rendered.
+    vars = {
+      "d" => JSON.parse(%({"a": 1, "b": "{{ nope }}"})),
+    }
+    sub = Krikri::VarSubstitutor.new(vars: vars)
+
+    assert_raises_message(Krikri::UndefinedVariableError, /'nope' is undefined/) do
+      sub.substitute(%({{ d }}), strict: true)
+    end
+  end
 end
 
 describe "unknown filter wording by Jinja compiler frame (issue #2293)" do

@@ -1,0 +1,49 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mivek.postgresql : Define postgresql_packages.] **************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'postgresql_packages': 'postgresql_version' is undefined
+
+Task failed.
+Origin: <WORK>/roles/mivek.postgresql/tasks/variables.yml:4:3
+
+2 # Variable configuration.
+3
+4 - name: Define postgresql_packages.
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/roles/mivek.postgresql/tasks/variables.yml:5:3
+
+3
+4 - name: Define postgresql_packages.
+5   ansible.builtin.set_fact:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'postgresql_packages'.
+Origin: <WORK>/roles/mivek.postgresql/tasks/variables.yml:6:26
+
+4 - name: Define postgresql_packages.
+5   ansible.builtin.set_fact:
+6     postgresql_packages: "{{ __postgresql_packages | list }}"
+                           ^ column 26
+
+<<< caused by >>>
+
+'postgresql_version' is undefined
+Origin: <WORK>/roles/mivek.postgresql/vars/main.yml:11:5
+
+ 9 __postgresql_daemon: "postgresql@{{ postgresql_version }}-main"
+10 __postgresql_packages:
+11   - postgresql-{{ postgresql_version }}
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'postgresql_packages': 'postgresql_version' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

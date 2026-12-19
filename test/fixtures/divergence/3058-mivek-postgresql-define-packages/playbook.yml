@@ -1,0 +1,6 @@
+# Issue #3058: mivek.postgresql `| list` over a deferred undefined member
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - mivek.postgresql
