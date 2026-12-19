@@ -85,6 +85,24 @@ module Krikri
       if File.directory?(path)
         return module_crash("[Errno 21] Is a directory: '#{path}'", jid, path, true)
       end
+      # The same unguarded os.unlink runs AFTER the module's
+      # os.path.exists gate, so a status file that vanishes between the
+      # two - two hosts cleaning one job under `strategy: free` race here
+      # on real, whose forks both pass the gate - dies with the OS error
+      # verbatim over the seeded base dict (live-verified vs 2.21.6:
+      # "[Errno 2] No such file or directory: '<path>'", started/finished
+      # false), and one it cannot delete dies the same way with
+      # "[Errno 13] Permission denied: '<path>'". Deleting the status
+      # file first and crashing identically keeps that window's shapes
+      # inside this engine's shape set; the krikri-only sidecar files
+      # (args/launch wrapper/stderr) stay best-effort afterwards.
+      begin
+        File.delete(path)
+      rescue File::NotFoundError
+        return module_crash("[Errno 2] No such file or directory: '#{path}'", jid, path, true)
+      rescue File::AccessDeniedError
+        return module_crash("[Errno 13] Permission denied: '#{path}'", jid, path, true)
+      end
       AsyncJobs.cleanup(jid, base)
       result = PluginResult.new(changed: false, failed: false)
       base_dict(jid, path, true).each { |key, value| result.extra[key] = value }
