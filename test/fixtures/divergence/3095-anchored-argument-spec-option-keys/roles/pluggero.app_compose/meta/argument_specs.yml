@@ -1,0 +1,13 @@
+---
+argument_specs:
+  main:
+    short_description: test
+    options:
+      app_compose_app_name: &app_compose_app_name
+        type: str
+        required: true
+        description: name
+      app_compose_dir: &app_compose_dir
+        type: path
+        default: "/opt/{{ app_compose_app_name }}"
+        description: dir
