@@ -1,0 +1,26 @@
+---
+# The task krikri-role-tester extracted from hudecof.ssh; only the play and
+# task parameters are adapted to run locally (the round ran against its
+# testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - hudecof.filter_plugins
+  tasks:
+    - name: "Common | setup sshd_config.conf"
+      ansible.builtin.template:
+        src: sshd_config.j2
+        dest: "{{ playbook_dir }}/sshd_config.out"
+      vars:
+        ansible_managed: "Ansible managed"
+        _sshd_config_order:
+          - AddressFamily
+          - Port
+        _sshd_directives:
+          AddressFamily: any
+          Port: 22
+          ListenAddress:
+            - '0.0.0.0'
+            - '::0'
+        _sshd_match: []

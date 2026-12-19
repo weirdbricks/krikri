@@ -403,6 +403,51 @@ describe "role-local filter_plugins/*.py custom filters" do
     FileUtils.rm_rf(root) if root
   end
 
+  it "loads every sibling filter from one plugin file on the first template render (issue #3093)" do
+    root = File.tempname("filter-plugins-siblings")
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "templates"))
+    File.write(File.join(root, "roles", "myrole", "filter_plugins", "object_type.py"), <<-PYTHON)
+      def islist(a):
+          return isinstance(a, (list, tuple))
+
+      def isnone(a):
+          return a is None
+
+      class FilterModule(object):
+          def filters(self):
+              return {"islist": islist, "isnone": isnone}
+      PYTHON
+    File.write(File.join(root, "roles", "myrole", "templates", "out.conf.j2"), <<-J2)
+      {% macro show(value) -%}{% if value | islist %}list:{{ value | join(',') }}{% elif value | isnone %}none{% else %}other:{{ value }}{% endif %}{%- endmacro %}{{ show(['a', 'b']) }}|{{ show(none_value) }}|{{ show('x') }}
+      J2
+    dest = File.join(root, "out.conf")
+    File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: render template using two filters from one plugin file
+        ansible.builtin.template:
+          src: out.conf.j2
+          dest: #{dest}
+        vars:
+          none_value: ~
+      YAML
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - myrole
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.wont_include("No filter named", output)
+    output.wont_include("unknown filter", output)
+    File.read(dest).strip.must_equal("list:a,b|none|other:x")
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
   it "passes a context stub as the first argument to a @pass_context-decorated filter (round 952562, stackhpc.luks)" do
     # Jinja2's @pass_context makes Jinja auto-inject a Context as
     # the FIRST positional argument, ahead of the piped value - so
