@@ -1,0 +1,46 @@
+---
+# Issue #3111: Python's json.loads accepts the bare NaN/Infinity/
+# -Infinity constants (json.dumps writes a non-finite float that way),
+# so `| from_json` over a `{"a": Infinity}` payload yields a dict of
+# floats on real ansible. krikri's strict JSON parse refused the tokens
+# ("Expecting value: line 1 column 1 (char 0)"), and after a parse fix
+# its internal render-to-text round trips still serialized the values
+# with Crystal's JSON builder ("Infinity not allowed in JSON").
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  vars:
+    payload: '{"a": Infinity, "b": -Infinity, "c": NaN}'
+  tasks:
+    - name: parse non-finite JSON
+      set_fact:
+        vals: "{{ payload | from_json }}"
+
+    - name: show values
+      debug:
+        msg: "{{ vals }}"
+
+    - name: show types
+      debug:
+        msg: "{{ vals.a | type_debug }}, {{ vals.c | type_debug }}"
+
+    - name: show to_json round trip
+      debug:
+        msg: "{{ vals | to_json }}"
+
+    - name: show python repr in multi-span text
+      debug:
+        msg: "x{{ {'a': vals.a, 'c': vals.c} }}y"
+
+    - name: multi-span filter chain
+      debug:
+        msg: "n{{ payload | from_json }}n"
+
+    - name: register and read back
+      debug:
+        msg: "{{ vals.b }}"
+      register: rr
+
+    - name: dump registered
+      debug:
+        msg: "{{ rr }}"

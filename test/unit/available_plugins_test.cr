@@ -16,20 +16,10 @@ PROJECT_PLUGINS_DIR = File.expand_path("../../plugins", __DIR__)
 # TaskExecutor - see the comment at their AVAILABLE_PLUGINS entries).
 CONTROLLER_SIDE_MODULES = %w[reboot group_by set_stats add_host]
 
-# Internal engine binaries with deliberately NO AVAILABLE_PLUGINS entry:
-# `facts` is the gather engine's fact-collection module, dispatched
-# directly by plugin_manager's facts-gathering path, not a module name a
-# task may write. ansible-core 2.21.6 exposes no `facts` module/action/
-# redirect, so real refuses `facts:` at playbook load (issue #3114) and
-# the old task-name registration made krikri run a task real refuses.
-# test/integration/facts_test.cr invokes the binary directly.
-INTERNAL_ENGINE_PLUGINS = %w[facts]
-
 describe "plugin registry consistency" do
   it "has an AVAILABLE_PLUGINS entry for every plugins/*.cr binary" do
     missing = Dir.glob(File.join(PROJECT_PLUGINS_DIR, "*.cr")).map { |path| File.basename(path, ".cr") }.select do |name|
       next false if CONTROLLER_SIDE_MODULES.includes?(name)
-      next false if INTERNAL_ENGINE_PLUGINS.includes?(name)
       next false if Krikri::PlaybookParser::AVAILABLE_PLUGINS.any? { |entry| Krikri::PluginManager.simple_plugin_name(entry) == name }
       true
     end

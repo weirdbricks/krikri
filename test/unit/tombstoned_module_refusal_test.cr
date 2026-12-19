@@ -441,6 +441,28 @@ describe "redirect-target and builtin-runtime tombstone refusals (issue #8)" do
     end
   end
 
+  it "refuses the facts alias spellings at load with the generic couldn't-resolve wording (issue #3116)" do
+    # facts was setup's alias through ansible-core 2.20 and 2.21 removed
+    # it with no redirect, so 2.21.6 refuses the whole playbook at load
+    # with the generic wording naming the AS-WRITTEN spelling (probed
+    # live vs 2.21.6: all three spellings, rc=4, no PLAY output). The
+    # plugins/facts.cr binary keeps serving the engine's own gather path;
+    # it is the task NAME that must refuse.
+    ["facts", "ansible.builtin.facts", "ansible.legacy.facts"].each do |spelling|
+      assert_raises_message(Krikri::UnresolvedModuleError,
+        "couldn't resolve module/action '#{spelling}'. " \
+        "This often indicates a misspelling, missing collection, or incorrect module path.") do
+        Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - name: removed facts alias
+                #{spelling}:
+          YAML
+        )
+      end
+    end
+  end
+
   it "refuses f5_utils at load with the generic wording, not the tombstone removal message" do
     # f5_utils's builtin-runtime entry is plugin_routing.module_utils - not a
     # module tombstone - so no removal message names it, but the name still

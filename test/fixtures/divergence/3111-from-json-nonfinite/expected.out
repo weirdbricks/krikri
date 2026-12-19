@@ -1,0 +1,52 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [parse non-finite JSON] ***************************************************
+ok: [localhost]
+
+TASK [show values] *************************************************************
+ok: [localhost] => {
+    "msg": {
+        "a": Infinity,
+        "b": -Infinity,
+        "c": NaN
+    }
+}
+
+TASK [show types] **************************************************************
+ok: [localhost] => {
+    "msg": "float, float"
+}
+
+TASK [show to_json round trip] *************************************************
+ok: [localhost] => {
+    "msg": "{\"a\": Infinity, \"b\": -Infinity, \"c\": NaN}"
+}
+
+TASK [show python repr in multi-span text] *************************************
+ok: [localhost] => {
+    "msg": "x{'a': inf, 'c': nan}y"
+}
+
+TASK [multi-span filter chain] *************************************************
+ok: [localhost] => {
+    "msg": "n{'a': inf, 'b': -inf, 'c': nan}n"
+}
+
+TASK [register and read back] **************************************************
+ok: [localhost] => {
+    "msg": -Infinity
+}
+
+TASK [dump registered] *********************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "failed": false,
+        "msg": -Infinity
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -57,21 +57,18 @@ module Krikri
       # registry cross-check spec's binary pairing stays uniform. See
       # plugins/gather_facts.cr.
       "ansible.builtin.gather_facts",
-      # facts has NO task-name entry on purpose (issue #3114): the
-      # plugins/facts.cr binary is the gather engine's own fact-collection
-      # module, uploaded and dispatched directly by plugin_manager's
-      # facts-gathering path (`plugins.add("facts") if play.gather_facts?`)
-      # - not a module name a task may write. The pinned ansible-core
-      # 2.21.6 ships no facts module file, no action plugin and no routing
-      # entry (ansible_builtin_runtime.yml carries none), so real REFUSES
-      # the whole run at load for `facts:`/`ansible.builtin.facts:` with
-      # "couldn't resolve module/action 'facts'" (live-verified vs 2.21.6,
-      # even behind `when: false`). The entry that used to sit here was
-      # added only because the registry cross-check demanded one entry per
-      # binary, on the premise "Ansible treats facts as setup's alias" -
-      # stale since 2.21 removed the internal facts module - and made
-      # krikri RUN a task real refuses. The binary keeps its coverage in
-      # test/integration/facts_test.cr by invoking it directly.
+      # facts: - the binary exists (plugins/facts.cr, built and uploaded
+      # by plugin_manager's own facts-gathering path) and the engine's
+      # own gather path runs it directly, so the entry pairs with that
+      # binary (registry cross-check spec). A TASK naming `facts:` is
+      # refused at parse time like ansible-core 2.21.6 refuses it (the
+      # 2.21 removal of setup's alias, no redirect: the
+      # REMOVED_MODULE_TOMBSTONES entry below is consulted ahead of
+      # resolution) - do not "fix" that refusal back into a run: real
+      # aborts the whole playbook with rc=4, even behind `when: false`
+      # (issues #3114 and #3116). The binary keeps its direct coverage
+      # in test/integration/facts_test.cr.
+      "ansible.builtin.facts",
       "ansible.builtin.package_facts",
       # mount_facts (0.9.1279): the ansible-core 2.18 successor to setup's
       # ansible_mounts, returning mount_points/aggregate_mounts from a
@@ -1170,6 +1167,20 @@ module Krikri
       "ansible.builtin.ec2_elb_facts" => nil,
       "ansible.legacy.ec2_elb_facts"  => nil,
       "community.aws.ec2_elb_facts"   => nil,
+      # facts was setup's alias through ansible-core 2.20 (a facts.py
+      # wrapper next to setup.py) and 2.21 removed it with no redirect:
+      # every 2.21.6 controller refuses the whole playbook at load with
+      # the generic couldn't-resolve wording, rc=4, no PLAY output, for
+      # all three spellings (probed live vs 2.21.6 - the message names
+      # the AS-WRITTEN spelling). The AVAILABLE_PLUGINS entry and the
+      # plugins/facts.cr binary stay: the engine's own gather path runs
+      # that binary directly (PluginManager/executor_facts_register), and
+      # this tombstone is what refuses the NAME at parse time, consulted
+      # ahead of resolution (issue #3116: a `facts:` task ran here and
+      # exited 0 where real aborts with rc=4).
+      "facts"                 => nil,
+      "ansible.builtin.facts" => nil,
+      "ansible.legacy.facts"  => nil,
       # Removed from community.general in v10.0.0 (its own runtime.yml
       # tombstones the FQCN), so every controller on a current
       # collection hard-fails on it (idealista.consul-role, round 033).

@@ -31,7 +31,7 @@ module Krikri
   # so the callers' rescue paths keep working unchanged.
   module BigJson
     def self.parse(text : String) : JSON::Any
-      JSON.parse(quote_wide_ints(text))
+      Krikri.restore_nonfinite_json(JSON.parse(quote_wide_ints(text)))
     end
 
     # An integer literal wider than 18 digits MIGHT exceed Int64
@@ -39,8 +39,26 @@ module Krikri
     # documents without such a run skip the scan entirely.
     private WIDE_INT_HINT = /\d{19,}/
 
+    # Python's json.loads accepts three bare constants anywhere a value
+    # may appear - `NaN`, `Infinity`, `-Infinity` (CPython's _json.c
+    # scan_once: the 'N'/'I' branches and the `-` prefix; NOT `+Infinity`
+    # or any casing variant) - and json.dumps writes a non-finite float
+    # back as exactly those bare tokens, so a module wire result or a
+    # `| from_json` payload carrying one must PARSE (issue #3111: `{{
+    # '{"a": Infinity}' | from_json }}` answered "Expecting value: line 1
+    # column 1 (char 0)" - the strict-parse failure falling into
+    # PyJson.error_message's scan-clean fallback - where ansible parsed
+    # the dict and typed the values float). Strict JSON.parse cannot
+    # build those values, so the scan below rewrites each constant into
+    # the same E000-prefixed sentinel string the native wire uses for a
+    # non-finite Float64 (param_sentinels.cr), and parse restores each
+    # one to the real Float64 afterwards - the exact value an
+    # expression-evaluated non-finite produces, which every renderer
+    # already prints as Infinity/-Infinity/NaN.
+    private CONSTANT_HINT = /NaN|Infinity/
+
     private def self.quote_wide_ints(text : String) : String
-      return text unless text.size > 18 && text.matches?(WIDE_INT_HINT)
+      return text unless text.size > 18 && text.matches?(WIDE_INT_HINT) || text.matches?(CONSTANT_HINT)
 
       String.build(text.size) do |out_io|
         in_string = false
@@ -67,7 +85,15 @@ module Krikri
             i += 1
             next
           end
-          if char == '-' || char.ascii_number?
+          if (constant_end = constant_token_end(text, i))
+            # \uE000 escaped, same as the bigint sentinel below: the
+            # tree string decodes to NONFINITE_FLOAT_PREFIX + the
+            # constant's own spelling.
+            out_io << "\"\\uE000nonfinite:" << text[i...constant_end] << '"'
+            i = constant_end
+            next
+          end
+          if number_start?(char)
             i = rewrite_number(text, i, out_io)
             next
           end
@@ -75,6 +101,38 @@ module Krikri
           i += 1
         end
       end
+    end
+
+    # A `-` or digit starts a number token (the only shapes
+    # rewrite_number rewrites; `-Infinity` is consumed by
+    # constant_token_end above first).
+    private def self.number_start?(char : Char) : Bool
+      char == '-' || char.ascii_number?
+    end
+
+    # The index just past a `NaN`/`Infinity`/`-Infinity` token at *start*,
+    # or nil when none starts there. No word-boundary check: the C
+    # scanner matches the bare literal and lets the parser then reject
+    # whatever follows it (`NaNx` is NaN plus a missing delimiter), so a
+    # boundary here would diverge from that error shape.
+    private def self.constant_token_end(text : String, start : Int32) : Int32?
+      case text[start]
+      when 'N'
+        start + 3 if literal_at?(text, start + 1, "aN")
+      when 'I'
+        start + 8 if literal_at?(text, start + 1, "nfinity")
+      when '-'
+        start + 9 if literal_at?(text, start + 1, "Infinity")
+      end
+    end
+
+    # Whether *literal* sits at *start*, fully inside the text.
+    private def self.literal_at?(text : String, start : Int32, literal : String) : Bool
+      return false if start + literal.size > text.size
+      literal.each_char_with_index do |char, offset|
+        return false unless text[start + offset] == char
+      end
+      true
     end
 
     # Copies the number token starting at *start* to *out_io*, wrapping it

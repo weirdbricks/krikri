@@ -1,0 +1,15 @@
+---
+# Issue #3116: `facts` was setup's alias through ansible-core 2.20 (a
+# facts.py wrapper next to setup.py) and 2.21 removed it with no
+# redirect, so real ansible-playbook 2.21.6 refuses the whole playbook
+# at load: no PLAY output at all, rc=4, and the generic couldn't-
+# resolve line naming the task's AS-WRITTEN spelling. krikri kept the
+# alias registered "for legacy playbooks", ran the task as setup and
+# exited 0.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: use the facts module name
+      facts:
+        gather_subset: min

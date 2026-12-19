@@ -1532,9 +1532,19 @@ module Krikri
           # that round trip outright, which is exactly what happened
           # when this was first attempted). User-facing rendering of a
           # container goes through #format_value_output instead.
-          value.to_json
+          #
+          # The native-wire form, not bare #to_json: a non-finite float
+          # (`{{ payload | from_json }}` over a `{"a": Infinity}` text,
+          # issue #3111) is not serializable by Crystal's JSON builder
+          # ("Infinity not allowed in JSON") and raised mid-template.
+          # encode_native_wire_json spells it as the E000 sentinel
+          # string - byte-identical output for every value without one -
+          # and the bigint-aware parse on the read-back side restores
+          # the sentinel to the same Float64 (see the String case above
+          # for why that parse owns the round trip).
+          Krikri.encode_native_wire_json(value)
         when Hash
-          value.to_json
+          Krikri.encode_native_wire_json(value)
         when Nil
           ""
         else
