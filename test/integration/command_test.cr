@@ -9,6 +9,16 @@ require "../../src/krikri/shell"
 # concern).
 
 describe "command plugin" do
+  it "reports start and end in the target's local timezone like Ansible's datetime.now()" do
+    before = Time.utc
+    result = PluginSpecHelper.run("command", {"cmd" => "/bin/true"}, env: {"TZ" => "EST5"})
+    start_time = Time.parse_utc(result["start"].as_s, "%F %H:%M:%S.%N")
+    end_time = Time.parse_utc(result["end"].as_s, "%F %H:%M:%S.%N")
+
+    start_time.to_unix_f.must_be_close_to(before.to_unix_f - 18_000, 60)
+    end_time.to_unix_f.must_be_close_to(before.to_unix_f - 18_000, 60)
+  end
+
   it "rstrips a trailing newline from stdout, matching Ansible's own AnsibleModule.run_command()" do
     result = PluginSpecHelper.run("command", {"cmd" => "echo hello"})
 

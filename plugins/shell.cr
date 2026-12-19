@@ -149,7 +149,9 @@ module Krikri
       # Bool-typed params: AnsibleModule type-converts them at module
       # setup, after the required-args gate above - now via the shared
       # BasePlugin#validate_bool_params! (see its block comment).
-      started_at = Time.utc
+      # Real command.py reports datetime.datetime.now(), the target's local
+      # wall clock, not UTC (issue #3068).
+      started_at = Time.local
       validate_bool_params!
 
       # `argv:` works identically on shell to command's argv: - real
@@ -594,6 +596,7 @@ module Krikri
       # `command` binary), where Ansible's shell module always
       # runs it through /bin/sh.
       result = pty_result || remote_exec(remote_command, force_shell: true)
+      ended_at = Time.local
       real_pty = !pty_result.nil?
 
       # Shell commands always report changed (Ansible behavior)
@@ -645,8 +648,8 @@ module Krikri
         stderr_lines: PluginHelpers::AnsibleSplitlines.split(final_stderr),
         rc: result[:exit_code],
         start: started_at.to_s("%F %H:%M:%S.%6N"),
-        end: Time.utc.to_s("%F %H:%M:%S.%6N"),
-        delta: python_delta(Time.utc - started_at),
+        end: ended_at.to_s("%F %H:%M:%S.%6N"),
+        delta: python_delta(ended_at - started_at),
         failed_flag: false,
         # Success paths only - a non-zero rc is a failure result and takes
         # FAILED_KEY_ORDER (Ansible's separate failure shape).
