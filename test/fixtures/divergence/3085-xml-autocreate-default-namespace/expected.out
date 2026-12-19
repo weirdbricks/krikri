@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [set session timeout] *****************************************************
+changed: [localhost]
+
+TASK [set session timeout again] ***********************************************
+ok: [localhost]
+
+TASK [show the updated document] ***********************************************
+ok: [localhost] => {
+    "msg": "<?xml version='1.0' encoding='UTF-8'?>\n<web-app xmlns=\"http://java.sun.com/xml/ns/javaee\" version=\"3.1\">\n  <display-name>Jira</display-name>\n<session-config><session-timeout>30</session-timeout></session-config></web-app>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
