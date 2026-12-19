@@ -159,25 +159,24 @@ describe Krikri::ResultDisplay do
       out.must_equal("ok: [localhost] => (item=a) => {\n    \"msg\": \"loop item: a\"\n}\n")
     end
 
-    # Ansible's strategy merges the loop item under its loop var name into
-    # the result before the callback runs, and _clean_results keeps
-    # underscore-prefixed keys - so a loop var named like `__out` survives
-    # the dump while a plain `item` (and ansible_loop_var) is cleaned away
-    # (live-verified vs 2.19.11).
-    it "keeps an underscore-prefixed loop_var in a looped debug msg dump" do
+    # Ansible 2.21.6's _clean_results keeps only _DEBUG_ALLOWED_KEYS plus
+    # _ansible_-prefixed private keys, so a custom loop_var (even one named
+    # like `__out`) is cleaned away from a looped debug msg dump along with
+    # a plain `item` and ansible_loop_var (live-verified vs 2.21.6).
+    it "drops an underscore-prefixed loop_var from a looped debug msg dump" do
       result = JSON.parse(%({"changed": false, "msg": "Before:", "_ansible_verbose_always": true}))
       out = capture_output { Krikri::ResultDisplay.display_result(host, result, false, item_label: "Before:", module_name: "ansible.builtin.debug", loop_item: JSON::Any.new("Before:"), loop_var_name: "__out") }
-      out.must_equal("ok: [localhost] => (item=Before:) => {\n    \"__out\": \"Before:\",\n    \"msg\": \"Before:\"\n}\n")
+      out.must_equal("ok: [localhost] => (item=Before:) => {\n    \"msg\": \"Before:\"\n}\n")
     end
 
     # An explicitly empty debug msg is NOT dropped by the action plugin
     # (real exit_json always emits the msg key, msg='' included), so its
-    # dump still shows `{"__out": "", "msg": ""}` - not the bare `{}`
-    # a lost msg would collapse to.
-    it "keeps an empty msg and the underscore loop var in a looped debug dump" do
+    # dump still shows `{"msg": ""}` - not the bare `{}` a lost msg would
+    # collapse to.
+    it "keeps an empty msg without the underscore loop var in a looped debug dump" do
       result = JSON.parse(%({"changed": false, "msg": "", "_ansible_verbose_always": true}))
       out = capture_output { Krikri::ResultDisplay.display_result(host, result, false, item_label: "", module_name: "ansible.builtin.debug", loop_item: JSON::Any.new(""), loop_var_name: "__out") }
-      out.must_equal("ok: [localhost] => (item=) => {\n    \"__out\": \"\",\n    \"msg\": \"\"\n}\n")
+      out.must_equal("ok: [localhost] => (item=) => {\n    \"msg\": \"\"\n}\n")
     end
 
     it "dumps an empty debug msg as the msg key instead of an empty dict" do

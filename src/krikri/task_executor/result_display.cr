@@ -2039,20 +2039,21 @@ module Krikri
         # (live-verified vs 2.19.11: a looped assert task's ok line shows
         # {"ansible_loop_var": "v", "changed": false, "msg": ..., "v": "a"}).
         # Only debug's own _clean_results strips them - it drops everything
-        # neither in its kept set nor underscore-prefixed, so there a loop
-        # var survives only when its own name starts with `_` (e.g. __out),
-        # while the default `item` and ansible_loop_var are cleaned away
-        # (live-verified vs 2.19.11). Module results reach display without
-        # the loop bindings, so restore the keys Ansible's strategy added.
+        # outside its kept set unless privately `_ansible_`-prefixed (already
+        # removed by clean_for_display), so a msg: result carries no loop
+        # bindings at all while a var: result keeps the loop var under its
+        # own name (live-verified vs 2.21.6; 2.19 kept any underscore key).
+        # Module results reach display without the loop bindings, so restore
+        # the keys Ansible's strategy added.
         if item = loop_item
           var_name = loop_var_name.try { |name| !name.empty? ? name : nil } || "item"
           if module_name.try(&.ends_with?("debug"))
             # A var:-form debug task carries no msg key, and its dump keeps
             # the loop var under ANY name - including the default "item" -
-            # while the msg:-form survives only under underscore names
-            # (live-verified vs 2.19: a looped var: "{{ item }}" dumps
+            # while the msg:-form keeps only its msg (live-verified vs
+            # 2.21.6: a looped var: "{{ item }}" dumps
             # {"item": ..., "<var>": ...} with no ansible_loop_var).
-            if (!result["msg"]? || var_name.starts_with?('_')) && !item.raw.nil?
+            if !result["msg"]? && !item.raw.nil?
               h = cleaned.as_h.try(&.dup) || Hash(String, JSON::Any).new
               h[var_name] = item
               cleaned = JSON::Any.new(h)
@@ -4793,16 +4794,18 @@ module Krikri
     end
 
     # Ansible's CallbackBase._clean_results for a debug action, run
-    # before the verbose dump: a msg: result keeps ONLY msg (plus keys
-    # Ansible's own pipeline strips later - failed/skipped/_ansible_* are
-    # already gone via clean_for_display), a var: result additionally
-    # drops the _hide_in_debug bookkeeping keys. clean_for_display must
-    # run first - it strips exactly the keys _dump_results would.
+    # before the verbose dump: a msg: result keeps ONLY the allowed keys
+    # plus private `_ansible_*` ones (clean_for_display already stripped
+    # those, and every other underscore-prefixed key - a custom loop_var
+    # included - goes too, live-verified vs 2.21.6), a var: result
+    # additionally drops the _hide_in_debug bookkeeping keys.
+    # clean_for_display must run first - it strips exactly the keys
+    # _dump_results would.
     private def self.debug_clean_result(result : JSON::Any) : JSON::Any
       cleaned = clean_for_display(result)
       if h = cleaned.as_h?
         if result["msg"]?
-          h.select! { |key, _| {"msg", "exception", "warnings", "deprecations"}.includes?(key) || key.starts_with?('_') }
+          h.select! { |key, _| {"msg", "exception", "warnings", "deprecations"}.includes?(key) || key.starts_with?("_ansible_") }
         else
           ["changed", "failed", "skipped", "invocation", "skip_reason",
            "ansible_loop_var", "ansible_index_var", "ansible_loop"].each { |key| h.delete(key) }
