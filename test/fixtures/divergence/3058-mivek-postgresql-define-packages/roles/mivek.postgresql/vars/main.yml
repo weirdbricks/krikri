@@ -1,0 +1,20 @@
+---
+
+__postgresql_signing_key: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+
+__postgresql_home_dir: /var/lib/postgresql
+__postgresql_data_dir: "/var/lib/postgresql/{{ postgresql_version }}/main"
+__postgresql_bin_path: "/usr/lib/postgresql/{{ postgresql_version }}/bin"
+__postgresql_config_path: "/etc/postgresql/{{ postgresql_version }}/main"
+__postgresql_daemon: "postgresql@{{ postgresql_version }}-main"
+__postgresql_packages:
+  - postgresql-{{ postgresql_version }}
+  - postgresql-contrib
+  - libpq-dev
+__postgresql_requirements:
+  - python3-psycopg2
+  - ca-certificates
+  - gpg
+
+__postgresql_signing_key_dest: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+__postgresql_repository: "deb [signed-by={{ __postgresql_signing_key_dest }}] https://apt.postgresql.org/pub/repos/apt {{ ansible_facts['distribution_release'] }}-pgdg main"

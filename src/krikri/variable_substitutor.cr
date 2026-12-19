@@ -3321,16 +3321,15 @@ module Krikri
 
     # The message of the first deferred leaf whose raw template text is
     # still present in *rendered*, or nil when the span never consumed
-    # one. See #enter_deferred_leaf_scope. An occurrence that is still
-    # quoted - a dict/list serialization holding the raw leaf as one of
-    # its own values - is NOT a read: the container passed through
-    # untouched (the `BOOTSTRAP` dict that the when: merely indexes into,
-    # issue #422), and only an UNQUOTED occurrence means the leaf's text
-    # was combined into a scalar result.
-    #
-    # A leaf whose text *expression* writes as a quoted literal of its own is
-    # left to the read that consumes it: the output text cannot tell the two
-    # apart.
+    # one. See #enter_deferred_leaf_scope. A serialized container member
+    # counts as consumed once the container is the span's result: ansible
+    # finalizes every member of a container it renders into a task arg or
+    # stores in a fact (a quoted `"{{ x }}"` inside the JSON form is that
+    # member, not untouched text), so a whole-dict read or a `| list` over
+    # a deferred member fails with the missing name. A stored VALUE's own
+    # render stays lazy (a `when: BOOT.install` only reads that key; issue
+    # #422/#2966), and a leaf whose text *expression* writes as a quoted
+    # literal of its own is left to the read that consumes it.
     def self.deferred_leaf_leak(rendered : String, expression : String) : String?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
       return nil unless rendered.includes?("{{") || rendered.includes?("{%") || rendered.includes?("{#")
@@ -3341,7 +3340,7 @@ module Krikri
           before = idx > 0 ? rendered[idx - 1] : nil
           after = rendered[idx + raw.size]?
           quoted = (before == '"' || before == '\'') && (after == '"' || after == '\'')
-          return message unless quoted
+          return message unless quoted && stored_value_render?
           search_from = idx + raw.size
         end
       end
