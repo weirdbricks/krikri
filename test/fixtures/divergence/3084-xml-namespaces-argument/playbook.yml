@@ -1,0 +1,18 @@
+---
+# Issue #3084: community.general.xml dropped its `namespaces:` mapping
+# (literal task arg or whole-span `{{ dict_var }}`), so the `ns:` xpath prefix
+# resolved to no namespace and the task failed. The task is the issue's repro,
+# pointed at the case's own web.xml so it writes only inside the scratch tree.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Patch web.xml
+      community.general.xml:
+        path: "{{ playbook_dir }}/web.xml"
+        xpath: "/ns:web-app/ns:session-config/ns:session-timeout"
+        namespaces:
+          ns: "http://java.sun.com/xml/ns/javaee"
+        value: "30"
+        state: "present"
+      register: r

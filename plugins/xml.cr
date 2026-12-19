@@ -361,29 +361,46 @@ module Krikri
       ns = {} of String => String
       if nsv = raw["namespaces"]?
         if h = nsv.as_h?
-          h.each do |k, v|
-            ns[k] = v.as_s? || v.to_s
-          end
+          copy_namespaces(ns, h)
         elsif s = nsv.as_s?
-          # Templated dict params arrive as their string form - valid JSON
-          # only. A whole-value `{{ dict_var }}` container arg arrives as
-          # the double-quoted JSON the wire serialized it to (see
-          # substitute_task_params's whole-single-span comment); NEVER a
-          # Python-repr repair pass - a value that merely LOOKS like a
-          # container is a plain STRING in ansible-core
+          # A literal mapping arg (and a whole-span `{{ dict_var }}`
+          # container arg) rides the wire under NON_STRING_PARAM_PREFIX, so
+          # reading the raw config instead of @params otherwise sees the
+          # marker text, JSON.parse fails, and the xpath prefix silently
+          # resolves to no namespace. A templated dict that missed the
+          # marker still arrives as double-quoted JSON text; unwrap that
+          # string once. NEVER a Python-repr repair pass - a value that
+          # merely LOOKS like a container is a plain STRING in ansible-core
           # (live-verified vs ansible-playbook 2.19.11, see apt.cr's
           # parse_package_names).
-          parsed = begin
-            JSON.parse(s).as_h?
-          rescue
-            nil
-          end
-          parsed.try &.each do |k, v|
-            ns[k] = v.as_s? || v.to_s
-          end
+          mapping = if native = Krikri.non_string_scalar(s)
+                      native.as_h?
+                    else
+                      namespace_json_mapping(s)
+                    end
+          copy_namespaces(ns, mapping) if mapping
         end
       end
       ns
+    end
+
+    private def copy_namespaces(ns : Hash(String, String), mapping : Hash(String, JSON::Any)) : Nil
+      mapping.each do |k, v|
+        ns[k] = v.as_s? || v.to_s
+      end
+    end
+
+    private def namespace_json_mapping(value : String) : Hash(String, JSON::Any)?
+      parsed = JSON.parse(value)
+      if h = parsed.as_h?
+        return h
+      end
+      if inner = parsed.as_s?
+        return JSON.parse(inner).as_h?
+      end
+      nil
+    rescue
+      nil
     end
 
     private def match_nodes(doc : KXML::Document, xp : String?) : Array(KXML::Node | KXML::Attribute)
@@ -643,7 +660,7 @@ module Krikri
 
     private def new_element(name : String, text : String?, parent : KXML::Element) : KXML::Element
       doc = @doc.not_nil!
-      elem = doc.create_element(name, parent, clark_prefix_hint)
+      elem = default_namespace_element(name, parent) || doc.create_element(name, parent, clark_prefix_hint)
       doc.allocate_order(elem)
       if text
         t = doc.create_text(text)
@@ -651,6 +668,16 @@ module Krikri
         elem.append_child(t)
       end
       elem
+    end
+
+    # lxml reuses a default xmlns binding for a Clark-notated child, writing
+    # an unprefixed element (and leaving the matchable namespace URI intact);
+    # KXML's create_element turns the empty default prefix into ":local".
+    private def default_namespace_element(name : String, parent : KXML::Element) : KXML::Element?
+      href, local = KXML::Element.parse_clark(name)
+      return nil unless href
+      return nil unless parent.find_ns_prefix(href) == ""
+      KXML::Element.new(local, nil, local, href, [] of KXML::Attribute)
     end
 
     @clark_ns_counter = 0
