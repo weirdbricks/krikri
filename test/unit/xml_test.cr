@@ -450,6 +450,32 @@ describe "community.general.xml plugin" do
   end
 
   describe "failure modes" do
+    it "rejects an invalid xpath expression at compile time like lxml" do
+      result = run_xml(xml_params({"xmlstring" => "<a/>", "xpath" => "/web-app/[", "value" => "30"}))
+      result["failed"].must_equal(true)
+      result["msg"].as_s.must_equal("Syntax error in xpath expression: /web-app/[ (Invalid expression)")
+    end
+
+    it "reports an undefined namespace prefix with the tree context in set_target" do
+      ns_xml = %(<web-app xmlns="http://java.sun.com/xml/ns/javaee" version="3.1">\n  <display-name>Jira</display-name>\n</web-app>\n)
+      result = run_xml(xml_params({"xmlstring" => ns_xml, "xpath" => "/ns:web-app/ns:session-config/ns:session-timeout", "value" => "30"}))
+      result["failed"].must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Xpath /ns:web-app/ns:session-config/ns:session-timeout causes a failure: Undefined namespace prefix\n" \
+        "  -- tree is b'<web-app xmlns=\"http://java.sun.com/xml/ns/javaee\" version=\"3.1\">\\n" \
+        "  <display-name>Jira</display-name>\\n</web-app>\\n'"
+      )
+    end
+
+    it "includes the tree context when spawn nodes cannot be processed" do
+      result = run_xml(xml_params({"xmlstring" => "<web-app><display-name>J</display-name></web-app>", "xpath" => "//zzz", "value" => "30"}))
+      result["failed"].must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Can't process Xpath / in order to spawn nodes! tree is b'<web-app>\\n" \
+        "  <display-name>J</display-name>\\n</web-app>\\n'"
+      )
+    end
+
     it "fails on a missing path" do
       result = run_xml(xml_params({"path" => "/nonexistent/xmlspec_missing.xml", "xpath" => "/a", "value" => "b"}))
       result["failed"].must_equal(true)
