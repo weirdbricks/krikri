@@ -1,0 +1,102 @@
+
+PLAY [local] *******************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'list' has no attribute 20
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     s: "hello"
+11   tasks:
+12     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'list' has no attribute 20
+Origin: <WORK>/playbook.yml:13:14
+
+11   tasks:
+12     - debug:
+13         msg: "{{ lst[d.a.b[1]] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'list' has no attribute 20"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'str' has no attribute 10
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13         msg: "{{ lst[d.a.b[1]] }}"
+14       ignore_errors: true
+15     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'str' has no attribute 10
+Origin: <WORK>/playbook.yml:16:14
+
+14       ignore_errors: true
+15     - debug:
+16         msg: "{{ s[10] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'str' has no attribute 10"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'list' has no attribute 1.0
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         msg: "{{ s[10] }}"
+17       ignore_errors: true
+18     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'list' has no attribute 1.0
+Origin: <WORK>/playbook.yml:19:14
+
+17       ignore_errors: true
+18     - debug:
+19         msg: "{{ lst[1.0] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'list' has no attribute 1.0"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible.module_utils._internal._datatag._AnsibleTaggedInt object has no element 0
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19         msg: "{{ lst[1.0] }}"
+20       ignore_errors: true
+21     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': ansible.module_utils._internal._datatag._AnsibleTaggedInt object has no element 0
+Origin: <WORK>/playbook.yml:22:14
+
+20       ignore_errors: true
+21     - debug:
+22         msg: "{{ d['a']['b'][1][0] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': ansible.module_utils._internal._datatag._AnsibleTaggedInt object has no element 0"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

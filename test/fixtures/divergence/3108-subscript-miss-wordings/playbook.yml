@@ -1,0 +1,23 @@
+---
+# Issue #3108: failed dict/list/scalar SUBSCRIPTS word the miss exactly as
+# ansible's templating does - a computed out-of-range index, a float
+# index, an in-range-wrong-type index and a scalar base reached mid-chain.
+- hosts: local
+  gather_facts: false
+  vars:
+    d: {"a": {"b": [10, 20, 30]}}
+    lst: [1, 2, 3]
+    s: "hello"
+  tasks:
+    - debug:
+        msg: "{{ lst[d.a.b[1]] }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ s[10] }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ lst[1.0] }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ d['a']['b'][1][0] }}"
+      ignore_errors: true
