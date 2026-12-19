@@ -96,6 +96,32 @@ module Krikri
     status.success? && !reported.empty? ? reported : interpreter
   end
 
+  # (major, minor) of the interpreter the target's module would run
+  # under: the task's ansible_python_interpreter pin, else discovery's
+  # first hit. Behavior that differs between CPython stdlib versions
+  # (urllib's HEAD preservation across redirects in 3.13, http_error_308
+  # in 3.11, shutil.rmtree's OSError filename in 3.13) asks here so the
+  # probe never gets re-worded or re-fallback'd per caller.
+  def self.target_python_version(vars : Hash(String, JSON::Any)? = nil) : Tuple(Int32, Int32)?
+    python = interpreter_from_vars(vars) || discovered_target_python
+    return nil unless python
+    python_version_of(python)
+  end
+
+  def self.python_version_of(interpreter : String) : Tuple(Int32, Int32)?
+    io = IO::Memory.new
+    status = Process.run(interpreter, {"-c", "import sys; print(sys.version_info[0], sys.version_info[1])"},
+      output: io, error: Process::Redirect::Close)
+    return nil unless status.success?
+    parts = io.to_s.strip.split
+    return nil unless parts.size == 2
+    {parts[0].to_i, parts[1].to_i}
+  rescue
+    # An interpreter that cannot even be spawned (a bogus
+    # ansible_python_interpreter) tells us nothing.
+    nil
+  end
+
   # community.crypto's COLLECTION_MINIMUM_CRYPTOGRAPHY_VERSION. Every module
   # in that collection builds its backend through
   # assert_required_cryptography_version, so a target whose interpreter

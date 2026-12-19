@@ -71,8 +71,9 @@ private GET_URL_TEST_SERVER = HTTP::Server.new do |context|
     context.response.status_code = 308
     context.response.headers["Location"] = "/file.txt"
   when "/redirect-308-noloc.txt"
-    # urllib only follows 301/302/303/307; a 308 is reported as the
-    # failure itself, with or without a Location header (issue #737).
+    # A 308 without Location is not followed on any Python version: on
+    # <=3.10 the code is outside urllib's followed set (issue #737), and
+    # on 3.11+ the missing newurl still raises HTTPError (issue #3104).
     context.response.status_code = 308
   when "/cookie-set-echo.txt"
     # Sets one cookie, then bounces to the echo route: proves the cookie
@@ -1922,17 +1923,18 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "fails on a 308 redirect even when it carries a Location" do
-    # get_url's fetch_url runs with follow_redirects='urllib2', so redirects
-    # follow urllib's own 301/302/303/307 set for GET and a 308 - not added
-    # to that set until Python 3.11, the version the benchmark hosts' module
-    # Pythons are below - raises HTTPError instead: ansible reports
+  it "fails on a 308 redirect on a pre-3.11 Python even when it carries a Location" do
+    # get_url's fetch_url runs with follow_redirects='urllib2': redirects
+    # follow urllib's own 301/302/303/307 set plus 308 only once Python
+    # 3.11 registered http_error_308. On <=3.10 (the benchmark hosts of
+    # issues #737 and #656) a 308 raises HTTPError instead: ansible reports
     # "Request failed", status_code 308, with the server's reason phrase as
-    # the response (issues #737 and #656, verified against ansible-core
-    # 2.19.11 + ansible's own <=3.10 http_error_308 shim in urls.py).
+    # the response (verified against ansible-core 2.19.11 + ansible's own
+    # <=3.10 http_error_308 shim in urls.py).
     dest = File.tempname("get-url-spec")
 
-    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/redirect-308.txt", "dest" => dest})
+    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/redirect-308.txt", "dest" => dest},
+      {"ansible_python_interpreter" => fake_python_reporting_version(3, 10)})
 
     result["failed"].as_bool.must_equal(true)
     result["changed"].as_bool.must_equal(false)
@@ -1946,12 +1948,32 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "fails on a 308 redirect with no Location" do
-    # Same failure shape as a Location-carrying 308: the code is outside
-    # urllib's followed set, so the 308 itself is the failure (issue #737).
+  it "follows a 308 redirect on Python 3.11 and later" do
+    # Issue #3104: viniciusfs.vagrant's get_url of
+    # https://www.vagrantup.com/downloads.html answered 308 on a host whose
+    # module Python is >=3.11, where urllib's HTTPRedirectHandler follows
+    # it and ansible downloads the page. krikri hardcoded the <=3.10 set
+    # and failed the task.
     dest = File.tempname("get-url-spec")
 
-    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/redirect-308-noloc.txt", "dest" => dest})
+    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/redirect-308.txt", "dest" => dest},
+      {"ansible_python_interpreter" => fake_python_reporting_version(3, 11)})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    File.read(dest).must_equal(FILE_CONTENT)
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "fails on a 308 redirect with no Location" do
+    # Same failure shape as a Location-carrying 308 on a pre-3.11 Python:
+    # the code is outside urllib's followed set, so the 308 itself is the
+    # failure (issue #737).
+    dest = File.tempname("get-url-spec")
+
+    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/redirect-308-noloc.txt", "dest" => dest},
+      {"ansible_python_interpreter" => fake_python_reporting_version(3, 10)})
 
     result["failed"].as_bool.must_equal(true)
     result["changed"].as_bool.must_equal(false)

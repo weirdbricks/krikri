@@ -1,0 +1,38 @@
+---
+# Issue #3104: viniciusfs.vagrant's "get vagrant download page" get_url
+# task answered 308; urllib follows 308 on Python 3.11+ (the role host's
+# module interpreter), so ansible downloads the page while krikri failed
+# with "HTTP Error 308: Permanent Redirect". The redirect server is the
+# case's own (redirect_server.py) on loopback, started by the play and
+# killed at its end; the port is fixed, as in the other get_url corpus
+# cases, and appears verbatim in both engines' output.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  vars:
+    kpg_redirect_port: 18734
+  tasks:
+    - name: Serve a 308 redirect
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/redirect_server.py {{ kpg_redirect_port }} {{ playbook_dir }}/redirect.pid"
+      check_mode: false
+      changed_when: false
+
+    - name: Wait for the redirect server to listen
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ kpg_redirect_port }}"
+        timeout: 20
+      check_mode: false
+      changed_when: false
+
+    - name: get vagrant download page
+      get_url:
+        url: "http://127.0.0.1:{{ kpg_redirect_port }}/downloads.html"
+        dest: "{{ playbook_dir }}/vagrant_download_page.html"
+
+    - name: Stop the redirect server
+      ansible.builtin.shell:
+        cmd: "kill $(cat {{ playbook_dir }}/redirect.pid) 2>/dev/null || true"
+      check_mode: false
+      changed_when: false
