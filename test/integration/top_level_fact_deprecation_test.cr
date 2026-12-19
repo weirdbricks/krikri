@@ -3177,6 +3177,55 @@ describe "INJECT_FACTS_AS_VARS deprecation from a become: keyword" do
   end
 end
 
+# ansible templates each task keyword (`no_log:`, `ignore_errors:`, ...) as
+# its own YAML scalar operation, so a top-level fact read inside a templated
+# keyword deprecates at that keyword's value token. Both keywords below share
+# the keyword-template-site wrapper - issue #3090, issmirnov.compile_zsh's
+# failed `make install` task lost the no_log: block completely.
+describe "INJECT_FACTS_AS_VARS deprecation from a templated task keyword" do
+  it "prints a no_log: fact read at the keyword value token" do
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: no_log fact read
+            ansible.builtin.command: /bin/false
+            ignore_errors: yes
+            no_log: "{{ ansible_os_family == 'Debian' }}"
+      PLAYBOOK
+    })
+
+    playbook = File.join(dir, "play.yml")
+    stdout.wont_include("FAILED! => {\"changed\": true")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.must_include("Origin: #{playbook}:8:15\n")
+    stderr.must_include("8       no_log: \"{{ ansible_os_family == 'Debian' }}\"\n")
+    stderr.must_include("                ^ column 15")
+  end
+
+  it "prints an ignore_errors: fact read at the keyword value token" do
+    _stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: ignore_errors fact read
+            ansible.builtin.command: /bin/false
+            ignore_errors: "{{ ansible_os_family == 'Debian' }}"
+      PLAYBOOK
+    })
+
+    playbook = File.join(dir, "play.yml")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.must_include("Origin: #{playbook}:7:22\n")
+    stderr.must_include("7       ignore_errors: \"{{ ansible_os_family == 'Debian' }}\"\n")
+    stderr.must_include("                       ^ column 22")
+  end
+end
+
 # A task a dynamic include loads is a real task of its own, so real's
 # play-context post-validation re-templates the block-level become-family
 # keywords it inherited - and a top-level fact read there warns at the
