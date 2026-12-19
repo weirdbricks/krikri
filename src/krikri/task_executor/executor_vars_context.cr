@@ -3741,12 +3741,8 @@ module Krikri
       return unless raw.includes?("{{") || raw.includes?("{%")
       return if late != remote_user_from_connection_var?(host)
       begin
-        VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "remote_user", raw,
-          origin: keyword_value_origin(task, "remote_user"))
-        substitutor.substitute(raw)
+        with_keyword_template_site(task, "remote_user", raw) { substitutor.substitute(raw) }
       rescue
-      ensure
-        VarSubstitutor.pop_current_task_param
       end
     end
 
@@ -3921,12 +3917,11 @@ module Krikri
       # on (issue #1845). Without the registration the read has no
       # placeable Origin here and the block vanishes.
       rendered = begin
-        VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "become", expr, origin: keyword_value_origin(task, "become"))
-        become_keyword_substitutor(task, host, vars_context, substitutor).substitute(expr, strict: true)
+        with_keyword_template_site(task, "become", expr) do
+          become_keyword_substitutor(task, host, vars_context, substitutor).substitute(expr, strict: true)
+        end
       rescue e : UndefinedVariableError
         raise TaskKeywordError.new("become", e.message)
-      ensure
-        VarSubstitutor.pop_current_task_param
       end
       return resolve_inherited_become_flag(task, host, vars_context, substitutor) if rendered == Krikri::OMIT_SENTINEL
       decided = ansible_become_string_boolean(rendered)
@@ -3986,12 +3981,11 @@ module Krikri
           # and become_user: as two separate operations, so a task naming
           # a fact in both prints one block per keyword (live-verified
           # against 2.21.6, issue #2107).
-          VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "become_user", raw_user, origin: keyword_value_origin(task, "become_user"))
-          become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_user, strict: true)
+          with_keyword_template_site(task, "become_user", raw_user) do
+            become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_user, strict: true)
+          end
         rescue e : UndefinedVariableError
           raise TaskKeywordError.new("become_user", e.message)
-        ensure
-          VarSubstitutor.pop_current_task_param
         end
         rendered == Krikri::OMIT_SENTINEL ? render_inherited_become_string(task, host, vars_context, substitutor, task.inherited_become_user) : rendered
       end
@@ -4121,7 +4115,7 @@ module Krikri
       # already halted (exphost.create_user's block, round 5250000).
       vars = vars_context || (host ? build_vars_context(task, host) : {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any)
       substitutor = VarSubstitutor.new(vars: vars)
-      rendered = substitutor.substitute(expr)
+      rendered = with_keyword_template_site(task, "ignore_errors", expr) { substitutor.substitute(expr) }
       # A reference the given *vars* can't resolve (an expression
       # touching more than the minimal ansible_check_mode-only fallback
       # some call sites pass) renders as the lenient-substitution
@@ -4177,7 +4171,7 @@ module Krikri
 
       vars = vars_context || {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any
       substitutor = VarSubstitutor.new(vars: vars)
-      rendered = substitutor.substitute(expr)
+      rendered = with_keyword_template_site(task, "no_log", expr) { substitutor.substitute(expr) }
       return resolve_inherited_no_log(task, vars) if rendered == Krikri::OMIT_SENTINEL
       return task.no_log? if rendered == "undefined"
       ConditionalEvaluator.evaluate(rendered, vars) rescue task.no_log?
@@ -4189,7 +4183,9 @@ module Krikri
       if scope = task.no_log_parent_scope
         if expr = scope.expr
           rendered = begin
-            VarSubstitutor.new(vars: vars).substitute(expr)
+            with_keyword_template_site(task, "no_log", expr, scope.origin) do
+              VarSubstitutor.new(vars: vars).substitute(expr)
+            end
           rescue
             nil
           end
@@ -4286,7 +4282,7 @@ module Krikri
       end
       expr = task.no_log_expr
       return nil unless expr
-      keyword_template_undefined_error("no_log", expr, vars_context)
+      keyword_template_undefined_error(task, "no_log", expr, vars_context)
     end
 
     # ── issue #2471: a templated ignore_errors: whose variable is
@@ -4304,7 +4300,7 @@ module Krikri
     private def ignore_errors_keyword_undefined_error(task : Task, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
       expr = task.ignore_errors_expr
       return nil unless expr
-      keyword_template_undefined_error("ignore_errors", expr, vars_context)
+      keyword_template_undefined_error(task, "ignore_errors", expr, vars_context)
     end
 
     # An include/import statement is a real task to ansible: every keyword
@@ -4336,8 +4332,10 @@ module Krikri
     # RenderExpressionError, a block-tag TemplateSyntaxError) keeps the
     # pre-existing lenient continuation - real's wording for those was
     # never replicated here.
-    private def keyword_template_undefined_error(keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
-      VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true)
+    private def keyword_template_undefined_error(task : Task, keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      with_keyword_template_site(task, keyword, expr) do
+        VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true)
+      end
       nil
     rescue e : UndefinedVariableError
       TaskKeywordError.new(keyword, e.message)
@@ -6092,6 +6090,30 @@ module Krikri
       end
       return nil unless span = keyword_value_span(task, keyword)
       ErrorBlock.origin_context(span[0], span[1], span[2])
+    end
+
+    # Runs *block* with the fiber's templated-param site pinned to a task
+    # keyword's value token. Ansible templates every templated keyword
+    # (`no_log:`, `ignore_errors:`, `become:`, `remote_user:`, ...) as its
+    # own YAML scalar operation, so a top-level fact read inside it
+    # deprecates at that keyword's value token; keeping the registration in
+    # this one wrapper is what stops a keyword render (no_log's, issue
+    # #3090) from dropping the INJECT_FACTS_AS_VARS Origin when it was not
+    # routed through the site helper.
+    private def with_keyword_template_site(task : Task, keyword : String, text : String,
+                                           origin_override : {String, Int32, Int32}? = nil, & : -> T) : T forall T
+      origin = if override = origin_override
+                 path, line, column = override
+                 ErrorBlock.origin_context(path, line, column)
+               else
+                 keyword_value_origin(task, keyword)
+               end
+      VarSubstitutor.set_current_task_param(task.source_file, task.source_line, keyword, text, origin: origin)
+      begin
+        yield
+      ensure
+        VarSubstitutor.pop_current_task_param
+      end
     end
 
     # The keyword VALUE's raw source text (the template literal `become_user:

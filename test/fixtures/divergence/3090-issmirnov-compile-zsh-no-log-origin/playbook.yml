@@ -1,0 +1,14 @@
+---
+# Issue #3090: issmirnov.compile_zsh's `install` task templates
+# `no_log: "{{ ansible_os_family == 'RedHat' }}"`. The task is adapted only
+# to fail harmlessly against localhost (the role's `make install` compile is
+# left out); the templated keyword and its ignore_errors/register stack are
+# the real role's.
+- hosts: local
+  gather_facts: true
+  tasks:
+    - name: install
+      ansible.builtin.command: /bin/false
+      ignore_errors: yes
+      register: zsh_make_install
+      no_log: "{{ ansible_os_family == 'RedHat' }}"
