@@ -237,6 +237,69 @@ module Krikri
       items.map { |item| JSON::Any.new(item) }
     end
 
+    # uri.py's is_uri/is_urn/is_url verdicts over Python's own urlparse
+    # semantics (see the register_tests comment for the live-verified
+    # shape matrix). *want* is the test name asked: "uri" accepts any
+    # parseable string, "urn" additionally filters the lowercased `urn`
+    # scheme, and "url" requires a non-empty netloc or a `file` scheme.
+    # *schemes* is the optional first argument (Python's `in` check).
+    def self.uri_test(name : String, value : JSON::Any, schemes : JSON::Any?) : Bool
+      text = case raw = value.raw
+             when Nil    then ""
+             when String then raw
+             else             return false
+             end
+      parsed = uri_test_parse(text)
+      return false unless parsed
+      scheme, netloc = parsed
+      if schemes
+        member = case wanted = schemes.raw
+                 when String then wanted.includes?(scheme) # Python `in` on a string is substring
+                 when Array  then wanted.any? { |entry| entry.raw.as?(String) == scheme }
+                 else             return false
+                 end
+        return false unless member
+      end
+      case name
+      when "urn" then scheme == "urn"
+      when "url" then !netloc.empty? || scheme == "file"
+      else            true
+      end
+    end
+
+    # The scheme/netloc urlparse would read out of *text*, or nil where
+    # urlparse raises (the two shapes that actually do: an unbracketed
+    # IPv6 netloc and an NFKC-invalid character in one). ASIIC tab/CR/LF
+    # are stripped throughout first, like urllib does since its CVE fix.
+    def self.uri_test_parse(text : String) : {String, String}?
+      text = text.gsub(/[\t\r\n]/, "")
+      scheme = ""
+      rest = text
+      if colon = text.index(':')
+        candidate = text[0...colon]
+        if !candidate.empty? && candidate[0].ascii_letter? &&
+           candidate.each_char.all? { |char| char.ascii_alphanumeric? || char == '+' || char == '-' || char == '.' }
+          scheme = candidate.downcase
+          rest = text[(colon + 1)..]
+        end
+      end
+      netloc = ""
+      if rest.starts_with?("//")
+        after = rest[2..]
+        cut = after.size
+        after.each_char_with_index do |char, index|
+          if char == '/' || char == '?' || char == '#'
+            cut = index
+            break
+          end
+        end
+        netloc = after[0...cut]
+      end
+      return nil if netloc.includes?('[') && !netloc.includes?(']')
+      return nil if netloc.each_char.any? { |char| char.to_s.unicode_normalize(:nfkc) != char.to_s }
+      {scheme, netloc}
+    end
+
     # YAML documents carry no JSON typing, so convert structurally rather
     # than round-tripping through JSON text. A mapping key keeps the Python
     # type the YAML resolver gave it (from_yaml of `1: a` is a dict with the
@@ -1069,8 +1132,24 @@ module Krikri
         end
       end
 
-      KrikriJinjaFilters.register_json_test("urn") { |value, _args, _kwargs| !!(py_str(value) =~ URN_PATTERN) }
-      {"uri", "url"}.each { |name| KrikriJinjaFilters.register_json_test(name) { |value, _args, _kwargs| !!(py_str(value) =~ URL_PATTERN) } }
+      # uri.py's trio, in Python's own urlparse terms (issue #3108,
+      # live-verified vs 2.21.6): urlparse coerces None to b'' and only
+      # raises for an operand without `.decode`, so `is uri` is True for
+      # EVERY string (`''`, `'x'`, `'[abc'`, `'a b'` and even
+      # `'http://<x>'` all answer True) and for `none`, False only for
+      # ints/floats/bools/containers. The only strings that DO fail the
+      # parse are an unbracketed IPv6 netloc and a netloc carrying an
+      # NFKC-invalid character. The scheme is lowercased before the
+      # `is urn` filter; `is url` adds a non-empty netloc or a `file`
+      # scheme (`//host/x` and `'http://x:abc/'` are URLs - a bogus port
+      # is only noticed lazily by urlparse's `.port` - while
+      # `mailto:a@b` is not). A `schemes` argument filters membership the
+      # Python way (`x.scheme in schemes`).
+      {"uri", "urn", "url"}.each do |name|
+        KrikriJinjaFilters.register_json_test(name) do |value, args, kwargs|
+          KrikriJinjaFilters.uri_test(name, value, args[0]? || kwargs["schemes"]?)
+        end
+      end
 
       {"started", "timedout", "unreachable"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) { |value, _args, _kwargs| async_field_truthy?(value, test_name) }
