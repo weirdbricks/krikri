@@ -1,0 +1,65 @@
+---
+# Issue #3109: three community.general.xml shape gaps around xpath
+# evaluation. The `/child[pred]` auto-creation spawns the child and then
+# materializes each predicate through a recursive "./<pred>" spawn
+# (<servlet name="zzz">), which krikri failed with "does not reference a
+# node"; `count:` evaluates `count(/{xpath})` and reports the FLOAT in
+# msg ("found 2.0 nodes"); print_match renders lxml getpath() paths
+# (same-named siblings get [N], a unique name gets no predicate) through
+# Python's json.dumps (", " separators), and non-element matches crash
+# with lxml's own type error.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: predicate autocreate
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/servlet[@name='zzz']
+        value: "1"
+        state: present
+      ignore_errors: true
+
+    - name: function xpath fails
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: count(/web-app/servlet)
+        value: "1"
+        state: present
+      ignore_errors: true
+
+    - name: count probe
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/servlet
+        count: true
+      register: rc
+
+    - name: print match probe
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: //servlet
+        print_match: true
+      register: rp
+
+    - name: print match unique name
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: //display-name
+        print_match: true
+      register: ru
+
+    - name: print match attribute crashes
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: //@id
+        print_match: true
+      ignore_errors: true
+
+    - name: show probe results
+      ansible.builtin.debug:
+        msg: "{{ {'count': rc.msg, 'matches': rp.msg, 'unique': ru.msg} }}"
+
+    - name: show final document
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir + '/x.xml') }}"

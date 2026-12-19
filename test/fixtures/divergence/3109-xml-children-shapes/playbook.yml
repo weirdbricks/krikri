@@ -1,0 +1,168 @@
+---
+# Issue #3109: community.general.xml's set_children:/add_children: are
+# type='list', elements='raw', and Ansible's check_type_list hands the
+# module a REAL list whose members keep their YAML types - one member
+# with a comma stays ONE child, an int/NoneType member fails "Invalid
+# child type: <class 'X'>. ...", a one-key dict builds a nested element
+# and its bad shapes fail/crash exactly as lxml raises. krikri's param
+# wire comma-joined scalar lists and its children decode only accepted
+# JSON, so EVERY children task failed "Invalid set_children type: must
+# be a list" where real changed the document - and the error shapes were
+# krikri's own invention.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: set children block list
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        set_children:
+          - brandnew
+      ignore_errors: true
+
+    - name: add children comma string
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children: "c1,c2"
+      ignore_errors: true
+
+    - name: set children string
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        set_children: "strchild"
+      ignore_errors: true
+
+    - name: add children nested hash
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children:
+          - k:
+              id: "1"
+              _:
+                - sub: sv
+              +value: text
+      ignore_errors: true
+
+    - name: add children multi key hash
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children:
+          - {k1: a, k2: b}
+      ignore_errors: true
+
+    - name: add children empty hash
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children:
+          - {}
+      ignore_errors: true
+
+    - name: add children int member
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children: [123]
+      ignore_errors: true
+
+    - name: add children null member
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children: [null]
+      ignore_errors: true
+
+    - name: add children xml input
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        input_type: xml
+        add_children:
+          - "<x><y/></x>"
+      ignore_errors: true
+
+    - name: add children xml invalid
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        input_type: xml
+        add_children:
+          - "<x>"
+      ignore_errors: true
+
+    - name: add children hash value list
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children:
+          - k: [a, b]
+      ignore_errors: true
+
+    - name: add children empty string member
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children: [""]
+      ignore_errors: true
+
+    - name: add children hash null value
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children:
+          - k: null
+      ignore_errors: true
+
+    - name: add children hash int value
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children:
+          - k: 5
+      ignore_errors: true
+
+    - name: add children children not list
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children:
+          - k:
+              _: "notalist"
+      ignore_errors: true
+
+    - name: add children string member with comma
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        add_children: ["a,b"]
+      ignore_errors: true
+
+    - name: set children dict
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        set_children: {a: b}
+      ignore_errors: true
+
+    - name: set children int
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        set_children: 5
+      ignore_errors: true
+
+    - name: set children empty list
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        set_children: []
+      ignore_errors: true
+
+    - name: show final document
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir + '/x.xml') }}"

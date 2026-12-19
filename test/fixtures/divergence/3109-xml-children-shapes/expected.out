@@ -1,0 +1,176 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [set children block list] *************************************************
+changed: [localhost]
+
+TASK [add children comma string] ***********************************************
+changed: [localhost]
+
+TASK [set children string] *****************************************************
+changed: [localhost]
+
+TASK [add children nested hash] ************************************************
+changed: [localhost]
+
+TASK [add children multi key hash] *********************************************
+[ERROR]: Task failed: Module failed: Can only create children from hashes with one key
+Origin: <WORK>/playbook.yml:50:7
+
+48       ignore_errors: true
+49
+50     - name: add children multi key hash
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Can only create children from hashes with one key"}
+...ignoring
+
+TASK [add children empty hash] *************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:58:7
+
+56       ignore_errors: true
+57
+58     - name: add children empty hash
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [add children int member] *************************************************
+[ERROR]: Task failed: Module failed: Invalid child type: <class 'int'>. Children must be either strings or hashes.
+Origin: <WORK>/playbook.yml:66:7
+
+64       ignore_errors: true
+65
+66     - name: add children int member
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid child type: <class 'int'>. Children must be either strings or hashes."}
+...ignoring
+
+TASK [add children null member] ************************************************
+[ERROR]: Task failed: Module failed: Invalid child type: <class 'NoneType'>. Children must be either strings or hashes.
+Origin: <WORK>/playbook.yml:73:7
+
+71       ignore_errors: true
+72
+73     - name: add children null member
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid child type: <class 'NoneType'>. Children must be either strings or hashes."}
+...ignoring
+
+TASK [add children xml input] **************************************************
+changed: [localhost]
+
+TASK [add children xml invalid] ************************************************
+[ERROR]: Task failed: Module failed: Error while parsing child element: Premature end of data in tag x line 1, line 1, column 4 (<string>, line 1)
+Origin: <WORK>/playbook.yml:89:7
+
+87       ignore_errors: true
+88
+89     - name: add children xml invalid
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error while parsing child element: Premature end of data in tag x line 1, line 1, column 4 (<string>, line 1)"}
+...ignoring
+
+TASK [add children hash value list] ********************************************
+[ERROR]: Task failed: Module failed: Argument must be bytes or unicode, got 'list'
+Origin: <WORK>/playbook.yml:98:7
+
+96       ignore_errors: true
+97
+98     - name: add children hash value list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Argument must be bytes or unicode, got 'list'"}
+...ignoring
+
+TASK [add children empty string member] ****************************************
+[ERROR]: Task failed: Module failed: Empty tag name
+Origin: <WORK>/playbook.yml:106:7
+
+104       ignore_errors: true
+105
+106     - name: add children empty string member
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Empty tag name"}
+...ignoring
+
+TASK [add children hash null value] ********************************************
+changed: [localhost]
+
+TASK [add children hash int value] *********************************************
+[ERROR]: Task failed: Module failed: Argument must be bytes or unicode, got 'int'
+Origin: <WORK>/playbook.yml:121:7
+
+119       ignore_errors: true
+120
+121     - name: add children hash int value
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Argument must be bytes or unicode, got 'int'"}
+...ignoring
+
+TASK [add children children not list] ******************************************
+[ERROR]: Task failed: Module failed: Invalid children type: <class 'str'>, must be list.
+Origin: <WORK>/playbook.yml:129:7
+
+127       ignore_errors: true
+128
+129     - name: add children children not list
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid children type: <class 'str'>, must be list."}
+...ignoring
+
+TASK [add children string member with comma] ***********************************
+[ERROR]: Task failed: Module failed: Invalid tag name 'a,b'
+Origin: <WORK>/playbook.yml:138:7
+
+136       ignore_errors: true
+137
+138     - name: add children string member with comma
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Invalid tag name 'a,b'"}
+...ignoring
+
+TASK [set children dict] *******************************************************
+[ERROR]: Task failed: Module failed: argument 'set_children' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:145:7
+
+143       ignore_errors: true
+144
+145     - name: set children dict
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'set_children' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [set children int] ********************************************************
+[ERROR]: Task failed: Module failed: Invalid tag name '5'
+Origin: <WORK>/playbook.yml:152:7
+
+150       ignore_errors: true
+151
+152     - name: set children int
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Invalid tag name '5'"}
+...ignoring
+
+TASK [set children empty list] *************************************************
+changed: [localhost]
+
+TASK [show final document] *****************************************************
+ok: [localhost] => {
+    "msg": "<?xml version='1.0' encoding='UTF-8'?>\n<web-app id=\"w1\">\n  </web-app>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=20   changed=7    unreachable=0    failed=0    skipped=0    rescued=0    ignored=12  
+

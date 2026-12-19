@@ -1,0 +1,114 @@
+---
+# Issue #3109: lxml's tree.xpath(namespaces=...) raises TypeError before
+# any evaluation when the namespaces mapping carries an empty-prefix key
+# ("": uri): "empty namespace prefix is not supported in XPath". Every
+# xpath-evaluating path sees it, each with its own wrapper - set_target's
+# "Xpath ... causes a failure" (plus the no-prefix-in-xpath note on a
+# namespaced document), delete's "Couldn't delete xpath target", and the
+# bare module-crash wording on count/print_match/content/ensure. krikri
+# evaluated the unprefixed xpath against no namespace instead (or just
+# succeeded), reporting different failures - or even changed on a task
+# real fails.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: empty prefix wrapped failure
+      community.general.xml:
+        path: "{{ playbook_dir }}/ns.xml"
+        xpath: /web-app/session-config/session-timeout
+        namespaces:
+          "": "http://java.sun.com/xml/ns/javaee"
+        value: "26"
+        state: present
+      ignore_errors: true
+
+    - name: empty prefix with prefixed xpath
+      community.general.xml:
+        path: "{{ playbook_dir }}/ns.xml"
+        xpath: /d:web-app/d:session-config/d:session-timeout
+        namespaces:
+          d: "http://java.sun.com/xml/ns/javaee"
+          "": "http://example.com/none"
+        value: "77"
+        state: present
+      ignore_errors: true
+
+    - name: empty prefix plain doc
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/display-name
+        namespaces:
+          "": "http://example.com/none"
+        value: "26"
+        state: present
+      ignore_errors: true
+
+    - name: empty prefix delete
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/display-name
+        namespaces:
+          "": "http://example.com/none"
+        state: absent
+      ignore_errors: true
+
+    - name: empty prefix ensure exists
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/display-name
+        namespaces:
+          "": "http://example.com/none"
+        state: present
+      ignore_errors: true
+
+    - name: empty prefix count
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/display-name
+        namespaces:
+          "": "http://example.com/none"
+        count: true
+      ignore_errors: true
+
+    - name: empty prefix print match
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: //display-name
+        namespaces:
+          "": "http://example.com/none"
+        print_match: true
+      ignore_errors: true
+
+    - name: empty prefix content text
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app/display-name
+        namespaces:
+          "": "http://example.com/none"
+        content: text
+      ignore_errors: true
+
+    - name: empty prefix set children
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        namespaces:
+          "": "http://example.com/none"
+        set_children:
+          - brandnew
+      ignore_errors: true
+
+    - name: empty prefix add children
+      community.general.xml:
+        path: "{{ playbook_dir }}/x.xml"
+        xpath: /web-app
+        namespaces:
+          "": "http://example.com/none"
+        add_children:
+          - added
+      ignore_errors: true
+
+    - name: show final document
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir + '/x.xml') }}"

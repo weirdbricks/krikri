@@ -1,0 +1,62 @@
+---
+# Issue #3109: lxml's XMLSyntaxError wordings ("Opening and ending tag
+# mismatch: X line N and Y, ...", "Premature end of data in tag X line
+# N, ...", "Extra content at the end of the document", "Document is
+# empty") ride the module's "Error while parsing document: ..." failure
+# with the file BASENAME (or `<string>`) in the trailing position note.
+# krikri's parser reports the same conditions in its own words, and the
+# xmlstring source label printed the CONTENT where real prints the
+# literal `xml_string`; an empty-string xmlstring with no path falls into
+# real's `os.path.isfile(None)` TypeError ("stat: path should be string,
+# bytes, os.PathLike or integer, not NoneType").
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: mismatched end tag
+      community.general.xml:
+        path: "{{ playbook_dir }}/m1.xml"
+        xpath: /a
+        value: "1"
+        state: present
+      ignore_errors: true
+
+    - name: premature end
+      community.general.xml:
+        path: "{{ playbook_dir }}/m2.xml"
+        xpath: /a
+        value: "1"
+        state: present
+      ignore_errors: true
+
+    - name: extra content
+      community.general.xml:
+        path: "{{ playbook_dir }}/m3.xml"
+        xpath: /a
+        value: "1"
+        state: present
+      ignore_errors: true
+
+    - name: empty document
+      community.general.xml:
+        path: "{{ playbook_dir }}/m4.xml"
+        xpath: /a
+        value: "1"
+        state: present
+      ignore_errors: true
+
+    - name: xmlstring premature
+      community.general.xml:
+        xmlstring: "<a><b></a>"
+        xpath: /a
+        value: "1"
+        state: present
+      ignore_errors: true
+
+    - name: xmlstring empty
+      community.general.xml:
+        xmlstring: ""
+        xpath: /a
+        value: "1"
+        state: present
+      ignore_errors: true
