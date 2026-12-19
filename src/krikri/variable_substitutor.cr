@@ -1878,12 +1878,12 @@ module Krikri
     if msg = mid_chain_index_failure_message(stripped, vars)
       return msg
     end
-    indices = [] of Int32
+    indices = [] of JSON::Any
     rest = expr.strip
     while (open = trailing_top_level_bracket_index(rest))
-      idx = rest[(open + 1)...(rest.size - 1)].strip.to_i32?
-      break unless idx
-      indices.unshift(idx)
+      key = subscript_index_key(rest[(open + 1)...(rest.size - 1)].strip, vars)
+      break unless key
+      indices.unshift(key)
       rest = rest[0...open].strip
     end
     return nil if indices.empty? || rest.empty?
@@ -1905,27 +1905,95 @@ module Krikri
     # return carries a real null only as JSON::Any(nil), never as nil.
     return nil if current.nil?
 
-    indices.each do |index|
-      case list = current.try(&.raw)
+    indices.each do |sub_key|
+      index = sub_key.raw.as?(Int64)
+      case base = current.try(&.raw)
       when Nil
-        return "None has no element #{index}"
+        return "None has no element #{index}" if index
+        return subscript_miss_message("NoneType", sub_key)
       when Array
-        in_range = index.negative? ? index >= -list.size : index < list.size
-        if !in_range && index == 0 && rest.matches?(PLAIN_CHAIN_SHAPE)
-          # ansible's lazy list wrapper owns play/role/set_fact list
-          # VARIABLES however they are reached, so an index-0 miss on a
-          # chain like `r.files` carries the lazy type name just like the
-          # bare-identifier form did - the observable wording on 2.19.11
-          # (issues #582 and #515).
-          return "#{LAZY_TEMPLATE_LIST_TYPE} object has no element 0"
+        if index
+          in_range = index.negative? ? index >= -base.size : index < base.size
+          if !in_range && index == 0 && rest.matches?(PLAIN_CHAIN_SHAPE)
+            # ansible's lazy list wrapper owns play/role/set_fact list
+            # VARIABLES however they are reached, so an index-0 miss on a
+            # chain like `r.files` carries the lazy type name just like the
+            # bare-identifier form did - the observable wording on 2.19.11
+            # (issues #582 and #515).
+            return "#{LAZY_TEMPLATE_LIST_TYPE} object has no element 0"
+          end
+          if in_range
+            current = base[index]
+            next
+          end
+          # An INT key's miss keeps the wording this walk always carried:
+          # the lazy index-0 exception above, the plain attribute wording
+          # for every other index (both live-verified shapes - a computed
+          # key's wording is the literal one's, issue #3108). Only a
+          # non-int key (a float index) falls through to the shared
+          # falsy/truthy split below.
+          return AttributeMissWording.attribute_miss_repr_wording("list", index.to_s)
         end
-        return AttributeMissWording.attribute_miss_repr_wording("list", index.to_s) unless in_range
-        current = list[index]
+        return subscript_miss_message("list", sub_key)
+      when String
+        if index && (index.negative? ? index >= -base.size : index < base.size)
+          current = JSON::Any.new(base[index].to_s)
+          next
+        end
+        return subscript_miss_message("str", sub_key)
+      when Bool, Int64, Int32, Float64
+        # A scalar base never indexes (issue #3108: `d['a']['b'][1][0]`
+        # blames the tagged int it reached, `s[10]` the string), and a
+        # falsy key names the datatag wrapper's class path while a truthy
+        # one keeps the plain type name - the same split
+        # dict_attribute_miss_message documents for containers.
+        return subscript_miss_message(python_type_name(JSON::Any.new(base)), sub_key)
       else
         return nil
       end
     end
     nil
+  end
+
+  # A bracket key the miss walk can hold: an int/float literal, or a
+  # plain-chain expression that evaluates to one (`lst[d.a.b[1]]`'s
+  # computed index - issue #3108, live-verified vs 2.21.6 where the miss
+  # words exactly like the literal shape does). Any other key type is
+  # declined (nil) so the walk keeps its old shape and the structured key
+  # walker's own wording answers those.
+  private def self.subscript_index_key(inner : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+    if inner.matches?(/\A-?\d+\z/)
+      JSON::Any.new(inner.to_i64)
+    elsif inner.matches?(/\A-?\d+\.\d+\z/)
+      JSON::Any.new(inner.to_f64)
+    elsif PLAIN_CHAIN_SHAPE.matches?(inner)
+      value = begin
+        VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(inner)
+      rescue
+        nil
+      end
+      raw = value.try(&.raw)
+      case raw
+      when Int64   then JSON::Any.new(raw)
+      when Float64 then JSON::Any.new(raw)
+      end
+    end
+  end
+
+  # One subscript miss, worded the way ansible's templating words it: a
+  # falsy key falls through to Jinja's element wording carrying the lazy
+  # container's (or the datatag wrapper's) full dotted class path, a
+  # truthy one gets the templar's attribute rewording with the bare Python
+  # repr and the PLAIN type name (issue #3108: `lst[10]`/`lst[1.0]`/
+  # `s[10]` are "object of type 'list'/'str' has no attribute K" while
+  # `d['a']['b'][1][0]` is "_AnsibleTaggedInt object has no element 0").
+  private def self.subscript_miss_message(plain_type : String, key : JSON::Any) : String
+    shown = ResultDisplay.python_repr(key)
+    if python_falsy?(key)
+      "#{miss_lazy_label(plain_type)} object has no element #{shown}"
+    else
+      AttributeMissWording.attribute_miss_repr_wording(plain_type, shown)
+    end
   end
 
   # The value part of *expr* - everything before its first TOP-LEVEL `|`

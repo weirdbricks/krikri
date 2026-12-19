@@ -1,0 +1,12 @@
+---
+# Issue #3108: a failing task arg written as a FLOW-MAP entry (`- debug:
+# {msg: "..."}`) points the error chain's innermost Origin at the entry's
+# own VALUE token (its first character, quote included), first entry and
+# later entry alike. krikri fell back to the module key's own column for
+# `{`-opened entries and to the KEY's column for later ones.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - debug: {msg: "{{ novar_flow_first }}"}
+    - debug: {verbosity: 0, msg: "{{ novar_flow_second }}"}
+    - debug: {msg: "{{ novar_flow_spaced }}"}

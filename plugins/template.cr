@@ -748,10 +748,14 @@ module Krikri
         failed: false,
         diff: diff_data,
         dest: dest,
-        # Ansible's src is the staged rendered-source tempfile (.source.txt,
-        # live-verified); krikri echoes the rendered-source path the
-        # action plugin passed along for exactly this purpose.
-        src: @params["_rendered_from_template"]?.presence || "template",
+        # Ansible's src is the staged rendered-source tempfile the copy
+        # MODULE ran on (`<remote_tmp>/.source<ext>`, BasePlugin#
+        # staged_src_echo) - not the controller-side rendered-source path
+        # the action plugin passed along (that is only the diff's
+        # after_header; live-verified vs 2.21.6 through a registered
+        # result, issue #3108). The standalone-plugin fallback keeps the
+        # plain label: no action plugin staged anything there.
+        src: @params["_rendered_from_template"]?.presence ? staged_src_echo(dest) : "template",
         checksum: content_sha1,
         md5sum: content_md5,
         key_order: CHANGED_KEY_ORDER

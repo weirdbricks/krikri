@@ -1,0 +1,19 @@
+---
+# Issue #3108: a template's registered result echoes the staged
+# `.source<ext>` path the copy module ran on, not the controller-side
+# rendered-source file the diff's after_header names.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: render
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/3108-out.txt"
+      register: first
+    - name: render again
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/3108-out.txt"
+      register: second
+    - debug:
+        msg: "{{ first.src }} {{ first.changed }} {{ second.changed }}"

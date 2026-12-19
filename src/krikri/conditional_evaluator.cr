@@ -3465,11 +3465,10 @@ module Krikri
       Vault.encrypted?(value)
     end
 
-    URN_PATTERN = /^urn:[a-zA-Z0-9][a-zA-Z0-9-]{0,31}:[a-zA-Z0-9()+,\-.:=@;$_!*'%\/?#]+$/i
-
     private def self.matches_urn?(vars : Hash(String, JSON::Any), var_expr : String) : Bool
-      value = resolve_test_operand(var_expr, vars).try(&.as_s?)
-      !!(value && URN_PATTERN.matches?(value))
+      value = resolve_test_operand(var_expr, vars)
+      return false unless value
+      KrikriJinjaFilters.uri_test("urn", value, nil)
     end
 
     # `started`/`finished`/`timedout`/`unreachable` fields are a plain
@@ -4180,8 +4179,12 @@ module Krikri
       when "isnan", "nan"
         value.raw.is_a?(Float64) && value.raw.as(Float64).nan?
       when "uri", "url"
-        # URL-shaped string: scheme://rest (P2.5)
-        !!(value.as_s? =~ /\A[a-zA-Z][a-zA-Z0-9+.\-]*:\/\/\S+\z/)
+        # uri.py's own urlparse semantics - every string a parse accepts
+        # (and `none`) answers `is uri`, while `is url` adds the
+        # netloc-or-file rule (issue #3108, live-verified vs 2.21.6; the
+        # old scheme://regex answered False for `'x'` where real answers
+        # True). Shared with the engine-side registration.
+        KrikriJinjaFilters.uri_test(test_name, value, nil)
       when "mapping"
         value.raw.is_a?(Hash)
       when "sequence"

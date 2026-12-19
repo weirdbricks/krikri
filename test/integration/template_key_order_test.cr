@@ -13,9 +13,12 @@ require "file_utils"
 # dest/src/changed (Ansible emits no diff there - krikri's
 # always-present empty-list diff trails, matching copy's own
 # documented noop gap); the check-mode would-change is the action-level
-# bare diff/changed. Ansible's src is its staged .source.txt tempfile
-# path; krikri echoes the rendered-source path the action plugin sent
-# along (_rendered_from_template). failed: false is backfilled by the
+# bare diff/changed. Ansible's src is its staged .source<ext> tempfile
+# path - the remote copy-module source (BasePlugin#staged_src_echo,
+# live-verified vs 2.21.6 through a registered result, issue #3108); the
+# controller-side rendered path the action plugin sent along
+# (_rendered_from_template) is only the diff's after_header. failed:
+# false is backfilled by the
 # executor after the plugin JSON, so the plugin-level pins below omit
 # it - Ansible's own orders all end with failed.
 describe "template plugin result key order" do
@@ -29,7 +32,10 @@ describe "template plugin result key order" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    result["src"].as_s.must_equal("/tmp/rendered-src.j2")
+    # The staged remote source the copy module ran on, in Ansible's shape
+    # (`.source` + the dest's extension): the directory name is drawn at
+    # random per run, so only its pattern is pinned (issue #3108).
+    result["src"].as_s.must_match(%r{\A.+/\.ansible/tmp/ansible-tmp-\d[\d.]*-\d+-\d+/\.source\.txt\z})
     result.as_h.keys.must_equal([
       "diff", "dest", "src", "md5sum", "checksum", "changed",
       "uid", "gid", "owner", "group", "mode", "state", "size",

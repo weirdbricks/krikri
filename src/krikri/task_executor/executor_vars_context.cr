@@ -8752,10 +8752,22 @@ module Krikri
       # at that param's VALUE token on its own line there - so a same-line
       # hit only counts after the module key's colon, i.e. only for real
       # flow-style args on the module line, not the module key echoing its
-      # own name.
+      # own name. A same-line `key:` hit is a flow-map entry (`- debug:
+      # {msg: "{{ x }}"}`), and real points the innermost Origin at the
+      # entry's VALUE token - its first character, quote included (issue
+      # #3108, live-verified vs 2.21.6: `- debug: {msg: "{{ novar1 }}"}`
+      # -> column 20, the value's quote; `- debug: {verbosity: 0, msg:
+      # "{{ novar2 }}"}` -> column 34, the second entry's OWN value; `-
+      # copy: {src: ..., dest: ..., force: "{{ x }}"}` -> column 71, the
+      # third entry's value - never the key's column and never the module
+      # key). The entry boundary is `{`, `,` or whitespace before the key,
+      # so `xclient_id:` is not matched as `client_id` and a free-form
+      # string's own `key: x` text keeps the older key-start rule.
       if (m = module_line.match(key_needle)) && (colon_idx = module_line.index(':')) &&
-         (key_idx = m.begin(0)) > colon_idx && module_line[key_idx - 1].whitespace?
-        return {from_idx, key_idx + 1}
+         (key_idx = m.begin(0)) > colon_idx &&
+         (boundary = module_line[key_idx - 1]) && (boundary.whitespace? || boundary == '{' || boundary == ',')
+        entry_rest = module_line[m.end(0)..]
+        return {from_idx, m.end(0) + (entry_rest.size - entry_rest.lstrip.size) + 1}
       end
       if (key_idx = module_line.index("#{key}=")) && key_idx > 0 && module_line[key_idx - 1].whitespace?
         colon_idx = module_line.index(':') || 0

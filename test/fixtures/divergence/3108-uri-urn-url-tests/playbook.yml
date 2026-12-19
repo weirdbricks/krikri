@@ -1,0 +1,21 @@
+---
+# Issue #3108: uri.py's `is uri`/`is urn`/`is url` tests follow Python's
+# own urlparse semantics - nearly every string (and `none`) is a URI,
+# `is urn` filters the lowercased scheme, `is url` adds the
+# netloc-or-file rule. krikri answered from a scheme://regex and got
+# `'x' is uri`, `'urn:x' is urn` and `'mailto:a@b' is url` wrong.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ '' is uri }} {{ 'x' is uri }} {{ none is uri }} {{ 5 is uri }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ 'urn:x:y' is urn }} {{ 'URN:x:y' is urn }} {{ 'x' is urn }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ '//host/x' is url }} {{ 'file:///x' is url }} {{ 'mailto:a@b' is url }} {{ 'http://x:abc/' is url }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ ('http://x' ~ '\u2100' ~ 'y/') is uri }} {{ 'http://a b/' is uri }}"
+      ignore_errors: true

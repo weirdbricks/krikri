@@ -1530,16 +1530,11 @@ module Krikri
       end
     end
 
-    private def staged_src_echo(dest : String) : String
-      random = Random.rand(100_000_000_000_000..999_999_999_999_999)
-      expand_tilde("~/.ansible/tmp/ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{random}/.source#{File.extname(dest)}")
-    end
-
     # The src real's atomic_move crash details echo: a content/src copy's
     # module was handed the action plugin's staged `.source<ext>` (see
-    # #staged_src_echo), while a remote_src copy mkstemps its own `tmp` +
-    # 8-random candidate NEXT TO dest and moves that (copy.py's remote_src
-    # branch), so its crash names that shape instead.
+    # BasePlugin#staged_src_echo), while a remote_src copy mkstemps its own
+    # `tmp` + 8-random candidate NEXT TO dest and moves that (copy.py's
+    # remote_src branch), so its crash names that shape instead.
     private def atomic_move_src_echo(dest : String) : String
       if true?(@params["remote_src"]?)
         File.join(File.dirname(dest), "tmp#{ansible_tmp_random(8)}")
