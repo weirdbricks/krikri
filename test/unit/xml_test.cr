@@ -99,6 +99,29 @@ describe "community.general.xml plugin" do
   end
 
   describe "namespaced xpath (alvistack/buluma web.xml shape)" do
+    it "auto-creates missing namespaced elements unprefixed under a default namespace" do
+      path = File.tempname("xmlspec", ".xml")
+      File.write(path, %(<?xml version="1.0" encoding="UTF-8"?>\n<web-app xmlns="http://java.sun.com/xml/ns/javaee" version="3.1">\n  <display-name>Jira</display-name>\n</web-app>\n))
+      params = JSON.parse(%({
+        "path": "#{path}",
+        "xpath": "/ns:web-app/ns:session-config/ns:session-timeout",
+        "namespaces": {"ns": "http://java.sun.com/xml/ns/javaee"},
+        "value": "30",
+        "state": "present"
+      }))
+      result = run_xml(params)
+      result["changed"].must_equal(true)
+      expect(falsey?(result["failed"]?)).must_equal(true)
+      content = File.read(path)
+      content.must_include("<session-config><session-timeout>30</session-timeout></session-config>")
+      content.wont_include("<:")
+      rerun = run_xml(params)
+      rerun["changed"].must_equal(false)
+      expect(falsey?(rerun["failed"]?)).must_equal(true)
+      File.read(path).must_equal(content)
+      File.delete(path)
+    end
+
     it "sets a namespaced element's text with pretty_print" do
       path = File.tempname("xmlspec", ".xml")
       File.write(path, %(<?xml version="1.0" encoding="UTF-8"?>\n<web-app xmlns="http://java.sun.com/xml/ns/javaee">\n  <session-config>\n    <session-timeout>60</session-timeout>\n  </session-config>\n</web-app>\n))

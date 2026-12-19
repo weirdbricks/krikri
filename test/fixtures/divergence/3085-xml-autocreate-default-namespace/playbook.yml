@@ -1,0 +1,29 @@
+# The issue's repro, with only the path, inventory host and namespaces param
+# adapted to the case's scratch tree. The second run pins the warm-run behavior
+# the corrupted default-namespace file broke, and the final task pins the
+# element shape. `namespaces` is written as a JSON string because Ansible's
+# dict coercion accepts it and it reaches the plugin as-is, keeping the case
+# independent of the unrelated literal-dict param wiring (#3080).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: set session timeout
+      community.general.xml:
+        path: "{{ playbook_dir }}/web.xml"
+        xpath: /ns:web-app/ns:session-config/ns:session-timeout
+        namespaces: '{"ns": "http://java.sun.com/xml/ns/javaee"}'
+        value: "30"
+        state: present
+
+    - name: set session timeout again
+      community.general.xml:
+        path: "{{ playbook_dir }}/web.xml"
+        xpath: /ns:web-app/ns:session-config/ns:session-timeout
+        namespaces: '{"ns": "http://java.sun.com/xml/ns/javaee"}'
+        value: "30"
+        state: present
+
+    - name: show the updated document
+      debug:
+        msg: "{{ lookup('file', playbook_dir + '/web.xml') }}"
