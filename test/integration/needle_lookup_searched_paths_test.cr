@@ -231,3 +231,69 @@ describe "NeedleLookup's copy action-level wrapper" do
     Krikri::NeedleLookup.action_fail_not_found("Task failed: Module failed: nope").must_be_nil
   end
 end
+
+# The one shared controller-side src lookup: unarchive's action plugin calls
+# os.path.expanduser before _find_needle (so its miss reports the expanded
+# path), while copy/template/script hand the loader the literal source and
+# still unfrack it for the existence check (issue #3074).
+describe "NeedleLookup controller-side resolution" do
+  exclusive!
+
+  it "expands ~ like os.path.expanduser: HOME first and unknown ~user literal" do
+    home = PluginSpecHelper.tmp_path("needle-lookup-home-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(home)
+    previous = ENV["HOME"]?
+    ENV["HOME"] = home
+    begin
+      Krikri::NeedleLookup.expand_user("~").must_equal(home)
+      Krikri::NeedleLookup.expand_user("~/Downloads/jdk-7u60-linux-x64.tar.gz").must_equal(
+        File.join(home, "Downloads/jdk-7u60-linux-x64.tar.gz"))
+      Krikri::NeedleLookup.expand_user("~krikri_no_such_user_3074/x").must_equal("~krikri_no_such_user_3074/x")
+      Krikri::NeedleLookup.expand_user("plain/relative").must_equal("plain/relative")
+    ensure
+      previous ? (ENV["HOME"] = previous) : ENV.delete("HOME")
+    end
+  end
+
+  it "reports unarchive's expanded ~ miss but copy's literal ~ miss" do
+    home = PluginSpecHelper.tmp_path("needle-lookup-tilde-home-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(home)
+    previous = ENV["HOME"]?
+    ENV["HOME"] = home
+    begin
+      src = "~/Downloads/jdk-7u60-linux-x64.tar.gz"
+      expanded = File.join(home, "Downloads/jdk-7u60-linux-x64.tar.gz")
+      unarchive = Krikri::NeedleLookup.resolve([] of String, home, "files", src, expand_user: true)
+      unarchive.src.must_equal(expanded)
+      unarchive.resolved.must_be_nil
+      unarchive.candidates.must_equal([] of String)
+      Krikri::NeedleLookup.not_found_message(unarchive.src, unarchive.candidates).must_equal(
+        "Could not find or access '#{expanded}' on the Ansible Controller.")
+      copy = Krikri::NeedleLookup.resolve([] of String, home, "files", src)
+      copy.src.must_equal(src)
+      copy.resolved.must_be_nil
+      copy.candidates.must_equal([] of String)
+      Krikri::NeedleLookup.not_found_message(copy.src, copy.candidates).must_equal(
+        "Could not find or access '#{src}' on the Ansible Controller.")
+    ensure
+      previous ? (ENV["HOME"] = previous) : ENV.delete("HOME")
+    end
+  end
+
+  it "resolves an existing ~ file through unfrackpath for every action" do
+    home = PluginSpecHelper.tmp_path("needle-lookup-tilde-found-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(File.join(home, "Downloads"))
+    archive = File.join(home, "Downloads", "a.tar.gz")
+    File.write(archive, "archive")
+    previous = ENV["HOME"]?
+    ENV["HOME"] = home
+    begin
+      copy = Krikri::NeedleLookup.resolve([] of String, home, "files", "~/Downloads/a.tar.gz")
+      copy.resolved.must_equal(archive)
+      unarchive = Krikri::NeedleLookup.resolve([] of String, home, "files", "~/Downloads/a.tar.gz", expand_user: true)
+      unarchive.resolved.must_equal(archive)
+    ensure
+      previous ? (ENV["HOME"] = previous) : ENV.delete("HOME")
+    end
+  end
+end

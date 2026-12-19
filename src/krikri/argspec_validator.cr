@@ -2,6 +2,7 @@ require "json"
 require "digest/sha1"
 require "big"
 require "./param_sentinels"
+require "./needle_lookup"
 require "./plugin_helpers/module_crash_wording"
 require "./plugin_helpers/bool_conversion"
 require "./python_literal"
@@ -762,8 +763,13 @@ module Krikri
 
       src = params["src"]?
       if !falsy_src && src && Krikri.python_param_truthy?(src)
-        unless File.exists?(src)
-          return Failure.new("Task failed: Could not find or access '#{src}' on the Ansible Controller.\n" \
+        exists = if src.starts_with?('/') || src.starts_with?('~')
+                   !Krikri::NeedleLookup.resolve([] of String, Dir.current, "files", src).resolved.nil?
+                 else
+                   File.exists?(src)
+                 end
+        unless exists
+          return Failure.new("Task failed: #{Krikri::NeedleLookup.not_found_message(src, [] of String)}\n" \
                              "If you are using a module and expect the file to exist on the remote, see the remote_src option", true)
         end
       elsif params["body_format"]? == "form-multipart"

@@ -11547,35 +11547,6 @@ module Krikri
       result
     end
 
-    # For copy:/template:/assemble:-style controller src resolution shared
-    # by script: and unarchive:: a relative src resolves through Ansible's
-    # _find_needle dwim stack - EXACTLY the ordered NeedleLookup.candidates
-    # list a miss reports in "Searched in:" - so the resolver can never
-    # skip a path the error message advertises. The resolver used to check
-    # only <role>/files/<src>, <playbook>/<src> and the cwd, so a role
-    # file addressed with its own files/ prefix (`script: files/x.py`
-    # living at <role>/files/x.py) resolved nowhere even though the
-    # reported search list contained it (lukapetrovic-git.ubuntu_patch's
-    # `script: files/get_upgraded_packages.py`, issue #10); the miss
-    # branch then failed with a Searched-in list naming the existing file.
-    # The plugin subprocess itself has no concept of roles, so this has to
-    # happen here, before the config is handed off. The cwd fallback stays
-    # as a last-resort extra beyond Ansible's list (kept for scripts run
-    # from a directory Ansible would not find the file from either).
-    private def resolve_script_path(local_path : String, task : Task) : String?
-      candidates = if local_path.starts_with?('/') || local_path.starts_with?("~")
-                     [] of String
-                   else
-                     NeedleLookup.candidates(
-                       NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task)),
-                       File.expand_path(@playbook_dir), "files", local_path)
-                   end
-      resolved = candidates.find { |candidate| File.exists?(candidate) }
-      return File.expand_path(resolved) if resolved
-      return File.expand_path(local_path) if File.exists?(local_path)
-      nil
-    end
-
     # assemble:'s `src` defaults to `remote_src: true` (unlike copy:/
     # template:/unarchive:) - the common real-world shape is fragments
     # already deployed on the target by earlier copy:/template: tasks, so

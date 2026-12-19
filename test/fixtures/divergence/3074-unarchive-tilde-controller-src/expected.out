@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [unpacks Jdk7] ************************************************************
+[ERROR]: Task failed: Could not find or access '<WORK>/home/Downloads/jdk-7u60-linux-x64.tar.gz' on the Ansible Controller.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12     oracle_jdk_version: '1.7.0_60'
+13   tasks:
+14     - name: unpacks Jdk7
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '<WORK>/home/Downloads/jdk-7u60-linux-x64.tar.gz' on the Ansible Controller. If you are using a module and expect the file to exist on the remote, see the remote_src option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Could not find or access '<WORK>/home/Downloads/jdk-7u60-linux-x64.tar.gz' on the Ansible Controller."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

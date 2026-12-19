@@ -3241,9 +3241,12 @@ module Krikri
       # the plugin binary run and report its own "Source file not found"
       # msg instead (live-verified against 2.19.11 under -c local).
       local_connection = PluginManager.local_connection?(host, vars_context, context_first: context_first)
-      # A leading `~` takes _find_needle's absolute branch (no search list,
-      # message names the literal `~` path - live-verified vs 2.19.11).
-      if !src.starts_with?('/') && !src.starts_with?('~')
+      # A leading `~` takes _find_needle's absolute branch: unfrackpath
+      # expands it for the existence check, while a miss still reports the
+      # literal `~` source with no searched list (live-verified vs 2.19.11).
+      relative_src = !src.starts_with?('/') && !src.starts_with?('~')
+      lookup = controller_src_lookup(task, src)
+      if relative_src
         # Search EXACTLY the candidate list Ansible's _find_needle
         # searches (NeedleLookup.candidates - the same list the not-found
         # error reports), so the "Searched in:" list can never name a path
@@ -3256,30 +3259,29 @@ module Krikri
         # 5290001) failed here even though ansible-playbook's role-root
         # fallback (path_dwim_relative_stack's <role_root>/<src> entry)
         # finds the file.
-        candidates = NeedleLookup.candidates(
-          NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task)),
-          File.expand_path(@playbook_dir), "files", src)
-        resolved = candidates.find { |candidate| File.exists?(candidate) }
-        if resolved
-          src = File.expand_path(resolved)
+        if found_src = lookup.resolved
+          src = File.expand_path(found_src)
           params = params.dup
           params["src"] = src
         else
           # Ansible's _find_needle miss on the controller - a relative src,
           # so the failure carries the full Searched-in list.
-          return controller_missing_copy_result(src, candidates)
+          return controller_missing_copy_result(lookup.src, lookup.candidates)
         end
+      elsif found_src = lookup.resolved
+        if src.starts_with?('~')
+          src = File.expand_path(found_src)
+          params = params.dup
+          params["src"] = src
+        end
+        return params if local_connection
       elsif local_connection
         # Absolute src on a local connection: the controller-side
         # existence check IS the whole story (same filesystem), so a
         # miss fails here with Ansible's wording instead of reaching the
         # plugin binary. An absolute src builds no searched-paths list
         # in real (its absolute lookup branch never populates one).
-        lookup_path = src.starts_with?('~') ? (File.expand_path(src, home: true) rescue src) : src
-        is_directory = Dir.exists?(lookup_path) rescue false
-        return params if is_directory
-        return controller_missing_copy_result(src, [] of String) unless File.exists?(lookup_path)
-        return params
+        return controller_missing_copy_result(lookup.src, [] of String)
       end
 
       # Ansible's copy action plugin fails the task on the
@@ -3411,6 +3413,17 @@ module Krikri
       }.to_json)
       Krikri.mark_failed_key_order(result, FAILED_KEY_ORDER_MSG_FIRST)
       Krikri.mark_raised_action_exception(result)
+    end
+
+    # The one controller-side src lookup every action plugin's _find_needle
+    # consumer uses: build the task's search stack, then let NeedleLookup
+    # own expansion, resolution and the not-found wording through the same
+    # candidate list.
+    private def controller_src_lookup(task : Task, src : String, dirname : String = "files", expand_user : Bool = false, cwd_fallback : Bool = false) : NeedleLookup::Lookup
+      NeedleLookup.resolve(
+        NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task)),
+        File.expand_path(@playbook_dir), dirname, src,
+        expand_user: expand_user, cwd_fallback: cwd_fallback)
     end
 
     # copy:'s decrypt: param (Ansible default true): only an
@@ -3691,27 +3704,18 @@ module Krikri
       # URL sources are downloaded by the plugin itself - never stage.
       return params if src.starts_with?("http://") || src.starts_with?("https://")
 
-      original_src = src
-
-      # A bare relative src: names a controller-side file in the role's
-      # own files/ dir (Ansible's unarchive action plugin searches
-      # there via _find_needle, same convention copy:/template:/script:
-      # use). Previously only an ABSOLUTE controller path was staged, so
-      # `unarchive: src: "{{ package_name }}"` with
-      # package_name="minio.tar.gz" handed the plugin a bare name that
-      # failed remote_file_exists? - "Source 'minio.tar.gz' failed to
-      # transfer" (wezhai.minio on Debian trixie, where tar exists and
-      # the gap actually surfaces).
-      unless src.starts_with?('/') && File.exists?(src)
-        resolved_local = resolve_script_path(src, task)
-        # resolve_script_path searches the same _find_needle candidate list
-        # unarchive_candidates reports - if none of them exists, Ansible's
-        # controller-side lookup has run out of places to look and the task
-        # fails here, before the plugin ever runs.
-        return controller_missing_unarchive_result(original_src, unarchive_candidates(task, original_src)) unless resolved_local
-        src = resolved_local
-      end
-      return controller_missing_unarchive_result(original_src, unarchive_candidates(task, original_src)) unless File.exists?(src)
+      # Ansible's unarchive action calls os.path.expanduser on src BEFORE
+      # _find_needle (unarchive.py:75), unlike copy/template/script: so a
+      # controller-side `~/Downloads/x` resolves against $HOME and a miss
+      # reports the expanded absolute path (live-verified vs 2.21.6; #3074).
+      # A bare relative src: still names a controller-side file in the role's
+      # own files/ dir (the shared resolver searches the full _find_needle
+      # candidate list); if none exists, Ansible's controller-side lookup has
+      # run out of places to look and the task fails here, before the plugin
+      # ever runs.
+      lookup = controller_src_lookup(task, src, expand_user: true, cwd_fallback: true)
+      return controller_missing_unarchive_result(lookup.src, lookup.candidates) unless local_src = lookup.resolved
+      src = local_src
 
       # A local connection runs the plugin on the controller itself -
       # hand it the resolved ABSOLUTE path, no staging (the transfer-
@@ -3765,13 +3769,6 @@ module Krikri
       Krikri.mark_raised_action_exception(result)
     end
 
-    private def unarchive_candidates(task : Task, src : String) : Array(String)
-      return [] of String if src.starts_with?('/') || src.starts_with?("~")
-      NeedleLookup.candidates(
-        NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task)),
-        File.expand_path(@playbook_dir), "files", src)
-    end
-
     # Every controller-side `src:`/`cmd:` an action plugin has to stage
     # before its module runs, in one place: unarchive:, script:, patch:
     # and assemble: each transfer (or resolve) their file here first.
@@ -3813,8 +3810,8 @@ module Krikri
       src = "" if src == Krikri::NONE_SENTINEL
       return params if src.nil? || src.empty?
 
-      resolved_local = resolve_script_path(src, task)
-      return JSON.parse({"changed" => false}.to_json) unless resolved_local
+      lookup = controller_src_lookup(task, src, cwd_fallback: true)
+      return JSON.parse({"changed" => false}.to_json) unless resolved_local = lookup.resolved
 
       # A local connection runs the plugin on the controller, so handing
       # it the resolved absolute path is the same thing real's transfer
@@ -3893,7 +3890,8 @@ module Krikri
       local_path = parts[0]?
       return params if local_path.nil? || local_path.empty?
 
-      resolved_local = resolve_script_path(local_path, task)
+      lookup = controller_src_lookup(task, local_path, cwd_fallback: true)
+      resolved_local = lookup.resolved
       unless resolved_local
         # Ansible's script action plugin fails the task ON THE CONTROLLER
         # when _find_needle can't find the file - an AnsibleActionFail
@@ -3902,17 +3900,10 @@ module Krikri
         # src, none for an absolute one - both live-verified against
         # 2.19.11). Previously the task fell through to the plugin
         # binary and failed with an unrelated transfer message.
-        candidates = if local_path.starts_with?('/') || local_path.starts_with?("~")
-                       [] of String
-                     else
-                       NeedleLookup.candidates(
-                         NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task)),
-                         File.expand_path(@playbook_dir), "files", local_path)
-                     end
         return Krikri.mark_raised_action_exception(JSON.parse({
           "changed" => false,
           "failed"  => true,
-          "msg"     => NeedleLookup.not_found_message(local_path, candidates),
+          "msg"     => NeedleLookup.not_found_message(lookup.src, lookup.candidates),
         }.to_json))
       end
 
@@ -4162,16 +4153,19 @@ module Krikri
       return params if params["remote_src"]?.nil? || Krikri.lenient_boolean_true?(params["remote_src"]?)
 
       src = params["src"]?
-      if src && !src.empty? && src != Krikri::NONE_SENTINEL && !File.exists?(src)
-        candidates = assemble_candidates(task, src)
-        bare = NeedleLookup.not_found_message(src, candidates)
-        return Krikri.mark_raised_action_exception(JSON.parse({
-          "changed"               => false,
-          "failed"                => true,
-          "msg"                   => "Task failed: #{bare}",
-          "_ansible_error_detail" => bare,
-          "_ansible_action_level" => true,
-        }.to_json))
+      if src && !src.empty? && src != Krikri::NONE_SENTINEL
+        lookup = controller_src_lookup(task, src, cwd_fallback: true)
+        unless resolved_dir = lookup.resolved
+          bare = NeedleLookup.not_found_message(lookup.src, lookup.candidates)
+          return Krikri.mark_raised_action_exception(JSON.parse({
+            "changed"               => false,
+            "failed"                => true,
+            "msg"                   => "Task failed: #{bare}",
+            "_ansible_error_detail" => bare,
+            "_ansible_action_level" => true,
+          }.to_json))
+        end
+        src = resolved_dir
       end
       return params unless src && Dir.exists?(src)
 
@@ -4235,15 +4229,6 @@ module Krikri
       resolved["src"] = remote_tmp
       resolved["__cleanup_after_assemble"] = "true"
       resolved
-    end
-
-    # Ansible's assemble action resolves src through _find_needle('files',
-    # src) - the same role files/ search stack copy/script/unarchive use.
-    private def assemble_candidates(task : Task, src : String) : Array(String)
-      return [] of String if src.starts_with?('/') || src.starts_with?("~")
-      NeedleLookup.candidates(
-        NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task)),
-        File.expand_path(@playbook_dir), "files", src)
     end
 
     # The delimiter crash Ansible's assemble action hits on a TRUTHY

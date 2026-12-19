@@ -1,4 +1,5 @@
 require "yaml"
+require "./needle_lookup"
 require "./unsafe_values"
 require "./python_yaml_time"
 require "./yaml_source_map"
@@ -2306,7 +2307,7 @@ module Krikri
 
     def initialize(path : String)
       expanded = File.expand_path(path)
-      message = "Unable to retrieve file contents. Could not find or access '#{expanded}' on the Ansible Controller: " \
+      message = "Unable to retrieve file contents. #{NeedleLookup.not_found_clause(expanded, [] of String)}: " \
                 "[Errno 2] No such file or directory: '#{expanded}' " \
                 "If you are using a module and expect the file to exist on the remote, see the remote_src option."
       super(message)
@@ -10141,7 +10142,7 @@ module Krikri
     # parser error.
     private def self.static_import_missing_file_render(resolved_path : String) : String
       node = ErrorBlock::Node.new(
-        "Unable to retrieve file contents. Could not find or access '#{resolved_path}' on the Ansible Controller.",
+        "Unable to retrieve file contents. #{NeedleLookup.not_found_message(resolved_path, [] of String)}",
         help_text: "If you are using a module and expect the file to exist on the remote, see the remote_src option.")
       node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("[Errno 2] No such file or directory: '#{resolved_path}'"))
       "[ERROR]: " + ErrorBlock.format_event(node)

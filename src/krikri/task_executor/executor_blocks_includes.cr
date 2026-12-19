@@ -1,4 +1,5 @@
 require "./executor"
+require "../needle_lookup"
 require "../unsafe_values"
 require "../template_syntax_error_text"
 
@@ -4257,7 +4258,7 @@ module Krikri
     private def fail_include_tasks_file_not_found(task : Task, host : Host, resolved_path : String) : Nil
       replay_include_statement_readings(host)
       node = ErrorBlock::Node.new(
-        "Unable to retrieve file contents. Could not find or access '#{resolved_path}' on the Ansible Controller.",
+        "Unable to retrieve file contents. #{NeedleLookup.not_found_message(resolved_path, [] of String)}",
         help_text: "If you are using a module and expect the file to exist on the remote, see the remote_src option.")
       node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("[Errno 2] No such file or directory: '#{resolved_path}'"))
       ErrorBlock.emit(node)
