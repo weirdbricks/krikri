@@ -1,0 +1,31 @@
+---
+# The task from HomeSecExplorer.sshaudit/tasks/main.yml; only the when:
+# gate and the audit output vars are adapted to run locally (the round ran
+# against its testhost inventory with ssh-audit installed).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    __hsesa_ssh_audit_start:
+      stdout_lines: ['(gen) software: OpenSSH 9.6p1']
+    __hsesa_ssh_audit_end:
+      stdout_lines: ['(gen) software: OpenSSH 9.6p1']
+  tasks:
+    - name: Results ssh-audit before and after hardening
+      ansible.builtin.debug:
+        msg: '{{ __hsesa_sshaudit_out }}'
+      loop:
+        - 'Before hardening:'
+        - '###########################################'
+        - '{{ __hsesa_ssh_audit_start.stdout_lines }}'
+        - '###########################################'
+        - ''
+        - 'After hardening:'
+        - '###########################################'
+        - '{{ __hsesa_ssh_audit_end.stdout_lines }}'
+        - '###########################################'
+      loop_control:
+        loop_var: "__hsesa_sshaudit_out"
+      tags:
+        - server
+        - harden

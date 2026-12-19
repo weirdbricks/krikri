@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Results ssh-audit before and after hardening] ****************************
+ok: [localhost] => (item=Before hardening:) => {
+    "msg": "Before hardening:"
+}
+ok: [localhost] => (item=###########################################) => {
+    "msg": "###########################################"
+}
+ok: [localhost] => (item=['(gen) software: OpenSSH 9.6p1']) => {
+    "msg": [
+        "(gen) software: OpenSSH 9.6p1"
+    ]
+}
+ok: [localhost] => (item=###########################################) => {
+    "msg": "###########################################"
+}
+ok: [localhost] => (item=) => {
+    "msg": ""
+}
+ok: [localhost] => (item=After hardening:) => {
+    "msg": "After hardening:"
+}
+ok: [localhost] => (item=###########################################) => {
+    "msg": "###########################################"
+}
+ok: [localhost] => (item=['(gen) software: OpenSSH 9.6p1']) => {
+    "msg": [
+        "(gen) software: OpenSSH 9.6p1"
+    ]
+}
+ok: [localhost] => (item=###########################################) => {
+    "msg": "###########################################"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
