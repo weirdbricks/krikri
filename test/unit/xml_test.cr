@@ -1,6 +1,7 @@
 require "../minitest_helper"
 require "json"
 require "file_utils"
+require "../../src/krikri/param_sentinels"
 
 # Unit-tests the community.general.xml plugin through its real binary
 # entrypoint (the same way PluginManager invokes it). The module's core
@@ -115,6 +116,38 @@ describe "community.general.xml plugin" do
       content.must_include("encoding='UTF-8'")
       # pretty_print: the output stays multi-line indented
       content.must_include("\n  <session-config>")
+      File.delete(path)
+    end
+
+    it "honors a parser-marked literal namespaces mapping" do
+      path = File.tempname("xmlspec", ".xml")
+      File.write(path, %(<?xml version="1.0" encoding="UTF-8"?>\n<web-app xmlns="http://java.sun.com/xml/ns/javaee">\n  <display-name>Jira</display-name>\n</web-app>\n))
+      result = run_xml(xml_params({
+        "path"       => path,
+        "xpath"      => "/ns:web-app/ns:session-config/ns:session-timeout",
+        "namespaces" => Krikri::NON_STRING_PARAM_PREFIX + %({"ns": "http://java.sun.com/xml/ns/javaee"}),
+        "value"      => "30",
+        "state"      => "present",
+      }))
+      result["changed"].must_equal(true)
+      result["actions"]["namespaces"]["ns"].as_s.must_equal("http://java.sun.com/xml/ns/javaee")
+      File.read(path).must_include("<session-timeout>30</session-timeout>")
+      File.delete(path)
+    end
+
+    it "honors a double-encoded namespaces mapping from a templated dict" do
+      path = File.tempname("xmlspec", ".xml")
+      File.write(path, %(<?xml version="1.0" encoding="UTF-8"?>\n<web-app xmlns="http://java.sun.com/xml/ns/javaee">\n  <display-name>Jira</display-name>\n</web-app>\n))
+      result = run_xml(xml_params({
+        "path"       => path,
+        "xpath"      => "/ns:web-app/ns:session-config/ns:session-timeout",
+        "namespaces" => %({"ns": "http://java.sun.com/xml/ns/javaee"}).to_json,
+        "value"      => "30",
+        "state"      => "present",
+      }))
+      result["changed"].must_equal(true)
+      result["actions"]["namespaces"]["ns"].as_s.must_equal("http://java.sun.com/xml/ns/javaee")
+      File.read(path).must_include("<session-timeout>30</session-timeout>")
       File.delete(path)
     end
   end
