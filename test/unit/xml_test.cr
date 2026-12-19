@@ -442,10 +442,16 @@ describe "community.general.xml plugin" do
       result["changed"].must_equal(false)
     end
 
-    it "rejects a non-list set_children" do
+    it "coerces a string set_children to a one-element list like check_type_list" do
+      # AnsibleModule's check_type_list comma-splits a string arg into the
+      # children list (live-verified vs 2.21.6: `set_children: "strchild"`
+      # replaces the match's children with one <strchild/> - case
+      # 3109-xml-children-shapes), so a plain string names ONE child; it is
+      # not a type error.
       result = run_xml(xml_params({"xmlstring" => "<a><b/></a>", "xpath" => "/a/b", "set_children" => "notalist"}))
-      result["failed"].must_equal(true)
-      result["msg"].as_s.must_include("Invalid set_children type: must be a list")
+      expect(falsey?(result["failed"]?)).must_equal(true)
+      result["changed"].must_equal(true)
+      result["xmlstring"].as_s.must_include("<notalist/>")
     end
   end
 
