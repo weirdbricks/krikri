@@ -42,14 +42,23 @@ describe Krikri::CollectionIndex do
 
   # amazon.aws is in module_scope with an empty captured tree, which cannot
   # prove a module absent (it ships ec2_ami_info, issue #2014), so only the
-  # probed names the pinned release really dropped (`ec2`/`aws_s3`, removed
-  # in 2.0) stay a miss. google.cloud kept routing data only, so its chain
-  # is undecidable and must never read as a definitive miss (issue #1744: a
-  # controller with google.cloud installed resolves gcp_compute_disk).
+  # probed names the pinned release really dropped (`ec2`) stay a miss.
+  # google.cloud kept routing data only, so its chain is undecidable and
+  # must never read as a definitive miss (issue #1744: a controller with
+  # google.cloud installed resolves gcp_compute_disk).
   it "keeps a redirect into an uncaptured collection undecidable, not a miss" do
-    Krikri::CollectionIndex.builtin_module_redirect("aws_s3").must_equal("amazon.aws.aws_s3")
-    Krikri::CollectionIndex.reference_resolves?("aws_s3")[:resolves].must_equal(false)
     Krikri::CollectionIndex.reference_resolves?("gcp_compute_disk")[:resolves].must_be_nil
+  end
+
+  # amazon.aws's real releases (10.1.1 and 11.5.1) ship `aws_s3` as a
+  # plugin_routing redirect to `amazon.aws.s3_object`, so both spellings
+  # resolve on a controller with amazon.aws installed and real runs the
+  # play instead of refusing it at load (issue #3087). The baked amazon.aws
+  # tree is empty, so both stay undecidable.
+  it "keeps aws_s3 undecidable because amazon.aws redirects it to s3_object" do
+    Krikri::CollectionIndex.builtin_module_redirect("aws_s3").must_equal("amazon.aws.aws_s3")
+    Krikri::CollectionIndex.reference_resolves?("aws_s3")[:resolves].must_be_nil
+    Krikri::CollectionIndex.reference_resolves?("amazon.aws.aws_s3")[:resolves].must_be_nil
   end
 
   # An empty captured tree is not evidence either: real's loader resolves
@@ -61,9 +70,10 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.reference_resolves?("amazon.aws.iam_user_info")[:resolves].must_be_nil
   end
 
-  # The probed miss survives the empty tree: amazon.aws 2.0 removed both, so
-  # real follows the bare name's redirect into nothing and refuses the
-  # playbook at load (issue #1763 for aws_s3).
+  # The probed miss survives the empty tree: amazon.aws 10.1.1/11.5.1 ship
+  # no `ec2` module and no redirect for it, so real follows the bare name's
+  # redirect into nothing and refuses the playbook at load (aws_s3 is
+  # undecidable now, issue #3087).
   it "still reports the amazon.aws names the pinned release dropped" do
     Krikri::CollectionIndex.reference_resolves?("ec2")[:resolves].must_equal(false)
     Krikri::CollectionIndex.reference_resolves?("amazon.aws.ec2")[:resolves].must_equal(false)

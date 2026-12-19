@@ -1,0 +1,9 @@
+- hosts: target
+  gather_facts: false
+  tasks:
+    - aws_s3:
+        bucket: b
+        object: o
+        mode: getstr
+      when: false
+    - debug: msg=after

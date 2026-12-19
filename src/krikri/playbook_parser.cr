@@ -7632,13 +7632,15 @@ module Krikri
           # nothing, and refuses the WHOLE playbook at load time (rc=4, no
           # PLAY output, the "[ERROR]: couldn't resolve module/action
           # 'X'." line plus the offending task's Origin, even behind a
-          # `when: false`). Live-verified vs 2.19.11 (issue #1763: bare
-          # `aws_s3:` -> amazon.aws.aws_s3, a module amazon.aws 2.0
-          # removed). Two escapes keep it from refusing where real would
-          # resolve: the collection shipping in the PLAYBOOK-ADJACENT
-          # `collections/` tree (play input, the layout a round's role
-          # dependencies land in) and the task/play naming that collection
-          # in `collections:`. Undecidable verdicts (nil) keep the graceful
+          # `when: false`). Live-verified vs 2.21.6 (issue #1986: bare
+          # `os_server_facts:` -> openstack.cloud.os_server_info, which the
+          # captured openstack.cloud 2.4.1 does not ship; bare `ec2:` ->
+          # amazon.aws.ec2 has the same refusal). Two escapes keep it from
+          # refusing where real would resolve: the collection shipping in
+          # the PLAYBOOK-ADJACENT `collections/` tree (play input, the
+          # layout a round's role dependencies land in) and the task/play
+          # naming that collection in `collections:`. Undecidable verdicts
+          # (nil) keep the graceful
           # unavailable-module flow above.
           #
           # An FQCN whose namespace.collection the captured environment never

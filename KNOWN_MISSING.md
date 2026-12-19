@@ -783,7 +783,7 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
     zero tasks) for a module name it cannot resolve on the controller it runs on. krikri refuses
     the same way wherever its own tables prove the miss (issue #2895): a BARE spelling
     ansible-core's runtime data redirects into a collection whose captured release ships no such
-    module, or into a collection the capture never saw AT ALL (issues #1763, #2476); an FQCN under
+    module, or into a collection the capture never saw AT ALL (issues #1986, #2476); an FQCN under
     a collection no capture ever saw, an FQCR whose subdir package is absent, or a name the pinned
     release was probed and found absent (issues #1909, #2246, #2497); an `ansible.builtin.`/
     `ansible.legacy.` leaf ansible-core ships neither as a module, an action plugin, nor a redirect
