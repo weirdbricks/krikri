@@ -1,0 +1,17 @@
+
+PLAY [target] ******************************************************************
+
+TASK [If missing, install Python] **********************************************
+[ERROR]: Task failed: Action failed: non-zero return code
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - name: If missing, install Python
+        ^ column 7
+
+fatal: [testhost]: FAILED! => {"changed": false, "changed_when_result": false, "msg": "non-zero return code", "rc": 127, "stderr": "bash: line 1: apt: command not found\n", "stderr_lines": ["bash: line 1: apt: command not found"], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

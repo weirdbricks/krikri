@@ -588,6 +588,7 @@ module Krikri
       ssh_executable : String? = nil,
       connection : ConnectionSettings? = nil,
       shell_executable : String? = nil,
+      wrap_command : Bool = true,
     ) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       if conn = connection
         if conn.ssm?
@@ -613,8 +614,11 @@ module Krikri
       # remote side interprets operators like ||, &&, |, > exactly as
       # real's `_low_level_execute_command` does; the default /bin/sh
       # (not /bin/bash) is ansible's own DEFAULT_EXECUTABLE (issue #3048).
+      # raw passes executable=False to that helper, so it skips the wrap
+      # and lets the remote login shell run the command (issue #3054); its
+      # explicit `executable:` was already wrapped by execute_raw_direct.
       shell = resolved_shell_executable(connection, shell_executable)
-      wrapped_command = wrap_remote_command(command, shell)
+      wrapped_command = wrap_command ? wrap_remote_command(command, shell) : command
 
       ssh_cmd = ssh_argv(control_path, identity_file, port, user, host, [wrapped_command], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
 

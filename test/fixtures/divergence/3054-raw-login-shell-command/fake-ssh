@@ -1,0 +1,7 @@
+#!/bin/bash
+# Stands in for sshd's remote login shell: bash executes the command string
+# (with apt absent from PATH so the role task fails without mutating anything).
+printf '%s\n' "$@" > fake-ssh-argv.txt
+cmd="${!#}"
+export PATH=/nonexistent-krikri-3054
+exec -a bash /bin/bash -c "$cmd"

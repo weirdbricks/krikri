@@ -1,0 +1,9 @@
+# Issue #3054: the role's failing task verbatim. It runs over the fake-ssh
+# stub because the divergence is that krikri wrapped raw's command in
+# `/bin/sh -c` where ansible let the remote login shell (bash) run it.
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: If missing, install Python
+      raw: test -e /usr/bin/python || (apt -y update && apt install -y python)
+      changed_when: false

@@ -77,11 +77,11 @@ describe "raw: direct dispatch" do
     argv = File.read(File.join(dir, "fake-ssh-argv.txt")).lines
     argv.must_include("-tt")
     argv.any? { |arg| arg.ends_with?("@raw.example") }.must_equal(true)
-    argv.must_include("/bin/sh -c 'echo hi'")
+    argv.last.must_equal("echo hi")
   end
 
-  it "runs a remote raw command through ansible_shell_executable when set" do
-    dir = PluginSpecHelper.tmp_path("raw-direct-shell-#{Random::Secure.hex(4)}")
+  it "runs a remote raw command through its own executable option once" do
+    dir = PluginSpecHelper.tmp_path("raw-direct-exe-#{Random::Secure.hex(4)}")
     FileUtils.mkdir_p(dir)
     exe = File.join(dir, "krikri-playbook")
     File.link(BINARY, exe)
@@ -104,7 +104,9 @@ describe "raw: direct dispatch" do
       - hosts: rawhost
         gather_facts: false
         tasks:
-          - ansible.builtin.raw: echo hi
+          - ansible.builtin.raw:
+              _raw_params: echo hi
+              executable: /usr/bin/python3
       YAML
 
     output = IO::Memory.new
@@ -114,7 +116,7 @@ describe "raw: direct dispatch" do
 
     status.success?.must_equal(true)
     argv = File.read(File.join(dir, "fake-ssh-argv.txt")).lines
-    argv.must_include("/bin/bash -c 'echo hi'")
+    argv.last.must_equal("/usr/bin/python3 -c 'echo hi'")
   end
 end
 
