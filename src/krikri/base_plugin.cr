@@ -1864,6 +1864,32 @@ module Krikri
       NeedleLookup.expand_user(path)
     end
 
+    # The registered `src` echo for a copy/template whose source the action
+    # plugin staged on the target, in Ansible's shape: the copy action
+    # plugin stages the rendered content as
+    # `<remote_tmp>/ansible-tmp-<epoch.micro>-<pid>-<random>/.source` with
+    # the dest's extension appended when it has one (action/copy.py:
+    # `tmp_src = join(shell.tmpdir, '.source')` + the dest extension), and
+    # the copy MODULE's result echoes that path - NOT the controller-side
+    # staged source the diff's after_header names (issue #3108, kpg batch
+    # 3108-a: a registered template result printed
+    # `~/.ansible/tmp/ansible-local-<rnd>/tmp<rnd>/rich.j2` where real
+    # printed `/root/.ansible/tmp/ansible-tmp-<...>/.source.txt`; live-
+    # verified vs 2.21.6 that the extension follows Python's
+    # `os.path.splitext(dest)[1]`: none for `destnoext`, `.conf` for
+    # `dest.conf`, `.hidden` for `kpg3108-.hidden`). remote_tmp defaults to
+    # ~/.ansible/tmp of the remote user - the user the plugin process runs
+    # as. Krikri's write flow stages wherever it needs to, but the ECHO is
+    # reported in Ansible's shape (round 995005
+    # deploy_helper_helper_block). The `~` MUST go through
+    # BasePlugin#expand_tilde ($HOME first, then the passwd entry - the
+    # same order Python's os.path.expanduser uses for it): Crystal's own
+    # File.expand_path does NOT expand a leading tilde at all.
+    protected def staged_src_echo(dest : String) : String
+      random = Random.rand(100_000_000_000_000..999_999_999_999_999)
+      expand_tilde("~/.ansible/tmp/ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{random}/.source#{File.extname(dest)}")
+    end
+
     # command:/shell:'s own `creates:`/`removes:` idempotency check -
     # Ansible's own module (Python's `glob.glob(path)`, then "any
     # match") treats the path as a GLOB PATTERN, not a literal path -
