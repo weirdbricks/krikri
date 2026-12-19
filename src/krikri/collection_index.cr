@@ -63,13 +63,13 @@ module Krikri
     # derjd.openstack_wrapper's `os_server_facts:` task, round 29931656,
     # issue #1986.
     #
-    # amazon.aws is the same kind of bare-redirect miss for `ec2` and
-    # `aws_s3`, which 2.0 removed: its baked record carries a paths flag but
-    # no plugin files at all, so these two are probed names rather than a
+    # amazon.aws is the same kind of bare-redirect miss for `ec2`, which
+    # 10.1.1 and 11.5.1 do not ship: its baked record carries a paths flag
+    # but no plugin files at all, so `ec2` is a probed name rather than a
     # tree-derived answer. Every other amazon.aws module stays undecidable -
-    # the release does ship them (ec2_ami_info, issue #2014).
+    # the release does ship them (ec2_ami_info, issue #2014; `aws_s3`
+    # resolves there through its own redirect to `s3_object`, issue #3087).
     CAPTURED_RELEASE_ABSENT_MODULES = Set{
-      "amazon.aws.aws_s3",
       "amazon.aws.ec2",
       "openstack.cloud.os_flavor_info",
       "openstack.cloud.os_image_info",
@@ -472,6 +472,14 @@ module Krikri
       cached = CollectionRuntimeData.collection("#{parts[0]}.#{parts[1]}")
       if target = cached.try(&.redirects["action"]?.try(&.[leaf]?))
         return action_chain_resolves?(target, seen)
+      end
+      # An empty captured tree proves nothing (issue #2014): the release
+      # real's loader imports ships action plugins the baked tree does not
+      # carry (amazon.aws's `aws_s3` -> `s3_object`, issue #3087). A name
+      # probed absent stays a miss.
+      if cached.try(&.paths).try(&.empty?)
+        return false if CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
+        return nil
       end
       false
     end

@@ -1292,26 +1292,52 @@ describe Krikri::PlaybookParser do
       task.unavailable_module.must_equal("amazon.aws.autoscaling_group_info")
     end
 
-    # Issue #1763: a BARE spelling ansible-core's own runtime data
-    # redirects into a collection whose captured release ships no such
-    # module is a definitive miss - real's loader follows the redirect,
-    # finds nothing and refuses the whole playbook at load (live-verified
-    # vs 2.19.11 on dtorresf.backups3's `aws_s3:` task). The graceful
-    # unavailable-module flow above deliberately does not cover it.
-    it "refuses a bare spelling whose builtin redirect chain is a captured miss (issue #1763)" do
+    # A BARE spelling ansible-core's own runtime data redirects into a
+    # collection whose captured release ships no such module is a
+    # definitive miss - real's loader follows the redirect, finds nothing
+    # and refuses the whole playbook at load (live-verified vs 2.21.6 on
+    # derjd.openstack_wrapper's `os_server_facts:` task, issue #1986). The
+    # graceful unavailable-module flow above deliberately does not cover it.
+    it "refuses a bare spelling whose builtin redirect chain is a captured miss (issue #1986)" do
       error = assert_raises(Krikri::UnresolvedModuleError) do
         Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - name: Gather server info
+                os_server_facts:
+                  cloud: mycloud
+          YAML
+        )
+      end
+      message = error.message || ""
+      message.must_include("couldn't resolve module/action 'os_server_facts'")
+      message.must_include("misspelling, missing collection, or incorrect module path")
+    end
+
+    # Issue #3087: amazon.aws's real releases ship `aws_s3` as a redirect
+    # to `s3_object`, so bare `aws_s3:` and the FQCN both resolve on a
+    # controller with amazon.aws installed. The baked amazon.aws tree is
+    # empty, so both stay on the graceful skip path instead of refusing.
+    it "leaves aws_s3 on the graceful unavailable path (issue #3087)" do
+      task = Krikri::PlaybookParser.parse_string(<<-YAML
           - hosts: all
             tasks:
               - name: Copy tar file to s3 bucket
                 aws_s3:
                   bucket: mybucket
-          YAML
-        )
-      end
-      message = error.message || ""
-      message.must_include("couldn't resolve module/action 'aws_s3'")
-      message.must_include("misspelling, missing collection, or incorrect module path")
+        YAML
+      ).plays[0].tasks[0]
+      task.unavailable_module.must_equal("aws_s3")
+
+      task = Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - name: Copy tar file to s3 bucket
+                amazon.aws.aws_s3:
+                  bucket: mybucket
+        YAML
+      ).plays[0].tasks[0]
+      task.unavailable_module.must_equal("amazon.aws.aws_s3")
     end
 
     it "does not refuse when the playbook-adjacent collections tree provides the redirect target" do
@@ -1319,17 +1345,17 @@ describe Krikri::PlaybookParser do
       # adjacent tree is play input, so real resolves the bare spelling
       # there and krikri leaves the task on the graceful skip path.
       dir = PluginSpecHelper.tmp_path("parser-adjacent-collections")
-      FileUtils.mkdir_p(File.join(dir, "collections", "ansible_collections", "amazon", "aws"))
+      FileUtils.mkdir_p(File.join(dir, "collections", "ansible_collections", "openstack", "cloud"))
       playbook = File.join(dir, "playbook.yml")
       File.write(playbook, <<-YAML)
         - hosts: all
           tasks:
-            - name: Copy tar file to s3 bucket
-              aws_s3:
-                bucket: mybucket
+            - name: Gather server info
+              os_server_facts:
+                cloud: mycloud
         YAML
       task = Krikri::PlaybookParser.parse(playbook).plays[0].tasks[0]
-      task.unavailable_module.must_equal("aws_s3")
+      task.unavailable_module.must_equal("os_server_facts")
     ensure
       FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
     end
