@@ -1,0 +1,28 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Prepare the extract dir] *************************************************
+changed: [localhost]
+
+TASK [Extract the archive] *****************************************************
+changed: [localhost]
+
+TASK [Unarchive without list_files] ********************************************
+ok: [localhost]
+
+TASK [Show the plain result's files key presence] ******************************
+ok: [localhost] => {
+    "msg": "false"
+}
+
+TASK [Unarchive with list_files] ***********************************************
+ok: [localhost]
+
+TASK [Show the list_files result's member list] ********************************
+ok: [localhost] => {
+    "msg": "[\"payload/\", \"payload/marker.txt\"]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

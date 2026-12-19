@@ -1,0 +1,45 @@
+# Issue #3106: unarchive's registered result carried `"files": []` even
+# without `list_files: true`, where real only adds the key when the option
+# is set (`if module.params['list_files']: res_args['files'] = ...`). The
+# two debug outputs pin both shapes - the key's absence on the plain
+# result and its member list on the list_files one. Only the `files`
+# key is surfaced: the full result dump also carries the dest dir's stat
+# block, whose `size` is a filesystem property (60 on tmpfs, 4096 on
+# ext4) no recording can pin.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Prepare the extract dir
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/files-dest"
+        state: directory
+
+    - name: Extract the archive
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/archive.tar"
+        dest: "{{ playbook_dir }}/files-dest"
+        remote_src: true
+
+    - name: Unarchive without list_files
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/archive.tar"
+        dest: "{{ playbook_dir }}/files-dest"
+        remote_src: true
+      register: r
+
+    - name: Show the plain result's files key presence
+      ansible.builtin.debug:
+        msg: "{{ ('files' in r) | to_json }}"
+
+    - name: Unarchive with list_files
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/archive.tar"
+        dest: "{{ playbook_dir }}/files-dest"
+        remote_src: true
+        list_files: true
+      register: r2
+
+    - name: Show the list_files result's member list
+      ansible.builtin.debug:
+        msg: "{{ r2.files | to_json }}"

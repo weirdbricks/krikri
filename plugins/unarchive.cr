@@ -811,9 +811,7 @@ module Krikri
       # inserted before changed), changed, files (only with list_files),
       # then add_path_info's uid/gid/owner/group/mode/state/size -
       # live-verified vs 2.19.11 via `{{ r | to_json }}` for both the
-      # extract and the already-extracted rerun. krikri always carries
-      # `files` (empty without list_files), which lands in files' real
-      # position.
+      # extract and the already-extracted rerun.
       #
       # extract_results carries the extraction command's
       # {cmd, rc, out, err} on the changed path only (unarchive.py's
@@ -822,6 +820,13 @@ module Krikri
       # used to make `changed_when: result.extract_results.rc != 0`
       # fatal with "object of type 'dict' has no attribute
       # 'extract_results'" (marverix.chromium's tasks/download.yml).
+      #
+      # `files` is likewise ONLY present with list_files: true
+      # (`if module.params['list_files']: res_args['files'] = ...`) - real
+      # omits the key entirely otherwise, where this engine used to carry
+      # `files: []` into every registered dump (#3106 kpg row: the same
+      # `{{ r | to_json }}` shape showed krikri's empty list three dumps
+      # deep and real showed no key at all).
       plugin_result = PluginResult.new(
         changed: changed,
         failed: false,
@@ -836,9 +841,9 @@ module Krikri
         owner: stat_fields[:owner],
         group: stat_fields[:group],
         mode: stat_fields[:mode],
-        files: files || [] of String,
         key_order: %w[handler dest src extract_results changed files uid gid owner group mode state secontext size]
       )
+      plugin_result.extra["files"] = JSON.parse(files.to_json) if files
       plugin_result.extra["extract_results"] = extract_results if extract_results
       plugin_result
     end
