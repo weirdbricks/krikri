@@ -1,4 +1,5 @@
 require "../../src/krikri/plugin_helpers/http_download"
+require "../../src/krikri/plugin_helpers/tls_backend"
 require "../minitest_helper"
 
 # Real get_url/unarchive/deb822_repository fetch through urllib, whose
@@ -17,8 +18,10 @@ describe "HTTPDownload TLS context" do
     client = Krikri::PluginHelpers::HTTPDownload.build_client(
       URI.parse("https://subgit.com/download/subgit-3.3.18.zip"), options)
 
-    tls = client.tls?
+    tls = Krikri::TLSBackend.context_of(client)
     flunk "an https client has no TLS context to inspect" unless tls
-    (tls.options.value & OpenSSL::SSL::Options::NO_RENEGOTIATION.value).must_equal(0_u64)
+    {% if !Krikri::TLSBackend::USE_BERYL %}
+      (tls.options.value & OpenSSL::SSL::Options::NO_RENEGOTIATION.value).must_equal(0_u64)
+    {% end %}
   end
 end

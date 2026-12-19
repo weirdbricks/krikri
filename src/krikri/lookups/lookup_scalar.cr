@@ -3,6 +3,7 @@ require "http/client"
 require "uri"
 require "./inventory_pattern"
 require "./file_url"
+require "../plugin_helpers/tls_backend"
 
 module Krikri
   module VariableSubstitutor
@@ -336,7 +337,7 @@ module Krikri
           return split_lines ? body.lines.map(&.strip).reject(&.empty?).to_json : [body].to_json
         end
 
-        response = HTTP::Client.get(url)
+        response = TLSBackend.get(url)
 
         # GitHub (and most CDNs fronting release assets, exactly what
         # this lookup is used for in practice) answers a plain GET with

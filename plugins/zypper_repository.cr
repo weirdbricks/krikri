@@ -33,6 +33,7 @@ require "../src/krikri/plugin_helpers/bool_conversion"
 require "../src/krikri/plugin_helpers/get_bin_path"
 require "../src/krikri/plugin_helpers/run_command_failure"
 require "../src/krikri/plugin_helpers/zypper_repository"
+require "../src/krikri/plugin_helpers/tls_backend"
 require "../src/krikri/shell"
 
 module Krikri
@@ -588,7 +589,7 @@ module Krikri
     # fetch_url(module=module, url=url, force=True): the body of a 200, nil for
     # anything else. Real treats a non-200 exactly like an unreachable URL.
     private def fetch_repofile(url : String) : String?
-      HTTP::Client.get(url) do |response|
+      TLSBackend.get(url) do |response|
         return nil unless response.status_code == 200
         return response.body
       end

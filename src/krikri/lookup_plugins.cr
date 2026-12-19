@@ -4,6 +4,7 @@ require "base64"
 require "./ansible_config"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
+require "./plugin_helpers/tls_backend"
 require "./lookups/file_url"
 require "./lookups/file_parse_lookups"
 require "./python_lookup_runner"
@@ -251,7 +252,7 @@ module Krikri
         return split_lines ? body.lines.map(&.strip).reject(&.empty?) : [body]
       end
 
-      response = HTTP::Client.get(url)
+      response = TLSBackend.get(url)
 
       if response.status.redirection? && (location = response.headers["Location"]?)
         resolved = URI.parse(location).absolute? ? location : URI.parse(url).resolve(location).to_s

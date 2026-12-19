@@ -1,7 +1,44 @@
 require "krikri-docker"
 require "openssl"
 require "./docker_sdk_error"
+require "./tls_backend"
 require "./python_lib_gate"
+
+# Compatibility shim for weirdbricks/krikri-docker#1: the v1.0.0 shard's
+# io_with_tls_hostname_override reads @tls and wraps the socket with
+# OpenSSL, which neither compiles on the Crimson Knight fork nor performs
+# TLS when an OpenSSL context is stored in @openssl_tls_context. Keep the
+# override backend-correct here until the shard carries its own fix.
+module KrikriDocker
+  class Client
+    private def io_with_tls_hostname_override
+      cached = @io
+      return cached if cached
+      unless @reconnect
+        raise "This HTTP::Client cannot be reconnected"
+      end
+
+      hostname = @host.starts_with?('[') && @host.ends_with?(']') ? @host[1..-2] : @host
+      socket = TCPSocket.new(hostname, @port, @dns_timeout, @connect_timeout)
+      socket.read_timeout = @read_timeout if @read_timeout
+      socket.write_timeout = @write_timeout if @write_timeout
+      socket.sync = false
+
+      if tls = Krikri::TLSBackend.context_of(self)
+        tcp_socket = socket
+        begin
+          io : IO = Krikri::TLSBackend.wrap_tls_socket(tcp_socket, tls, @tls_hostname)
+        rescue ex
+          tcp_socket.close
+          raise ex
+        end
+        @io = io
+      else
+        @io = socket
+      end
+    end
+  end
+end
 
 module Krikri
   module PluginHelpers
@@ -612,18 +649,19 @@ module Krikri
       # or tls:/validate_certs: was explicitly given (as a param or via
       # DOCKER_TLS/DOCKER_TLS_VERIFY) - see the class doc comment above
       # for why cert paths alone deliberately do NOT trigger this.
-      private def self.build_tls_context(params : Hash(String, String), docker_host : String?) : OpenSSL::SSL::Context::Client?
+      private def self.build_tls_context(params : Hash(String, String), docker_host : String?) : TLSBackend::Context?
         overlay = env_overlay(params)
         return nil unless tls_requested?(params, docker_host, overlay)
         validate = tls_verify?(params)
 
         cacert_path, cert_path, key_path = cert_paths(params)
-        context = OpenSSL::SSL::Context::Client.new
-        context.ca_certificates = cacert_path if cacert_path
-        context.certificate_chain = cert_path if cert_path
-        context.private_key = key_path if key_path
-        context.verify_mode = validate ? OpenSSL::SSL::VerifyMode::PEER : OpenSSL::SSL::VerifyMode::NONE
-        context
+        TLSBackend.configure(
+          TLSBackend.new_context,
+          verify_tls: validate,
+          ca_path: cacert_path,
+          client_cert: cert_path,
+          client_key: key_path,
+        )
       end
 
       # https:// implies TLS on its own; otherwise an explicit tls:/

@@ -1,6 +1,7 @@
 require "json"
 require "http/client"
 require "uri"
+require "./tls_backend"
 require "krikri-xml"
 require "krikri-aws-signer"
 
@@ -199,7 +200,7 @@ module Krikri
         signer = KrikriAwsSigner::Signer.new("ec2", region, credentials.access_key, credentials.secret_key, credentials.session_token)
         signer.sign(request)
 
-        response = HTTP::Client.new(host, tls: true).exec(request)
+        response = TLSBackend.tls_client(host).exec(request)
         unless response.status.success?
           message = response_message(response.body)
           raise Error.new("EC2 request failed: HTTP #{response.status.code}: #{message || response.body[0, 500]}")

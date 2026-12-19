@@ -272,6 +272,22 @@ helpers. The rules:
 "still broken" result against a real host - plugin binaries compile separately from the main
 executable and a manual build of just one leaves the other stale.
 
+**TLS backend (OpenSSL vs the Crimson Knight fork's Beryl).** Every
+`HTTP::Client` call (and HTTPDownload's raw TLS socket) goes through
+`src/krikri/plugin_helpers/tls_backend.cr`; never rely on the compiler's
+HTTP::Client default. Direct OpenSSL sockets (mail, redis, the SSM data
+channel) and URLPreflight's libssl validation stay OpenSSL and compile on
+both compilers. Stock Crystal 1.22 uses OpenSSL; the Crimson Knight fork
+`v1.22.3-incremental-11` uses Beryl. Selection is compile-time: `-Duse_openssl`
+forces OpenSSL (including on the fork), `-Duse_beryl` requires Beryl (a clear
+compile error on stock), and the fork defaults to Beryl otherwise. `./build.sh
+--openssl|--beryl` passes the flags; the fork also needs
+`CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"`. Beryl is TLS
+1.3 only, so OpenSSL cipher strings only map TLS 1.3 suites and Beryl has no
+TLS 1.2 renegotiation toggle. `src/krikri/plugin_helpers/docker_client.cr`
+carries a temporary override for `weirdbricks/krikri-docker#1`
+(`io_with_tls_hostname_override`); drop it when the shard release ships the fix.
+
 **Adding a new plugin** (e.g. a new module) needs registering in *two* places:
 1. `plugins/<name>.cr` - the plugin itself (see any existing one for the `BasePlugin` pattern).
 2. `src/krikri/playbook_parser.cr`'s `AVAILABLE_PLUGINS` array - module-name dispatch.

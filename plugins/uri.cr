@@ -14,6 +14,7 @@ require "../src/krikri/plugin_helpers/url_preflight"
 require "../src/krikri/plugin_helpers/url_mask"
 require "../src/krikri/plugin_helpers/socket_connect"
 require "../src/krikri/plugin_helpers/fetch_url_failure"
+require "../src/krikri/plugin_helpers/tls_backend"
 require "../src/krikri/plugin_helpers/strict_utf8_response"
 require "../src/krikri/python_literal"
 
@@ -316,6 +317,17 @@ module Krikri
             URI.parse(url).scheme.try(&.downcase) || ""
           rescue
             ""
+          end
+          if TLSBackend.certificate_error?(ex)
+            uri = begin
+              URI.parse(url)
+            rescue
+              nil
+            end
+            if uri && (reason = TLSBackend.certificate_verify_reason(uri))
+              return failed_request_result(
+                "Status code was -1 and not #{status_codes}: Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>", url, start)
+            end
           end
           case scheme
           when "file", "data"
@@ -1081,10 +1093,20 @@ module Krikri
       # host for resolution (it is only the Host header), so a URL like
       # http://docker/version never hits DNS.
       socket_path = @params["unix_socket"]?
+      context = if uri.scheme.try(&.downcase) == "https" && (socket_path.nil? || socket_path.empty?)
+                  TLSBackend.configure(
+                    TLSBackend.new_context,
+                    verify_tls: true?(@params["validate_certs"]?, default: true),
+                    ca_path: @params["ca_path"]?,
+                    client_cert: @params["client_cert"]?,
+                    client_key: @params["client_key"]?,
+                    ciphers: tls_ciphers,
+                  )
+                end
       client = if socket_path && !socket_path.empty?
                  HTTP::Client.new(UNIXSocket.new(socket_path), uri.host || "localhost")
                else
-                 HTTP::Client.new(uri)
+                 HTTP::Client.new(uri, tls: context)
                end
 
       timeout = decimal_int((@params["timeout"]? || "30")).seconds
@@ -1102,33 +1124,6 @@ module Krikri
       # probe, where GitHub gzipped the 404 for krikri only). Negotiation
       # and inflation are done explicitly here instead.
       client.compress = false
-
-      if !true?(@params["validate_certs"]?, default: true) && (tls = client.tls?)
-        tls.verify_mode = OpenSSL::SSL::VerifyMode::NONE
-      end
-
-      # TLS context customization. ca_path: replaces the system trust
-      # store with the given PEM file (real uri.py passes ca_path into
-      # the SSL context the same way). client_cert/client_key: client-
-      # side certificate authentication - real uri.py's docs allow the
-      # key to be bundled in the cert file, in which case client_key is
-      # simply absent and OpenSSL reads both from the one file.
-      # ciphers: the OpenSSL cipher-list string, joined from the LIST
-      # param exactly as real uri.py hands it to make_context.
-      if tls = client.tls?
-        if ca_path = @params["ca_path"]?
-          tls.ca_certificates = ca_path
-        end
-        if cert = @params["client_cert"]?
-          tls.certificate_chain = cert
-        end
-        if key = @params["client_key"]?
-          tls.private_key = key
-        end
-        if ciphers = tls_ciphers
-          tls.ciphers = ciphers
-        end
-      end
 
       client
     end

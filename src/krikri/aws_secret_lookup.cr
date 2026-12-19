@@ -4,6 +4,7 @@ require "http/client"
 require "uri"
 require "krikri-aws-signer"
 require "./aws_profile_credentials"
+require "./plugin_helpers/tls_backend"
 
 module Krikri
   # Native amazon.aws.aws_secret lookup (Secrets Manager GetSecretValue) -
@@ -163,7 +164,7 @@ module Krikri
         credentials.access_key, credentials.secret_key, credentials.session_token)
       signer.sign(request)
 
-      response = HTTP::Client.new(endpoint).post(endpoint.request_target,
+      response = TLSBackend.client(endpoint).post(endpoint.request_target,
         headers: request.headers, body: body)
       parse_json_response(response.status_code, response.body)
     end

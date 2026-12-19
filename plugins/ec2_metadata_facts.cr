@@ -4,6 +4,7 @@ require "json"
 require "http/client"
 require "uri"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/tls_backend"
 
 module Krikri
   # ec2_metadata_facts plugin - populates ansible_ec2_* facts from the
@@ -199,7 +200,7 @@ module Krikri
 
     private def request(url : String, method : String, headers : HTTP::Headers) : HTTP::Client::Response
       uri = URI.parse(url)
-      client = HTTP::Client.new(uri)
+      client = TLSBackend.client(uri)
       # 10s, matching Ansible's own fetch_url default timeout (the
       # module passes no explicit timeout) - both connect and read.
       # KRIKRI_EC2_METADATA_TIMEOUT_SECONDS is a test-only override for
