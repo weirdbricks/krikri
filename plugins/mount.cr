@@ -287,15 +287,14 @@ module Krikri
       pre_lines = read_fstab(fstab)
       fstab_changed, backup_file = set_fstab_entry(path, fstab, check_mode)
       if state == "mounted"
-        path_existed = remote_file_exists?(path)
-        mount_changed, error = ensure_mounted(path, fstab_changed, check_mode)
+        mount_result = ensure_mounted(path, fstab_changed, check_mode)
         # Real mount's failures are all bare fail_json(msg=...) - no
         # name/fstab/backup_file echo, and NO changed either: fail_json's
         # default is changed=False, so a mount that fails AFTER the fstab
         # entry was written still reports changed: false (the fstab edit
         # is not counted) - live-verified vs 2.19.11 with an unknown
         # fstype (mount(8) rejects it after the fstab write succeeded).
-        if error
+        if error = mount_result[:error]
           # Real mount.py restores the pre-edit fstab (write_fstab with
           # the backup lines) and rmdirs the mountpoint dirs it created
           # when the mount command fails - "A non-working fstab entry may
@@ -307,20 +306,36 @@ module Krikri
           # undo steps swallow failures, as Ansible's try/except does.
           if fstab_changed && !check_mode
             begin
+              # Real's undo goes through write_fstab AGAIN, and that
+              # helper backs the just-written fstab up before restoring
+              # it whenever `backup: true` (write_fstab ->
+              # module.backup_local) - so a failed mount leaves TWO
+              # backup files, the second holding the post-edit fstab.
+              # Krikri's restore used to skip that second backup, which
+              # kpg's host-state oracle reported as a state divergence
+              # (issue #3112).
+              backup_fstab(fstab) if true?(@params["backup"]?)
               write_fstab(fstab, pre_lines)
             rescue
               nil
             end
           end
-          if !path_existed && !check_mode
-            begin
-              remote_exec("rmdir #{shell_single_quote(path)}")
-            rescue
-              nil
+          if !check_mode
+            mount_result[:created].reverse_each do |dir|
+              begin
+                if local_connection?
+                  Dir.delete(dir)
+                else
+                  remote_exec("rmdir #{shell_single_quote(dir)}")
+                end
+              rescue
+                nil
+              end
             end
           end
-          return PluginResult.new(changed: false, failed: true, msg: error || "mount failed")
+          return PluginResult.new(changed: false, failed: true, msg: error)
         end
+        mount_changed = mount_result[:changed]
       else
         mount_changed = false
       end
@@ -706,9 +721,9 @@ module Krikri
       remote_exec("mountpoint -q #{shell_single_quote(path)}")[:exit_code] == 0
     end
 
-    # Returns {changed, error_message_or_nil}. Proactive audit fix (the
-    # same "real command failure silently discarded" shape found and
-    # fixed elsewhere this same pass, in sysctl.cr/unarchive.cr/
+    # Returns {changed, error_message_or_nil, created_dirs}. Proactive
+    # audit fix (the same "real command failure silently discarded" shape
+    # found and fixed elsewhere this same pass, in sysctl.cr/unarchive.cr/
     # apt_repository.cr) - the actual `mount`/`umount` command's exit
     # code used to be discarded entirely, so a genuinely failed mount
     # (wrong fstype, busy device, nonexistent src, ...) still reported
@@ -716,8 +731,10 @@ module Krikri
     # ansible.posix.mount fails the task with the mount/umount command's
     # own stderr when it fails - verified against its actual source
     # (`module.fail_json(msg="Error mounting %s: %s" % (name, out +
-    # err))`), not assumed.
-    private def ensure_mounted(path : String, fstab_changed : Bool, check_mode : Bool) : {Bool, String?}
+    # err))`), not assumed. *created* is the mountpoint components this
+    # call conjured (real tracks them as `dirs_created` and undoes them
+    # when the mount fails).
+    private def ensure_mounted(path : String, fstab_changed : Bool, check_mode : Bool) : {changed: Bool, error: String?, created: Array(String)}
       if currently_mounted?(path)
         # Ansible's state: mounted branch remounts a mount point whose fstab
         # line just changed (`if changed: remount()`, mount.py), so the
@@ -725,28 +742,72 @@ module Krikri
         # task reading the live options (this role's `findmnt /dev/shm`)
         # otherwise sees the old set (issue #2280). `changed` still tracks
         # the fstab edit, which already happened in run_present.
-        return {false, nil} unless fstab_changed
-        return {true, nil} if check_mode
+        return {changed: false, error: nil, created: [] of String} unless fstab_changed
+        return {changed: true, error: nil, created: [] of String} if check_mode
 
         if failure = remount_after_fstab_change(path)
-          return {false, "Error mounting #{path}: #{failure}"}
+          return {changed: false, error: "Error mounting #{path}: #{failure}", created: [] of String}
         end
-        return {true, nil}
+        return {changed: true, error: nil, created: [] of String}
       end
-      return {true, nil} if check_mode
+      return {changed: true, error: nil, created: [] of String} if check_mode
 
+      # Real creates the missing mountpoint components one by one
+      # ("Something like mkdir -p but with the possibility to undo",
+      # mount.py's mounted branch) and rmdirs exactly the ones it made
+      # when the mount then fails - deepest first.
+      created = missing_path_components(path)
       if local_connection?
         Dir.mkdir_p(path)
       else
         remote_exec("mkdir -p #{shell_single_quote(path)}")
       end
-      src = @params["src"]? || ""
-      fstype = @params["fstype"]? || ""
-      opts = desired_opts
-      result = remote_exec("mount -t #{shell_single_quote(fstype)} -o #{shell_single_quote(opts)} #{shell_single_quote(src)} #{shell_single_quote(path)}")
-      return {false, "Error mounting #{path}: #{result[:stdout]}#{result[:stderr]}"} if result[:exit_code] != 0
+      result = remote_exec(fresh_mount_cmd(path))
+      if result[:exit_code] != 0
+        return {changed: false, error: "Error mounting #{path}: #{result[:stdout]}#{result[:stderr]}", created: created}
+      end
 
-      {true, nil}
+      {changed: true, error: nil, created: created}
+    end
+
+    # Real's mount() mounts BY THE FSTAB ENTRY IT JUST WROTE:
+    # `mount [-T <fstab>] <name>` (mount.py's mount(), the -T only for a
+    # non-default fstab - _set_fstab_args), with the entry supplying
+    # src/fstype/opts. A broken entry therefore surfaces as mount(8)'s own
+    # fstab error text ("parse error at line N -- ignored", "can't find in
+    # /etc/fstab."), which is what real reports for the same task. The
+    # explicit `mount -t <fstype> -o <opts> <src> <path>` form this used to
+    # run bypassed fstab entirely and failed with different text ("unknown
+    # filesystem type 'x'" for the same task, issue #3112 kpg rows).
+    private def fresh_mount_cmd(path : String) : String
+      String.build do |builder|
+        builder << "mount"
+        fstab = @params["fstab"]?
+        builder << " -T " << shell_single_quote(fstab) if fstab && fstab != DEFAULT_FSTAB
+        builder << " " << shell_single_quote(path)
+      end
+    end
+
+    # The missing components of *path*, ascending (deepest LAST, so
+    # `reverse_each` undoes the deepest first - mount.py's dirs_created).
+    private def missing_path_components(path : String) : Array(String)
+      components = [] of String
+      current = path
+      while !current.empty? && !component_exists?(current)
+        components << current
+        parent = File.dirname(current)
+        break if parent == current
+        current = parent
+      end
+      components.reverse!
+    end
+
+    private def component_exists?(path : String) : Bool
+      if local_connection?
+        File.exists?(path)
+      else
+        remote_exec("test -e #{shell_single_quote(path)}")[:exit_code] == 0
+      end
     end
 
     # mount.py's `remount()` as `state: mounted` reaches it: no options on

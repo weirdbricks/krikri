@@ -1,0 +1,39 @@
+---
+# Issue #3112: a state: mounted task whose mount(8) fails must report
+# mount(8)'s own FSTAB-driven error text. Real's mount.py mounts by the
+# fstab entry it just wrote (`mount [-T <fstab>] <path>`, the -T only for
+# a non-default fstab), so a broken/missing entry surfaces as mount(8)'s
+# own words; krikri ran `mount -t <fstype> -o <opts> <src> <path>`,
+# bypassed the fstab entirely and printed "unknown filesystem type" (or
+# mounted a different shape) for the same task. Found by the kpg
+# mount/alternatives batch (seed 3112).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: seed fstab
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/fstab"
+        content: "# kpg fstab\n"
+        mode: "0644"
+
+    - name: mount a missing device
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt"
+        src: /dev/kpg-no-such-device
+        fstype: ext4
+        opts: defaults
+        dump: znfkgk
+        state: mounted
+        fstab: "{{ playbook_dir }}/fstab"
+      ignore_errors: true
+
+    - name: show fstab
+      ansible.builtin.command:
+        cmd: "cat {{ playbook_dir }}/fstab"
+      register: kpg_fstab_after
+      changed_when: false
+      failed_when: false
+
+    - name: fstab content
+      ansible.builtin.debug:
+        var: kpg_fstab_after.stdout

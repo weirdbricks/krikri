@@ -61,6 +61,42 @@ describe "mount plugin - failed mount restores fstab (round 993003)" do
     File.exists?(path).must_equal(false)
   end
 
+  it "takes the restore's own fstab backup before rolling back (backup: true)" do
+    tmp = PluginSpecHelper.tmp_path("mount-restore-backup")
+    FileUtils.mkdir_p(tmp)
+    fstab = File.join(tmp, "fstab")
+    pre_edit = "# krikri mount restore test\n"
+    File.write(fstab, pre_edit)
+    path = File.join(tmp, "kop_mntfail")
+    post_edit = "#{pre_edit}/var/tmp/kop_nosuch_source #{path} ext4 defaults 0 0\n"
+
+    PluginSpecHelper.run("mount", {
+      "path"   => path,
+      "src"    => "/var/tmp/kop_nosuch_source",
+      "fstype" => "ext4",
+      "state"  => "mounted",
+      "fstab"  => fstab,
+      "backup" => "true",
+    }, env: mount_shim_env(write_mount_shim(tmp, 1)))
+
+    # Real's undo restores through write_fstab AGAIN, and that helper backs
+    # the just-written fstab up before restoring whenever backup: true
+    # (module.backup_local) - so the backup left behind holds the POST-edit
+    # content. backup_local's name is second-granular, so same-second calls
+    # collide and the restore's backup overwrites the first one; a second
+    # boundary in between leaves both. Either way the fstab is restored and
+    # the surviving (latest) backup is the post-edit one (issue #3112, kpg
+    # host-state oracle).
+    backups = Dir.glob(File.join(tmp, "fstab.*~")).sort!
+    contents = backups.map { |file| File.read(file) }
+    case backups.size
+    when 1 then contents.must_equal([post_edit])
+    when 2 then contents.must_equal([pre_edit, post_edit])
+    else        flunk("expected one or two fstab backups, got #{backups.size}")
+    end
+    File.read(fstab).must_equal(pre_edit)
+  end
+
   it "keeps a pre-existing mountpoint dir after a failed mount" do
     tmp = PluginSpecHelper.tmp_path("mount-restore-existing-dir")
     FileUtils.mkdir_p(tmp)

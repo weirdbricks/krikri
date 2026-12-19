@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [seed fstab] **************************************************************
+changed: [localhost]
+
+TASK [mount a missing device] **************************************************
+[ERROR]: Task failed: Module failed: Error mounting <WORK>/mnt: mount: <WORK>/fstab: parse error at line 2 -- ignored
+mount: <WORK>/mnt: can't find in /etc/fstab.
+
+Origin: <WORK>/playbook.yml:19:7
+
+17         mode: "0644"
+18
+19     - name: mount a missing device
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error mounting <WORK>/mnt: mount: <WORK>/fstab: parse error at line 2 -- ignored\nmount: <WORK>/mnt: can't find in /etc/fstab.\n"}
+...ignoring
+
+TASK [show fstab] **************************************************************
+ok: [localhost]
+
+TASK [fstab content] ***********************************************************
+ok: [localhost] => {
+    "kpg_fstab_after.stdout": "# kpg fstab"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
