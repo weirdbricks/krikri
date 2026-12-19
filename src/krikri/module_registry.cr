@@ -58,10 +58,14 @@ module Krikri
       # plugins/gather_facts.cr.
       "ansible.builtin.gather_facts",
       # facts: - the binary exists (plugins/facts.cr, built and uploaded
-      # by plugin_manager's own facts-gathering path) but had no entry
-      # here, so a role writing `facts:` directly was silently dropped
-      # as "Plugin not available" even though setup: worked (Ansible treats facts as setup's alias). Found by the registry
-      # cross-check spec, not a live round.
+      # by plugin_manager's own facts-gathering path) and the engine's
+      # own gather path runs it directly, so the entry pairs with that
+      # binary (registry cross-check spec). A TASK naming `facts:` is
+      # refused at parse time like ansible-core 2.21.6 refuses it (the
+      # 2.21 removal of setup's alias, no redirect: see the
+      # REMOVED_MODULE_TOMBSTONES entry) - do not "fix" that skip back
+      # into a run: real aborts the whole playbook with rc=4 (issue
+      # #3116).
       "ansible.builtin.facts",
       "ansible.builtin.package_facts",
       # mount_facts (0.9.1279): the ansible-core 2.18 successor to setup's
@@ -1161,6 +1165,20 @@ module Krikri
       "ansible.builtin.ec2_elb_facts" => nil,
       "ansible.legacy.ec2_elb_facts"  => nil,
       "community.aws.ec2_elb_facts"   => nil,
+      # facts was setup's alias through ansible-core 2.20 (a facts.py
+      # wrapper next to setup.py) and 2.21 removed it with no redirect:
+      # every 2.21.6 controller refuses the whole playbook at load with
+      # the generic couldn't-resolve wording, rc=4, no PLAY output, for
+      # all three spellings (probed live vs 2.21.6 - the message names
+      # the AS-WRITTEN spelling). The AVAILABLE_PLUGINS entry and the
+      # plugins/facts.cr binary stay: the engine's own gather path runs
+      # that binary directly (PluginManager/executor_facts_register), and
+      # this tombstone is what refuses the NAME at parse time, consulted
+      # ahead of resolution (issue #3116: a `facts:` task ran here and
+      # exited 0 where real aborts with rc=4).
+      "facts"                 => nil,
+      "ansible.builtin.facts" => nil,
+      "ansible.legacy.facts"  => nil,
       # Removed from community.general in v10.0.0 (its own runtime.yml
       # tombstones the FQCN), so every controller on a current
       # collection hard-fails on it (idealista.consul-role, round 033).
