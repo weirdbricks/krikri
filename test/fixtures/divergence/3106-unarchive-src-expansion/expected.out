@@ -1,0 +1,31 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Copy the archive into HOME] **********************************************
+ok: [localhost]
+
+TASK [Prepare the extract dirs] ************************************************
+changed: [localhost] => (item=<WORK>/u-src-dest)
+changed: [localhost] => (item=<WORK>/u-file-dest)
+
+TASK [Unarchive a tilde src] ***************************************************
+changed: [localhost]
+
+TASK [Unarchive a file URL src] ************************************************
+changed: [localhost]
+
+TASK [Unarchive a missing tilde src] *******************************************
+[ERROR]: Task failed: Module failed: Source '<WORK>/home/kpg-u-missing.tar' does not exist
+Origin: <WORK>/playbook.yml:38:7
+
+36         remote_src: true
+37
+38     - name: Unarchive a missing tilde src
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Source '<WORK>/home/kpg-u-missing.tar' does not exist"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

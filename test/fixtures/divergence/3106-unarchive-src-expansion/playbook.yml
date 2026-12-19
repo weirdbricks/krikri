@@ -1,0 +1,43 @@
+# Issue #3106: unarchive's src: is a type: path arg, so AnsibleModule
+# re-expands it with check_type_path (os.path.expanduser(os.path.expandvars))
+# before main() looks at it - a `~/x` src with remote_src: true resolves
+# against $HOME and every failure message names the EXPANDED value - and
+# a `file://` src goes through fetch_file like any other URL ('://' in
+# src), which urllib's FileHandler serves. The archive lands in $HOME via
+# a shell cp (module-side $HOME on both engines) so the case never depends
+# on where copy: would expand its own dest.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Copy the archive into HOME
+      ansible.builtin.shell:
+        cmd: "cp {{ playbook_dir }}/archive.tar \"$HOME/kpg-u-src.tar\""
+      changed_when: false
+
+    - name: Prepare the extract dirs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - "{{ playbook_dir }}/u-src-dest"
+        - "{{ playbook_dir }}/u-file-dest"
+
+    - name: Unarchive a tilde src
+      ansible.builtin.unarchive:
+        src: "~/kpg-u-src.tar"
+        dest: "{{ playbook_dir }}/u-src-dest"
+        remote_src: true
+
+    - name: Unarchive a file URL src
+      ansible.builtin.unarchive:
+        src: "file://{{ playbook_dir }}/archive.tar"
+        dest: "{{ playbook_dir }}/u-file-dest"
+        remote_src: true
+
+    - name: Unarchive a missing tilde src
+      ansible.builtin.unarchive:
+        src: "~/kpg-u-missing.tar"
+        dest: "{{ playbook_dir }}/u-src-dest"
+        remote_src: true
+      ignore_errors: true

@@ -1,0 +1,33 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Touch the creates marker under HOME] *************************************
+changed: [localhost]
+
+TASK [Prepare the absolute extract dir] ****************************************
+changed: [localhost]
+
+TASK [Unarchive with a tilde creates marker] ***********************************
+changed: [localhost]
+
+TASK [Make the dest dir in the passwd home only] *******************************
+ok: [localhost]
+
+TASK [Unarchive into a tilde dest] *********************************************
+[ERROR]: Task failed: Module failed: Destination '<WORK>/home/kpg-u-dest' is not a directory
+Origin: <WORK>/playbook.yml:38:7
+
+36       changed_when: false
+37
+38     - name: Unarchive into a tilde dest
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Destination '<WORK>/home/kpg-u-dest' is not a directory"}
+...ignoring
+
+TASK [Clean up the passwd-home dest dir] ***************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
