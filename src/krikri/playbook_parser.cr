@@ -7568,6 +7568,26 @@ module Krikri
             source_file, source_map, task_source_prefix(source_prefix, index))
         end
 
+        # `ansible.builtin.py_module` is krikri's own INTERNAL dispatch
+        # name - PluginManager.execute_plugin's target when the executor
+        # runs a role-private `library/<name>.py` source (issue #3114).
+        # It is registered in AVAILABLE_PLUGINS only so that dispatch can
+        # map it to the py_module binary; no ansible-core ships a module
+        # of that name, so a task written with it (bare `py_module:` maps
+        # here through MODULE_SEARCH_COLLECTIONS too) must take real's
+        # playbook-load refusal ("couldn't resolve module/action ...",
+        # live-verified vs 2.21.6, even behind `when: false`) instead of
+        # resolving to the internal runner - same stale-registration class
+        # as the removed `facts` entry. The library/ escape keeps real's
+        # own legacy lookup: bare `py_module:` beside a
+        # library/py_module.py runs that file on both engines.
+        if resolved_module_name == "ansible.builtin.py_module" &&
+           !action_directive_form &&
+           !bare_name_with_library_source?(module_name, role_path, playbook_dir)
+          raise_unresolved_module_refusal(module_name, source_file, source_map,
+            task_source_prefix(source_prefix, index))
+        end
+
         # krikri does NOT refuse a playbook wholesale over a module name it
         # cannot resolve. Resolution here comes from krikri's OWN baked
         # tables (CollectionIndex) - never from what this controller has

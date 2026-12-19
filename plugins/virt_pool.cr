@@ -273,6 +273,10 @@ module Krikri
         return ok(true) unless pool_exists?(uri, name)
         return command_changed_result("build", JSON::Any.new(nil))
       end
+      # Real's conn.build() real run looks the pool up first (find_entry
+      # raises EntryNotFound), so a name nothing defines fails with
+      # "storage pool X not found" rather than a tool error (issue #3112).
+      return fail("storage pool #{name} not found") unless pool_exists?(uri, name)
       if res = run!(PluginHelpers::VirshPool.build_command(uri, name, @params["mode"]?))
         return res
       end
@@ -285,6 +289,8 @@ module Krikri
         return ok(true) if pool_exists?(uri, name)
         return command_changed_result("delete", JSON::Any.new(nil))
       end
+      # Same lookup-first shape as command_build (issue #3112).
+      return fail("storage pool #{name} not found") unless pool_exists?(uri, name)
       if res = run!(virsh(uri, "pool-delete", name))
         return res
       end
@@ -297,6 +303,11 @@ module Krikri
         return ok(true) unless pool_status(uri, name) == "active"
         return command_result(command, JSON::Any.new(nil))
       end
+      # Real's conn.create() real run looks the pool up first (find_entry
+      # raises EntryNotFound); only its CHECK-mode branch swallows the
+      # miss into changed=True (the `except Exception` around find_entry),
+      # which the check branch above reproduces (issue #3112).
+      return fail("storage pool #{name} not found") unless pool_exists?(uri, name)
       if res = run!(virsh(uri, "pool-start", name))
         return res
       end
@@ -305,6 +316,13 @@ module Krikri
 
     private def command_stop(name : String, command : String) : PluginResult
       uri = pool_uri
+      # Real's conn.destroy() looks the pool up BEFORE its check-mode
+      # branch (`if self.find_entry(entryid).isActive(): exit_json(
+      # changed=True)`) - unlike create/build/delete, find_entry is NOT
+      # wrapped in a try there, so `stop` on a name nothing defines fails
+      # "storage pool X not found" even under --check. The lookup-less
+      # check branch used to answer ok for it (issue #3112 kpg rows).
+      return fail("storage pool #{name} not found") unless pool_exists?(uri, name)
       if check_mode?
         return ok(true) if pool_status(uri, name) == "active"
         return command_result(command, JSON::Any.new(nil))

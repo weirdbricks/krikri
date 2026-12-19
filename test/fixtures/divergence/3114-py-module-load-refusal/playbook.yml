@@ -1,0 +1,14 @@
+---
+# Issue #3114: `py_module` is krikri's own internal dispatch name
+# (PluginManager.execute_plugin's target for a role-private
+# `library/<name>.py` run) - no ansible-core ships a module of that name,
+# so real refuses the whole run at load for a task written with it
+# (rc=4, no PLAY output, even behind `when:`). Registering the dispatch
+# name in the task-name registry let a written `py_module:` task resolve
+# to the internal runner instead of taking real's refusal.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - py_module:
+      when: false
+    - debug: msg="ran anyway"

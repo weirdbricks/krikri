@@ -370,7 +370,11 @@ describe "user plugin - parameter coverage" do
         expect_ok(result)
         line = call_for(log, "usermod")
         line.must_include("-d #{new_home}")
-        line.wont_include("-m")
+        # Token-exact, not substring: -m is a standalone usermod FLAG, and a
+        # substring search for "-m" also matches any scratch path containing
+        # it (a checkout under .../kpg-misc/... puts "-m" inside new_home),
+        # failing the assertion on path shape rather than command shape.
+        line.split(' ').none? { |token| token == "-m" }.must_equal(true)
       end
     end
   end

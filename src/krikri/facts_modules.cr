@@ -110,7 +110,13 @@ module Krikri
     # playbook-adjacent `library/` source the Python runner executes.
     private def self.resolvable?(name : String, role_path : String?, playbook_dir : String?) : Bool
       return true if setup_module?(name)
-      return true unless PlaybookParser.resolve_module_name(name, nil, playbook_dir).nil?
+      resolved = PlaybookParser.resolve_module_name(name, nil, playbook_dir)
+      # py_module is krikri's own internal dispatch name, not a module
+      # real's FACTS_MODULES can name (issue #3114) - it counts as found
+      # only when a role-private library/ source shadows it, exactly the
+      # parse-time rule for a task written with the name.
+      return !PythonModuleRunner.find_source(name, role_path, playbook_dir).nil? if resolved == "ansible.builtin.py_module"
+      return true unless resolved.nil?
       !PythonModuleRunner.find_source(name, role_path, playbook_dir).nil?
     end
 
