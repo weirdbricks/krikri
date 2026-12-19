@@ -1,0 +1,5 @@
+#!/bin/sh
+# The target's module interpreter here lacks python3-debian, like the
+# round's discovered interpreter; -S drops site-packages so the system
+# python3 that has the bindings is only reachable through the respawn probe.
+exec /usr/bin/python3 -S "$@"

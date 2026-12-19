@@ -215,10 +215,10 @@ module Krikri
     # it. Only when none does does the ladder reach its refusals, in real's
     # order: check mode (an auto-install would itself be a change),
     # install_python_debian=False, the auto-install, and finally
-    # missing_required_lib with the import error. The probe also imports
-    # ansible.module_utils.basic (respawn.probe_interpreters_for_module adds
-    # it), so a target with the bindings but no ansible there respawns
-    # nowhere either.
+    # missing_required_lib with the import error. The respawn probe is
+    # the shared helper (real's probe also imports ansible.module_utils.basic
+    # from its payload PYTHONPATH, which a target without Ansible cannot
+    # satisfy - issue #3099).
     private def python3_debian_gate : PluginResult?
       module_python = Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python
       gate = Krikri.missing_python_library("python3-debian", "debian.deb822", module_python)
@@ -258,11 +258,7 @@ module Krikri
     SYSTEM_PYTHONS = ["/usr/bin/python3", "/usr/bin/python"]
 
     private def python3_debian_visible_from_system_python? : Bool
-      SYSTEM_PYTHONS.any? do |interpreter|
-        next false unless File.exists?(interpreter)
-        Process.run(interpreter, {"-c", "import debian, ansible.module_utils.basic"},
-          output: Process::Redirect::Close, error: Process::Redirect::Close).success?
-      end
+      !Krikri.respawn_interpreter_for_module(SYSTEM_PYTHONS, "debian").nil?
     end
 
     # deb822_repository's install_python_debian(): get_bin_path('apt',

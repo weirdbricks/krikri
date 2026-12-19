@@ -807,14 +807,7 @@ module Krikri
     # colon-separated list replaces the probe order.
     private def respawnable_python? : Bool
       candidates = ENV["KRIKRI_FIREWALLD_RESPAWN_INTERPRETERS"]?.try(&.split(':')) || SYSTEM_PYTHON_INTERPRETERS
-      candidates.any? do |interpreter|
-        next false if interpreter.empty?
-
-        Process.run(interpreter, {"-c", "import firewall.config"},
-          output: Process::Redirect::Close, error: Process::Redirect::Close).success?
-      rescue
-        false
-      end
+      !Krikri.respawn_interpreter_for_module(candidates, "firewall.config").nil?
     end
 
     # Ports Ansible's own `permanent`/`immediate`/`offline` twisty

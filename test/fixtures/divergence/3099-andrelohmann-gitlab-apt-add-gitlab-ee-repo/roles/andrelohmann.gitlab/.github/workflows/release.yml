@@ -1,0 +1,48 @@
+---
+name: Release
+
+on:
+  # the 1st condition
+  workflow_run:
+    # some older repositories still use master, all newer ones use main
+    workflows: ['Test']
+    branches:
+    - main
+    types:
+    - completed
+
+jobs:
+  release:
+    # if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v3
+      with:
+        path: ${{ github.repository }}
+
+    # https://github.com/mathieudutour/github-tag-action
+    # https://github.com/anothrNick/github-tag-action <- might be an option too
+    - name: Bump version and push tag
+      id: tag_version
+      uses: mathieudutour/github-tag-action@v6.1
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        create_annotated_tag: true
+        release_branches: main
+        # dry_run: true
+
+    - name: Create a GitHub release
+      uses: ncipollo/release-action@v1
+      with:
+        tag: ${{ steps.tag_version.outputs.new_tag }}
+        name: Release ${{ steps.tag_version.outputs.new_tag }}
+        body: ${{ steps.tag_version.outputs.changelog }}
+
+    - name: Update Galaxy
+      uses: robertdebock/galaxy-action@1.2.1
+      with:
+        galaxy_api_key: "${{ secrets.GALAXY_API_KEY }}"
+        git_branch: main
+
+...
