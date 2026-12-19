@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [pluggero.app_compose : Validating arguments against arg spec 'main' - test] ***
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'app_compose_app_name' is undefined
+
+Task failed.
+Origin: <unknown>
+
+{'action': 'ansible.builtin.validate_argument_spec', 'args': {'argument_spec': {'app_compose_app_name': {'type': [...]
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.validate_argument_spec' failed.
+Origin: <unknown>
+
+ansible.builtin.validate_argument_spec
+
+<<< caused by >>>
+
+Error while resolving value for 'argument_spec'.
+Origin: <WORK>/roles/pluggero.app_compose/meta/argument_specs.yml:6:7
+
+4     short_description: test
+5     options:
+6       app_compose_app_name: &app_compose_app_name
+        ^ column 7
+
+<<< caused by >>>
+
+'app_compose_app_name' is undefined
+Origin: <WORK>/roles/pluggero.app_compose/meta/argument_specs.yml:12:18
+
+10       app_compose_dir: &app_compose_dir
+11         type: path
+12         default: "/opt/{{ app_compose_app_name }}"
+                    ^ column 18
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'app_compose_app_name' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

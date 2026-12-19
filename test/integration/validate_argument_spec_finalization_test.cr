@@ -16,7 +16,7 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-private def run_role_roleplay(play_vars : String = "", spec_default : String = "\"{{ no_such_var }}\"") : {Process::Status, String}
+private def run_role_roleplay(play_vars : String = "", spec_default : String = "\"{{ no_such_var }}\"", anchors : Bool = false) : {Process::Status, String}
   dir = File.tempname("argspec-final", ".d")
   Dir.mkdir(dir)
   role = File.join(dir, "roles", "argspec270")
@@ -30,10 +30,10 @@ private def run_role_roleplay(play_vars : String = "", spec_default : String = "
     argument_specs:
       main:
         options:
-          first_opt:
+          first_opt:#{anchors ? " &first_anchor" : ""}
             type: str
             required: true
-          second_opt:
+          second_opt:#{anchors ? " &second_anchor" : ""}
             type: str
             default: #{spec_default}
     YAML
@@ -92,6 +92,16 @@ describe "validate_argument_spec role-spec finalization templating failure" do
     fatal_idx = output.index("fatal: [localhost]: FAILED!") || 0
     (err_idx < fatal_idx).must_equal(true)
     output.must_include("\"msg\": \"Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_var' is undefined\"")
+  end
+
+  it "anchors both spec Origins at the option keys when the keys carry YAML anchors" do
+    status, output = run_role_roleplay(anchors: true)
+
+    status.exit_code.must_equal(2)
+    output.must_include("argument_specs.yml:5:7")
+    output.must_include("\n3   main:\n4     options:\n5       first_opt: &first_anchor\n        ^ column 7\n")
+    output.must_include("argument_specs.yml:10:18")
+    output.must_include("\n 8       second_opt: &second_anchor\n 9         type: str\n10         default: \"{{ no_such_var }}\"\n                    ^ column 18\n")
   end
 
   it "fails the same way even when the option itself is provided on the play" do

@@ -1257,7 +1257,8 @@ module Krikri
     # An option's key-line position in meta/argument_specs.yml (the
     # stanza-3 origin): the first BLOCK key line of that name - column at
     # the key's first character. Comment and flow-valued lines never
-    # anchor an Origin.
+    # anchor an Origin, but a YAML node property (&anchor / !tag) after the
+    # colon leaves the key's position intact (issue #3095).
     private def spec_option_key_position(lines : Array(String), option_name : String, from : Int32 = 0) : {Int32, Int32}?
       key_needle = /#{Regex.escape(option_name)}[ \t]*:/
       (from...lines.size).each do |idx|
@@ -1268,7 +1269,8 @@ module Krikri
         key_idx = m.begin(0)
         next unless key_idx == 0 || line[key_idx - 1].whitespace?
         remainder = line[m.end(0)..].strip
-        next unless remainder.empty? || remainder.starts_with?('#')
+        next unless remainder.empty? || remainder.starts_with?('#') ||
+                    remainder.starts_with?('&') || remainder.starts_with?('!')
         return {idx, line.size - line.lstrip.size + 1}
       end
       nil
