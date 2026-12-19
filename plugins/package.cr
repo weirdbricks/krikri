@@ -2299,7 +2299,11 @@ module Krikri
     # Returns the failure to exit with, or nil when every spec resolves
     # (and the install can proceed).
     private def apt_pre_resolve_failures(apt_names : Array(String), installed_status : Hash(String, {Bool, String?, String}), cache_refreshed : Bool, check_cache_claimed : Bool) : PluginResult?
-      candidates = apt_candidates_batch(apt_names)
+      # keyed by base name: the probe answers per NAME, and a pinned spec
+      # resolves through its own base (apt_candidates_batch echoes the
+      # names it is handed in its marker lines, so handing it the raw
+      # specs would key the answers by "name=version").
+      candidates = apt_candidates_batch(apt_names.map { |pkg| split_name_version(pkg)[0] }.uniq!)
       apt_names.each do |pkg|
         base_name, cmp, pinned_version = split_name_version(pkg)
         installed_probe, installed_ver_probe, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
