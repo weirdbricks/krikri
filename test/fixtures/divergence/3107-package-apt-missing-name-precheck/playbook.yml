@@ -1,0 +1,49 @@
+---
+# Issue #3107: apt.py resolves every name: spec against the python-apt
+# cache BEFORE it builds an apt-get line, and its package_status() fails
+# the task from inside that resolution ("No package matching 'X' is
+# available") ahead of install()'s own only_upgrade skip - real never runs
+# apt-get or apt-mark for such a spec. krikri deferred the verdict to the
+# apt-get run's "E: Unable to locate package" stderr, so on a target where
+# apt-get fails before that line (this corpus runs unprivileged, where the
+# dpkg lock refuses) the mapping never fired and the trailing apt-mark
+# preemption reported "Command '/usr/bin/apt-mark manual X' failed."
+# instead. The only_upgrade: true rows additionally pin the skip order:
+# real fails "No package matching" for them too (live-verified vs
+# 2.21.6), where krikri skipped the check entirely. The pinned-version row
+# pins install()'s own "no available installation candidate for NAME=VER"
+# verdict with the cache keys main() appends to it.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: package missing name
+      ansible.builtin.package:
+        name: kpg-no-such-package-3107
+        state: present
+      ignore_errors: true
+
+    - name: apt missing name under only_upgrade
+      ansible.builtin.apt:
+        name: kpg-no-such-package-3107
+        state: present
+        only_upgrade: true
+      ignore_errors: true
+
+    - name: package missing name under only_upgrade
+      ansible.builtin.package:
+        name: kpg-no-such-package-3107
+        state: present
+        only_upgrade: true
+      ignore_errors: true
+
+    - name: first unsatisfiable spec wins the list
+      ansible.builtin.package:
+        name: kpg-no-such-one-3107,kpg-no-such-two-3107
+        state: present
+      ignore_errors: true
+
+    - name: unresolvable version pin on a known package
+      ansible.builtin.package:
+        name: bash=9.9.9
+        state: present
+      ignore_errors: true

@@ -1556,7 +1556,24 @@ module Krikri
           installed_probe, installed_ver_probe = installed_status[base_name]?.try { |pair| pair } || {false, nil}
           # installed specs never reach the candidate check (Ansible's
           # installed_version short-circuit)
-          next if installed_probe && (pinned_version.nil? || ((iv = installed_ver_probe) && pin_satisfied?(cmp, pinned_version, iv)))
+          satisfied = installed_probe && (pinned_version.nil? || ((iv = installed_ver_probe) && pin_satisfied?(cmp, pinned_version, iv)))
+          unless satisfied
+            # Ansible's package_status() cache-miss verdict runs for EVERY
+            # spec ahead of install()'s own `if not installed and
+            # only_upgrade: continue` skip - a name the cache has never
+            # heard of fails "No package matching 'X' is available" even
+            # under only_upgrade: true (live-verified vs 2.21.6, issue
+            # #3107). The skip below used to run first, sending that spec
+            # to apt-get instead of failing the way real does.
+            if apt_cache_lookup(base_name, installed_probe)[0]
+              return PluginResult.new(
+                changed: false,
+                failed: true,
+                msg: no_package_msg(base_name)
+              )
+            end
+          end
+          next if satisfied
           next if @only_upgrade && !installed_probe
           if pinned_version
             if resolved = resolve_version_requirement(base_name, cmp, pinned_version)

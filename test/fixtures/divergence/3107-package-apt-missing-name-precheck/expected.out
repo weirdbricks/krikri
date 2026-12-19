@@ -1,0 +1,66 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [package missing name] ****************************************************
+[ERROR]: Task failed: Module failed: No package matching 'kpg-no-such-package-3107' is available
+Origin: <WORK>/playbook.yml:19:7
+
+17   gather_facts: false
+18   tasks:
+19     - name: package missing name
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'kpg-no-such-package-3107' is available"}
+...ignoring
+
+TASK [apt missing name under only_upgrade] *************************************
+[ERROR]: Task failed: Module failed: No package matching 'kpg-no-such-package-3107' is available
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: apt missing name under only_upgrade
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'kpg-no-such-package-3107' is available"}
+...ignoring
+
+TASK [package missing name under only_upgrade] *********************************
+[ERROR]: Task failed: Module failed: No package matching 'kpg-no-such-package-3107' is available
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: package missing name under only_upgrade
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'kpg-no-such-package-3107' is available"}
+...ignoring
+
+TASK [first unsatisfiable spec wins the list] **********************************
+[ERROR]: Task failed: Module failed: No package matching 'kpg-no-such-one-3107' is available
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38
+39     - name: first unsatisfiable spec wins the list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'kpg-no-such-one-3107' is available"}
+...ignoring
+
+TASK [unresolvable version pin on a known package] *****************************
+[ERROR]: Task failed: Module failed: no available installation candidate for bash=9.9.9
+Origin: <WORK>/playbook.yml:45:7
+
+43       ignore_errors: true
+44
+45     - name: unresolvable version pin on a known package
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"cache_update_time": <APT_CACHE_TIME>, "cache_updated": false, "changed": false, "msg": "no available installation candidate for bash=9.9.9"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

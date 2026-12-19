@@ -2270,6 +2270,72 @@ module Krikri
       nil
     end
 
+    # Real apt.py's install() resolves every spec against the python-apt
+    # cache BEFORE it builds an apt-get line, and its package_status()
+    # fails the task from inside that resolution - "No package matching
+    # 'X' is available" for a name the cache has never heard of (and no
+    # package Provides:), which happens for EVERY spec ahead of the
+    # `only_upgrade` skip install() applies a few lines later
+    # (live-verified vs 2.21.6: `apt: {name: <unknown>, state: present,
+    # only_upgrade: true}` still fails with that message), and
+    # "no available installation candidate for NAME=VER" for a pin no
+    # cache version matches (install()'s own retval, so the cache keys
+    # ride along). This dispatch used to defer both verdicts to the apt-get
+    # run's "E: Unable to locate package"/"E: Version ... was not found"
+    # stderr (see apt_unlocatable_name/apt_unresolvable_version_name),
+    # which only reproduces real where apt-get gets as far as its locate
+    # line: on a target where it fails earlier - an unprivileged user's
+    # dpkg-lock refusal, a held lock, a broken source - the mapping never
+    # fired and the trailing apt-mark preemption (apt_mark_manual_failure,
+    # whose own fail_json really does preempt in real) reported "Command
+    # '/usr/bin/apt-mark manual X' failed." where ansible reported "No
+    # package matching 'X' is available" (issue #3107's package:/apt:
+    # repros, on a non-root host). Resolving up front is also the only
+    # shape that matches real's failure ORDER: ansible never runs apt-get
+    # or apt-mark for an unresolvable spec at all. Mirrors apt.cr's own
+    # pre-apt-get resolution loop (the two dispatches forward to the same
+    # apt module in real, so their verdicts must not drift).
+    #
+    # Returns the failure to exit with, or nil when every spec resolves
+    # (and the install can proceed).
+    private def apt_pre_resolve_failures(apt_names : Array(String), installed_status : Hash(String, {Bool, String?, String}), cache_refreshed : Bool, check_cache_claimed : Bool) : PluginResult?
+      candidates = apt_candidates_batch(apt_names)
+      apt_names.each do |pkg|
+        base_name, cmp, pinned_version = split_name_version(pkg)
+        installed_probe, installed_ver_probe, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
+        satisfied = installed_probe && (pinned_version.nil? || ((iv = installed_ver_probe) && pin_satisfied?(cmp, pinned_version, iv)))
+        unless satisfied
+          # The cache-miss verdict runs for every spec real's
+          # package_status() runs on - the only_upgrade skip below comes
+          # AFTER it in real's loop. An installed name is never a miss
+          # (its own version sits in the cache's version table), and the
+          # dpkg-record-has-a-version remnant keeps its historical raw
+          # result (apt_no_candidate_name's exception).
+          cached, candidate = candidates[base_name]? || {false, nil}
+          providers = candidate.nil? && !(apt_reverse_provides_batch([base_name])[base_name]? || [] of String).empty?
+          if apt_cache_unknown?(cached: cached, candidate: candidate, providers: providers, installed: installed_probe)
+            return nil if apt_dpkg_has_version?(base_name)
+            return PluginResult.new(changed: false, failed: true, msg: no_package_msg(base_name))
+          end
+        end
+        next if satisfied
+        next if true?(@params["only_upgrade"]?) && !installed_probe
+        if pinned_version
+          unless resolve_version_requirement(base_name, cmp, pinned_version)
+            return PluginResult.new(
+              changed: false,
+              failed: true,
+              msg: no_candidate_msg(pkg),
+              cache_updated: @check_mode ? check_cache_claimed : cache_refreshed,
+              cache_update_time: apt_cache_mtime(->remote_exec(String)),
+              key_order: %w[cache_updated cache_update_time failed msg]
+            )
+          end
+        end
+      end
+      nil
+    end
+
     # True when dpkg has a status record for the name that carries a
     # Version - the config-files "rc" remnant case behind the exception
     # documented on apt_no_candidate_name. A dpkg record WITHOUT a
@@ -2692,6 +2758,15 @@ module Krikri
       # so a virtual name must not become a removal target here.
       if state.in?("present", "latest")
         installed_status = with_virtual_provider_installs(installed_status, apt_names.map { |pkg| split_name_version(pkg)[0] })
+        # `name: "*"` + `state: latest` is apt.py's upgrade-all branch,
+        # which never runs install()'s per-spec resolution - the `*` must
+        # not reach the cache-miss check below (real would fail
+        # "No package matching '*' is available" if it did).
+        unless wildcard_latest
+          if failure = apt_pre_resolve_failures(apt_names, installed_status, cache_refreshed, check_cache_claimed)
+            return failure
+          end
+        end
       end
       # apt.py's install() appends a spec to the apt-get list only while the
       # package still needs it - `version_installable and ((not installed
