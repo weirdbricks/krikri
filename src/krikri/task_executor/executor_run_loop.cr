@@ -5455,7 +5455,8 @@ module Krikri
                    identity_file: conn.identity_file,
                    extra_args: ["-tt"] + conn.ssh_extra_options,
                    ssh_executable: conn.ssh_executable,
-                   connection: conn
+                   connection: conn,
+                   wrap_command: false
                  )
                end
 

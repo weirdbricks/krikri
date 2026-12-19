@@ -45,6 +45,21 @@ describe "SSH remote shell executable (issue #3048)" do
     File.read(log).lines.last.must_equal("/bin/bash -c 'echo hi'")
   end
 
+  it "passes a raw command through untouched when the shell wrap is disabled" do
+    dir = PluginSpecHelper.tmp_path("ssh-shell-raw-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    stub, log = shell_exec_test_stub(dir, "ssh", false)
+    conn = shell_exec_test_host("/bin/bash")
+
+    result = Krikri::SSHManager.exec(
+      "192.0.2.1", "root", "echo hi",
+      timeout: 10, fresh_connection: true,
+      ssh_executable: stub, connection: conn, wrap_command: false)
+
+    result[:exit_code].must_equal(0)
+    File.read(log).lines.last.must_equal("echo hi")
+  end
+
   it "runs exec_script through the connection shell with -s" do
     dir = PluginSpecHelper.tmp_path("ssh-shell-script-#{Random::Secure.hex(4)}")
     FileUtils.mkdir_p(dir)
