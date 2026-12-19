@@ -5565,13 +5565,18 @@ module Krikri
         # role-root candidate (`<role>/./tasks/foo.yml`) prints normalised
         # as `<role>/tasks/foo.yml` (#3035). File.expand_path collapses
         # the raw form, so probe the raw join for the tree root first.
+        # Ansible also always adds `<role>/tasks/<source>` as a normalised
+        # fallback for role includes, even from handlers/ - a handler's
+        # `import_tasks: file: warning_facts.yml` finds the role's
+        # tasks/warning_facts.yml (#3069).
         tree_root = role_task_tree_root(file_dir)
-        {tree_root, role_root}.each do |root|
-          if root == tree_root && !file_rel.starts_with?("/")
-            raw = File.join(root, file_rel)
-            return raw if File.exists?(raw)
-          end
+        if !file_rel.starts_with?("/")
+          raw = File.join(tree_root, file_rel)
+          return raw if File.exists?(raw)
+        end
 
+        tasks_root = File.join(role_root, "tasks")
+        {tasks_root, role_root}.each do |root|
           expanded = File.expand_path(file_rel, root)
           return expanded if File.exists?(expanded)
         end
@@ -5608,9 +5613,9 @@ module Krikri
 
     # <role>/tasks(/…nested) -> <role>/tasks (the same for handlers), or
     # file_dir itself when it isn't inside a role's tasks/ tree at all.
-    # Ansible's raw include candidate is os.path.join(role_path,
-    # "tasks", source), so the raw form of a nested file's include is
-    # anchored at that top, not at the including file's own subdirectory.
+    # Ansible's raw include candidate is os.path.join(role_path, dirname,
+    # source), so the raw form of a nested file's include is anchored at
+    # that top, not at the including file's own subdirectory.
     private def self.role_task_tree_root(file_dir : String) : String
       parts = file_dir.split(File::SEPARATOR)
       tasks_index = parts.rindex { |part| part == "tasks" || part == "handlers" }

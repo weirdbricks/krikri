@@ -1,0 +1,16 @@
+---
+# Issue #3069: ansible-lockdown.rhel9_stig on an unsupported OS.
+# A cacheable set_fact pins the facts the assert reads so its fail_msg is
+# machine-independent.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  pre_tasks:
+    - name: Pin an unsupported OS
+      ansible.builtin.set_fact:
+        distribution: Ubuntu
+        os_family: Debian
+        distribution_major_version: "24"
+        cacheable: true
+  roles:
+    - ansible-lockdown.rhel9_stig

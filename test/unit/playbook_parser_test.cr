@@ -4644,6 +4644,23 @@ describe Krikri::PlaybookParser do
       FileUtils.rm_rf(role_root) if role_root
     end
 
+    it "falls back to the role's tasks/ root for a handler include" do
+      # Issue #3069 (ansible-lockdown.rhel9_stig): handlers/main.yml's
+      # `import_tasks: file: warning_facts.yml` targets the role's
+      # tasks/warning_facts.yml - Ansible's path_dwim_relative adds the
+      # role's tasks/ root as a fallback even for a handler include.
+      role_root = File.tempname("role-handler-tasks-fallback")
+      Dir.mkdir_p(File.join(role_root, "handlers"))
+      Dir.mkdir_p(File.join(role_root, "tasks"))
+      File.write(File.join(role_root, "tasks", "warning_facts.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
+
+      resolved = Krikri::PlaybookParser.resolve_include_path("warning_facts.yml", File.join(role_root, "handlers"))
+      resolved.must_equal(File.join(role_root, "tasks", "warning_facts.yml"))
+      File.exists?(resolved).must_equal(true)
+    ensure
+      FileUtils.rm_rf(role_root) if role_root
+    end
+
     it "keeps a literal // in the resolved path when the tasks/ root fallback finds it" do
       # Issue #1515 (diademiemi.syncthing): tasks/setup/always.yml's own
       # `include_tasks: setup/common//configure.yml` only exists under

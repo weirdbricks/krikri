@@ -1,0 +1,25 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Pin an unsupported OS] ***************************************************
+ok: [localhost]
+
+TASK [ansible-lockdown.rhel9_stig : Check OS version and family] ***************
+[ERROR]: Task failed: Action failed: This role can only be run against RHEL/Rocky 9 families. Ubuntu 24 is not supported.
+Origin: <WORK>/roles/ansible-lockdown.rhel9_stig/tasks/main.yml:3:3
+
+1 ---
+2
+3 - name: Check OS version and family
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {
+    "assertion": "( ansible_facts['distribution'] != 'CentOS' and ansible_facts['os_family'] == 'RedHat' or ansible_facts['os_family'] == \"Rocky\" ) and ansible_facts['distribution_major_version'] is version_compare('9', '==')",
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "This role can only be run against RHEL/Rocky 9 families. Ubuntu 24 is not supported."
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
