@@ -5,6 +5,7 @@ require "./attribute_miss_wording"
 require "./unsafe_values"
 require "./test_precedence"
 require "./plugin_failure"
+require "./unknown_filter"
 require "./engine_plugin_argument_error"
 require "krikri-jinja/krikri_jinja"
 require "./jinja_host_context"
@@ -3623,8 +3624,8 @@ module Krikri
             PythonFilterRunner.emit_collection_filter_import_deprecations([name])
             unless VariableSubstitutor::FilterEngine.known_filter_name?(name) ||
                    VariableSubstitutor::JinjaRenderer.known_filter?(name) ||
-                   KrikriJinjaFilters.ensure_shared_python_filter(name, vars)
-              raise VariableSubstitutor::FilterEngine::UnknownFilterError.new("No filter named '#{name}'.")
+                   UnknownFilter.ensure_shared_python_filter(name, vars)
+              UnknownFilter.raise_error(name)
             end
             # Resume ON the byte after the name, not one past it: when a
             # chain's filter takes no arguments the name is followed

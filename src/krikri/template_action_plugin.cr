@@ -10,6 +10,7 @@ require "./base_action_plugin"
 require "./local_tmp"
 require "./template_syntax_error_text"
 require "./template_render_failure"
+require "./unknown_filter"
 require "./conditional_evaluator"
 require "./engine_plugin_argument_error"
 
@@ -568,41 +569,34 @@ module Krikri
         @template_render_attempted = true
         rendered = render_once(engine, content, template_scope, parsed_template)
       rescue ex : KrikriJinja::TemplateError
-        # A role-local `filter_plugins/*.py` filter is resolved on demand
-        # and registered on this render's own engine, then the render is
-        # retried once with that same engine. The same one-chance retry
-        # applies to an unknown TEST name - a role-local (or
-        # playbook-adjacent) `test_plugins/*.py` test, which Ansible
-        # loads on the controller at template-compile time the same way
-        # (Aisbergg.networkmanager's `value is list`, round 2300110).
-        filter_name = KrikriJinjaFilters.unknown_filter_name(ex)
-        if filter_name && KrikriJinjaFilters.ensure_python_filter(filter_name, template_vars, engine, template_scope.whole_scope_source)
-          rendered = render_once(engine, content, template_scope, parsed_template)
-        elsif filter_name
-          # Still unknown after the role-local plugin chance: real fails
-          # at compile time with the uncaught TemplateAssertionError
-          # shape (see @render_error_unknown_filter) when the name sat in
-          # a non-soft frame, but a soft-frame name (if branch,
-          # conditional expression) that reached evaluation is real's
-          # RENDER-time failure wording instead (live-verified vs
-          # 2.19.11, issue #660) - it only ever errors once evaluated, so
-          # a false if keeps the task passing. @template_render_compile_checked is
-          # set before the first render, so it is false only for an error
-          # raised by validate_template_filters above.
-          @render_error_unknown_filter = if @template_render_compile_checked
-                                           "Error rendering template: No filter named '#{filter_name}' found."
-                                         else
-                                           TemplateSyntaxErrorText.wrap("No filter named '#{filter_name}'.")
-                                         end
-          raise ex
-        elsif test_name = KrikriJinjaFilters.unknown_test_name(ex)
-          if KrikriJinjaFilters.ensure_python_test(test_name, template_vars, engine, template_scope.whole_scope_source)
-            rendered = render_once(engine, content, template_scope, parsed_template)
-          else
-            raise ex
-          end
+        # A role-local `filter_plugins/*.py` / `test_plugins/*.py` plugin
+        # is resolved on demand and registered on this render's own engine,
+        # then the render retried; UnknownFilter.retry_render loops because
+        # a template may name several such filters (or a role-local one
+        # beside a genuinely unknown one).
+        outcome = UnknownFilter.retry_render(
+          ex,
+          ->(name : String) { UnknownFilter.ensure_python_filter(name, template_vars, engine, template_scope.whole_scope_source) },
+          ->(name : String) { KrikriJinjaFilters.ensure_python_test(name, template_vars, engine, template_scope.whole_scope_source) }
+        ) { render_once(engine, content, template_scope, parsed_template) }
+        if outcome.success?
+          rendered = outcome.unwrap_value
         else
-          raise ex
+          remaining = outcome.unwrap_error
+          if filter_name = UnknownFilter.name_from_engine_error(remaining)
+            # Still unknown after the role-local plugin chance: real fails
+            # at compile time with the uncaught TemplateAssertionError
+            # shape (see @render_error_unknown_filter) when the name sat in
+            # a non-soft frame, but a soft-frame name (if branch,
+            # conditional expression) that reached evaluation is real's
+            # RENDER-time failure wording instead (live-verified vs
+            # 2.19.11, issue #660) - it only ever errors once evaluated, so
+            # a false if keeps the task passing. @template_render_compile_checked is
+            # set before the first render, so it is false only for an error
+            # raised by validate_template_filters above.
+            @render_error_unknown_filter = UnknownFilter.wording(filter_name, !@template_render_compile_checked)
+          end
+          raise remaining
         end
       end
       # The render completed (first attempt or after a filter/test retry):
@@ -626,7 +620,7 @@ module Krikri
       # wording. A FilterFailureError (the filter WAS found, its own body
       # failed) keeps the generic wording - real never calls it an unknown
       # filter it just successfully ran.
-      if (msg = ex.message) && msg.starts_with?("No filter named '")
+      if (msg = ex.message) && UnknownFilter.detail?(msg)
         @render_error = TemplateSyntaxErrorText.wrap(msg)
         @render_error_unknown_var_filter = true
       else
@@ -865,7 +859,7 @@ module Krikri
       Krikri::PythonFilterRunner.collect_compile_time_filter_calls(template).each do |(name, line)|
         next if resolvable_filter?(engine, name)
         @render_error_unknown_filter_line = line
-        raise KrikriJinja::TemplateError.new("unknown filter #{name.inspect}", line)
+        raise UnknownFilter.engine_error(name, line)
       end
     end
 
@@ -2491,7 +2485,7 @@ module Krikri
           # body becomes the strict Undefined's message in
           # #engine_scope_value, which drives the same crash shape and
           # var-definition Origin the eager path used to.
-          if (msg = ex.message) && msg.starts_with?("No filter named '")
+          if (msg = ex.message) && UnknownFilter.detail?(msg)
             value = JSON::Any.new(UNDEFINED_LEAF_MARKER_OPEN + TemplateSyntaxErrorText.wrap(msg) + UNDEFINED_LEAF_MARKER_CLOSE)
           else
             raise ex

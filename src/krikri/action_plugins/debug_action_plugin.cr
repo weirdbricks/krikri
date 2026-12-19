@@ -6,6 +6,7 @@ require "../variable_substitutor"
 require "../task_executor/result_display"
 require "../variable_substitutor/variable_lookup"
 require "../template_syntax_error_text"
+require "../unknown_filter"
 require "../conditional_evaluator"
 require "../jinja_syntax_text"
 
@@ -335,7 +336,7 @@ module Krikri
         # the variable's own definition (live-verified vs 2.21.6); a
         # lookup's runtime failure keeps its bare wording.
         detail = ex.message || "templating var '#{var_name}' failed"
-        if detail.starts_with?("No filter named '") || detail.starts_with?("No test named '")
+        if UnknownFilter.detail?(detail) || detail.starts_with?("No test named '")
           detail = TemplateSyntaxErrorText.wrap(detail)
         end
         return ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{detail}")
@@ -414,8 +415,8 @@ module Krikri
       return detail if detail.starts_with?("The lookup plugin '") ||
                        detail.starts_with?("The filter plugin '")
       if ex.is_a?(KrikriJinja::TemplateError)
-        if (name = KrikriJinjaFilters.unknown_filter_name(ex))
-          return "#{Krikri::EXPRESSION_SYNTAX_PREFIX}No filter named '#{name}'."
+        if (name = UnknownFilter.name_from_engine_error(ex))
+          return UnknownFilter.expression_wording(name)
         end
         if (name = KrikriJinjaFilters.unknown_test_name(ex))
           return "#{Krikri::EXPRESSION_SYNTAX_PREFIX}No test named '#{name}'."

@@ -1,6 +1,7 @@
 require "json"
 require "../param_sentinels"
 require "../plugin_failure"
+require "../unknown_filter"
 require "./filter_names"
 
 module Krikri
@@ -1957,7 +1958,7 @@ module Krikri
           when "ipwrap"
             IpAddrCore.ipwrap(value, resolved_query_arg(args[0]?))
           else
-            raise UnknownFilterError.new("No filter named '#{filter_name}'.")
+            UnknownFilter.raise_error(filter_name)
           end
         else
           # Unknown filter - Ansible raises ("Syntax error in
@@ -1991,7 +1992,7 @@ module Krikri
           if custom = try_python_filter(value, filter_name, filter_args)
             custom
           else
-            raise UnknownFilterError.new("No filter named '#{filter_name}'.")
+            UnknownFilter.raise_error(filter_name)
           end
         end
       end

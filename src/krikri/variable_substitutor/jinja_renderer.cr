@@ -11,6 +11,7 @@ require "../engine_plugin_argument_error"
 require "./jinja_var_resolver"
 require "./tuple_plus_rewrite"
 require "../krikri_jinja_filters"
+require "../unknown_filter"
 
 module Krikri
   # A container member whose own template bottoms out at an unset name
@@ -611,33 +612,30 @@ module Krikri
         raise e
       end
 
-      # An unknown FILTER or TEST name gets one last chance to be a
+      # An unknown FILTER or TEST name gets a last chance to be a
       # role-local (or playbook-adjacent) `filter_plugins/*.py` /
       # `test_plugins/*.py` plugin - Ansible loads those on the controller
       # at template-compile time - registered on the shared engine and
-      # rendered once more; still unknown means registration did not take.
-      # Returns the retried render, or nil when the failure is about
-      # something else, leaving the lenient/wording policy to the caller.
+      # rendered again (looping for a template naming more than one, or a
+      # role-local one beside a genuinely unknown one). Returns the retried
+      # render, or nil when the failure is about something else, leaving the
+      # lenient/wording policy to the caller.
       private def retry_unknown_feature!(text : String, error : KrikriJinja::TemplateError) : String?
-        if test_name = self.class.unknown_feature_name(error, "test")
-          if KrikriJinjaFilters.ensure_shared_python_test(test_name, @vars)
-            begin
-              return render!(text)
-            rescue ex : KrikriJinja::TemplateError
-              raise ex unless self.class.unknown_feature_name(ex, "test")
-            end
-          end
+        outcome = UnknownFilter.retry_render(
+          error,
+          ->(name : String) { UnknownFilter.ensure_shared_python_filter(name, @vars) },
+          ->(name : String) { KrikriJinjaFilters.ensure_shared_python_test(name, @vars) }
+        ) { render!(text) }
+        return outcome.value if outcome.success?
+
+        remaining = outcome.unwrap_error
+        if test_name = self.class.unknown_feature_name(remaining, "test")
           raise UnknownTestError.new("No test named '#{test_name}'.")
         end
-        return nil unless filter_name = KrikriJinjaFilters.unknown_filter_name(error)
-        if KrikriJinjaFilters.ensure_shared_python_filter(filter_name, @vars)
-          begin
-            return render!(text)
-          rescue ex : KrikriJinja::TemplateError
-            raise ex unless KrikriJinjaFilters.unknown_filter_name(ex)
-          end
+        if filter_name = UnknownFilter.name_from_engine_error(remaining)
+          raise_unknown_filter(text, filter_name)
         end
-        raise_unknown_filter(text, filter_name)
+        nil
       end
 
       # Real's unknown-filter failure, worded by the Jinja compiler FRAME the
@@ -651,9 +649,9 @@ module Krikri
       # PythonFilterRunner.collect_compile_time_filter_calls).
       private def raise_unknown_filter(text : String, name : String) : Nil
         unless compile_time_filter_name?(text, name)
-          raise TemplateRenderError.new("Error rendering template: No filter named '#{name}' found.")
+          raise TemplateRenderError.new(UnknownFilter.render_wording(name))
         end
-        raise FilterEngine::UnknownFilterError.new("No filter named '#{name}'.")
+        raise UnknownFilter.error(name)
       end
 
       private def compile_time_filter_name?(text : String, name : String) : Bool
@@ -692,7 +690,7 @@ module Krikri
         nil
       end
 
-      # The test (or filter) name a krikri-jinja "unknown test" error names.
+      # The test name a krikri-jinja "unknown test" error names.
       def self.unknown_feature_name(error : KrikriJinja::TemplateError, kind : String) : String?
         message = error.message || return nil
         return nil unless message.includes?("unknown #{kind}")
@@ -779,29 +777,30 @@ module Krikri
         end
       end
 
-      # The one-chance role-local filter/test registration retry both
-      # evaluation entry points share.
-      private def retrying_unknown_filter(expr : String, & : String -> T) : T forall T
-        yield expr
-      rescue e : KrikriJinja::TemplateError
-        # The engine wraps a nested prepare_var's TemplateRecursionError
-        # (a mutual-template cycle detected by the shared depth guard)
-        # into a TemplateError; unwrapping it here keeps the recursion
-        # error propagating instead of flowing into the unknown-filter/
-        # unknown-test retry machinery below, which re-runs the same
-        # cycle (the round-5460170 hang).
-        Rerender.re_raise_recursion(e)
-        if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, expr)
-          raise wrapped
+      # The role-local filter/test registration retry every evaluation
+      # entry point shares (see UnknownFilter.retry_render).
+      private def retrying_unknown_filter(expr : String, &block : String -> T) : T forall T
+        begin
+          block.call(expr)
+        rescue e : KrikriJinja::TemplateError
+          # The engine wraps a nested prepare_var's TemplateRecursionError
+          # (a mutual-template cycle detected by the shared depth guard)
+          # into a TemplateError; unwrapping it here keeps the recursion
+          # error propagating instead of flowing into the unknown-filter/
+          # unknown-test retry machinery below, which re-runs the same
+          # cycle (the round-5460170 hang).
+          Rerender.re_raise_recursion(e)
+          if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, expr)
+            raise wrapped
+          end
+          outcome = UnknownFilter.retry_render(
+            e,
+            ->(name : String) { UnknownFilter.ensure_shared_python_filter(name, @vars) },
+            ->(name : String) { KrikriJinjaFilters.ensure_shared_python_test(name, @vars) }
+          ) { block.call(expr) }
+          return outcome.unwrap_value if outcome.success?
+          raise outcome.unwrap_error
         end
-        if name = KrikriJinjaFilters.unknown_filter_name(e)
-          raise e unless KrikriJinjaFilters.ensure_shared_python_filter(name, @vars)
-        elsif test_name = KrikriJinjaFilters.unknown_test_name(e)
-          raise e unless KrikriJinjaFilters.ensure_shared_python_test(test_name, @vars)
-        else
-          raise e
-        end
-        yield expr
       end
 
       # Parsed once per distinct expression source (task-param template
