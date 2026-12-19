@@ -140,6 +140,7 @@ module Krikri
           http_proxy: remote_rpm_proxy_env("http_proxy"),
           https_proxy: remote_rpm_proxy_env("https_proxy"),
           no_proxy: remote_rpm_proxy_env("no_proxy"),
+          follows_308_redirect: PluginHelpers::UrllibRedirect.follows_308_for(@vars),
         )
       end
 

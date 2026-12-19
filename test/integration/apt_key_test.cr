@@ -35,7 +35,8 @@ private APT_KEY_TEST_SERVER = HTTP::Server.new do |context|
   when "/permanent-redirect-308"
     # urllib does NOT register http_error_308 before Python 3.11 - the
     # exact shape http://packages.elasticsearch.org/GPG-KEY-elasticsearch
-    # answers azavea.logstash's apt_key task with (issue #427).
+    # answers azavea.logstash's apt_key task with (issue #427); on 3.11+
+    # it is followed like any other redirect (issue #3104).
     context.response.status_code = 308
     context.response.headers["Location"] = "/key.asc"
   else
@@ -97,6 +98,16 @@ SH
 # override used to break whatever it spawned mid-window (issue #1190).
 private def apt_key_shim_env(shim_dir : String, state_file : String) : Hash(String, String)
   {"PATH" => [shim_dir, ENV["PATH"]?].compact.join(':'), "KRIKRI_APT_KEY_STATE" => state_file}
+end
+
+# A stand-in for the target's Python answering the version probe plugins
+# make with `-c "... sys.version_info[0], sys.version_info[1]"`.
+private def apt_key_fake_python_reporting_version(major : Int32, minor : Int32) : String
+  path = PluginSpecHelper.tmp_path("apt-key-spec-python-#{major}-#{minor}")
+  FileUtils.mkdir_p(File.dirname(path))
+  File.write(path, "#!/bin/sh\nprintf '#{major} #{minor}\\n'\n")
+  File.chmod(path, 0o755)
+  path
 end
 
 # Installs the apt-key double at the front of the CHILD's PATH for the
@@ -721,10 +732,10 @@ describe "apt_key plugin" do
     File.delete(state) rescue nil
   end
 
-  it "fails a 308 url: with urllib's HTTP Error instead of following it like curl" do
+  it "fails a 308 url: with urllib's HTTP Error on a pre-3.11 Python instead of following it like curl" do
     # Real apt_key.py's download_key runs fetch_url through urllib, whose
-    # redirect handling follows only 301/302/303/307 - a 308 falls to the
-    # default error handler and the task fails with
+    # redirect handling on Python <= 3.10 follows only 301/302/303/307 - a
+    # 308 falls to the default error handler and the task fails with
     # "Failed to download key at <url>: HTTP Error 308: Permanent
     # Redirect" (confirmed on the azavea.logstash ubuntu 22.04 host, and
     # reproduced here by running ansible's own module_utils.urls
@@ -736,10 +747,26 @@ describe "apt_key plugin" do
     # check fails long before the fetch, on this dev machine.
     state = apt_key_spec_state_file
     with_apt_key_shim(state) do |env|
-      result = PluginSpecHelper.run("apt_key", {"state" => "present", "url" => "#{APT_KEY_TEST_BASE}/permanent-redirect-308"}, env: env)
+      result = PluginSpecHelper.run("apt_key", {"state" => "present", "url" => "#{APT_KEY_TEST_BASE}/permanent-redirect-308"},
+        vars: {"ansible_python_interpreter" => apt_key_fake_python_reporting_version(3, 10)}, env: env)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("Failed to download key at #{APT_KEY_TEST_BASE}/permanent-redirect-308: HTTP Error 308: Permanent Redirect")
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "follows a 308 url: redirect on Python 3.11 and later" do
+    # Issue #3104: on 3.11+ urllib registers http_error_308, so ansible's
+    # fetch_url follows the hop and the key download succeeds - the same
+    # later apt-key failure path the 307 spec reaches, not a download error.
+    state = apt_key_spec_state_file
+    with_apt_key_shim(state) do |env|
+      result = PluginSpecHelper.run("apt_key", {"state" => "present", "url" => "#{APT_KEY_TEST_BASE}/permanent-redirect-308"},
+        vars: {"ansible_python_interpreter" => apt_key_fake_python_reporting_version(3, 11)}, env: env)
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.wont_include("Failed to download key")
     end
     File.delete(state) rescue nil
   end

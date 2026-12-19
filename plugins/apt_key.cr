@@ -7,6 +7,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_splitlines"
 require "../src/krikri/plugin_helpers/apt_locale"
 require "../src/krikri/plugin_helpers/fetch_url_failure"
+require "../src/krikri/plugin_helpers/urllib_redirect"
 
 module Krikri
   # Apt_key plugin - imports/removes a GPG key into apt's legacy trusted
@@ -584,25 +585,26 @@ module Krikri
     # shells out to `apt-key adv` rather than reimplementing a
     # keyserver protocol client.
     #
-    # Redirects are followed MANUALLY, in urllib's set, not curl's:
-    # Ansible's download_key runs fetch_url through urllib's
-    # HTTPRedirectHandler, which follows exactly 301/302/303/307 for
-    # GET - a 308 falls through to the default error handler and
-    # raises "HTTP Error 308: Permanent Redirect" on the Python
-    # (<= 3.10) that runs the module on the benchmark hosts. curl's
-    # --location DOES follow 308, which is how krikri downloaded
-    # http://packages.elasticsearch.org/GPG-KEY-elasticsearch (every
-    # GET to it answers 308) and reported changed for azavea.logstash's
-    # "Configure Logstash APT key" where ansible dies at the download
-    # (issue #427), diverging every task after it. Each hop asks curl
-    # for the response code + redirect target and mirrors urllib's
-    # handler, including its loop guard (max 10 distinct URLs, max 4
-    # visits to one URL, and that handler's HTTPError text).
+    # Redirects are followed MANUALLY, in the target Python's urllib set,
+    # not curl's: Ansible's download_key runs fetch_url through urllib's
+    # HTTPRedirectHandler, which follows 301/302/303/307 on every version
+    # and 308 once Python 3.11 registered http_error_308. On Python <= 3.10
+    # a 308 falls through to the default error handler and raises
+    # "HTTP Error 308: Permanent Redirect" - the shape
+    # http://packages.elasticsearch.org/GPG-KEY-elasticsearch answered
+    # azavea.logstash's "Configure Logstash APT key" on that round's host
+    # (issue #427). curl's --location follows 308 unconditionally, which
+    # is how krikri downloaded the key and reported changed where ansible
+    # died at the download; each hop asks curl for the response code +
+    # redirect target and mirrors urllib's handler, including its loop
+    # guard (max 10 distinct URLs, max 4 visits to one URL, and that
+    # handler's HTTPError text).
     private def download_key_url(url : String, tmp_path : String) : PluginResult?
       # The messages quote mask_url(url) - credentials included in the
       # url: are shown as **** (ansible's download_key masks before
       # interpolating; a credentialed key url must never reach the log).
       masked = masked_url(url)
+      follows_308 = PluginHelpers::UrllibRedirect.follows_308_for(@vars)
 
       # urllib refuses two shapes before any transport, and fetch_url's
       # branches word each differently (live-verified vs ansible-core
@@ -737,10 +739,10 @@ module Krikri
             msg: "Failed to download key at #{masked}: An unknown error occurred: #{result[:stderr].strip}")
         end
 
-        # urllib's followed-redirect set, http/https/ftp targets only
-        # (a redirect to any other scheme is where urllib raises
+        # urllib's followed-redirect set for the target Python, http/https/ftp
+        # targets only (a redirect to any other scheme is where urllib raises
         # instead of following).
-        if (hop = code) && {301, 302, 303, 307}.includes?(hop) && (target = location) &&
+        if (hop = code) && PluginHelpers::UrllibRedirect.follows_code?(hop, follows_308) && (target = location) &&
            (target.starts_with?("http://") || target.starts_with?("https://") || target.starts_with?("ftp://"))
           if (visited[target]? || 0) >= 4 || visited.size >= 10
             # urllib's HTTPRedirectHandler loop-break HTTPError text:
@@ -753,10 +755,10 @@ module Krikri
           next
         end
 
-        # Any other 3xx - the 308 this whole branch exists for first
-        # and foremost - is where urllib's default error handler
-        # raises HTTPError("<code>: <reason phrase>"), so the task
-        # fails here instead of following it.
+        # Any other 3xx - the 308 on Python <= 3.10 this whole branch exists
+        # for first and foremost - is where urllib's default error handler
+        # raises HTTPError("<code>: <reason phrase>"), so the task ends
+        # here instead of following it.
         if (unfollowed = code) && unfollowed >= 300 && unfollowed < 400
           return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: HTTP Error #{unfollowed}: #{HTTP::Status.new(unfollowed).description}")
         end

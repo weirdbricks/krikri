@@ -461,7 +461,9 @@ module Krikri
     # key URLs (keys.openpgp.org, packages.*) redirect at least once, and
     # without redirect following every such key download silently fails.
     private def download_binary(url : String, dest : String) : Nil
-      PluginHelpers::HTTPDownload.download(url, dest)
+      options = PluginHelpers::HTTPDownload::Options.new(
+        follows_308_redirect: PluginHelpers::UrllibRedirect.follows_308_for(@vars))
+      PluginHelpers::HTTPDownload.download(url, dest, options)
     end
 
     # The module stages the key with tempfile.mkstemp(dir=module.tmpdir):

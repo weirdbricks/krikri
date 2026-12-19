@@ -147,6 +147,7 @@ module Krikri
         read_timeout: 30.seconds,
         max_redirects: 5,
         headers: HTTP::Headers{"User-Agent" => "ansible-httpget"},
+        follows_308_redirect: PluginHelpers::UrllibRedirect.follows_308_for(@vars),
       )
     end
 

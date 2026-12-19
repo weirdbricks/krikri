@@ -307,12 +307,7 @@ module Krikri
     end
 
     private def python_version(python : String) : Tuple(Int32, Int32)?
-      io = IO::Memory.new
-      status = Process.run(python, {"-c", "import sys; print(sys.version_info[0], sys.version_info[1])"},
-        output: io, error: Process::Redirect::Close)
-      return nil unless status.success?
-      parts = io.to_s.strip.split
-      {parts[0].to_i, parts[1].to_i} if parts.size == 2
+      Krikri.python_version_of(python)
     end
 
     private def python_full_version(python : String) : String

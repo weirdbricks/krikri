@@ -49,21 +49,9 @@ module Krikri
     # Minor version of the interpreter the target's module would run under:
     # the task's ansible_python_interpreter pin, else discovery's first hit.
     def self.target_python_minor(vars : Hash(String, JSON::Any)?) : Int32
-      python = Krikri.interpreter_from_vars(vars) || Krikri.discovered_target_python
-      return DEFAULT_PYTHON_MINOR unless python
-
-      io = IO::Memory.new
-      status = Process.run(python, {"-c", "import sys; print(sys.version_info[0], sys.version_info[1])"},
-        output: io, error: Process::Redirect::Close)
-      parts = io.to_s.strip.split
-      return DEFAULT_PYTHON_MINOR unless status.success? && parts.size == 2 && parts[0].to_i == 3
-
-      parts[1].to_i
-    rescue
-      # An interpreter that cannot even be spawned (a bogus
-      # ansible_python_interpreter) tells us nothing; keep the modern
-      # stdlib's shape.
-      DEFAULT_PYTHON_MINOR
+      version = Krikri.target_python_version(vars)
+      return DEFAULT_PYTHON_MINOR unless version && version[0] == 3
+      version[1]
     end
 
     private def self.directory_entry?(path : String) : Bool

@@ -6,6 +6,7 @@ require "./socket_connect"
 require "./tls_backend"
 require "./fetch_url_failure"
 require "./cookie_jar"
+require "./urllib_redirect"
 
 module Krikri
   module PluginHelpers
@@ -73,7 +74,11 @@ module Krikri
         # of a response whose Content-Encoding is literally gzip is
         # inflated before the module sees it. Only get_url exposes it as a
         # task option; every other fetch_url caller runs with the default.
-        decompress : Bool = true
+        decompress : Bool = true,
+        # Whether the target's urllib follows HTTP 308 - Python 3.11 added
+        # http_error_308 (see PluginHelpers::UrllibRedirect). Default true
+        # matches the modern stdlib; callers pass follows_308_for(@vars).
+        follows_308_redirect : Bool = true
 
       # What the FINAL response of a redirect-following download looked
       # like: Ansible's get_url derives a directory-dest download's
@@ -733,16 +738,14 @@ module Krikri
           return download_with_info(url, dest, options, redirects_left, auth_attempted: true, cookie_jar: cookie_jar, redirect_visited: visited)
         end
 
-        # urllib's HTTPRedirectHandler follows exactly 301/302/303/307 for
-        # GET; any other 3xx falls through to the default error handler and
-        # raises HTTPError("<code>: <reason>"). 308 is the case that bites:
-        # urllib only learned it in Python 3.11, and the Pythons (<= 3.10)
-        # that run ansible's modules on the benchmark hosts fail the task
-        # with "Request failed", status_code 308 (issues #737 and #656, same
-        # root cause as apt_key's #427, whose download_key_url mirrors this
-        # same set). A non-empty Location does NOT bring a code into the
-        # followed set - only the 30x dispatch table decides that.
-        if redirect_location(response) && (location = response.headers["Location"]?)
+        # A redirect is one urllib's target-Python HTTPRedirectHandler
+        # follows: 301/302/303/307, plus 308 when the target Python is
+        # 3.11+ (issues #737, #656, #427, #3104). Any other 3xx falls
+        # through to the default error handler and raises
+        # HTTPError("<code>: <reason>"). A non-empty Location does NOT
+        # bring an unfollowed code into the set - only the 30x dispatch
+        # table decides that.
+        if redirect_location(response, options.follows_308_redirect) && (location = response.headers["Location"]?)
           target = note_redirect_target(visited, resolve_redirect(uri, location), response)
           close_quietly(client)
           return download_with_info(target, dest, redirect_options(options), redirects_left - 1, cookie_jar: cookie_jar, redirect_visited: visited)
@@ -751,12 +754,12 @@ module Krikri
         nil
       end
 
-      # Whether this response is a redirect urllib follows at all -
-      # the 301/302/303/307 set plus a non-empty Location (see above).
-      private def self.redirect_location(response : HTTP::Client::Response) : Bool
+      # Whether this response is a redirect the target's urllib follows
+      # at all - the followed-code set plus a non-empty Location.
+      private def self.redirect_location(response : HTTP::Client::Response, follows_308 : Bool) : Bool
         location = response.headers["Location"]?
         return false unless location
-        {301, 302, 303, 307}.includes?(response.status_code) && !location.empty?
+        UrllibRedirect.follows_code?(response.status_code, follows_308) && !location.empty?
       end
 
       # urllib's loop detector, recorded as each redirect target is

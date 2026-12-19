@@ -1267,6 +1267,7 @@ module Krikri
         # GzipDecodedReader, i.e. ONLY the response side - the request
         # always asks for identity, like urllib.
         decompress: true?(@params["decompress"]?, default: true),
+        follows_308_redirect: PluginHelpers::UrllibRedirect.follows_308_for(@vars),
         # urllib's ProxyHandler: fetch_url sends every request through the
         # http_proxy/https_proxy env vars of the MODULE process (the task's
         # environment: overlay over the target's own environment) unless
@@ -1355,23 +1356,10 @@ module Krikri
     # 22.04 / python 3.10 reported ok under Ansible, changed under
     # krikri, which kept HEAD across the hop.
     private def redirected_head_is_get? : Bool
-      python = Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python
-      return false unless python
+      version = Krikri.target_python_version(@vars)
+      return false unless version
 
-      io = IO::Memory.new
-      status = Process.run(python, {"-c", "import sys; print(sys.version_info[0], sys.version_info[1])"},
-        output: io, error: Process::Redirect::Close)
-      return false unless status.success?
-
-      parts = io.to_s.strip.split
-      return false unless parts.size == 2
-
-      {parts[0].to_i, parts[1].to_i} < {3, 13}
-    rescue
-      # An interpreter that cannot even be spawned (a bogus
-      # ansible_python_interpreter) tells us nothing; keep the modern
-      # stdlib's HEAD across the hop.
-      false
+      version < {3, 13}
     end
 
     # http.client.putheader rejects a name whose first char is ':' or
