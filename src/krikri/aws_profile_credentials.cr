@@ -3,6 +3,7 @@ require "openssl"
 require "http/client"
 require "uri"
 require "./shell"
+require "./plugin_helpers/tls_backend"
 
 module Krikri
   # AWS shared config/credentials-file profile resolution for the natively
@@ -239,7 +240,7 @@ module Krikri
       uri.query = URI::Params.encode({"account_id" => account_id, "role_name" => role_name})
       headers = HTTP::Headers{"x-amz-sso_bearer_token" => token}
       begin
-        response = HTTP::Client.new(uri).get(uri.request_target, headers: headers)
+        response = TLSBackend.client(uri).get(uri.request_target, headers: headers)
       rescue ex : Socket::Error | IO::Error | URI::Error
         raise Error.new("Failed to retrieve secret: Could not connect to the endpoint URL: " \
                         "\"#{uri}\" (#{ex.message})")

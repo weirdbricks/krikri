@@ -7,6 +7,7 @@ require "openssl"
 require "file_utils"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/authorized_keys_file"
+require "../src/krikri/plugin_helpers/tls_backend"
 
 module Krikri
   # Authorized_key plugin - manages a public key in a user's
@@ -265,15 +266,14 @@ module Krikri
       end
 
       validate = @params["validate_certs"]?.nil? || true?(@params["validate_certs"]?)
-      ctx = OpenSSL::SSL::Context::Client.new
-      ctx.verify_mode = validate ? OpenSSL::SSL::VerifyMode::PEER : OpenSSL::SSL::VerifyMode::NONE
-      response = HTTP::Client.get(url, tls: url.starts_with?("https://") ? ctx : nil)
+      ctx = url.starts_with?("https://") ? TLSBackend.configure(TLSBackend.new_context, verify_tls: validate) : nil
+      response = HTTP::Client.get(url, tls: ctx || false)
       unless response.success?
         @fetch_error = "Failed to fetch #{url}: HTTP #{response.status_code}"
         return nil
       end
       response.body
-    rescue e : Socket::Error | IO::Error | OpenSSL::SSL::Error
+    rescue e : Socket::Error | IO::Error | TLSBackend::Error
       @fetch_error = "Failed to fetch #{url}: #{e.message}"
       nil
     end

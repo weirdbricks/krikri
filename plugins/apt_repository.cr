@@ -11,6 +11,7 @@ require "../src/krikri/plugin_helpers/apt_locale"
 require "../src/krikri/plugin_helpers/apt_ppa"
 require "../src/krikri/plugin_helpers/python_lib_gate"
 require "../src/krikri/plugin_helpers/run_command_failure"
+require "../src/krikri/plugin_helpers/tls_backend"
 
 module Krikri
   # Apt_repository plugin - adds/removes a Debian/Ubuntu APT source line.
@@ -1053,7 +1054,7 @@ module Krikri
 
     private def fetch_ppa_signing_key(ppa : PluginHelpers::AptPpa::Info) : String
       uri = URI.parse(ppa_api_url(ppa))
-      client = HTTP::Client.new(uri)
+      client = TLSBackend.client(uri)
       client.connect_timeout = 10.seconds
       client.read_timeout = 10.seconds
 

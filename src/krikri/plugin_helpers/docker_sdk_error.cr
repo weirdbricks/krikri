@@ -1,6 +1,7 @@
 require "krikri-docker"
 require "http/client"
 require "json"
+require "./tls_backend"
 
 module Krikri
   module PluginHelpers
@@ -96,7 +97,7 @@ module Krikri
         docker_host = params["docker_host"]? || env_fallback(params, "DOCKER_HOST") || ENV["DOCKER_HOST"]?
         return "http+docker://localhost" unless tcp_docker_host?(docker_host)
 
-        "#{client.tls? ? "https" : "http"}://#{client.host}:#{client.port}"
+        "#{TLSBackend.using_tls?(client) ? "https" : "http"}://#{client.host}:#{client.port}"
       end
 
       private def self.env_fallback(params : Hash(String, String), key : String) : String?

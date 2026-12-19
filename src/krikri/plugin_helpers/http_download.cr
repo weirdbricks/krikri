@@ -3,6 +3,7 @@ require "uri"
 require "base64"
 require "compress/gzip"
 require "./socket_connect"
+require "./tls_backend"
 require "./fetch_url_failure"
 require "./cookie_jar"
 
@@ -417,7 +418,7 @@ module Krikri
           text = SocketConnect.urlopen_error_text(uri, ex) ||
                  "<urlopen error #{ex.message || ex.class.name}>"
           FetchError.new(FetchError::Kind::UrlError, "Request failed: #{text}")
-        when OpenSSL::SSL::Error
+        when TLSBackend::Error
           # Every certificate rejection is a URLError carrying CPython's
           # ssl-module text in real Ansible
           # ("<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate
@@ -427,7 +428,7 @@ module Krikri
           # which names neither the failure's cause nor Python's shape. The
           # trailing _ssl.c line number is CPython's own, so it is pinned to
           # the one the benchmark hosts run.
-          reason = certificate_verify_reason(uri)
+          reason = TLSBackend.certificate_verify_reason(uri)
           raise ex unless reason
 
           FetchError.new(FetchError::Kind::UrlError, "Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>")
@@ -541,7 +542,7 @@ module Krikri
           connect_tunnel(socket, origin_host, origin_port, proxy, options.read_timeout)
           # Same SNI + trailing-dot strip the stdlib client applies on its
           # own direct connect.
-          io : IO = OpenSSL::SSL::Socket::Client.new(socket, context: tls_context(options), sync_close: true, hostname: origin_host.rchop('.'))
+          io : IO = TLSBackend.wrap_tls_socket(socket, tls_context(options), origin_host.rchop('.'))
         else
           io = socket
         end
@@ -558,32 +559,23 @@ module Krikri
 
       # The TLS context a tunneled https request runs over, carrying the
       # same customization build_client applies on a direct connect.
-      private def self.tls_context(options : Options) : OpenSSL::SSL::Context::Client
-        tls = OpenSSL::SSL::Context::Client.new
-        allow_server_renegotiation(tls)
-        tls.verify_mode = OpenSSL::SSL::VerifyMode::NONE unless options.verify_tls
-        if cert = options.client_cert
-          tls.certificate_chain = cert
-        end
-        if key = options.client_key
-          tls.private_key = key
-        end
-        if ciphers = options.ciphers
-          tls.ciphers = ciphers
-        end
-        tls
-      end
-
-      # Real fetch_url runs every request through urllib, whose
-      # ssl.create_default_context() leaves server-requested renegotiation
-      # enabled. Crystal's own client context sets SSL_OP_NO_RENEGOTIATION,
-      # which makes the client abort the connection with a fatal alert as
-      # soon as the server asks for one - and subgit.com's Apache/mod_ssl
-      # sends a HelloRequest on every connection (issue #2444: real
-      # ansible's get_url downloaded subgit-3.3.18.zip while krikri's tore
-      # the connection down before the response and failed the task).
-      private def self.allow_server_renegotiation(tls : OpenSSL::SSL::Context::Client) : Nil
-        tls.remove_options(OpenSSL::SSL::Options::NO_RENEGOTIATION)
+      private def self.tls_context(options : Options) : TLSBackend::Context
+        TLSBackend.configure(
+          TLSBackend.new_context,
+          verify_tls: options.verify_tls,
+          client_cert: options.client_cert,
+          client_key: options.client_key,
+          ciphers: options.ciphers,
+          # Real fetch_url runs every request through urllib, whose
+          # ssl.create_default_context() leaves server-requested renegotiation
+          # enabled. Crystal's OpenSSL client context sets
+          # SSL_OP_NO_RENEGOTIATION, which makes the client abort the
+          # connection with a fatal alert as soon as the server asks for one -
+          # and subgit.com's Apache/mod_ssl sends a HelloRequest on every
+          # connection (issue #2444). Beryl has no TLS 1.2 renegotiation to
+          # allow, so the option is a no-op there.
+          allow_server_renegotiation: true,
+        )
       end
 
       # The absolute-form request target a plain-http request needs when
@@ -717,66 +709,6 @@ module Krikri
           end
           io << quote
         end
-      end
-
-      # X509_V_OK: the store verified the chain, so a handshake that failed
-      # anyway did so outside certificate verification - Crystal's own
-      # wording is the honest one there.
-      X509_V_OK = 0
-
-      private def self.certificate_verify_reason(uri : URI) : String?
-        host = uri.host
-        return nil unless host
-
-        context = OpenSSL::SSL::Context::Client.new
-        ssl = LibSSL.ssl_new(context)
-        return nil unless ssl
-
-        tcp = TCPSocket.new(host, uri.port || 443)
-        begin
-          bio = OpenSSL::BIO.new(tcp)
-          LibSSL.ssl_set_bio(ssl, bio.to_unsafe, bio.to_unsafe)
-          # Without SNI the server may pick a different certificate, and the
-          # chain check would then fail where urllib's succeeds.
-          LibSSL.ssl_ctrl(
-            ssl,
-            LibSSL::SSLCtrl::SET_TLSEXT_HOSTNAME,
-            LibSSL::TLSExt::NAMETYPE_host_name,
-            host.to_unsafe.as(Pointer(Void)),
-          )
-          if LibSSL.ssl_connect(ssl) != 1
-            # The chain check ITSELF rejected the certificate. The store's
-            # verdict survives the failed handshake, and libcrypto's text for
-            # that code is word-for-word what Python prints.
-            code = LibSSL.ssl_get_verify_result(ssl)
-            return nil if code == X509_V_OK
-            text = LibCrypto.x509_verify_cert_error_string(code)
-            return text ? String.new(text) : nil
-          end
-          # A verified chain leaves only the name able to be wrong, and
-          # Python words an IP-literal mismatch differently ("IP address
-          # mismatch, ..."), so those keep Crystal's own text.
-          return nil if ::Socket::IPAddress.valid?(host)
-
-          cert = LibSSL.ssl_get_peer_certificate(ssl)
-          return nil unless cert
-
-          result = OpenSSL::SSL::HostnameValidation.validate_hostname(host, cert)
-          begin
-            return nil if result == OpenSSL::SSL::HostnameValidation::Result::MatchFound
-            "Hostname mismatch, certificate is not valid for '#{host}'."
-          ensure
-            LibCrypto.x509_free(cert)
-          end
-        ensure
-          # SSL_set_bio transfers the BIO to the SSL object, so SSL_free is
-          # what disposes of it (as in Socket#finalize); the TCP socket is
-          # this code's own sync_close equivalent.
-          LibSSL.ssl_free(ssl)
-          tcp.close rescue nil
-        end
-      rescue
-        nil
       end
 
       # The 401-challenge retry and the redirect hop, both of which re-run
@@ -1030,32 +962,10 @@ module Krikri
       end
 
       def self.build_client(uri : URI, options : Options) : HTTP::Client
-        client = HTTP::Client.new(uri)
+        context = uri.scheme.try(&.downcase) == "https" ? tls_context(options) : nil
+        client = HTTP::Client.new(uri, tls: context)
         client.connect_timeout = options.connect_timeout
         client.read_timeout = options.read_timeout
-
-        if !options.verify_tls && (tls = client.tls?)
-          tls.verify_mode = OpenSSL::SSL::VerifyMode::NONE
-        end
-
-        # TLS context customization: client_cert/client_key (client-side
-        # certificate auth - the key may be bundled in the cert file, in
-        # which case client_key is simply absent and OpenSSL reads both
-        # from the one file) and ciphers (real get_url/uri pass the
-        # OpenSSL cipher-list string the same way). No-op on plain HTTP.
-        if tls = client.tls?
-          allow_server_renegotiation(tls)
-          if cert = options.client_cert
-            tls.certificate_chain = cert
-          end
-          if key = options.client_key
-            tls.private_key = key
-          end
-          if ciphers = options.ciphers
-            tls.ciphers = ciphers
-          end
-        end
-
         client
       end
 
@@ -1064,15 +974,4 @@ module Krikri
       end
     end
   end
-end
-
-# Crystal's own OpenSSL bindings stop short of the two calls that turn a
-# failed handshake into the reason Python's ssl module reports: the store's
-# X509_V_ERR_* verdict for the rejected chain, and libcrypto's text for it.
-lib LibSSL
-  fun ssl_get_verify_result = SSL_get_verify_result(handle : SSL) : LibC::Long
-end
-
-lib LibCrypto
-  fun x509_verify_cert_error_string = X509_verify_cert_error_string(code : LibC::Long) : UInt8*
 end

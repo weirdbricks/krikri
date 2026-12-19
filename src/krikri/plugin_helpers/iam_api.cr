@@ -4,6 +4,7 @@ require "uri"
 require "krikri-xml"
 require "krikri-aws-signer"
 require "./ec2_api"
+require "./tls_backend"
 
 module Krikri
   module PluginHelpers
@@ -116,7 +117,7 @@ module Krikri
         signer = KrikriAwsSigner::Signer.new("iam", SIGNING_REGION, credentials.access_key, credentials.secret_key, credentials.session_token)
         signer.sign(request)
 
-        response = HTTP::Client.post("https://#{IAM_ENDPOINT}/", headers: request.headers, body: body)
+        response = TLSBackend.post("https://#{IAM_ENDPOINT}/", headers: request.headers, body: body)
         response.body
       end
     end

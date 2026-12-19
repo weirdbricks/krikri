@@ -2,7 +2,7 @@
 
 **A single-binary automation tool that runs Ansible playbooks - written in Crystal**
 
-[![Version](https://img.shields.io/badge/version-0.9.3957-blue)](https://github.com/weirdbricks/krikri)
+[![Version](https://img.shields.io/badge/version-0.9.3970-blue)](https://github.com/weirdbricks/krikri)
 [![Compatibility](https://img.shields.io/badge/ansible--core-2.21.6-brightgreen)](#-what-is-krikri)
 [![Language](https://img.shields.io/badge/language-Crystal-black)](https://crystal-lang.org)
 [![Homebrew](https://img.shields.io/badge/homebrew-tap-blue)](#install-via-homebrew-macoslinux-prebuilt-binaries)
@@ -173,6 +173,12 @@ shards install
 
 The binaries are written to `./bin/` - add that directory to your `PATH` (or
 prefix the commands below with `./bin/`).
+
+HTTP TLS uses OpenSSL by default on stock Crystal 1.22. The Crimson Knight
+Crystal fork (`v1.22.3-incremental-11`) defaults to its Beryl TLS backend:
+build it with `CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"
+./build.sh`, or pass `./build.sh --openssl` to keep OpenSSL on the fork.
+`./build.sh --beryl` forces Beryl on a fork build and fails clearly on stock.
 
 ### Example playbook
 

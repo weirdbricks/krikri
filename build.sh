@@ -33,6 +33,7 @@ STATIC_PODMAN=false
 # src/krikri/differential_fuzz/); nothing shipped links it, so it is
 # opt-in via --differential-fuzz rather than built on every ./build.sh.
 BUILD_FUZZ=false
+TLS_BACKEND_FLAG=""
 
 # Stamp file recording what the binaries in $OUTPUT_DIR were last built
 # as (build mode + static/dynamic linkage + crystal version) - see the
@@ -60,14 +61,16 @@ stamp_flavor() {
     sed -n 's/^flavor=//p' "$STAMP_FILE" 2>/dev/null
 }
 
-# write_stamp: record the flavor this run leaves bin/ in. Called only
-# on fully successful builds (and for the no-stamp backfill) - every
-# failure path exits before it, so a partially rebuilt bin/ never
-# poisons the stamp.
+# write_stamp: record the flavor and compile-time flag selection this
+# run leaves bin/ in. Called only on fully successful builds (and for
+# the no-stamp backfill) - every failure path exits before it, so a
+# partially rebuilt bin/ never poisons the stamp.
 write_stamp() {
     {
         echo "flavor=$REQUESTED_FLAVOR"
         echo "crystal=$CRYSTAL_VERSION_TAG"
+        echo "tls=${TLS_BACKEND_FLAG:-default}"
+        echo "extra=${CRYSTAL_EXTRA_FLAGS:-}"
     } > "$STAMP_FILE"
 }
 
@@ -117,6 +120,22 @@ while [[ $# -gt 0 ]]; do
             BUILD_FUZZ=true
             shift
             ;;
+        --beryl)
+            if [ -n "$TLS_BACKEND_FLAG" ] && [ "$TLS_BACKEND_FLAG" != "-Duse_beryl" ]; then
+                echo -e "${RED}--beryl and --openssl are mutually exclusive${NC}"
+                exit 1
+            fi
+            TLS_BACKEND_FLAG="-Duse_beryl"
+            shift
+            ;;
+        --openssl)
+            if [ -n "$TLS_BACKEND_FLAG" ] && [ "$TLS_BACKEND_FLAG" != "-Duse_openssl" ]; then
+                echo -e "${RED}--beryl and --openssl are mutually exclusive${NC}"
+                exit 1
+            fi
+            TLS_BACKEND_FLAG="-Duse_openssl"
+            shift
+            ;;
         --no-differential-fuzz)
             # Kept for compatibility with existing scripts/notes: the
             # tool is already off by default.
@@ -163,6 +182,10 @@ while [[ $# -gt 0 ]]; do
             echo "             at ~/.cache/krikri-static mounted at /cache), installing the"
             echo "             Alpine static libs above first. Implies --release --static,"
             echo "             and adds --force when the stamp says bin/ isn't static."
+            echo "  --beryl    Build with the Crimson Knight fork's Beryl TLS backend"
+            echo "             (-Duse_beryl; default on that fork, invalid on stock)"
+            echo "  --openssl  Build with OpenSSL TLS (-Duse_openssl; default on stock,"
+            echo "             also selects OpenSSL on a fork build)"
             echo "  --differential-fuzz  Also build bin/differential_fuzz, the dev-only"
             echo "             differential sweep tool for the two Jinja evaluators (off by"
             echo "             default; no shipped binary links it). Its fixed-seed slice"
@@ -171,6 +194,8 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Environment:"
             echo "  BUILD_PARALLELISM  Max concurrent crystal builds (default: min(nproc, 8))"
+            echo "  CRYSTAL_EXTRA_FLAGS  Extra compiler flags appended to every crystal build"
+            echo "                     (e.g. -Duse_pcre2 -Duse_libyaml -Duse_iconv for the fork)"
             echo "  CRYSTAL_CACHE_DIR  Base dir for the per-target compiler caches"
             echo "                     (default: .crystal-build-cache in the repo; set it"
             echo "                     to keep container-build caches out of the repo)"
@@ -256,6 +281,7 @@ if [ "$STATIC_PODMAN" = true ]; then
     # wrongly call them up to date - pass --force so everything is
     # relinked statically.
     INNER_ARGS="--release --static"
+    [ -n "$TLS_BACKEND_FLAG" ] && INNER_ARGS="$INNER_ARGS $TLS_BACKEND_FLAG"
     if [ "$FORCE" = true ] \
         || [ "$(stamp_flavor)" != "release-static" ] \
         || { [ "$(binary_linkage "$OUTPUT_DIR/krikri-playbook")" = "no" ]; }; then
@@ -275,7 +301,7 @@ if [ "$STATIC_PODMAN" = true ]; then
     # is told it is held. fd 9 stays open across exec, so the lock lasts as
     # long as podman does.
     take_compile_lock
-    PODMAN_CMD=(podman run --rm -v "$PWD":/work:Z -w /work -v "$STATIC_CACHE_DIR":/cache -e CRYSTAL_CACHE_DIR=/cache -e KRIKRI_COMPILE_LOCK_HELD=1 "$PODMAN_IMAGE" sh -c "$CONTAINER_SH")
+    PODMAN_CMD=(podman run --rm -v "$PWD":/work:Z -w /work -v "$STATIC_CACHE_DIR":/cache -e CRYSTAL_CACHE_DIR=/cache -e KRIKRI_COMPILE_LOCK_HELD=1 -e CRYSTAL_EXTRA_FLAGS "$PODMAN_IMAGE" sh -c "$CONTAINER_SH")
     echo -e "${BLUE}🐳 Running:${NC} ${PODMAN_CMD[*]}"
     exec "${PODMAN_CMD[@]}"
 fi
@@ -384,6 +410,14 @@ if [ "$STATIC" = true ]; then
     BUILD_FLAGS="$BUILD_FLAGS --static"
     echo -e "${BLUE}🔗 Static linking enabled (--static)${NC}"
 fi
+if [ -n "$TLS_BACKEND_FLAG" ]; then
+    BUILD_FLAGS="$BUILD_FLAGS $TLS_BACKEND_FLAG"
+    echo -e "${BLUE}🔒 TLS backend: $TLS_BACKEND_FLAG${NC}"
+fi
+if [ -n "${CRYSTAL_EXTRA_FLAGS:-}" ]; then
+    BUILD_FLAGS="$BUILD_FLAGS $CRYSTAL_EXTRA_FLAGS"
+    echo -e "${BLUE}⚙️  Extra Crystal flags: $CRYSTAL_EXTRA_FLAGS${NC}"
+fi
 echo ""
 
 # Symbol-version compat shim (dynamic Linux builds only): a binary
@@ -455,7 +489,11 @@ fi
 # under; unset, the repo-local $CACHE_ROOT is used as before.
 CRYSTAL_VERSION_TAG=$(crystal --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
 CACHE_PARENT="${CRYSTAL_CACHE_DIR:-$CACHE_ROOT}"
-CACHE_DIR_ROOT="$CACHE_PARENT/$BUILD_MODE${STATIC:+-static}${CRYSTAL_VERSION_TAG:+-crystal-$CRYSTAL_VERSION_TAG}"
+FLAGS_TAG=""
+if [ -n "$TLS_BACKEND_FLAG" ] || [ -n "${CRYSTAL_EXTRA_FLAGS:-}" ]; then
+    FLAGS_TAG="-flags-$(printf '%s|%s' "$TLS_BACKEND_FLAG" "${CRYSTAL_EXTRA_FLAGS:-}" | cksum | awk '{print $1}')"
+fi
+CACHE_DIR_ROOT="$CACHE_PARENT/$BUILD_MODE${STATIC:+-static}${CRYSTAL_VERSION_TAG:+-crystal-$CRYSTAL_VERSION_TAG}$FLAGS_TAG"
 mkdir -p "$CACHE_DIR_ROOT"
 
 # Shared scratch dir for the whole run: per-build failure output is
@@ -624,9 +662,19 @@ elif [ ! -f "$STAMP_FILE" ]; then
     # written on a fully successful build.
 else
     stamp=$(stamp_flavor)
+    stamp_tls=$(sed -n 's/^tls=//p' "$STAMP_FILE" 2>/dev/null)
+    stamp_extra=$(sed -n 's/^extra=//p' "$STAMP_FILE" 2>/dev/null)
+    requested_tls="${TLS_BACKEND_FLAG:-default}"
+    requested_extra="${CRYSTAL_EXTRA_FLAGS:-}"
     if [ "$stamp" != "$REQUESTED_FLAVOR" ]; then
         FORCE_ALL=true
         REBUILD_REASON="bin/ was built as '$stamp', '$REQUESTED_FLAVOR' requested"
+    elif [ "${stamp_tls:-default}" != "$requested_tls" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="bin/ was built with TLS '${stamp_tls:-default}', '$requested_tls' requested"
+    elif [ "${stamp_extra:-}" != "$requested_extra" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="bin/ was built with CRYSTAL_EXTRA_FLAGS='${stamp_extra:-}', '$requested_extra' requested"
     else
         linkage=$(binary_linkage "$MAIN_BINARY")
         if [ -n "$linkage" ] && [ "$linkage" != "$WANT_STATIC_LINKAGE" ]; then

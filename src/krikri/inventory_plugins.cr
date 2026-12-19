@@ -3,6 +3,7 @@ require "json"
 require "krikri-xml"
 require "http/client"
 require "uri"
+require "./plugin_helpers/tls_backend"
 require "krikri-aws-signer"
 require "./vault"
 require "./host"
@@ -172,7 +173,7 @@ module Krikri
       signer = KrikriAwsSigner::Signer.new("ec2", region, access_key, secret_key, session_token)
       signer.sign(request)
 
-      response = HTTP::Client.new(host, tls: true).exec(request)
+      response = TLSBackend.tls_client(host).exec(request)
       unless response.status.success?
         raise "aws_ec2 inventory: DescribeInstances in #{region} failed: HTTP #{response.status.code}: #{response.body[0, 500]}"
       end
