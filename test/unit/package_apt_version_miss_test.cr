@@ -29,6 +29,25 @@ private def with_failing_apt_get_shim(stderr : String, update_ok : Bool = false,
   script = update_ok ? "if [ \"$1\" = \"update\" ]; then exit 0; fi\ncat <<'KRIKRI_FAKE_APT_EOF' >&2\n#{stderr}KRIKRI_FAKE_APT_EOF\nexit 100\n" : "cat <<'KRIKRI_FAKE_APT_EOF' >&2\n#{stderr}KRIKRI_FAKE_APT_EOF\nexit 100\n"
   File.write("#{shim_dir}/apt-get", script)
   File.chmod("#{shim_dir}/apt-get", 0o755)
+  # The scenario is a KNOWN name whose pinned version has no candidate
+  # (the live shapes were figlet=0.0.1*/docker-ce=17.06*): apt.py's
+  # cache[name] lookup answers for those, so the verdict is install()'s
+  # own "no available installation candidate" - not package_status()'s
+  # "No package matching", which is what a name the cache has never had
+  # gets. The stub cache therefore carries the fabricated name with a
+  # version table nothing matches (issue #3107's pre-apt-get resolution
+  # asks the cache first).
+  File.write("#{shim_dir}/apt-cache", <<-SH)
+    #!/bin/sh
+    cat <<'KRIKRI_FAKE_APT_EOF'
+    krikri-pkg-573:
+      Installed: (none)
+      Candidate: 1.0-1
+      Version table:
+         1.0-1 500
+    KRIKRI_FAKE_APT_EOF
+    SH
+  File.chmod("#{shim_dir}/apt-cache", 0o755)
   PluginSpecHelper::ENV_MUTEX.synchronize do
     old_path = ENV["PATH"]?
     ENV["PATH"] = "#{shim_dir}:#{old_path}"
