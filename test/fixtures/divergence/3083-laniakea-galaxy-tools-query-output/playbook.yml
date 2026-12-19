@@ -1,0 +1,22 @@
+---
+# laniakea.galaxy_tools tasks/create_bootstrap_user.yml:7-19; only the play
+# wrapper is adapted to run against localhost.
+- hosts: testhost
+  connection: local
+  gather_facts: false
+  vars:
+    GALAXY_ADMIN_API_KEY: changeit
+  tasks:
+    - name: Query database for user API_KEY
+      become: true
+      become_user: postgres
+      postgresql_query:
+        db: galaxy
+        login_user: postgres
+        query: SELECT exists (SELECT key FROM api_keys WHERE '"{{ GALAXY_ADMIN_API_KEY }}"' LIKE '%' || key || '%');
+      register: result
+      ignore_errors: yes
+
+    - name: Check query output
+      debug:
+        msg: '{{ result }}'

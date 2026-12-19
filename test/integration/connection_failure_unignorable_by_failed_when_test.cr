@@ -48,4 +48,32 @@ describe "a become/connection failure is unignorable by failed_when:" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  it "hides the internal connection-failure marker from a registered result" do
+    playbook = File.tempname("connection-failure-register", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: become a nonexistent user
+            command: whoami
+            become: true
+            become_user: nonexistent_user_xyz_12345
+            ignore_errors: yes
+            register: result
+          - name: show the registered result
+            debug:
+              msg: '{{ result }}'
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(true)
+    output.to_s.must_include(%("failed": true))
+    output.to_s.wont_include("_connection_failure")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end

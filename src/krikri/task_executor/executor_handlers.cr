@@ -705,7 +705,7 @@ module Krikri
         # loop bindings).
         if Krikri::Oneline.enabled?
           entry = result.as_h.dup
-          entry.reject! { |key, _| key.starts_with?("_ansible_") }
+          strip_private_result_keys(entry)
           entry[loop_var || "item"] = item unless item.raw.nil?
           entry["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
           if index_var

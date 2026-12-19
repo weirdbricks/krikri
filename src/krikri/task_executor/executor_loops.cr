@@ -3783,8 +3783,8 @@ module Krikri
       backfill_failure_exception(result_hash, suppress: result_hash.has_key?("_ansible_no_exception_backfill"))
       # Same private-key strip register_result does - a looped task's
       # per-item results land in the registered aggregate, and
-      # Ansible never exposes `_ansible_*` keys there.
-      result_hash.reject! { |key, _| key.starts_with?("_ansible_") }
+      # Ansible never exposes these controller/transport keys there.
+      strip_private_result_keys(result_hash)
       # Ansible's as_result_dict derives stdout_lines/stderr_lines for
       # every result carrying stdout/stderr, per ITEM as well as solo (a
       # looped pause item registers `..., user_input, stdout_lines,

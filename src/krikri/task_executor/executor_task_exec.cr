@@ -5853,15 +5853,24 @@ module Krikri
       @hv_generation += 1
     end
 
+    # Keys krikri rides on a live result for its own control flow but Ansible
+    # exposes nowhere: `_ansible_*` controller markers and the transport's
+    # `_connection_failure` flag (issue #3083: a debug: of a failed become
+    # task's registered result printed it).
+    private def strip_private_result_keys(hash : Hash(String, JSON::Any)) : Nil
+      hash.reject! { |key, _| key.starts_with?("_ansible_") || key == "_connection_failure" }
+    end
+
     # A task result as the play gets to see it, through register: and
     # through rescue:'s ansible_failed_result alike (both are ansible's
     # one exported form of the result).
     private def exported_result(result : JSON::Any) : JSON::Any
-      # Strip private `_ansible_*` result keys before register: -
-      # Ansible never lets them through (live-verified: assert:'s own
-      # `_ansible_verbose_always` is absent from the registered var), and
-      # the assert plugins' `_ansible_quiet` display marker is likewise
-      # controller-internal, not part of the registered shape.
+      # Strip private result keys before register: - Ansible never lets
+      # them through (live-verified: assert:'s own `_ansible_verbose_always`
+      # is absent from the registered var), and the assert plugins'
+      # `_ansible_quiet` display marker is likewise controller-internal, not
+      # part of the registered shape; `_connection_failure` is krikri's own
+      # transport flag with no Ansible counterpart.
       #
       # `invocation` is stripped here too, when the 2.21 INJECT_INVOCATION
       # setting is off (its default): ansible-core's strategy plugin
@@ -5889,7 +5898,7 @@ module Krikri
       # which the generic field-lead restack would scramble (the
       # started/stdout block would sink behind the tail) - the plugin
       # marks exactly those results to keep their wire order.
-      result_hash.reject! { |key, _| key.starts_with?("_ansible_") }
+      strip_private_result_keys(result_hash)
       # Backstop for the module-exception projection: any result that
       # reached register: without passing normalize_module_result (a
       # python action plugin's returned dict, a loop aggregate built in
