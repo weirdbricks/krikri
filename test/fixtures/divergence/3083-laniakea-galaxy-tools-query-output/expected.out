@@ -1,0 +1,28 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Query database for user API_KEY] *****************************************
+[ERROR]: Task failed: Failed to change ownership of the temporary files Ansible (via chmod nor setfacl) needs to create despite connecting as a privileged user. Unprivileged become user would be unable to read the file.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     GALAXY_ADMIN_API_KEY: changeit
+ 9   tasks:
+10     - name: Query database for user API_KEY
+         ^ column 7
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Task failed: Failed to change ownership of the temporary files Ansible (via chmod nor setfacl) needs to create despite connecting as a privileged user. Unprivileged become user would be unable to read the file."}
+...ignoring
+
+TASK [Check query output] ******************************************************
+ok: [testhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Task failed: Failed to change ownership of the temporary files Ansible (via chmod nor setfacl) needs to create despite connecting as a privileged user. Unprivileged become user would be unable to read the file."
+    }
+}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

@@ -2432,7 +2432,7 @@ module Krikri
     private def include_vars_item_entry(result : JSON::Any, task : Task, item : JSON::Any, loop_index : Int32) : JSON::Any
       entry = result.as_h?.try(&.dup) || Hash(String, JSON::Any).new
       backfill_failure_exception(entry, suppress: entry.has_key?("_ansible_no_exception_backfill"))
-      entry.reject! { |key, _| key.starts_with?("_ansible_") }
+      strip_private_result_keys(entry)
       append_loop_item_bindings(task, entry, item, loop_index)
       JSON::Any.new(entry)
     end
