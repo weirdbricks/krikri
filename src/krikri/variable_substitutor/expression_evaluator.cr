@@ -153,6 +153,13 @@ module Krikri
         delegate_to_jinja { jinja_renderer.evaluate_value_typed!(expr) }
       end
 
+      # #evaluate_structured_typed keeping an undefined result as its engine
+      # value, so a stored variable template that bottoms out at an unset
+      # name is told apart from a genuine None (see whole_span_evaluation).
+      def evaluate_structured_with_undefined(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        delegate_to_jinja { jinja_renderer.evaluate_value_with_undefined_typed!(expr) }
+      end
+
       # #evaluate_structured_typed for a stored variable value: a false
       # else-less inline conditional comes back as its engine value instead
       # of nil, so the variable keeps Jinja's Undefined (issue #2889).

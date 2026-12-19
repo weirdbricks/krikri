@@ -154,7 +154,7 @@ module Krikri
         if (boxed = boxed_cell.first?)
           return boxed
         end
-        KrikriJinja.from_json_any(prepared)
+        JinjaRenderer.engine_value_from_json(prepared)
       end
 
       # The subscript paths a container is first prepared through, or nil

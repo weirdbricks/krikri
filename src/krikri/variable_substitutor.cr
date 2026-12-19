@@ -1572,10 +1572,31 @@ module Krikri
     nil
   end
 
+  # The innermost missing-name message of a plain chain whose terminal
+  # member the lazy container walk deferred (see JinjaRenderer
+  # #mark_deferred_undefined_leaf), or nil when the chain does not land
+  # on one.
+  private def self.deferred_leaf_chain_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+    return nil unless VarSubstitutor.deferred_leaf_scope_active?
+    text = expr.strip
+    return nil unless text.matches?(/\A[A-Za-z_][A-Za-z0-9_.\[\]"']*\z/)
+    value = VariableSubstitutor::VariableLookup.new(vars).resolve(text)
+    raw = value.try(&.as_s?)
+    raw ? VarSubstitutor.deferred_leaf_message(raw) : nil
+  rescue
+    nil
+  end
+
   # The full strict-undefined error message for a failed lookup: a
   # dict-subscript miss on a resolvable chain gets Ansible's
   # attribute-error wording, everything else the classic "'x' is undefined".
   def self.strict_undefined_message(expr : String, vars : Hash(String, JSON::Any)) : String
+    # A chain that lands on a DEFERRED container member reports the leaf's
+    # own missing-name message (its template bottoms out there), not the
+    # root variable the chain merely resolved through (issue #3075).
+    if message = deferred_leaf_chain_message(expr, vars)
+      return message
+    end
     # A subscript whose KEY names an unset variable fails while that key
     # sub-expression renders, before the subscript itself happens, so real
     # names the KEY's variable rather than the chain's root (which resolved
@@ -2574,7 +2595,7 @@ module Krikri
     # One memoized whole-span evaluation: the JSON form every caller stores,
     # plus the engine's own value when the JSON form cannot carry its Python
     # type (see Rerender.whole_span_typed).
-    record SpanEvaluation, json : JSON::Any, boxed : KrikriJinja::AnyValue?
+    record SpanEvaluation, json : JSON::Any, boxed : KrikriJinja::AnyValue?, undefined : Bool = false
 
     module Rerender
       # Process-wide, not per-instance: every recursion level constructs
@@ -2792,7 +2813,16 @@ module Krikri
       # double), and a strict-undefined failure still fires from the
       # fallback's own strict substitute.
       def self.whole_span_structured(vars : Hash(String, JSON::Any), raw : String) : JSON::Any?
-        whole_span_evaluation(vars, raw).try(&.json)
+        evaluation = whole_span_evaluation(vars, raw) || return nil
+        return nil if evaluation.undefined
+        return nil if evaluation.boxed.try(&.raw).is_a?(KrikriJinja::CondExprUndefined)
+        evaluation.json
+      end
+
+      # The whole-span verdict probe's view (see unresolvable_template_verdict?):
+      # the same memoized evaluation, with the undefined marker intact.
+      def self.whole_span_result(vars : Hash(String, JSON::Any), raw : String) : SpanEvaluation?
+        whole_span_evaluation(vars, raw)
       end
 
       # #whole_span_structured plus the engine's own value when the JSON
@@ -2828,7 +2858,7 @@ module Krikri
           typed = if preserve_cond_undefined
                     ExpressionEvaluator.new(vars).evaluate_structured_typed_preserving_cond_undefined(inner_expr)
                   else
-                    ExpressionEvaluator.new(vars).evaluate_structured_typed(inner_expr)
+                    ExpressionEvaluator.new(vars).evaluate_structured_with_undefined(inner_expr)
                   end
           # Strict-span propagation (see VarSubstitutor.strict_span_active?):
           # a templated variable VALUE re-rendered inside a strict
@@ -2861,12 +2891,23 @@ module Krikri
             end
             raise UndefinedVariableError.new(msg)
           end
-          typed.try { |pair| SpanEvaluation.new(pair[1], boxed_span_value(pair[0])) }
+          if typed
+            any = typed[0]
+            if !preserve_cond_undefined && any.raw.is_a?(KrikriJinja::Undefined)
+              if any.raw.is_a?(KrikriJinja::CondExprUndefined)
+                SpanEvaluation.new(JSON::Any.new(nil), boxed_span_value(any))
+              else
+                SpanEvaluation.new(JSON::Any.new(nil), nil, undefined: true)
+              end
+            else
+              SpanEvaluation.new(typed[1], boxed_span_value(any))
+            end
+          end
         end
         # The cond-expr undefined is only meaningful to the boxed reader
         # that asked for it, so letting it into the shared memo would make
         # whole_span_structured see a JSON null where it previously got nil.
-        if value && !value.boxed.try(&.raw).is_a?(KrikriJinja::CondExprUndefined)
+        if value && !value.undefined && !value.boxed.try(&.raw).is_a?(KrikriJinja::CondExprUndefined)
           memo[memo_key] = value if memo && memoizable
         end
         value
@@ -3317,6 +3358,10 @@ module Krikri
     # JinjaRenderer.rerender_nested_templates' Array branch).
     def self.deferred_leaf_count : Int32
       @@deferred_leaf_scopes[Fiber.current]?.try(&.last.size) || 0
+    end
+
+    def self.deferred_leaf_scope_active? : Bool
+      !@@deferred_leaf_scopes[Fiber.current]?.nil?
     end
 
     # The message of the first deferred leaf whose raw template text is
@@ -8869,11 +8914,13 @@ module Krikri
     # task the lenient caller never wanted failed.
     def unresolvable_template?(raw : String) : Bool
       return false unless raw.includes?("{{")
-      self.class.enter_deferred_walk
-      begin
-        unresolvable_template_verdict?(raw)
-      ensure
-        self.class.exit_deferred_walk
+      self.class.with_deferred_leaf_scope(raw) do
+        self.class.enter_deferred_walk
+        begin
+          unresolvable_template_verdict?(raw)
+        ensure
+          self.class.exit_deferred_walk
+        end
       end
     end
 
@@ -8889,8 +8936,11 @@ module Krikri
       # re-render - two runs of a side-effecting lookup where Ansible
       # runs one.
       return false if (memo = self.class.span_memo) && memo.has_key?(self.class.span_memo_key(@vars, raw))
-      if (structured = VariableSubstitutor::Rerender.whole_span_structured(@vars, raw)) && structured_scalar?(structured)
-        return false
+      if evaluation = VariableSubstitutor::Rerender.whole_span_result(@vars, raw)
+        unless evaluation.boxed.try(&.raw).is_a?(KrikriJinja::CondExprUndefined)
+          return true if evaluation.undefined
+          return false if structured_scalar?(evaluation.json)
+        end
       end
       self.class.with_stored_value_render { substitute_impl(raw, true) }
       false

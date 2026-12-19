@@ -13,6 +13,22 @@ require "./tuple_plus_rewrite"
 require "../krikri_jinja_filters"
 
 module Krikri
+  # A container member whose own template bottoms out at an unset name
+  # (the lazy container walk's deferral, issue #422). Ansible renders the
+  # member strictly at the read, so `is defined`/`default()` see undefined
+  # and any consumer raises the leaf's own missing-name hint; containers
+  # still carrying an UNREAD member convert it back to its raw template
+  # text when stored into JSON, preserving the lazy-container behavior the
+  # rest of the pipeline relies on (issue #3075).
+  class DeferredUndefined < KrikriJinja::StrictUndefined
+    getter raw_template : String
+
+    def initialize(@raw_template : String, hint : String)
+      super(nil, chainable: true)
+      self.hint = hint
+    end
+  end
+
   module VariableSubstitutor
     # Raised for an unknown `is <test>` TEST name - the test-side sibling
     # of FilterEngine::UnknownFilterError. Jinja2/ansible-core
@@ -345,6 +361,53 @@ module Krikri
           KrikriJinja::AnyValue.new(KrikriJinja::TupleValue.new(raw.items.map { |item| decode_marked_value(item) }))
         when Hash
           KrikriJinja::AnyValue.new(raw.transform_values { |item| decode_marked_value(item) })
+        else
+          value
+        end
+      end
+
+      # Converts a prepared variable value into the engine's scope. A
+      # container member the lazy walk DEFERRED (its template bottoms out
+      # at an unset name, issue #422) is UNDEFINED on access, not its raw
+      # template text - ansible renders the member strictly at the read, so
+      # `is defined`/`default()` answer what an undefined value answers and
+      # any consumer still raises the leaf's own missing-name message.
+      def self.engine_value_from_json(value : JSON::Any) : KrikriJinja::AnyValue
+        case raw = value.raw
+        when String
+          if message = VarSubstitutor.deferred_leaf_message(raw)
+            KrikriJinja.note_miss
+            KrikriJinja::AnyValue.new(Krikri::DeferredUndefined.new(raw, message))
+          else
+            KrikriJinja.from_json_any(value)
+          end
+        when Array
+          KrikriJinja::AnyValue.new(raw.map { |item| engine_value_from_json(item) })
+        when Hash
+          hash = {} of String => KrikriJinja::AnyValue
+          raw.each { |key, item| hash[key] = engine_value_from_json(item) }
+          KrikriJinja::AnyValue.new(hash)
+        else
+          KrikriJinja.from_json_any(value)
+        end
+      end
+
+      # A container result can still carry a deferred member the expression
+      # never read (lazy container semantics, issue #422): give it back its
+      # raw template text so the existing deferred-leaf leak checks decide
+      # when a whole-structure consumer actually forces it (issue #3075).
+      def self.restore_deferred_members(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
+        case raw = value.raw
+        when Krikri::DeferredUndefined
+          KrikriJinja::AnyValue.new(raw.raw_template)
+        when Array
+          KrikriJinja::AnyValue.new(raw.map { |item| restore_deferred_members(item) })
+        when KrikriJinja::TupleValue
+          KrikriJinja::AnyValue.new(KrikriJinja::TupleValue.new(raw.items.map { |item| restore_deferred_members(item) }))
+        when Hash
+          hash = {} of String => KrikriJinja::AnyValue
+          raw.each { |key, item| hash[key] = restore_deferred_members(item) }
+          KrikriJinja::AnyValue.new(hash)
         else
           value
         end
@@ -693,6 +756,15 @@ module Krikri
         retrying_unknown_filter(expr) { |source| evaluate_value_once_typed(source, preserve_cond_undefined: true) }
       end
 
+      # #evaluate_value_typed!'s twin that KEEPS an undefined result as its
+      # engine value instead of reporting nil: a stored variable's own
+      # template that bottoms out at an unset name is UNDEFINED for `is
+      # defined`/`default()` (not the raw template text), and callers that
+      # need to tell that apart from a genuine None need the marker.
+      def evaluate_value_with_undefined_typed!(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed(source, include_undefined: true) }
+      end
+
       # The expression's own engine value when it is UNDEFINED, else nil.
       # Both value entry points above deliberately report every undefined
       # result as nil, but a storage seam must tell the one undefined that
@@ -764,13 +836,15 @@ module Krikri
         evaluate_value_once_typed(expr).try(&.[1])
       end
 
-      private def evaluate_value_once_typed(expr : String, preserve_cond_undefined : Bool = false) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+      private def evaluate_value_once_typed(expr : String, preserve_cond_undefined : Bool = false,
+                                            include_undefined : Bool = false) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
         VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
           value = evaluate_any!(expr)
           if value.raw.is_a?(KrikriJinja::Undefined)
             if preserve_cond_undefined && value.raw.is_a?(KrikriJinja::CondExprUndefined)
               next {value, JSON::Any.new(nil)}
             end
+            next {value, JSON::Any.new(nil)} if include_undefined
             next nil
           end
           # A bound method crossing into variable storage is a hard task
@@ -786,7 +860,7 @@ module Krikri
             raise Krikri::FunctionStorageError.new(raw.repr)
           end
 
-          result = structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value)))
+          result = structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(JinjaRenderer.restore_deferred_members(value))))
           VarSubstitutor.taint_result(@vars, expr, result)
           {value, result}
         end
@@ -1519,7 +1593,7 @@ module Krikri
           host_context: JinjaHostContext.new(vars)
         )
         return nil if value.raw.is_a?(KrikriJinja::Undefined)
-        result = KrikriJinja.to_json_any(value)
+        result = KrikriJinja.to_json_any(restore_deferred_members(value))
         VarSubstitutor.taint_result(vars, source, result)
         # A structured result that IS a result carrying the deprecated
         # `skipped_reason` leaf is the whole-value read real warns for -
