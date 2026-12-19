@@ -1007,6 +1007,15 @@ module Krikri
     restore_nonfinite_wire_value(JSON.parse(text))
   end
 
+  # The same restore over an already-parsed tree: BigJson's parser runs
+  # it after JSON.parse so a JSON text spelling the bare constants
+  # Python's json.loads accepts (`NaN`, `Infinity`, `-Infinity` - how
+  # json.dumps writes a non-finite float) yields real Float64 values,
+  # exactly what an expression-evaluated non-finite produces.
+  def self.restore_nonfinite_json(value : JSON::Any) : JSON::Any
+    restore_nonfinite_wire_value(value)
+  end
+
   private def self.restore_nonfinite_wire_value(value : JSON::Any) : JSON::Any
     case raw = value.raw
     when String

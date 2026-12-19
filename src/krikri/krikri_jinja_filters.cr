@@ -3082,7 +3082,14 @@ module Krikri
       KrikriJinjaFilters.register_json_filter("from_json") do |value, _args, _kwargs|
         text = value.to_s
         begin
-          JSON.parse(text)
+          # BigJson, not plain JSON.parse: Python's json.loads accepts
+          # the bare `NaN`/`Infinity`/`-Infinity` constants and integers
+          # wider than Int64, and the hand-rolled FilterCore.from_json
+          # already parses both - a strict parse here made the STRUCTURED
+          # evaluation bail to the text fallback mid-template (issue
+          # #3111: `{{ '{"a": Infinity}' | from_json }}` ended up as
+          # sentinel text instead of a dict of floats).
+          Krikri::BigJson.parse(text)
         rescue JSON::ParseException
           # json.loads' own wording, so the failure reads the same as
           # ansible's from_json filter (see Krikri::PyJson).
