@@ -1,0 +1,9 @@
+---
+- name: archlinux based
+  when:
+    - ansible_os_family | lower == 'archlinux' or
+      ansible_distribution | lower | replace(' ', '') == 'artixlinux'
+  block:
+    - name: install build tools
+      ansible.builtin.debug:
+        msg: build tools

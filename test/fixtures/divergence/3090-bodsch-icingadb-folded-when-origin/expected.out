@@ -1,0 +1,26 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [bodsch.icingadb : prepare] ***********************************************
+included: <WORK>/roles/bodsch.icingadb/tasks/prepare.yml for localhost
+
+TASK [bodsch.icingadb : install build tools] ***********************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/bodsch.icingadb/tasks/prepare.yml:4:7
+
+2 - name: archlinux based
+3   when:
+4     - ansible_os_family | lower == 'archlinux' or
+        ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

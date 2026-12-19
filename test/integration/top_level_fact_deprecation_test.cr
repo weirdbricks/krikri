@@ -187,6 +187,35 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     (stderr.index!(":12:13") < stderr.index!(":17:13")).must_equal(true)
   end
 
+  it "pins a skipped block's folded when: list item read at its own item token" do
+    # Issue #3090, bodsch.icingadb: the block's when: item is a plain YAML
+    # scalar folded across two physical lines. Real evaluates it on the
+    # skipped children and reports the read at the item's own dash token,
+    # not the block's whole `when:` value - the locator has to fold the
+    # continuation line before matching the clause.
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: folded gate block
+            when:
+              - ansible_os_family | lower == 'archlinux' or
+                ansible_distribution | lower | replace(' ', '') == 'artixlinux'
+            block:
+              - name: skipped child
+                debug:
+                  msg: hi
+      PLAYBOOK
+
+    stdout.must_include("TASK [skipped child]")
+    stdout.must_include("skipping: [localhost]")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.must_include(":7:11\n")
+    stderr.must_include("7         - ansible_os_family | lower == 'archlinux' or\n")
+    stderr.must_include("^ column 11")
+  end
+
   it "prints a skipped loop child's loop-source read before the inherited block when:" do
     # Issue #2243, geerlingguy.repo-dotdeb: the role's `Install DotDeb repo.`
     # task is `with_items: "{{ dotdeb_sources }}"` inside a block that does not
