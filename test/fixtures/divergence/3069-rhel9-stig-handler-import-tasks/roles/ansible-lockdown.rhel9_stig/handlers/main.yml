@@ -1,0 +1,9 @@
+---
+
+- name: AIDE - Warning if checks fail
+  when: discovered_aidedb_check.rc != 0
+  ansible.builtin.import_tasks:
+    file: warning_facts.yml
+  vars:
+    warn_control_id: "MEDIUM | RHEL-09-651010-Aide-Check"
+  listen: Build_aide_db

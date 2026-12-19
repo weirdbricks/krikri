@@ -1,0 +1,3 @@
+---
+# Trimmed from defaults/main/main.yml; the role's first task reads it.
+skip_os_check: false
