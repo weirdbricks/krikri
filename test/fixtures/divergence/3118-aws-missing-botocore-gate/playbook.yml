@@ -1,0 +1,15 @@
+- name: probe missing botocore gate
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: ec2_key without botocore
+      amazon.aws.ec2_key: {name: kpg-key, state: absent}
+      ignore_errors: true
+
+    - name: iam_user_info without botocore
+      amazon.aws.iam_user_info: {region: us-east-1}
+      ignore_errors: true
+
+    - name: after
+      ansible.builtin.debug:
+        msg: after

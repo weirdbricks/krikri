@@ -199,6 +199,18 @@ module Krikri
     MYSQL_CONNECT_TAIL       = /(Can't connect to MySQL server on '[^']*' )\((?:timed out|\[Errno (?:101|110|113)\] [^)]*)\)/
     MYSQL_CONNECT_TAIL_LABEL = "(<MYSQL_CONNECT_RACE>)"
 
+    # amazon.aws's fail_json_aws merges `gather_sdk_versions()` - the
+    # TARGET interpreter's installed boto3/botocore versions - into every
+    # SDK failure result (issue #3118). Both engines read the same pair
+    # from the same interpreter on the same machine, but the VALUES
+    # describe the machine's installed SDKs (the recording box's 1.37.9, a
+    # CI container's Debian python3-boto3, a target without either), not
+    # the engine's behavior - masked for the same reason as the PyYAML
+    # version above. The keys, their quoting, their presence and every
+    # word around them still have to match.
+    SDK_VERSION       = /("(?:boto3|botocore)_version": ")[^"]*(")/
+    SDK_VERSION_LABEL = "<SDK_VERSION>"
+
     # The identity the corpus was recorded under (user labros, uid/gid 1000,
     # machine floridian-goat). A recording that captured a file's owner or
     # the machine's fqdn can only replay where those match, so exactly these
@@ -359,6 +371,9 @@ module Krikri
       end
       text = text.gsub(MYSQL_CONNECT_TAIL) do |_match, captures|
         "#{captures[1]}#{MYSQL_CONNECT_TAIL_LABEL}"
+      end
+      text = text.gsub(SDK_VERSION) do |_match, captures|
+        "#{captures[1]}#{SDK_VERSION_LABEL}#{captures[2]}"
       end
       text = text.gsub(TIMING_FIELD) do |_match, captures|
         "#{captures[1]}#{TIME}#{captures[2]}"

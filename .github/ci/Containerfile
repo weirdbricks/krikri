@@ -17,6 +17,13 @@ ENV DEBIAN_FRONTEND=noninteractive
 #
 # Deliberately NOT installed, because specs pin real's behaviour without
 # them: python3-semanage, python3-openssl, openssh-server, php, sshpass.
+#
+# python3-boto3 is what the amazon.aws error-surface corpus case needs on
+# BOTH sides (issue #3118): its boto3 gate probes the target interpreter,
+# and without the library both engines fail at the gate instead of ever
+# reaching the region/credentials shapes the recording pins. The SDK
+# version VALUES in those results are transcript-masked, so Debian's
+# version is as good as any other.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     ca-certificates curl gcc libc6-dev make pkg-config mold git \
     liblzma-dev libbz2-dev libssl-dev libpcre2-dev libevent-dev \
@@ -26,7 +33,7 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     python3-pymysql python3-docker python3-dnspython python3-selinux \
     python3-jmespath python3-netaddr python3-yaml python3-jinja2 \
     python3-cryptography python3-packaging python3-resolvelib \
-    python3-requests python3-gssapi \
+    python3-requests python3-gssapi python3-boto3 \
     rsync iproute2 iptables libcap2-bin kmod cron acl parted lvm2 \
     btrfs-progs xfsprogs e2fsprogs npm sudo openssl openssh-client gnupg \
     curl wget zip unzip xz-utils bzip2 zstd file patch jq bind9-dnsutils \

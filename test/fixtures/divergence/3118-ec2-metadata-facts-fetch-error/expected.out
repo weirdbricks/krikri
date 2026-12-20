@@ -1,0 +1,38 @@
+
+PLAY [probe ec2_metadata_facts error surface] **********************************
+
+TASK [metadata fetch failure] **************************************************
+[ERROR]: Task failed: Module failed: Failed to retrieve metadata token from AWS: Request failed: <urlopen error [Errno 111] Connection refused>
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: metadata fetch failure
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to retrieve metadata token from AWS: Request failed: <urlopen error [Errno 111] Connection refused>", "response": {"msg": "Request failed: <urlopen error [Errno 111] Connection refused>", "status": -1, "url": "http://169.254.169.254/latest/api/token"}}
+...ignoring
+
+TASK [metadata bad ttl] ********************************************************
+[ERROR]: Task failed: Module failed: The option 'metadata_token_ttl_seconds' must be set to a value between 1 and 21600.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8
+9     - name: metadata bad ttl
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The option 'metadata_token_ttl_seconds' must be set to a value between 1 and 21600."}
+...ignoring
+
+TASK [after] *******************************************************************
+ok: [localhost] => {
+    "msg": "after"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
+[WARNING]: Retrying query to metadata service. First attempt failed: Request failed: <urlopen error [Errno 111] Connection refused>
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_text' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
