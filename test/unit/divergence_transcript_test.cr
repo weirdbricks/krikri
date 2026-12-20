@@ -260,6 +260,29 @@ describe "divergence transcript" do
       %(failed: {... "cmd": "/usr/sbin/named-checkzone db.root <VALIDATE_TMP>", "msg": "Error executing command.", "rc": 2 ...}\n))
   end
 
+  it "masks the ansiballz payload directory a missing-library traceback names (issue #3120)" do
+    # real stages the module payload in tempfile.mkdtemp(prefix='ansible_
+    # <module>_payload_') under the TARGET's temp dir and a traceback built
+    # from inside the payload names that directory, so two runs of the same
+    # task disagree on the random suffix - and on the temp dir above it,
+    # which the suite's own TMPDIR re-points at a scratch tree. The zip
+    # basename, the frame's inner path, its line number and the error line
+    # all keep comparing.
+    ansible = %("traceback": "Traceback (most recent call last):\\n  File \\"/tmp/ansible_community.general.redis_payload_rd5djzn7/ansible_community.general.redis_payload.zip/ansible_collections/community/general/plugins/module_utils/redis.py\\", line 18, in <module>\\n    from redis import Redis\\nModuleNotFoundError: No module named 'redis'\\n"\n)
+    krikri = %("traceback": "Traceback (most recent call last):\\n  File \\"/tmp/krikri-spec/s3/ansible_community.general.redis_payload_i0acific/ansible_community.general.redis_payload.zip/ansible_collections/community/general/plugins/module_utils/redis.py\\", line 18, in <module>\\n    from redis import Redis\\nModuleNotFoundError: No module named 'redis'\\n"\n)
+    normalized = Krikri::DivergenceTranscript.normalize(ansible, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(krikri, ""))
+    normalized.must_include(
+      %(File \\"<PAYLOAD>/ansible_community.general.redis_payload.zip/ansible_collections/community/general/plugins/module_utils/redis.py\\", line 18))
+  end
+
+  it "keeps the payload zip name and any other path beside the payload dir" do
+    # The mask covers exactly one directory; a zip basename on its own (no
+    # directory in front of it) is not a payload path and keeps comparing.
+    text = %(expanded: ansible_community.general.redis_payload.zip\n)
+    Krikri::DivergenceTranscript.normalize(text, "").must_equal(text)
+  end
+
   it "concatenates stdout then stderr and normalizes both" do
     stdout = "PLAY [/tmp/case/play.yml] ***\nok: [localhost]\n"
     stderr = "[WARNING]: /tmp/case/roles/r/defaults/main.yml:2:22\n"

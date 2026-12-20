@@ -63,9 +63,34 @@ module Krikri
     INT_PARAMS  = %w[master_port db login_port]
     BOOL_PARAMS = %w[tls validate_certs]
 
+    # community.general's module_utils import gate (fail_imports() in
+    # plugins/module_utils/redis.py 12.5.0 - the release this port models):
+    # the module_utils' own `from redis import Redis` / `import certifi`
+    # imports run at payload import time, and a target whose Python cannot
+    # import them fails the task with missing_required_lib's message and
+    # the captured import traceback under the result's `traceback` key,
+    # before the module validates its command or opens a connection. This
+    # engine needs neither library (its RESP client and TLS are native),
+    # which is why it used to carry on past the point where Ansible stops -
+    # under --check, where a playbook's own `apt: name=python3-redis`
+    # cannot install the library, real failed every such task while this
+    # port talked to the server (issue #3120).
+    #
+    # The traceback frame real prints is the module_utils file inside the
+    # ansiballz payload zip, at the import statement that failed - the
+    # exact file name and line number are that release's (a later
+    # community.general renamed the file to `_redis.py`).
+    MODULE_UTIL_PATH = "ansible_collections/community/general/plugins/module_utils/redis.py"
+    REDIS_IMPORT     = {18, "from redis import Redis"}
+    CERTIFI_IMPORT   = {29, "import certifi"}
+
     def execute : PluginResult
       if error = validate_arguments
         return error
+      end
+
+      if gate = fail_imports_gate
+        return gate
       end
 
       command = @params["command"]?
@@ -111,6 +136,49 @@ module Krikri
       return unsupported_params_error("community.general.redis", unsupported, SPEC) unless unsupported.empty?
 
       nil
+    end
+
+    # module_utils/redis.py's fail_imports(module, module.params["tls"]),
+    # called right after AnsibleModule() in main(): anything the import
+    # gate refuses is a failure before the command dispatch, the
+    # redis_auth_params call or any connection attempt - a task with no
+    # `command:` at all still reports the missing library rather than "A
+    # valid command must be provided", and --check does not change it. The
+    # certifi half is gated on the task's own `tls` value (`needs_certifi`):
+    # a non-TLS run never imports certifi, so its absence is not a failure
+    # there. Two missing libraries join their messages (and their captured
+    # tracebacks) with "\n", redis's first - live-verified vs 2.21.6 +
+    # community.general 12.5.0 in a bare venv with neither package.
+    #
+    # The probe imports exactly what module_utils imports (so its own error
+    # line is the line real's captured traceback ends on), and the
+    # traceback under the result's `traceback` key is the counterfeited
+    # payload render of that failure - the message, the frame and the
+    # result keys are byte-exact, and the payload directory is the one
+    # random part real itself redraws per run (issue #3120).
+    private def fail_imports_gate : PluginResult?
+      interpreter = Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python
+      return nil unless interpreter
+
+      redis_tail = Krikri.import_error_line(REDIS_IMPORT[1], interpreter)
+      certifi_tail = tls_enabled? ? Krikri.import_error_line(CERTIFI_IMPORT[1], interpreter) : nil
+      return nil unless redis_tail || certifi_tail
+
+      payload_dir = Krikri.ansiballz_payload_dir("community.general.redis")
+      errors = [] of String
+      tracebacks = [] of String
+      if redis_tail
+        errors << Krikri.missing_required_lib_message("redis", Krikri.python_executable(interpreter))
+        tracebacks << Krikri.payload_import_traceback(payload_dir, "community.general.redis",
+          MODULE_UTIL_PATH, REDIS_IMPORT[0], REDIS_IMPORT[1], redis_tail)
+      end
+      if certifi_tail
+        errors << Krikri.missing_required_lib_message("certifi", Krikri.python_executable(interpreter))
+        tracebacks << Krikri.payload_import_traceback(payload_dir, "community.general.redis",
+          MODULE_UTIL_PATH, CERTIFI_IMPORT[0], CERTIFI_IMPORT[1], certifi_tail)
+      end
+
+      PluginResult.new(changed: false, failed: true, msg: errors.join("\n"), traceback: tracebacks.join("\n"))
     end
 
     # command=config -----------
@@ -371,6 +439,12 @@ module Krikri
       return true if REAL_TRUE.includes?(normalized)
       return false if REAL_FALSE.includes?(normalized)
       default
+    end
+
+    # The converted `tls` param value - redis_auth_argument_spec's own
+    # default for it is false (the module passes tls_default=False).
+    private def tls_enabled? : Bool
+      bool_param("tls", false)
     end
 
     private def check_mode? : Bool

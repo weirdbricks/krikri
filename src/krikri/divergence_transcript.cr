@@ -154,6 +154,22 @@ module Krikri
     STAGED_ANSIBLE_TMP = /(\/\.ansible\/tmp\/)ansible-tmp-[\d.]+-\d+-\d+(?=\/)/
     STAGED_ANSIBLE_RND = "\\1ansible-tmp-<RND>"
 
+    # Ansible's per-module ansiballz payload directory (issue #3120): the
+    # wrapper stages the module payload in
+    # `tempfile.mkdtemp(prefix='ansible_<module>_payload_')` under the
+    # TARGET's temp dir, so a missing-library traceback real builds from
+    # inside the payload names it
+    # (`/tmp/ansible_community.general.redis_payload_<rnd>/ansible_community.general.redis_payload.zip/...`)
+    # and two runs of the SAME engine disagree on the random suffix - and
+    # on the temp dir above it, which the suite's own per-run TMPDIR
+    # re-points at a scratch tree. krikri counterfeits the same name shape
+    # (Krikri.ansiballz_payload_dir) with its own random draw, so exactly
+    # the payload directory collapses to one token here; the
+    # `ansible_<module>_payload.zip` basename, the frame's inner path, its
+    # line number and the error line all keep comparing.
+    ANSIBLE_PAYLOAD_DIR = %r{[^\s"']*/ansible_[a-z0-9._-]+_payload_[a-z0-9_]{8}(?=/ansible_[a-z0-9._-]+_payload\.zip)}
+    ANSIBLE_PAYLOAD_RND = "<PAYLOAD>"
+
     # The home that directory sits under is the passwd entry's, not $HOME
     # (ShellBase.expand_user: "We just ignore $HOME"), so real stages under the
     # capturing user's real home while a replay's scratch HOME sends krikri's
@@ -375,6 +391,7 @@ module Krikri
       text = text.gsub(STAGED_VALIDATE_KRIKRI, STAGED_VALIDATE_PATH)
       text = text.gsub(STAGED_ANSIBLE_HOME, ANSIBLE_HOME)
       text = text.gsub(STAGED_ANSIBLE_TMP, STAGED_ANSIBLE_RND)
+      text = text.gsub(ANSIBLE_PAYLOAD_DIR, ANSIBLE_PAYLOAD_RND)
       text = text.gsub(ANSIBLE_MODULE_LOCATION, "\\1#{ANSIBLE_ENV_VALUE}")
       text = text.gsub(ANSIBLE_EXECUTABLE, "\\1#{ANSIBLE_ENV_VALUE}")
       text = text.gsub(ANSIBLE_PYYAML, "\\1#{ANSIBLE_ENV_VALUE}")

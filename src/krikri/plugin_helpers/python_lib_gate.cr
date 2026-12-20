@@ -241,4 +241,64 @@ module Krikri
     import_error = err.to_s.lines.last?.try(&.strip).try { |line| line.includes?("Error") ? line.split(": ", 2).last : nil }
     {msg: msg, detail: import_error ? "#{msg}: #{import_error}" : ""}
   end
+
+  # Python's own error line for a failed import probe - the whole line,
+  # exception class included ("ModuleNotFoundError: No module named
+  # 'redis'") - or nil when *statement* imports cleanly under
+  # *interpreter*. This is the line a `traceback.format_exc()` captured at
+  # the failing import ends on (the last line real hands fail_json as its
+  # `traceback` result key), so a counterfeited payload traceback anchors
+  # its error line here instead of spelling the error out.
+  def self.import_error_line(statement : String, interpreter : String) : String?
+    err = IO::Memory.new
+    status = Process.run(interpreter, {"-c", statement}, error: err, output: Process::Redirect::Close)
+    return nil if status.success?
+    line = err.to_s.lines.last?.try(&.strip)
+    line && line.includes?("Error") ? line : nil
+  end
+
+  # The `tempfile.mkdtemp(prefix='ansible_<module>_payload_')` directory
+  # ansible's own ansiballz wrapper stages a module payload in
+  # (ansible/_internal/_ansiballz/_wrapper.py), spelled the way real's
+  # tracebacks spell it: the target's temp dir (realpath'd - `tempfile`
+  # honors TMPDIR) plus tempfile's own 8-character random suffix. A
+  # traceback frame raised inside the payload names this directory, and
+  # two runs of the SAME engine disagree on its suffix - so it is drawn
+  # here with the same name shape (never read off any ansible run), and
+  # both transcript comparators mask it (issue #3120).
+  def self.ansiballz_payload_dir(module_fqcn : String) : String
+    base = begin
+      File.real_path(Dir.tempdir)
+    rescue
+      Dir.tempdir
+    end
+    suffix = String.build do |io|
+      8.times { io << "abcdefghijklmnopqrstuvwxyz0123456789_".chars.sample }
+    end
+    File.join(base, "ansible_#{module_fqcn}_payload_#{suffix}")
+  end
+
+  # The traceback of an ImportError raised at a payload module_utils' own
+  # module level and caught in the frame that raised it (the shape
+  # community.general's module_utils/redis.py produces:
+  # `try: from redis import Redis / except ImportError: REDIS_IMP_ERR =
+  # traceback.format_exc()`), which real hands fail_json as its `traceback`
+  # result key. Because the exception is caught in its own raising frame,
+  # format_exc() carries exactly that one frame - the module_utils file,
+  # its line and source - and the error line. The frame's `File` names the
+  # ansiballz payload: `<payload dir>/ansible_<module>_payload.zip/<inner
+  # path>`, one frame render per payload. *util_path* is the module_utils
+  # file's path INSIDE the payload zip (its spelling depends on the
+  # collection release - 12.5.0's `plugins/module_utils/redis.py`), *line*
+  # and *source* are that file's failing import statement, and
+  # *error_line* comes from #import_error_line.
+  def self.payload_import_traceback(payload_dir : String, module_fqcn : String,
+                                    util_path : String, line : Int32, source : String,
+                                    error_line : String) : String
+    zip = "ansible_#{module_fqcn}_payload.zip"
+    %(Traceback (most recent call last):\n) +
+      %(  File "#{payload_dir}/#{zip}/#{util_path}", line #{line}, in <module>\n) +
+      %(    #{source}\n) +
+      %(#{error_line}\n)
+  end
 end

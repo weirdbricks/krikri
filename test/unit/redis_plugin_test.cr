@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "file_utils"
 
 # Regression spec for plugins/redis.cr, the native port of
 # community.general.redis added for issue #2229 (claranet.redis).
@@ -116,6 +117,23 @@ class RedisFixtureServer
   end
 end
 
+# Every spec here pins the module's server behavior, which real only
+# reaches past community.general's module_utils import gate
+# (plugins/module_utils/redis.py's fail_imports, issue #3120): a target
+# whose Python cannot import the `redis` library fails at the gate before
+# any connection. The test host's python need not carry python3-redis
+# (the 3120 corpus case is the shape its absence produces), so each run
+# carries a stub `redis` module on PYTHONPATH - enough for module_utils'
+# `from redis import Redis` to import - and the plugin's own native client
+# does the rest.
+private def redis_plugin_stub_env : Hash(String, String)
+  root = PluginSpecHelper.tmp_path("redis-plugin-stub")
+  FileUtils.mkdir_p(root)
+  File.write(File.join(root, "redis.py"),
+    "class Redis:\n    pass\n\n\nclass StrictRedis(Redis):\n    pass\n\n\n__version__ = '5.0.0'\n")
+  {"PYTHONPATH" => root}
+end
+
 describe "redis plugin config command" do
   it "answers ok for a value the server already holds" do
     server = RedisFixtureServer.new({"bind" => "0.0.0.0"})
@@ -127,7 +145,7 @@ describe "redis plugin config command" do
         "login_host"          => "127.0.0.1",
         "login_port"          => server.port.to_s,
         "_ansible_check_mode" => "true",
-      })
+      }, env: redis_plugin_stub_env)
 
       result["failed"]?.must_be_nil
       result["changed"].as_bool.must_equal(false)
@@ -148,7 +166,7 @@ describe "redis plugin config command" do
         "login_host"          => "127.0.0.1",
         "login_port"          => server.port.to_s,
         "_ansible_check_mode" => "true",
-      })
+      }, env: redis_plugin_stub_env)
 
       result["changed"].as_bool.must_equal(true)
       result["value"].as_s.must_equal("806145228")
@@ -168,7 +186,7 @@ describe "redis plugin config command" do
         "value"      => "4GB",
         "login_host" => "127.0.0.1",
         "login_port" => server.port.to_s,
-      })
+      }, env: redis_plugin_stub_env)
 
       result["changed"].as_bool.must_equal(true)
       result["value"].as_s.must_equal("4294967296")
@@ -187,7 +205,7 @@ describe "redis plugin config command" do
         "value"      => "/srv/redis",
         "login_host" => "127.0.0.1",
         "login_port" => server.port.to_s,
-      })
+      }, env: redis_plugin_stub_env)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
@@ -209,7 +227,7 @@ describe "redis plugin config command" do
       "value"      => "0.0.0.0",
       "login_host" => "127.0.0.1",
       "login_port" => port.to_s,
-    })
+    }, env: redis_plugin_stub_env)
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal(
@@ -218,7 +236,7 @@ describe "redis plugin config command" do
   end
 
   it "fails a task that names no command" do
-    result = PluginSpecHelper.run("redis", {"name" => "bind", "value" => "0.0.0.0"})
+    result = PluginSpecHelper.run("redis", {"name" => "bind", "value" => "0.0.0.0"}, env: redis_plugin_stub_env)
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("A valid command must be provided")
@@ -234,7 +252,7 @@ describe "redis plugin flush command" do
         "login_host"          => "127.0.0.1",
         "login_port"          => server.port.to_s,
         "_ansible_check_mode" => "true",
-      })
+      }, env: redis_plugin_stub_env)
 
       result["changed"].as_bool.must_equal(true)
       result["flushed"].as_bool.must_equal(true)

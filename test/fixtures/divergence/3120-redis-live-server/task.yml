@@ -1,0 +1,46 @@
+# Issue #3120's live half: run this task file through real ansible-playbook
+# 2.21.6 (community.general 12.5.0) and bin/krikri-playbook against a target
+# whose python really has the `redis` library and a running redis-server
+# (the kpg fixture image has one; `apt: name=python3-redis` installs the
+# library on a bare host). Compare the full transcripts.
+#
+# This is the arm the 3120 corpus case cannot express: real only reaches the
+# module's own CONFIG GET/INFO/CONFIG SET flow when module_utils'
+# `from redis import Redis` imports, so the corpus case pins the import gate
+# instead (3120-redis-missing-lib). What runs here is the same command= flow
+# the gate guards - the kpg golden's `command: config` rows plus the flush
+# and replica branches, twice each so the second run pins the
+# already-converged verdicts (changed: false on the stored value, ok on
+# flush's --check short-circuit).
+#
+# Deliberately no password or TLS tasks: their failure text is redis-py's
+# own (AUTH/SSL errors), which krikri's RESP client only imitates at the
+# message level, and the 3.4.0 username-version gate in redis_auth_params is
+# unreachable with any packaged redis-py.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Configure maxclients (stale value)
+      community.general.redis:
+        command: config
+        name: maxclients
+        value: 1000
+    - name: Configure maxclients (already converged)
+      community.general.redis:
+        command: config
+        name: maxclients
+        value: 1000
+    - name: Configure maxclients under --check (no write)
+      community.general.redis:
+        command: config
+        name: maxclients
+        value: 2000
+      check_mode: true
+    - name: Flush all databases under --check (changed, no flush)
+      community.general.redis:
+        command: flush
+      check_mode: true
+    - name: Deactivate replica mode (already master)
+      community.general.redis:
+        command: replica
+        replica_mode: master
