@@ -122,3 +122,58 @@ describe "openssh_keypair: cross-device temp-to-dest move" do
     end
   end
 end
+
+private class StdoutLeakProbe < Krikri::BasePlugin
+  def execute : Krikri::PluginResult
+    puts "stray-module-stdout"
+    Log.warn { "stray-module-log" }
+    Krikri::PluginResult.new(changed: false, failed: false, msg: "probe-ok")
+  end
+end
+
+private def capture_plugin_run_stdio(&)
+  saved_out = LibC.dup(STDOUT.fd)
+  saved_err = LibC.dup(STDERR.fd)
+  out_file = File.tempfile("krikri-spec-stdout")
+  err_file = File.tempfile("krikri-spec-stderr")
+  STDOUT.reopen(out_file)
+  STDERR.reopen(err_file)
+  begin
+    yield
+    STDOUT.flush
+    STDERR.flush
+    {File.read(out_file.path), File.read(err_file.path)}
+  ensure
+    if saved_out >= 0
+      saved = IO::FileDescriptor.new(saved_out)
+      STDOUT.reopen(saved)
+      saved.close
+    end
+    if saved_err >= 0
+      saved = IO::FileDescriptor.new(saved_err)
+      STDERR.reopen(saved)
+      saved.close
+    end
+    out_file.try(&.close)
+    err_file.try(&.close)
+  end
+end
+
+describe "BasePlugin#run output isolation" do
+  exclusive!
+
+  it "keeps module stdout writes and logs off the result JSON stream" do
+    config = JSON.parse(%({"host": {"name": "localhost", "user": "root", "port": 22}, "params": {}, "vars": {}}))
+    probe = StdoutLeakProbe.new(config)
+
+    stdout, stderr = capture_plugin_run_stdio do
+      probe.run
+    end
+
+    parsed = JSON.parse(stdout)
+    parsed["msg"].as_s.must_equal("probe-ok")
+    stdout.includes?("stray-module-stdout").must_equal(false)
+    stderr.includes?("stray-module-stdout").must_equal(true)
+    stderr.includes?("stray-module-log").must_equal(true)
+  end
+end

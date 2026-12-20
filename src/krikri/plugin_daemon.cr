@@ -1,6 +1,7 @@
 require "json"
 require "./bigint_json"
 require "./shell_env_state"
+require "./plugin_stdio"
 
 module Krikri
   # Perf items 1-3 (formerly
@@ -80,6 +81,7 @@ module Krikri
     end
 
     def self.serve(& : String, JSON::Any -> String) : Nil
+      PluginStdio.configure_log
       capture_startup_env_signature
       # Greeting before the first read, so the controller can tell this
       # daemon from a plugin binary that merely accepts `--daemon`. Ansible
@@ -90,7 +92,9 @@ module Krikri
       write_frame(STDOUT, {"daemon" => "ready"}.to_json)
       loop do
         frame = read_frame(STDIN)
-        result = dispatch_frame(frame) { |name, config| yield name, config }
+        result = PluginStdio.with_stdout_on_stderr do
+          dispatch_frame(frame) { |name, config| yield name, config }
+        end
         write_frame(STDOUT, result)
       end
     rescue IO::EOFError
