@@ -61,14 +61,15 @@ stamp_flavor() {
     sed -n 's/^flavor=//p' "$STAMP_FILE" 2>/dev/null
 }
 
-# write_stamp: record the flavor and compile-time flag selection this
-# run leaves bin/ in. Called only on fully successful builds (and for
-# the no-stamp backfill) - every failure path exits before it, so a
+# write_stamp: record the flavor, compiler identity and compile-time flag
+# selection this run leaves bin/ in. Called only on fully successful builds
+# (and for the no-stamp backfill) - every failure path exits before it, so a
 # partially rebuilt bin/ never poisons the stamp.
 write_stamp() {
     {
         echo "flavor=$REQUESTED_FLAVOR"
         echo "crystal=$CRYSTAL_VERSION_TAG"
+        echo "compiler=$CRYSTAL_COMPILER_TAG"
         echo "tls=${TLS_BACKEND_FLAG:-default}"
         echo "extra=${CRYSTAL_EXTRA_FLAGS:-}"
     } > "$STAMP_FILE"
@@ -183,9 +184,9 @@ while [[ $# -gt 0 ]]; do
             echo "             Alpine static libs above first. Implies --release --static,"
             echo "             and adds --force when the stamp says bin/ isn't static."
             echo "  --beryl    Build with the Crimson Knight fork's Beryl TLS backend"
-            echo "             (-Duse_beryl; default on that fork, invalid on stock)"
-            echo "  --openssl  Build with OpenSSL TLS (-Duse_openssl; default on stock,"
-            echo "             also selects OpenSSL on a fork build)"
+            echo "             (-Duse_beryl; requires a Beryl-default fork, invalid on stock)"
+            echo "  --openssl  Build with OpenSSL TLS (-Duse_openssl; default on stock"
+            echo "             and OpenSSL-built forks; also selects OpenSSL on a Beryl fork)"
             echo "  --differential-fuzz  Also build bin/differential_fuzz, the dev-only"
             echo "             differential sweep tool for the two Jinja evaluators (off by"
             echo "             default; no shipped binary links it). Its fixed-seed slice"
@@ -488,12 +489,32 @@ fi
 # --static-podman container) becomes the base the per-target dirs live
 # under; unset, the repo-local $CACHE_ROOT is used as before.
 CRYSTAL_VERSION_TAG=$(crystal --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
+# Compiler identity: the version alone (1.22.3) is shared by stock, the fork's
+# Beryl builds and OpenSSL rebuilds. Include the resolved executable path, the
+# full --version output (LLVM line included) and the compiler's own exec and
+# library paths, so swapping compilers cannot reuse another build's cache or
+# silently keep its binaries as up to date.
+CRYSTAL_BIN=$(command -v crystal 2>/dev/null || true)
+CRYSTAL_REAL_BIN="$CRYSTAL_BIN"
+while [ -L "$CRYSTAL_REAL_BIN" ]; do
+    link=$(readlink "$CRYSTAL_REAL_BIN") || break
+    case "$link" in
+        /*) CRYSTAL_REAL_BIN="$link" ;;
+        *) CRYSTAL_REAL_BIN="$(dirname "$CRYSTAL_REAL_BIN")/$link" ;;
+    esac
+done
+CRYSTAL_COMPILER_TAG=$(printf '%s\n%s\n%s\n%s\n' \
+    "$CRYSTAL_REAL_BIN" \
+    "$(crystal --version 2>/dev/null)" \
+    "$(crystal env CRYSTAL_EXEC_PATH 2>/dev/null || true)" \
+    "$(crystal env CRYSTAL_PATH 2>/dev/null || true)" \
+    | cksum | awk '{print $1}')
 CACHE_PARENT="${CRYSTAL_CACHE_DIR:-$CACHE_ROOT}"
 FLAGS_TAG=""
 if [ -n "$TLS_BACKEND_FLAG" ] || [ -n "${CRYSTAL_EXTRA_FLAGS:-}" ]; then
     FLAGS_TAG="-flags-$(printf '%s|%s' "$TLS_BACKEND_FLAG" "${CRYSTAL_EXTRA_FLAGS:-}" | cksum | awk '{print $1}')"
 fi
-CACHE_DIR_ROOT="$CACHE_PARENT/$BUILD_MODE${STATIC:+-static}${CRYSTAL_VERSION_TAG:+-crystal-$CRYSTAL_VERSION_TAG}$FLAGS_TAG"
+CACHE_DIR_ROOT="$CACHE_PARENT/$BUILD_MODE${STATIC:+-static}${CRYSTAL_VERSION_TAG:+-crystal-$CRYSTAL_VERSION_TAG}$FLAGS_TAG-compiler-$CRYSTAL_COMPILER_TAG"
 mkdir -p "$CACHE_DIR_ROOT"
 
 # Shared scratch dir for the whole run: per-build failure output is
@@ -662,6 +683,7 @@ elif [ ! -f "$STAMP_FILE" ]; then
     # written on a fully successful build.
 else
     stamp=$(stamp_flavor)
+    stamp_compiler=$(sed -n 's/^compiler=//p' "$STAMP_FILE" 2>/dev/null)
     stamp_tls=$(sed -n 's/^tls=//p' "$STAMP_FILE" 2>/dev/null)
     stamp_extra=$(sed -n 's/^extra=//p' "$STAMP_FILE" 2>/dev/null)
     requested_tls="${TLS_BACKEND_FLAG:-default}"
@@ -669,6 +691,9 @@ else
     if [ "$stamp" != "$REQUESTED_FLAVOR" ]; then
         FORCE_ALL=true
         REBUILD_REASON="bin/ was built as '$stamp', '$REQUESTED_FLAVOR' requested"
+    elif [ "${stamp_compiler:-}" != "$CRYSTAL_COMPILER_TAG" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="bin/ was built with compiler '${stamp_compiler:-unknown}', current compiler is '$CRYSTAL_COMPILER_TAG' ($CRYSTAL_VERSION_TAG)"
     elif [ "${stamp_tls:-default}" != "$requested_tls" ]; then
         FORCE_ALL=true
         REBUILD_REASON="bin/ was built with TLS '${stamp_tls:-default}', '$requested_tls' requested"

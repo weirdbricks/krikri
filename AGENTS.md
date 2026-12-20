@@ -278,13 +278,18 @@ executable and a manual build of just one leaves the other stale.
 HTTP::Client default. Direct OpenSSL sockets (mail, redis, the SSM data
 channel) and URLPreflight's libssl validation stay OpenSSL and compile on
 both compilers. Stock Crystal 1.22 uses OpenSSL; the Crimson Knight fork
-`v1.22.3-incremental-11` uses Beryl. Selection is compile-time: `-Duse_openssl`
-forces OpenSSL (including on the fork), `-Duse_beryl` requires Beryl (a clear
-compile error on stock), and the fork defaults to Beryl otherwise. `./build.sh
---openssl|--beryl` passes the flags; the fork also needs
-`CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"`. Official GitHub
-releases are OpenSSL builds and pin it with `--openssl` in `release.yml`; local
-fork builds use the Beryl default. Beryl is TLS
+`v1.22.3-incremental-11` can be built with either Beryl (upstream default) or
+OpenSSL (our local Alpha rebuild). Selection is compile-time: `-Duse_openssl`
+forces OpenSSL (including on a Beryl-default fork), `-Duse_beryl` requires a
+Beryl-enabled fork (a clear compile error otherwise), and an OpenSSL-built fork
+defaults to OpenSSL. `./build.sh --openssl|--beryl` passes the flags; the fork
+also needs `CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"`.
+Official GitHub releases are OpenSSL builds and pin it with `--openssl` in
+`release.yml`; local fork builds follow the compiler's default TLS library.
+`build.sh` keys both `.build-stamp` and the per-target caches on
+`CRYSTAL_COMPILER_TAG` (resolved compiler path, full `--version`, exec/library
+paths), so swapping stock/Beryl/OpenSSL builds forces a rebuild instead of
+reusing the previous compiler's output. Beryl is TLS
 1.3 only, so OpenSSL cipher strings only map TLS 1.3 suites and Beryl has no
 TLS 1.2 renegotiation toggle. `src/krikri/plugin_helpers/docker_client.cr`
 carries a temporary override for `weirdbricks/krikri-docker#1`
