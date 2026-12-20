@@ -36,6 +36,7 @@ module Krikri
       saved = IO::FileDescriptor.new(saved_fd)
       begin
         STDOUT.flush
+        detach_stdout_from_event_loop
         STDOUT.reopen(STDERR)
         yield
       ensure
@@ -43,9 +44,24 @@ module Krikri
           STDOUT.flush
         rescue IO::Error
         end
+        detach_stdout_from_event_loop
         STDOUT.reopen(saved)
         saved.close
       end
+    end
+
+    # Crystal's IO::FileDescriptor#reopen calls event_loop.reopened AFTER
+    # dup3 already replaced the descriptor, and that resumes the fd's poll
+    # descriptor by running epoll_ctl(EPOLL_CTL_DEL) on the new file. Once
+    # STDOUT has been registered with the event loop - a write that hit
+    # EAGAIN on a full pipe, which a large daemon response does under load -
+    # that DEL fails with ENOENT and its unhandled RuntimeError kills the
+    # resident plugin daemon mid-request, so the controller sees EOF instead
+    # of the result (issue #3122). Detaching the registration first and
+    # invalidating its arena slot makes Crystal's reopened hook a no-op.
+    private def self.detach_stdout_from_event_loop : Nil
+      Crystal::EventLoop.remove(STDOUT)
+      STDOUT.__evloop_data = Crystal::EventLoop::Polling::Arena::INVALID_INDEX
     end
   end
 end

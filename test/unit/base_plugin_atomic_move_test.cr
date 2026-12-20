@@ -132,6 +132,8 @@ private class StdoutLeakProbe < Krikri::BasePlugin
 end
 
 private def capture_plugin_run_stdio(&)
+  STDOUT.flush
+  STDERR.flush
   saved_out = LibC.dup(STDOUT.fd)
   saved_err = LibC.dup(STDERR.fd)
   out_file = File.tempfile("krikri-spec-stdout")
@@ -144,6 +146,11 @@ private def capture_plugin_run_stdio(&)
     STDERR.flush
     {File.read(out_file.path), File.read(err_file.path)}
   ensure
+    begin
+      STDOUT.flush
+      STDERR.flush
+    rescue IO::Error
+    end
     if saved_out >= 0
       saved = IO::FileDescriptor.new(saved_out)
       STDOUT.reopen(saved)

@@ -4,6 +4,10 @@ require "../../src/krikri/plugin_helpers/pty_command_runner"
 
 private def restore_saved_stdio(stream : IO::FileDescriptor, saved_fd : Int32) : Nil
   return if saved_fd < 0
+  begin
+    stream.flush
+  rescue IO::Error
+  end
   saved = IO::FileDescriptor.new(saved_fd)
   stream.reopen(saved)
   saved.close
@@ -490,6 +494,8 @@ describe "PluginDaemon.serve stdio isolation" do
     saved_out = LibC.dup(STDOUT.fd)
     saved_err = LibC.dup(STDERR.fd)
     begin
+      STDOUT.flush
+      STDERR.flush
       STDIN.reopen(input_file)
       STDOUT.reopen(out_file)
       STDERR.reopen(err_file)
