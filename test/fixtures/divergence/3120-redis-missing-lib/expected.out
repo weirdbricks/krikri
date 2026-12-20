@@ -1,0 +1,17 @@
+
+PLAY [Repro issue 3120: community.general.redis on a target without the redis python library] ***
+
+TASK [Configure maxclients] ****************************************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (redis) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter
+Origin: <WORK>/playbook.yml:14:7
+
+12   gather_facts: false
+13   tasks:
+14     - name: Configure maxclients
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to import the required Python library (redis) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter", "traceback": "Traceback (most recent call last):\n  File \"<PAYLOAD>/ansible_community.general.redis_payload.zip/ansible_collections/community/general/plugins/module_utils/redis.py\", line 18, in <module>\n    from redis import Redis\nModuleNotFoundError: No module named 'redis'\n"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,18 @@
+---
+# Issue #3120 (kpg byte-comparison sweep): the kpg golden's community.general.redis
+# rows ran on a target whose python3-redis was only installed by the playbook's
+# own `apt:` provisioning task, so under --check (where that install cannot
+# happen) real's module stops at community.general's module_utils import gate
+# before it ever opens a connection, while krikri - whose RESP client needs no
+# Python library - talked to the server. This box's /usr/bin/python3 has no
+# `redis` package either, so the same gate fires here without provisioning
+# anything.
+- name: 'Repro issue 3120: community.general.redis on a target without the redis python library'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Configure maxclients
+      community.general.redis:
+        command: config
+        name: maxclients
+        value: 1000
