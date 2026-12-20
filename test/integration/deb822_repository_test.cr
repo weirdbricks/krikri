@@ -175,6 +175,30 @@ describe "deb822_repository plugin" do
     end
   end
 
+  it "treats a system interpreter that imports the bindings but not ansible as a respawn target (issue #3099)" do
+    skip "no /usr/bin/python3 on this host" unless File.exists?("/usr/bin/python3")
+
+    dir = PluginSpecHelper.tmp_path("python-debian-probe-no-ansible")
+    FileUtils.mkdir_p(File.join(dir, "stub", "debian"))
+    FileUtils.mkdir_p(File.join(dir, "stub", "ansible"))
+    File.write(File.join(dir, "stub", "debian", "__init__.py"), "")
+    File.write(File.join(dir, "stub", "ansible", "__init__.py"),
+      "raise ImportError(\"ansible is not installed on the target\")\n")
+    pinned = File.join(dir, "no-debian-python")
+    File.write(pinned, "#!/bin/sh\nexit 1\n")
+    File.chmod(pinned, 0o755)
+
+    result = PluginSpecHelper.run("deb822_repository", {
+      "name"                => "testrepo-debian-probe-no-ansible",
+      "uris"                => "https://example.com/repo",
+      "suites"              => "stable",
+      "_ansible_check_mode" => "true",
+    }, {"ansible_python_interpreter" => pinned}, env: {"PYTHONPATH" => File.join(dir, "stub")})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+  end
+
   it "refuses a check-mode run before install_python_debian's auto-install (real fails the check-mode arm first)" do
     # `install_python_debian: true` still must not run apt under --check:
     # real's ladder tests module.check_mode before it looks at the option,

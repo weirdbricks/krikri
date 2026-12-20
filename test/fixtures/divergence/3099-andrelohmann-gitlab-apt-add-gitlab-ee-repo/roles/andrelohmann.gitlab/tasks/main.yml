@@ -1,0 +1,74 @@
+---
+- name: Apt | Install dependencies packages
+  ansible.builtin.apt:
+    name: "{{ packages }}"
+    state: present
+    dpkg_options: 'force-confnew,force-confdef'
+    autoclean: true
+    autoremove: true
+    update_cache: true
+    cache_valid_time: 3600
+  vars:
+    packages:
+    - curl
+    - openssh-server
+    - ca-certificates
+    - tzdata
+    - perl
+    - gpg
+    - expect
+
+- name: Include | Install gitlab-ce
+  ansible.builtin.include_tasks: gitlab_ce.yml
+  when: not gitlab_ee
+
+- name: Include | Install gitlab-ee
+  ansible.builtin.include_tasks: gitlab_ee.yml
+  when: gitlab_ee
+
+- name: Include | Configure gitlab.rb
+  ansible.builtin.include_tasks: gitlab_config.yml
+  loop: "{{ gitlab_config }}"
+
+- name: Include | Set initial root password
+  ansible.builtin.include_tasks: initial_root_password.yml
+  when: gitlab_initial_root_password is defined
+
+- name: Flush the gitlab reconfigure handler
+  ansible.builtin.meta: flush_handlers
+
+# Pause for 60 seconds to let unicorn restart
+- name: Pause | Wait for 60 seconds
+  ansible.builtin.pause:
+    seconds: 60
+
+- name: Postgres CLI | Set psql symlink
+  ansible.builtin.file:
+    src: "{{ gitlab_postgresql_psql_path }}"
+    dest: /opt/gitlab/embedded/bin/psql
+    owner: root
+    group: root
+    state: link
+  when: gitlab_postgresql_psql_path is not false
+
+- name: Postgres CLI | Set pg_dump symlink
+  ansible.builtin.file:
+    src: "{{ gitlab_postgresql_pg_dump_path }}"
+    dest: /opt/gitlab/embedded/bin/pg_dump
+    owner: root
+    group: root
+    state: link
+  when: gitlab_postgresql_pg_dump_path is not false
+
+- name: Restart gitlab
+  ansible.builtin.command: gitlab-ctl restart
+  when: gitlab_run_reconfigure
+  changed_when: false
+
+# Pause for 60 seconds to let unicorn restart
+- name: Pause | Wait for 60 seconds
+  ansible.builtin.pause:
+    seconds: 60
+  when: gitlab_run_reconfigure
+
+...

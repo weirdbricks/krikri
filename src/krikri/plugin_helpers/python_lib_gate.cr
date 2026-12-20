@@ -192,6 +192,31 @@ module Krikri
     true
   end
 
+  # Ansible's respawn.probe_interpreters_for_module(candidates, module)
+  # verdict: the first candidate interpreter that imports `module`, or nil
+  # when none does. Real also probes `ansible.module_utils.basic` in the
+  # same import, but its probe puts the ansiballz payload root at the front
+  # of PYTHONPATH, so that half always resolves on the target; krikri has
+  # no payload, so requiring ansible here rejected every interpreter on a
+  # target without Ansible installed (issue #3099). Real skips a candidate
+  # path that does not exist and swallows any exception raised while
+  # spawning one; output is discarded because callers only need the
+  # respawn-or-refuse verdict.
+  def self.respawn_interpreter_for_module(candidates : Array(String), module_name : String) : String?
+    candidates.each do |interpreter|
+      next if interpreter.empty?
+      next unless File.exists?(interpreter)
+      begin
+        status = Process.run(interpreter, {"-c", "import #{module_name}"},
+          output: Process::Redirect::Close, error: Process::Redirect::Close)
+        return interpreter if status.success?
+      rescue
+        next
+      end
+    end
+    nil
+  end
+
   # nil when <import_stmt> imports cleanly under the target's Python -
   # the module carries on, exactly as Ansible's does. Otherwise Ansible's
   # exact failure text.

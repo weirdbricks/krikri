@@ -255,20 +255,12 @@ module Krikri
     # selinux.py:240-243's `respawn_module("selinux")`: when the task's
     # interpreter cannot import the bindings, the module re-executes
     # itself under the first SYSTEM_PYTHON_INTERPRETERS entry that can.
-    # ansible-core's probe imports `selinux, ansible.module_utils.basic`
-    # together, so both must import - a bare `import selinux` probe
-    # respawned onto Rocky 9 system pythons that then died on the basic
-    # import another way (issue #2572).
+    # The shared respawn probe decides which candidate imports the
+    # bindings (real's companion ansible.module_utils.basic import comes
+    # from its payload PYTHONPATH, not from the target - issue #3099).
     private def respawnable_python? : Bool
       candidates = ENV["KRIKRI_SELINUX_RESPAWN_INTERPRETERS"]?.try(&.split(':')) || SYSTEM_PYTHON_INTERPRETERS
-      candidates.any? do |interpreter|
-        next false if interpreter.empty?
-
-        Process.run(interpreter, {"-c", "import selinux, ansible.module_utils.basic"},
-          output: Process::Redirect::Close, error: Process::Redirect::Close).success?
-      rescue
-        false
-      end
+      !Krikri.respawn_interpreter_for_module(candidates, "selinux").nil?
     end
 
     # set_state: security_setenforce(1) for enforcing, (0) for

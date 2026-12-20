@@ -1,0 +1,21 @@
+---
+galaxy_info:
+  role_name: gitlab
+  author: andrelohmann
+  description: ansible galaxy role to install gitlab-ce omnibus package
+  company: CloudCourse GmbH
+
+  license: MIT
+
+  min_ansible_version: "2.11"
+
+  platforms:
+  - name: Ubuntu
+    versions:
+    - noble
+
+  galaxy_tags:
+  - gitlab
+
+dependencies: []
+...

@@ -121,4 +121,29 @@ describe "python library gate interpreter discovery" do
       "If the required library is installed, but Ansible is using the wrong Python interpreter, " \
       "please consult the documentation on ansible_python_interpreter")
   end
+
+  # issue #3099: real's respawn probe imports ansible.module_utils.basic too,
+  # but its ansiballz payload root is on PYTHONPATH, so any target python that
+  # carries the bindings is a valid respawn target even with no ansible
+  # installed. The probe must therefore only require the bindings.
+  it "accepts a respawn candidate that imports the bindings without ansible" do
+    dir = PluginSpecHelper.tmp_path("respawn-probe-run")
+    FileUtils.mkdir_p(dir)
+    failing = File.join(dir, "failing-python")
+    File.write(failing, "#!/bin/sh\nexit 1\n")
+    File.chmod(failing, 0o755)
+    bindings_only = File.join(dir, "bindings-only-python")
+    File.write(bindings_only, <<-SHIM)
+      #!/bin/sh
+      case "$*" in
+        *ansible*) exit 1 ;;
+        *"import debian"*) exit 0 ;;
+        *) exit 1 ;;
+      esac
+      SHIM
+    File.chmod(bindings_only, 0o755)
+
+    Krikri.respawn_interpreter_for_module(
+      [File.join(dir, "absent-python"), failing, bindings_only], "debian").must_equal(bindings_only)
+  end
 end

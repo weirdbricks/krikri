@@ -1,0 +1,170 @@
+---
+
+- name: Docker | Install packages
+  ansible.builtin.apt:
+    name: "{{ packages }}"
+    state: latest
+    dpkg_options: 'force-confnew,force-confdef'
+    autoclean: true
+    autoremove: true
+    update_cache: true
+    cache_valid_time: 3600
+  vars:
+    packages:
+    - python3-docker
+
+- name: Docker | Create docker directory
+  ansible.builtin.file:
+    path: /opt/docker
+    state: directory
+    owner: vagrant
+    group: vagrant
+    mode: '0755'
+
+- name: Docker | Copy the docker compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "/opt/docker/docker-compose.yml"
+    owner: vagrant
+    group: vagrant
+    mode: "0644"
+
+- name: Docker | Create /etc/gitlab/nginx directory
+  ansible.builtin.file:
+    path: /etc/gitlab/nginx
+    state: directory
+    owner: root
+    group: root
+    mode: "0644"
+  when: gitlab_setup_keycloak
+
+- name: Docker | Copy the keycloak.nginx.conf
+  ansible.builtin.copy:
+    src: keycloak.nginx.conf
+    dest: "/etc/gitlab/nginx/keycloak.nginx.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  when: gitlab_setup_keycloak
+
+- name: Docker | Copy the keycloak.Dockerfile
+  ansible.builtin.template:
+    src: keycloak.Dockerfile.j2
+    dest: "/opt/docker/keycloak.Dockerfile"
+    owner: vagrant
+    group: vagrant
+    mode: "0644"
+  when: gitlab_setup_keycloak
+
+- name: Docker | Create postgres directory
+  ansible.builtin.file:
+    path: /opt/docker/postgres
+    state: directory
+    owner: vagrant
+    group: vagrant
+    mode: '0755'
+  when: gitlab_setup_keycloak
+
+- name: Docker | Copy the create_multiple_postgres_databases.sh
+  ansible.builtin.copy:
+    src: create_multiple_postgres_databases.sh
+    dest: "/opt/docker/postgres/create_multiple_postgres_databases.sh"
+    owner: vagrant
+    group: vagrant
+    mode: "0644"
+  when: gitlab_setup_keycloak
+
+- name: Docker | Create and start services
+  community.docker.docker_compose_v2:
+    project_src: /opt/docker
+    state: present
+  register: output
+
+- name: Docker | Dump output
+  ansible.builtin.debug:
+    var: output
+
+- name: Minio | Setup Minio for gitlab s3 simulation
+  when: gitlab_use_buckets
+  block:
+
+  - name: Minio | Copy the gitlab bucket policy
+    ansible.builtin.copy:
+      src: gitlab-buckets.json
+      dest: "/opt/docker/gitlab-buckets.json"
+      owner: vagrant
+      group: vagrant
+      mode: "0644"
+
+  - name: Minio | Download minio cli
+    ansible.builtin.get_url:
+      url: https://dl.min.io/client/mc/release/linux-amd64/mc
+      dest: /usr/local/bin/mc
+      owner: root
+      group: root
+      mode: "0755"
+
+  - name: Minio | Set the mc alias "myminio"
+    # username and passwrod extracted from docker-compose file
+    ansible.builtin.shell: mc alias set myminio http://localhost:9000 minioroot miniorootpw
+    args:
+      executable: /bin/bash
+      chdir: /opt/docker/
+
+  - name: Minio | Create the gitlab buckets
+    ansible.builtin.shell: "mc mb myminio/{{ item }}"
+    args:
+      executable: /bin/bash
+      chdir: /opt/docker/
+    with_items:
+    - gitlab-backup
+    - gitlab-artifacts
+    - gitlab-mrdiffs
+    - gitlab-lfs
+    - gitlab-uploads
+    - gitlab-terraform
+    - gitlab-secure-files
+    - gitlab-packages
+    - gitlab-dependency-proxy
+    - gitlab-registry
+
+  - name: Minio | Create the gitlab buckets policy
+    ansible.builtin.shell: mc admin policy create myminio gitlab-buckets gitlab-buckets.json
+    args:
+      executable: /bin/bash
+      chdir: /opt/docker/
+
+  - name: Minio | Create the gitlab user
+    ansible.builtin.shell: mc admin user add myminio gitlab1 gitlabpw
+    args:
+      executable: /bin/bash
+      chdir: /opt/docker/
+
+  - name: Minio | Create the gitlab group and add user gitlab1
+    ansible.builtin.shell: mc admin group add myminio gitlab gitlab1
+    args:
+      executable: /bin/bash
+      chdir: /opt/docker/
+
+  - name: Minio | Attach the gitlab buckets policy to the gitlab group
+    ansible.builtin.shell: mc admin policy attach myminio gitlab-buckets --group gitlab
+    args:
+      executable: /bin/bash
+      chdir: /opt/docker/
+
+  - name: Minio | Create AK / SK
+    ansible.builtin.shell: "mc admin user svcacct add --access-key \"{{ dependencies_minio_accesskey }}\" --secret-key \"{{ dependencies_minio_secretkey }}\" myminio gitlab1"
+    args:
+      executable: /bin/bash
+      chdir: /opt/docker/
+    register: minio_user
+
+  - name: Minio | Dump minio_user
+    ansible.builtin.debug:
+      var: minio_user
+
+  - name: Include | Include Keycloak
+    ansible.builtin.include_tasks: keycloak.yml
+    when: gitlab_setup_keycloak
+
+...

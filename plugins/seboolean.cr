@@ -384,20 +384,19 @@ module Krikri
     end
 
     # seboolean.py's respawn candidates, in _respawn.py's own order: the
-    # first system interpreter that imports selinux (real probes
-    # `import selinux, ansible.module_utils.basic` there - the basic
-    # import rides along because the respawned payload needs it, and a
-    # candidate failing it cannot run the module at all).
+    # first system interpreter that imports selinux, chosen by the shared
+    # respawn probe (real's companion ansible.module_utils.basic import
+    # resolves from its payload PYTHONPATH, not the target - issue #3099).
     private def respawn_candidate : {interpreter: String, executable: String, has_selinux: Bool, has_semanage: Bool}?
-      ["/usr/bin/libexec/platform-python", "/usr/bin/python3", "/usr/bin/python2", "/usr/bin/python"].each do |candidate|
-        next unless File::Info.executable?(candidate)
-        found = probe_python_bindings(candidate)
-        next unless found
-        has_selinux, has_semanage, executable = found
-        next unless has_selinux
-        return {interpreter: candidate, executable: executable, has_selinux: has_selinux, has_semanage: has_semanage}
-      end
-      nil
+      interpreter = Krikri.respawn_interpreter_for_module(
+        ["/usr/bin/libexec/platform-python", "/usr/bin/python3", "/usr/bin/python2", "/usr/bin/python"],
+        "selinux")
+      return nil unless interpreter
+      found = probe_python_bindings(interpreter)
+      return nil unless found
+      has_selinux, has_semanage, executable = found
+      return nil unless has_selinux
+      {interpreter: interpreter, executable: executable, has_selinux: has_selinux, has_semanage: has_semanage}
     end
 
     # Whether one interpreter imports selinux and semanage, and the

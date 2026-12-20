@@ -1,0 +1,32 @@
+---
+
+- name: Merger | External redis
+  ansible.builtin.set_fact:
+    gitlab_config: "{{ gitlab_config + gitlab_config_redis }}"
+  when: gitlab_use_external_redis
+
+- name: Merger | External postgres
+  ansible.builtin.set_fact:
+    gitlab_config: "{{ gitlab_config + gitlab_config_postgres }}"
+  when: gitlab_use_external_postgres
+
+- name: Merger | Minio S3 Buckets
+  ansible.builtin.set_fact:
+    gitlab_config: "{{ gitlab_config + gitlab_config_buckets }}"
+  when: gitlab_use_buckets
+
+- name: Merger | Gitaly storage
+  ansible.builtin.set_fact:
+    gitlab_config: "{{ gitlab_config + gitlab_config_gitaly }}"
+  when: gitlab_use_gitaly
+
+- name: Merger | Keycloak nginx.conf
+  ansible.builtin.set_fact:
+    gitlab_config: "{{ gitlab_config + gitlab_config_keycloak }}"
+  when: gitlab_use_keycloak
+
+- name: Merger | Dump gitlab_config
+  ansible.builtin.debug:
+    var: gitlab_config
+
+...

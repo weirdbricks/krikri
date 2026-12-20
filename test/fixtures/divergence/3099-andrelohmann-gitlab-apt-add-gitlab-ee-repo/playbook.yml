@@ -1,0 +1,20 @@
+---
+# The task krikri-role-tester extracted from andrelohmann.gitlab; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Apt | Add gitlab-ee repo
+      ansible.builtin.deb822_repository:
+        name: gitlab-ee
+        install_python_debian: true
+        types:
+        - deb
+        - deb-src
+        uris: "https://packages.gitlab.com/gitlab/gitlab-ee/{{ ansible_facts[\"distribution\"] | lower }}/"
+        suites: "{{ ansible_facts[\"distribution_release\"] | lower }}"
+        components:
+        - main
+        signed_by: /etc/apt/keyrings/gitlab-ee.asc
+        state: present

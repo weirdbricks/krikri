@@ -1,0 +1,500 @@
+---
+- name: Install
+  hosts: all
+  become: true
+  become_method: ansible.builtin.sudo
+
+  vars:
+    docker_users:
+    - vagrant
+
+    iptables:
+      chains:
+      - name: Gitlab
+        comment: "all Gitlab Traffic"
+        protocol: tcp  # tcp/icmp/udp
+        ports:
+        - 80
+        - 443
+
+    # Set access credentials for dependency containers
+    # These are applied in role docker_compose_dependencies
+    # Postgres DB
+    dependencies_postgres_db: gitlabdb
+    dependencies_postgres_user: gitlab
+    dependencies_postgres_passwd: gitlab_secret
+    # Redis
+    dependencies_redis_secret: r3dis.S3cr3t
+    # Minio S3 API
+    dependencies_minio_rootuser: minioroot
+    dependencies_minio_rootpasswd: miniorootpw
+    # AK / SK for the bucket access user
+    dependencies_minio_accesskey: 43D9EPVMO0QGJ38GXTDO
+    dependencies_minio_secretkey: NUf8Ucvs0A84m8Ml8P4ypvMdGYigStjtJdmHeSqL
+    dependencies_minio_endpoint: http://localhost:9000
+    dependencies_minio_region: us-east-1
+
+    # Install postgresql Client to reflect the version
+    # of the external postgresql database
+    postgresql_version: 17
+    postgresql_clients_only: true
+
+    # uncomment for usage of external postgresql
+    gitlab_postgresql_psql_path: /usr/bin/psql
+    gitlab_postgresql_pg_dump_path: /usr/bin/pg_dump
+
+    # gitlab_release: 16.7.3-ce.0
+    gitlab_ee: true
+    gitlab_initial_root_password: P@ssW0rd.123!
+
+    gitlab_domain: gitlab.lokal
+    gitlab_registry_domain: docker.lokal
+    gitlb_api_base_url: "http://{{ gitlab_domain }}/api/v4/"
+    gitlab_config:
+
+    # set the URL
+    - namespace: external_url
+      value: "'http://{{ gitlab_domain }}'"
+
+    # Enable the docker registry
+    - namespace: registry_external_url
+      value: "'http://{{ gitlab_registry_domain }}'"
+    - namespace: registry
+      key: enable
+      value: "true"
+
+    # Set the mailpit catch all data
+    - namespace: gitlab_rails
+      key: gitlab_email_from
+      value: "'gitlab@{{ gitlab_domain }}'"
+    - namespace: gitlab_rails
+      key: gitlab_email_reply_to
+      value: "'gitlab@{{ gitlab_domain }}'"
+    - namespace: gitlab_rails
+      key: smtp_enable
+      value: "true"
+    - namespace: gitlab_rails
+      key: smtp_address
+      value: "'localhost'"
+    - namespace: gitlab_rails
+      key: smtp_port
+      value: 1025
+
+    gitlab_use_external_redis: true
+    gitlab_config_redis:  # Will be merged with gitlab_config if gitlab_use_external_redis is true
+    # Set external redis
+    - namespace: redis
+      key: enable
+      value: "false"
+    - namespace: gitlab_rails
+      key: redis_host
+      value: "'localhost'"
+    - namespace: gitlab_rails
+      key: redis_port
+      value: "6379"
+    - namespace: gitlab_rails
+      key: redis_password
+      value: "'{{ dependencies_redis_secret }}'"
+
+    gitlab_use_external_postgres: true
+    gitlab_config_postgres:  # Will be merged with gitlab_config if gitlab_use_external_postgres is true
+    # Set external postgres
+    - namespace: postgresql
+      key: enable
+      value: "false"
+    - namespace: gitlab_rails
+      key: db_adapter
+      value: "'postgresql'"
+    - namespace: gitlab_rails
+      key: db_encoding
+      value: "'utf8'"
+    - namespace: gitlab_rails
+      key: db_host
+      value: "'localhost'"
+    - namespace: gitlab_rails
+      key: db_port
+      value: "5432"
+    - namespace: gitlab_rails
+      key: db_database
+      value: "'{{ dependencies_postgres_db }}'"
+    - namespace: gitlab_rails
+      key: db_username
+      value: "'{{ dependencies_postgres_user }}'"
+    - namespace: gitlab_rails
+      key: db_password
+      value: "'{{ dependencies_postgres_passwd }}'"
+
+    gitlab_use_buckets: true
+    gitlab_config_buckets:  # Will be merged with gitlab_config if gitlab_use_buckets is true
+    # Bucket | Enable backups to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: backup_upload_remote_directory
+      value: "'gitlab-backup'"
+    - namespace: gitlab_rails
+      key: backup_upload_connection
+      block: >-
+        gitlab_rails['backup_upload_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable artifacts to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: artifacts_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: artifacts_object_store_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: artifacts_object_store_remote_directory
+      value: "'gitlab-artifacts'"
+    - namespace: gitlab_rails
+      key: artifacts_object_store_connection
+      block: >-
+        gitlab_rails['artifacts_object_store_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable mr diffs to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: external_diffs_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: external_diffs_object_store_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: external_diffs_object_store_remote_directory
+      value: "'gitlab-mrdiffs'"
+    - namespace: gitlab_rails
+      key: external_diffs_object_store_connection
+      block: >-
+        gitlab_rails['external_diffs_object_store_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable lfs to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: lfs_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: lfs_object_store_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: lfs_object_store_remote_directory
+      value: "'gitlab-lfs'"
+    - namespace: gitlab_rails
+      key: lfs_object_store_connection
+      block: >-
+        gitlab_rails['lfs_object_store_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable uploads to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: uploads_object_store_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: uploads_object_store_remote_directory
+      value: "'gitlab-uploads'"
+    - namespace: gitlab_rails
+      key: uploads_object_store_connection
+      block: >-
+        gitlab_rails['uploads_object_store_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable terraform state to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: terraform_state_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: terraform_state_object_store_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: terraform_state_object_store_remote_directory
+      value: "'gitlab-terraform'"
+    - namespace: gitlab_rails
+      key: terraform_state_object_store_connection
+      block: >-
+        gitlab_rails['terraform_state_object_store_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable Secure Files to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: ci_secure_files_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: ci_secure_files_object_store_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: ci_secure_files_object_store_remote_directory
+      value: "'gitlab-secure-files'"
+    - namespace: gitlab_rails
+      key: ci_secure_files_object_store_connection
+      block: >-
+        gitlab_rails['ci_secure_files_object_store_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable packages to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: packages_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: packages_object_store_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: packages_object_store_remote_directory
+      value: "'gitlab-packages'"
+    - namespace: gitlab_rails
+      key: packages_object_store_connection
+      block: >-
+        gitlab_rails['packages_object_store_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable dependency proxy to S3 -> S3 simulated with local minio container
+    - namespace: gitlab_rails
+      key: dependency_proxy_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: dependency_proxy_object_store_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: dependency_proxy_object_store_remote_directory
+      value: "'gitlab-dependency-proxy'"
+    - namespace: gitlab_rails
+      key: dependency_proxy_object_store_connection
+      block: >-
+        gitlab_rails['dependency_proxy_object_store_connection'] = {
+          'provider' => 'AWS',
+          # region us-east-1 required for minio
+          'region' => '{{ dependencies_minio_region }}',
+          'path_style' => true, # Use path style instead of subdomain style for minio
+          'aws_access_key_id' => '{{ dependencies_minio_accesskey }}',
+          'aws_secret_access_key' => '{{ dependencies_minio_secretkey }}',
+          'endpoint' => '{{ dependencies_minio_endpoint }}',
+          # # If IAM profile use is enabled, remove aws_access_key_id and aws_secret_access_key
+          'use_iam_profile' => false
+        }
+
+    # Bucket | Enable registry to S3 -> S3 simulated with local minio container
+    - namespace: registry
+      key: storage
+      block: >-
+        registry['storage'] = {
+          's3' => {
+            'accesskey' => '{{ dependencies_minio_accesskey }}',
+            'secretkey' => '{{ dependencies_minio_secretkey }}',
+            'bucket' => 'gitlab-registry',
+            'region' => '{{ dependencies_minio_region }}',
+            'regionendpoint' => '{{ dependencies_minio_endpoint }}',
+            'pathstyle' => true,
+            'maxrequestspersecond' => 100
+          },
+          'redirect' => { # disable redirect to the registry, when running s3 locally
+            'disable' => true
+          }
+        }
+
+    gitlab_use_gitaly: true
+    gitlab_config_gitaly:  # Will be merged with gitlab_config if gitlab_use_buckets is true
+    # Gitaly | Set the repositories data dir
+    # ATTENTION - setting git_data_dirs is a depricated config
+    # Use gitaly['configuration'] instead
+    # https://docs.gitlab.com/ee/administration/reference_architectures/2k_users.html#configure-gitaly
+    # - regexp: "^# git_data_dirs"
+    #   block: |
+    #     git_data_dirs({
+    #       "default" => {
+    #         "path" => "/var/opt/gitlab/git-data"
+    #       }
+    #     })
+    - namespace: gitaly
+      key: configuration
+      block: >-
+        gitaly['configuration'] = {
+          storage: [
+            {
+              name: 'default',
+              path: '/vagrant/gitaly_disks/disk0',
+            },
+            {
+              name: 'disk1',
+              path: '/vagrant/gitaly_disks/disk1',
+            },
+            {
+              name: 'disk2',
+              path: '/vagrant/gitaly_disks/disk2',
+            }
+          ]
+        }
+
+    gitlab_use_keycloak: true
+    # This config is matching the gitlab-realm.json file in roles/docker_compose_dependencies/files/
+    gitlab_config_keycloak:  # Will be merged with gitlab_config if gitlab_setup_keycloak is true
+    # Bucket | Enable backups to S3 -> S3 simulated with local minio container
+    - namespace: nginx
+      key: custom_nginx_config
+      value: "'include /etc/gitlab/nginx/*.conf;'"
+    - namespace: gitlab_rails
+      key: omniauth_enabled
+      value: "true"
+    - namespace: gitlab_rails
+      key: omniauth_allow_single_sign_on
+      value: "['saml']"
+    # gitlab_rails[‘omniauth_auto_sign_in_with_provider’] = ‘saml’
+    - namespace: gitlab_rails
+      key: omniauth_block_auto_created_users
+      value: "false"
+    - namespace: gitlab_rails
+      key: omniauth_auto_link_saml_user
+      value: "true"
+    - namespace: gitlab_rails
+      key: omniauth_providers
+      block: >-
+        gitlab_rails['omniauth_providers'] = [
+          {
+            name: 'saml',
+            args: {
+              assertion_consumer_service_url: 'http://gitlab.lokal/users/auth/saml/callback',
+              idp_cert: " -----BEGIN CERTIFICATE-----\n MIICmzCCAYMCBgGOpA7g+TANBgkqhkiG9w0BAQsFADARMQ8wDQYDVQQDDAZHaXRsYWIwHhcNMjQwNDAzMTMwMjAyWhcNMzQwNDAzMTMwMzQyWjARMQ8wDQYDVQQDDAZHaXRsYWIwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQC7xSdp3GzdZisxwvL5vUujbi8UXSKs1V+9uXlUemC4rQpMat/mJi3XmczPeN8dhnpSTDrGvBEBH9addXnztibXR2kapa/SuHRGldz9YMzWjW1E0fGOevHfqYN8ig0s3M+WrXaA8yxrjlTvc6mEQ629dYXsUZtTRTppb/ZraIwvMWWVBLF5jeaClQomiR7ii9WaCeJElHR+h1615vaUduYilhKm1lbj8vtYYa6imFDPWb0MabIm3CVlhjZC/XUhFT4uMSxeD2xZ9oXNXDjpc/MM/Ave333cfZsIcvywqitSuK7Lvu4WeAwqhWc+FwI68hvLDNUqh/E1Xorz+hPJKMpzAgMBAAEwDQYJKoZIhvcNAQELBQADggEBAEQEWd1R/IVBimrhaYdv8HMVxQbjE72ygzA+13VlHHD/sRzH9RcoDauHOkonON5FsyGWg9ftrJr2UxozKC9u8pt1WwYeVyuXq31jT42pkYvv4cYvhAA2h3ni78sHKb2KduYEjztGE6G4P5MQi9GUqMJZgLBE3t5gnC3rZH4SrQBX+h/6xjNnYJPj5epPK/QyVqCt41IlXlLuuUqi4dQO8nY41j9OCh4W4/BsF3I15kONmIOIVc10WA8kOLKIGh4te5hT+glQJu5viROPpyeT6Ky6wzwiOiLYX2H7wXNIi7SfhT1ZuTokuMvq8KyPlDKc2kz/gtJiKa9Cnr1tOHQ10+g=\n -----END CERTIFICATE----- \n",
+              idp_sso_target_url: 'http://login.lokal/realms/gitlab/protocol/saml/clients/gitlab.lokal',
+              issuer: 'gitlab.lokal',
+              name_identifier_format: 'urn:oasis:names:tc:SAML:2.0:nameid-format:persistent'
+            },
+            label: 'KEYCLOAK LOGIN'
+          }
+        ]
+
+    # Use Keycloak
+    gitlab_setup_keycloak: true
+
+    # Access Token to attach to root user for terraform api access
+    # (real token stripped from this corpus copy: GitHub push protection
+    # refuses a push carrying it)
+    gitlab_api_access_token: "REDACTED-NOT-A-REAL-TOKEN"
+
+    gitlab_external_url: "http://{{ gitlab_domain }}"
+
+    # Golang
+    golang_version: 'latest'
+    golang_gopath: go
+    golang_additional_libraries:
+    - golang.org/x/tools/cmd/goimports@latest
+    golang_users:
+    - root
+    - vagrant
+
+    # Activate helper Container
+    activate_redis_commander: false
+    activate_pgadmin: false
+    activate_kroki: false
+
+  pre_tasks:
+  - name: check for file custom_vars.yml
+    ansible.builtin.stat:
+      path: custom_vars.yml
+    register: stat_custom_vars
+  - name: load custom vars, if existent
+    ansible.builtin.include_vars:
+      file: custom_vars.yml
+    when: stat_custom_vars.stat.exists
+  # - name: Add test Domain to etc hosts
+  #   ansible.builtin.lineinfile:
+  #     dest: /etc/hosts
+  #     regexp: '^127.0.0.1'
+  #     line: "127.0.0.1 localhost {{ gitlab_domain }} {{ gitlab_registry_domain }}"
+  #     state: present
+
+  roles:
+  - role: andrelohmann.root_colored_prompt
+  - role: extra_disks
+  - role: andrelohmann.iptables
+  - role: andrelohmann.docker
+  - role: insecure_docker
+
+  # uncomment for usage of external postgresql
+  - role: andrelohmann.postgresql
+
+  - role: docker_compose_dependencies
+  - role: config_merger
+  - role: ansible-role-gitlab
+  - role: api_access_token
+  - role: fail2ban
+
+  # uncomment for terraform experiments
+  - role: andrelohmann.terraform
+  - role: andrelohmann.golang
+  - role: terraform
+
+  # uncomment for gitlab runner installation
+  - role: runner_tokens
+  - role: andrelohmann.gitlab_docker_runner
+  - role: runner_network
+
+...
