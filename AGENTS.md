@@ -282,7 +282,9 @@ both compilers. Stock Crystal 1.22 uses OpenSSL; the Crimson Knight fork
 forces OpenSSL (including on the fork), `-Duse_beryl` requires Beryl (a clear
 compile error on stock), and the fork defaults to Beryl otherwise. `./build.sh
 --openssl|--beryl` passes the flags; the fork also needs
-`CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"`. Beryl is TLS
+`CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"`. Official GitHub
+releases are OpenSSL builds and pin it with `--openssl` in `release.yml`; local
+fork builds use the Beryl default. Beryl is TLS
 1.3 only, so OpenSSL cipher strings only map TLS 1.3 suites and Beryl has no
 TLS 1.2 renegotiation toggle. `src/krikri/plugin_helpers/docker_client.cr`
 carries a temporary override for `weirdbricks/krikri-docker#1`

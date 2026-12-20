@@ -6,6 +6,11 @@
 # Crystal gate. Enabled by `git config core.hooksPath .githooks`.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# A git hook runs in a bare shell, without the fork flags krikri's build needs.
+# No -Duse_openssl here: the TLS default stays the one local builds use (Beryl
+# on the Crimson Knight fork), and official releases pin --openssl themselves.
+export CRYSTAL_OPTS="${CRYSTAL_OPTS:+$CRYSTAL_OPTS }-Duse_pcre2 -Duse_libyaml -Duse_iconv"
+export CRYSTAL_EXTRA_FLAGS="${CRYSTAL_EXTRA_FLAGS:+$CRYSTAL_EXTRA_FLAGS }-Duse_pcre2 -Duse_libyaml -Duse_iconv"
 # A secret that reaches history blocks every later push of it: GitHub push
 # protection rejected the whole main push for one GitLab PAT a corpus fixture
 # copied from a Galaxy role tree (#3099). Only staged ADDED lines are scanned,
