@@ -1,0 +1,23 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [gather services] *********************************************************
+ok: [localhost]
+
+TASK [show register keys] ******************************************************
+ok: [localhost] => {
+    "msg": [
+        "ansible_facts",
+        "changed",
+        "failed"
+    ]
+}
+
+TASK [show msg] ****************************************************************
+ok: [localhost] => {
+    "msg": "NO-MSG"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
