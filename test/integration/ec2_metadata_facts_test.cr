@@ -9,24 +9,27 @@ require "../minitest_helper"
 describe "ec2_metadata_facts plugin" do
   it "fails cleanly when the metadata service is unreachable" do
     # KRIKRI_EC2_METADATA_TIMEOUT_SECONDS=1 is test-only tuning: off EC2
-    # the token PUT waits out the plugin's full 10s fetch_url-default
-    # connect timeout before failing, and this spec only pins the
-    # clean-failure shape (IO::TimeoutError -> "Could not reach the EC2
-    # metadata service" msg), which a 1s timeout exercises identically.
-    # The plugin's production default is untouched.
+    # the token PUT waits out the plugin's connect timeout before
+    # failing, and this spec only pins the clean-failure shape, which a
+    # 1s timeout exercises identically. The plugin's production default
+    # is untouched.
     ENV["KRIKRI_EC2_METADATA_TIMEOUT_SECONDS"] = "1"
     result = PluginSpecHelper.run("ec2_metadata_facts", {} of String => String)
     ENV.delete("KRIKRI_EC2_METADATA_TIMEOUT_SECONDS")
 
     result["failed"].as_bool.must_equal(true)
-    # Off EC2 the token request times out or refuses ("Could not reach
-    # the EC2 metadata service"), but on a cloud CI runner a real IMDS
-    # answers the token request with a non-2xx ("Failed to retrieve
-    # metadata token ... HTTP 400") - both are clean failures, and the
-    # distinction is the environment's, not the plugin's.
+    # Real's fetch_url folds whatever escaped urllib into info['msg'] and
+    # fails "Failed to retrieve metadata token from AWS: {msg}" with the
+    # info dict under `response` (issue #3118): "Request failed: <urlopen
+    # error ...>" off EC2 where the token PUT never connects, "HTTP Error
+    # N: ..." on a cloud CI runner whose real IMDS rejects the token TTL
+    # - the distinction is the environment's, not the plugin's.
     msg = result["msg"].as_s
-    msg.must_include("metadata")
-    msg.must_match(/EC2 metadata service|HTTP \d+/)
+    msg.must_match(/Failed to retrieve metadata (?:token )?from AWS: (?:Request failed: <urlopen error [^>]+>|HTTP Error \d+)/)
+    # the whole fetch_url info dict rides along as `response`
+    result["response"]?.nil?.must_equal(false)
+    result["response"]["msg"].as_s.must_equal(msg.split(": ", 2)[1])
+    result["response"]["url"].as_s.must_include("169.254.169.254")
   end
 
   it "fails cleanly for an out-of-range metadata_token_ttl_seconds" do
