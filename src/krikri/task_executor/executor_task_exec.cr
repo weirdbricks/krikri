@@ -4466,11 +4466,24 @@ module Krikri
           final_params["_ansible_python_interpreter"] = interpreter
         end
       end
-      # Whether the gather_facts ACTION would run its fact module async
+      # Whether the gather_facts ACTION would run its fact modules async
       # (`parallel:`): the failed-module payload it reports for an unknown
       # task arg differs between the two forms (see gather_async_param).
+      # The same gate carries the FACTS_MODULES dispatch plan (issue
+      # #3117): the action dispatches every listed module - the fact
+      # gatherer for a setup-family entry, the entry's own plugin for
+      # anything else - and the plan holds each non-setup entry's own
+      # popped task args and pop warnings.
       if task.module_name.split(".").last == "gather_facts"
-        final_params["_ansible_gather_async"] = gather_async_param(params, vars_context)
+        entries, entries_error = FactsModules.dispatch_entries(params, native_task_args(params), task.role_path, source_root,
+          check_mode: resolve_task_check_mode(task, vars_context), verbosity: @verbosity, vars: vars_context)
+        final_params["_facts_action_call"] = "true"
+        if entries && !entries_error
+          final_params["_facts_modules"] = entries.to_json
+          final_params["_ansible_gather_async"] = gather_async_param(params, vars_context, entries)
+        else
+          final_params["_ansible_gather_async"] = gather_async_param(params, vars_context)
+        end
       end
 
       # environment: - substituted STRICTLY (UndefinedVariableError on an
@@ -5323,10 +5336,32 @@ module Krikri
     # the action's module-count default, which is a single setup module
     # here, i.e. serial. An invalid value never reaches this: the strict
     # conversion failed the task first (gather_facts_parallel_failure).
-    private def gather_async_param(params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : String
+    private def gather_async_param(params : Hash(String, String), vars_context : Hash(String, JSON::Any), entries : JSON::Any? = nil) : String
       native = vars_context["ansible_facts_parallel"]? || parallel_arg_native(params)
-      return "false" if native.nil? || native.raw.nil?
+      # Unset, the action defaults `parallel` to True for more than one
+      # FACTS_MODULES entry and False for one (gather_facts.py's run()).
+      return ((entries.try(&.as_a?).try(&.size) || 0) > 1).to_s if native.nil? || native.raw.nil?
       (strict_boolean_value(native) || false).to_s
+    end
+
+    # The task's wire-string params as native values - the shape the
+    # gather_facts action's `_get_module_args` pops read (a marked
+    # non-string literal or a whole-span native template decodes to its
+    # JSON value, the None sentinel to nil, everything else stays the
+    # string it is). Mirrors parallel_arg_native's wire decoding for a
+    # whole arg map.
+    private def native_task_args(params : Hash(String, String)) : Hash(String, JSON::Any)
+      native = Hash(String, JSON::Any).new
+      params.each do |key, value|
+        native[key] = if value == Krikri::NONE_SENTINEL
+                        JSON::Any.new(nil)
+                      elsif parsed = Krikri.native_typed_scalar(value) || Krikri.non_string_scalar(value)
+                        parsed
+                      else
+                        JSON::Any.new(value)
+                      end
+      end
+      native
     end
 
     # to_text(value) for the error message: scalars match Ansible's str()

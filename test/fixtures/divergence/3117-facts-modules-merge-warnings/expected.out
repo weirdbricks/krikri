@@ -1,0 +1,27 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [show merged markers] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        true,
+        true,
+        true,
+        false
+    ]
+}
+
+TASK [show subset echo] ********************************************************
+ok: [localhost] => {
+    "msg": [
+        "min"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Not passing subset(['min']) to community.docker.current_container_facts

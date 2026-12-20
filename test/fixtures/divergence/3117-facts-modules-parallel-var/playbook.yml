@@ -1,0 +1,17 @@
+---
+# Issue #3117 (the async parallel path): the implicit gather reads the
+# ansible_facts_parallel var through convert_bool.boolean() exactly like
+# the explicit task's `parallel:` arg, and an unconvertible value is the
+# action's own TypeError raised on the controller before any module runs -
+# the collapsed "Task failed: The value ... is not a valid boolean."
+# segment over the standard fatal line. krikri ignored the var and
+# gathered ok.
+- name: probe
+  hosts: localhost
+  gather_facts: true
+  vars:
+    ansible_facts_parallel: gedqpg
+  tasks:
+    - name: after
+      ansible.builtin.debug:
+        msg: done

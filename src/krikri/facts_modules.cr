@@ -1,6 +1,11 @@
 require "json"
+require "base64"
 require "./ansible_config_definitions_data"
+require "./argspec_validator"
+require "./async_jobs"
+require "./invocation_injection"
 require "./playbook_parser"
+require "./plugin_manager"
 require "./python_module_runner"
 
 module Krikri
@@ -58,6 +63,157 @@ module Krikri
         return {modules, not_found_message(missing)}
       end
       {modules, nil}
+    end
+
+    # The per-module dispatch plan the gather_facts ACTION runs: one entry
+    # per FACTS_MODULES name, mirroring real's plugins/action/gather_facts.py
+    # (`_get_module_args` + the serial/async loops). A setup-family entry is
+    # the fact gatherer itself (it keeps every gather argument); every other
+    # entry gets the task args with the setup-specific ones popped - and the
+    # "Not passing subset(...)"-style warnings the pops emit - plus the
+    # payload its own plugin needs. Returns the wire JSON for the gather's
+    # `_facts_modules` param, or the same not-found message #resolve raises.
+    #
+    # *task_args* is the strings-only param wire (the pops drop None values
+    # exactly like real's `mod_args` filter); *native_args* is the same map
+    # as native values (absent key = the arg is unset), because the pop
+    # warnings render the popped VALUE through Python's str() - `min` bare,
+    # `['min']` for a list - which the wire's marked strings cannot.
+    # *check_mode*/*verbosity* ride only into a python-source entry's own
+    # module args (the native plugins read them off their config).
+    def self.dispatch_entries(
+      task_args : Hash(String, String),
+      native_args : Hash(String, JSON::Any),
+      role_path : String?,
+      playbook_dir : String?,
+      check_mode : Bool = false,
+      verbosity : Int32 = 0,
+      vars : Hash(String, JSON::Any)? = nil,
+    ) : {JSON::Any?, String?}
+      modules, error = resolve(task_args, vars || {} of String => JSON::Any, role_path, playbook_dir)
+      return {nil, error} if error
+      entries = [] of JSON::Any
+      modules.each do |name|
+        entry = {} of String => JSON::Any
+        entry["name"] = JSON::Any.new(name)
+        if setup_module?(name)
+          entry["kind"] = JSON::Any.new("setup")
+          entries << JSON::Any.new(entry)
+          next
+        end
+        entry["kind"] = JSON::Any.new("module")
+        mod_args, warnings = pop_setup_args(name, task_args, native_args)
+        entry["warnings"] = JSON::Any.new(warnings.map { |warning| JSON::Any.new(warning) })
+        plugin, resolved, py_params, target_error = dispatch_target(name, mod_args, role_path, playbook_dir, check_mode, verbosity, vars)
+        return {nil, target_error} if target_error
+        entry["plugin"] = JSON::Any.new(plugin)
+        # The same controller-side argument-spec rejection a direct task
+        # takes (executor_run_loop's ArgspecValidator gate): a module whose
+        # spec rejects a popped-around argument - fact_path reaching
+        # package_facts - fails this entry with the module's own wording,
+        # "Unsupported parameters for (<entry>) module: ...". python-source
+        # entries validate inside their own AnsibleModule at run time.
+        if plugin != "py_module" && resolved &&
+           (failure = ArgspecValidator.validate(name, resolved, mod_args, vars || {} of String => JSON::Any))
+          entry["fail"] = JSON::Any.new(failure.msg)
+        end
+        py_params.try &.each { |key, value| mod_args[key] = value }
+        entry["params"] = JSON.parse(mod_args.to_json)
+        entries << JSON::Any.new(entry)
+      end
+      {JSON::Any.new(entries), nil}
+    end
+
+    # `_get_module_args`'s setup-specific pops for a non-setup fact module,
+    # with the display warnings they emit (plugins/action/gather_facts.py):
+    # gather_subset warns unless it is 'all'/['all']/None, gather_timeout
+    # and filter warn whenever set, and fact_path is NOT popped at all (so
+    # it reaches the module's own argument spec and fails there). The
+    # warning text is Python's `%s`-format of the popped value - a string
+    # bare, a container its repr. This engine has no network_cli/httpapi/
+    # netconf connection (the one family where real keeps the args), so the
+    # pops always apply here.
+    def self.pop_setup_args(name : String, task_args : Hash(String, String), native_args : Hash(String, JSON::Any)) : {Hash(String, String), Array(String)}
+      mod_args = Hash(String, String).new
+      warnings = [] of String
+      task_args.each do |key, value|
+        next if key.starts_with?('_') || key == "parallel" || key == "ansible_python_interpreter"
+        # The gather_facts action strips every task arg whose value is None
+        # before the module's spec sees it.
+        next if value == Krikri::NONE_SENTINEL
+        next if native_args[key]?.try(&.raw.nil?)
+        mod_args[key] = value
+      end
+      {"gather_subset" => "subset", "gather_timeout" => "timeout", "filter" => "filter"}.each do |key, label|
+        native = native_args[key]?
+        # The pops always drop the key; only the warning is conditional.
+        mod_args.delete(key)
+        next if native.nil? || native.raw.nil?
+        # Only gather_subset has a silent value: 'all' and ['all'] mean
+        # "no subset restriction", so stripping them is not worth a note.
+        if key == "gather_subset"
+          next if native.as_s? == "all"
+          next if native.as_a?.try { |list| list.size == 1 && list[0]?.try(&.as_s?) == "all" }
+        end
+        warnings << "Not passing #{label}(#{AsyncJobs.python_str(native)}) to #{name}"
+      end
+      {mod_args, warnings}
+    end
+
+    # The plugin a non-setup fact module dispatches through, plus the extra
+    # params that path needs. A name only a python source answers runs the
+    # py_module plugin with the source embedded (the same payload shape the
+    # task path builds in executor_run_loop's execute_python_module); a name
+    # nothing can run reports the loader's not-found message as the error.
+    def self.dispatch_target(
+      name : String,
+      mod_args : Hash(String, String),
+      role_path : String?,
+      playbook_dir : String?,
+      check_mode : Bool,
+      verbosity : Int32,
+      vars : Hash(String, JSON::Any)?,
+    ) : {String?, String?, Hash(String, String)?, String?}
+      resolved = PlaybookParser.resolve_module_name(name, nil, playbook_dir)
+      if resolved && resolved != "ansible.builtin.py_module"
+        return {PluginManager.simple_plugin_name(resolved), resolved, nil, nil}
+      end
+      source_path = PythonModuleRunner.find_source(PythonModuleRunner.short_name(name), role_path, playbook_dir) ||
+                    PythonModuleRunner.collection_source(name, nil, playbook_dir)
+      return {nil, nil, nil, not_found_message(name)} unless source_path
+      source = File.read(source_path)
+      source = PythonModuleRunner.modularize(source)
+      new_style = PythonModuleRunner.new_style?(source)
+      module_name = PythonModuleRunner.short_name(name)
+      py_params = Hash(String, String).new
+      py_params["module_name"] = module_name
+      py_params["module_source"] = Base64.strict_encode(source)
+      py_params["new_style"] = new_style.to_s
+      if new_style
+        py_params["module_args"] = PythonModuleRunner.build_module_args(mod_args, check_mode, module_name, verbosity)
+      else
+        py_params["kv_argv"] = PythonModuleRunner.build_kv_argv(mod_args).to_json
+      end
+      py_params["_ansible_inject_invocation"] = InvocationInjection.enabled?(vars).to_s
+      module_utils_files = PythonModuleRunner.collect_module_utils_files(role_path, playbook_dir)
+      unless module_utils_files.empty?
+        py_params["module_utils_files"] = module_utils_files
+          .to_a.map { |rel, path| {rel, Base64.strict_encode(File.read(path))} }
+          .to_h.to_json
+      end
+      collection_utils = PythonModuleRunner.resolve_collection_module_utils(source)
+      if unresolved = collection_utils.missing
+        detail = PythonModuleRunner.module_support_code_error("ansible.legacy.#{module_name}", unresolved)
+        return {nil, nil, nil, detail}
+      end
+      unless collection_utils.files.empty?
+        py_params["collection_module_utils_files"] = collection_utils.files
+          .to_a.map { |rel, path| {rel, Base64.strict_encode(File.read(path))} }
+          .to_h.to_json
+      end
+      {"py_module", nil, py_params, nil}
+    rescue File::Error
+      {nil, nil, nil, not_found_message(name)}
     end
 
     # The configured list as real's config manager resolves FACTS_MODULES:

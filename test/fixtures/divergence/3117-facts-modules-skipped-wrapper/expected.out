@@ -1,0 +1,31 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [gather all skipped] ******************************************************
+skipping: [localhost]
+
+TASK [show msg] ****************************************************************
+ok: [localhost] => {
+    "msg": "The following modules were skipped: skip_facts."
+}
+
+TASK [show skipped] ************************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [show fact keys] **********************************************************
+ok: [localhost] => {
+    "msg": [
+        "_ansible_facts_gathered"
+    ]
+}
+
+TASK [show skipped payload] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"skipped\": true, \"warnings\": [], \"deprecations\": [], \"ansible_facts\": {\"skip_fact\": \"yes\"}, \"msg\": \"skip_facts skipped on purpose\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

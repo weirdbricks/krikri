@@ -1,0 +1,10 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+[ERROR]: Task failed: The value 'gedqpg' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The value 'gedqpg' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,21 @@
+---
+# Issue #3117: two FACTS_MODULES entries both run and their facts merge
+# (_combine_task_result), and a non-setup entry has the setup-specific
+# arguments popped with real's "Not passing subset(...)" warning - the
+# subset pop warns unless the value is 'all'/['all']/None, and it names
+# the entry as written. krikri ran setup only and printed no warning.
+- name: probe
+  hosts: localhost
+  gather_facts: true
+  gather_subset: min
+  vars:
+    ansible_facts_modules:
+      - setup
+      - community.docker.current_container_facts
+  tasks:
+    - name: show merged markers
+      ansible.builtin.debug:
+        msg: "{{ ['module_setup' in ansible_facts, 'module_container_id' in ansible_facts, 'hostname' in ansible_facts, 'packages' in ansible_facts] }}"
+    - name: show subset echo
+      ansible.builtin.debug:
+        msg: "{{ ansible_facts.gather_subset }}"

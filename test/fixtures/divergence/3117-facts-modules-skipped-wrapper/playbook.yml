@@ -1,0 +1,29 @@
+---
+# Issue #3117: a FACTS_MODULES entry that SKIPS collects into the action's
+# skipped_modules wrapper - "The following modules were skipped: ...", the
+# result marked skipped when every entry skipped - and the gather reports
+# `skipping: [localhost]` with recap skipped=1. The entry is a role-less
+# playbook-adjacent library/ module, the one shape that reliably skips;
+# the registered payload keeps the module's own result verbatim.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: gather all skipped
+      ansible.builtin.gather_facts: {}
+      vars:
+        ansible_facts_modules:
+          - skip_facts
+      register: g
+    - name: show msg
+      ansible.builtin.debug:
+        msg: "{{ g.msg | default('NO-MSG') }}"
+    - name: show skipped
+      ansible.builtin.debug:
+        msg: "{{ g.skipped | default('NO-SKIPPED-KEY') }}"
+    - name: show fact keys
+      ansible.builtin.debug:
+        msg: "{{ g.ansible_facts.keys() | list | sort }}"
+    - name: show skipped payload
+      ansible.builtin.debug:
+        msg: "{{ g.skipped_modules.skip_facts | to_json }}"

@@ -1,0 +1,22 @@
+---
+# Issue #3117: fact modules that fail collect into the gather_facts
+# action's failed_modules wrapper - "The following modules failed to
+# execute: <entries>." with one Sub-Event per failed module - and the
+# fatal line carries the wrapper result. fact_path is NOT popped from a
+# non-setup entry (only gather_subset/gather_timeout/filter are), so both
+# modules reject it in their own argument spec. The explicit false keeps
+# the serial form: the parallel one's failed payloads carry a random
+# ansible_job_id (pinned by regression test instead).
+- name: probe
+  hosts: localhost
+  gather_facts: true
+  fact_path: /tmp/nonexistent-facts.d
+  vars:
+    ansible_facts_parallel: false
+    ansible_facts_modules:
+      - package_facts
+      - service_facts
+  tasks:
+    - name: after
+      ansible.builtin.debug:
+        msg: done

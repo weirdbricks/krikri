@@ -171,6 +171,16 @@ module Krikri
     # real's collapsed "The module <name> was not found in configured
     # module paths" block instead of the generic gather failure.
     @facts_modules_missing = {} of String => String
+    # Per-host strict-boolean conversion failures of the implicit task's
+    # ansible_facts_parallel var - the gather_facts action's own TypeError,
+    # raised on the controller before any module runs (same collapsed
+    # report shape as @facts_modules_missing).
+    @facts_parallel_failures = {} of String => String
+    # Per-host failed_modules wrapper results from the implicit gather
+    # (issue #3117): the report renders real's "Action failed" chain with
+    # one Sub-Event per failed fact module and the wrapper's own fatal
+    # line, exactly like the explicit task path's ResultDisplay route.
+    @facts_module_failure_results = {} of String => JSON::Any
     # The set_fact-produced high-precedence vars, kept apart from the
     # ordinary fact-gathering store @facts (setup/package_facts/
     # service_facts/etc).
