@@ -204,7 +204,7 @@ describe "dnf: argument-spec validation" do
 end
 
 describe "yum: argument-spec validation" do
-  it "rejects an out-of-spec parameter" do
+  it "rejects an out-of-spec parameter with the dnf module's own message" do
     config = {
       "params" => {"name" => "bash", "state" => "present", "krikri_not_a_yum_param" => "true"},
       "vars"   => {"ansible_pkg_mgr" => JSON::Any.new("dnf")} of String => JSON::Any,
@@ -215,7 +215,14 @@ describe "yum: argument-spec validation" do
     Process.run("bin/plugins/yum", input: IO::Memory.new(config), output: stdout, error: stderr)
     result = JSON.parse(stdout.to_s)
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_include("Unsupported parameters for (ansible.builtin.yum) module: krikri_not_a_yum_param")
+    # ansible-core 2.21.6 has no modules/yum.py: the `yum:` spelling runs
+    # the dnf MODULE through the action: yum -> ansible.builtin.dnf
+    # redirect, so the argspec error names the dispatched backend and
+    # lists dnf's spec (live-captured vs 2.21.6, issue #3119 - the old
+    # (ansible.builtin.yum) spelling here was the 2.19-era modules/yum.py
+    # shape, pinned end to end by the 3119-yum-argspec-backend-naming
+    # corpus case).
+    result["msg"].as_s.must_include("Unsupported parameters for (ansible.legacy.dnf) module: krikri_not_a_yum_param")
   end
 
   it "rejects a non-boolean value for a bool-typed param" do

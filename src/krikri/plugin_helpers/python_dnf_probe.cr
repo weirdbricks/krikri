@@ -125,7 +125,20 @@ module Krikri
                                  "If run normally this module can auto-install it, " \
                                  "see the auto_install_module_deps option."
       LIBDNF5_BOOTSTRAP_FAILURE_ORDER = %w[changed msg rc stdout stderr cmd stdout_lines stderr_lines]
-      LIBDNF5_INTERPRETER_PROBE_CMD   = %{for py in /usr/libexec/platform-python /usr/bin/python3 /usr/bin/python; do [ -x "$py" ] && exec "$py" -c 'import sys, os; sys.stdout.write(sys.executable + " (" + sys.version.replace(chr(10), "") + ")")'; done}
+      # The one-liner real's fail_json derives its `using <exe> (<version>)`
+      # from: dnf5.py names `sys.executable` and `sys.version` of the
+      # interpreter the MODULE runs under (the pinned or discovered one),
+      # NOT the first import candidate of the probe ladder - live-captured
+      # vs 2.21.6 on the kpg Rocky golden (issue #3119): real prints
+      # /usr/bin/python3 there while /usr/libexec/platform-python also
+      # exists, and this engine used to name the ladder's first hit.
+      LIBDNF5_INTERPRETER_PROBE_CMD = %{import sys; sys.stdout.write(sys.executable + " (" + sys.version.replace(chr(10), "") + ")")}
+
+      # The interpreter the module runs under - the same source the dnf4
+      # gate's attempted list uses (real's sys.executable).
+      private def module_interpreter_path : String
+        Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python || "/usr/bin/python3"
+      end
 
       private def libdnf5_probe_says_present?(attempt : Int32) : Bool
         case @params["_libdnf5_probe"]?
@@ -157,11 +170,11 @@ module Krikri
           return nil if libdnf5_probe_says_present?(2)
         end
 
-        raw = remote_exec(LIBDNF5_INTERPRETER_PROBE_CMD)[:stdout].strip
+        raw = remote_exec("#{shell_single_quote(module_interpreter_path)} -c #{shell_single_quote(LIBDNF5_INTERPRETER_PROBE_CMD)}")[:stdout].strip
         exe, version = if idx = raw.index(" (")
                          {raw[0...idx], raw[(idx + 2)..].rstrip(")")}
                        else
-                         {"/usr/bin/python3", ""}
+                         {module_interpreter_path, ""}
                        end
         PluginResult.new(
           changed: false,

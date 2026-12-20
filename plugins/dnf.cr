@@ -66,9 +66,15 @@ module Krikri
     # module setup by BasePlugin#validate_bool_params! - see its block
     # comment for the real-Ansible semantics and message wording.
     protected def bool_params : Array(String)
-      %w[allow_downgrade allowerasing autoremove best bugfix cacheonly disable_gpg_check
+      params = %w[allow_downgrade allowerasing autoremove best bugfix cacheonly disable_gpg_check
         download_only install_weak_deps nobest security skip_broken
         sslverify update_cache update_only validate_certs]
+      # Under the dnf5 backend the argspec is dnf5's, which adds
+      # auto_install_module_deps (issue #3119: a non-bool value there must
+      # fail the type check under use/use_backend: dnf5 while the dnf4
+      # backend reports it as an unsupported parameter).
+      params << "auto_install_module_deps" if @dnf5_backend
+      params
     end
 
     protected def bool_param_aliases : Hash(String, String)
@@ -86,152 +92,31 @@ module Krikri
     include PluginHelpers::RpmPackage
 
     private def pkg_manager_binary : String
-      "dnf"
+      # Under the dnf5 backend real runs the dnf5 MODULE, whose transaction
+      # machinery plugins/dnf5.cr already models through the dnf5 binary.
+      @dnf5_backend ? "dnf5" : "dnf"
     end
 
-    # Whether the request resolved to the dnf5 backend. Ansible's `dnf:`
-    # ACTION plugin rewrites the module
-    # name from use_backend (default "auto") - and for auto/yum resolves
-    # the host's ansible_pkg_mgr fact, running the dnf5 MODULE on a host
-    # whose package manager is dnf5 (Fedora 41+) and the dnf4 module
-    # everywhere else. The two backends' registered results differ in
-    # key order (see RpmPackage's shape notes), so this plugin resolves
-    # the same way: an explicit use_backend wins, then the pkg_mgr fact
-    # when gathered, then a direct probe of what /usr/bin/dnf (or
-    # /usr/bin/microdnf) symlinks to - real pkg_mgr.py's own
-    # _check_rh_versions disambiguation.
-    @dnf5_backend = false
+    # Whether the request resolved to the dnf5 backend, the module name the
+    # argspec error carries, and the per-backend result key orders all live
+    # in the shared PluginHelpers::RpmPackage now (issue #3119 moved them
+    # there so the yum spelling models the same action-plugin dispatch real
+    # runs for both spellings).
 
-    private def resolve_backend : Nil
-      use = @params["use_backend"]? || "auto"
-      @dnf5_backend = case use
-                      when "dnf5"
-                        true
-                      when "auto", "yum", "yum4"
-                        # Same pkg_mgr fact the action-level resolution above
-                        # dispatches on (RpmPackage#pkg_mgr_fact): the gathered
-                        # fact, or the on-demand detection when the play never
-                        # gathered - so a fact-less dnf5 host keeps the dnf5
-                        # result shapes the old standalone symlink probe produced.
-                        pkg_mgr_fact == "dnf5"
-                      else
-                        false
-                      end
-    end
-
-    # The module name the backend's own argument-spec error carries. Real's
-    # dnf ACTION plugin rewrites the delegation target to
-    # 'ansible.legacy.' + backend before _execute_module
-    # (plugins/action/dnf.py: "eliminate collisions with collections search
-    # while still allowing local override"), so the module's argspec error
-    # names ansible.legacy.dnf (or ansible.legacy.dnf5) no matter how the
-    # task spelled `dnf:` - live-verified vs 2.19.11: the bare,
-    # ansible.builtin.- and ansible.legacy.-qualified spellings all print
-    # (ansible.legacy.dnf), and use_backend: dnf5 prints
-    # (ansible.legacy.dnf5).
-    private def backend_module_name : String
-      @dnf5_backend ? "ansible.legacy.dnf5" : "ansible.legacy.dnf"
-    end
-
-    private def transaction_key_order : Array(String)
-      @dnf5_backend ? DNF5_TRANSACTION_ORDER : DNF_TRANSACTION_ORDER
-    end
-
-    private def list_result_key_order : Array(String)
-      @dnf5_backend ? DNF5_LIST_ORDER : DNF4_LIST_ORDER
-    end
-
-    # Ansible.builtin.dnf's argument-spec validation rejects ANY
-    # parameter outside its argument_spec at module-arg validation,
-    # before any module code runs - found via the podman-diff
-    # dnf_edge_cases N2 harness case (ansible-core rejected
-    # krikri_not_a_dnf_param with the message below while this engine
-    # silently ignored the unknown key and proceeded to the backend
-    # failure). Message live-verified against ansible-core 2.19.11.
-    # check_mode/diff_mode/_verbosity/_environment are engine-internal
-    # keys injected by the executor, not part of Ansible's
-    # argument_spec, so they are not rejected. use_backend is in the
-    # dnf backend module's own argument_spec per dnf.py (2.19.11 lists
-    # it in the supported-params message live) and stays accepted here.
-    # 2.21 dropped the retired `install_repoquery` from the shared
-    # yumdnf spec (live-verified vs 2.21.6), so it left the supported
-    # set here too.
-    private def unsupported_params_rejection : PluginResult?
-      dnf_supported = {"allow_downgrade", "allowerasing", "autoremove", "bugfix",
-                       "cacheonly", "conf_file", "disable_excludes", "disable_gpg_check",
-                       "disable_plugin", "disablerepo", "download_dir", "download_only",
-                       "enable_plugin", "enablerepo", "exclude",
-                       "install_weak_deps", "installroot", "list", "lock_timeout",
-                       "name", "best", "nobest", "releasever", "security", "skip_broken",
-                       "sslverify", "state", "update_cache", "update_only",
-                       "validate_certs", "use_backend", "expire-cache", "pkg"}
-      dnf_internal = {"_ansible_check_mode", "_ansible_diff", "_module_name", "_verbosity", "_environment"}
-      if @dnf5_backend
-        # Under the dnf5 backend the message is the dnf5 MODULE's own
-        # argspec check, not dnf's: the action plugin strips use_backend
-        # before delegating (it never reaches the backend module) and
-        # dnf5's spec adds auto_install_module_deps - live-verified vs
-        # 2.19.11 (`dnf: {use_backend: dnf5, <bogus>}` reports
-        # (ansible.legacy.dnf5) with dnf5's list).
-        dnf5_supported = {"allow_downgrade", "allowerasing", "auto_install_module_deps",
-                          "autoremove", "best", "bugfix", "cacheonly", "conf_file",
-                          "disable_excludes", "disable_gpg_check", "disable_plugin",
-                          "disablerepo", "download_dir", "download_only", "enable_plugin",
-                          "enablerepo", "exclude", "install_weak_deps",
-                          "installroot", "list", "lock_timeout", "name", "nobest",
-                          "releasever", "security", "skip_broken", "sslverify", "state",
-                          "update_cache", "update_only", "validate_certs", "expire-cache", "pkg"}
-        unsupported = @params.keys.reject { |k| dnf5_supported.includes?(k) || dnf_internal.includes?(k) || k.starts_with?("_") || k == "use_backend" }
-        return nil if unsupported.empty?
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Unsupported parameters for (#{backend_module_name}) module: #{unsupported.sort.join(", ")}. " \
-               "Supported parameters include: " \
-               "allow_downgrade, allowerasing, auto_install_module_deps, autoremove, best, bugfix, " \
-               "cacheonly, conf_file, disable_excludes, disable_gpg_check, disable_plugin, disablerepo, " \
-               "download_dir, download_only, enable_plugin, enablerepo, exclude, " \
-               "install_weak_deps, installroot, list, lock_timeout, name, nobest, releasever, security, " \
-               "skip_broken, sslverify, state, update_cache, update_only, validate_certs (expire-cache, pkg)."
-        )
-      else
-        unsupported = @params.keys.reject { |k| dnf_supported.includes?(k) || dnf_internal.includes?(k) || k.starts_with?("_") }
-        return nil if unsupported.empty?
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Unsupported parameters for (#{backend_module_name}) module: #{unsupported.sort.join(", ")}. " \
-               "Supported parameters include: " \
-               "allow_downgrade, allowerasing, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, " \
-               "disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, " \
-               "enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, " \
-               "name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, " \
-               "use_backend, validate_certs (expire-cache, pkg)."
-        )
-      end
-    end
+    # The unsupported-parameter rejection lives in the shared
+    # PluginHelpers::RpmPackage#unsupported_params_rejection now (both
+    # backend branches, `use` stripped like real's action dispatch - issue
+    # #3119); Ansible reports it LAST, so arg_spec_rejection computes it
+    # early and returns it after every other spec check below.
 
     private def arg_spec_rejection : PluginResult?
-      # Real's backend resolution runs before the module's own argument
-      # validation (in real it IS the surrounding code - the dnf ACTION
-      # plugin). Round 5310001: see RpmPackage#dnf_backend_resolution_failure.
+      # Real's dnf ACTION plugin raises its use/use_backend conflict and
+      # resolves the backend dispatch BEFORE any module argument validation
+      # (in real they ARE the surrounding code - the dnf ACTION plugin);
+      # the shared chain reproduces real's order (mutual exclusion first,
+      # then the resolution), round 5310001 / issues #2538, #3119.
       if failure = dnf_backend_resolution_failure
         return failure
-      end
-
-      # Real's dnf ACTION plugin raises its use/use_backend conflict
-      # BEFORE dispatching the backend module (live-verified vs 2.21.6,
-      # issue #2538: `use:` + `use_backend:` together failed with the
-      # tuple-quoted message while this engine reported `use` as an
-      # unsupported module parameter). It precedes every argspec check.
-      if @params.has_key?("use") && @params.has_key?("use_backend")
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "parameters are mutually exclusive: ('use', 'use_backend')",
-          _ansible_action_level: true,
-          _ansible_error_detail: "parameters are mutually exclusive: ('use', 'use_backend')"
-        )
       end
 
       # Ansible collects unsupported params but reports them LAST in its
@@ -330,6 +215,11 @@ module Krikri
       if failure = arg_spec_rejection
         return failure
       end
+
+      # Under the dnf5 backend the dispatched module is dnf5.py, whose
+      # best/nobest collapse happens before any transaction builds its
+      # options (issue #3119, same as plugins/dnf5.cr's execute).
+      normalize_best_param if @dnf5_backend
 
       # An invalid use_backend choice never reaches this point on a
       # non-dnf host (the action plugin's fact fetch fails first, see

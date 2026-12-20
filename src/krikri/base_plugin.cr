@@ -1349,10 +1349,10 @@ module Krikri
     # the module process, so a validator sees the task's PATH/HOME.
     protected def task_environment : Hash(String, String)?
       env_json = @params["_environment"]?
-      return (module_locale_fallback? ? with_usable_locale(nil) : nil) unless env_json
+      return (module_locale_fallback? ? with_usable_locale(nil, force_parsable_locale?) : nil) unless env_json
 
       env = Hash(String, String).from_json(env_json)
-      return (module_locale_fallback? ? with_usable_locale(nil) : nil) if env.empty?
+      return (module_locale_fallback? ? with_usable_locale(nil, force_parsable_locale?) : nil) if env.empty?
 
       # The KEY must be a valid POSIX identifier before it can reach a
       # shell: on the SSH path the key is interpolated into an
@@ -1370,7 +1370,7 @@ module Krikri
           )
         end
       end
-      module_locale_fallback? ? with_usable_locale(env) : env
+      module_locale_fallback? ? with_usable_locale(env, force_parsable_locale?) : env
     end
 
     # Only command/shell: their spawned children are where a broken locale
@@ -1379,18 +1379,33 @@ module Krikri
       false
     end
 
+    # dnf5.py's _ensure_dnf does NOT merely repair a broken locale: it runs
+    # get_best_parsable_locale and FORCES the result into LANG/LC_ALL/
+    # LC_MESSAGES/LANGUAGE before anything else, so every child the dnf5
+    # module spawns - the `dnf install -y python3-libdnf5` auto-install
+    # included - runs under it even when the inherited locale works (issue
+    # #3119's capture round on the kpg Rocky golden: real's auto-install
+    # stdout formats dnf's metadata stamp in the C style while this engine's
+    # child inherited the host's en_US.utf8 and formatted it differently).
+    # Plugins whose real counterpart is dnf5-based override this to true.
+    protected def force_parsable_locale? : Bool
+      false
+    end
+
     # AnsibleModule#_check_locale: when setlocale(LC_ALL, "") fails under the
     # module process's effective environment (LANG=en_US.UTF-8 exported by
     # ssh's SendEnv but never generated on the target), ansible picks the
     # first of C.utf8, C.UTF-8, en_US.utf8, en_US.UTF-8, C, POSIX that
     # `locale -a` lists and exports it as LANG, LC_ALL and LC_MESSAGES for
-    # every child run_command spawns. A working locale is left untouched.
-    protected def with_usable_locale(task_env : Hash(String, String)?) : Hash(String, String)?
+    # every child run_command spawns. A working locale is left untouched -
+    # unless *force* (dnf5's unconditional get_best_parsable_locale), which
+    # also exports LANGUAGE like dnf5.py's _ensure_dnf does.
+    protected def with_usable_locale(task_env : Hash(String, String)?, force : Bool = false) : Hash(String, String)?
       keys = %w[LANG LC_ALL LC_CTYPE LC_MESSAGES LANGUAGE]
       saved = keys.map { |k| {k, ENV[k]?} }
       begin
         task_env.try(&.each { |k, v| ENV[k] = v if keys.includes?(k) })
-        return task_env unless LibLocale.setlocale(LibLocale::LC_ALL, "").null?
+        return task_env unless force || LibLocale.setlocale(LibLocale::LC_ALL, "").null?
       ensure
         saved.each { |k, v| ENV[k] = v }
       end
@@ -1406,7 +1421,9 @@ module Krikri
       rescue File::Error
       end
 
-      (task_env || {} of String => String).merge({"LANG" => best, "LC_ALL" => best, "LC_MESSAGES" => best})
+      forced = {"LANG" => best, "LC_ALL" => best, "LC_MESSAGES" => best}
+      forced["LANGUAGE"] = best if force
+      (task_env || {} of String => String).merge(forced)
     end
 
     # Builds the stdin-fed script for the SSH path: `export K='V'; ...`

@@ -97,26 +97,21 @@ module Krikri
 
     # dnf5's `list` takes flags (--installed/--available/--upgrades/
     # --extras/--obsoletes) where dnf/yum take the same words as
-    # positional subcommands; any other scalar query is still a positional
-    # package-spec. `list: repos` is not reproduced (real builds it from a
-    # RepoQuery; the dnf5 CLI form differs and no package role uses it).
+    # positional subcommands - the shared dnf5_list_args (used by dnf/yum
+    # under a dnf5 dispatch too, issue #3119) owns the form now.
     private def list_args(query : String) : String
-      flag = case query
-             when "installed" then "--installed"
-             when "available" then "--available"
-             when "extras"    then "--extras"
-             when "obsoletes" then "--obsoletes"
-             when "updates", "upgrades"
-               "--upgrades"
-             end
-      # A bare spec goes through unquoted: remote_exec hands the command
-      # to an ARGV splitter, so a shell-quoted spec reached dnf5 with its
-      # quotes as part of the package name (see the shared list_args'
-      # comment in plugin_helpers/rpm_package.cr).
-      flag ? "list #{flag}" : "list #{query}"
+      dnf5_list_args(query)
     end
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      # Every shared RpmPackage behavior that switches on the dnf5 backend
+      # (result key orders, the list flags, the `upgrade` verb,
+      # --skip-unavailable, no dnf4 transaction replay) must fire for this
+      # plugin unconditionally - it IS the dnf5 module. The dnf/yum
+      # plugins set the same flag when their action dispatch resolves
+      # there (issue #3119); the overrides above keep working either way.
+      @dnf5_backend = true
+
       # Real's _handle_aliases resolves pkg->name and
       # expire-cache->update_cache (alias overwrites canonical) before
       # any validation reads a param (issue #2553).
@@ -285,13 +280,10 @@ module Krikri
     # ----- dnf5-specific parameter normalization -----
 
     # `best` and `nobest` share one meaning (the libdnf5 solver's "best"
-    # flag) and are mutually exclusive, so normalize `best` onto the
-    # `nobest` handling the shared build_dnf_options implements.
-    private def normalize_best_param : Nil
-      best = @params["best"]?
-      return if best.nil? || best.strip.empty?
-      @params["nobest"] = true?(best) ? "false" : "true"
-    end
+    # flag) and are mutually exclusive, so `best` is normalized onto the
+    # `nobest` handling the shared build_dnf_options implements - now
+    # shared (RpmPackage#normalize_best_param) so dnf/yum do the same
+    # under a dnf5 dispatch (issue #3119).
 
     # (expire-cache -> update_cache alias resolution now happens in
     # RpmPackage#yumdnf_resolve_aliases! at the top of execute, issue
@@ -396,11 +388,11 @@ module Krikri
     # because discovery resolves the unversioned python3 symlink to the
     # versioned binary it reports (e.g. /usr/bin/python3.12).
     private def could_not_import_libdnf5_result : PluginResult
-      raw = remote_exec(LIBDNF5_INTERPRETER_PROBE_CMD)[:stdout].strip
+      raw = remote_exec("#{shell_single_quote(module_interpreter_path)} -c #{shell_single_quote(LIBDNF5_INTERPRETER_PROBE_CMD)}")[:stdout].strip
       exe, version = if idx = raw.index(" (")
                        {raw[0...idx], raw[(idx + 2)..].rstrip(")")}
                      else
-                       {"/usr/bin/python3", ""}
+                       {module_interpreter_path, ""}
                      end
       PluginResult.new(
         changed: false,
@@ -417,17 +409,16 @@ module Krikri
       )
     end
 
-    LIBDNF5_INTERPRETER_PROBE_CMD = %{for py in /usr/libexec/platform-python /usr/bin/python3 /usr/bin/python; do [ -x "$py" ] && exec "$py" -c 'import sys, os; sys.stdout.write(sys.executable + " (" + sys.version.replace(chr(10), "") + ")")'; done}
+    LIBDNF5_INTERPRETER_PROBE_CMD = %{import sys; sys.stdout.write(sys.executable + " (" + sys.version.replace(chr(10), "") + ")")}
 
     private def dispatch_state(names : Array(String), state : String) : PluginResult
       options = build_dnf_options
 
       # Real dnf5 sets conf.skip_unavailable for the advisory-filtered
-      # security/bugfix update path, so a package with no applicable
-      # advisory is skipped (ok/changed:false) rather than hard-failing
-      # "No match for argument ... in selected advisories"; the dnf5 CLI
-      # needs an explicit --skip-unavailable to reproduce that.
-      options += " --skip-unavailable" if true?(@params["security"]?) || true?(@params["bugfix"]?)
+      # security/bugfix update path - the `--skip-unavailable` that
+      # reproduces it now rides the shared build_dnf_options' tail for
+      # every dnf5 backend (issue #3119 moved it there so dnf/yum's own
+      # dnf5 dispatch builds the identical command line).
 
       case state
       when "present"

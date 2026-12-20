@@ -19,8 +19,16 @@ require "json"
 private def with_fake_dnf(&)
   shim_dir = PluginSpecHelper.tmp_path("fake-dnf-order")
   Dir.mkdir_p(shim_dir)
-  File.write("#{shim_dir}/dnf", "#!/bin/sh\ncat <<'KRIKRI_FAKE_DNF_EOF'\nDependencies resolved.\n================================================================================\n Transaction Summary\n================================================================================\n\nComplete!\nKRIKRI_FAKE_DNF_EOF\n")
-  File.chmod("#{shim_dir}/dnf", 0o755)
+  # The dnf5-ordered cases resolve the dnf5 backend, whose transaction the
+  # engine drives through the dnf5 binary (plugins/dnf5.cr's model, and
+  # the same one `dnf: use_backend: dnf5` uses since issue #3119 moved the
+  # backend dispatch onto real's action-plugin semantics) - shim both
+  # binaries with the identical no-op capture so the assertions stay about
+  # the result key order.
+  {"dnf", "dnf5"}.each do |bin|
+    File.write("#{shim_dir}/#{bin}", "#!/bin/sh\ncat <<'KRIKRI_FAKE_DNF_EOF'\nDependencies resolved.\n================================================================================\n Transaction Summary\n================================================================================\n\nComplete!\nKRIKRI_FAKE_DNF_EOF\n")
+    File.chmod("#{shim_dir}/#{bin}", 0o755)
+  end
   PluginSpecHelper::ENV_MUTEX.synchronize do
     old_path = ENV["PATH"]?
     ENV["PATH"] = "#{shim_dir}:#{old_path}"

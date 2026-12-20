@@ -100,15 +100,17 @@ module Krikri
       # The transaction success key order an includer emits - dnf4/yum
       # (the response-dict order) by default, dnf5's kwargs order where
       # the backend resolves to dnf5 (plugins/dnf5.cr always;
-      # plugins/dnf.cr when the host's pkg_mgr resolves there).
+      # plugins/dnf.cr and plugins/yum.cr when the action's backend
+      # resolution gets there - an explicit use/use_backend: dnf5 or a
+      # pkg_mgr fact of dnf5).
       private def transaction_key_order : Array(String)
-        DNF_TRANSACTION_ORDER
+        @dnf5_backend ? DNF5_TRANSACTION_ORDER : DNF_TRANSACTION_ORDER
       end
 
       # The key order an includer uses for a `list:` query result - dnf's
       # own list_items() passes no rc, dnf5's does.
       private def list_result_key_order : Array(String)
-        DNF4_LIST_ORDER
+        @dnf5_backend ? DNF5_LIST_ORDER : DNF4_LIST_ORDER
       end
 
       # The msg Ansible reports for a cache-only refresh. dnf and dnf5 both
@@ -345,7 +347,7 @@ module Krikri
         # module, so there is no module payload whose facts could join
         # the action-level one.
         return attach_yumdnf_alias_warnings(result) if @backend_resolution_failed
-        return attach_yumdnf_alias_warnings(result) unless backend_resolved_from_facts? && pkg_mgr_fact_fetched?
+        return attach_yumdnf_alias_warnings(result) unless action_fallback_ran?
         return attach_yumdnf_alias_warnings(result) if result.extra.has_key?("ansible_facts")
         # With `delegate_to:` and no `delegate_facts: true` real attaches
         # neither fact: the action's pkg_mgr attach is gated on it, and
@@ -374,10 +376,115 @@ module Krikri
         @params["_ansible_action_facts"]? != "false"
       end
 
-      # Ansible's dnf ACTION plugin only consults the pkg_mgr fact for the
-      # auto/yum backends; an explicit yum4/dnf4/dnf5 skips its setup call.
-      private def backend_resolved_from_facts? : Bool
-        (@params["use_backend"]? || "auto").in?("auto", "yum")
+      # Real's `use`-preferred backend request (plugins/action/dnf.py's
+      # `self._task.args.get('use', self._task.args.get('use_backend',
+      # 'auto'))`): `use` wins whenever it is present (a null use is
+      # present, so it demotes to "" and falls through to the fetch, never
+      # to use_backend - same demotion as a null use_backend, #2538). The
+      # both-present pair never reaches here: the action raises its
+      # mutually-exclusive failure first.
+      private def use_or_use_backend : String
+        if @params.has_key?("use")
+          @params["use"]? || ""
+        else
+          @params["use_backend"]? || "auto"
+        end
+      end
+
+      # Whether the request resolved to the dnf5 backend. Ansible's `dnf:`
+      # ACTION plugin rewrites the module name from use/use_backend
+      # (default "auto") - and for auto/yum resolves the host's
+      # ansible_pkg_mgr fact, running the dnf5 MODULE on a host whose
+      # package manager is dnf5 (Fedora 41+) and the dnf4 module everywhere
+      # else. The two backends' registered results differ in key order (see
+      # the shape notes above) and their module bodies differ (dnf5's list
+      # flags, its `upgrade` verb, its best/nobest normalization), so this
+      # engine resolves the same way: an explicit use/use_backend wins, then
+      # the pkg_mgr fact when gathered, then the on-demand detection real's
+      # own setup fetch performs. yum4/dnf4/dnf ALWAYS map to the dnf4
+      # module in real (plugins/action/dnf.py's yum4/dnf4 -> dnf rewrite),
+      # so only dnf5 and a dnf5 fact reach the dnf5 backend.
+      @dnf5_backend = false
+
+      private def resolve_backend : Nil
+        @dnf5_backend = case use_or_use_backend
+                        when "dnf5"
+                          true
+                        when "auto", "yum"
+                          # Same pkg_mgr fact the action-level resolution
+                          # above dispatches on: the gathered fact, or the
+                          # on-demand detection when the play never gathered.
+                          (vars_pkg_mgr_lookup || pkg_mgr_fact) == "dnf5"
+                        else
+                          false
+                        end
+      end
+
+      # Real's dnf5 module forces get_best_parsable_locale into every child's
+      # env (dnf5.py's _ensure_dnf), while the dnf4 module only repairs a
+      # broken locale (AnsibleModule#_check_locale) - true for the dnf5
+      # backend so the auto-install and transaction children format dnf's own
+      # output text exactly like real's (issue #3119's capture round).
+      protected def force_parsable_locale? : Bool
+        @dnf5_backend
+      end
+
+      # The dnf4 bindings' transaction replay must not answer for the dnf5
+      # backend (plugins/dnf5.cr pins its own false; this covers the dnf/yum
+      # plugins' own dnf5 dispatch, issue #3119 - and stays out of
+      # DnfTransactionProbe's default, which plugins/package.cr also
+      # includes without this module's @dnf5_backend).
+      private def transaction_probe_dnf4? : Bool
+        !@dnf5_backend
+      end
+
+      # The module name the backend's own argument-spec error carries. Real's
+      # dnf ACTION plugin rewrites the delegation target to
+      # 'ansible.legacy.' + backend before _execute_module
+      # (plugins/action/dnf.py: "eliminate collisions with collections search
+      # while still allowing local override"), so the module's argspec error
+      # names ansible.legacy.dnf (or ansible.legacy.dnf5) no matter how the
+      # task spelled `dnf:`/`yum:` - live-verified vs 2.21.6: the bare,
+      # ansible.builtin.- and ansible.legacy.-qualified spellings all print
+      # (ansible.legacy.dnf), and use/use_backend: dnf5 prints
+      # (ansible.legacy.dnf5) (issue #3119: `yum:` printed
+      # (ansible.builtin.yum) here, a 2.19-era modules/yum.py shape that
+      # 2.21's yum->dnf redirect can no longer produce).
+      private def backend_module_name : String
+        @dnf5_backend ? "ansible.legacy.dnf5" : "ansible.legacy.dnf"
+      end
+
+      # The `ansible_facts.pkg_mgr` lookup real's action makes for the
+      # auto/yum backends (the NESTED spelling first - the flat
+      # `ansible_pkg_mgr` stays a secondary source for a gathered-facts host
+      # whose fact injection carries only it, #3107). Nil when neither is
+      # known - the point where real's own templar lookup raises and leaves
+      # the requested backend untouched.
+      private def vars_pkg_mgr_lookup : String?
+        value = @vars["ansible_facts"]?.try(&.as_h?).try(&.[]?("pkg_mgr")).try(&.as_s?) ||
+                @vars["ansible_pkg_mgr"]?.try(&.as_s?)
+        return nil if value.nil? || value.empty? || value == "auto"
+        value
+      end
+
+      # Real's setup-fallback branch (`if module not in VALID_BACKENDS:`
+      # around the on-demand `setup` fetch): the ONLY place the action
+      # stamps `result['ansible_facts'] = {'pkg_mgr': <fetch>}`. A backend
+      # resolved from an explicit valid use/use_backend skips it (no fact
+      # ever rides such a result), and so does an explicit 'yum' whose fact
+      # lookup failed - that one dispatches the missing ansible.legacy.yum
+      # instead of fetching (issue #3119: real attaches the fetched fact
+      # even when `use_backend` is garbage and the task then SUCCEEDS,
+      # while krikri attached it only for auto/yum requests whose fact came
+      # from a probe). Delegated gating and the interpreter-discovery
+      # replacement live at the attach site (#finalize_result).
+      private def action_fallback_ran? : Bool
+        backend = use_or_use_backend
+        return false if backend.in?("dnf", "dnf4", "dnf5", "yum4")
+        return true unless backend.in?("auto", "yum")
+        lookup = vars_pkg_mgr_lookup
+        return backend == "auto" if lookup.nil?
+        !VALID_ACTION_BACKENDS.includes?(lookup)
       end
 
       # True when pkg_mgr_fact came from a probe on the target, i.e. the
@@ -518,14 +625,14 @@ module Krikri
       private VALID_ACTION_BACKENDS = {"yum", "yum4", "dnf", "dnf4", "dnf5"}
 
       # Real's dnf ACTION plugin resolves which backend module to dispatch to
-      # from an explicit use_backend, falling back to the host's pkg_mgr fact
-      # for auto/yum. The fact comes from the hostvars when it was gathered;
-      # on a fact-less host (gather_facts: false) the action plugin fetches it
-      # ON DEMAND - `setup` with filter=ansible_pkg_mgr - before deciding
-      # (ansible-core 2.19.11's plugins/action/dnf.py). When the resolved
-      # value is not a dnf-family backend (pkg_mgr: apt on an Ubuntu 22.04
-      # target, round 5310001, kyleabenson.mssql's "Install the EPEL repo
-      # rpm" yum: task), it returns a failed result carrying its
+      # from `use` (preferred) or `use_backend`, falling back to the host's
+      # pkg_mgr fact for auto/yum. The fact comes from the hostvars when it
+      # was gathered; on a fact-less host (gather_facts: false) the action
+      # plugin fetches it ON DEMAND - `setup` with filter=ansible_pkg_mgr -
+      # before deciding (ansible-core 2.21.6's plugins/action/dnf.py). When
+      # the resolved value is not a dnf-family backend (pkg_mgr: apt on an
+      # Ubuntu 22.04 target, round 5310001, kyleabenson.mssql's "Install the
+      # EPEL repo rpm" yum: task), it returns a failed result carrying its
       # TWO-ELEMENT tuple msg and never dispatches the module: krikri used
       # to shell the yum binary instead and fail differently ("Failed to
       # install packages", a module-level failure). The tuple words
@@ -536,35 +643,104 @@ module Krikri
       # array form and ansible_facts mirrors real's on-result setup refresh
       # (dropped for a delegated task without delegate_facts: - see
       # #action_pkg_mgr_fact_allowed?).
-      # Real's dnf ACTION plugin resolves its backend BEFORE any module
-      # argument validation and BEFORE the use/use_backend conflict
-      # check's module dispatch: an explicit backend it does not know -
-      # `use_backend: banana`, a non-string `use_backend: 5`, even
-      # `use: banana` from the package action plugin's carry-over - is
-      # not a choices failure, it falls through to the pkg_mgr fact
-      # fetch, and a non-dnf verdict there fails with the same tuple
-      # (live-verified vs 2.21.6, issue #2538: banana/5/null all failed
-      # at the action level on a Debian host while this engine reported
-      # the module choices error). The tuple is built by
-      # #dnf_backend_tuple_failure below so both entry points share it.
+      #
+      # The whole chain is real's `run()` in order (issue #3119's capture
+      # round vs 2.21.6 on this Debian dev host and the kpg Rocky golden):
+      #
+      # 1. `use` + `use_backend` together raises the mutually-exclusive
+      #    failure BEFORE any resolution (both-garbage values still raise).
+      # 2. resolved = use ?: use_backend ?: 'auto'; only 'auto' and 'yum'
+      #    consult `ansible_facts.pkg_mgr` (the NESTED spelling) - when that
+      #    lookup resolves, its value REPLACES the requested backend, whatever
+      #    it is; when it does not, 'auto' falls through to the fetch below
+      #    while an explicit 'yum' stays 'yum' and reaches the dispatch as
+      #    `ansible.legacy.yum` - which ansible-core 2.21.6 no longer ships,
+      #    so the task FAILS "Could not find a dnf module backend for
+      #    ansible.legacy.yum." (live-captured: `use_backend: yum` on a
+      #    fact-less host fails that way on BOTH spellings, where krikri used
+      #    to probe the target and run the dnf CLI).
+      # 3. A value outside VALID_ACTION_BACKENDS falls through to the
+      #    on-demand fetch: `use_backend: banana`, a non-string
+      #    `use_backend: 5`, a null demoted to "" (issue #2538), and a
+      #    fact-less 'auto' alike. The fetched verdict is attached as
+      #    result ansible_facts ({pkg_mgr: <fetch>}) and dispatches the
+      #    backend - so a garbage use_backend on a dnf host RUNS the task
+      #    with the fact attached (issue #3119's addendum capture).
+      # 4. A verdict outside VALID_ACTION_BACKENDS after the fetch fails
+      #    with the tuple.
+      #
+      # The tuple is built by #dnf_backend_tuple_failure below so both entry
+      # points share it; the not-found shape by #backend_module_not_found_failure.
       private def dnf_backend_resolution_failure : PluginResult?
-        backend = @params["use_backend"]? || "auto"
+        # Real raises the action-level use/use_backend conflict first
+        # (plugins/action/dnf.py's `raise AnsibleActionFail(...)` precedes
+        # the backend variable entirely) - a both-garbage pair still gets
+        # this wording, never a tuple (live-verified vs 2.21.6, #3119).
+        if @params.has_key?("use") && @params.has_key?("use_backend")
+          # Real raises before the backend variable exists, so no setup
+          # fetch runs and the result carries NO ansible_facts (#3119's
+          # capture round) - the same no-payload shape as the not-found
+          # failure below, so it reuses that gate.
+          @backend_resolution_failed = true
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "parameters are mutually exclusive: ('use', 'use_backend')",
+            _ansible_action_level: true,
+            _ansible_error_detail: "parameters are mutually exclusive: ('use', 'use_backend')"
+          )
+        end
+
+        backend = use_or_use_backend
         # Explicit valid backends dispatch directly; auto/yum resolve
-        # through the fact, and anything else (banana, 5, null demoted
-        # to "") falls through to the fact fetch like real's.
+        # through the fact lookup, and anything else (banana, 5, null
+        # demoted to "") falls through to the fact fetch like real's.
         return nil if backend.in?("dnf", "dnf4", "dnf5", "yum4")
-        # Real resolves a MISSING pkg_mgr fact on demand here: the action
-        # plugin runs `setup` with filter=ansible_pkg_mgr on the target and
-        # uses whatever that reports - so a `gather_facts: false` host still
-        # gets a pkg_mgr verdict, and on a non-dnf host (Debian's apt) the
-        # action fails with the tuple below CARRYING that fact in
-        # ansible_facts (issue #768's fact-less kpg chaos runs). A remote
-        # module binary cannot invoke setup, but it RUNS ON the target, so
-        # pkg_mgr_fact below computes the same pkg_mgr.py collector decision
-        # on the machine this plugin executes on.
+        if backend.in?("auto", "yum")
+          lookup = vars_pkg_mgr_lookup
+          if lookup.nil?
+            # Real leaves an unresolvable 'yum' as 'yum': the VALID set
+            # accepts it, so no fetch runs and the dispatch below finds no
+            # `ansible.legacy.yum` module (2.21 dropped modules/yum.py).
+            return backend_module_not_found_failure if backend == "yum"
+            # 'auto' is not VALID: the fetch below decides.
+          else
+            # The lookup's value replaces the request - a non-dnf verdict
+            # goes to the fetch below, a valid one dispatches as-is.
+            return nil if VALID_ACTION_BACKENDS.includes?(lookup)
+          end
+        end
+        # The setup-fallback branch: real fetches the fact on demand here,
+        # attaches it to the result (see #action_fallback_ran?) and
+        # dispatches whatever it says.
         fact = pkg_mgr_fact
         return nil if VALID_ACTION_BACKENDS.includes?(fact)
         dnf_backend_tuple_failure(fact)
+      end
+
+      # The action plugin's "could not find a dnf module backend" failure
+      # (issue #3119's capture round vs 2.21.6): an explicit `use`/
+      # `use_backend: yum` whose `ansible_facts.pkg_mgr` lookup fails keeps
+      # 'yum' as the dispatch target - VALID, so no fetch runs - and the
+      # `ansible.legacy.yum` module name resolves nowhere on a 2.21 install
+      # (modules/yum.py is gone and the ansible.builtin.yum redirect does
+      # not cover the legacy namespace, which only a playbook-adjacent
+      # library/yum.py could still shadow). Real fail_jsons at the ACTION
+      # level with this one-line msg - no ansible_facts on the result, and
+      # the [ERROR] block reads "Action failed: " + the msg - where krikri
+      # used to probe the target and run the dnf CLI. A playbook that ships
+      # its own library/yum.py is the one case real would still run here;
+      # this engine always fails instead (deliberate limit, NOTES.md).
+      private def backend_module_not_found_failure : PluginResult?
+        msg = "Could not find a dnf module backend for ansible.legacy.yum."
+        @backend_resolution_failed = true
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: msg,
+          _ansible_action_level: true,
+          _ansible_error_detail: "Action failed: #{msg}"
+        )
       end
 
       # The action plugin's "could not detect which major revision"
@@ -951,6 +1127,71 @@ module Krikri
         return handle_autoremove if true?(@params["autoremove"]?) && names == ["*"]
         return handle_upgrade_all if names == ["*"] && state == "latest"
         nil
+      end
+
+      # The backend module's own unsupported-parameter rejection, shared by
+      # dnf and yum (ansible-core 2.21.6 runs the SAME module file for both
+      # spellings - modules/yum.py is gone and `yum:` resolves through the
+      # action: yum -> ansible.builtin.dnf redirect). The error names the
+      # DISPATCHED backend module and lists ITS spec: under use/use_backend:
+      # dnf5 the action plugin strips use_backend before delegating (it
+      # never reaches the backend module) and dnf5's spec adds
+      # auto_install_module_deps while dropping use_backend - live-verified
+      # vs 2.21.6 (`dnf: {use_backend: dnf5, <bogus>}` and
+      # `yum: {use_backend: dnf5, <bogus>}` both report
+      # (ansible.legacy.dnf5) with dnf5's list). `use` is stripped by the
+      # action too and is in NO module's spec, so it is never rejected and
+      # never listed. Ansible collects unsupported params but reports them
+      # LAST, so callers run every other spec check first and return this
+      # one after.
+      private def unsupported_params_rejection : PluginResult?
+        if @dnf5_backend
+          dnf5_supported = {"allow_downgrade", "allowerasing", "auto_install_module_deps",
+                            "autoremove", "best", "bugfix", "cacheonly", "conf_file",
+                            "disable_excludes", "disable_gpg_check", "disable_plugin",
+                            "disablerepo", "download_dir", "download_only", "enable_plugin",
+                            "enablerepo", "exclude", "install_weak_deps",
+                            "installroot", "list", "lock_timeout", "name", "nobest",
+                            "releasever", "security", "skip_broken", "sslverify", "state",
+                            "update_cache", "update_only", "validate_certs", "expire-cache", "pkg"}
+          internal = {"_ansible_check_mode", "_ansible_diff", "_module_name", "_verbosity", "_environment"}
+          unsupported = @params.keys.reject { |k| dnf5_supported.includes?(k) || internal.includes?(k) || k.starts_with?("_") || k.in?("use", "use_backend") }
+          return nil if unsupported.empty?
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "Unsupported parameters for (#{backend_module_name}) module: #{unsupported.sort.join(", ")}. " \
+                 "Supported parameters include: " \
+                 "allow_downgrade, allowerasing, auto_install_module_deps, autoremove, best, bugfix, " \
+                 "cacheonly, conf_file, disable_excludes, disable_gpg_check, disable_plugin, disablerepo, " \
+                 "download_dir, download_only, enable_plugin, enablerepo, exclude, install_weak_deps, " \
+                 "installroot, list, lock_timeout, name, nobest, releasever, security, skip_broken, sslverify, " \
+                 "state, update_cache, update_only, validate_certs (expire-cache, pkg)."
+          )
+        end
+
+        dnf_supported = {"allow_downgrade", "allowerasing", "autoremove", "bugfix",
+                         "cacheonly", "conf_file", "disable_excludes", "disable_gpg_check",
+                         "disable_plugin", "disablerepo", "download_dir", "download_only",
+                         "enable_plugin", "enablerepo", "exclude",
+                         "install_weak_deps", "installroot", "list", "lock_timeout",
+                         "name", "best", "nobest", "releasever", "security", "skip_broken",
+                         "sslverify", "state", "update_cache", "update_only",
+                         "validate_certs", "use_backend", "expire-cache", "pkg"}
+        internal = {"_ansible_check_mode", "_ansible_diff", "_module_name", "_verbosity", "_environment"}
+        unsupported = @params.keys.reject { |k| dnf_supported.includes?(k) || internal.includes?(k) || k.starts_with?("_") || k == "use" }
+        return nil if unsupported.empty?
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "Unsupported parameters for (#{backend_module_name}) module: #{unsupported.sort.join(", ")}. " \
+               "Supported parameters include: " \
+               "allow_downgrade, allowerasing, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, " \
+               "disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, " \
+               "enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, " \
+               "name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, " \
+               "use_backend, validate_certs (expire-cache, pkg)."
+        )
       end
 
       # yumdnf_argument_spec's mutually_exclusive groups (ansible/module_utils/
@@ -2299,10 +2540,11 @@ module Krikri
       # The verb used to upgrade already-installed packages to their
       # latest version. yum/dnf accept "update"; dnf5 renamed it to
       # "upgrade" and no longer ships an "update" alias, so the dnf5
-      # plugin overrides this. handle_upgrade_all always uses "upgrade"
+      # backend (plugins/dnf5.cr always; dnf/yum under a dnf5 dispatch)
+      # uses it. handle_upgrade_all always uses "upgrade"
       # (valid on every backend).
       private def update_verb : String
-        "update"
+        @dnf5_backend ? "upgrade" : "update"
       end
 
       # The `list <query>` argument string (everything after the binary)
@@ -2320,7 +2562,26 @@ module Krikri
       # `dnf list bash` reports (both live-verified against
       # ansible-core 2.19.11 on fedora:41). Pass the spec through bare.
       private def list_args(query : String) : String
-        "list #{query}"
+        @dnf5_backend ? dnf5_list_args(query) : "list #{query}"
+      end
+
+      # The dnf5 backend's `list` takes flags (--installed/--available/
+      # --upgrades/--extras/--obsoletes) where dnf/yum take the same words
+      # as positional subcommands; any other scalar query is still a
+      # positional package-spec. `list: repos` is not reproduced (real
+      # builds it from a RepoQuery; the dnf5 CLI form differs and no
+      # package role uses it). Shared by plugins/dnf5.cr and by dnf/yum
+      # under a dnf5 dispatch (issue #3119).
+      private def dnf5_list_args(query : String) : String
+        flag = case query
+               when "installed" then "--installed"
+               when "available" then "--available"
+               when "extras"    then "--extras"
+               when "obsoletes" then "--obsoletes"
+               when "updates", "upgrades"
+                 "--upgrades"
+               end
+        flag ? "list #{flag}" : "list #{query}"
       end
 
       private def remote_exec_tolerating_unknown_repo(cmd : String) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
@@ -2580,6 +2841,18 @@ module Krikri
         output.each_line.map(&.strip).select { |line| line.starts_with?("Upgraded:") || line.starts_with?("Installed:") }.reject(&.empty?).to_a
       end
 
+      # `best` and `nobest` share one meaning on the dnf5 backend (the
+      # libdnf5 solver's "best" flag) and are mutually exclusive, so
+      # normalize `best` onto the `nobest` handling build_dnf_options
+      # implements (plugins/dnf5.cr always; dnf/yum under a dnf5 dispatch,
+      # issue #3119). The dnf4 backend keeps best/nobest as the two
+      # distinct flags it documents, so its callers skip this.
+      private def normalize_best_param : Nil
+        best = @params["best"]?
+        return if best.nil? || best.strip.empty?
+        @params["nobest"] = true?(best) ? "false" : "true"
+      end
+
       private def build_dnf_options(force_nobest : Bool = false, goal_filters : Bool = true) : String
         options = [] of String
 
@@ -2774,6 +3047,18 @@ module Krikri
         # only set when download_only is set, dnf.py _configure_base).
         if true?(@params["download_only"]?) && (download_dir = @params["download_dir"]?)
           options << "--downloaddir=#{shell_single_quote(download_dir)}" unless download_dir.strip.empty?
+        end
+
+        # Real dnf5 sets conf.skip_unavailable for the advisory-filtered
+        # security/bugfix update path, so a package with no applicable
+        # advisory is skipped (ok/changed:false) rather than hard-failing
+        # "No match for argument ... in selected advisories"; the dnf5 CLI
+        # needs an explicit --skip-unavailable to reproduce that. Appended
+        # LAST, exactly where plugins/dnf5.cr's dispatch_state used to add
+        # it per-call (moved here so dnf/yum's own dnf5 dispatch, issue
+        # #3119, builds the identical command line).
+        if @dnf5_backend && goal_filters && (true?(@params["security"]?) || true?(@params["bugfix"]?))
+          options << "--skip-unavailable"
         end
 
         options.join(" ")
