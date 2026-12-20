@@ -1,10 +1,27 @@
 #!/usr/bin/env bash
-# Pre-commit gate: ameba must be clean and the compiler must print no warnings
-# (deprecations included), over the whole repo, no exceptions. ameba does not see
-# compiler warnings, so both run. Commits that touch no Crystal or shard files
-# skip the gate. Enabled by `git config core.hooksPath .githooks`.
+# Pre-commit gate: no credential-shaped strings in the staged added lines,
+# ameba must be clean and the compiler must print no warnings (deprecations
+# included), over the whole repo, no exceptions. ameba does not see compiler
+# warnings, so both run. Commits that touch no Crystal or shard files skip the
+# Crystal gate. Enabled by `git config core.hooksPath .githooks`.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# A secret that reaches history blocks every later push of it: GitHub push
+# protection rejected the whole main push for one GitLab PAT a corpus fixture
+# copied from a Galaxy role tree (#3099). Only staged ADDED lines are scanned,
+# so touching a file that already holds an old finding is not blocked. The AWS
+# documentation example key is public and not a secret.
+SECRET_PATTERNS='glpat-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+hits=$(git diff --cached --unified=0 --diff-filter=ACMR | awk '
+  /^\+\+\+ / { file = substr($0, 7); next }
+  /^\+/ { print file ": " substr($0, 2, 120) }
+' | grep -E "$SECRET_PATTERNS" | grep -vF 'AKIAIOSFODNN7EXAMPLE' | head -20)
+if [ -n "$hits" ]; then
+  echo "$hits"
+  echo "pre-commit: staged changes look like they carry real credentials." >&2
+  echo "pre-commit: redact the value (rotate it first if it is real); --no-verify is for documented false positives only." >&2
+  exit 1
+fi
 if ! git diff --cached --name-only --diff-filter=ACMR | grep -qE '\.cr$|(^|/)shard\.(yml|lock)$|^\.ameba\.yml$'; then
   exit 0
 fi

@@ -109,7 +109,7 @@ case that depends on something the host has (a python library, a binary, a
 virtualization fact) must be given it in `.github/ci/Containerfile` or pinned in
 the case. `.github/ci/README.md` says how to reproduce a CI failure locally.
 
-**ameba must always be clean and the compiler warning-free (deprecations included), no exceptions.** The tracked `.githooks/pre-commit` runs ameba over the whole repo and a `crystal build --no-codegen --warnings all --exclude-warnings lib --error-on-warnings` type check of every entry point; enable it once per clone with `git config core.hooksPath .githooks`. Commits that touch no Crystal or shard files skip it. The type check only sees code something uses, so an unused method can still hide a deprecation until it is called.
+**ameba must always be clean and the compiler warning-free (deprecations included), no exceptions.** The tracked `.githooks/pre-commit` runs ameba over the whole repo and a `crystal build --no-codegen --warnings all --exclude-warnings lib --error-on-warnings` type check of every entry point; enable it once per clone with `git config core.hooksPath .githooks`. Commits that touch no Crystal or shard files skip the Crystal gate, but every commit's staged added lines are scanned for credential-shaped strings (tokens, private keys): one leaked GitLab PAT in a corpus fixture (#3099) made GitHub push protection block every later push of it. The type check only sees code something uses, so an unused method can still hide a deprecation until it is called.
 
 **Put `mold` on `PATH`**: Crystal links via `cc` and, with no flags or
 code changes on our side, prefers `mold`/`ld.lld` when one is found
