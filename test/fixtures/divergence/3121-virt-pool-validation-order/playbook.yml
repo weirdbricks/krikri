@@ -1,0 +1,65 @@
+# Issue #3121 repro: community.libvirt.virt_pool's validation order.
+# Module arguments are verbatim from the kpg seed-3114 virt_pool sweep
+# rows (000026-virt_pool-chaos.yml / 000023 / 000024 / 000025 of
+# /home/labros/scratch/kpg-misc/3114-gen), which ran on the microVM
+# golden's libvirtd under ansible-core 2.21.6. The generator's
+# delegate_to/delegate_facts/notify scaffolding is dropped (it names
+# hosts and vars only that round's fixtures had) and the case runs on
+# localhost; task names and arguments are verbatim.
+#
+# `environment:` (not in the kpg rows) prepends the case's own tools/
+# directory to PATH: krikri's port probes `virsh` as its stand-in for
+# real's `import libvirt` (HAS_VIRT), and the recording/replay box has no
+# libvirt tooling installed at all - without the stand-in both engines
+# would fail the import probe instead of the checks under test. The stub
+# is never executed: every task below fails before the first pool call.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/tools:tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  tasks:
+    # 000026's chaos row (hallucinated `xml_bogus:`): real fails at
+    # AnsibleModule construction - the unsupported-parameters check runs
+    # before the connection and the name/command state machine, which is
+    # what printed "state change requires a specified name" here.
+    - name: 'Virt_pool #26'
+      community.libvirt.virt_pool:
+        state: present
+        xml: sxbcxn
+        xml_bogus: sxbcxn
+      register: krikri_playbook_generator_result
+      ignore_errors: true
+
+    # 000023: real opens the connection (core()'s first statement builds
+    # VirtStoragePool -> libvirt.open(uri)) before `command: build` runs,
+    # so the chaos `uri:` fails first - krikri answered "storage pool
+    # 'avytda' not present, but xml not specified".
+    - name: 'Virt_pool #23'
+      community.libvirt.virt_pool:
+        command: build
+        name: avytda
+        state: present
+        uri: wkjqds
+      register: krikri_playbook_generator_result
+      ignore_errors: true
+
+    # 000024: the connection check beats the name check too - real never
+    # reaches "state change requires a specified name".
+    - name: 'Virt_pool #24'
+      community.libvirt.virt_pool:
+        command: start
+        state: present
+        uri: bzbpix
+      register: krikri_playbook_generator_result
+      ignore_errors: true
+
+    # 000025: ... and the command's own argument check ("build requires
+    # 1 argument: name").
+    - name: 'Virt_pool #25'
+      community.libvirt.virt_pool:
+        autostart: true
+        command: build
+        uri: bahhrg
+      register: krikri_playbook_generator_result
+      ignore_errors: true
