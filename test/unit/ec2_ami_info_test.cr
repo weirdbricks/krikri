@@ -186,7 +186,7 @@ describe "Krikri::PluginHelpers::Ec2Info (ec2_ami_info_test.cr)" do
         "region"                    => "us-east-1",
         "describe_image_attributes" => "true",
       }, ->(_region : String, body : String) do
-        URI::Params.parse(body)["Action"] == "DescribeImageAttribute" ? raise Krikri::PluginHelpers::Ec2Api::Error.new("AuthFailure: not permitted") : DESCRIBE_TWO
+        URI::Params.parse(body)["Action"] == "DescribeImageAttribute" ? raise Krikri::PluginHelpers::Ec2Api::Error.raw("An error occurred (AuthFailure) when calling the DescribeImageAttribute operation: not permitted") : DESCRIBE_TWO
       end)
 
       expect(falsey?(result["failed"]?)).must_equal(true)
@@ -236,10 +236,13 @@ describe "Krikri::PluginHelpers::Ec2Info (ec2_ami_info_test.cr)" do
       params.fetch_all("ExecutableUser.1").must_equal(["self"])
     end
 
-    it "fails with the API error message when a call errors" do
-      result = run_module({"region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.new("UnauthorizedOperation: fake") })
+    it "reports the module-deserialization crash real's AmiInfoFailure str() bug produces" do
+      result = run_module({"region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.raw("UnauthorizedOperation: fake") })
       result["failed"].must_equal(true)
-      result["msg"].must_equal("UnauthorizedOperation: fake")
+      result["msg"].must_equal("Module result deserialization failed: No start of json char found")
+      result["rc"].must_equal(1)
+      result["module_stdout"].must_equal("")
+      result["module_stderr"].as_s.must_include("AmiInfoFailure: <exception str() failed>")
     end
   end
 end

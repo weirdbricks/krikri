@@ -5,6 +5,8 @@ require "http/client"
 require "uri"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/tls_backend"
+require "../src/krikri/plugin_helpers/fetch_url_failure"
+require "../src/krikri/plugin_helpers/socket_connect"
 
 module Krikri
   # ec2_metadata_facts plugin - populates ansible_ec2_* facts from the
@@ -40,6 +42,16 @@ module Krikri
 
     class FetchError < Exception; end
 
+    # A fetch_url-shaped failure: the message real passes to fail_json
+    # plus the info dict it passes as `response`.
+    class FetchFailure < Exception
+      getter response : Hash(String, JSON::Any)
+
+      def initialize(message : String, @response : Hash(String, JSON::Any))
+        super(message)
+      end
+    end
+
     def execute : PluginResult
       # Ansible module: an out-of-range (or non-numeric - its AnsibleModule
       # int-type conversion rejects that too) metadata_token_ttl_seconds
@@ -49,12 +61,23 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "The option 'metadata_token_ttl_seconds' must be set to a value between 1 and 21600.")
       end
 
+      @warnings = [] of String
       facts = gather_facts(ttl)
-      PluginResult.new(changed: false, failed: false, msg: "Gathered EC2 metadata facts", ansible_facts: JSON::Any.new(facts))
-    rescue ex : FetchError
-      PluginResult.new(changed: false, failed: true, msg: ex.message || "Failed to retrieve metadata from AWS")
-    rescue ex : Socket::ConnectError | Socket::Addrinfo::Error | IO::TimeoutError
-      PluginResult.new(changed: false, failed: true, msg: "Could not reach the EC2 metadata service (169.254.169.254) - this module only works when run on a real EC2 instance: #{ex.message}")
+      result = PluginResult.new(changed: false, failed: false, msg: "Gathered EC2 metadata facts", ansible_facts: JSON::Any.new(facts))
+      attach_warnings(result)
+    rescue ex : FetchFailure
+      result = PluginResult.new(changed: false, failed: true, msg: ex.message.to_s)
+      result.extra["response"] = JSON::Any.new(ex.response)
+      attach_warnings(result)
+    end
+
+    # Module-level warns ride on the result (the controller renders the
+    # [WARNING] lines from them), on failures too.
+    private def attach_warnings(result : PluginResult) : PluginResult
+      unless @warnings.empty?
+        result.extra["warnings"] = JSON::Any.new(@warnings.map { |text| JSON::Any.new(text) })
+      end
+      result
     end
 
     private def gather_facts(ttl : Int32) : Hash(String, JSON::Any)
@@ -162,58 +185,134 @@ module Krikri
     end
 
     private def fetch_token(ttl : Int32) : String
-      response = put_with_retry(TOKEN_URI, {"X-aws-ec2-metadata-token-ttl-seconds" => ttl.to_s}, "metadata token")
-      response.status_code < 400 ? response.body : "None"
+      headers = HTTP::Headers{"X-aws-ec2-metadata-token-ttl-seconds" => ttl.to_s}
+      fetch_with_retry(TOKEN_URI, "PUT", headers, "metadata token") || "None"
     end
 
     private def fetch_raw(url : String, token : String) : String
       headers = token.empty? ? HTTP::Headers.new : HTTP::Headers{"X-aws-ec2-metadata-token" => token}
-      response = get_with_retry(url, headers)
-      response.status_code < 400 ? response.body : "None"
+      fetch_with_retry(url, "GET", headers, "metadata") || "None"
     end
 
-    private def get_with_retry(url : String, headers : HTTP::Headers) : HTTP::Client::Response
-      with_retry("metadata") { request(url, "GET", headers) }
+    @warnings = [] of String
+
+    private def warn(text : String) : Nil
+      @warnings << text
     end
 
-    private def put_with_retry(url : String, headers : Hash(String, String), label : String) : HTTP::Client::Response
-      http_headers = HTTP::Headers.new
-      headers.each { |key, value| http_headers[key] = value }
-      with_retry(label) { request(url, "PUT", http_headers) }
+    # One fetch_url-shaped request: the body (nil when the request never
+    # produced one) and the info dict real hands on to fail_json as its
+    # `response` key. The transport-failure wordings are urls.py's own
+    # branch split (FetchUrlFailure): a connect-layer failure reaches
+    # Python as URLError - "Request failed: <urlopen error ...>" - and a
+    # mid-transfer abort as "Connection failure: ...".
+    private def fetch(url : String, method : String, headers : HTTP::Headers) : Tuple(String?, Hash(String, JSON::Any))
+      info = Hash(String, JSON::Any).new
+      info["url"] = JSON::Any.new(url)
+      info["status"] = JSON::Any.new(-1)
+
+      response = begin
+        request(url, method, headers)
+      rescue IO::TimeoutError
+        info["msg"] = JSON::Any.new("Request failed: <urlopen error timed out>")
+        return {nil, info}
+      rescue ex : Socket::ConnectError | Socket::Addrinfo::Error
+        info["msg"] = JSON::Any.new("Request failed: <urlopen error #{connect_reason(ex)}>")
+        return {nil, info}
+      rescue ex : Socket::Error | IO::Error
+        info["msg"] = JSON::Any.new(PluginHelpers::FetchUrlFailure.info_msg(ex) || "Connection failure: #{ex.message}")
+        return {nil, info}
+      end
+
+      if response.status_code >= 400
+        info["msg"] = JSON::Any.new("HTTP Error #{response.status_code}: #{response.status_message}")
+        info["body"] = JSON::Any.new(response.body)
+        info["status"] = JSON::Any.new(response.status_code)
+        return {nil, info}
+      end
+
+      info["msg"] = JSON::Any.new("OK (#{response.headers["Content-Length"]? || "unknown"} bytes)")
+      info["status"] = JSON::Any.new(response.status_code)
+      {response.body, info}
     end
 
-    # Matches Ansible's own retry policy: a 401/403 fails
-    # immediately (an auth problem retrying won't fix), any other
-    # non-200/404 status gets ONE retry after a short pause, and only
-    # THEN gives up.
-    private def with_retry(label : String, & : -> HTTP::Client::Response) : HTTP::Client::Response
-      response = yield
-      return response if response.status_code == 200 || response.status_code == 404
-      raise FetchError.new("Failed to retrieve #{label} from AWS: HTTP #{response.status_code}") if response.status_code == 401 || response.status_code == 403
+    # Python's str of the connect-refusal reason inside the URLError:
+    # "[Errno 111] Connection refused" (the socket layer's own errno
+    # text), or the resolver's own for a DNS failure.
+    private def connect_reason(ex : Exception) : String
+      if (io = ex.as?(IO::Error)) && (errno = io.os_error.as?(Errno)) && !errno.none?
+        return PluginHelpers::SocketConnect.python_error_text(errno)
+      end
+      ex.message.to_s
+    end
 
+    private def fetch_with_retry(url : String, method : String, headers : HTTP::Headers, label : String) : String?
+      body, info = fetch(url, method, headers)
+      status = info["status"].as_i
+      return body if status == 200 || status == 404
+
+      # The module's own immediacy split: the token fetch gives up at
+      # once on a 403, the data fetch on a 401/403; anything else - a
+      # transport failure included - warns, sleeps 3s and retries once.
+      immediate = label == "metadata token" ? [403] : [401, 403]
+      if immediate.includes?(status)
+        raise FetchFailure.new("Failed to retrieve #{label} from AWS: #{info["msg"]}", info)
+      end
+
+      warn("Retrying query to metadata service. First attempt failed: #{info["msg"]}")
       sleep 3.seconds
-      response = yield
-      return response if response.status_code == 200 || response.status_code == 404
+      body, info = fetch(url, method, headers)
+      status = info["status"].as_i
+      return body if status == 200 || status == 404
 
-      raise FetchError.new("Failed to retrieve #{label} from AWS: HTTP #{response.status_code}")
+      raise FetchFailure.new("Failed to retrieve #{label} from AWS: #{info["msg"]}", info)
     end
 
     private def request(url : String, method : String, headers : HTTP::Headers) : HTTP::Client::Response
       uri = URI.parse(url)
-      client = TLSBackend.client(uri)
-      # 10s, matching Ansible's own fetch_url default timeout (the
-      # module passes no explicit timeout) - both connect and read.
-      # KRIKRI_EC2_METADATA_TIMEOUT_SECONDS is a test-only override for
-      # the unreachable-service spec (off EC2 that spec would otherwise
-      # wait out the full 10s connect window to confirm what a 1s
-      # timeout proves just as well); production behavior is unchanged
-      # without it.
+      # urlopen honors the standard proxy environment when use_proxy is
+      # on (fetch_url's default) - a module-level fetch is no different,
+      # and a fetch routed at a dead proxy fails at the PROXY connection,
+      # exactly the wording Python reports for it.
+      proxy_host = (proxy = proxy_for(uri)) ? URI.parse(proxy).host : nil
+      if proxy_host
+        proxy_uri = URI.parse(proxy.to_s)
+        client = HTTP::Client.new(proxy_host, proxy_uri.port || 80, tls: false)
+        target = url
+      else
+        client = TLSBackend.client(uri)
+        target = uri.request_target
+      end
+      # 5s, matching the module's own `socket.setdefaulttimeout(5)` -
+      # both connect and read. KRIKRI_EC2_METADATA_TIMEOUT_SECONDS is a
+      # test-only override for the unreachable-service spec (off EC2
+      # that spec would otherwise wait out the full connect window to
+      # confirm what a 1s timeout proves just as well); production
+      # behavior is unchanged without it.
       timeout = http_timeout
       client.connect_timeout = timeout
       client.read_timeout = timeout
-      client.exec(method, uri.request_target, headers: headers)
+      request_headers = headers.dup
+      if host = uri.host
+        request_headers["Host"] = host
+      end
+      client.exec(method, target, headers: request_headers)
     ensure
       client.try(&.close)
+    end
+
+    # The http(s) proxy environment urlopen reads, with Python's no_proxy
+    # bypass.
+    private def proxy_for(uri : URI) : String?
+      bypass = ENV["no_proxy"]?.presence || ENV["NO_PROXY"]?.presence
+      if (bypass && (host = uri.host))
+        return nil if bypass == "*" || bypass.split(',').any? { |entry| host.ends_with?(entry.strip) }
+      end
+      if uri.scheme == "https"
+        ENV["https_proxy"]?.presence || ENV["HTTPS_PROXY"]?.presence
+      else
+        ENV["http_proxy"]?.presence || ENV["HTTP_PROXY"]?.presence
+      end
     end
 
     private def http_timeout : Time::Span

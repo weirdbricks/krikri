@@ -447,7 +447,7 @@ module Krikri
 
       # -- full module run ---------------------------------------------------
 
-      def self.run(params : Hash(String, String)) : Krikri::PluginResult
+      def self.run(params : Hash(String, String), vars : Hash(String, JSON::Any)? = nil) : Krikri::PluginResult
         name = params["name"]?
         if name.nil? || name.empty?
           return Krikri::PluginResult.new(changed: false, failed: true, msg: "missing required argument: name")
@@ -459,10 +459,12 @@ module Krikri
         end
 
         vpc_id = params["vpc_id"]?
-        region = Ec2Api.resolve_region(params["region"]?)
-        credentials = Ec2Api.resolve_credentials
+        module_name = params["_module_name"]? || "ec2_security_group"
+        region = Ec2Api.resolve_region(params["region"]?, module_name)
+        credentials = Ec2Api.resolve_credentials?(params)
+        endpoint = params["endpoint_url"]? || params["aws_endpoint_url"]?
 
-        existing = describe_security_groups(region, credentials, name, vpc_id)
+        existing = describe_security_groups(region, credentials, endpoint, name, vpc_id)
 
         if state == "absent"
           plan = plan_absent(existing, name)
@@ -488,7 +490,9 @@ module Krikri
         if state == "absent"
           unless check_mode
             plan.steps.each do |step|
-              Ec2Api.call(region, step.action, Ec2Api.to_form_params(step.params), credentials)
+              Ec2Api.op(Ec2Api.op_description(step.action)) do
+                Ec2Api.call(region, step.action, Ec2Api.to_form_params(step.params), credentials, endpoint)
+              end
             end
           end
           result = Krikri::PluginResult.new(changed: plan.changed, failed: false)
@@ -519,7 +523,9 @@ module Krikri
             if step.action == "CreateTags" && step_params.none? { |(key, _)| key == "ResourceId.1" }
               step_params = [{"ResourceId.1", group_id}] + step_params
             end
-            root = Ec2Api.call(region, step.action, Ec2Api.to_form_params(step_params), credentials)
+            root = Ec2Api.op(Ec2Api.op_description(step.action)) do
+              Ec2Api.call(region, step.action, Ec2Api.to_form_params(step_params), credentials, endpoint)
+            end
             if step.action == "CreateSecurityGroup"
               group_id = Ec2Api.text(root, "groupId") || group_id
             end
@@ -530,8 +536,10 @@ module Krikri
         # current describe output - including in check mode against an
         # existing group (describe is read-only, so it runs there too).
         result = Krikri::PluginResult.new(changed: plan.changed, failed: false)
-        describe_root = Ec2Api.call(region, "DescribeSecurityGroups",
-          Ec2Api.to_form_params(Ec2Api.filter_params([{"group-id", [group_id]}])), credentials)
+        describe_root = Ec2Api.op("describe security groups") do
+          Ec2Api.call(region, "DescribeSecurityGroups",
+            Ec2Api.to_form_params(Ec2Api.filter_params([{"group-id", [group_id]}])), credentials, endpoint)
+        end
         group = parse_security_groups(describe_root).find { |grp| grp.group_id == group_id }
         if group
           group_result_fields(group).each do |key, value|
@@ -541,8 +549,13 @@ module Krikri
           result.extra["group_id"] = group_id.empty? ? JSON::Any.new(nil) : JSON::Any.new(group_id)
         end
         result
+      rescue ex : Ec2Api::RegionError
+        AwsErrors.plain_fail(ex.message.to_s)
       rescue ex : Ec2Api::Error
-        Krikri::PluginResult.new(changed: false, failed: true, msg: ex.message.to_s)
+        # SecurityGroupError.fail with an AnsibleEC2Error inner calls
+        # fail_json_aws_error on the WRAPPED failure - the SecurityGroupError's
+        # own message is dropped, so the render is "Failed to <op>: <text>".
+        AwsErrors.fail_json_aws_error(ex.fail, vars)
       end
 
       private def self.bool_param(raw : String?, default : Bool = false) : Bool
@@ -550,9 +563,11 @@ module Krikri
         raw == "true" || raw == "True" || raw == "yes"
       end
 
-      private def self.describe_security_groups(region : String, credentials : Ec2Api::Credentials, name : String, vpc_id : String?) : Array(SecurityGroup)
+      private def self.describe_security_groups(region : String, credentials : Ec2Api::Credentials?, endpoint : String?, name : String, vpc_id : String?) : Array(SecurityGroup)
         params = Ec2Api.to_form_params(Ec2Api.filter_params(describe_filter(name, vpc_id)))
-        root = Ec2Api.call(region, "DescribeSecurityGroups", params, credentials)
+        root = Ec2Api.op("describe security groups") do
+          Ec2Api.call(region, "DescribeSecurityGroups", params, credentials, endpoint)
+        end
         parse_security_groups(root)
       end
 

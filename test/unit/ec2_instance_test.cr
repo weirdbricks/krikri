@@ -165,8 +165,53 @@ private STOPPING = <<-XML
   </DescribeInstancesResponse>
 XML
 
+# real's build_filters resolves the DEFAULT SUBNET into the lookup filters
+# before the instance lookup (two Describe calls) whenever the lookup is
+# not already pinned to a subnet or ENI set - issue #3118's
+# "Could not describe default VPC" shape lives in those two calls. The
+# specs' handlers answer INSTANCE bodies for every action, so run_module
+# answers the two resolution calls itself and passes everything else
+# through: the specs keep asserting on exactly the calls they name.
+private DEFAULT_VPC = <<-XML
+<?xml version="1.0" encoding="UTF-8"?>
+  <DescribeVpcsResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/">
+    <requestId>req-vpc</requestId>
+    <vpcSet>
+      <item>
+        <vpcId>vpc-default</vpcId>
+        <state>available</state>
+        <cidrBlock>10.0.0.0/16</cidrBlock>
+        <isDefault>true</isDefault>
+      </item>
+    </vpcSet>
+  </DescribeVpcsResponse>
+XML
+
+private DEFAULT_SUBNET = <<-XML
+<?xml version="1.0" encoding="UTF-8"?>
+  <DescribeSubnetsResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/">
+    <requestId>req-subnet</requestId>
+    <subnetSet>
+      <item>
+        <subnetId>subnet-default</subnetId>
+        <vpcId>vpc-default</vpcId>
+        <state>available</state>
+        <availabilityZone>us-east-1a</availabilityZone>
+        <defaultForAz>true</defaultForAz>
+      </item>
+    </subnetSet>
+  </DescribeSubnetsResponse>
+XML
+
 private def run_module(params : Hash(String, String), handler : Proc(String, String, String)) : JSON::Any
-  Krikri::PluginHelpers::Ec2Api.transport = handler
+  wrapped = ->(_region : String, body : String) do
+    case URI::Params.parse(body)["Action"]?
+    when "DescribeVpcs"    then DEFAULT_VPC
+    when "DescribeSubnets" then DEFAULT_SUBNET
+    else                        handler.call(_region, body)
+    end
+  end
+  Krikri::PluginHelpers::Ec2Api.transport = wrapped
   Krikri::PluginHelpers::Ec2Instance.poll_interval = 0.0
   begin
     result = Krikri::PluginHelpers::Ec2Instance.run(params)
@@ -316,13 +361,17 @@ describe Krikri::PluginHelpers::Ec2Instance do
 
       body = bodies.first.not_nil!
       params = URI::Params.parse(body)
-      params.fetch_all("Filter.1.Name").must_equal(["tag:Name"])
-      params.fetch_all("Filter.1.Value.1").must_equal(["web"])
-      params.fetch_all("Filter.2.Name").must_equal(["instance-state-name"])
-      params.fetch_all("Filter.2.Value.1").must_equal(["pending"])
-      params.fetch_all("Filter.2.Value.2").must_equal(["running"])
-      params.fetch_all("Filter.2.Value.3").must_equal(["stopping"])
-      params.fetch_all("Filter.2.Value.4").must_equal(["stopped"])
+      # real's build_network_filters resolves the default subnet into the
+      # lookup FIRST (issue #3118), then tag:Name and the state filter.
+      params.fetch_all("Filter.1.Name").must_equal(["subnet-id"])
+      params.fetch_all("Filter.1.Value.1").must_equal(["subnet-default"])
+      params.fetch_all("Filter.2.Name").must_equal(["tag:Name"])
+      params.fetch_all("Filter.2.Value.1").must_equal(["web"])
+      params.fetch_all("Filter.3.Name").must_equal(["instance-state-name"])
+      params.fetch_all("Filter.3.Value.1").must_equal(["pending"])
+      params.fetch_all("Filter.3.Value.2").must_equal(["running"])
+      params.fetch_all("Filter.3.Value.3").must_equal(["stopping"])
+      params.fetch_all("Filter.3.Value.4").must_equal(["stopped"])
     end
 
     it "terminates an existing match for state=absent" do
@@ -507,9 +556,14 @@ describe Krikri::PluginHelpers::Ec2Instance do
     end
 
     it "fails with the API error message when a call errors" do
-      result = run_module({"name" => "web", "region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.new("UnauthorizedOperation: fake") })
+      result = run_module({"name" => "web", "region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.raw("UnauthorizedOperation: fake") })
       result["failed"].must_equal(true)
-      result["msg"].must_equal("UnauthorizedOperation: fake")
+      # run_module answers the default-subnet resolution calls, so the
+      # injected failure surfaces at the instance lookup - main()'s
+      # fail_json_aws(e.exception, msg=e.message) render ("Could not
+      # describe default VPC"'s truncation sibling lives in
+      # aws_error_surface_test).
+      result["msg"].must_equal("Failed to describe instances: UnauthorizedOperation: fake")
     end
 
     it "reports the plan in check mode without executing it" do

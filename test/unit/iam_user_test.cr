@@ -154,7 +154,7 @@ describe Krikri::PluginHelpers::IamUser do
 
     it "returns an empty result for a missing user (NoSuchEntity, not a failure)" do
       result = run_module({"name" => "missing"}, ->(_body : String) do
-        raise Krikri::PluginHelpers::IamApi::Error.new("IAM GetUser: NoSuchEntity: The user with name missing cannot be found.")
+        raise Krikri::PluginHelpers::IamApi::Error.raw("IAM GetUser: NoSuchEntity: The user with name missing cannot be found.")
       end)
       expect(falsey?(result["failed"]?)).must_equal(true)
       result["iam_users"].as_a.must_be_empty
@@ -162,7 +162,7 @@ describe Krikri::PluginHelpers::IamUser do
 
     it "fails with the API error message on non-NoSuchEntity errors" do
       result = run_module({"name" => "lchaidas"}, ->(_body : String) do
-        raise Krikri::PluginHelpers::IamApi::Error.new("IAM GetUser: AccessDenied: not authorized")
+        raise Krikri::PluginHelpers::IamApi::Error.raw("IAM GetUser: AccessDenied: not authorized")
       end)
       result["failed"].must_equal(true)
       result["msg"].as_s.must_include("AccessDenied")

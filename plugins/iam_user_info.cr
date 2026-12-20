@@ -35,10 +35,10 @@ module Krikri
       if result = PluginHelpers::AwsModuleArgs.validate(PluginHelpers::AwsModuleSpecs::IAM_USER_INFO, @params)
         return result
       end
-      if result = PluginHelpers::AwsModuleArgs.boto3_gate(@params)
+      if result = PluginHelpers::AwsModuleArgs.boto3_gate(@params, @vars)
         return result
       end
-      PluginHelpers::IamUser.run(@params)
+      PluginHelpers::IamUser.run(@params, @vars)
     end
   end
 end
