@@ -198,8 +198,26 @@ module Krikri
 
         success, error_message = outcomes[host.name]
 
+        facts_result = @facts_results[host.name]?
+        success_skipped = facts_result ? (facts_result["skipped"]?.try(&.as_bool?) == true) : false
         if success
-          if Krikri::Oneline.enabled? && (facts_result = @facts_results[host.name]?)
+          if facts_result
+            # The result's own warnings (the setup-argument pops' "Not
+            # passing subset(...)" notes among them) print ahead of the
+            # status line like every module result's; the bare discovery
+            # note is skipped while its fuller doclink line has already
+            # printed at gather time.
+            ResultDisplay.emit_result_warnings(facts_result) unless Krikri::Oneline.enabled?
+            facts_result.as_h?.try(&.delete("_ansible_discovery_warning"))
+          end
+          if success_skipped && facts_result
+            # Every FACTS_MODULES entry skipped: the gather_facts action
+            # marks the whole result skipped with "The following modules
+            # were skipped: ..." behind it (issue #3117), so the implicit
+            # task reports the skip line and books skipped=1 like any
+            # skipped task.
+            report_gathering_skip(host)
+          elsif Krikri::Oneline.enabled? && facts_result
             # The oneline callback renders the WHOLE setup result as the
             # host's line (`host | SUCCESS => {...facts...}`, live-
             # verified) - the default callback's bare `ok: [host]` is not
@@ -218,17 +236,33 @@ module Krikri
           # once wrongly inferred from a masked rerun). A FAILED implicit
           # setup still counts failed=1 and halts the host, and an explicit
           # `setup:` task counts normally.
-          @results[host.name]["ok"] += 1
+          # An all-skipped gather (every FACTS_MODULES entry skipped, issue
+          # #3117) booked skipped=1 in report_gathering_skip above instead -
+          # real's recap shows skipped=1/ok=0 there (live-verified vs 2.21.6).
+          @results[host.name]["ok"] += 1 unless success_skipped
         else
-          if missing_message = @facts_modules_missing[host.name]?
+          if missing_message = @facts_modules_missing[host.name]? || @facts_parallel_failures[host.name]?
             # The action raises this on the CONTROLLER before any module
             # runs, so real prints the collapsed single "Task failed:"
             # segment with NO Origin (the implicit task has no source
             # position of its own) over the standard fatal line
-            # (live-verified vs 2.21.6, issue #2898).
+            # (live-verified vs 2.21.6, issue #2898; the same shape books
+            # an unconvertible ansible_facts_parallel, issue #3117).
             message = "Task failed: #{missing_message}"
             ErrorBlock.emit(ErrorBlock::Node.new(message))
             puts_gather_fatal(host, "#{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => message}.to_json))}")
+          elsif (wrapper_result = @facts_module_failure_results[host.name]?)
+            # The gather_facts action books every failed fact module under
+            # failed_modules and reports "Action failed: The following
+            # modules failed to execute: ..." with one Sub-Event per module
+            # (issue #3117) - the same chain ResultDisplay renders for an
+            # explicit gather_facts: task, minus the Origin the implicit
+            # task has no source position for. The task's own warnings ride
+            # the result exactly like the success path's.
+            ResultDisplay.emit_result_warnings(wrapper_result)
+            wrapper_result.as_h?.try(&.delete("_ansible_discovery_warning"))
+            ResultDisplay.emit_gather_module_failure_chain(wrapper_result)
+            puts_gather_fatal(host, "#{ResultDisplay.gather_fatal_dump(wrapper_result)}")
           elsif (undefined = @facts_no_log_failures[host.name]?) && undefined.message == error_message
             report_gather_no_log_undefined(host, undefined)
           elsif (value_failure = @facts_keyword_value_failures[host.name]?) && value_failure[0].message == error_message
@@ -783,11 +817,54 @@ module Krikri
       # The play's own `gather_subset:`-style keywords are not task args,
       # and the implicit task cannot carry `network_os:`, so the resolution
       # here only sees the var layers (plus a play var's ansible_network_os).
-      _, facts_modules_error = FactsModules.resolve({} of String => String, vars_context, nil, source_root)
+      # The keywords DO reach the dispatch plan like task args though: real
+      # copies them onto the implicit setup task's args (play_iterator.py),
+      # where _get_module_args pops the setup-specific ones off every
+      # non-setup fact module - with the "Not passing subset(...)" warnings
+      # (issue #3117). The native values ride alongside because the pop
+      # warnings render the value the way the play keyword post-validated
+      # it (a `gather_subset: min` keyword is the LIST ['min'] in real).
+      gather_task_args = Hash(String, String).new
+      gather_native_args = Hash(String, JSON::Any).new
+      unless @gather_subset.empty?
+        gather_task_args["gather_subset"] = @gather_subset.join(",")
+        gather_native_args["gather_subset"] = JSON.parse(@gather_subset.to_json)
+      end
+      # gather_timeout/fact_path: the other two play keywords
+      # Ansible forwards into its implicit setup call.
+      if gather_timeout = @gather_timeout
+        gather_task_args["gather_timeout"] = gather_timeout.to_s
+        gather_native_args["gather_timeout"] = JSON::Any.new(gather_timeout)
+      end
+      if fact_path = @fact_path
+        gather_task_args["fact_path"] = fact_path
+        gather_native_args["fact_path"] = JSON::Any.new(fact_path)
+      end
+      entries, facts_modules_error = FactsModules.dispatch_entries(gather_task_args, gather_native_args, nil, source_root,
+        check_mode: @check_mode, verbosity: @verbosity, vars: vars_context)
       if facts_modules_error
         @facts_modules_missing[host.name] = facts_modules_error
         return {false, facts_modules_error, false}
       end
+
+      # The gather_facts action runs its fact modules under async_wrapper
+      # whenever `parallel` (the ansible_facts_parallel var for this
+      # implicit task) resolves truthy - and defaults to True for more than
+      # one module. An unconvertible value is the action's strict-boolean
+      # TypeError, raised on the controller before any module runs.
+      parallel_var = vars_context["ansible_facts_parallel"]?
+      gather_async = if parallel_var && !parallel_var.raw.nil?
+                       # nil is the conversion FAILURE, distinct from a
+                       # converted false (which just picks the serial form).
+                       if (converted = strict_boolean_value(parallel_var)).nil?
+                         message = boolean_value_error(parallel_var)
+                         @facts_parallel_failures[host.name] = message
+                         return {false, message, false}
+                       end
+                       converted
+                     else
+                       (entries.try(&.as_a?).try(&.size) || 0) > 1
+                     end
 
       # If this gathers over SSH the wire payload needs
       # ansible_connection=local, so decide that up front and serialize
@@ -815,14 +892,16 @@ module Krikri
       # interpreter this gather RUNS under is a separate question, still
       # forwarded below as the setup module's own parameter.
       params = Hash(String, String).new
-      params["gather_subset"] = @gather_subset.join(",") unless @gather_subset.empty?
-      # gather_timeout/fact_path: the other two play keywords
-      # Ansible forwards into its implicit setup call.
-      params["gather_timeout"] = @gather_timeout.to_s if @gather_timeout
-      if fact_path = @fact_path
-        params["fact_path"] = fact_path
-      end
+      gather_task_args.each { |key, value| params[key] = value }
       params["_first_gather"] = first_gather_for_host?(host).to_s
+      # The gather_facts ACTION's own call marker (the failure wrappers key
+      # off it) and its FACTS_MODULES dispatch plan, per issue #3117.
+      params["_facts_action_call"] = "true"
+      entry_list = entries.try(&.as_a?) || [] of JSON::Any
+      params["_facts_modules"] = entry_list.to_json
+      params["_ansible_gather_async"] = gather_async.to_s
+      params["_ansible_check_mode"] = @check_mode.to_s
+      params["_verbosity"] = @verbosity.to_s
       # What real's ssh session reports about itself, which the facts plugin
       # has to present because a role reads it out of `ansible_env` (issue
       # #2302): real's shell command leaves the module interpreter in `_`,
@@ -883,6 +962,11 @@ module Krikri
       # while the play carries on (issue #887 - a role default
       # ansible_ssh_user the host rejects).
       if Krikri.result_failed_flag(result) || result["unreachable"]?.try(&.as_bool?) == true
+        # The gather_facts action's failed_modules wrapper result (issue
+        # #3117): kept whole for the report's own chain + fatal render.
+        if result["failed_modules"]?
+          @facts_module_failure_results[host.name] = result
+        end
         msg = TaskExecutor.facts_failure_message(result)
         # The gatherer marks an rc-127 interpreter-not-found failure with
         # the configured path itself - remember it (and whether this ran
@@ -902,12 +986,14 @@ module Krikri
         # internal marker - real's are controller-side Display warnings,
         # never result keys, printed on stderr while the first module
         # executes. Emit them here (the implicit gather's own display
-        # point) and strip the marker before the result is stored or
-        # registered anywhere.
+        # point). The marker STAYS on the stored result until the report
+        # below: the result's own bare `warnings` copy of the same note is
+        # skipped only while the marker names it (see
+        # ResultDisplay.emit_result_warnings), and the report strips the
+        # marker before anything displays the result whole.
         result["_ansible_discovery_warning"]?.try(&.as_a?).try &.each do |warning|
           ResultDisplay.emit_display_warning(warning.as_s? || warning.to_s)
         end
-        result.as_h?.try(&.delete("_ansible_discovery_warning"))
         @facts_results[host.name] = result
         # A later successful gather clears any stale interpreter-failure
         # stamp, so the report below never prints for a host whose facts
@@ -1331,6 +1417,19 @@ module Krikri
       # `set_fact:` + `failed_when: true`. krikri merged them, so a failing
       # gather left its `discovered_interpreter_python` behind and the next
       # gather skipped the discovery real would run again (issue #2551).
+      #
+      # Ansible's gather_facts ACTION stamps `_ansible_facts_gathered` onto
+      # its own result BEFORE that success-only merge (its run() sets it
+      # unconditionally, after the failed/skipped wrappers are built), so a
+      # failed or skipped gather's registered result carries the marker
+      # exactly like a successful one (live-verified vs 2.21.6: an all-
+      # skipped FACTS_MODULES gather still registers it). Written into the
+      # shared result hash so a `register:`ed result carries it too.
+      if !high_precedence && task && task.module_name.split(".").last == "gather_facts"
+        if marked_facts = result["ansible_facts"]?.try(&.as_h?)
+          marked_facts[FACTS_GATHERED_MARKER] = JSON::Any.new(true)
+        end
+      end
       return if facts_discarded?(result)
       # `debug` and `include_vars` register an EMPTY cacheable-fact layer
       # (their action plugins do, so their own `ansible_facts` never reach
@@ -1356,17 +1455,6 @@ module Krikri
       @facts[host.name] ||= {} of String => JSON::Any
       @set_facts[host.name] ||= {} of String => JSON::Any
       @set_fact_origins[host.name] ||= {} of String => VarOrigin
-
-      # Ansible's gather_facts ACTION - a task-level `gather_facts:`, as
-      # opposed to the `setup:` module - stamps the marker onto its own
-      # result, and `--gathering smart` then honours it: live-verified vs
-      # 2.21.6, play 1 `gather_facts:` task + play 2 implicit gather under
-      # smart = no second gather, while the same playbook with `setup:`
-      # gathers again. Written into the shared result hash so a
-      # `register:`ed result carries it exactly as ansible's does.
-      if !high_precedence && task && task.module_name.split(".").last == "gather_facts"
-        facts_hash[FACTS_GATHERED_MARKER] = JSON::Any.new(true)
-      end
 
       # WHY: real's TaskExecutor splits its fact merge by action
       # (task_executor.py's _ACTION_WITH_CLEAN_FACTS): a set_fact/include_vars

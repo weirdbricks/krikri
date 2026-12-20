@@ -1,0 +1,20 @@
+---
+# Issue #3117: the failed_modules wrapper keys the payload by the
+# FACTS_MODULES entry AS WRITTEN - `ansible_facts_modules: [setup]` books
+# "setup", not the smart expansion's "ansible.legacy.setup" (which is the
+# key the default `['smart']` list takes).
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: gather an unknown subset
+      ansible.builtin.gather_facts:
+        gather_subset: [bogus]
+      vars:
+        ansible_facts_modules:
+          - setup
+      register: bad_subset
+      ignore_errors: true
+    - name: show the rejected subset result
+      ansible.builtin.debug:
+        var: bad_subset

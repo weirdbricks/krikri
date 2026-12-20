@@ -418,6 +418,49 @@ module Krikri
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(cleaned))}"
     end
 
+    # The implicit Gathering Facts task's fatal-line payload: the same
+    # display stripping the task path's fatal dump applies (its failed/
+    # skipped/exception and _ansible_* keys out at the top level, the
+    # warning/deprecation lists out like _dump_results' "the stdout
+    # callback should have already handled them" pops - nested
+    # failed_modules payloads keep theirs, live-verified vs 2.21.6).
+    def self.gather_fatal_dump(result : JSON::Any) : String
+      if top = result.as_h?
+        top = top.reject("deprecations")
+        top = top.reject("warnings", "invocation") if Krikri::RunOptions.verbosity < 3
+        result = JSON::Any.new(top)
+      end
+      dump_suffix(clean_for_display(result))
+    end
+
+    # The gather_facts action's failed_modules chain for the IMPLICIT
+    # Gathering Facts task: the same two-segment "Action failed" chain and
+    # per-module Sub-Event boxes the task path renders above (issue #3117),
+    # minus the Origin the implicit task has no source position for
+    # (live-verified vs 2.21.6).
+    def self.emit_gather_module_failure_chain(result : JSON::Any) : Nil
+      failed_modules = result["failed_modules"]?.try(&.as_h?) || return
+      events = failed_modules_events(failed_modules)
+      return if events.empty?
+      message = "The following modules failed to execute: #{failed_modules.keys.join(", ")}."
+      cause = ErrorBlock::Node.new(message, events: events)
+      ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
+        .with_chain(ErrorBlock::DIRECT_CAUSE, true,
+          ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, cause)))
+    end
+
+    # One Sub-Event per failed fact module, in failed_modules' own order -
+    # real's captured-errors list is exactly that order, so two failing
+    # modules print "Sub-Event 1 of 2"/"2 of 2" with each one's message
+    # (live-verified vs 2.21.6; the old one-event chain showed only the
+    # first module's).
+    def self.failed_modules_events(failed_modules : Hash(String, JSON::Any)) : Array(ErrorBlock::Node)
+      failed_modules.values.compact_map do |payload|
+        detail = payload.as_h?.try(&.["msg"]?.try(&.as_s?))
+        detail ? ErrorBlock::Node.new(detail) : nil
+      end
+    end
+
     # Warning texts already printed this run - the shared Display.warning
     # dedupe: real keys `_warns` on the FORMATTED "[WARNING]: {msg}" line
     # (utils/display.py _deduplicate, called at display time) and it is one
@@ -2545,10 +2588,9 @@ module Krikri
       # generic routing below would fold the three messages into one
       # collapsed segment and drop the box entirely.
       if (failed_modules = result["failed_modules"]?.try(&.as_h?)) &&
-         (failed = failed_modules.values.first?.try(&.as_h?)) &&
-         (detail = failed["msg"]?.try(&.as_s?))
+         !(events = failed_modules_events(failed_modules)).empty?
         message = "The following modules failed to execute: #{failed_modules.keys.join(", ")}."
-        cause = ErrorBlock::Node.new(message, events: [ErrorBlock::Node.new(detail)])
+        cause = ErrorBlock::Node.new(message, events: events)
         ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
           .with_chain(ErrorBlock::DIRECT_CAUSE, true,
             ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, cause)))

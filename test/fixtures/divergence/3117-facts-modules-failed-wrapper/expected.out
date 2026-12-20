@@ -1,0 +1,27 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+[ERROR]: Task failed: Action failed: The following modules failed to execute: package_facts, service_facts.
+
+Task failed: Action failed.
+
+<<< caused by >>>
+
+The following modules failed to execute: package_facts, service_facts.
+
++--[ Sub-Event 1 of 2 ]---
+| 
+| Unsupported parameters for (package_facts) module: fact_path. Supported parameters include: manager, strategy.
+| 
++--[ Sub-Event 2 of 2 ]---
+| 
+| Unsupported parameters for (service_facts) module: fact_path. Supported parameters include: .
+| 
++--[ End Sub-Event ]---
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "changed": false, "failed_modules": {"package_facts": {"changed": false, "deprecations": [], "exception": "(traceback unavailable)", "failed": true, "msg": "Unsupported parameters for (package_facts) module: fact_path. Supported parameters include: manager, strategy.", "warnings": []}, "service_facts": {"changed": false, "deprecations": [], "exception": "(traceback unavailable)", "failed": true, "msg": "Unsupported parameters for (service_facts) module: fact_path. Supported parameters include: .", "warnings": []}}, "msg": "The following modules failed to execute: package_facts, service_facts."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

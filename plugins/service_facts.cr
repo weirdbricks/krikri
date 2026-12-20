@@ -60,15 +60,18 @@ module Krikri
         )
       end
 
-      # Ansible 2.19.11 registered service_facts result (live-verified):
-      # ansible_facts, failed, changed - exit_json passes no changed, so
-      # the wire omits it (omit_changed) and normalize_module_result
-      # backfills the failed, changed tail on register. msg is
-      # krikri-only.
+      # Ansible 2.19.11/2.21.6 registered service_facts result (live-
+      # verified): ansible_facts, failed, changed - exit_json passes no
+      # changed, so the wire omits it (omit_changed) and
+      # normalize_module_result backfills the failed, changed tail on
+      # register. No msg either: a krikri-only "Gathered N service facts"
+      # used to ride here (package_facts' twin was removed when its key
+      # order was pinned) and showed up in every `debug: var:` dump of the
+      # register - a tier-2 result-shape difference the kpg 3115 campaign
+      # caught (00a7b66658c5).
       PluginResult.new(
         changed: false,
         failed: false,
-        msg: "Gathered #{services.size} service facts",
         omit_changed: true,
         ansible_facts: JSON::Any.new({"services" => JSON::Any.new(services)}),
         key_order: ["ansible_facts"]

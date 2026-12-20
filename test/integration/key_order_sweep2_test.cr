@@ -237,6 +237,10 @@ describe "service_facts plugin result key order" do
     keys.first(2).must_equal(["changed", "failed"])
     keys[2].must_equal("warnings")
     keys[3].must_equal("ansible_facts")
+    # Full shape - Ansible has NO msg key (a krikri-only "Gathered N
+    # service facts" msg used to sit after ansible_facts; kpg 3115
+    # campaign signature 00a7b66658c5).
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 end
 

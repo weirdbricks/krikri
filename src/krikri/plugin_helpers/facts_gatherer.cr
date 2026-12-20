@@ -1,5 +1,6 @@
 require "json"
 require "../async_jobs"
+require "../in_process_module_dispatch"
 require "../param_sentinels"
 require "../version"
 require "./distribution_facts"
@@ -216,14 +217,15 @@ module Krikri
       discovered : String?,
       warnings : Array(String),
       discovery_warnings : Array(String),
+      wrapper_key : String? = nil,
     ) : String
-      # The gather_facts action always runs the fact module under its
-      # ansible.legacy.setup spelling, and that is the name the module's
-      # Unsupported-parameters message and the wrapper's failed_modules key
-      # carry; a direct setup: task prints the name it was invoked by.
-      wrapper = invoked_as.split('.').last == "gather_facts"
-      print_name = if wrapper
-                     "ansible.legacy.setup"
+      # The gather_facts action runs the fact module under its FACTS_MODULES
+      # entry as written (the smart expansion's ansible.legacy.setup
+      # included), and that is the name the module's Unsupported-parameters
+      # message and the wrapper's failed_modules key carry; a direct setup:
+      # task prints the name it was invoked by.
+      print_name = if wrapper_key
+                     wrapper_key
                    elsif invoked_as.empty?
                      "ansible.builtin.setup"
                    else
@@ -232,7 +234,7 @@ module Krikri
       message = "Unsupported parameters for (#{print_name}) module: #{unsupported.join(", ")}. " \
                 "Supported parameters include: #{SETUP_OPTIONS.join(", ")}."
       module_failure_result(message, invoked_as, async: async, jid: jid, discovered: discovered,
-        warnings: warnings, discovery_warnings: discovery_warnings)
+        warnings: warnings, discovery_warnings: discovery_warnings, wrapper_key: wrapper_key)
     end
 
     # The result of a fact module that FAILED. Whatever killed it - an
@@ -261,8 +263,9 @@ module Krikri
       discovered : String?,
       warnings : Array(String),
       discovery_warnings : Array(String),
+      wrapper_key : String? = nil,
     ) : String
-      wrapper = invoked_as.split('.').last == "gather_facts"
+      wrapper = !wrapper_key.nil?
 
       module_result = {} of String => JSON::Any
       if path = discovered
@@ -302,12 +305,13 @@ module Krikri
         return direct.to_json
       end
 
-      failed_modules_msg = "The following modules failed to execute: ansible.legacy.setup."
+      wrapper_name = wrapper_key || "ansible.legacy.setup"
+      failed_modules_msg = "The following modules failed to execute: #{wrapper_name}."
       result = {} of String => JSON::Any
       result["ansible_facts"] = JSON::Any.new({} of String => JSON::Any)
       result["changed"] = JSON::Any.new(false)
       result["failed"] = JSON::Any.new(true)
-      result["failed_modules"] = JSON::Any.new({"ansible.legacy.setup" => JSON::Any.new(module_result)})
+      result["failed_modules"] = JSON::Any.new({wrapper_name => JSON::Any.new(module_result)})
       result["msg"] = JSON::Any.new(failed_modules_msg)
       # The action's own result keeps the failed module's warnings - real's
       # display lifts them onto the task result too - while the
@@ -4044,6 +4048,66 @@ module Krikri
       host_name = config.try(&.["vars"]?).try(&.["inventory_hostname"]?).try(&.as_s?) ||
                   config.try(&.["host"]?).try(&.["name"]?).try(&.as_s?) || ""
 
+      # The gather_facts ACTION's FACTS_MODULES dispatch plan (built on the
+      # controller by FactsModules.dispatch_entries): when it names more
+      # than the fact gatherer itself, every entry runs its own module and
+      # the results merge like real's _combine_task_result - krikri always
+      # ran the native setup body alone (issue #3117).
+      entries = gather_module_entries(params)
+      if entries && multi_module_gather?(entries)
+        return run_multi_module_gather(config, params, entries, invoked_as, host_name, first_gather)
+      end
+
+      # A single entry still names the failure wrapper's key: real books
+      # `failed_modules[<the FACTS_MODULES entry as written>]`, so an
+      # explicit `ansible_facts_modules: [setup]` reports "setup" where the
+      # smart expansion reports "ansible.legacy.setup". Without a plan (a
+      # direct setup: task, an ad-hoc run) the historical rules apply.
+      entry_name = entries.try(&.first?).try(&.["name"]?).try(&.as_s?)
+      wrapper_key = if action_gather_call?(params, invoked_as)
+                      entry_name || "ansible.legacy.setup"
+                    end
+      run_setup_module(config, params, invoked_as, host_name, first_gather, entry_name, wrapper_key)
+    end
+
+    # The dispatch plan's entries off the wire, or nil when this call
+    # carries none (a direct setup: task runs the setup MODULE, whose own
+    # result shape never takes the gather_facts action's wrappers). The
+    # plan rides the strings-only param wire as JSON text.
+    private def gather_module_entries(params : JSON::Any?) : Array(JSON::Any)?
+      raw = params.try(&.["_facts_modules"]?) || return nil
+      return raw.as_a? if raw.as_a?
+      text = raw.as_s? || return nil
+      JSON.parse(text).as_a?
+    rescue JSON::ParseException
+      nil
+    end
+
+    # Whether the plan is the ACTION's multi-module dispatch: every entry
+    # but a lone setup-family one runs its own module.
+    private def multi_module_gather?(entries : Array(JSON::Any)) : Bool
+      return true unless entries.size == 1
+      entries[0]["kind"]?.try(&.as_s?) != "setup"
+    end
+
+    # Whether this run is the gather_facts ACTION's own call (the implicit
+    # Gathering Facts task or an explicit gather_facts: task) rather than a
+    # direct setup: module invocation - the caller real's wrapper shapes
+    # ("The following modules failed to execute: ...") key off.
+    private def action_gather_call?(params : JSON::Any?, invoked_as : String) : Bool
+      return true if params.try(&.["_facts_action_call"]?).try(&.as_s?) == "true"
+      invoked_as.split('.').last == "gather_facts"
+    end
+
+    # The fact gatherer's own body: one setup-family fact module, from the
+    # interpreter check through the gather and its failure shapes.
+    # *entry_name* is the FACTS_MODULES entry as written (nil for a direct
+    # setup: task), the name real's messages print; *wrapper_key* names the
+    # failed_modules key the gather_facts action's wrapper books - nil for
+    # a direct setup: task AND for a module the multi-module dispatch
+    # (run_multi_module_gather) wraps itself, which wants the RAW module
+    # result here.
+    def run_setup_module(config : JSON::Any?, params : JSON::Any?, invoked_as : String, host_name : String, first_gather : Bool, entry_name : String?, wrapper_key : String?, entry_jid : String? = nil) : String
       # Ansible's setup module runs under the host's configured
       # ansible_python_interpreter and fails Gathering Facts with rc 127
       # ("/bin/sh: 1: <path>: not found") when that interpreter is
@@ -4106,12 +4170,26 @@ module Krikri
       # #1808: the kpg state oracle compared both hosts' files and found
       # only real's).
       async = params.try(&.["_ansible_gather_async"]?).try(&.as_s?) == "true"
-      async_jid = async ? AsyncJobs.generate_jid : nil
+      # The multi-module dispatch owns the job id per entry (one async
+      # artifact per FACTS_MODULES name); a lone module generates its own.
+      async_jid = entry_jid || (async ? AsyncJobs.generate_jid : nil)
+      # Real stamps `discovered_interpreter_python` onto a result only when
+      # the task was not delegated or carried `delegate_facts: true` (issue
+      # #2680's rule, live-verified on a setup: task too: a delegated
+      # setup's registered result AND the origin's fact store both stay
+      # free of the stamp, while the discovery warning still rides the
+      # result). The executor threads the verdict - the gatherer has no
+      # task to inspect - and an absent key keeps the stamp on (the
+      # implicit gather is never delegated).
+      stamp_discovery = first_gather && params.try(&.["_stamp_discovery_fact"]?).try(&.as_s?) != "false"
       # The name real's Unsupported-parameters message prints is the
       # spelling the task WROTE - a bare `setup:` stays "setup" where the
       # resolved module name is "ansible.builtin.setup" (the executor
-      # forwards both, issue #2159).
-      invoked_print_name = params.try(&.["_ansible_action_name"]?).try(&.as_s?) || invoked_as
+      # forwards both, issue #2159). The gather_facts ACTION's own dispatch
+      # prints the FACTS_MODULES entry as written instead (its entry IS the
+      # module's invocation name - "Unsupported parameters for
+      # (package_facts) module: ...", live-verified vs 2.21.6).
+      invoked_print_name = entry_name || params.try(&.["_ansible_action_name"]?).try(&.as_s?) || invoked_as
 
       # Every argument-spec failure the fact module can raise - an option
       # it cannot convert, an unknown gather_subset token - happens INSIDE
@@ -4195,9 +4273,10 @@ module Krikri
             jid: async_jid,
             # Only a gather that actually stamps the discovery result carries
             # it (see the first_gather gate on the success path below).
-            discovered: first_gather ? discovered_interpreter : nil,
+            discovered: stamp_discovery ? discovered_interpreter : nil,
             warnings: discovery_warning_msgs,
             discovery_warnings: discovery_warnings,
+            wrapper_key: wrapper_key,
           )
         end
 
@@ -4205,8 +4284,9 @@ module Krikri
           ssh_session: ssh_session(params, python_bin))
       rescue ex : BadSubsetError
         return module_failure_result(ex.message || "", invoked_as, async: async, jid: async_jid,
-          discovered: first_gather ? discovered_interpreter : nil,
-          warnings: discovery_warning_msgs, discovery_warnings: discovery_warnings)
+          discovered: stamp_discovery ? discovered_interpreter : nil,
+          warnings: discovery_warning_msgs, discovery_warnings: discovery_warnings,
+          wrapper_key: wrapper_key)
       end
 
       # Ansible's own meta facts - every setup result carries the
@@ -4243,7 +4323,7 @@ module Krikri
       # write has to happen before it.
       write_async_job_file(async_jid, {"ansible_facts" => facts}.to_json) if async_jid
 
-      if first_gather && (discovered = discovered_interpreter)
+      if stamp_discovery && (discovered = discovered_interpreter)
         facts["discovered_interpreter_python"] = discovered unless discovered.empty?
       end
 
@@ -4272,6 +4352,242 @@ module Krikri
         "failed"  => true,
         "msg"     => "Facts gathering failed: #{ex.message}",
       }.to_json
+    end
+
+    # The gather_facts ACTION's multi-module dispatch (FACTS_MODULES):
+    # every entry runs - the fact gatherer for a setup-family entry, the
+    # entry's own plugin for anything else - and the results merge like
+    # real's _combine_task_result (`ansible_facts` deep-merged, the later
+    # module winning a conflict; `warnings`/`deprecations` appended), with
+    # failed and skipped modules collected into the failed_modules/
+    # skipped_modules wrappers "The following modules failed to execute:
+    # ..."/"The following modules were skipped: ..." (plugins/action/
+    # gather_facts.py's run(), live-verified vs 2.21.6; krikri always ran
+    # the native setup body alone, issue #3117).
+    def run_multi_module_gather(config : JSON::Any?, params : JSON::Any?, entries : Array(JSON::Any), invoked_as : String, host_name : String, first_gather : Bool) : String
+      # Real runs each module under async_wrapper whenever `parallel`
+      # resolves truthy (defaulting to True for more than one module), and
+      # the async copy's result rides back through async_status carrying
+      # its job id and the `finished` flag - so the parallel form's failed
+      # payloads hold those keys where the serial form's do not.
+      async = params.try(&.["_ansible_gather_async"]?).try(&.as_s?) == "true"
+      merged_facts = {} of String => JSON::Any
+      all_warnings = [] of String
+      all_deprecations = [] of String
+      discovery_warnings = [] of JSON::Any
+      failed = {} of String => JSON::Any
+      skipped = {} of String => JSON::Any
+
+      # Each module's result payload is serialized when the whole action
+      # result is - after every entry has run - so every payload's
+      # warnings/deprecations read back the FINAL task-wide lists (probe-
+      # verified vs 2.21.6: two failing modules' payloads each carry both
+      # pop warnings). The payloads therefore assemble after the loop.
+      settled = [] of {String, Hash(String, JSON::Any), String?, Symbol}
+      entries.each do |entry|
+        name = entry["name"]?.try(&.as_s?) || ""
+        # The setup-argument pops' warnings are emitted right before the
+        # module runs, so the merged list interleaves them with each
+        # module's own result notes in dispatch order - the order real's
+        # DeferredWarningContext captures them in.
+        if entry_warnings = entry["warnings"]?.try(&.as_a?)
+          entry_warnings.each do |warning|
+            text = warning.as_s? || warning.to_s
+            all_warnings << text unless all_warnings.includes?(text)
+          end
+        end
+        jid = async ? AsyncJobs.generate_jid : nil
+        result_json = if entry["kind"]?.try(&.as_s?) == "setup"
+                        run_setup_module(config, params, invoked_as, host_name, first_gather, name, nil, jid)
+                      else
+                        dispatch_entry_module(name, entry, config, params, jid)
+                      end
+        result = JSON.parse(result_json)
+        hash = result.as_h? || JSON.parse({
+          "changed" => false,
+          "failed"  => true,
+          "msg"     => "Facts gathering failed: unparsable module result",
+        }.to_json).as_h
+        collect_result_notes(hash, all_warnings, all_deprecations)
+        # A setup entry's interpreter-discovery note keeps riding the
+        # marker (the controller's display line adds its doclink).
+        hash["_ansible_discovery_warning"]?.try(&.as_a?).try { |notes| discovery_warnings.concat(notes) }
+        if Krikri.result_failed_flag(result)
+          settled << {name, hash, jid, :failed}
+        elsif hash["skipped"]?.try(&.as_bool?) == true
+          settled << {name, hash, jid, :skipped}
+        else
+          merge_module_facts(merged_facts, hash["ansible_facts"]?)
+        end
+      end
+
+      settled.each do |name, hash, jid, verdict|
+        payload = entry_result_payload(hash, jid, all_warnings, all_deprecations, failed: verdict == :failed)
+        verdict == :failed ? (failed[name] = payload) : (skipped[name] = payload)
+      end
+
+      result = {} of String => JSON::Any
+      result["changed"] = JSON::Any.new(false)
+      result["failed"] = JSON::Any.new(!failed.empty?)
+      result["skipped"] = JSON::Any.new(true) if !skipped.empty? && skipped.size == entries.size
+      result["warnings"] = JSON::Any.new(all_warnings.map { |warning| JSON::Any.new(warning) }) unless all_warnings.empty?
+      result["deprecations"] = JSON::Any.new(all_deprecations.map { |note| JSON::Any.new(note) }) unless all_deprecations.empty?
+      result["ansible_facts"] = JSON::Any.new(merged_facts)
+      unless skipped.empty?
+        result["msg"] = JSON::Any.new("The following modules were skipped: #{skipped.keys.join(", ")}.")
+      end
+      unless failed.empty?
+        result["msg"] = JSON::Any.new("The following modules failed to execute: #{failed.keys.join(", ")}.")
+        result["failed_modules"] = JSON::Any.new(failed)
+      end
+      unless skipped.empty?
+        result["skipped_modules"] = JSON::Any.new(skipped)
+      end
+      result["_ansible_discovery_warning"] = JSON::Any.new(discovery_warnings) unless discovery_warnings.empty?
+      result.to_json
+    rescue ex
+      STDERR.puts ex.backtrace.join("\n")
+      {
+        "changed" => false,
+        "failed"  => true,
+        "msg"     => "Facts gathering failed: #{ex.message}",
+      }.to_json
+    end
+
+    # One non-setup FACTS_MODULES entry: its own plugin, run in this
+    # process (the fat plugin binary carries every module - see
+    # InProcessModuleDispatch) with the task args the action's
+    # _get_module_args left for it (the entry's plan) plus the internal
+    # keys the plugin's messages and mode gates read. A binary with no
+    # dispatch table wired in reports the module as failed rather than
+    # crashing the gather.
+    private def dispatch_entry_module(name : String, entry : JSON::Any, config : JSON::Any?, params : JSON::Any?, jid : String?) : String
+      # A plan-level argument-spec rejection (FactsModules.dispatch_entries'
+      # ArgspecValidator gate) fails this entry with the module's own
+      # wording before anything runs - same as a direct task's pre-dispatch
+      # rejection.
+      if fail_message = entry["fail"]?.try(&.as_s?)
+        result_json = {
+          "changed" => false,
+          "failed"  => true,
+          "msg"     => fail_message,
+        }.to_json
+        write_async_job_file(jid, result_json) if jid
+        return result_json
+      end
+      plugin = entry["plugin"]?.try(&.as_s?) || name
+      module_params = {} of String => JSON::Any
+      # Real's messages name the FACTS_MODULES entry as written (the
+      # module's own name for this invocation).
+      module_params["_ansible_action_name"] = JSON::Any.new(name)
+      module_params["_module_name"] = JSON::Any.new(name)
+      {"_ansible_check_mode", "_ansible_diff", "_verbosity", "_environment"}.each do |key|
+        if value = params.try(&.[key]?)
+          module_params[key] = value
+        end
+      end
+      module_params["_ansible_check_mode"] = JSON::Any.new("false") unless module_params.has_key?("_ansible_check_mode")
+      entry["params"]?.try(&.as_h?).try &.each do |key, value|
+        module_params[key] = value
+      end
+      module_config = {} of String => JSON::Any
+      config.try(&.["host"]?).try { |host| module_config["host"] = host }
+      module_config["params"] = JSON::Any.new(module_params)
+      config.try(&.["vars"]?).try { |vars| module_config["vars"] = vars }
+      result_json = InProcessModuleDispatch.call(plugin, JSON::Any.new(module_config))
+      unless result_json
+        return {
+          "changed" => false,
+          "failed"  => true,
+          "msg"     => "The module #{name} was not found in configured module paths",
+        }.to_json
+      end
+      # Real's async_wrapper leaves the finished module's own result in
+      # the job file the reported jid names (see #write_async_job_file) -
+      # one artifact per async entry, same as the setup body's own.
+      write_async_job_file(jid, result_json) if jid
+      result_json
+    end
+
+    # The warnings/deprecations a module result itself carries join the
+    # task-wide lists (real's DeferredWarningContext captures every
+    # task-initiated warning once, and each result's `warnings` export
+    # reads back that whole list).
+    private def collect_result_notes(hash : Hash(String, JSON::Any), all_warnings : Array(String), all_deprecations : Array(String)) : Nil
+      if warnings = hash["warnings"]?.try(&.as_a?)
+        warnings.each do |warning|
+          text = warning.as_s? || warning.to_s
+          all_warnings << text unless all_warnings.includes?(text)
+        end
+      end
+      if notes = hash["deprecations"]?.try(&.as_a?)
+        notes.each do |note|
+          text = note.as_s? || note.to_s
+          all_deprecations << text unless all_deprecations.includes?(text)
+        end
+      end
+    end
+
+    # One failed/skipped module's payload in failed_modules/skipped_modules
+    # - the module-kind result shape (the dataclass export order the
+    # ResultShape::LEAD_KEYS table mirrors): the always-present
+    # changed/failed/warnings/deprecations keys, the discovery stamp, the
+    # async copy's job id and `finished` flag, then the module's own msg.
+    # Every payload's warnings/deprecations read back the WHOLE task's
+    # captured list, not just the module's own notes (live-verified vs
+    # 2.21.6: two failing modules' payloads each carry both pop warnings).
+    private def entry_result_payload(hash : Hash(String, JSON::Any), jid : String?, warnings : Array(String), deprecations : Array(String), failed : Bool) : JSON::Any
+      payload = {} of String => JSON::Any
+      payload["changed"] = hash["changed"]? || JSON::Any.new(false)
+      payload["failed"] = JSON::Any.new(failed)
+      payload["skipped"] = JSON::Any.new(true) unless failed
+      payload["warnings"] = JSON::Any.new(warnings.map { |warning| JSON::Any.new(warning) })
+      payload["deprecations"] = JSON::Any.new(deprecations.map { |note| JSON::Any.new(note) })
+      if facts = hash["ansible_facts"]?
+        payload["ansible_facts"] = facts
+      end
+      payload["exception"] = JSON::Any.new("(traceback unavailable)") if failed
+      payload["finished"] = JSON::Any.new(true) if jid
+      payload["msg"] = hash["msg"]? || JSON::Any.new("")
+      payload["ansible_job_id"] = JSON::Any.new(jid) if jid
+      JSON::Any.new(payload)
+    end
+
+    # _combine_task_result's merge_hash(..., list_merge='append_rp') over
+    # ansible_facts: nested dicts merge recursively (the later module wins
+    # a scalar conflict), lists append with duplicates skipped.
+    private def merge_module_facts(merged : Hash(String, JSON::Any), facts : JSON::Any?) : Nil
+      facts.try(&.as_h?).try &.each do |key, value|
+        merged[key] = if existing = merged[key]?
+                        merge_fact_value(existing, value)
+                      else
+                        value
+                      end
+      end
+    end
+
+    private def merge_fact_value(existing : JSON::Any, incoming : JSON::Any) : JSON::Any
+      current_hash = existing.as_h?
+      addition_hash = incoming.as_h?
+      if current_hash && addition_hash
+        combined_hash = current_hash.dup
+        addition_hash.each do |key, value|
+          combined_hash[key] = if prior = combined_hash[key]?
+                                 merge_fact_value(prior, value)
+                               else
+                                 value
+                               end
+        end
+        return JSON::Any.new(combined_hash)
+      end
+      current_list = existing.as_a?
+      addition_list = incoming.as_a?
+      if current_list && addition_list
+        combined_list = current_list.dup
+        addition_list.each { |item| combined_list << item unless combined_list.any? { |entry| entry == item } }
+        return JSON::Any.new(combined_list)
+      end
+      incoming
     end
 
     # The ssh session real's setup module ran in, from the executor's own

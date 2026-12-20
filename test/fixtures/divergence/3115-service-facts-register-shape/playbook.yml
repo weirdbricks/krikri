@@ -1,0 +1,21 @@
+---
+# Issue #3115 (kpg campaign signature 00a7b66658c5): real's service_facts
+# register carries NO msg key - ansible's exit_json passes only
+# ansible_facts - where krikri rode a "Gathered N service facts" msg onto
+# every result (visible in every `debug: var:` dump of the register, and
+# inside the nested hostvars/delegated-vars copies the generated plays
+# print). package_facts' twin of the msg was removed when its key order
+# was pinned; this one survived.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: gather services
+      ansible.builtin.service_facts: {}
+      register: r
+    - name: show register keys
+      ansible.builtin.debug:
+        msg: "{{ r.keys() | list | sort }}"
+    - name: show msg
+      ansible.builtin.debug:
+        msg: "{{ r.msg | default('NO-MSG') }}"

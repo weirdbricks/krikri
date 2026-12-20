@@ -1,0 +1,34 @@
+---
+# Issue #3115 (kpg campaign signature 406f6d066ebe): real stamps
+# `discovered_interpreter_python` onto a setup result ONLY when the task
+# was not delegated or carried `delegate_facts: true` - issue #2680's
+# rule for every module's discovery stamp, which the fact gatherer's own
+# stamp obeys too. A delegated setup without delegate_facts leaves the
+# stamp out of the registered result AND out of every fact store, where
+# krikri stamped it unconditionally. The filter matches nothing, so the
+# W1 shape (the stamp alone in ansible_facts) is all either engine can
+# carry - the contrast between the two tasks is the pin. The inventory
+# pins NO interpreter: the stamp only exists where discovery runs (like
+# 2680-delegated-hostvars-extra-discovery).
+- name: probe
+  hosts: target
+  gather_facts: false
+  tasks:
+    - name: delegated setup
+      ansible.builtin.setup:
+        filter: zzzznotafact
+      register: delegated
+      delegate_to: target2
+    - name: delegated setup with facts
+      ansible.builtin.setup:
+        filter: zzzznotafact
+      register: delegated_df
+      delegate_to: target2
+      delegate_facts: true
+    - name: show stamps
+      ansible.builtin.debug:
+        msg:
+          - "{{ delegated.ansible_facts.keys() | list | sort }}"
+          - "{{ delegated_df.ansible_facts.keys() | list | sort }}"
+          - "{{ hostvars.target.ansible_facts.keys() | list | sort }}"
+          - "{{ hostvars.target2.ansible_facts.keys() | list | sort }}"

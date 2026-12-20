@@ -1,0 +1,22 @@
+---
+# Issue #3117: the gather_facts action dispatches EVERY FACTS_MODULES
+# entry - `ansible_facts_modules: [package_facts]` gathers ONLY packages.
+# krikri resolved the list (92a9028ce) but then discarded it and always ran
+# its native setup body, so this play gathered the whole setup fact set and
+# no packages at all: a complete inversion of real's result.
+- name: probe
+  hosts: localhost
+  gather_facts: true
+  vars:
+    ansible_facts_modules:
+      - package_facts
+  tasks:
+    - name: show fact keys
+      ansible.builtin.debug:
+        msg: "{{ ansible_facts.keys() | list | sort }}"
+    - name: show packages defined
+      ansible.builtin.debug:
+        msg: "{{ packages is defined }}"
+    - name: show hostname defined
+      ansible.builtin.debug:
+        msg: "{{ hostname is defined }}"
