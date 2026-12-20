@@ -25,10 +25,10 @@ module Krikri
       if result = PluginHelpers::AwsModuleArgs.validate(PluginHelpers::AwsModuleSpecs::EC2_VPC_SUBNET_INFO, @params)
         return result
       end
-      if result = PluginHelpers::AwsModuleArgs.boto3_gate(@params)
+      if result = PluginHelpers::AwsModuleArgs.boto3_gate(@params, @vars)
         return result
       end
-      PluginHelpers::Ec2Info.run_subnets(@params)
+      PluginHelpers::Ec2Info.run_subnets(@params, @vars)
     end
   end
 end

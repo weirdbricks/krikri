@@ -176,9 +176,12 @@ describe "Krikri::PluginHelpers::Ec2Info (ec2_vpc_subnet_info_test.cr)" do
     end
 
     it "fails with the API error message when a call errors" do
-      result = run_module({"region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.new("UnauthorizedOperation: fake") })
+      result = run_module({"region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.raw("UnauthorizedOperation: fake") })
       result["failed"].must_equal(true)
-      result["msg"].must_equal("UnauthorizedOperation: fake")
+      # no except block around the describe: the wrapped failure escapes
+      # main() and the top-level handler renders its str() as the crash
+      # brief (no SDK version keys on that shape).
+      result["msg"].must_equal("Task failed: Module failed: Failed to describe subnets: UnauthorizedOperation: fake")
     end
 
     it "fails without a region" do

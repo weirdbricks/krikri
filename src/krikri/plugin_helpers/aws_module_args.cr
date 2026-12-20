@@ -111,7 +111,7 @@ module Krikri
           check_choices(spec.args, given) ||
           check_required_one_of(spec.required_one_of, given) ||
           check_required_if(spec.required_if, given) ||
-          check_sub_specs(spec, given) ||
+          check_sub_specs(spec, given, params) ||
           check_unsupported(spec, params)
       end
 
@@ -125,9 +125,13 @@ module Krikri
       # where real named the versioned interpreter it discovered
       # (/usr/bin/python3.10 on the Ubuntu 22.04 target, issue #397),
       # and it probed for the libs under an interpreter the module
-      # itself might never run under.
-      def self.boto3_gate(params : Hash(String, String)) : Krikri::PluginResult?
-        return nil unless python = Krikri.discovered_target_python
+      # itself might never run under. A task that pins
+      # ansible_python_interpreter runs the module - and its import
+      # check - under THAT interpreter (issue #3118's missing-botocore
+      # shape), so the pin wins over discovery here exactly like the
+      # other gates.
+      def self.boto3_gate(params : Hash(String, String), vars : Hash(String, JSON::Any)? = nil) : Krikri::PluginResult?
+        return nil unless python = Krikri.interpreter_from_vars(vars) || Krikri.discovered_target_python
 
         probe = Process.run(python, {"-c", "import botocore, boto3"}, error: Process::Redirect::Close)
         return nil if probe.success?
@@ -135,7 +139,7 @@ module Krikri
         # The message names sys.executable of the interpreter the module
         # would have run under - what Ansible's missing_required_lib()
         # builds it from - not the path discovery resolved.
-        reported = Krikri.target_python_executable || python
+        reported = Krikri.python_executable(python)
         PluginResult.new(
           changed: false,
           failed: true,
@@ -230,8 +234,15 @@ module Krikri
         aliases = spec.args.values.flat_map(&.aliases).sort!
         supported = aliases.empty? ? names.join(", ") : "#{names.join(", ")} (#{aliases.join(", ")})"
         PluginResult.new(changed: false, failed: true,
-          msg: "Unsupported parameters for (#{spec.module_name}) module: #{unsupported.join(", ")}. " \
+          msg: "Unsupported parameters for (#{print_name(spec, params)}) module: #{unsupported.join(", ")}. " \
                "Supported parameters include: #{supported}.")
+      end
+
+      # Real renders the AS-WRITTEN name in its messages (module._name
+      # echoes the task's spelling - `ec2_key` vs `amazon.aws.ec2_key`,
+      # issue #3118), never the resolved FQCN.
+      def self.print_name(spec : Spec, params : Hash(String, String)) : String
+        params["_module_name"]? || spec.module_name
       end
 
       private def self.internal_key?(key : String) : Bool
@@ -284,7 +295,7 @@ module Krikri
       # Mirrors real _validate_sub_spec: per param (spec order), per
       # element; a scalar string where a dict is required fails the
       # whole param first.
-      private def self.check_sub_specs(spec : Spec, given : Hash(String, String)) : Krikri::PluginResult?
+      private def self.check_sub_specs(spec : Spec, given : Hash(String, String), params : Hash(String, String)) : Krikri::PluginResult?
         spec.sub.each do |param, sub|
           raw = given[param]?
           next unless raw
@@ -299,12 +310,12 @@ module Krikri
 
           if parent_arg.type == "list"
             parsed.each do |element|
-              if result = sub_element_error(spec, param, sub, element, !sub.args.empty?)
+              if result = sub_element_error(spec, param, sub, element, !sub.args.empty?, params)
                 return result
               end
             end
           else
-            if result = sub_element_error(spec, param, sub, parsed[0], !sub.args.empty?)
+            if result = sub_element_error(spec, param, sub, parsed[0], !sub.args.empty?, params)
               return result
             end
           end
@@ -357,7 +368,7 @@ module Krikri
         end
       end
 
-      private def self.sub_element_error(spec : Spec, param : String, sub : SubSpec, element : JSON::Any, has_options : Bool) : Krikri::PluginResult?
+      private def self.sub_element_error(spec : Spec, param : String, sub : SubSpec, element : JSON::Any, has_options : Bool, params : Hash(String, String)) : Krikri::PluginResult?
         unless element.as_h?
           return dict_parse_error(param, has_options)
         end
@@ -371,7 +382,7 @@ module Krikri
           sub_mutually_exclusive(param, sub, given_sub) ||
           sub_required_one_of(param, sub, given_sub) ||
           sub_required_by(param, sub, given_sub) ||
-          sub_unsupported(spec, param, sub, options)
+          sub_unsupported(spec, param, sub, options, params)
       end
 
       private def self.resolve_sub_given(args : Hash(String, SubArg), options : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
@@ -443,7 +454,7 @@ module Krikri
         nil
       end
 
-      private def self.sub_unsupported(spec : Spec, param : String, sub : SubSpec, options : Hash(String, JSON::Any)) : Krikri::PluginResult?
+      private def self.sub_unsupported(spec : Spec, param : String, sub : SubSpec, options : Hash(String, JSON::Any), params : Hash(String, String)) : Krikri::PluginResult?
         legal = sub.args.keys.to_set
         unsupported = options.keys.reject { |key| legal.includes?(key) }.sort!
         return nil if unsupported.empty?
@@ -451,7 +462,7 @@ module Krikri
         unsupported = unsupported.map { |key| "#{param}.#{key}" }
         supported = sub.args.keys.sort!.join(", ")
         PluginResult.new(changed: false, failed: true,
-          msg: "Unsupported parameters for (#{spec.module_name}) module: #{unsupported.join(", ")}. " \
+          msg: "Unsupported parameters for (#{print_name(spec, params)}) module: #{unsupported.join(", ")}. " \
                "Supported parameters include: #{supported}.")
       end
 

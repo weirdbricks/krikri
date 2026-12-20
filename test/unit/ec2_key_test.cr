@@ -242,9 +242,11 @@ describe Krikri::PluginHelpers::Ec2Key do
     end
 
     it "fails with the API error message when a call errors" do
-      result = run_module({"name" => "deploy", "state" => "present", "region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.new("UnauthorizedOperation: fake") })
+      result = run_module({"name" => "deploy", "state" => "present", "region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.raw("UnauthorizedOperation: fake") })
       result["failed"].must_equal(true)
-      result["msg"].must_equal("UnauthorizedOperation: fake")
+      # main()'s swapped fail_json_aws(e.original_e, e.message) renders the
+      # wrapped failure's str() first and the call-site tail second.
+      result["msg"].must_equal("Failed to describe key pairs: UnauthorizedOperation: fake: error finding keypair")
     end
 
     it "fails on a missing name" do

@@ -1,5 +1,7 @@
 require "json"
 require "../base_plugin"
+require "./aws_errors"
+require "./ec2_api"
 
 module Krikri
   module PluginHelpers
@@ -41,6 +43,20 @@ module Krikri
         changed : Bool,
         msg : String,
         fingerprint : String?
+
+      # The module's own Ec2KeyFailure(e, "error finding keypair") -
+      # raised at each SDK call site with the tail real attaches there,
+      # and rendered in main() through the swapped-argument
+      # fail_json_aws(e.original_e, e.message) call (see
+      # AwsErrors.swapped_failure).
+      class Ec2KeyFailure < Exception
+        getter fail : AwsErrors::AwsFail
+        getter tail : String
+
+        def initialize(@fail : AwsErrors::AwsFail, @tail : String)
+          super("#{@fail.str}: #{@tail}")
+        end
+      end
 
       # DescribeKeyPairsResponse -> key list. The response wraps each key
       # in keyPairsSet/item (the older anon-2011 spelling was
@@ -108,7 +124,7 @@ module Krikri
       # binary receives), result out. The plugin binary is a one-line
       # wrapper around this; specs drive it through the Ec2Api transport
       # seam instead of the real network.
-      def self.run(params : Hash(String, String)) : Krikri::PluginResult
+      def self.run(params : Hash(String, String), vars : Hash(String, JSON::Any)? = nil) : Krikri::PluginResult
         name = params["name"]?
         if name.nil? || name.empty?
           return PluginResult.new(changed: false, failed: true, msg: "missing required argument: name")
@@ -119,10 +135,12 @@ module Krikri
           return PluginResult.new(changed: false, failed: true, msg: "state must be present or absent, got #{state}")
         end
 
-        region = Ec2Api.resolve_region(params["region"]?)
-        credentials = Ec2Api.resolve_credentials
+        module_name = params["_module_name"]? || "ec2_key"
+        region = Ec2Api.resolve_region(params["region"]?, module_name)
+        credentials = Ec2Api.resolve_credentials?(params)
+        endpoint = params["endpoint_url"]? || params["aws_endpoint_url"]?
 
-        existing = describe_key_pairs(region, credentials, name)
+        existing = describe_key_pairs(region, credentials, endpoint, name)
         key_material = params["key_material"]?
         force = bool_param(params["force"]?)
         check_mode = bool_param(params["_ansible_check_mode"]?)
@@ -142,7 +160,7 @@ module Krikri
           return result
         end
 
-        created = run_plan(region, credentials, plan)
+        created = run_plan(region, credentials, endpoint, plan)
 
         result = PluginResult.new(changed: plan.changed, failed: false, msg: plan.msg)
         # Ansible module always exits with a `key` field - the extracted key
@@ -174,10 +192,14 @@ module Krikri
         else
           result.extra["key"] = JSON.parse("null")
         end
-        apply_tags(region, credentials, created, parse_tags(params)) if created
+        apply_tags(region, credentials, endpoint, created, parse_tags(params)) if created
         result
+      rescue ex : Ec2Api::RegionError
+        AwsErrors.plain_fail(ex.message.to_s)
+      rescue ex : Ec2KeyFailure
+        AwsErrors.swapped_failure(ex.fail, ex.tail, vars)
       rescue ex : Ec2Api::Error
-        PluginResult.new(changed: false, failed: true, msg: ex.message.to_s)
+        AwsErrors.fail_json_aws_error(ex.fail, vars)
       end
 
       private def self.json_from_string_hash(hash : Hash(String, String)) : JSON::Any
@@ -188,16 +210,37 @@ module Krikri
         raw == "true" || raw == "True" || raw == "yes"
       end
 
-      private def self.describe_key_pairs(region : String, credentials : Ec2Api::Credentials, name : String) : Array(KeyPair)
+      # The tail real's Ec2KeyFailure carries per mutating call site -
+      # the swapped-argument render appends it verbatim.
+      OP_TAILS = {
+        "ImportKeyPair" => {"import key pair", "error importing key"},
+        "CreateKeyPair" => {"create key pair", "error creating key"},
+        "DeleteKeyPair" => {"delete key pair", "error deleting keypair"},
+      }
+
+      private def self.describe_key_pairs(region : String, credentials : Ec2Api::Credentials?, endpoint : String?, name : String) : Array(KeyPair)
         params = Ec2Api.to_form_params(describe_filter(name))
-        root = Ec2Api.call(region, "DescribeKeyPairs", params, credentials)
+        root = begin
+          Ec2Api.op("describe key pairs") do
+            Ec2Api.call(region, "DescribeKeyPairs", params, credentials, endpoint)
+          end
+        rescue ex : Ec2Api::Error
+          raise Ec2KeyFailure.new(ex.fail, "error finding keypair")
+        end
         parse_key_pairs(root)
       end
 
-      private def self.run_plan(region : String, credentials : Ec2Api::Credentials, plan : Plan) : CreatedKey?
+      private def self.run_plan(region : String, credentials : Ec2Api::Credentials?, endpoint : String?, plan : Plan) : CreatedKey?
         created = nil
         plan.steps.each do |step|
-          root = Ec2Api.call(region, step.action, Ec2Api.to_form_params(step.params), credentials)
+          description, tail = OP_TAILS[step.action]? || {step.action, ""}
+          root = begin
+            Ec2Api.op(description) do
+              Ec2Api.call(region, step.action, Ec2Api.to_form_params(step.params), credentials, endpoint)
+            end
+          rescue ex : Ec2Api::Error
+            raise Ec2KeyFailure.new(ex.fail, tail)
+          end
           if step.action == "CreateKeyPair" || step.action == "ImportKeyPair"
             created = CreatedKey.new(
               name: Ec2Api.text(root, "keyName") || "",
@@ -211,11 +254,13 @@ module Krikri
         created
       end
 
-      private def self.apply_tags(region : String, credentials : Ec2Api::Credentials, created : CreatedKey, tags : Hash(String, String)) : Nil
+      private def self.apply_tags(region : String, credentials : Ec2Api::Credentials?, endpoint : String?, created : CreatedKey, tags : Hash(String, String)) : Nil
         return if tags.empty? || created.key_pair_id.empty?
 
         params = [{"ResourceId.1", created.key_pair_id}] + Ec2Api.tag_params(tags)
-        Ec2Api.call(region, "CreateTags", Ec2Api.to_form_params(params), credentials)
+        Ec2Api.op("create tags") do
+          Ec2Api.call(region, "CreateTags", Ec2Api.to_form_params(params), credentials, endpoint)
+        end
       end
 
       private def self.parse_tags(params : Hash(String, String)) : Hash(String, String)

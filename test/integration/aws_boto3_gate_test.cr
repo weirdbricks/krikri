@@ -45,4 +45,30 @@ describe "aws boto3 gate at plugin level" do
   ensure
     FileUtils.rm_rf(stub_root) if stub_root && Dir.exists?(stub_root)
   end
+
+  it "probes the task's pinned interpreter, not discovery (issue #3118)" do
+    # The gate runs in the MODULE's interpreter - the task's
+    # ansible_python_interpreter pin when one exists (issue #3118's
+    # missing-botocore shape). A pin whose interpreter cannot import
+    # botocore must fail the gate even though discovery's python can.
+    dir = PluginSpecHelper.tmp_path("boto3-gate-pin")
+    FileUtils.rm_rf(dir)
+    FileUtils.mkdir_p(dir)
+    wrapper = File.join(dir, "python-no-boto")
+    File.write(wrapper, "#!/bin/sh\nexec /usr/bin/python3 -S \"$@\"\n")
+    File.chmod(wrapper, 0o755)
+
+    expected = Krikri.missing_required_lib_message("botocore and boto3", Krikri.python_executable(wrapper))
+
+    result = PluginSpecHelper.run("ec2_key", {
+      "name"   => "kpg-key",
+      "state"  => "absent",
+      "region" => "us-east-1",
+    }, vars: {"ansible_python_interpreter" => wrapper}, chdir: dir)
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(expected)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
 end

@@ -83,6 +83,30 @@ describe "divergence transcript" do
     Krikri::DivergenceTranscript.normalize(empty, "").must_equal(empty)
   end
 
+  it "masks the SDK version keys fail_json_aws merges in (issue #3118)" do
+    # gather_sdk_versions() reads the TARGET interpreter's installed
+    # boto3/botocore, so the values describe the machine's SDKs (a dev
+    # box's pip boto3, a CI container's Debian python3-boto3) while both
+    # engines report the same pair on the same machine.
+    one = %(fatal: [localhost]: FAILED! => {"boto3_version": "1.37.9", "botocore_version": "1.37.9", "changed": false, "msg": "Failed to list users: Unable to locate credentials"}\n)
+    other = %(fatal: [localhost]: FAILED! => {"boto3_version": "1.35.99", "botocore_version": "1.35.99", "changed": false, "msg": "Failed to list users: Unable to locate credentials"}\n)
+    normalized = Krikri::DivergenceTranscript.normalize(one, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(other, ""))
+    normalized.must_include(%("boto3_version": "<SDK_VERSION>", "botocore_version": "<SDK_VERSION>"))
+  end
+
+  it "keeps the SDK version keys and every value outside them comparing" do
+    # The keys and their presence are the parity surface: a result missing
+    # them still diverges, and so does any other message or a lookalike
+    # key the mask must not reach.
+    missing = %(fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to list users: Unable to locate credentials"}\n)
+    with_keys = %(fatal: [localhost]: FAILED! => {"boto3_version": "1.37.9", "changed": false, "msg": "Failed to list users: Unable to locate credentials"}\n)
+    Krikri::DivergenceTranscript.normalize(missing, "")
+      .wont_equal(Krikri::DivergenceTranscript.normalize(with_keys, ""))
+    lookalike = %({"my_boto3_version": "1.37.9"}\n)
+    Krikri::DivergenceTranscript.normalize(lookalike, "").must_equal(lookalike)
+  end
+
   it "sorts the boolean enumeration, whose order real randomizes per process" do
     # convert_bool iterates a frozenset, so two real ansible runs disagree on
     # this tail; sorting is what makes a recording and its replays comparable.

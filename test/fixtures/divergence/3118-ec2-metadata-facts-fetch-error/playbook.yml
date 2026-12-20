@@ -1,0 +1,15 @@
+- name: probe ec2_metadata_facts error surface
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: metadata fetch failure
+      amazon.aws.ec2_metadata_facts: {}
+      ignore_errors: true
+
+    - name: metadata bad ttl
+      amazon.aws.ec2_metadata_facts: {metadata_token_ttl_seconds: 999999}
+      ignore_errors: true
+
+    - name: after
+      ansible.builtin.debug:
+        msg: after

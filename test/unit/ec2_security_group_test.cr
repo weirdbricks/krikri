@@ -508,9 +508,11 @@ describe Krikri::PluginHelpers::Ec2SecurityGroup do
     end
 
     it "fails with the API error message when a call errors" do
-      result = run_module({"name" => "web", "state" => "present", "region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.new("UnauthorizedOperation: fake") })
+      result = run_module({"name" => "web", "state" => "present", "region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.raw("UnauthorizedOperation: fake") })
       result["failed"].must_equal(true)
-      result["msg"].must_equal("UnauthorizedOperation: fake")
+      # SecurityGroupError.fail -> fail_json_aws_error on the wrapped
+      # failure: the wrapper's message plus the raw text under it.
+      result["msg"].must_equal("Failed to describe security groups: UnauthorizedOperation: fake")
     end
 
     it "fails on a missing name" do

@@ -194,9 +194,12 @@ describe "Krikri::PluginHelpers::Ec2Info (ec2_vpc_net_info_test.cr)" do
     end
 
     it "fails with the API error message when the describe call errors" do
-      result = run_module({"region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.new("UnauthorizedOperation: fake") })
+      result = run_module({"region" => "us-east-1"}, ->(_region : String, _body : String) { raise Krikri::PluginHelpers::Ec2Api::Error.raw("UnauthorizedOperation: fake") })
       result["failed"].must_equal(true)
-      result["msg"].must_equal("UnauthorizedOperation: fake")
+      # fail_json_aws(e, msg=f"Unable to describe VPCs {vpc_ids}") stops the
+      # render at the wrapped failure's message - the botocore text under
+      # it is dropped, and vpc_ids renders as the Python list repr.
+      result["msg"].must_equal("Unable to describe VPCs []: Failed to describe vpcs")
     end
   end
 end

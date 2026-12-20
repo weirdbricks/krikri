@@ -29,10 +29,10 @@ module Krikri
       if result = PluginHelpers::AwsModuleArgs.validate(PluginHelpers::AwsModuleSpecs::EC2_INSTANCE, @params)
         return result
       end
-      if result = PluginHelpers::AwsModuleArgs.boto3_gate(@params)
+      if result = PluginHelpers::AwsModuleArgs.boto3_gate(@params, @vars)
         return result
       end
-      PluginHelpers::Ec2Instance.run(@params)
+      PluginHelpers::Ec2Instance.run(@params, @vars)
     end
   end
 end
