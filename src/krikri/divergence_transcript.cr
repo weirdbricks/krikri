@@ -464,6 +464,19 @@ module Krikri
       out << "expected #{expected.bytesize} bytes, got #{actual.bytesize} bytes\n"
       out.to_s
     end
+
+    # The refusal a Beryl-built krikri-playbook prints for an endpoint that
+    # only speaks TLS 1.2: the Crimson Knight fork's default TLS backend is
+    # TLS 1.3-only (issue #2444, subgit.com asks for TLS 1.2 renegotiation).
+    # A replay test binary can be compiled with OpenSSL while the engine
+    # binary under test was built with Beryl, since each build reads its own
+    # flags, so the compile-time guard cannot tell which backend the engine
+    # runs. The engine's own transcript is the authoritative signal.
+    BERYL_TLS13_REFUSAL = "HTTP::Client speaks TLS 1.3 only"
+
+    def self.beryl_tls13_refusal?(transcript : String) : Bool
+      transcript.includes?(BERYL_TLS13_REFUSAL)
+    end
   end
 end
 

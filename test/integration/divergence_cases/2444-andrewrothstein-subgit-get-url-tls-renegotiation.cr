@@ -10,6 +10,9 @@ describe "divergence corpus" do
       skip("subgit.com requires TLS 1.2 renegotiation; the fork's Beryl backend speaks TLS 1.3 only (build with -Duse_openssl)")
     end
     expected, actual, report = divergence_transcripts(2444, "andrewrothstein-subgit-get-url-tls-renegotiation")
+    if Krikri::DivergenceTranscript.beryl_tls13_refusal?(actual)
+      skip("the engine binary under test is a Beryl (TLS 1.3-only) build; subgit.com requires TLS 1.2 renegotiation (build with -Duse_openssl)")
+    end
     assert_equal(expected, actual, report)
   end
 end

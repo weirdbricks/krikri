@@ -7,6 +7,15 @@ require "../../src/krikri/divergence_transcript"
 # pin. If the capture tool and the replay spec ever normalized differently,
 # every case would fail (or worse, pass for the wrong reason).
 describe "divergence transcript" do
+  it "recognizes a Beryl TLS 1.3-only refusal from the engine transcript (issue #2444)" do
+    beryl = "failed: [testhost]: FAILED! => {\"msg\": \"Request failed: <urlopen error subgit.com did not agree to TLS 1.3 (the peer sent the alert HandshakeFailure). HTTP::Client speaks TLS 1.3 only; the server needs to support TLS 1.3>\"}\n"
+    Krikri::DivergenceTranscript.beryl_tls13_refusal?(beryl).must_equal(true)
+    Krikri::DivergenceTranscript.beryl_tls13_refusal?("changed: [testhost]\n").must_equal(false)
+    Krikri::DivergenceTranscript.beryl_tls13_refusal?(
+      "failed: [testhost]: FAILED! => {\"msg\": \"Request failed: <urlopen error SSL_shutdown: error:0A000197:SSL routines::shutdown while in init>\"}\n"
+    ).must_equal(false)
+  end
+
   it "rewrites the scratch directory to <WORK>, everywhere it appears" do
     text = "Origin: /tmp/case/roles/r/tasks/main.yml:3:1\n" \
            "included: /tmp/case/roles/r/tasks/x.yml for localhost\n"
