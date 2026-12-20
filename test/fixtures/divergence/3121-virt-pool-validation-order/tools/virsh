@@ -1,0 +1,14 @@
+#!/bin/sh
+# A `virsh` stand-in: krikri's virt_pool port probes for the virsh binary
+# as its stand-in for the Ansible module's `import libvirt` (HAS_VIRT),
+# and the recording/replay box has no libvirt tooling at all. The tasks in
+# this case fail at argument-spec validation or libvirt's client-side URI
+# parsing, before any pool call, so this stub is never executed - it only
+# has to exist and be executable. Answer like virsh would for the one
+# probe that could reach it (`virsh --connect <uri> uri`).
+case "$3" in
+  uri)
+    printf '%s\n' "$2"
+    ;;
+esac
+exit 0

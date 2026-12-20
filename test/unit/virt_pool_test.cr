@@ -119,7 +119,7 @@ private def with_virsh_pool_shim(&)
   FileUtils.rm_r(dir) if File.exists?(dir)
   Dir.mkdir_p(dir)
 
-  File.write(File.join(dir, "virsh"), <<-'SH')
+  File.write(File.join(dir, "virsh"), <<-SH)
     #!/bin/sh
     shift 2
     cmd="$1"
@@ -364,6 +364,145 @@ describe "virt_pool plugin - missing pool lookup order (issue 3112)" do
 
       result["changed"].as_bool.must_equal(true)
       result.as_h.has_key?("failed").must_equal(false)
+    end
+  end
+end
+
+# Issue #3121 (kpg virt_pool rows): real validates the task in
+# AnsibleModule-construction order (types -> choices -> the
+# unsupported-parameter check, which ArgumentSpecValidator appends to its
+# error list LAST), then the libvirt import probe, then libvirt.open(uri)
+# - core()'s first statement, ahead of every name/command check. The
+# chaos rows' `uri: wkjqds` printed real's connection failure where this
+# port printed "state change requires a specified name" / "build requires
+# 1 argument: name" / "storage pool 'avytda' not present, but xml not
+# specified", and the hallucinated `xml_bogus:` parameter was silently
+# ignored. These run the plugin binary directly and pin that order.
+describe "virt_pool plugin - validation order (issue 3121)" do
+  it "rejects an unsupported parameter before the connection and state machine" do
+    with_virsh_pool_shim do |path|
+      result = PluginSpecHelper.run("virt_pool", {
+        "state"                => "present",
+        "xml"                  => "sxbcxn",
+        "xml_bogus"            => "sxbcxn",
+        "_ansible_action_name" => "community.libvirt.virt_pool",
+      }, env: {"PATH" => path})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unsupported parameters for (community.libvirt.virt_pool) module: xml_bogus. Supported parameters include: autostart, command, mode, name, state, uri, xml (pool).")
+    end
+  end
+
+  it "quotes the task's own spelling in the unsupported message" do
+    result = PluginSpecHelper.run("virt_pool", {
+      "command"              => "list_pools",
+      "xml_bogus"            => "sxbcxn",
+      "_module_name"         => "virt_pool",
+      "_ansible_action_name" => "virt_pool",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Unsupported parameters for (virt_pool) module: xml_bogus. Supported parameters include: autostart, command, mode, name, state, uri, xml (pool).")
+  end
+
+  it "keeps the `pool` alias legal beside the unsupported check" do
+    with_virsh_pool_shim do |path|
+      result = PluginSpecHelper.run("virt_pool", {
+        "pool"    => "default",
+        "command" => "status",
+      }, env: {"PATH" => path})
+
+      result["status"].as_s.must_equal("active")
+    end
+  end
+
+  it "surfaces a bad choice over a typo'd parameter like errors[0]" do
+    result = PluginSpecHelper.run("virt_pool", {
+      "mode"      => "0440",
+      "xml_bogus" => "sxbcxn",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("value of mode must be one of: new, repair, resize, no_overwrite, overwrite, normal, zeroed, got: 0440")
+  end
+
+  it "fails the connection before the name check" do
+    with_virsh_pool_shim do |path|
+      result = PluginSpecHelper.run("virt_pool", {
+        "command"             => "start",
+        "state"               => "present",
+        "uri"                 => "bzbpix",
+        "_ansible_check_mode" => "true",
+      }, env: {"PATH" => path})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("no connection driver available for URI 'bzbpix' does not include a driver name")
+    end
+  end
+
+  it "fails the connection before the command dispatch" do
+    with_virsh_pool_shim do |path|
+      result = PluginSpecHelper.run("virt_pool", {
+        "command" => "build",
+        "name"    => "avytda",
+        "state"   => "present",
+        "uri"     => "wkjqds",
+      }, env: {"PATH" => path})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("no connection driver available for URI 'wkjqds' does not include a driver name")
+    end
+  end
+
+  it "fails the connection before the command's own name argument check" do
+    with_virsh_pool_shim do |path|
+      result = PluginSpecHelper.run("virt_pool", {
+        "autostart" => "true",
+        "command"   => "build",
+        "uri"       => "bahhrg",
+      }, env: {"PATH" => path})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("no connection driver available for URI 'bahhrg' does not include a driver name")
+    end
+  end
+
+  it "still reports the import probe before the connection check" do
+    result = PluginSpecHelper.run("virt_pool", {
+      "command" => "build",
+      "name"    => "avytda",
+      "uri"     => "wkjqds",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("The `libvirt` module is not importable. Check the requirements.")
+  end
+
+  it "maps a failed open's virsh shape back to str(libvirtError)" do
+    dir = PluginSpecHelper.tmp_path("fake-virsh-connect")
+    FileUtils.rm_r(dir) if File.exists?(dir)
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "virsh"), <<-SH)
+      #!/bin/sh
+      # virsh wraps a failed connection open in its own line ahead of the
+      # libvirt error text (verified against virsh 11.3.0).
+      echo "error: failed to connect to the hypervisor" >&2
+      echo "error: Failed to connect socket to '/var/run/libvirt/libvirt-sock': No such file or directory" >&2
+      exit 1
+      SH
+    File.chmod(File.join(dir, "virsh"), 0o755)
+
+    begin
+      result = PluginSpecHelper.run("virt_pool", {
+        "command" => "build",
+        "name"    => "avytda",
+        "uri"     => "qemu:///system",
+      }, env: {"PATH" => "#{dir}:/usr/bin:/bin"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Failed to connect socket to '/var/run/libvirt/libvirt-sock': No such file or directory")
+    ensure
+      FileUtils.rm_r(dir) if File.exists?(dir)
     end
   end
 end

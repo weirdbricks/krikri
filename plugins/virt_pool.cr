@@ -2,6 +2,7 @@
 
 require "json"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/virsh_pool"
 
 module Krikri
@@ -20,13 +21,23 @@ module Krikri
   # dict made the block's own `when:` fail fatally where real answered ok.
   #
   # Real-module quirks ported deliberately:
-  # - argument-spec validation (state/command/mode choices and the
-  #   `autostart` bool type) fires at AnsibleModule construction time -
-  #   BEFORE the libvirt import probe - so an invalid choice fails with
-  #   parameters.py wording on a libvirt-less host.
+  # - argument-spec validation (state/command/mode choices, the
+  #   `autostart` bool type and the UnsupportedError for any parameter
+  #   outside the spec) fires at AnsibleModule construction time -
+  #   BEFORE the libvirt import probe - so an invalid choice or a
+  #   typo'd option fails with parameters.py wording on a libvirt-less
+  #   host. Within construction, Ansible's ArgumentSpecValidator surfaces
+  #   only errors[0] in its own order: types, then choices (in argument
+  #   declaration order), and unsupported parameters LAST.
   # - the `name` requirement is NOT an argument-spec one (unlike
   #   virt_net's required_if): core() checks it after the probes, so a
   #   libvirt-less host reports the import message first.
+  # - core() constructs VirtStoragePool(uri, module) - whose
+  #   LibvirtConnection.__init__ calls libvirt.open(uri) - BEFORE any
+  #   name/command logic (issue #3121), so an unopenable connection
+  #   fails the task first: `state: present` with a chaos `uri:` prints
+  #   real's connection error, never "state change requires a specified
+  #   name".
   # - `state:` returns before the `command:`/`autostart:` sections, and
   #   the state branches leave `msg` as Ansible's native libvirt return
   #   code (0) only when they actually changed something; the check-mode
@@ -41,11 +52,26 @@ module Krikri
   # the facts/info byte sizes need a `virsh pool-info --bytes` (libvirt
   # prints human units otherwise and those have no lossless byte count).
   class VirtPoolPlugin < BasePlugin
+    include PluginHelpers::AnsibleArgValidation
+
     private ENTRY_COMMANDS = %w[create status start stop build delete undefine destroy get_xml define refresh]
     private HOST_COMMANDS  = %w[list_pools facts info]
     private ALL_COMMANDS   = ENTRY_COMMANDS + HOST_COMMANDS
     private STATE_CHOICES  = %w[active inactive present absent undefined deleted]
     private MODE_CHOICES   = %w[new repair resize no_overwrite overwrite normal zeroed]
+
+    # community.libvirt 2.0.0's virt_pool.py argument_spec, for the
+    # UnsupportedError AnsibleModule's construction raises over any
+    # parameter outside it (name carries the `pool` alias).
+    private ARG_SPEC = {
+      "name"      => ["pool"],
+      "state"     => [] of String,
+      "command"   => [] of String,
+      "uri"       => [] of String,
+      "xml"       => [] of String,
+      "autostart" => [] of String,
+      "mode"      => [] of String,
+    } of String => Array(String)
 
     # virt_pool's real argument-spec declaration order, for the `type:
     # bool` validation AnsibleModule performs before main().
@@ -58,12 +84,23 @@ module Krikri
       if err = validate_choices
         return err
       end
+      if err = validate_unsupported
+        return err
+      end
 
       # Ansible's HAS_VIRT probe - on a host with no libvirt the Ansible
       # module fails up front with this exact message (its python binding
       # isn't importable). The CLI equivalent is the virsh binary itself
       # being absent.
       return fail("The `libvirt` module is not importable. Check the requirements.") unless executable_in_path?("virsh")
+
+      # core()'s first statement builds VirtStoragePool(uri, module), so
+      # libvirt.open(uri) runs before any name/command check (issue
+      # #3121).
+      uri = pool_uri
+      if err = validate_connection(uri)
+        return err
+      end
 
       state = @params["state"]?
       command = @params["command"]?
@@ -102,6 +139,64 @@ module Krikri
         return fail("value of mode must be one of: #{MODE_CHOICES.join(", ")}, got: #{mode}")
       end
       nil
+    end
+
+    # AnsibleModule construction also rejects every parameter outside the
+    # argument_spec (UnsupportedError) - collected during the
+    # ArgumentSpecValidator walk but appended to its error list LAST, so
+    # a bad type or choice still wins over a typo'd parameter (issue
+    # #3121's `xml_bogus` row: real fails the unsupported check before
+    # the connection and the name/command state machine).
+    private def validate_unsupported : PluginResult?
+      unsupported = unsupported_param_keys(@params, ARG_SPEC)
+      return nil if unsupported.empty?
+      unsupported_params_error(invoked_module_name, unsupported, ARG_SPEC)
+    end
+
+    # Real's AnsibleModule self._name is the task's own action string, so
+    # the unsupported-parameters message quotes the SOURCE spelling (the
+    # deploy_helper pattern, live-verified vs 2.21.6): an FQCN task
+    # prints the FQCN while a bare `virt_pool:` prints the bare name.
+    private def invoked_module_name : String
+      @params["_ansible_action_name"]? || @params["_module_name"]? ||
+        "community.libvirt.virt_pool"
+    end
+
+    # core() opens the libvirt connection (VirtStoragePool ->
+    # LibvirtConnection.__init__ -> libvirt.open(uri)) before ANY
+    # name/command check, so an unopenable URI is the task's failure
+    # (issue #3121). libvirt validates the URI text client-side before it
+    # ever contacts a daemon (virConnectOpenInternal in src/libvirt.c):
+    # the "xen"/"xen://" back-compat rewrites, then a parse failure
+    # ("internal error: Unable to parse URI ..."), then a URI with no
+    # driver-name scheme fails VIR_ERR_NO_CONNECT, whose message template
+    # "no connection driver available for %s" composes over the detail
+    # "URI '%s' does not include a driver name" (src/util/virerror.c).
+    # That scheme-less composition is decided statically here; every
+    # other shape is left to a real open - the virsh probe - whose
+    # two-line failure (virsh's own "failed to connect to the
+    # hypervisor" wrapper plus str(libvirtError)) maps back to the
+    # message real's fail_json reports.
+    private def validate_connection(uri : String) : PluginResult?
+      # virConnectOpenInternal treats no URI (or the "xen" spellings it
+      # rewrites into scheme-bearing ones) as a default-URI request.
+      return nil if uri.empty? || uri.downcase == "xen" || uri == "xen://"
+      unless %r{\A[A-Za-z][A-Za-z0-9+.\-]*:}.matches?(uri)
+        return fail("no connection driver available for URI '#{uri}' does not include a driver name")
+      end
+      rc, _, err = capture(["virsh", "--connect", uri, "uri"])
+      return nil if rc == 0
+      fail(connection_error_msg(err))
+    end
+
+    # virsh wraps a failed connection open in its own "failed to connect
+    # to the hypervisor" line ahead of the libvirt error text - the same
+    # str(libvirtError) real's module reports verbatim. Strip the wrapper
+    # and the "error: " prefixes (verified against virsh 11.3.0 and real
+    # ansible-core 2.21.6 on the same URIs).
+    private def connection_error_msg(err : String) : String
+      lines = err.strip.split("\n").map(&.sub(/^error: /, "")).reject(&.empty?)
+      lines.reject(&.==("failed to connect to the hypervisor")).join("\n")
     end
 
     private def execute_state(name : String, state : String) : PluginResult

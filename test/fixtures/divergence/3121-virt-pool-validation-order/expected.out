@@ -1,0 +1,54 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Virt_pool #26] ***********************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.libvirt.virt_pool) module: xml_bogus. Supported parameters include: autostart, command, mode, name, state, uri, xml (pool).
+Origin: <WORK>/playbook.yml:26:7
+
+24     # before the connection and the name/command state machine, which is
+25     # what printed "state change requires a specified name" here.
+26     - name: 'Virt_pool #26'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.libvirt.virt_pool) module: xml_bogus. Supported parameters include: autostart, command, mode, name, state, uri, xml (pool)."}
+...ignoring
+
+TASK [Virt_pool #23] ***********************************************************
+[ERROR]: Task failed: Module failed: no connection driver available for URI 'wkjqds' does not include a driver name
+Origin: <WORK>/playbook.yml:38:7
+
+36     # so the chaos `uri:` fails first - krikri answered "storage pool
+37     # 'avytda' not present, but xml not specified".
+38     - name: 'Virt_pool #23'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "no connection driver available for URI 'wkjqds' does not include a driver name"}
+...ignoring
+
+TASK [Virt_pool #24] ***********************************************************
+[ERROR]: Task failed: Module failed: no connection driver available for URI 'bzbpix' does not include a driver name
+Origin: <WORK>/playbook.yml:49:7
+
+47     # 000024: the connection check beats the name check too - real never
+48     # reaches "state change requires a specified name".
+49     - name: 'Virt_pool #24'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "no connection driver available for URI 'bzbpix' does not include a driver name"}
+...ignoring
+
+TASK [Virt_pool #25] ***********************************************************
+[ERROR]: Task failed: Module failed: no connection driver available for URI 'bahhrg' does not include a driver name
+Origin: <WORK>/playbook.yml:59:7
+
+57     # 000025: ... and the command's own argument check ("build requires
+58     # 1 argument: name").
+59     - name: 'Virt_pool #25'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "no connection driver available for URI 'bahhrg' does not include a driver name"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
