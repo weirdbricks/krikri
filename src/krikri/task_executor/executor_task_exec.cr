@@ -4457,6 +4457,14 @@ module Krikri
       # the host's first gather.
       if FACTS_MODULE_NAMES.includes?(task.module_name.split(".").last)
         final_params["_first_gather"] = first_gather_for_host?(host).to_s
+        # Real's discovered_interpreter_python stamp rides a result only
+        # when the task was not delegated or carried `delegate_facts: true`
+        # (the same rule stamp_interpreter_discovery applies to every other
+        # module's discovery stamp, issue #2680) - live-verified vs 2.21.6:
+        # a delegated setup's register and the origin's fact store both
+        # stay free of it where the fact gatherer used to stamp
+        # unconditionally (kpg 3115 campaign, 406f6d066ebe).
+        final_params["_stamp_discovery_fact"] = (!task.delegate_to || task.delegate_facts?).to_s
         # Real runs setup under the host's pinned ansible_python_interpreter
         # and never discovers an interpreter then, so no first-gather
         # discovery warning appears. That name is an unsupported setup

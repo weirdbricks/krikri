@@ -4173,6 +4173,15 @@ module Krikri
       # The multi-module dispatch owns the job id per entry (one async
       # artifact per FACTS_MODULES name); a lone module generates its own.
       async_jid = entry_jid || (async ? AsyncJobs.generate_jid : nil)
+      # Real stamps `discovered_interpreter_python` onto a result only when
+      # the task was not delegated or carried `delegate_facts: true` (issue
+      # #2680's rule, live-verified on a setup: task too: a delegated
+      # setup's registered result AND the origin's fact store both stay
+      # free of the stamp, while the discovery warning still rides the
+      # result). The executor threads the verdict - the gatherer has no
+      # task to inspect - and an absent key keeps the stamp on (the
+      # implicit gather is never delegated).
+      stamp_discovery = first_gather && params.try(&.["_stamp_discovery_fact"]?).try(&.as_s?) != "false"
       # The name real's Unsupported-parameters message prints is the
       # spelling the task WROTE - a bare `setup:` stays "setup" where the
       # resolved module name is "ansible.builtin.setup" (the executor
@@ -4264,7 +4273,7 @@ module Krikri
             jid: async_jid,
             # Only a gather that actually stamps the discovery result carries
             # it (see the first_gather gate on the success path below).
-            discovered: first_gather ? discovered_interpreter : nil,
+            discovered: stamp_discovery ? discovered_interpreter : nil,
             warnings: discovery_warning_msgs,
             discovery_warnings: discovery_warnings,
             wrapper_key: wrapper_key,
@@ -4275,7 +4284,7 @@ module Krikri
           ssh_session: ssh_session(params, python_bin))
       rescue ex : BadSubsetError
         return module_failure_result(ex.message || "", invoked_as, async: async, jid: async_jid,
-          discovered: first_gather ? discovered_interpreter : nil,
+          discovered: stamp_discovery ? discovered_interpreter : nil,
           warnings: discovery_warning_msgs, discovery_warnings: discovery_warnings,
           wrapper_key: wrapper_key)
       end
@@ -4314,7 +4323,7 @@ module Krikri
       # write has to happen before it.
       write_async_job_file(async_jid, {"ansible_facts" => facts}.to_json) if async_jid
 
-      if first_gather && (discovered = discovered_interpreter)
+      if stamp_discovery && (discovered = discovered_interpreter)
         facts["discovered_interpreter_python"] = discovered unless discovered.empty?
       end
 
