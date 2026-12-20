@@ -27,6 +27,7 @@ require "./plugin_helpers/get_bin_path"
 # Every plugin binary writes its result JSON to stdout once; keep a closed
 # pipe a catchable IO::Error on Crystal 1.22+ (see the file for why).
 require "./stdio_pipe_guard"
+require "./plugin_stdio"
 # The same ETXTBSY fork/exec race retry the controller uses, for every
 # Process spawn a plugin makes on the target (see the file).
 require "./process_spawn_retry"
@@ -833,9 +834,12 @@ module Krikri
       result
     end
 
-    # Run the plugin and output JSON result
+    # Run the plugin and output JSON result. STDOUT carries only that result;
+    # any library puts/logs made by the module body go to STDERR instead.
     def run : Nil
-      puts run_and_capture
+      PluginStdio.configure_log
+      result = PluginStdio.with_stdout_on_stderr { run_and_capture }
+      puts result
     end
 
     # Emulates the basic.py AnsibleModule init every real module runs before

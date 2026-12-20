@@ -11,10 +11,13 @@
 # or any caller that wants one.
 
 require "json"
+require "../src/krikri/plugin_stdio"
 require "../src/krikri/plugin_helpers/facts_gatherer"
 
 # Plugin entry point
 input = STDIN.gets_to_end
 config = input.strip.empty? ? nil : (JSON.parse(input) rescue nil)
 
-puts Krikri::FactsGatherer.run(config)
+Krikri::PluginStdio.configure_log
+result = Krikri::PluginStdio.with_stdout_on_stderr { Krikri::FactsGatherer.run(config) }
+puts result

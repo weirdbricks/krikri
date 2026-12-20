@@ -2,6 +2,13 @@ require "../minitest_helper"
 require "../../src/krikri/plugin_daemon"
 require "../../src/krikri/plugin_helpers/pty_command_runner"
 
+private def restore_saved_stdio(stream : IO::FileDescriptor, saved_fd : Int32) : Nil
+  return if saved_fd < 0
+  saved = IO::FileDescriptor.new(saved_fd)
+  stream.reopen(saved)
+  saved.close
+end
+
 # Perf items 1-3 - drives the REAL
 # compiled `.fat-plugin --daemon` binary as a local subprocess (no SSH
 # involved at all), the same "exercise the real entrypoint, not a
@@ -461,5 +468,69 @@ describe "fat plugin binary --daemon mode" do
       process.wait rescue nil
       FileUtils.rm_rf(home)
     end
+  end
+end
+
+describe "PluginDaemon.serve stdio isolation" do
+  exclusive!
+
+  it "keeps module stdout writes and logs out of the framed response stream" do
+    request = {"module" => "command", "config" => JSON.parse(%({"host": {"name": "localhost"}, "params": {}, "vars": {}}))}.to_json
+    request_bytes = request.to_slice
+
+    input_file = File.tempfile("krikri-daemon-spec-in")
+    input_file.write_bytes(request_bytes.size.to_u32, IO::ByteFormat::BigEndian)
+    input_file.write(request_bytes)
+    input_file.flush
+    input_file.rewind
+    out_file = File.tempfile("krikri-daemon-spec-out")
+    err_file = File.tempfile("krikri-daemon-spec-err")
+
+    saved_in = LibC.dup(STDIN.fd)
+    saved_out = LibC.dup(STDOUT.fd)
+    saved_err = LibC.dup(STDERR.fd)
+    begin
+      STDIN.reopen(input_file)
+      STDOUT.reopen(out_file)
+      STDERR.reopen(err_file)
+
+      Krikri::PluginDaemon.serve do |_name, _config|
+        puts "stray-daemon-stdout"
+        Log.warn { "stray-daemon-log" }
+        {"ok" => true}.to_json
+      end
+      STDOUT.flush
+      STDERR.flush
+    ensure
+      restore_saved_stdio(STDIN, saved_in)
+      restore_saved_stdio(STDOUT, saved_out)
+      restore_saved_stdio(STDERR, saved_err)
+    end
+
+    begin
+      stdout = File.read(out_file.path)
+      stderr = File.read(err_file.path)
+    ensure
+      input_file.close rescue nil
+      out_file.close rescue nil
+      err_file.close rescue nil
+    end
+
+    # The wire stream must be exactly the greeting frame followed by the
+    # response frame, with no stray bytes between or around them.
+    io = IO::Memory.new(stdout)
+    greeting_length = io.read_bytes(UInt32, IO::ByteFormat::BigEndian)
+    greeting = Bytes.new(greeting_length)
+    io.read_fully(greeting)
+    JSON.parse(String.new(greeting))["daemon"].as_s.must_equal("ready")
+
+    response_length = io.read_bytes(UInt32, IO::ByteFormat::BigEndian)
+    response = Bytes.new(response_length)
+    io.read_fully(response)
+    JSON.parse(String.new(response))["ok"].as_bool.must_equal(true)
+    io.pos.must_equal(stdout.bytesize)
+
+    stderr.includes?("stray-daemon-stdout").must_equal(true)
+    stderr.includes?("stray-daemon-log").must_equal(true)
   end
 end

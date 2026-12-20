@@ -1,0 +1,17 @@
+---
+# Issue #3123: a Beryl-built plugin's TLS handshake logs a warning through
+# Crystal's default STDOUT Log backend. STDOUT is the plugin's wire stream
+# (result JSON one-shot, length-prefixed frames in --daemon mode), so the
+# warning line made real ansible complete the task while krikri failed with
+# "Failed to parse plugin output" (or "daemon frame too large" when the first
+# four bytes "2026" were read as a frame length). The issue's repro task is
+# kept verbatim except for pointing `dest` into the case's scratch directory.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: fetch robots.txt
+      ansible.builtin.get_url:
+        url: https://github.com/robots.txt
+        dest: "{{ playbook_dir }}/robots.txt"
+        mode: "0644"
