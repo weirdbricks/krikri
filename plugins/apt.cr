@@ -616,22 +616,40 @@ module Krikri
       # this engine failed the task with python-apt's invalid-release
       # error (issue #1265).
       if clean
-        clean_result = if @check_mode
-                         messages << "Would run: apt-get clean"
-                         {exit_code: 0, stdout: "", stderr: ""}
-                       else
-                         # `apt-get clean` contends for the dpkg lock
-                         # like every other apt-get op - same lock_timeout
-                         # retry + PolicyRcD wrap as the cleanup() ops
-                         # below. aptclean() runs the bare command, with
-                         # no dpkg options at all.
-                         res = with_policy_rc_d { apt_with_lock_retry("apt-get clean", lock_timeout, ->remote_exec(String)) }
-                         if res[:exit_code] != 0
-                           return PluginResult.new(changed: false, failed: true, msg: "apt-get clean failed: #{res[:stderr]}")
-                         end
-                         messages << "cache cleaned"
-                         res
-                       end
+        # aptclean() carries no check-mode gate: real runs the bare
+        # `apt-get clean` - and its host mutation - even under --check,
+        # and exits on whatever it printed (usually nothing: msg "", and
+        # diff parse_diff(out)'s {"prepared": ""} in diff mode). The
+        # check-mode branch used to skip the command and invent a
+        # "Would run: apt-get clean" msg where real prints the clean
+        # output verbatim (issue #3107's kpg check rows). Its two
+        # failure shapes are mirrored here too: an rc!=0 run fails with
+        # the BARE "apt-get clean failed" (stdout/rc carried), and a run
+        # that exits 0 with stderr still fails with the stderr-suffixed
+        # msg (live-verified vs 2.21.6 - the ordering is what real's
+        # `if clean_rc:` branch before its `if clean_err:` branch gives).
+        clean_result = with_policy_rc_d { apt_with_lock_retry("apt-get clean", lock_timeout, ->remote_exec(String)) }
+        if clean_result[:exit_code] != 0
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "apt-get clean failed",
+            stdout: clean_result[:stdout],
+            rc: clean_result[:exit_code],
+            key_order: %w[changed msg rc stdout stdout_lines stderr_lines],
+          )
+        end
+        unless clean_result[:stderr].empty?
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "apt-get clean failed: #{clean_result[:stderr]}",
+            stdout: clean_result[:stdout],
+            rc: clean_result[:exit_code],
+            key_order: %w[changed msg rc stdout stdout_lines stderr_lines],
+          )
+        end
+        messages << "cache cleaned"
         # aptclean()'s own result is discardable when the module keeps
         # running (a package install's exit_json overwrites it) - its
         # changed: only matters through this early exit, which is
@@ -648,10 +666,10 @@ module Krikri
           return PluginResult.new(
             changed: true,
             failed: false,
-            msg: @check_mode ? messages.join(", ") : clean_result[:stdout],
+            msg: clean_result[:stdout],
             stdout: clean_result[:stdout],
             stderr: clean_result[:stderr],
-            diff: @diff_mode && !@check_mode ? apt_install_diff(clean_result[:stdout]) : JSON.parse("{}"),
+            diff: @diff_mode ? apt_install_diff(clean_result[:stdout]) : JSON.parse("{}"),
             include_empty_msg: true,
             failed_flag: true,
             key_order: ["changed", "msg", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines", "failed"],
@@ -1556,7 +1574,24 @@ module Krikri
           installed_probe, installed_ver_probe = installed_status[base_name]?.try { |pair| pair } || {false, nil}
           # installed specs never reach the candidate check (Ansible's
           # installed_version short-circuit)
-          next if installed_probe && (pinned_version.nil? || ((iv = installed_ver_probe) && pin_satisfied?(cmp, pinned_version, iv)))
+          satisfied = installed_probe && (pinned_version.nil? || ((iv = installed_ver_probe) && pin_satisfied?(cmp, pinned_version, iv)))
+          unless satisfied
+            # Ansible's package_status() cache-miss verdict runs for EVERY
+            # spec ahead of install()'s own `if not installed and
+            # only_upgrade: continue` skip - a name the cache has never
+            # heard of fails "No package matching 'X' is available" even
+            # under only_upgrade: true (live-verified vs 2.21.6, issue
+            # #3107). The skip below used to run first, sending that spec
+            # to apt-get instead of failing the way real does.
+            if apt_cache_lookup(base_name, installed_probe)[0]
+              return PluginResult.new(
+                changed: false,
+                failed: true,
+                msg: no_package_msg(base_name)
+              )
+            end
+          end
+          next if satisfied
           next if @only_upgrade && !installed_probe
           if pinned_version
             if resolved = resolve_version_requirement(base_name, cmp, pinned_version)

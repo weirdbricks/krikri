@@ -28,8 +28,15 @@ private def with_stub_path(dpkg_query_output : String, &) : Nil
   FileUtils.mkdir_p(dir)
   File.write(File.join(dir, "apt-get"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$KRIKRI_FAKE_MARKER\"\nexit 0\n")
   File.write(File.join(dir, "dpkg-query"), "#!/bin/sh\nprintf '%s\\n' \"$KRIKRI_FAKE_DPKG_QUERY_OUTPUT\"\nexit 0\n")
+  # apt.py resolves every name against the python-apt cache BEFORE it
+  # builds an apt-get line and fails "No package matching" for a name the
+  # cache cannot answer for, so the stub cache must know the fabricated
+  # name: the scenario is a resolvable-but-uninstalled package, not one
+  # the archive has never had (issue #3107's pre-apt-get resolution).
+  File.write(File.join(dir, "apt-cache"), "#!/bin/sh\nprintf '%s:\\n  Installed: (none)\\n  Candidate: 1.0-1\\n' \"$2\"\n")
   File.chmod(File.join(dir, "apt-get"), 0o755)
   File.chmod(File.join(dir, "dpkg-query"), 0o755)
+  File.chmod(File.join(dir, "apt-cache"), 0o755)
   yield "#{dir}:/usr/bin:/bin", marker
 ensure
   FileUtils.rm_rf(dir) if dir

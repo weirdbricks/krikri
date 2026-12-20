@@ -612,7 +612,22 @@ module Krikri
 
       protected def pkg_mgr_fact : String
         @pkg_mgr_fact ||= begin
-          fact = @vars["ansible_pkg_mgr"]?.try(&.as_s?)
+          # Real's dnf/yum action plugin resolves `ansible_facts.pkg_mgr`
+          # (the NESTED spelling - `hostvars[delegate_to].ansible_facts.
+          # pkg_mgr` when the task is delegated) before it ever fetches the
+          # fact with a `setup` call of its own: a fact another task's
+          # result `ansible_facts` merged into the host answers that
+          # lookup, so the backend is already VALID and the result carries
+          # NO `result['ansible_facts'] = {'pkg_mgr': ...}` attach (issue
+          # #3107's amtega.tomcat/package shapes: reading only the
+          # top-level `ansible_pkg_mgr` injection re-probed and re-attached
+          # `{"pkg_mgr": "dnf"}` on every dnf/package task after the
+          # first, where real attaches it only on the task whose own
+          # fetch ran - verified vs 2.21.6 on Rocky 9). The top-level
+          # spelling stays the secondary source for a gathered-facts host
+          # whose fact injection carries it.
+          fact = @vars["ansible_facts"]?.try(&.as_h?).try(&.[]?("pkg_mgr")).try(&.as_s?) ||
+                 @vars["ansible_pkg_mgr"]?.try(&.as_s?)
           if fact.nil? || fact.empty? || fact == "auto"
             detect_pkg_mgr_fact
           else

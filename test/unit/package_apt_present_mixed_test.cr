@@ -20,9 +20,16 @@ require "file_utils"
 PRESENT_INSTALLED_NAME = "krikri-present-installed-2216"
 PRESENT_MISSING_NAME   = "krikri-present-missing-2216"
 
-# dpkg-query reports only PRESENT_INSTALLED_NAME as installed ("ii");
-# apt-cache answers nothing (so the virtual-provider walk finds no lone
-# provider); apt-mark is a no-op so the trailing mark_installed() cannot
+# dpkg-query reports only PRESENT_INSTALLED_NAME as installed ("ii") at
+# 1.0-1, and apt-cache answers with a BETTER candidate (2.0-1) for every
+# name: the scenario is one package apt.py's install() skips for
+# state=present (installed, only specs that still need installing reach
+# the command) but appends for state=latest (its version_installable is
+# the better candidate, so `upgrade=True` pins it onto the line) and one
+# resolvable-but-uninstalled package (issue #2216's gnupg). The
+# pre-apt-get resolution sees both names as cache-known (issue #3107),
+# and the virtual-provider walk finds no lone provider. apt-mark is a
+# no-op so the trailing mark_installed() cannot
 # touch the box the suite runs on; apt-get records its argv so the spec
 # can assert which package names the plugin actually passed.
 private def with_present_mixed_shims(shim_dir : String, &)
@@ -43,7 +50,7 @@ private def with_present_mixed_shims(shim_dir : String, &)
     echo '0 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.'
     exit 0
     SH
-  File.write("#{shim_dir}/apt-cache", "#!/bin/sh\nexit 0\n")
+  File.write("#{shim_dir}/apt-cache", "#!/bin/sh\nprintf '%s:\\n  Installed: (none)\\n  Candidate: 2.0-1\\n' \"$2\"\n")
   File.write("#{shim_dir}/apt-mark", "#!/bin/sh\nexit 0\n")
   ["dpkg-query", "apt-get", "apt-cache", "apt-mark"].each do |name|
     File.chmod(File.join(shim_dir, name), 0o755)

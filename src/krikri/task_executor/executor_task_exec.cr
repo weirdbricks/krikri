@@ -4569,6 +4569,21 @@ module Krikri
                         pruned[key] = v
                       end
                     end
+                    # The dnf-family backend resolution and its result-fact
+                    # attach mirror the dnf ACTION plugin's own
+                    # `ansible_facts.pkg_mgr` resolve - the NESTED spelling
+                    # (RpmPackage#pkg_mgr_fact): a fact ANOTHER task's
+                    # result ansible_facts merged into the host answers it,
+                    # so real skips its on-demand `setup` fetch and attaches
+                    # no `{"pkg_mgr": ...}` to that task's result (issue
+                    # #3107). The flat `ansible_pkg_mgr` injection above
+                    # misses exactly that merge, so the nested value rides
+                    # beside it - the single key only, never the whole
+                    # facts dict the pruned payload deliberately withholds.
+                    if (merged_facts = vars_context["ansible_facts"]?.try(&.as_h?)) &&
+                       (merged_pkg_mgr = merged_facts["pkg_mgr"]?)
+                      pruned["ansible_facts"] = JSON::Any.new({"pkg_mgr" => merged_pkg_mgr})
+                    end
                     # A controller-only plugin (fetch:) opens its own SSM
                     # session back to the target, so it needs the same
                     # connection options this task resolved.
