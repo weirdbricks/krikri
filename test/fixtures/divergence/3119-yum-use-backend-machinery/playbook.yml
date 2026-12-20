@@ -1,0 +1,77 @@
+# 3119 - yum/dnf use_backend and the python-binding machinery (capture round
+# vs ansible-core 2.21.6, this Debian dev host and the kpg Rocky golden).
+#
+# Real's dnf ACTION plugin runs for `yum:` too (the spelling resolves through
+# action: yum -> ansible.builtin.dnf): use/use_backend pick the backend module,
+# `use: dnf5`/`use_backend: dnf5` dispatch the dnf5 MODULE whose libdnf5
+# bootstrap refuses check mode before any install, an explicit `use_backend:
+# yum` whose ansible_facts.pkg_mgr lookup fails dispatches the no-longer-
+# existing ansible.legacy.yum and fails "Could not find a dnf module
+# backend", an unknown backend value falls through to the on-demand pkg_mgr
+# fetch (its verdict rides the result as ansible_facts), and use + use_backend
+# together raise the action-level conflict first. This case pins the --check
+# shapes and the action-level failures; the real-mode auto-install failure is
+# host-mutating and lives in live/cases.txt.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: yum dnf5 backend refuses check mode
+      yum:
+        name: bash
+        state: present
+        use_backend: dnf5
+      register: r_yum_dnf5
+      ignore_errors: true
+    - name: dump yum dnf5
+      ansible.builtin.debug:
+        msg: "{{ r_yum_dnf5 | to_json }}"
+
+    - name: dnf use dnf5 refuses check mode
+      dnf:
+        name: bash
+        state: present
+        use: dnf5
+      register: r_use_dnf5
+      ignore_errors: true
+    - name: dump use dnf5
+      ansible.builtin.debug:
+        msg: "{{ r_use_dnf5 | to_json }}"
+
+    - name: explicit yum backend finds no module
+      yum:
+        name: bash
+        state: present
+        use_backend: yum
+      register: r_use_backend_yum
+      ignore_errors: true
+    - name: dump backend yum
+      ansible.builtin.debug:
+        msg: "{{ r_use_backend_yum | to_json }}"
+
+    - name: garbage backend falls through to the fact fetch
+      yum:
+        name: bash
+        state: present
+        use: banana
+      register: r_use_banana
+      ignore_errors: true
+    - name: dump use banana
+      ansible.builtin.debug:
+        msg: "{{ r_use_banana | to_json }}"
+
+    - name: use and use_backend together
+      dnf:
+        name: bash
+        state: present
+        use: banana
+        use_backend: banana
+      register: r_use_both
+      ignore_errors: true
+    - name: dump use both
+      ansible.builtin.debug:
+        msg: "{{ r_use_both | to_json }}"
+
+    - name: after
+      ansible.builtin.debug:
+        msg: after

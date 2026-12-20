@@ -55,6 +55,24 @@ echo "  fake-pkg"
 exit 0
 SH
 
+# The same recorder with its transaction lines tagged `dnf5 `: the dnf5
+# backend (plugins/dnf5.cr, and dnf/yum under a resolved dnf5 dispatch -
+# issue #3119) drives its transactions through the dnf5 binary, so a
+# spec can pin WHICH backend's CLI an invocation reached.
+RECORDING_DNF5 = <<-'SH'
+#!/bin/sh
+case "$*" in
+  "-q list --available "*)
+    [ -n "${KRIKRI_FAKE_DNF_AVAILABLE:-}" ] && exit 0
+    exit 1
+    ;;
+esac
+printf 'dnf5 %s\n' "$*" >> "${KRIKRI_FAKE_DNF_LOG:-/dev/null}"
+echo "Installed:"
+echo "  fake-pkg"
+exit 0
+SH
+
 # Installs fake `dnf` (records its full argv, one invocation per line)
 # and `rpm` (always "not installed", so every spec lands on the install
 # path) at the front of PATH.
@@ -68,6 +86,9 @@ private def with_recording_pkg_managers(dnf_script : String = RECORDING_DNF, &)
     dnf = File.join(bin_dir, "dnf")
     File.write(dnf, dnf_script)
     File.chmod(dnf, 0o755)
+    dnf5 = File.join(bin_dir, "dnf5")
+    File.write(dnf5, RECORDING_DNF5)
+    File.chmod(dnf5, 0o755)
     rpm = File.join(bin_dir, "rpm")
     File.write(rpm, FAILING_RPM)
     File.chmod(rpm, 0o755)
@@ -416,15 +437,18 @@ describe "dnf plugin - parameter coverage (CLI-invocation shape)" do
     end
   end
 
-  # use_backend's choice list is enforced by real's dnf ACTION plugin,
-  # which strips the key before dispatching - so a bogus value never
-  # reaches a module choices check: it falls through to the pkg_mgr
+  # use_backend's choice list is never enforced by a module: real's dnf
+  # ACTION plugin strips the key before dispatching - so a bogus value
+  # never reaches a module choices check: it falls through to the pkg_mgr
   # fact fetch, and on a dnf-fact host (this spec's vars) the fact
   # resolves and the task proceeds (live-verified vs 2.21.6, issue
   # #2538: `use_backend: banana` failed with the detection tuple only
-  # because the host fact was apt). Valid choices are accepted, then
-  # no-op: krikri has a single dnf implementation to route to.
-  it "validates use_backend against Ansible's choice list" do
+  # because the host fact was apt). Valid choices DISPATCH: dnf5 runs the
+  # dnf5 module's own transaction machinery through the dnf5 binary
+  # (issue #3119's capture round - the action plugin rewrites the
+  # dispatch target, so `use_backend: dnf5` behaves exactly like a
+  # `dnf5:` task).
+  it "routes use_backend to the backend module instead of validating choices" do
     with_recording_pkg_managers do |log|
       result = PluginSpecHelper.run("dnf", {
         "name"           => "fake-pkg",
@@ -433,7 +457,7 @@ describe "dnf plugin - parameter coverage (CLI-invocation shape)" do
         "_libdnf5_probe" => "present",
       }, vars: {"ansible_pkg_mgr" => "dnf"})
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-      recorded_install_command(log).must_equal("install #{BASELINE_OPTIONS} fake-pkg")
+      recorded_install_command(log).must_equal("dnf5 install #{BASELINE_OPTIONS} fake-pkg")
 
       bad = PluginSpecHelper.run("dnf", {
         "name"        => "fake-pkg",

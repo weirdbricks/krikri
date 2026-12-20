@@ -1,0 +1,62 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [yum yum4 bogus param] ****************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.legacy.dnf) module: bogus_param. Supported parameters include: allow_downgrade, allowerasing, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, use_backend, validate_certs (expire-cache, pkg).
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: false
+12   tasks:
+13     - name: yum yum4 bogus param
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.legacy.dnf) module: bogus_param. Supported parameters include: allow_downgrade, allowerasing, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, use_backend, validate_certs (expire-cache, pkg)."}
+...ignoring
+
+TASK [dump yum4 bogus] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (ansible.legacy.dnf) module: bogus_param. Supported parameters include: allow_downgrade, allowerasing, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, use_backend, validate_certs (expire-cache, pkg).\"}"
+}
+
+TASK [yum yum4 allowerasing accepted] ******************************************
+[ERROR]: Task failed: Module failed: Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])
+Origin: <WORK>/playbook.yml:25:7
+
+23         msg: "{{ r_yum4_bogus | to_json }}"
+24
+25     - name: yum yum4 allowerasing accepted
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])", "results": []}
+...ignoring
+
+TASK [dump allowerasing] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])\", \"results\": []}"
+}
+
+TASK [dnf use dnf5 bogus param] ************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.legacy.dnf5) module: bogus_param. Supported parameters include: allow_downgrade, allowerasing, auto_install_module_deps, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, validate_certs (expire-cache, pkg).
+Origin: <WORK>/playbook.yml:37:7
+
+35         msg: "{{ r_allowerasing | to_json }}"
+36
+37     - name: dnf use dnf5 bogus param
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.legacy.dnf5) module: bogus_param. Supported parameters include: allow_downgrade, allowerasing, auto_install_module_deps, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, validate_certs (expire-cache, pkg)."}
+...ignoring
+
+TASK [dump dnf5 bogus] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (ansible.legacy.dnf5) module: bogus_param. Supported parameters include: allow_downgrade, allowerasing, auto_install_module_deps, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, validate_certs (expire-cache, pkg).\"}"
+}
+
+TASK [after] *******************************************************************
+ok: [localhost] => {
+    "msg": "after"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

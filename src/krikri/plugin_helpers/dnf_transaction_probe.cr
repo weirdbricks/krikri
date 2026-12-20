@@ -514,8 +514,8 @@ module Krikri
       # dnf5's module resolves through libdnf5 and reports ITS OWN
       # results shapes (plugins/dnf5.cr), so the dnf4 replay above must
       # not answer for that backend even on a host where the dnf4
-      # bindings happen to be importable too. Overridden in
-      # plugins/dnf5.cr.
+      # bindings happen to be importable too. Overridden in plugins/dnf5.cr
+      # and by the dnf/yum plugins' own dnf5 dispatch (issue #3119).
       private def transaction_probe_dnf4? : Bool
         true
       end

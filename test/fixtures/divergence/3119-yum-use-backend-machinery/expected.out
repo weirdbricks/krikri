@@ -1,0 +1,96 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [yum dnf5 backend refuses check mode] *************************************
+[ERROR]: Task failed: Module failed: python3-libdnf5 must be installed to use check mode. If run normally this module can auto-install it, see the auto_install_module_deps option.
+Origin: <WORK>/playbook.yml:19:7
+
+17   gather_facts: false
+18   tasks:
+19     - name: yum dnf5 backend refuses check mode
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "python3-libdnf5 must be installed to use check mode. If run normally this module can auto-install it, see the auto_install_module_deps option."}
+...ignoring
+
+TASK [dump yum dnf5] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"python3-libdnf5 must be installed to use check mode. If run normally this module can auto-install it, see the auto_install_module_deps option.\"}"
+}
+
+TASK [dnf use dnf5 refuses check mode] *****************************************
+[ERROR]: Task failed: Module failed: python3-libdnf5 must be installed to use check mode. If run normally this module can auto-install it, see the auto_install_module_deps option.
+Origin: <WORK>/playbook.yml:30:7
+
+28         msg: "{{ r_yum_dnf5 | to_json }}"
+29
+30     - name: dnf use dnf5 refuses check mode
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "python3-libdnf5 must be installed to use check mode. If run normally this module can auto-install it, see the auto_install_module_deps option."}
+...ignoring
+
+TASK [dump use dnf5] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"python3-libdnf5 must be installed to use check mode. If run normally this module can auto-install it, see the auto_install_module_deps option.\"}"
+}
+
+TASK [explicit yum backend finds no module] ************************************
+[ERROR]: Task failed: Action failed: Could not find a dnf module backend for ansible.legacy.yum.
+Origin: <WORK>/playbook.yml:41:7
+
+39         msg: "{{ r_use_dnf5 | to_json }}"
+40
+41     - name: explicit yum backend finds no module
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find a dnf module backend for ansible.legacy.yum."}
+...ignoring
+
+TASK [dump backend yum] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not find a dnf module backend for ansible.legacy.yum.\"}"
+}
+
+TASK [garbage backend falls through to the fact fetch] *************************
+[ERROR]: Task failed: Action failed: ('Could not detect which major revision of dnf is in use, which is required to determine module backend.', 'You should manually specify use_backend to tell the module whether to use the dnf4 or dnf5 backend})')
+Origin: <WORK>/playbook.yml:52:7
+
+50         msg: "{{ r_use_backend_yum | to_json }}"
+51
+52     - name: garbage backend falls through to the fact fetch
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {"pkg_mgr": "apt"}, "changed": false, "msg": ["Could not detect which major revision of dnf is in use, which is required to determine module backend.", "You should manually specify use_backend to tell the module whether to use the dnf4 or dnf5 backend})"]}
+...ignoring
+
+TASK [dump use banana] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"ansible_facts\": {\"pkg_mgr\": \"apt\"}, \"exception\": \"(traceback unavailable)\", \"msg\": [\"Could not detect which major revision of dnf is in use, which is required to determine module backend.\", \"You should manually specify use_backend to tell the module whether to use the dnf4 or dnf5 backend})\"]}"
+}
+
+TASK [use and use_backend together] ********************************************
+[ERROR]: Task failed: parameters are mutually exclusive: ('use', 'use_backend')
+Origin: <WORK>/playbook.yml:63:7
+
+61         msg: "{{ r_use_banana | to_json }}"
+62
+63     - name: use and use_backend together
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "parameters are mutually exclusive: ('use', 'use_backend')"}
+...ignoring
+
+TASK [dump use both] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"parameters are mutually exclusive: ('use', 'use_backend')\"}"
+}
+
+TASK [after] *******************************************************************
+ok: [localhost] => {
+    "msg": "after"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

@@ -1,0 +1,51 @@
+# 3119 - the `yum:` spelling runs the dnf MODULE on ansible-core 2.21.6
+# (modules/yum.py is gone; action: yum -> ansible.builtin.dnf), so its
+# argspec errors name the dispatched backend module and carry that
+# backend's spec. Real's action plugin strips use/use_backend before
+# dispatching, so `use: dnf5` selects the dnf5 module exactly like
+# use_backend does, and `allowerasing` - a dnf parameter - is accepted on
+# a `yum:` task (the failure here is the python3-dnf bindings gate, the
+# same shape 2538-dnf-validation-probe pins for `dnf:`).
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: yum yum4 bogus param
+      yum:
+        name: bash
+        state: present
+        use_backend: yum4
+        bogus_param: 1
+      register: r_yum4_bogus
+      ignore_errors: true
+    - name: dump yum4 bogus
+      ansible.builtin.debug:
+        msg: "{{ r_yum4_bogus | to_json }}"
+
+    - name: yum yum4 allowerasing accepted
+      yum:
+        name: bash
+        state: present
+        use_backend: yum4
+        allowerasing: true
+      register: r_allowerasing
+      ignore_errors: true
+    - name: dump allowerasing
+      ansible.builtin.debug:
+        msg: "{{ r_allowerasing | to_json }}"
+
+    - name: dnf use dnf5 bogus param
+      dnf:
+        name: bash
+        state: present
+        use: dnf5
+        bogus_param: 1
+      register: r_dnf5_bogus
+      ignore_errors: true
+    - name: dump dnf5 bogus
+      ansible.builtin.debug:
+        msg: "{{ r_dnf5_bogus | to_json }}"
+
+    - name: after
+      ansible.builtin.debug:
+        msg: after

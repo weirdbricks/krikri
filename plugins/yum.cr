@@ -57,9 +57,15 @@ module Krikri
     # module setup by BasePlugin#validate_bool_params! - see its block
     # comment for the real-Ansible semantics and message wording.
     protected def bool_params : Array(String)
-      %w[allow_downgrade allowerasing autoremove best bugfix cacheonly disable_gpg_check
+      params = %w[allow_downgrade allowerasing autoremove best bugfix cacheonly disable_gpg_check
         download_only install_weak_deps nobest security skip_broken
         sslverify update_cache update_only validate_certs]
+      # Under the dnf5 backend the argspec is dnf5's, which adds
+      # auto_install_module_deps (issue #3119: a non-bool value there must
+      # fail the type check under use/use_backend: dnf5 while the dnf4
+      # backend reports it as an unsupported parameter).
+      params << "auto_install_module_deps" if @dnf5_backend
+      params
     end
 
     protected def bool_param_aliases : Hash(String, String)
@@ -77,77 +83,43 @@ module Krikri
     include PluginHelpers::RpmPackage
 
     private def pkg_manager_binary : String
-      "yum"
+      # Under the dnf5 backend real runs the dnf5 MODULE (the action plugin
+      # rewrites the dispatch target), whose transaction machinery
+      # plugins/dnf5.cr already models through the dnf5 binary.
+      @dnf5_backend ? "dnf5" : "yum"
     end
 
     # Ansible.builtin.yum's argument-spec validation rejects ANY
     # parameter outside its argument_spec at module-arg validation,
     # before any module code runs - same bug class as dnf.cr's
-    # identical check (found via the podman-diff dnf_edge_cases N2
-    # harness case, and yum shares dnf's yumdnf_argument_spec minus
-    # dnf-only allowerasing, plus use_backend which yum.py uses for
-    # its own backend detection). On a non-RPM host real yum fails
-    # even earlier - "Could not detect which major revision of yum
-    # is in use ..." (live-verified on Debian) - so this message
-    # shape is unverifiable on the Debian podman-diff harness and
-    # mirrors dnf's live-verified one. check_mode/diff_mode/
-    # _verbosity/_environment are engine-internal keys injected by
-    # the executor, not part of Ansible's argument_spec, so they are
-    # not rejected.
+    # identical check. ansible-core 2.21.6 has NO yum module of its own:
+    # the `yum:` spelling resolves through the action: yum ->
+    # ansible.builtin.dnf redirect and runs the dnf/dnf5 MODULE exactly as
+    # a `dnf:` task does (issue #3119's capture round vs 2.21.6), so the
+    # supported set, the (ansible.legacy.dnf)/(ansible.legacy.dnf5)
+    # naming and the backend dispatch are the shared ones now
+    # (RpmPackage#unsupported_params_rejection) - the yum-specific list
+    # and the (ansible.builtin.yum) name this used to print were a
+    # 2.19-era modules/yum.py shape. check_mode/diff_mode/_verbosity/
+    # _environment are engine-internal keys injected by the executor, not
+    # part of Ansible's argument_spec, so they are not rejected.
     private def arg_spec_rejection : PluginResult?
-      # In real (2.19.11) a `yum:` task is only a redirect to the dnf ACTION
-      # plugin, whose backend resolution precedes the module's own argument
-      # validation even here - see RpmPackage#dnf_backend_resolution_failure.
+      # Real's dnf ACTION plugin raises its use/use_backend conflict and
+      # resolves the backend dispatch BEFORE any module argument
+      # validation - the shared chain reproduces real's order (mutual
+      # exclusion first, then the resolution: issues #2538, #3119).
       if failure = dnf_backend_resolution_failure
         return failure
       end
 
-      # Real's dnf ACTION plugin raises its use/use_backend conflict
-      # before dispatching (same live-verified wording as dnf.cr,
-      # issue #2538).
-      if @params.has_key?("use") && @params.has_key?("use_backend")
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "parameters are mutually exclusive: ('use', 'use_backend')",
-          _ansible_action_level: true,
-          _ansible_error_detail: "parameters are mutually exclusive: ('use', 'use_backend')"
-        )
-      end
+      # Ansible collects unsupported params but reports them LAST, so a
+      # bool-type error beats a typo'd parameter (see dnf.cr).
+      # Compute the unsupported rejection here but return it only after
+      # the shared checks below.
+      unsupported_rejection = unsupported_params_rejection
 
       if rejection = yumdnf_mutual_exclusion_rejection
         return rejection
-      end
-
-      # 2.21 dropped the retired `install_repoquery` from the shared
-      # yumdnf spec (yum routes to the dnf module, live-verified vs
-      # 2.21.6), so it left the supported set here too.
-      yum_supported = {"allow_downgrade", "autoremove", "bugfix", "cacheonly",
-                       "conf_file", "disable_excludes", "disable_gpg_check",
-                       "disable_plugin", "disablerepo", "download_dir", "download_only",
-                       "enable_plugin", "enablerepo", "exclude",
-                       "install_weak_deps", "installroot", "list", "lock_timeout",
-                       "name", "nobest", "releasever", "security", "skip_broken",
-                       "sslverify", "state", "update_cache", "update_only",
-                       "validate_certs", "use_backend", "expire-cache", "pkg"}
-      yum_internal = {"_ansible_check_mode", "_ansible_diff", "_module_name", "_verbosity", "_environment"}
-      # Ansible collects unsupported params but reports them LAST, so a
-      # bool-type error beats a typo'd parameter (see dnf.cr).
-      unsupported = @params.keys.reject { |k| yum_supported.includes?(k) || yum_internal.includes?(k) || k.starts_with?("_") }
-      unsupported_rejection : PluginResult? = nil
-      unless unsupported.empty?
-        unsupported_sorted = unsupported.sort
-        unsupported_rejection = PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Unsupported parameters for (ansible.builtin.yum) module: #{unsupported_sorted.join(", ")}. " \
-               "Supported parameters include: " \
-               "allow_downgrade, autoremove, bugfix, cacheonly, conf_file, disable_excludes, disable_gpg_check, " \
-               "disable_plugin, disablerepo, download_dir, download_only, enable_plugin, enablerepo, exclude, " \
-               "install_weak_deps, installroot, list, lock_timeout, name, nobest, releasever, " \
-               "security, skip_broken, sslverify, state, update_cache, update_only, validate_certs, " \
-               "use_backend (expire-cache, pkg)."
-        )
       end
 
       # AnsibleModule type-converts every bool-typed argument_spec
@@ -201,9 +173,15 @@ module Krikri
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       yumdnf_resolve_aliases!
+      resolve_backend
       if failure = arg_spec_rejection
         return failure
       end
+
+      # Under the dnf5 backend the dispatched module is dnf5.py, whose
+      # best/nobest collapse happens before any transaction builds its
+      # options (issue #3119, same as plugins/dnf5.cr's execute).
+      normalize_best_param if @dnf5_backend
 
       # yumdnf.py's autoremove and space-separated sanity checks run
       # before the module body (issue #2538, same live-verified wording
@@ -218,9 +196,19 @@ module Krikri
 
       # A `yum:` task is a redirect to the dnf action plugin (ansible-core
       # 2.17 dropped the yum module; 2.21 ships no yum.py at all), so the
-      # dnf4 module's python-dnf bindings gate runs for it too - and when
-      # no candidate imports dnf, real fail_jsons there (issue #2538).
-      if gate = python_dnf_bindings_gate
+      # dispatched backend MODULE's python-bindings gate runs for it too -
+      # and when no candidate imports the binding, real fail_jsons there
+      # (issue #2538 for the dnf4 gate). Under use/use_backend: dnf5 - or
+      # a dnf5 pkg_mgr fact - the action plugin dispatches the dnf5
+      # MODULE instead, whose libdnf5 bootstrap gate is a different ladder
+      # entirely (issue #3119's capture round: `yum: use_backend: dnf5`
+      # dies in that bootstrap on a libdnf5-less host where this engine
+      # reported ok through the dnf4 path).
+      if @dnf5_backend
+        if gate = libdnf5_import_gate
+          return gate
+        end
+      elsif (gate = python_dnf_bindings_gate)
         return gate
       end
 
