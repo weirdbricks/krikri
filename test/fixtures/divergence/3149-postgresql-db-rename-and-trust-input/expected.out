@@ -1,0 +1,75 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [rename without target is rejected after the deprecation warning] *********
+[ERROR]: Task failed: Module failed: The "target" option must be defined when the "rename" option is used.
+Origin: <WORK>/playbook.yml:7:7
+
+5   # and trust_input: false screens its options before any connection.
+6   tasks:
+7     - name: rename without target is rejected after the deprecation warning
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The \"target\" option must be defined when the \"rename\" option is used."}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"The rename choice of the state option is deprecated and will be removed in version 5.0.0. Use the community.postgresql.postgresql_query module instead.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"The \\\"target\\\" option must be defined when the \\\"rename\\\" option is used.\"}"
+}
+
+TASK [rename to the same database name is rejected] ****************************
+[ERROR]: Task failed: Module failed: The "name/db" option and the "target" option cannot be the same.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ rename_missing_target | to_json }}"
+16
+17     - name: rename to the same database name is rejected
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The \"name/db\" option and the \"target\" option cannot be the same."}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"The rename choice of the state option is deprecated and will be removed in version 5.0.0. Use the community.postgresql.postgresql_query module instead.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"The \\\"name/db\\\" option and the \\\"target\\\" option cannot be the same.\"}"
+}
+
+TASK [rename from the maintenance database is rejected] ************************
+[ERROR]: Task failed: Module failed: The "maintenance_db" option and the "name/db" option cannot be the same.
+Origin: <WORK>/playbook.yml:28:7
+
+26         msg: "{{ rename_same_name | to_json }}"
+27
+28     - name: rename from the maintenance database is rejected
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The \"maintenance_db\" option and the \"name/db\" option cannot be the same."}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"The rename choice of the state option is deprecated and will be removed in version 5.0.0. Use the community.postgresql.postgresql_query module instead.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"The \\\"maintenance_db\\\" option and the \\\"name/db\\\" option cannot be the same.\"}"
+}
+
+TASK [trust_input rejects dangerous database options before connecting] ********
+[ERROR]: Task failed: Module failed: Passed input 'o'--, x'; DROP TABLE y; --' is potentially dangerous
+Origin: <WORK>/playbook.yml:40:7
+
+38         msg: "{{ rename_maintenance | to_json }}"
+39
+40     - name: trust_input rejects dangerous database options before connecting
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Passed input 'o'--, x'; DROP TABLE y; --' is potentially dangerous"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Passed input 'o'--, x'; DROP TABLE y; --' is potentially dangerous\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: The rename choice of the state option is deprecated and will be removed in version 5.0.0. Use the community.postgresql.postgresql_query module instead.

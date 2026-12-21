@@ -1,0 +1,57 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [dangerous user name is rejected before connecting] ***********************
+[ERROR]: Task failed: Module failed: Passed input 'x'; DROP TABLE y; --' is potentially dangerous
+Origin: <WORK>/playbook.yml:8:7
+
+6   # configuration dict keys are checked before their values.
+7   tasks:
+8     - name: dangerous user name is rejected before connecting
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Passed input 'x'; DROP TABLE y; --' is potentially dangerous"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Passed input 'x'; DROP TABLE y; --' is potentially dangerous\"}"
+}
+
+TASK [dangerous comment is reported twice by the duplicated check_input argument] ***
+[ERROR]: Task failed: Module failed: Passed input 'a' UNION SELECT 1, a' UNION SELECT 1' is potentially dangerous
+Origin: <WORK>/playbook.yml:18:7
+
+16         msg: "{{ dangerous_name | to_json }}"
+17
+18     - name: dangerous comment is reported twice by the duplicated check_input argument
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Passed input 'a' UNION SELECT 1, a' UNION SELECT 1' is potentially dangerous"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Passed input 'a' UNION SELECT 1, a' UNION SELECT 1' is potentially dangerous\"}"
+}
+
+TASK [dangerous configuration key and value are both reported] *****************
+[ERROR]: Task failed: Module failed: Passed input 'bad'; DROP TABLE x, v' UNION SELECT 1' is potentially dangerous
+Origin: <WORK>/playbook.yml:29:7
+
+27         msg: "{{ dangerous_comment | to_json }}"
+28
+29     - name: dangerous configuration key and value are both reported
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Passed input 'bad'; DROP TABLE x, v' UNION SELECT 1' is potentially dangerous"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Passed input 'bad'; DROP TABLE x, v' UNION SELECT 1' is potentially dangerous\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

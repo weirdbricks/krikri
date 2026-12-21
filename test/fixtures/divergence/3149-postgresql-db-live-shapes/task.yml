@@ -1,0 +1,173 @@
+# Issue #3149's live half: run through real ansible-playbook 2.21.6 and
+# bin/krikri-playbook against the throwaway PostgreSQL from scripts/db_tests.sh
+# (127.0.0.1:15432, postgres/rootpass). Every state-changing task registers
+# and dumps its full result, pinning present/absent/rename/comment/conn_limit/
+# owner/template/encoding/lc/check-mode and dump/restore shapes once a server
+# answers (the in-process corpus case 3149-postgresql-db-rename-and-trust-input
+# pins the pre-connection validation).
+- hosts: localhost
+  gather_facts: false
+  vars:
+    pg: &pg
+      login_host: 127.0.0.1
+      login_port: 15432
+      login_user: postgres
+      login_password: rootpass
+  tasks:
+    - name: reset audit databases
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: "{{ item }}"
+        state: absent
+        force: true
+      loop:
+        - pg3149_db
+        - pg3149_renamed
+        - pg3149_restore
+        - pg3149_dirrestore
+      ignore_errors: true
+
+    - name: create database with template, encoding, locale and comment
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+        template: template0
+        encoding: UTF8
+        lc_collate: C
+        lc_ctype: C
+        owner: postgres
+        conn_limit: "5"
+        comment: "it's live"
+      register: create_result
+
+    - ansible.builtin.debug: {msg: "create {{ create_result | to_json }}"}
+
+    - name: repeat create is idempotent
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+        template: template0
+        encoding: UTF8
+        lc_collate: C
+        lc_ctype: C
+        owner: postgres
+        conn_limit: "5"
+        comment: "it's live"
+      register: repeat_result
+
+    - ansible.builtin.debug: {msg: "repeat {{ repeat_result | to_json }}"}
+
+    - name: update conn_limit and reset comment
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+        conn_limit: "7"
+        comment: ""
+      register: update_result
+
+    - ansible.builtin.debug: {msg: "update {{ update_result | to_json }}"}
+
+    - name: changing lc_collate is rejected
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+        lc_collate: C.UTF-8
+      register: lc_result
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "lc {{ lc_result | to_json }}"}
+
+    - name: check mode reports mismatched attributes
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+        owner: postgres
+        conn_limit: "9"
+        comment: other
+      check_mode: true
+      register: check_result
+
+    - ansible.builtin.debug: {msg: "check {{ check_result | to_json }}"}
+
+    - name: rename database
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+        state: rename
+        target: pg3149_renamed
+      register: rename_result
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "rename {{ rename_result | to_json }}"}
+
+    - name: drop with force
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_renamed
+        state: absent
+        force: true
+      register: drop_result
+
+    - ansible.builtin.debug: {msg: "drop {{ drop_result | to_json }}"}
+
+    - name: create source for dump
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+      register: source_result
+
+    - name: dump plain sql
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+        state: dump
+        target: /tmp/pg3149_dump.sql
+      register: dump_result
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "dump {{ dump_result | to_json }}"}
+
+    - name: create restore database
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_restore
+      register: restore_db
+
+    - name: restore plain sql
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_restore
+        state: restore
+        target: /tmp/pg3149_dump.sql
+      register: restore_result
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "restore {{ restore_result | to_json }}"}
+
+    - name: dump directory format
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_db
+        state: dump
+        target: /tmp/pg3149_dump.dir
+      register: dump_dir_result
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "dumpdir {{ dump_dir_result | to_json }}"}
+
+    - name: create directory restore database
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_dirrestore
+      register: dir_restore_db
+
+    - name: restore directory format
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3149_dirrestore
+        state: restore
+        target: /tmp/pg3149_dump.dir
+      register: restore_dir_result
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "restoredir {{ restore_dir_result | to_json }}"}

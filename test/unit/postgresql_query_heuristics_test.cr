@@ -68,4 +68,25 @@ describe Krikri::PluginHelpers::PostgresqlQueryHeuristics do
       end
     end
   end
+  describe ".split_statements" do
+    it "splits semicolon-separated commands outside quotes and comments" do
+      sql = "SELECT ';' AS semi; -- ; comment\nSELECT 2; /* ; */ SELECT $$a;b$$"
+      parts = Krikri::PluginHelpers::PostgresqlQueryHeuristics.split_statements(sql)
+      parts.map(&.[0].strip).must_equal(["SELECT ';' AS semi", "-- ; comment\nSELECT 2", "/* ; */ SELECT $$a;b$$"])
+    end
+
+    it "keeps character offsets into the original SQL" do
+      sql = "SELECT 1; SELECT * FROM missing"
+      parts = Krikri::PluginHelpers::PostgresqlQueryHeuristics.split_statements(sql)
+      parts.size.must_equal(2)
+      parts[0][1].must_equal(0)
+      parts[1][1].must_equal(9)
+    end
+
+    it "does not split a semicolon inside a dollar-quoted body" do
+      sql = "DO $tag$ BEGIN PERFORM 1; PERFORM 2; END $tag$"
+      parts = Krikri::PluginHelpers::PostgresqlQueryHeuristics.split_statements(sql)
+      parts.size.must_equal(1)
+    end
+  end
 end

@@ -7,7 +7,12 @@ require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/db_errors"
 require "../src/krikri/plugin_helpers/postgresql_connection"
 require "../src/krikri/plugin_helpers/postgresql_deprecations"
+require "../src/krikri/plugin_helpers/postgresql_errors"
+require "../src/krikri/plugin_helpers/postgresql_input_check"
+require "../src/krikri/plugin_helpers/postgresql_python"
 require "../src/krikri/plugin_helpers/postgresql_query_heuristics"
+require "../src/krikri/plugin_helpers/postgresql_query_types"
+require "../src/krikri/plugin_helpers/strict_utf8_response"
 
 module Krikri
   # postgresql_query plugin (community.postgresql.postgresql_query) -
@@ -19,64 +24,33 @@ module Krikri
   #   login_db given, psycopg2 connects to the default database). The
   #   deprecated `db:` spelling IS still accepted as an alias of
   #   login_db (it is in the Ansible 4.2.0 argument_spec, with a
-  #   deprecation warning - live-verified by running Ansible 2.19.11).
+  #   deprecation warning - live-verified against ansible-core 2.21.6 +
+  #   community.postgresql 4.2.0).
   # - query: SQL string, or a JSON-encoded list of statements run in
   #   order (the Ansible module's list form). Also not required: Ansible's
-  #   argument_spec has no required=True on query, and a nil query
-  #   crashes the module body's statement loop after connecting (an
-  #   uncaught TypeError) - emulated here as a failed result, which
-  #   matches the failed=True shape either way.
-  # - positional_args: JSON list of $1-style binds; named_args: JSON
-  #   dict of %(name)s binds (each statement's placeholders expanded to
-  #   $N positions - crystal-pg has no named binding). Mutually
+  #   argument_spec has no required=True on query; a nil query connects
+  #   first and then crashes the statement loop ('NoneType' object is
+  #   not iterable), which this reproduces.
+  # - positional_args: JSON list of psycopg %s-style binds; named_args:
+  #   JSON dict of %(name)s binds. List elements are converted to
+  #   PostgreSQL array-literal strings exactly like the module's
+  #   convert_elements_to_pg_arrays().
   # - login_host/login_port/login_user/login_password/login_unix_socket
-  #   plus the deprecated host/port/login/unix_socket aliases (all in
-  #   the Ansible module's argument_spec - the same shared spec the other
-  #   plugins use, so they resolve to identical values).
-  # - autocommit: for statements that can't run in a transaction block
-  #   (VACUUM). Mutually exclusive with check_mode.
-  # - search_path: SET search_path before the query.
-  # - check_mode: the query runs, but inside a transaction that is
-  #   rolled back at the end (matching the Ansible module's
-  #   execute-then-rollback).
+  #   plus the deprecated host/port/login/unix_socket/db aliases.
+  # - autocommit, search_path, encoding, session_role, trust_input,
+  #   connect_params, check_mode.
   #
-  # Argument-validation surface matches the Ansible module's AnsibleModule
-  # setup (verified against the live collection via the podman-diff
-  # postgresql_query case file): mutually-exclusive positional|named,
-  # login_port int conversion, autocommit/trust_input bool conversion,
-  # ssl_mode choices, and unsupported params LAST with the trailing
-  # all-aliases parenthetical. The deprecated host/port/login/
-  # unix_socket/db names are real aliases of the login_* params, so
-  # they're accepted and resolve to the same values (live-verified by
-  # running Ansible 2.19.11 + community.postgresql 4.2.0).
-  #
-  # Returns, in Ansible's own key order: changed, query (the LAST
-  # statement, mogrify'd), query_list, statusmessage, query_result (the
-  # LAST statement's full result set as an array of column->value dicts,
-  # matching Ansible - one entry per row, {} for a statement that
-  # produces no rows), query_all_results (one row-list per statement),
-  # rowcount (total produced/affected rows), execution_time_ms (per
-  # statement), and the controller-backfilled failed: false. No msg on
-  # success. Live-verified against ansible-core 2.19.11 +
-  # community.postgresql 4.2.0.
-  #
-  # Divergence, deliberate: statusmessage is synthesized from the
-  # statement's leading keyword + affected-row count ("INSERT 0 1" /
-  # "SELECT 3" style) - crystal-pg does not surface the server's raw
-  # command tag. The Ansible module's own changed: determination only ever
-  # reads that tag's keyword and trailing count, and that rule is ported
-  # exactly (see PostgresqlQueryHeuristics), so changed: itself matches.
+  # Results, key order, error wording and value types follow the real
+  # module byte for byte: `query`/error-line text is psycopg2's
+  # client-side mogrified SQL, `query_result`/`query_all_results` carry
+  # psycopg2/Ansible JSON renderings of PostgreSQL types (date/time/
+  # timestamp isoformat, timedelta str, numeric float, bytea per-byte
+  # text list, arrays as JSON arrays), and a failed statement reports
+  # "Cannot execute SQL '<original>' <args repr>: <server error>, query
+  # list: <list repr>". Live-verified against ansible-core 2.21.6 +
+  # community.postgresql 4.2.0 on a disposable PostgreSQL 16.
   class PostgresqlQueryPlugin < BasePlugin
     include PluginHelpers::AnsibleArgValidation
-
-    private record RunOutcome,
-      last_sql : String,
-      last_result : JSON::Any,
-      all_results : Array(JSON::Any),
-      rowcount : Int64,
-      statusmessage : String,
-      changed : Bool,
-      execution_times_ms : Array(Float64)
 
     # The Ansible module's merged argument_spec (postgres_common_
     # argument_spec + postgresql_query's own update) in declaration
@@ -110,104 +84,654 @@ module Krikri
     # Ansible's kw dict in its own insertion order
     # (exit_json(changed, query, query_list, statusmessage, query_result,
     # query_all_results, rowcount, execution_time_ms)), with `failed: false`
-    # backfilled by the controller after the module's kwargs - hence its
-    # position. No msg: Ansible exits with none on success.
-    # Live-verified against ansible-core 2.19.11 + community.postgresql
-    # 4.2.0.
+    # backfilled by the controller after the module's kwargs. No msg: Ansible
+    # exits with none on success. Live-verified against ansible-core 2.21.6
+    # + community.postgresql 4.2.0.
     SUCCESS_KEY_ORDER = %w[
       changed query query_list statusmessage query_result query_all_results
       rowcount execution_time_ms failed
     ]
 
-    # community.postgresql's shared connection spec still ACCEPTS its
-    # deprecated aliases, and Ansible warns about each one the task uses
-    # (both on stderr and in the registered result's trailing
-    # `deprecations` list) - see PluginHelpers::PostgresqlDeprecations.
+    @default_db_warning_allowed = false
+
     def finalize_result(result : PluginResult) : PluginResult
       # postgresql_query is the one community.postgresql module that
       # warns when it connects without a database (its result then
-      # carries `warnings`, the last key before `deprecations`) - see
-      # PluginHelpers::PostgresqlDeprecations.
-      result = PluginHelpers::PostgresqlDeprecations.add_default_db_warning(result, @params)
+      # carries `warnings`, the last key before `deprecations`) - only
+      # once the module body reached get_conn_params(), never on an
+      # earlier argument/body failure.
+      result = PluginHelpers::PostgresqlDeprecations.add_default_db_warning(
+        result, @params, reached_connection: @default_db_warning_allowed)
       PluginHelpers::PostgresqlDeprecations.finalize(result, @params, db_alias: true)
     end
 
-    def execute : PluginResult
+    def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      PluginHelpers::PostgresqlQueryTypes.client_encoding = "UTF8"
       if err = validate_arguments
         return err
       end
 
-      query = @params["query"]?
-      unless query
-        # Real crashes its statement loop on a nil query (query_list =
-        # None) - a failed module either way.
-        return PluginResult.new(changed: false, failed: true, msg: "MODULE FAILURE")
+      raw_query = query_param
+      if type_err = validate_query_type(raw_query)
+        return type_err
       end
-      db = @params["login_db"]? || @params["db"]?
 
-      queries = parse_query_list(query)
-      positional = parse_list_param("positional_args")
-      named = parse_dict_param("named_args")
+      unless trust_input_enabled?
+        if msg = PluginHelpers::PostgresqlInputCheck.error([json_or_nil(@params["session_role"]?)])
+          return failure(msg)
+        end
+      end
 
-      autocommit = true?(@params["autocommit"]?)
+      autocommit = bool_param("autocommit", false)
       check_mode = true?(@params["_ansible_check_mode"]?)
-      return PluginResult.new(changed: false, failed: true, msg: "Using autocommit is mutually exclusive with check_mode") if autocommit && check_mode
 
-      # Real's main() runs ensure_required_libs() here - after the argspec
-      # and autocommit/check_mode checks, before get_conn_params() - so a
-      # target without psycopg2 fails the task with Ansible's
-      # missing_required_lib wording instead of krikri's own connect error
-      # (crystal-pg needs no psycopg2, issue #467). Because real never
-      # reaches get_conn_params() on this failure, its result carries no
-      # default-database warning either.
+      if autocommit && check_mode
+        return failure("Using autocommit is mutually exclusive with check_mode")
+      end
+
+      query_list = raw_query
+
       if gate = PluginHelpers::PostgresqlConnection.psycopg2_gate
         return gate
       end
 
-      search_path = @params["search_path"]?
-
-      # login/URI construction sits inside the rescue below on purpose:
-      # a port option libpq's own parse refuses (#1981) fails before any
-      # connection method is chosen, and real's connect_to_db() wraps
-      # that stage in the same "unable to connect to database: %s"
-      # fail_json as a refused socket - not the engine's generic plugin
-      # crash.
+      @default_db_warning_allowed = true
       outcome = begin
-        login = PluginHelpers::PostgresqlConnection.resolve_login_params(@params)
-        uri = PluginHelpers::PostgresqlConnection.build_uri(
-          host: login[:host],
-          port: login[:port],
-          user: login[:user] || "postgres",
-          password: login[:password],
-          unix_socket: login[:unix_socket],
-          dbname: db,
-          sslmode: login[:ssl_mode],
-          ca_cert: login[:ca_cert],
-          ssl_cert: login[:ssl_cert],
-          ssl_key: login[:ssl_key],
-        )
-        PluginHelpers::PostgresqlConnection.open(uri, @params) do |conn|
-          if autocommit
-            run_queries(conn, queries, positional, named, search_path)
-          else
-            final = nil
-            conn.transaction do |tx|
-              final = run_queries(conn, queries, positional, named, search_path)
-              tx.rollback if check_mode
-            end
-            final.not_nil!
-          end
-        end
+        connect_and_run(query_list, autocommit, check_mode)
+      rescue ex : QueryFailure
+        return failure(ex.message || "query failed")
+      rescue ex : ModuleCrash
+        return PluginResult.module_crash(ex.message || "")
       rescue ex : DB::ConnectionRefused
         return PluginHelpers::DbErrors.pg_connection_failed(ex, @params)
       rescue ex : PQ::PQError
-        return PluginHelpers::DbErrors.query_failed(ex, "PostgreSQL")
+        return failure(PluginHelpers::PostgresqlErrors.format(ex))
       end
 
+      case outcome
+      when PluginResult
+        outcome
+      else
+        final_outcome = outcome.as(RunOutcome)
+        wire_last = PluginHelpers::PostgresqlQueryTypes.encode_client(final_outcome.last_query)
+        if refusal = PluginHelpers::StrictUtf8Response.refusal_result(wire_last.to_slice)
+          return refusal
+        end
+        build_success(final_outcome)
+      end
+    end
+
+    private def failure(msg : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: msg)
+    end
+
+    private def bool_param(key : String, default : Bool) : Bool
+      raw = @params[key]?
+      return default if raw.nil? || raw.empty? && !@params.has_key?(key)
+      return default if raw.nil?
+      true?(raw, default)
+    end
+
+    private def trust_input_enabled? : Bool
+      bool_param("trust_input", true)
+    end
+
+    private def json_or_nil(value : String?) : JSON::Any
+      value ? JSON::Any.new(value) : JSON::Any.new(nil)
+    end
+
+    # Real's `if query and not isinstance(query, (str, list))` check,
+    # raised before trust_input/autocommit/connect. The wire keeps a
+    # literal mapping/number's native type in non_string_param.
+    private def validate_query_type(raw_query : QueryList) : PluginResult?
+      return nil unless (native = non_string_param("query"))
+      raw = native.raw
+      return nil if raw.is_a?(String) || raw.is_a?(Array)
+      return nil unless python_truthy?(raw)
+      failure("query argument must be of type string or list")
+    end
+
+    private def python_truthy?(raw) : Bool
+      case raw
+      when Nil, Bool   then raw == true
+      when Int, Float  then raw != 0
+      when String      then !raw.empty?
+      when Array, Hash then !raw.empty?
+      else                  true
+      end
+    end
+
+    # Represents the real module's query_list: nil for an absent/null
+    # query, one entry for a string, or the list's entries as given.
+    record QueryList, present : Bool, entries : Array(JSON::Any)?, scalar_type : String? = nil
+
+    private def query_param : QueryList
+      unless @params.has_key?("query") && !explicit_null_param?("query")
+        return QueryList.new(false, nil, nil)
+      end
+      if native = non_string_param("query")
+        case raw = native.raw
+        when Array
+          return QueryList.new(true, native.as_a, nil)
+        when String
+          return QueryList.new(true, [JSON::Any.new(raw)], nil)
+        when Nil
+          return QueryList.new(false, nil, nil)
+        else
+          # Non-string scalar: real's `if isinstance(query, str)` is
+          # false and query_list becomes that scalar, which later fails
+          # the for-loop with "'<type>' object is not iterable".
+          return QueryList.new(true, nil, python_type_name(native))
+        end
+      end
+      raw = @params["query"]? || ""
+      QueryList.new(true, [JSON::Any.new(raw)], nil)
+    end
+
+    record RunOutcome,
+      last_query : String,
+      query_list : Array(JSON::Any),
+      last_result : JSON::Any,
+      all_results : Array(JSON::Any),
+      rowcount : Int64,
+      statusmessage : String,
+      changed : Bool,
+      execution_times_ms : Array(Float64)
+
+    private class QueryFailure < Exception
+    end
+
+    private class ModuleCrash < Exception
+    end
+
+    # Resolves the bind form once: positional_args and named_args are
+    # mutually exclusive at argspec time; real converts list members to
+    # PG array literal strings before the statement loop.
+    record Binds, mode : Symbol, positional : Array(JSON::Any)?, named : Hash(String, JSON::Any)?
+
+    private def resolve_binds_for_params : Binds
+      positional = parse_list_param("positional_args")
+      named = parse_dict_param("named_args")
+      if positional && !positional.empty?
+        converted = positional.map { |value| convert_arg(value) }
+        return Binds.new(:positional, converted, nil)
+      end
+      if named && !named.empty?
+        converted = Hash(String, JSON::Any).new
+        named.each { |key, value| converted[key] = convert_arg(value) }
+        return Binds.new(:named, nil, converted)
+      end
+      Binds.new(:none, nil, nil)
+    end
+
+    private def convert_arg(value : JSON::Any) : JSON::Any
+      if value.as_a?
+        JSON::Any.new(PluginHelpers::PostgresqlPython.list_to_pg_array(value))
+      else
+        value
+      end
+    end
+
+    private def connect_and_run(query_list : QueryList, autocommit : Bool, check_mode : Bool) : RunOutcome | PluginResult
+      login = PluginHelpers::PostgresqlConnection.resolve_login_params(@params)
+      db_name = @params["login_db"]? || @params["db"]?
+      db_name = nil if db_name && db_name.empty?
+      uri = PluginHelpers::PostgresqlConnection.build_uri(
+        host: login[:host],
+        port: login[:port],
+        user: login[:user] || "postgres",
+        password: login[:password],
+        unix_socket: login[:unix_socket],
+        dbname: db_name || login[:user] || "postgres",
+        sslmode: login[:ssl_mode],
+        ca_cert: login[:ca_cert],
+        ssl_cert: login[:ssl_cert],
+        ssl_key: login[:ssl_key],
+        connect_params: PluginHelpers::PostgresqlConnection.connect_params(@params),
+      )
+      binds = resolve_binds_for_params
+      PluginHelpers::PostgresqlConnection.open(uri, @params) do |db|
+        if cp_error = PluginHelpers::PostgresqlConnection.apply_connect_params(db, @params)
+          next failure(cp_error)
+        end
+        if role_failure = apply_session_role(db)
+          next role_failure
+        end
+        if encoding = @params["encoding"]?
+          unless encoding.empty?
+            if enc_failure = apply_encoding(db, encoding)
+              next enc_failure
+            end
+          end
+        end
+        if autocommit
+          db.using_connection do |conn|
+            run_queries(conn, query_list, binds)
+          end || raise ModuleCrash.new("'NoneType' object is not iterable")
+        else
+          db.transaction do |tx|
+            result = run_queries(tx.connection, query_list, binds)
+            tx.rollback if check_mode
+            result
+          end || raise ModuleCrash.new("'NoneType' object is not iterable")
+        end
+      end
+    end
+
+    private def apply_session_role(db : DB::Database) : PluginResult?
+      role = @params["session_role"]?
+      return nil if role.nil? || role.empty?
+      begin
+        db.exec %(SET ROLE "#{role}")
+      rescue ex : PQ::PQError
+        return failure("Could not switch role: #{PluginHelpers::PostgresqlErrors.format(ex, %(SET ROLE "#{role}"))}")
+      end
+      nil
+    end
+
+    # Real passes `encoding` as psycopg's client_encoding connect param,
+    # so the server reports it in SHOW client_encoding. crystal-pg always
+    # negotiates UTF8 at startup; SET client_encoding afterwards gives the
+    # same session value for ASCII-safe results.
+    private def apply_encoding(db : DB::Database, encoding : String) : PluginResult?
+      begin
+        db.exec "SET client_encoding TO #{PluginHelpers::PostgresqlPython.sql_literal(JSON::Any.new(encoding))}"
+      rescue ex : PQ::PQError
+        return failure("unable to connect to database: " \
+                       "#{PluginHelpers::PostgresqlConnection.server_failure_message(ex, @params)}")
+      end
+      PluginHelpers::PostgresqlQueryTypes.client_encoding = encoding
+      nil
+    end
+
+    private def run_queries(
+      conn : DB::Connection, query_list : QueryList, binds : Binds,
+    ) : RunOutcome
+      search_path = parse_search_path_param
+      if search_path && !search_path.empty?
+        run_set_search_path(conn, search_path)
+      end
+
+      verify_query_list_iterable(query_list)
+
+      statements = query_list.entries.not_nil!
+      if statements.empty?
+        raise ModuleCrash.new("cannot access local variable 'current_query_txt' where it is not associated with a value")
+      end
+
+      all_results = [] of JSON::Any
+      last_result = JSON::Any.new({} of String => JSON::Any)
+      last_query = ""
+      rowcount = 0_i64
+      statusmessage = ""
+      changed = false
+      execution_times_ms = [] of Float64
+      args_text = args_repr(binds)
+
+      statements.each do |statement_value|
+        literal = statement_text(statement_value)
+        if literal.nil?
+          raise QueryFailure.new(
+            "Cannot execute SQL '#{python_str(statement_value)}' #{args_text}: " \
+            "argument 1 must be a string or unicode object: got #{python_type_name(statement_value)} instead, " \
+            "query list: #{query_list_repr(statements)}"
+          )
+        end
+        started = Time.monotonic
+        mogrified = literal
+        begin
+          mogrified = mogrify(literal, binds)
+          rows, affected, statusmessage = execute_statement(conn, mogrified)
+          last_query = mogrified
+        rescue ex : QueryFailure
+          raise QueryFailure.new(
+            "Cannot execute SQL '#{literal}' #{args_text}: #{ex.message}, " \
+            "query list: #{query_list_repr(statements)}"
+          )
+        rescue ex : PQ::PQError
+          raise QueryFailure.new(
+            "Cannot execute SQL '#{literal}' #{args_text}: " \
+            "#{PluginHelpers::PostgresqlErrors.format(ex, mogrified)}, query list: #{query_list_repr(statements)}"
+          )
+        rescue ex : PluginHelpers::PostgresqlQueryTypes::UnsupportedValueError
+          raise ModuleCrash.new(ex.message || "")
+        end
+        execution_times_ms << round_ms(Time.monotonic - started)
+        rowcount += affected if affected > 0
+        rendered = rows.empty? ? JSON::Any.new({} of String => JSON::Any) : JSON::Any.new(rows.map { |row| JSON::Any.new(row) })
+        all_results << rendered
+        last_result = rendered
+        changed = true if changed_status?(statusmessage)
+      end
+
+      RunOutcome.new(last_query, statements, last_result, all_results, rowcount, statusmessage, changed, execution_times_ms)
+    end
+
+    private def verify_query_list_iterable(query_list : QueryList) : Nil
+      return if query_list.entries
+      type_name = query_list.scalar_type || "NoneType"
+      raise ModuleCrash.new("'#{type_name}' object is not iterable")
+    end
+
+    private def statement_text(value : JSON::Any) : String?
+      value.as_s?
+    end
+
+    private def python_str(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil     then "None"
+      when Bool    then raw ? "True" : "False"
+      when String  then raw
+      when Int64   then raw.to_s
+      when Float64 then raw.to_s
+      else              PluginHelpers::PostgresqlPython.repr(value)
+      end
+    end
+
+    private def python_type_name(value : JSON::Any) : String
+      case value.raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "float"
+      when Array   then "list"
+      when Hash    then "dict"
+      else              "str"
+      end
+    end
+
+    private def round_ms(span : Time::Span) : Float64
+      raw = span.total_milliseconds
+      (raw * 10_000).round / 10_000
+    end
+
+    # psycopg2's mogrify: placeholder parsing plus client-side literal
+    # quoting. Parameterless SQL passes through untouched (real's
+    # cursor.mogrify(query, None) returns it verbatim).
+    private def mogrify(sql : String, binds : Binds) : String
+      return sql if binds.mode == :none
+      if binds.mode == :positional
+        return mogrify_positional(sql, binds.positional || [] of JSON::Any)
+      end
+      mogrify_named(sql, binds.named || {} of String => JSON::Any)
+    end
+
+    private def mogrify_positional(sql : String, args : Array(JSON::Any)) : String
+      out = String.build do |io|
+        index = 0
+        i = 0
+        chars = sql.chars
+        while i < chars.size
+          char = chars[i]
+          if char == '%' && i + 1 < chars.size
+            nxt = chars[i + 1]
+            if nxt == '%'
+              io << '%'
+              i += 2
+              next
+            elsif nxt == 's' || nxt == 'b'
+              value = args[index]? || raise QueryFailure.new("list index out of range")
+              io << PluginHelpers::PostgresqlPython.sql_literal(value)
+              index += 1
+              i += 2
+              next
+            end
+          end
+          io << char
+          i += 1
+        end
+        raise QueryFailure.new("not all arguments converted during string formatting") if index < args.size
+      end
+      out
+    end
+
+    private def mogrify_named(sql : String, args : Hash(String, JSON::Any)) : String
+      String.build do |io|
+        i = 0
+        chars = sql.chars
+        while i < chars.size
+          char = chars[i]
+          if char == '%' && i + 1 < chars.size
+            nxt = chars[i + 1]
+            if nxt == '%'
+              io << '%'
+              i += 2
+              next
+            elsif nxt == '('
+              close = chars[i + 2..].index(')')
+              if close
+                name = String.build { |name_builder| chars[(i + 2)...(i + 2 + close)].each { |character| name_builder << character } }
+                at = i + 2 + close + 1
+                if at < chars.size && (chars[at] == 's' || chars[at] == 'b')
+                  value = args[name]? || raise QueryFailure.new("'#{name}'")
+                  io << PluginHelpers::PostgresqlPython.sql_literal(value)
+                  i = at + 1
+                  next
+                end
+              end
+            end
+          end
+          io << char
+          i += 1
+        end
+      end
+    end
+
+    private def args_repr(binds : Binds) : String
+      case binds.mode
+      when :positional
+        list = binds.positional || [] of JSON::Any
+        PluginHelpers::PostgresqlPython.repr(JSON::Any.new(list))
+      when :named
+        dict = binds.named || {} of String => JSON::Any
+        entries = Hash(String, JSON::Any).new
+        dict.each { |key, value| entries[key] = value }
+        PluginHelpers::PostgresqlPython.repr(JSON::Any.new(entries))
+      else
+        "None"
+      end
+    end
+
+    private def query_list_repr(statements : Array(JSON::Any)) : String
+      PluginHelpers::PostgresqlPython.repr(JSON::Any.new(statements))
+    end
+
+    # Executes one already-mogrified statement. Query-mode for every
+    # statement so row-returning DML (INSERT ... RETURNING, EXPLAIN,
+    # SHOW) keeps its rows; result_set.rows_affected carries DML counts
+    # for rowless statements.
+    private def execute_statement(conn : DB::Connection, sql : String) : {Array(Hash(String, JSON::Any)), Int64, String}
+      if sql.strip.empty?
+        raise QueryFailure.new("can't execute an empty query")
+      end
+      parts = PluginHelpers::PostgresqlQueryHeuristics.split_statements(sql)
+      if parts.empty?
+        raise QueryFailure.new("can't execute an empty query")
+      end
+      last_rows = [] of Hash(String, JSON::Any)
+      last_affected = 0_i64
+      last_tag = ""
+      parts.each_with_index do |entry, index|
+        part, offset = entry
+        begin
+          rows, affected, tag = execute_single_statement(conn, part)
+        rescue ex : PQ::PQError
+          raise adjust_error_position(ex, offset)
+        end
+        if index == parts.size - 1
+          last_rows = rows
+          last_affected = affected
+          last_tag = tag
+        end
+      end
+      {last_rows, last_affected, last_tag}
+    end
+
+    private def execute_single_statement(conn : DB::Connection, sql : String) : {Array(Hash(String, JSON::Any)), Int64, String}
+      keyword = PluginHelpers::PostgresqlQueryHeuristics.leading_keyword(sql).upcase
+      rows = [] of Hash(String, JSON::Any)
+      wire_sql = PluginHelpers::PostgresqlQueryTypes.encode_client(sql)
+      result_set = conn.query(wire_sql)
+      affected = begin
+        column_count = result_set.column_count
+        names = Array(String).new(column_count) { |i| result_set.column_name(i) }
+        oids = Array(Int32).new(column_count) { |i| result_set.as(PG::ResultSet).krikri_column_oid(i) }
+        result_set.each do
+          row = Hash(String, JSON::Any).new
+          column_count.times do |i|
+            row[names[i]] = PluginHelpers::PostgresqlQueryTypes.to_json_any(result_set.read, oids[i])
+          end
+          rows << row
+        end
+        result_set.as(PG::ResultSet).rows_affected
+      ensure
+        result_set.close
+      end
+      unless rows.empty?
+        affected = rows.size.to_i64
+      end
+      tag = status_message(sql, keyword, rows.size.to_i64, affected)
+      {rows, affected, tag}
+    end
+
+    private def adjust_error_position(ex : PQ::PQError, offset : Int32) : PQ::PQError
+      return ex if offset == 0
+      fields = ex.fields.map do |field|
+        if field.name == :position && (position = field.message.to_i?)
+          PQ::Frame::ErrorResponse::Field.new(:position, (position + offset).to_s, field.code)
+        else
+          field
+        end
+      end
+      PQ::PQError.new(fields)
+    end
+
+    private def status_message(sql : String, keyword : String, row_count : Int64, affected : Int64) : String
+      case keyword
+      when "SELECT", "VALUES", "TABLE"
+        "SELECT #{row_count}"
+      when "SHOW"
+        "SHOW"
+      when "EXPLAIN"
+        "EXPLAIN"
+      when "INSERT"
+        "INSERT 0 #{affected}"
+      when "UPDATE"
+        "UPDATE #{affected}"
+      when "DELETE"
+        "DELETE #{affected}"
+      when "WITH"
+        row_count > 0 ? "SELECT #{row_count}" : "WITH"
+      when "TRUNCATE"
+        "TRUNCATE TABLE"
+      when "COPY"
+        "COPY #{affected}"
+      when "COMMENT"
+        "COMMENT"
+      else
+        object = object_word_after_verb(sql)
+        object ? "#{keyword} #{object}" : keyword
+      end
+    end
+
+    # Real's changed rule, applied to the synthesized statusmessage:
+    # SELECT/SHOW are never changed; UPDATE/INSERT/DELETE only when the
+    # affected count is non-zero; anything else always counts as changed.
+    private def changed_status?(statusmessage : String) : Bool
+      return false if statusmessage.includes?("SELECT") || statusmessage.includes?("SHOW")
+      if statusmessage.matches?(/(UPDATE|INSERT|DELETE)/)
+        parts = statusmessage.split(' ')
+        if parts.size == 3
+          parts[2] != "0"
+        elsif parts.size == 2
+          parts[1] != "0"
+        else
+          true
+        end
+      else
+        true
+      end
+    end
+
+    OBJECT_KIND_WORDS = %w[
+      TABLE TABLES VIEW SEQUENCE SCHEMA INDEX DATABASE EXTENSION FUNCTION
+      PROCEDURE TYPE DOMAIN ROLE POLICY TRIGGER RULE MATERIALIZED SYSTEM USER
+    ]
+
+    private def object_word_after_verb(sql : String) : String?
+      words = sql.scan(/[A-Za-z_][A-Za-z_0-9]*/).map { |match| match[0] }.to_a
+      return nil if words.size < 2
+      tail = words[1..]
+      modifiers = [] of String
+      tail.each do |word|
+        up = word.upcase
+        if up == "MATERIALIZED"
+          modifiers << up
+          next
+        end
+        break if OBJECT_KIND_WORDS.includes?(up)
+        break if up == "OR"
+      end
+      object = tail.find do |word|
+        up = word.upcase
+        OBJECT_KIND_WORDS.includes?(up) && up != "MATERIALIZED"
+      end
+      return nil unless object
+      upcased = object.upcase
+      upcased = "ROLE" if upcased == "USER"
+      "#{modifiers.join(" ")} #{upcased}".strip
+    end
+
+    private def run_set_search_path(conn : DB::Connection, schemas : Array(String)) : Nil
+      joined = schemas.map { |schema| schema.strip(' ') }.join(",")
+      conn.exec("SET search_path TO #{joined}")
+    end
+
+    private def parse_search_path_param : Array(String)?
+      raw = @params["search_path"]?
+      return nil unless raw
+      return nil if raw.empty?
+      parsed = JSON.parse(raw)
+      if list = parsed.as_a?
+        return list.map { |item| item.as_s? || item.to_s }
+      end
+      [parsed.as_s? || raw]
+    rescue JSON::ParseException
+      [raw || ""]
+    end
+
+    private def parse_list_param(key : String) : Array(JSON::Any)?
+      raw = @params[key]?
+      return nil unless raw && !raw.strip.empty?
+      parsed = JSON.parse(raw)
+      if list = parsed.as_a?
+        return list
+      end
+      if parsed.as_s?
+        return [parsed]
+      end
+      nil
+    rescue JSON::ParseException
+      (raw || "").split(',').map { |part| JSON::Any.new(part) }
+    end
+
+    private def parse_dict_param(key : String) : Hash(String, JSON::Any)?
+      raw = @params[key]?
+      return nil unless raw && !raw.strip.empty?
+      parsed = JSON.parse(raw)
+      if dict = parsed.as_h?
+        return dict
+      end
+      raise ModuleCrash.new("#{key} must be a dictionary")
+    rescue JSON::ParseException
+      raise ModuleCrash.new("#{key} must be a dictionary")
+    end
+
+    private def build_success(outcome : RunOutcome) : PluginResult
       res = PluginResult.new(changed: outcome.changed, failed: false,
         failed_flag: true, key_order: SUCCESS_KEY_ORDER)
-      res.extra["query"] = JSON::Any.new(outcome.last_sql)
-      res.extra["query_list"] = JSON::Any.new(queries.map { |sql| JSON::Any.new(sql) })
+      res.extra["query"] = JSON::Any.new(outcome.last_query)
+      res.extra["query_list"] = JSON::Any.new(outcome.query_list)
       res.extra["statusmessage"] = JSON::Any.new(outcome.statusmessage)
       res.extra["query_result"] = outcome.last_result
       res.extra["query_all_results"] = JSON::Any.new(outcome.all_results)
@@ -224,8 +748,7 @@ module Krikri
       positional = parse_list_param("positional_args")
       named = parse_dict_param("named_args")
       if positional && named
-        return PluginResult.new(changed: false, failed: true,
-          msg: "parameters are mutually exclusive: positional_args|named_args")
+        return failure("parameters are mutually exclusive: positional_args|named_args")
       end
 
       SPEC.each_key do |param|
@@ -241,8 +764,7 @@ module Krikri
 
       if ssl_mode = @params["ssl_mode"]?
         unless SSL_MODES.includes?(ssl_mode)
-          return PluginResult.new(changed: false, failed: true,
-            msg: "value of ssl_mode must be one of: #{SSL_MODES.join(", ")}, got: #{ssl_mode}")
+          return failure("value of ssl_mode must be one of: #{SSL_MODES.join(", ")}, got: #{ssl_mode}")
         end
       end
 
@@ -250,203 +772,7 @@ module Krikri
       unless unsupported.empty?
         return unsupported_params_error("postgresql_query", unsupported, SPEC)
       end
-
       nil
-    end
-
-    private def run_queries(
-      conn : DB::Database, queries : Array(String),
-      positional : Array(JSON::Any)?, named : Hash(String, JSON::Any)?,
-      search_path : String?,
-    ) : RunOutcome
-      run_set_search_path(conn, search_path)
-
-      all_results = [] of JSON::Any
-      last_result = JSON::Any.new([] of JSON::Any)
-      last_sql = ""
-      rowcount = 0i64
-      statusmessage = ""
-      changed = false
-      execution_times_ms = [] of Float64
-
-      queries.each do |sql|
-        expanded_sql, binds = resolve_binds(sql, positional, named)
-        last_sql = expanded_sql
-        started = Time.monotonic
-        rows, affected, tag = run_statement(conn, expanded_sql, binds)
-        execution_times_ms << (Time.monotonic - started).total_milliseconds
-        rowcount += affected
-        statusmessage = tag
-        # Ansible renders a statement that produced no rows as an
-        # EMPTY DICT, not an empty list (its own fetch loop leaves
-        # query_result == [] and it then replaces that with {}), so both
-        # the per-statement entry in query_all_results and the final
-        # query_result are {} for DDL - not [].
-        rendered = rows.empty? ? JSON::Any.new({} of String => JSON::Any) : JSON::Any.new(rows.map { |row| JSON::Any.new(row) })
-        all_results << rendered
-        # Ansible's query_result is the LAST statement's whole
-        # result set (one dict per row) - not just its first row, which
-        # silently dropped every row after the first on a multi-row
-        # SELECT.
-        last_result = rendered
-        changed = true if PluginHelpers::PostgresqlQueryHeuristics.changed?(
-                            PluginHelpers::PostgresqlQueryHeuristics.leading_keyword(expanded_sql), affected
-                          )
-      end
-
-      RunOutcome.new(last_sql, last_result, all_results, rowcount, statusmessage, changed, execution_times_ms)
-    end
-
-    private def run_set_search_path(conn : DB::Database, search_path : String?) : Nil
-      return unless search_path && !search_path.strip.empty?
-      schemas = search_path.split(',').map(&.strip.strip('"')).join(", ")
-      conn.exec "SET search_path TO #{schemas}"
-    end
-
-    # Positional args bind to every statement as-is; named args are
-    # expanded per-statement (each statement's own %(name)s set).
-    private def resolve_binds(sql : String, positional : Array(JSON::Any)?, named : Hash(String, JSON::Any)?) : {String, Array(JSON::Any)}
-      return {sql, positional || [] of JSON::Any} if positional
-      if named
-        expanded, binds = PluginHelpers::PostgresqlQueryHeuristics.expand_named_args(sql, named)
-        return {expanded, binds}
-      end
-      {sql, [] of JSON::Any}
-    end
-
-    # SELECT/SHOW/WITH fetch rows; everything else goes through exec
-    # for the affected-row count. The statusmessage is synthesized (see
-    # the class comment).
-    private def run_statement(conn : DB::Database, sql : String, binds : Array(JSON::Any)) : {Array(Hash(String, JSON::Any)), Int64, String}
-      keyword = PluginHelpers::PostgresqlQueryHeuristics.leading_keyword(sql).upcase
-      args = binds.map { |value| PluginHelpers::PostgresqlQueryHeuristics.bind_value(value).as(DB::Any) }
-
-      if keyword == "SELECT" || keyword == "SHOW" || keyword == "WITH" || keyword == "TABLE"
-        rows = [] of Hash(String, JSON::Any)
-        conn.query(sql, args: args) do |result_set|
-          columns = result_set.column_names
-          result_set.each do
-            row = Hash(String, JSON::Any).new
-            columns.each_with_index do |column, _index|
-              row[column] = to_json_any(result_set.read)
-            end
-            rows << row
-          end
-        end
-        tag_keyword = keyword == "SHOW" ? "SHOW" : "SELECT"
-        return rows, rows.size.to_i64, "#{tag_keyword} #{rows.size}"
-      end
-
-      result = conn.exec(sql, args: args)
-      affected = result.rows_affected
-      {[] of Hash(String, JSON::Any), affected, ddl_command_tag(sql, affected)}
-    end
-
-    # PostgreSQL's own command tag for a non-row-returning statement,
-    # which psycopg2 surfaces as cursor.statusmessage and the real
-    # module reports verbatim. crystal-pg does not surface the raw tag,
-    # so it is rebuilt from the statement text:
-    #   - INSERT/UPDATE/DELETE carry an affected-row count ("INSERT 0 1",
-    #     "UPDATE 1", "DELETE 2"), which is exactly what the real
-    #     module's changed: rule parses.
-    #   - everything else is "<VERB> <OBJECT>" ("CREATE TABLE",
-    #     "DROP SCHEMA", "ALTER VIEW", ...) or the bare verb ("SET",
-    #     "GRANT", "RESET"). The object word is the first SQL word after
-    #     the verb that names an object kind, skipping the modifiers
-    #     PostgreSQL itself drops from the tag ("CREATE TEMP TABLE" ->
-    #     "CREATE TABLE", "DROP MATERIALIZED VIEW" -> "DROP MATERIALIZED
-    #     VIEW", "CREATE OR REPLACE VIEW" -> "CREATE VIEW").
-    # Verified against a real PostgreSQL 17 server for CREATE/DROP/ALTER
-    # on TABLE/VIEW/SCHEMA/SEQUENCE/INDEX/EXTENSION/MATERIALIZED VIEW,
-    # plus TRUNCATE (tagged "TRUNCATE TABLE"), SET, RESET, GRANT, BEGIN,
-    # COMMIT and ANALYZE.
-    private def ddl_command_tag(sql : String, affected : Int64) : String
-      case (keyword = PluginHelpers::PostgresqlQueryHeuristics.leading_keyword(sql).upcase)
-      when "INSERT"           then "INSERT 0 #{affected}"
-      when "UPDATE", "DELETE" then "#{keyword} #{affected}"
-      when "TRUNCATE"         then "TRUNCATE TABLE"
-      else
-        object = object_word_after_verb(sql)
-        object ? "#{keyword} #{object}" : keyword
-      end
-    end
-
-    OBJECT_KIND_WORDS = %w[
-      TABLE TABLES VIEW SEQUENCE SCHEMA INDEX DATABASE EXTENSION FUNCTION
-      PROCEDURE TYPE DOMAIN ROLE POLICY TRIGGER RULE MATERIALIZED
-    ]
-
-    private def object_word_after_verb(sql : String) : String?
-      words = sql.scan(/[A-Za-z_][A-Za-z_0-9]*/).map { |match| match[0] }.to_a
-      return nil if words.size < 2
-
-      # "CREATE MATERIALIZED VIEW" keeps both modifiers; "CREATE TEMP
-      # TABLE" / "CREATE UNLOGGED TABLE" / "CREATE OR REPLACE VIEW" keep
-      # none of them - so keep MATERIALIZED, drop the per-session and
-      # OR REPLACE noise.
-      tail = words[1..]
-      modifiers = [] of String
-      tail.each do |word|
-        up = word.upcase
-        break if OBJECT_KIND_WORDS.includes?(up)
-        modifiers << up if %w[MATERIALIZED TEMP TEMPORARY UNLOGGED].includes?(up)
-        break if up == "OR"
-      end
-      object = tail.find { |word| OBJECT_KIND_WORDS.includes?(word.upcase) }
-      return nil unless object
-      "#{modifiers.join(" ")} #{object.upcase}".strip
-    end
-
-    # crystal-pg's bare read returns the decoder's native type (Nil,
-    # Bool, Int16/Int32/Int64, Float32/Float64, String, Time,
-    # Slice(UInt8), PG::Numeric, UUID, JSON::PullParser for json/jsonb,
-    # PG::Interval...). JSON only carries null/bool/number/string, so
-    # the numeric PG types are kept as native JSON numbers (psycopg2
-    # hands Ansible native Python ints/floats too - stringifying
-    # them was a visible type divergence), and everything else that has
-    # no JSON representation is rendered as text - matching how the real
-    # module's non-convertible types end up stringified in the returned
-    # dicts (its convert_to_supported() turns PG numeric/timedelta into
-    # float/str, so numeric becomes a native JSON number too).
-    private def to_json_any(value) : JSON::Any
-      case value
-      when Nil              then JSON::Any.new(nil)
-      when Bool             then JSON::Any.new(value)
-      when Int, Float       then JSON::Any.new(value)
-      when JSON::PullParser then JSON::Any.new(value)
-      when JSON::Any        then value
-      when PG::Numeric      then JSON::Any.new(value.to_f)
-      when Time             then JSON::Any.new(value.to_s("%Y-%m-%d %H:%M:%S%:z"))
-      when Bytes            then JSON::Any.new(String.new(value))
-      else                       JSON::Any.new(value.to_s)
-      end
-    end
-
-    private def parse_query_list(raw : String) : Array(String)
-      parsed = JSON.parse(raw)
-      if list = parsed.as_a?
-        return list.map(&.as_s)
-      end
-      [parsed.as_s? ? parsed.as_s : raw]
-    rescue JSON::ParseException
-      [raw]
-    end
-
-    private def parse_list_param(key : String) : Array(JSON::Any)?
-      raw = @params[key]?
-      return nil unless raw && !raw.strip.empty?
-      parsed = JSON.parse(raw)
-      parsed.as_a? || [parsed]
-    rescue JSON::ParseException
-      [JSON::Any.new(raw)]
-    end
-
-    private def parse_dict_param(key : String) : Hash(String, JSON::Any)?
-      raw = @params[key]?
-      return nil unless raw && !raw.strip.empty?
-      JSON.parse(raw).as_h
-    rescue JSON::ParseException
-      raise "invalid #{key}: #{raw}"
     end
   end
 end

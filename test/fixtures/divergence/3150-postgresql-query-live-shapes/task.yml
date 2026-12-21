@@ -1,0 +1,116 @@
+# Issue #3150's live half: run through real ansible-playbook 2.21.6 and
+# bin/krikri-playbook against the throwaway PostgreSQL from scripts/db_tests.sh
+# (127.0.0.1:15432, postgres/rootpass). Pins psycopg2-style mogrified query
+# text, typed query results (date/time/timestamp/interval/numeric/bytea/
+# arrays), positional and named args, check-mode rollback, SQL error wrapping
+# and client encoding. The in-process corpus case
+# 3150-postgresql-query-preconnect-validation pins the pre-connection shapes.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    pg: &pg
+      login_host: 127.0.0.1
+      login_port: 15432
+      login_user: postgres
+      login_password: rootpass
+      login_db: postgres
+  tasks:
+    - name: reset query table
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query:
+          - DROP TABLE IF EXISTS pg3150_t
+          - CREATE TABLE pg3150_t (id int primary key, name text, arr int[])
+      ignore_errors: true
+
+    - name: select typed values
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: >-
+          SELECT 1::int AS i, 2::bigint AS b, 3.25::numeric AS n,
+          1.5::float8 AS f, 'txt'::text AS t, true AS bo, NULL::text AS nu,
+          '2024-01-02'::date AS d, '2024-01-02 03:04:05'::timestamp AS ts,
+          '2024-01-02 03:04:05+02'::timestamptz AS tstz,
+          '03:04:05'::time AS tm, '1 day 2 hours'::interval AS iv,
+          '{"a":1}'::json AS j, '\x6869'::bytea AS by,
+          ARRAY[1,2] AS arr
+      register: typed_result
+
+    - ansible.builtin.debug: {msg: "typed {{ typed_result | to_json }}"}
+
+    - name: positional insert with array literal
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: INSERT INTO pg3150_t (id, name, arr) VALUES (%s, %s, %s)
+        positional_args:
+          - 1
+          - "o'brien"
+          - [1, 2, 3]
+      register: positional_result
+
+    - ansible.builtin.debug: {msg: "positional {{ positional_result | to_json }}"}
+
+    - name: named select
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: SELECT id, name, arr FROM pg3150_t WHERE id = %(id_val)s AND name = %(story_val)s
+        named_args:
+          id_val: 1
+          story_val: "o'brien"
+      register: named_result
+
+    - ansible.builtin.debug: {msg: "named {{ named_result | to_json }}"}
+
+    - name: check mode insert is rolled back
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: INSERT INTO pg3150_t (id, name) VALUES (2, 'check')
+      check_mode: true
+      register: check_result
+
+    - ansible.builtin.debug: {msg: "check {{ check_result | to_json }}"}
+
+    - name: count after check mode
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: SELECT count(*)::int AS c FROM pg3150_t
+      register: count_result
+
+    - ansible.builtin.debug: {msg: "count {{ count_result | to_json }}"}
+
+    - name: sql error wraps psycopg2 wording
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: SELECT * FROM pg3150_missing_table
+      register: error_result
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "error {{ error_result | to_json }}"}
+
+    - name: update returning rows
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: UPDATE pg3150_t SET name = 'bob' RETURNING id, name
+      register: returning_result
+
+    - ansible.builtin.debug: {msg: "returning {{ returning_result | to_json }}"}
+
+    - name: search path
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: SHOW search_path
+        search_path:
+          - pg_catalog
+          - public
+      register: search_path_result
+
+    - ansible.builtin.debug: {msg: "searchpath {{ search_path_result | to_json }}"}
+
+    - name: latin1 encoding
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query: SELECT chr(233) AS s
+        encoding: LATIN1
+      register: encoding_result
+
+    - ansible.builtin.debug: {msg: "encoding {{ encoding_result | to_json }}"}

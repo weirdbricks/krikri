@@ -30,7 +30,7 @@ module Krikri
       # SCRAM-SHA-256$<iterations>:<salt b64>$<StoredKey b64>:<ServerKey b64>
       SCRAM_SHA256_REGEX = /^SCRAM-SHA-256\$(\d+):([A-Za-z0-9+\/=]+)\$([A-Za-z0-9+\/=]+):([A-Za-z0-9+\/=]+)$/
 
-      def self.needs_change?(current : String?, desired : String?, user : String, server_encryption : String) : Bool
+      def self.needs_change?(current : String?, desired : String?, user : String, server_encryption : String, encrypted : String = "ENCRYPTED") : Bool
         return false unless desired
 
         if desired.empty?
@@ -45,7 +45,7 @@ module Krikri
           return !scram_verifier_matches?(stored, desired)
         end
 
-        if md5_verifier_format?(desired)
+        if md5_verifier_format?(desired) || encrypted == "UNENCRYPTED"
           return desired != current
         end
 

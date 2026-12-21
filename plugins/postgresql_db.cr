@@ -10,158 +10,245 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/db_errors"
 require "../src/krikri/plugin_helpers/postgresql_connection"
 require "../src/krikri/plugin_helpers/postgresql_deprecations"
+require "../src/krikri/plugin_helpers/postgresql_errors"
+require "../src/krikri/plugin_helpers/postgresql_input_check"
+require "../src/krikri/plugin_helpers/postgresql_python"
 require "../src/krikri/plugin_helpers/sql_quoting"
 
 module Krikri
-  # PostgreSQL database plugin - creates/removes a database.
-  # Compatible with Ansible's community.postgresql.postgresql_db module.
+  # PostgreSQL database plugin - compatible with
+  # community.postgresql.postgresql_db.
   #
   # Talks to the server directly over PostgreSQL's own wire protocol
-  # (Ansible's own community.postgresql collection does the same,
-  # via psycopg2) using will/crystal-pg - unlike the MySQL driver this
-  # project also depends on, no fork was needed: verified against real
-  # PostgreSQL 17 (SCRAM-SHA-256 auth, the modern default, and SSL both
-  # worked against a real server on the first try).
-  #
-  # Supported parameters:
-  # - name: database name (required)
-  # - state: present (default) / absent
-  # - owner: role to set as the database's owner
-  # - encoding: charset name for CREATE DATABASE (e.g. "UTF8")
-  # - maintenance_db: database to connect to in order to run CREATE/DROP
-  #   DATABASE against `name` (PostgreSQL can't drop/create the database
-  #   a connection is currently using) - default "postgres", matching
-  #   Ansible's own default
-  # - login_host (default "localhost" - a simplification versus
-  #   Ansible, which defaults to "" and lets the driver fall back to a
-  #   local unix socket; this codebase's other plugins default to a
-  #   plain TCP localhost connection instead, so this matches that),
-  #   login_port (default 5432), login_user (default "postgres",
-  #   matching Ansible), login_password, login_unix_socket (takes
-  #   precedence over login_host/login_port when given)
-  # - state: dump / restore (Ansible's own keyword is `restore`,
-  #   *not* `import` like `mysql_db`'s equivalent - verified via
-  #   `ansible-doc`, not assumed to match its MySQL counterpart): shells
-  #   out to `pg_dump`/`psql`, since dump/restore need the actual client
-  #   binaries - there's no wire-protocol equivalent of "give me a full
-  #   logical SQL dump." `target:` is required for both. The plain `.sql`
-  #   format is natively compressed via
-  #   `Compress::Gzip`/`Compress::XZ`/`Compress::BZ2` (`.gz`/`.xz`/`.bz2`)
-  #   rather than shelling to `gzip`/`xz`/`bzip2` (matching `mysql_db.cr`'s
-  #   own reasoning; Ansible's postgresql_db has no `.zst` support
-  #   at all to begin with, unlike mysql_db - verified against its
-  #   source, not assumed just because mysql_db has one). `.tar`/`.pgc`/
-  #   `.dir` (Ansible's own `pg_dump --format=t/c/d`) are supported
-  #   too: dump has `pg_dump` write straight to `target:` via a shell
-  #   redirect/`-f` flag rather than going through this plugin's own
-  #   String-based capture-then-write path (binary-unsafe for these three
-  #   - see PG_RESTORE_FORMATS' own doc comment), and restore shells out
-  #   to `pg_restore` instead of `psql` for exactly these three
-  #   extensions, a genuinely different restore mechanism, not just
-  #   another compression codec (matches Ansible's own
-  #   `db_restore()` doing the same). Password passed via a temporary
-  #   `.pgpass` file (libpq's own credential-file mechanism, mode 0600,
-  #   removed after the run) - psql/pg_dump don't take a password CLI
-  #   flag at all, and Ansible's PGPASSWORD process-env approach
-  #   isn't available over a shell command string without leaking the
-  #   cleartext into argv.
-  #   Command shape (`pg_dump dbname --host=H --port=P --username=U` /
-  #   `psql --dbname=dbname --host=H --port=P --username=U
-  #   --file=target`), `restore:`'s `msg:` being `psql`'s actual output
-  #   (not empty, unlike `dump:`'s), and the always-`changed: true`-on-
-  #   success behavior (not idempotency-checked at all, unlike
-  #   present/absent above) all verified against a `ansible-playbook`
-  #   run with `community.postgresql.postgresql_db` against a real
-  #   PostgreSQL 17 server, not assumed from the docs.
-  # - check_mode
-  #
-  # Not implemented: `collation:`/`lc_collate:`/`lc_ctype:`/`template:`/
-  # `tablespace:`, `force:` (terminate other connections before DROP
-  # DATABASE), `session_role:`, `trust_input:` (SQL-injection guard on
-  # option values - this plugin always quotes identifiers itself
-  # instead), `target_opts:`/`dump_extra_args:` (extra pg_dump/pg_restore/
-  # psql CLI args).
+  # (via will/crystal-pg) and shells out to pg_dump/psql/pg_restore for
+  # state dump/restore. Supports present/absent state management
+  # (owner, template, encoding, LC_COLLATE/LC_CTYPE, ICU locale/provider,
+  # tablespace, conn_limit, comment, force drop), the deprecated rename
+  # state, check mode matching the real module's db_matches/db_exists/
+  # rename_db paths, trust_input screening, maintenance_db, session_role
+  # and the real module's exact result shapes and error wording.
   class PostgresqlDbPlugin < BasePlugin
-    # community.postgresql's shared connection spec still ACCEPTS its
-    # deprecated aliases, and Ansible warns about each one the task uses
-    # (both on stderr and in the registered result's trailing
-    # `deprecations` list) - see PluginHelpers::PostgresqlDeprecations.
-    def finalize_result(result : PluginResult) : PluginResult
-      PluginHelpers::PostgresqlDeprecations.finalize(result, @params, db_alias: false)
-    end
+    RENAME_WARNING = "The rename choice of the state option is deprecated and will be removed " \
+                     "in version 5.0.0. Use the community.postgresql.postgresql_query module instead."
 
-    def execute : PluginResult
-      # Ansible's `name:` param has `aliases: ['db']` - real bug
-      # found benchmarking robertdebock.postgres (round 43): its own
-      # "Create postgres database" task writes `db: "{{ item.name }}"`
-      # (the alias, arguably more common in real playbooks than the
-      # canonical `name:`), which this plugin didn't recognize at all,
-      # always failing with "missing required argument: name" no matter
-      # what `db:` was set to.
-      name = @params["name"]? || @params["db"]?
-      unless name
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing required arguments: db")
-      end
-
-      state = @params["state"]? || "present"
-      # Ansible's argument_spec rejects an invalid state at module init -
-      # before the psycopg2 import, the connection attempt, anything
-      # (verified in the podman-diff harness: Ansible reports "value of
-      # state must be one of: ..." against a server that isn't even
-      # reachable). This plugin used to connect first and only fail on
-      # the unreachable server, so an invalid state against a REACHABLE
-      # server would have sailed past validation.
-      unless ["present", "absent", "dump", "restore"].includes?(state)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "value of state must be one of: absent, dump, present, restore, got: #{state}")
-      end
-      return run_dump_or_restore(state, name) if state == "dump" || state == "restore"
-
-      # Real gates psycopg2 (ensure_required_libs) only on the
-      # present/absent path - dump/restore shell out to pg_dump/pg_restore
-      # and never import it (documented since ansible 2.8) - so a target
-      # without psycopg2 fails with Ansible's missing_required_lib wording
-      # instead of krikri's own connect error (crystal-pg needs no
-      # psycopg2, issue #467).
-      if gate = PluginHelpers::PostgresqlConnection.psycopg2_gate
-        return gate
-      end
-
-      uri = build_maintenance_uri
-      PluginHelpers::PostgresqlConnection.open(uri, @params) do |dbcon|
-        exists = dbcon.query_all("SELECT datname FROM pg_database", as: String).includes?(name)
-        apply_state(state, dbcon, name, exists, true?(@params["_ansible_check_mode"]?))
-      end
-    rescue ex : DB::ConnectionRefused
-      PluginHelpers::DbErrors.pg_connection_failed(ex, @params)
-    rescue ex : PQ::PQError
-      PluginHelpers::DbErrors.query_failed(ex, "PostgreSQL")
-    end
-
-    private def build_maintenance_uri : String
-      login = PluginHelpers::PostgresqlConnection.resolve_login_params(@params)
-      PluginHelpers::PostgresqlConnection.build_uri(
-        host: login[:host],
-        port: login[:port],
-        user: login[:user] || "postgres",
-        password: login[:password],
-        unix_socket: login[:unix_socket],
-        dbname: @params["maintenance_db"]? || "postgres",
-        sslmode: login[:ssl_mode],
-        ca_cert: login[:ca_cert],
-        ssl_cert: login[:ssl_cert],
-        ssl_key: login[:ssl_key],
-      )
-    end
+    STATE_CHOICES = %w[absent dump present rename restore]
 
     # Ansible's exit_json(changed=..., db=db, executed_commands=[...])
     # (postgresql_db.py:887) - the registered result carries the db name and
     # the SQL statements actually run, and `failed: false` is backfilled by
     # _return_formatted after the module's own kwargs, hence its position.
-    # Live-verified against ansible-core 2.19.11 +
-    # community.postgresql 4.2.0 on a real PostgreSQL 17.
     SUCCESS_KEY_ORDER = %w[changed db executed_commands failed]
+
+    @last_db_sql = ""
+    @server_version : Int32? = nil
+
+    private class NotSupportedDatabaseError < Exception
+    end
+
+    private class DatabaseQueryError < Exception
+    end
+
+    def finalize_result(result : PluginResult) : PluginResult
+      result = add_rename_warning(result)
+      PluginHelpers::PostgresqlDeprecations.finalize(result, @params, db_alias: false)
+    end
+
+    private def add_rename_warning(result : PluginResult) : PluginResult
+      return result unless @params["state"]? == "rename"
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      texts = existing.map(&.as_s?) || [] of String?
+      unless texts.includes?(RENAME_WARNING)
+        existing = existing + [JSON::Any.new(RENAME_WARNING)]
+        result.extra["warnings"] = JSON::Any.new(existing)
+      end
+      result
+    end
+
+    def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      name = @params["name"]? || @params["db"]?
+      unless name
+        return failure("missing required arguments: db")
+      end
+
+      state = @params["state"]? || "present"
+      unless STATE_CHOICES.includes?(state)
+        return failure("value of state must be one of: absent, dump, present, rename, restore, got: #{state}")
+      end
+
+      unless trust_input_enabled?
+        if msg = check_input_failure(name)
+          return failure(msg)
+        end
+      end
+
+      if state == "rename"
+        if err = validate_rename(name)
+          return err
+        end
+      end
+
+      raw_connection = state == "dump" || state == "restore"
+      unless raw_connection
+        if gate = PluginHelpers::PostgresqlConnection.psycopg2_gate
+          return gate
+        end
+      end
+
+      target = (@params["target"]? || "")
+      if target.empty?
+        target = File.expand_path("#{name}.sql", Dir.current)
+        target = expand_home(target)
+      end
+
+      return run_dump_or_restore(state, name, target) if raw_connection
+
+      begin
+        if state == "present" || state == "absent" || state == "rename"
+          return run_database_operation(state, name, target)
+        end
+        failure("value of state must be one of: absent, dump, present, rename, restore, got: #{state}")
+      rescue ex : NotSupportedDatabaseError
+        failure(ex.message || "")
+      rescue ex : DatabaseQueryError
+        failure(ex.message || "")
+      rescue ex : DB::ConnectionRefused
+        PluginHelpers::DbErrors.pg_connection_failed(ex, @params)
+      rescue ex : PQ::PQError
+        failure("Database query failed: #{PluginHelpers::PostgresqlErrors.format(ex, @last_db_sql)}")
+      end
+    end
+
+    private def failure(msg : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: msg)
+    end
+
+    private def bool_param(key : String, default : Bool) : Bool
+      raw = @params[key]?
+      return default if raw.nil? || raw.empty? && !@params.has_key?(key)
+      return default if raw.nil?
+      true?(raw, default)
+    end
+
+    private def trust_input_enabled? : Bool
+      bool_param("trust_input", true)
+    end
+
+    private def check_input_failure(name : String) : String?
+      values = [
+        json_string(@params["owner"]?),
+        json_string(@params["conn_limit"]?),
+        json_string(@params["encoding"]?),
+        JSON::Any.new(name),
+        json_string(@params["template"]?),
+        json_string(@params["tablespace"]?),
+        json_string(@params["session_role"]?),
+        json_string(@params["comment"]?),
+      ]
+      PluginHelpers::PostgresqlInputCheck.error(values)
+    end
+
+    private def json_string(value : String?) : JSON::Any
+      value ? JSON::Any.new(value) : JSON::Any.new(nil)
+    end
+
+    private def validate_rename(name : String) : PluginResult?
+      target = @params["target"]? || ""
+      if target.empty?
+        return failure("The \"target\" option must be defined when the \"rename\" option is used.")
+      end
+      if name == target
+        return failure("The \"name/db\" option and the \"target\" option cannot be the same.")
+      end
+      maintenance_db = @params["maintenance_db"]? || "postgres"
+      if maintenance_db == name
+        return failure("The \"maintenance_db\" option and the \"name/db\" option cannot be the same.")
+      end
+      nil
+    end
+
+    private def expand_home(path : String) : String
+      return path unless path.starts_with?("~/")
+      home = ENV["HOME"]?
+      home ? File.join(home, path[2..]) : path
+    end
+
+    private def run_database_operation(state : String, name : String, target : String) : PluginResult
+      login = PluginHelpers::PostgresqlConnection.resolve_login_params(@params)
+      maintenance_db = @params["maintenance_db"]? || "postgres"
+      uri = PluginHelpers::PostgresqlConnection.build_uri(
+        host: login[:host],
+        port: login[:port],
+        user: login[:user] || "postgres",
+        password: login[:password],
+        unix_socket: login[:unix_socket],
+        dbname: maintenance_db,
+        sslmode: login[:ssl_mode],
+        ca_cert: login[:ca_cert],
+        ssl_cert: login[:ssl_cert],
+        ssl_key: login[:ssl_key],
+        connect_params: PluginHelpers::PostgresqlConnection.connect_params(@params),
+      )
+      PluginHelpers::PostgresqlConnection.open(uri, @params) do |db|
+        if cp_error = PluginHelpers::PostgresqlConnection.apply_connect_params(db, @params)
+          next failure(cp_error)
+        end
+        if role_failure = apply_session_role(db)
+          next role_failure
+        end
+        check_mode = true?(@params["_ansible_check_mode"]?)
+        if check_mode
+          check_mode_result(db, state, name, target)
+        else
+          real_mode_result(db, state, name, target)
+        end
+      end
+    end
+
+    private def apply_session_role(db : DB::Database) : PluginResult?
+      role = @params["session_role"]?
+      return nil if role.nil? || role.empty?
+      begin
+        db.exec %(SET ROLE "#{role}")
+      rescue ex : PQ::PQError
+        return failure("Could not switch role: #{PluginHelpers::PostgresqlErrors.format(ex, %(SET ROLE "#{role}"))}")
+      end
+      nil
+    end
+
+    private def check_mode_result(db : DB::Database, state : String, name : String, target : String) : PluginResult
+      changed = case state
+                when "absent"
+                  db_exists(db, name)
+                when "present"
+                  !db_matches(db, name)
+                when "rename"
+                  rename_db(db, name, target, true)
+                else
+                  false
+                end
+      # rename_db's failure paths raise DatabaseQueryError-wrapped
+      # failures elsewhere; the boolean result here is a normal exit_json.
+      db_result(changed, name, [] of String)
+    rescue ex : RenameFailure
+      failure(ex.message || "")
+    end
+
+    private def real_mode_result(db : DB::Database, state : String, name : String, target : String) : PluginResult
+      commands = [] of String
+      changed = case state
+                when "absent"
+                  ensure_absent(db, name, commands)
+                when "present"
+                  ensure_present(db, name, commands)
+                when "rename"
+                  rename_db(db, name, target, false, commands)
+                else
+                  false
+                end
+      db_result(changed, name, commands)
+    rescue ex : RenameFailure
+      failure(ex.message || "")
+    end
 
     private def db_result(changed : Bool, name : String, executed : Array(String)) : PluginResult
       PluginResult.new(changed: changed, failed: false, db: name,
@@ -169,247 +256,586 @@ module Krikri
         key_order: SUCCESS_KEY_ORDER)
     end
 
-    private def apply_state(state : String, dbcon : DB::Database, name : String, exists : Bool, check_mode : Bool) : PluginResult
-      case state
-      when "present"
-        ensure_present(dbcon, name, exists, check_mode)
-      when "absent"
-        ensure_absent(dbcon, name, exists, check_mode)
+    private class RenameFailure < Exception
+    end
+
+    private def db_exists(db : DB::Database, name : String) : Bool
+      rows = query_rows(db, "SELECT datname FROM pg_database WHERE datname = $1", name)
+      rows.size == 1
+    end
+
+    private def query_rows(db : DB::Database, sql : String, *args) : Array(Hash(String, JSON::Any))
+      @last_db_sql = sql
+      db.query_all(sql, *args) do |result_set|
+        row = Hash(String, JSON::Any).new
+        result_set.column_count.times do |i|
+          row[result_set.column_name(i)] = db_scalar_json(result_set.read)
+        end
+        row
+      end
+    rescue ex : PQ::PQError
+      raise DatabaseQueryError.new("Database query failed: #{PluginHelpers::PostgresqlErrors.format(ex, sql)}")
+    end
+
+    private def query_row(db : DB::Database, sql : String, *args) : Hash(String, JSON::Any)?
+      query_rows(db, sql, *args).first?
+    end
+
+    private def db_scalar_json(value) : JSON::Any
+      case value
+      when Nil, Bool, Int, Float, String then JSON::Any.new(value)
+      when JSON::PullParser              then JSON::Any.new(value)
+      when JSON::Any                     then value
+      else                                    JSON::Any.new(value.to_s)
+      end
+    end
+
+    private def exec_sql(db : DB::Database, sql : String) : Nil
+      @last_db_sql = sql
+      db.exec sql
+    rescue ex : PQ::PQError
+      raise DatabaseQueryError.new("Database query failed: #{PluginHelpers::PostgresqlErrors.format(ex, sql)}")
+    end
+
+    private def server_version(db : DB::Database) : Int32
+      cached = @server_version
+      return cached if cached
+      value = begin
+        db.scalar("SHOW server_version_num").to_s.to_i
+      rescue ex : PQ::PQError
+        raise DatabaseQueryError.new("Database query failed: #{PluginHelpers::PostgresqlErrors.format(ex, "SHOW server_version_num")}")
+      end
+      @server_version = value
+      value
+    end
+
+    private def ensure_absent(db : DB::Database, name : String, commands : Array(String)) : Bool
+      return false unless db_exists(db, name)
+      force = bool_param("force", false)
+      query = %(DROP DATABASE "#{name}")
+      if force
+        if server_version(db) >= 130000
+          query = %(DROP DATABASE "#{name}" WITH (FORCE))
+        else
+          exec_sql(db, "UPDATE pg_database SET datallowconn = false WHERE datname = #{sql_literal(name)}")
+          exec_sql(db, "SELECT pg_terminate_backend(pg_stat_activity.pid) FROM pg_stat_activity " \
+                       "WHERE pg_stat_activity.datname = #{sql_literal(name)} AND pid <> pg_backend_pid()")
+        end
+      end
+      commands << query
+      exec_sql(db, query)
+      true
+    end
+
+    private def ensure_present(db : DB::Database, name : String, commands : Array(String)) : Bool
+      if db_exists(db, name)
+        db_update(db, name, commands)
       else
-        PluginResult.new(changed: false, failed: true, msg: "state must be 'present' or 'absent', got '#{state}'")
+        db_create(db, name, commands)
       end
     end
 
-    private def ensure_present(db : DB::Database, name : String, exists : Bool, check_mode : Bool) : PluginResult
-      return db_result(false, name, [] of String) if exists
-      return db_result(true, name, [] of String) if check_mode
+    record DbInfo,
+      owner : String,
+      encoding : String,
+      encoding_id : Int32?,
+      lc_collate : String,
+      lc_ctype : String,
+      icu_locale : String?,
+      locale_provider : String?,
+      conn_limit : Int32,
+      tablespace : String,
+      comment : String?
 
-      owner = @params["owner"]?
-      encoding = @params["encoding"]?
-      # owner: is interpolated as a SQL IDENTIFIER, so it goes through
-      # quote_ident below - embedded double-quotes doubled, arbitrary text
-      # (hyphens, dots, spaces) safe. No character allow-list: it rejected
-      # entirely legitimate owner names (e.g. role: peering-manager) while
-      # adding no safety the quoting doesn't already provide. encoding:
-      # goes through quote_str - a SQL STRING literal, injection-safe via
-      # its own quote-escaping - which also means real PostgreSQL's
-      # encoding aliases are accepted, e.g. geerlingguy.postgresql's own
-      # default `encoding: 'UTF-8'` (confirmed against
-      # ansible-playbook, which creates the database fine with this
-      # exact value).
+    private def get_db_info(db : DB::Database, name : String) : DbInfo?
+      version = server_version(db)
+      query = if version >= 170000
+                "SELECT rolname AS owner, " \
+                "pg_encoding_to_char(encoding) AS encoding, encoding AS encoding_id, " \
+                "datcollate AS lc_collate, datctype AS lc_ctype, datlocale AS icu_locale, " \
+                "CASE datlocprovider WHEN 'c' THEN 'libc' WHEN 'i' THEN 'icu' END AS locale_provider, " \
+                "pg_database.datconnlimit AS conn_limit, spcname AS tablespace, " \
+                "pg_catalog.shobj_description(pg_database.oid, 'pg_database') AS comment " \
+                "FROM pg_database " \
+                "JOIN pg_roles ON pg_roles.oid = pg_database.datdba " \
+                "JOIN pg_tablespace ON pg_tablespace.oid = pg_database.dattablespace " \
+                "WHERE datname = $1"
+              elsif version >= 150000
+                "SELECT rolname AS owner, " \
+                "pg_encoding_to_char(encoding) AS encoding, encoding AS encoding_id, " \
+                "datcollate AS lc_collate, datctype AS lc_ctype, daticulocale AS icu_locale, " \
+                "CASE datlocprovider WHEN 'c' THEN 'libc' WHEN 'i' THEN 'icu' END AS locale_provider, " \
+                "pg_database.datconnlimit AS conn_limit, spcname AS tablespace, " \
+                "pg_catalog.shobj_description(pg_database.oid, 'pg_database') AS comment " \
+                "FROM pg_database " \
+                "JOIN pg_roles ON pg_roles.oid = pg_database.datdba " \
+                "JOIN pg_tablespace ON pg_tablespace.oid = pg_database.dattablespace " \
+                "WHERE datname = $1"
+              else
+                "SELECT rolname AS owner, " \
+                "pg_encoding_to_char(encoding) AS encoding, encoding AS encoding_id, " \
+                "datcollate AS lc_collate, datctype AS lc_ctype, " \
+                "null::char AS icu_locale, null::text AS locale_provider, " \
+                "pg_database.datconnlimit AS conn_limit, spcname AS tablespace, " \
+                "pg_catalog.shobj_description(pg_database.oid, 'pg_database') AS comment " \
+                "FROM pg_database " \
+                "JOIN pg_roles ON pg_roles.oid = pg_database.datdba " \
+                "JOIN pg_tablespace ON pg_tablespace.oid = pg_database.dattablespace " \
+                "WHERE datname = $1"
+              end
+      row = query_row(db, query, name)
+      return nil unless row
+      DbInfo.new(
+        owner: row["owner"].as_s,
+        encoding: row["encoding"].as_s,
+        encoding_id: row["encoding_id"].as_i?,
+        lc_collate: row["lc_collate"].as_s,
+        lc_ctype: row["lc_ctype"].as_s,
+        icu_locale: row["icu_locale"].as_s?,
+        locale_provider: row["locale_provider"].as_s?,
+        conn_limit: row["conn_limit"].as_i,
+        tablespace: row["tablespace"].as_s,
+        comment: row["comment"].as_s?,
+      )
+    end
 
-      clause = String.build do |str|
-        if o = owner
-          str << " OWNER " << quote_ident(o)
-        end
-        if e = encoding
-          str << " ENCODING " << quote_str(e)
-        end
+    private def get_encoding_id(db : DB::Database, encoding : String) : Int32?
+      row = query_row(db, "SELECT pg_char_to_encoding($1) AS encoding_id;", encoding)
+      row.try(&.["encoding_id"]?).try(&.as_i?)
+    end
+
+    private def db_matches(db : DB::Database, name : String) : Bool # ameba:disable Metrics/CyclomaticComplexity
+      return false unless db_exists(db, name)
+      info = get_db_info(db, name) || return true
+      current_comment = info.comment || ""
+      if (encoding = @params["encoding"]?) && !encoding.empty?
+        return false if get_encoding_id(db, encoding) != info.encoding_id
+      end
+      if (lc_collate = @params["lc_collate"]?) && !lc_collate.empty?
+        return false if lc_collate != info.lc_collate
+      end
+      if (lc_ctype = @params["lc_ctype"]?) && !lc_ctype.empty?
+        return false if lc_ctype != info.lc_ctype
+      end
+      if (icu_locale = @params["icu_locale"]?) && !icu_locale.empty?
+        return false if icu_locale != info.icu_locale
+      end
+      if (locale_provider = @params["locale_provider"]?) && !locale_provider.empty?
+        return false if locale_provider != info.locale_provider
+      end
+      if (owner = @params["owner"]?) && !owner.empty?
+        return false if owner != info.owner
+      end
+      conn_limit = @params["conn_limit"]? || ""
+      if !conn_limit.empty? && conn_limit != info.conn_limit.to_s
+        return false
+      end
+      if (tablespace = @params["tablespace"]?) && !tablespace.empty?
+        return false if tablespace != info.tablespace
+      end
+      comment = @params["comment"]?
+      if !comment.nil? && comment != current_comment
+        return false
+      end
+      true
+    end
+
+    private def db_create(db : DB::Database, name : String, commands : Array(String)) : Bool # ameba:disable Metrics/CyclomaticComplexity
+      fragments = [%(CREATE DATABASE "#{name}")]
+      if (owner = @params["owner"]?) && !owner.empty?
+        fragments << %(OWNER "#{owner}")
+      end
+      if (template = @params["template"]?) && !template.empty?
+        fragments << %(TEMPLATE "#{template}")
+      end
+      if (encoding = @params["encoding"]?) && !encoding.empty?
+        fragments << "ENCODING #{sql_literal(encoding)}"
+      end
+      if (lc_collate = @params["lc_collate"]?) && !lc_collate.empty?
+        fragments << "LC_COLLATE #{sql_literal(lc_collate)}"
+      end
+      if (lc_ctype = @params["lc_ctype"]?) && !lc_ctype.empty?
+        fragments << "LC_CTYPE #{sql_literal(lc_ctype)}"
+      end
+      icu_supported = server_version(db) >= 150000
+      if icu_supported && (icu_locale = @params["icu_locale"]?) && !icu_locale.empty?
+        fragments << "ICU_LOCALE #{sql_literal(icu_locale)}"
+      end
+      if icu_supported && (locale_provider = @params["locale_provider"]?) && !locale_provider.empty?
+        fragments << "LOCALE_PROVIDER #{sql_literal(locale_provider)}"
+      end
+      if (tablespace = @params["tablespace"]?) && !tablespace.empty?
+        fragments << %(TABLESPACE "#{tablespace}")
+      end
+      if (conn_limit = @params["conn_limit"]?) && !conn_limit.empty?
+        fragments << "CONNECTION LIMIT #{conn_limit}"
+      end
+      query = fragments.join(" ")
+      commands << query
+      exec_sql(db, query)
+      if (comment = @params["comment"]?) && !comment.empty?
+        set_comment(db, name, comment, commands)
+      end
+      true
+    end
+
+    private def db_update(db : DB::Database, name : String, commands : Array(String)) : Bool # ameba:disable Metrics/CyclomaticComplexity
+      info = get_db_info(db, name) || return false
+      if (encoding = @params["encoding"]?) && !encoding.empty? &&
+         get_encoding_id(db, encoding) != info.encoding_id
+        raise NotSupportedDatabaseError.new(
+          "Changing database encoding is not supported. Current encoding: #{info.encoding}")
+      end
+      if (lc_collate = @params["lc_collate"]?) && !lc_collate.empty? &&
+         lc_collate != info.lc_collate
+        raise NotSupportedDatabaseError.new(
+          "Changing LC_COLLATE is not supported. Current LC_COLLATE: #{info.lc_collate}")
+      end
+      if (lc_ctype = @params["lc_ctype"]?) && !lc_ctype.empty? &&
+         lc_ctype != info.lc_ctype
+        raise NotSupportedDatabaseError.new(
+          "Changing LC_CTYPE is not supported." \
+          "Current LC_CTYPE: #{info.lc_ctype}")
+      end
+      if (icu_locale = @params["icu_locale"]?) && !icu_locale.empty? &&
+         icu_locale != info.icu_locale
+        raise NotSupportedDatabaseError.new(
+          "Changing ICU_LOCALE is not supported." \
+          "Current ICU_LOCALE: #{info.icu_locale.nil? ? "None" : info.icu_locale}")
+      end
+      if (locale_provider = @params["locale_provider"]?) && !locale_provider.empty? &&
+         locale_provider != info.locale_provider
+        raise NotSupportedDatabaseError.new(
+          "Changing LOCALE_PROVIDER is not supported." \
+          "Current LOCALE_PROVIDER: #{info.locale_provider.nil? ? "None" : info.locale_provider}")
       end
 
-      query = "CREATE DATABASE #{quote_ident(name)}#{clause}"
-      db.exec query
-      db_result(true, name, [query])
+      changed = false
+      current_comment = info.comment || ""
+      if (owner = @params["owner"]?) && !owner.empty? && owner != info.owner
+        query = %(ALTER DATABASE "#{name}" OWNER TO "#{owner}")
+        commands << query
+        exec_sql(db, query)
+        changed = true
+      end
+      conn_limit = @params["conn_limit"]? || ""
+      if !conn_limit.empty? && conn_limit != info.conn_limit.to_s
+        query = %(ALTER DATABASE "#{name}" CONNECTION LIMIT #{conn_limit})
+        commands << query
+        exec_sql(db, query)
+        changed = true
+      end
+      if (tablespace = @params["tablespace"]?) && !tablespace.empty? && tablespace != info.tablespace
+        query = %(ALTER DATABASE "#{name}" SET TABLESPACE "#{tablespace}")
+        commands << query
+        exec_sql(db, query)
+        changed = true
+      end
+      comment = @params["comment"]?
+      if !comment.nil? && comment != current_comment
+        set_comment(db, name, comment, commands)
+        changed = true
+      end
+      changed
     end
 
-    private def ensure_absent(db : DB::Database, name : String, exists : Bool, check_mode : Bool) : PluginResult
-      return db_result(false, name, [] of String) unless exists
-      return db_result(true, name, [] of String) if check_mode
-
-      query = "DROP DATABASE #{quote_ident(name)}"
-      db.exec query
-      db_result(true, name, [query])
+    private def set_comment(db : DB::Database, name : String, comment : String, commands : Array(String)) : Nil
+      query = %(COMMENT ON DATABASE "#{name}" IS #{sql_literal(comment)})
+      commands << query
+      exec_sql(db, query)
     end
 
-    private def run_dump_or_restore(state : String, name : String) : PluginResult
-      target = @params["target"]?
-      return PluginResult.new(changed: false, failed: true, msg: "target is required when state is dump or restore") unless target
+    private def rename_db(db : DB::Database, name : String, target : String, check_mode : Bool, commands : Array(String)? = nil) : Bool
+      source_db = db_exists(db, name)
+      target_db = db_exists(db, target)
+      if source_db && target_db
+        raise RenameFailure.new("Both the source and the target databases exist.")
+      end
+      if !source_db && target_db
+        return false
+      end
+      if !source_db && !target_db
+        raise RenameFailure.new("The source and the target databases do not exist.")
+      end
+      return true if check_mode
+      query = %(ALTER DATABASE "#{name}" RENAME TO "#{target}")
+      if list = commands
+        list << query
+      end
+      exec_sql(db, query)
+      true
+    end
 
+    private def sql_literal(text : String) : String
+      PluginHelpers::PostgresqlPython.sql_literal(JSON::Any.new(text))
+    end
+
+    # ---- dump / restore -------------------------------------------------
+
+    PG_RESTORE_FORMATS = {".tar" => "t", ".pgc" => "c", ".dir" => "d"}
+    RESTORE_FORMATS    = {".tar" => "Tar", ".pgc" => "Custom", ".dir" => "Directory"}
+
+    private def run_dump_or_restore(state : String, name : String, target : String) : PluginResult
       if true?(@params["_ansible_check_mode"]?)
-        return PluginResult.new(changed: true, failed: false, msg: "Would #{state} database #{name} #{state == "dump" ? "to" : "from"} #{target} (check mode)")
+        return db_result(false, name, [] of String)
       end
-
       state == "dump" ? run_dump(name, target) : run_restore(name, target)
     end
 
-    # .tar/.pgc/.dir formats (see PG_RESTORE_FORMATS below) are binary
-    # (.dir isn't even a single file) - remote_exec captures a command's
-    # stdout as a Crystal String, which isn't safe for binary data
-    # (established elsewhere in this codebase, see apt_repository.cr's
-    # own GPG-key-export reasoning), so unlike the plain-.sql path below,
-    # pg_dump is told to write straight to target itself via a shell
-    # redirect/-f flag - the bytes never pass through Crystal at all.
-    PG_RESTORE_FORMATS = {".tar" => "t", ".pgc" => "c", ".dir" => "d"}
-
-    private def run_dump(name : String, target : String) : PluginResult
-      ext = File.extname(target)
-      if letter = PG_RESTORE_FORMATS[ext]?
-        return run_dump_via_pg_dump_format(name, target, ext, letter)
+    # The command-line connection flags real's login_flags() emits:
+    # --dbname only when db/prefix requested, --host only when a host (or
+    # unix socket via get_conn_params) was set, --port always (argspec
+    # default 5432), --username always (argspec default postgres).
+    private def login_flags(db_name : String?, db_prefix : Bool = true, role : Bool = false) : String
+      flags = String.build do |io|
+        if db_name && !db_name.empty?
+          io << (db_prefix ? " --dbname=" : " ") << PluginHelpers::PostgresqlPython.shlex_quote(db_name)
+        end
+        login = PluginHelpers::PostgresqlConnection.resolve_login_params(@params)
+        host = login[:unix_socket] || login[:host]
+        if host && !host.empty?
+          io << " --host=" << host
+        end
+        port = login[:port] || "5432"
+        io << " --port=" << port
+        user = login[:user] || "postgres"
+        io << " --username=" << user
+        if role && (session_role = @params["session_role"]?) && !session_role.empty?
+          io << " --role=" << PluginHelpers::PostgresqlPython.shlex_quote(session_role)
+        end
       end
-
-      cmd = "#{pgpassword_prefix}pg_dump #{quote(name)} #{login_flags}#{pgpassword_cleanup}"
-      result = remote_exec(cmd)
-      return PluginResult.new(changed: false, failed: true, msg: result[:stderr], rc: result[:exit_code]) unless result[:exit_code] == 0
-
-      write_target(target, result[:stdout])
-      PluginResult.new(changed: true, failed: false, msg: "", rc: result[:exit_code])
-    rescue ex
-      PluginResult.new(changed: false, failed: true, msg: "Failed to write dump to #{target}: #{ex.message}")
+      flags
     end
 
-    # .dir needs `-f target` (pg_dump creates the directory itself);
-    # .tar/.pgc are single files, written via a plain `>` shell redirect -
-    # same distinction Ansible's own db_dump() makes.
-    private def run_dump_via_pg_dump_format(name : String, target : String, ext : String, format_letter : String) : PluginResult
-      cmd = "#{pgpassword_prefix}pg_dump #{quote(name)} #{login_flags} --format=#{format_letter}"
-      # The redirect must bind to the pg_dump itself - appending it after
-      # pgpassword_cleanup's trailing `exit $rc` left the dump file empty
-      # (pg_dump's output went to the captured stdout instead), while the
-      # task still reported success.
-      cmd += ext == ".dir" ? " -f #{quote(target)}" : " > #{quote(target)}"
-      cmd += pgpassword_cleanup
+    private def resolve_required_binary(name : String) : String?
+      find_required_binary(name)
+    end
 
-      result = remote_exec(cmd)
-      return PluginResult.new(changed: false, failed: true, msg: result[:stderr], rc: result[:exit_code]) unless result[:exit_code] == 0
-      PluginResult.new(changed: true, failed: false, msg: "", rc: result[:exit_code])
+    private def binary_failure(name : String) : PluginResult
+      failure(missing_executable_message(name))
+    end
+
+    # Runs a shell command through remote_exec, staging the password in
+    # a 0600 .pgpass file when given; returns the tool's streams/status.
+    # The display command (what real reports as `cmd`/`executed_commands`)
+    # is built separately and never contains the password.
+    private def run_pg_command(display_cmd : String) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+      exec_cmd = pgpass_wrapped(display_cmd)
+      res = remote_exec(exec_cmd)
+      {exit_code: res[:exit_code], stdout: res[:stdout].to_s, stderr: res[:stderr].to_s}
+    end
+
+    private def pgpass_wrapped(cmd : String) : String
+      shell_cmd = "/bin/sh -c #{PluginHelpers::PostgresqlPython.shlex_quote(cmd)}"
+      password = @params["login_password"]?
+      return shell_cmd if password.nil? || password.empty?
+      line = pgpass_line(password)
+      encoded = Base64.strict_encode(line)
+      "__krikri_pgpass=$(mktemp); " \
+      "printf %s #{PluginHelpers::PostgresqlPython.shlex_quote(encoded)} | base64 -d > \"$__krikri_pgpass\"; " \
+      "chmod 600 \"$__krikri_pgpass\"; export PGPASSFILE=\"$__krikri_pgpass\"; " \
+      "#{shell_cmd}; __krikri_rc=$?; rm -f \"$__krikri_pgpass\"; exit $__krikri_rc"
+    end
+
+    private def pgpass_line(password : String) : String
+      escape = ->(field : String) { field.gsub(/\\|:/) { |char| "\\#{char}" } }
+      login = PluginHelpers::PostgresqlConnection.resolve_login_params(@params)
+      host = login[:unix_socket] || login[:host] || "localhost"
+      port = login[:port] || "5432"
+      user = login[:user] || "postgres"
+      "#{escape.call(host)}:#{port}:*:#{escape.call(user)}:#{escape.call(password)}"
+    end
+
+    private def dump_success(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), cmd : String, commands : Array(String)) : PluginResult
+      res = PluginResult.new(changed: true, failed: false, msg: result[:stdout],
+        include_empty_msg: true,
+        stderr: result[:stderr], rc: result[:exit_code], cmd: cmd, executed_commands: commands,
+        failed_flag: true,
+        key_order: %w[changed msg stderr rc cmd executed_commands failed])
+      res
+    end
+
+    private def raw_failure(msg : String, stdout : String, rc : Int32, cmd : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: msg,
+        stdout: stdout, rc: rc, cmd: cmd,
+        key_order: %w[failed msg stdout rc cmd])
+    end
+
+    private def run_dump(name : String, target : String) : PluginResult
+      pg_dump = resolve_required_binary("pg_dump")
+      return binary_failure("pg_dump") unless pg_dump
+      ext = File.extname(target)
+      comp, missing = compression_program(target)
+      return binary_failure(missing) if missing
+      if comp
+        return run_compressed_dump(pg_dump, name, target, comp)
+      end
+
+      cmd = "#{pg_dump}#{login_flags(name, db_prefix: false, role: true)}"
+      if letter = PG_RESTORE_FORMATS[ext]?
+        cmd += " --format=#{letter}"
+      end
+      if extra = @params["dump_extra_args"]?
+        cmd += " #{extra} " unless extra.empty?
+      end
+      opts = @params["target_opts"]? || ""
+      cmd += " #{opts} " unless opts.empty?
+      if PG_RESTORE_FORMATS.has_key?(ext)
+        cmd += ext == ".dir" ? " -f #{shlex_quote(target)}" : " > #{shlex_quote(target)}"
+      else
+        cmd += " > #{shlex_quote(target)}"
+      end
+      commands = [cmd]
+      result = run_pg_command(cmd)
+      if result[:exit_code] != 0
+        raw_failure(result[:stderr], result[:stdout], result[:exit_code], cmd)
+      else
+        dump_success(result, cmd, commands)
+      end
+    end
+
+    private def compression_program(target : String) : {NamedTuple(name: String, path: String)?, String?}
+      ext = File.extname(target)
+      name = case ext
+             when ".gz"  then "gzip"
+             when ".bz2" then "bzip2"
+             when ".xz"  then "xz"
+             else             return {nil, nil}
+             end
+      bin = if name == "gzip" && (pigz = resolve_optional_binary("pigz"))
+              pigz
+            else
+              resolve_required_binary(name)
+            end
+      return {nil, name} unless bin
+      found = {name: name, path: bin}
+      {found, nil}
+    end
+
+    private def resolve_optional_binary(name : String) : String?
+      find_required_binary(name)
+    end
+
+    private def run_compressed_dump(pg_dump : String, name : String, target : String, comp : {name: String, path: String}) : PluginResult
+      # Real streams pg_dump through a fifo so the shell returns pg_dump's
+      # own exit status; mirror that command shape with a private fifo.
+      fifo = create_fifo
+      unless fifo
+        return failure("Failed to create fifo for compressed dump")
+      end
+      begin
+        base_cmd = "#{pg_dump}#{login_flags(name, db_prefix: false, role: true)}"
+        if letter = PG_RESTORE_FORMATS[File.extname(target)]?
+          base_cmd += " --format=#{letter}"
+        end
+        if extra = @params["dump_extra_args"]?
+          base_cmd += " #{extra} " unless extra.empty?
+        end
+        opts = @params["target_opts"]? || ""
+        base_cmd += " #{opts} " unless opts.empty?
+        cmd = "#{comp[:path]} <#{fifo} > #{shlex_quote(target)} & #{base_cmd} >#{fifo}"
+        res = run_pg_command(cmd)
+        if res[:exit_code] != 0
+          raw_failure(res[:stderr], res[:stdout], res[:exit_code], cmd)
+        else
+          dump_success(res, cmd, [cmd])
+        end
+      ensure
+        File.delete?(fifo)
+      end
+    end
+
+    private def create_fifo : String?
+      path = File.join(Dir.tempdir, "krikri-pg-fifo-#{Process.pid}-#{Random.new.rand(1_000_000)}")
+      res = remote_exec("mkfifo #{shlex_quote(path)} && echo #{shlex_quote(path)}")
+      res[:exit_code] == 0 ? path : nil
+    end
+
+    private def shlex_quote(text : String) : String
+      PluginHelpers::PostgresqlPython.shlex_quote(text)
     end
 
     private def run_restore(name : String, target : String) : PluginResult
       ext = File.extname(target)
-      if PG_RESTORE_FORMATS.has_key?(ext)
-        return run_restore_via_pg_restore(name, target, ext)
+      comp_name = {".gz" => "zcat", ".bz2" => "bzcat", ".xz" => "xzcat"}[ext]?
+      if comp_name
+        return run_compressed_restore(name, target, comp_name)
       end
 
-      return PluginResult.new(changed: false, failed: true, msg: "target #{target} does not exist") unless remote_file_exists?(target)
-
-      sql_path = read_target_as_sql_file(target)
-      cmd = "#{pgpassword_prefix}psql --dbname=#{quote(name)} #{login_flags} --file=#{quote(sql_path)}#{pgpassword_cleanup}"
-      result = remote_exec(cmd)
-      File.delete?(sql_path) if sql_path != target
-
-      return PluginResult.new(changed: false, failed: true, msg: result[:stderr], rc: result[:exit_code]) unless result[:exit_code] == 0
-      PluginResult.new(changed: true, failed: false, msg: result[:stdout], rc: result[:exit_code])
-    rescue ex
-      PluginResult.new(changed: false, failed: true, msg: "Failed to restore #{target}: #{ex.message}")
-    end
-
-    # pg_restore, not psql, handles .tar/.pgc/.dir - a genuinely different
-    # restore mechanism, not just another compression codec (matches
-    # Ansible's own db_restore(): `cmd = module.get_bin_path('pg_restore',
-    # True)` for exactly these three extensions). Takes the target
-    # path/directory as a positional argument rather than stdin
-    # redirection, unlike psql's plain-.sql path above.
-    private def run_restore_via_pg_restore(name : String, target : String, ext : String) : PluginResult
-      exists = ext == ".dir" ? remote_dir_exists?(target) : remote_file_exists?(target)
-      return PluginResult.new(changed: false, failed: true, msg: "target #{target} does not exist") unless exists
-
-      cmd = "#{pgpassword_prefix}pg_restore --dbname=#{quote(name)} #{login_flags} #{quote(target)}#{pgpassword_cleanup}"
-      result = remote_exec(cmd)
-
-      return PluginResult.new(changed: false, failed: true, msg: result[:stderr], rc: result[:exit_code]) unless result[:exit_code] == 0
-      PluginResult.new(changed: true, failed: false, msg: result[:stdout], rc: result[:exit_code])
-    end
-
-    # psql/pg_dump/pg_restore take no password CLI flag at all -
-    # Ansible passes the password via PGPASSWORD as a *process environment
-    # variable*, which never appears in any process's argv. Shelling out
-    # through remote_exec means a literal `PGPASSWORD=x ...` (or `export
-    # PGPASSWORD=x`) prefix would put the cleartext password in bash's own
-    # argv - readable from the target's /proc/<pid>/cmdline by any local
-    # user for the duration of the dump. So stage it into a temporary
-    # .pgpass file instead (mktemp is 0600 by default, removed after the
-    # run), with the pgpass line base64-encoded in the command string so
-    # the cleartext never appears in argv at all. Same tool-facing
-    # behavior as before (psql/pg_dump still see the password via libpq).
-    private def pgpassword_prefix : String
-      password = @params["login_password"]?
-      return "" unless password
-
-      line = pgpass_line(password)
-      encoded = Base64.strict_encode(line)
-      "__krikri_pgpass=$(mktemp); " \
-      "printf %s #{quote(encoded)} | base64 -d > \"$__krikri_pgpass\"; chmod 600 \"$__krikri_pgpass\"; " \
-      "PGPASSFILE=\"$__krikri_pgpass\" "
-    end
-
-    # Wraps *tool_cmd* (a bare `pg_dump ...`/`psql ...` command line) so
-    # it runs with the .pgpass file staged by pgpassword_prefix and that
-    # file is always removed afterwards, preserving the tool's own exit
-    # code. Every caller uses `remote_exec(#{pgpassword_prefix}...cmd...)`
-    # as the ENTIRE command string, so the trailing cleanup can safely
-    # exit with the captured status.
-    private def pgpassword_cleanup : String
-      return "" unless @params["login_password"]?
-      "; __krikri_rc=$?; rm -f \"$__krikri_pgpass\"; exit $__krikri_rc"
-    end
-
-    # libpq's .pgpass line format: host:port:database:user:password,
-    # backslash-escaping any embedded colon or backslash (libpq's own
-    # rule). The database field is `*` (any) - the tool is already told
-    # which database to talk to via --dbname/--host/--username flags.
-    private def pgpass_line(password : String) : String
-      escape = ->(field : String) { field.gsub(/\\|:/) { |char| "\\#{char}" } }
-      "#{escape.call(@params["login_host"]? || "localhost")}:" \
-      "#{@params["login_port"]? || "5432"}:*:" \
-      "#{escape.call(@params["login_user"]? || "postgres")}:#{escape.call(password)}"
-    end
-
-    private def login_flags : String
-      String.build do |flags|
-        flags << "--host=" << quote(@params["login_host"]? || "localhost") << " "
-        flags << "--port=" << (@params["login_port"]? || "5432") << " "
-        flags << "--username=" << quote(@params["login_user"]? || "postgres")
+      pg_restore = false
+      if RESTORE_FORMATS.has_key?(ext)
+        binary = resolve_required_binary("pg_restore")
+        return binary_failure("pg_restore") unless binary
+        pg_restore = true
+      else
+        binary = resolve_required_binary("psql")
+        return binary_failure("psql") unless binary
+      end
+      cmd = "#{binary}#{login_flags(name, role: pg_restore)}"
+      if ext == ".sql"
+        cmd += " --file=#{target}"
+      elsif fmt = RESTORE_FORMATS[ext]?
+        cmd += " --format=#{fmt}"
+      end
+      cmd += target_opts_clause
+      if pg_restore && (ext == ".dir" || ext == ".pgc")
+        cmd += " #{shlex_quote(target)}"
+      elsif ext != ".sql"
+        cmd += " < #{shlex_quote(target)}"
+      end
+      commands = [cmd]
+      result = run_pg_command(cmd)
+      if result[:exit_code] != 0
+        raw_failure(result[:stderr], result[:stdout], result[:exit_code], cmd)
+      else
+        dump_success(result, cmd, commands)
       end
     end
 
-    private def quote(s : String) : String
-      "'" + s.gsub("'", "'\\''") + "'"
+    private def target_opts_clause : String
+      opts = @params["target_opts"]? || ""
+      opts.empty? ? "" : " #{opts} "
     end
 
-    # Writes dump content to target, compressing natively (no `gzip`/
-    # `bzip2`/`xz` subprocess) when target ends in .gz/.bz2/.xz.
-    private def write_target(target : String, content : String) : Nil
-      File.open(target, "w") do |file|
-        case
-        when target.ends_with?(".gz")
-          Compress::Gzip::Writer.open(file, &.print(content))
-        when target.ends_with?(".bz2")
-          Compress::BZ2::Writer.open(file, &.print(content))
-        when target.ends_with?(".xz")
-          Compress::XZ::Writer.open(file, &.print(content))
-        else
-          file.print(content)
+    private def run_compressed_restore(name : String, target : String, comp_name : String) : PluginResult
+      comp_path = resolve_required_binary(comp_name)
+      return binary_failure(comp_name) unless comp_path
+      pg_restore = RESTORE_FORMATS.has_key?(File.extname(target))
+      binary = pg_restore ? resolve_required_binary("pg_restore") : resolve_required_binary("psql")
+      return binary_failure(pg_restore ? "pg_restore" : "psql") unless binary
+      cmd = "#{binary}#{login_flags(name, role: pg_restore)}"
+      if fmt = RESTORE_FORMATS[File.extname(target)]?
+        cmd += " --format=#{fmt}"
+      end
+      cmd += target_opts_clause
+      if pg_restore && (File.extname(target) == ".dir" || File.extname(target) == ".pgc")
+        cmd += " #{shlex_quote(target)}"
+      end
+      # Decompress to a temporary file first so the compressor's own
+      # failure is visible, matching real's p1.returncode check.
+      tmp = File.join(Dir.tempdir, "krikri-pg-restore-#{Process.pid}-#{Random.new.rand(1_000_000)}.sql")
+      begin
+        p1 = remote_exec("#{comp_path} #{shlex_quote(target)} > #{shlex_quote(tmp)}")
+        if p1[:exit_code] != 0
+          return raw_failure(python_bytes_repr(p1[:stderr].to_s), "", p1[:exit_code], "cmd: ****")
         end
-      end
-    end
-
-    # Returns a path to plain SQL content ready for `psql --file=path`:
-    # target itself when it's already plain, or a decompressed temp copy
-    # when target ends in .gz/.bz2/.xz (native readers, no subprocess) -
-    # the caller deletes the temp copy afterward.
-    private def read_target_as_sql_file(target : String) : String
-      return target unless target.ends_with?(".gz") || target.ends_with?(".bz2") || target.ends_with?(".xz")
-
-      tmp_path = "#{target}.#{Process.pid}.sql"
-      content = File.open(target) do |file|
-        if target.ends_with?(".gz")
-          Compress::Gzip::Reader.open(file, &.gets_to_end)
-        elsif target.ends_with?(".bz2")
-          Compress::BZ2::Reader.open(file, &.gets_to_end)
+        full_cmd = "#{cmd} < #{shlex_quote(tmp)}"
+        res = run_pg_command(full_cmd)
+        stderr = res[:stderr]
+        if res[:exit_code] != 0
+          raw_failure(python_bytes_repr(stderr), "", res[:exit_code], "cmd: ****")
         else
-          Compress::XZ::Reader.open(file, &.gets_to_end)
+          dump_success({exit_code: res[:exit_code], stdout: "", stderr: stderr}, "cmd: ****", ["cmd: ****"])
         end
+      ensure
+        File.delete?(tmp)
       end
-      File.write(tmp_path, content)
-      tmp_path
     end
 
-    private def quote_ident(s : String) : String
-      PluginHelpers::SqlQuoting.pg_quote_ident(s)
-    end
-
-    private def quote_str(s : String) : String
-      PluginHelpers::SqlQuoting.quote_str(s)
+    # Python repr() of a bytes object (the compressed-restore path returns
+    # Popen's bytes stderr through fail_json, whose str(bytes) is this).
+    private def python_bytes_repr(text : String) : String
+      "b" + PluginHelpers::DbErrors.python_str_repr(text)
     end
   end
 end

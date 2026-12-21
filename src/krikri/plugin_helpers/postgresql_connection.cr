@@ -25,6 +25,8 @@ require "big"
 require "json"
 require "../base_plugin"
 require "./python_lib_gate"
+require "./sql_quoting"
+require "./postgresql_errors"
 
 module Krikri
   module PluginHelpers
@@ -334,6 +336,80 @@ module Krikri
         end
       end
 
+      # The task's connect_params dict (already validated as a dict by the
+      # module argspec) as string key/value pairs. psycopg2 merges these
+      # into libpq's connection parameters; crystal-pg's URI supports the
+      # application_name parameter directly, while options are applied as
+      # session GUCs after connecting (see #apply_connect_params).
+      def self.connect_params(params : Hash(String, String)) : Hash(String, String)
+        raw = params["connect_params"]?
+        return {} of String => String unless raw && !raw.strip.empty?
+        parsed = JSON.parse(raw)
+        result = {} of String => String
+        if hash = parsed.as_h?
+          hash.each do |key, value|
+            result[key] = value.as_s? || value.to_s
+          end
+        end
+        result
+      rescue JSON::ParseException
+        {} of String => String
+      end
+
+      # Applies the connect_params options libpq would have consumed at
+      # startup (`-c name=value` / `--name=value` entries in `options`)
+      # as SET statements on the freshly-opened connection. Returns a
+      # connection-failure message if one of them is rejected.
+      def self.apply_connect_params(db : DB::Database, params : Hash(String, String)) : String?
+        cp = connect_params(params)
+        return nil if cp.empty?
+        if app = cp["application_name"]?
+          begin
+            db.exec "SET application_name TO #{PluginHelpers::SqlQuoting.quote_str(app)}"
+          rescue ex : PQ::PQError
+            return "unable to connect to database: #{server_failure_message(ex, params)}"
+          end
+        end
+        if options = cp["options"]?
+          parse_pg_options(options).each do |key, value|
+            # GUC names are identifiers; values are strings to PostgreSQL.
+            ident = %(") + key.gsub("\"", "\"\"") + %(")
+            sql = "SET #{ident} TO #{PluginHelpers::SqlQuoting.quote_str(value)}"
+            begin
+              db.exec sql
+            rescue ex : PQ::PQError
+              return "unable to connect to database: #{server_failure_message(ex, params)}"
+            end
+          end
+        end
+        nil
+      end
+
+      private def self.parse_pg_options(options : String) : Array({String, String})
+        tokens = options.split(/\s+/).reject(&.empty?)
+        result = [] of {String, String}
+        i = 0
+        while i < tokens.size
+          token = tokens[i]
+          if token == "-c" && (next_token = tokens[i + 1]?)
+            i += 2
+            key, sep, value = next_token.partition('=')
+            result << {key, value} if sep == "="
+          elsif token.starts_with?("--") && token.includes?('=')
+            key, _, value = token[2..].partition('=')
+            result << {key, value}
+          elsif token.starts_with?("-c") && token.size > 2
+            rest = token[2..]
+            key, sep, value = rest.partition('=')
+            result << {key, value} if sep == "="
+            i += 1
+          else
+            i += 1
+          end
+        end
+        result
+      end
+
       def self.build_uri(
         host : String? = nil,
         port : String? = nil,
@@ -345,6 +421,7 @@ module Krikri
         ca_cert : String? = nil,
         ssl_cert : String? = nil,
         ssl_key : String? = nil,
+        connect_params : Hash(String, String)? = nil,
       ) : String
         port = integer_port_text(port)
         assert_libpq_port(port)
@@ -380,6 +457,9 @@ module Krikri
         # too, not just the URI's host:port pair.
         params["port"] = port if port && unix_socket
         TlsOptions.new(sslmode, ca_cert, ssl_cert, ssl_key).add_to(params)
+        if app = connect_params.try(&.["application_name"]?)
+          params["application_name"] = app unless app.empty?
+        end
         uri.query = params.to_s unless params.to_s.empty?
 
         uri.to_s
@@ -399,6 +479,18 @@ module Krikri
           port:        login[:port] || "5432",
           unix_socket: login[:unix_socket] || (DEFAULT_UNIX_SOCKET_DIR unless host),
         }
+      end
+
+      # The libpq wording for an ErrorResponse received while setting up
+      # a session GUC (encoding/options connect_params): libpq prefixes
+      # the target and severity, e.g. connection to server at "H", port
+      # N failed: FATAL:  invalid value for parameter "client_encoding": "X"\n
+      def self.server_failure_message(ex : PQ::PQError, params : Hash(String, String)) : String
+        # Startup/options processing happens during libpq's connection
+        # setup, where the server's ErrorResponse is always FATAL even
+        # though crystal-pg reports its own session severity as ERROR.
+        message = ex.field_message(:message) || ex.message
+        "#{target_prefix(effective_target(params))} failed: FATAL:  #{message}\n"
       end
 
       # libpq's own connection-error wording, which is what real
