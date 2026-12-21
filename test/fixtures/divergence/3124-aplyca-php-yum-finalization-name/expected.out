@@ -1,0 +1,40 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Ensure PHP modules are present using yum] ********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.dnf' failed: Error while resolving value for 'name': object of type 'dict' has no attribute 'package'
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         - mbstring
+ 9   tasks:
+10     - name: Ensure PHP modules are present using yum
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.dnf' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   tasks:
+10     - name: Ensure PHP modules are present using yum
+11       yum:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'name': object of type 'dict' has no attribute 'package'
+Origin: <WORK>/playbook.yml:12:15
+
+10     - name: Ensure PHP modules are present using yum
+11       yum:
+12         name: "{{ php.package }}-{{ item.1 }}"
+                 ^ column 15
+
+failed: [localhost] (item=[0, 'cli']) => {"ansible_loop_var": "item", "changed": false, "item": [0, "cli"], "msg": "Task failed: Finalization of task args for 'ansible.builtin.dnf' failed: Error while resolving value for 'name': object of type 'dict' has no attribute 'package'"}
+failed: [localhost] (item=[1, 'mbstring']) => {"ansible_loop_var": "item", "changed": false, "item": [1, "mbstring"], "msg": "Task failed: Finalization of task args for 'ansible.builtin.dnf' failed: Error while resolving value for 'name': object of type 'dict' has no attribute 'package'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

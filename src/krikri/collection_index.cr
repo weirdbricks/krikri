@@ -339,14 +339,24 @@ module Krikri
       baked_redirects("modules")[name]?
     end
 
+    # A bare module name's ansible_builtin_runtime.yml ACTION routing
+    # redirect target, when the builtin runtime carries one for it (bare
+    # `yum:` -> ansible.builtin.dnf is action-only, issue #3124). nil when
+    # the name has no builtin-runtime action redirect.
+    def self.builtin_action_redirect(name : String) : String?
+      baked_redirects("action")[name]?
+    end
+
     # The module name real's loader reports after chasing the FULL redirect
     # chain: ansible_builtin_runtime.yml hops (for a bare name or an
-    # ansible.builtin./ansible.legacy. leaf) and then every target
-    # collection's own plugin_routing.modules redirect from the captured
-    # environment, until no entry matches (cycle-limited like real's own
-    # chase). A name with no redirect entry comes back unchanged; a
-    # collection the capture never saw ends the chain exactly where real's
-    # loader would stop without that collection installed.
+    # ansible.builtin./ansible.legacy. leaf, module routing and then action
+    # routing - real resolves the action handler first, and `yum:` only has
+    # an action-routing entry) and then every target collection's own
+    # plugin_routing redirect from the captured environment, until no entry
+    # matches (cycle-limited like real's own chase). A name with no redirect
+    # entry comes back unchanged; a collection the capture never saw ends
+    # the chain exactly where real's loader would stop without that
+    # collection installed.
     #
     # The name real reports in the task-args finalization error is the chain
     # END, not the first hop (issue #800: 'hetzner.hcloud.ssh_key', not the
@@ -369,18 +379,24 @@ module Krikri
     # real's loader makes: a bare name and an ansible.builtin./
     # ansible.legacy. leaf hop through ansible_builtin_runtime.yml, a
     # collection FQCN's leaf through the collection's own runtime.yml.
+    # Action routing is consulted when module routing has no entry: real's
+    # `resolved_fqcn` comes from the action loader, which resolves `yum:` to
+    # the dnf action plugin through the action-routing redirect (issue #3124).
     private def self.redirect_target(current : String) : String?
       parts = current.split('.')
       if parts.size == 1
-        builtin_module_redirect(current)
+        builtin_module_redirect(current) || builtin_action_redirect(current)
       elsif parts[0] == "ansible" && (parts[1] == "builtin" || parts[1] == "legacy")
         leaf = parts[2..].join('.')
-        leaf.empty? ? nil : builtin_module_redirect(leaf)
+        return nil if leaf.empty?
+        builtin_module_redirect(leaf) || builtin_action_redirect(leaf)
       else
         leaf = parts[2..].join('.')
         return nil if leaf.empty?
-        CollectionRuntimeData.collection("#{parts[0]}.#{parts[1]}")
-          .try(&.redirects["modules"]?.try(&.[leaf]?))
+        collection = CollectionRuntimeData.collection("#{parts[0]}.#{parts[1]}")
+        return nil unless collection
+        collection.redirects["modules"]?.try(&.[leaf]?) ||
+          collection.redirects["action"]?.try(&.[leaf]?)
       end
     end
 

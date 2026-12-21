@@ -252,6 +252,16 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.module_redirect_chain("authorized_key").must_equal("ansible.posix.authorized_key")
   end
 
+  it "follows the builtin-runtime action redirect when no module redirect exists" do
+    # ansible-core 2.21.6 has no modules/yum.py; yum resolves through the
+    # action routing to the dnf action plugin, so the task-args finalization
+    # error names ansible.builtin.dnf (issue #3124).
+    Krikri::CollectionIndex.builtin_action_redirect("yum").must_equal("ansible.builtin.dnf")
+    Krikri::CollectionIndex.module_redirect_chain("yum").must_equal("ansible.builtin.dnf")
+    Krikri::CollectionIndex.module_redirect_chain("ansible.builtin.yum").must_equal("ansible.builtin.dnf")
+    Krikri::CollectionIndex.module_redirect_chain("ansible.legacy.yum").must_equal("ansible.builtin.dnf")
+  end
+
   it "leaves a name with no redirect entry unchanged" do
     Krikri::CollectionIndex.module_redirect_chain("community.general.ufw").must_equal("community.general.ufw")
   end
