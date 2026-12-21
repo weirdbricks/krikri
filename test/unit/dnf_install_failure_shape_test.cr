@@ -1919,3 +1919,45 @@ describe "dnf existing unparseable local rpm - remote-rpm wrap (issue 3030)" do
     end
   end
 end
+
+# Issue #3160 (daixijun.php, Rocky 9): the role's `php_dependencies` lists
+# bison-devel twice and ansible's dnf module reports one failures entry per
+# requested spec in request order, duplicates kept - dnf's CLI only prints
+# each missing spec once. `package:`'s dnf failure path called the shared
+# parser without its request list and emitted the deduped fallback.
+describe "package: dnf duplicate requested specs in failures (issue 3160)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
+  it "keeps a duplicate requested spec at its request position" do
+    stdout = "No match for argument: re2c\n" \
+             "No match for argument: bison-devel\n" \
+             "No match for argument: libzip-devel\n" \
+             "No match for argument: openjpeg-devel\n" \
+             "No match for argument: libmcrypt-devel\n" \
+             "No match for argument: msgpack-devel\n" \
+             "All matches were filtered out by modular filtering for argument: mariadb-devel\n"
+    stderr = "Error: Unable to find a match: re2c bison-devel libzip-devel openjpeg-devel libmcrypt-devel msgpack-devel bison-devel mariadb-devel\n"
+
+    with_failing_dnf_shim(stdout, stderr) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "[\"re2c\", \"bison-devel\", \"libzip-devel\", \"openjpeg-devel\", \"libmcrypt-devel\", \"msgpack-devel\", \"bison-devel\", \"mariadb-devel\"]",
+         "state" => "present", "update_cache" => "yes", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      result["failures"].as_a.map(&.as_s).must_equal([
+        "No package re2c available.",
+        "No package bison-devel available.",
+        "No package libzip-devel available.",
+        "No package openjpeg-devel available.",
+        "No package libmcrypt-devel available.",
+        "No package msgpack-devel available.",
+        "No package bison-devel available.",
+        "mariadb-devel All matches were filtered out by modular filtering for argument: mariadb-devel",
+      ])
+      result["results"].as_a.must_equal([] of JSON::Any)
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+end

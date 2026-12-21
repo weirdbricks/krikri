@@ -1023,7 +1023,7 @@ module Krikri
              local_rpm_load_failure_result(output, local_files) ||
              download_failure_msg(output) || commandline_key_failure_msg(output) ||
              blanket_error_failure_msg(output) ||
-             parse_dnf_install_failures(probe[:stdout], probe[:stderr])
+             parse_dnf_install_failures(probe[:stdout], probe[:stderr], names)
         return {pending: true, failure: nil}
       end
       failure = dnf_depsolve_retry_failure(probe, names, gpg_opt) ||
@@ -1136,7 +1136,7 @@ module Krikri
       if scriptlet_failure = failed_transaction_result(install_result[:stdout], install_result[:stderr], install_result[:exit_code])
         return scriptlet_failure
       end
-      if failures = parse_dnf_install_failures(install_result[:stdout], install_result[:stderr])
+      if failures = parse_dnf_install_failures(install_result[:stdout], install_result[:stderr], names)
         # Ansible checks the unresolvable specs off into `failures` and
         # STILL depsolves the survivors, so this failure carries the
         # whole would-transaction in `results` - every dependency, in
@@ -1195,7 +1195,7 @@ module Krikri
     # msg. nil when nothing was stripped / nothing remains / the
     # survivors re-resolve clean - the caller keeps its canned shape.
     private def dnf_depsolve_retry_failure(install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), names : Array(String), gpg_opt : String) : PluginResult?
-      failures = parse_dnf_install_failures(install_result[:stdout], install_result[:stderr]) || return nil
+      failures = parse_dnf_install_failures(install_result[:stdout], install_result[:stderr], names) || return nil
       remaining = specs_without_missing(names, failures)
       return nil if remaining.empty? || remaining.size == names.size
       retry_pkg = remaining.map { |pkg| shell_single_quote(pkg) }.join(" ")

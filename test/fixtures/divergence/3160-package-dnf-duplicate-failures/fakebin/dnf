@@ -1,0 +1,23 @@
+#!/bin/sh
+case "$*" in
+  *" list "*|*" repoquery "*)
+    exit 1
+    ;;
+  *" makecache "*)
+    echo "Metadata cache created."
+    exit 0
+    ;;
+esac
+cat <<'KRIKRI_FAKE_DNF_STDOUT'
+No match for argument: re2c
+No match for argument: bison-devel
+No match for argument: libzip-devel
+No match for argument: openjpeg-devel
+No match for argument: libmcrypt-devel
+No match for argument: msgpack-devel
+All matches were filtered out by modular filtering for argument: mariadb-devel
+KRIKRI_FAKE_DNF_STDOUT
+cat <<'KRIKRI_FAKE_DNF_STDERR' >&2
+Error: Unable to find a match: re2c bison-devel libzip-devel openjpeg-devel libmcrypt-devel msgpack-devel bison-devel mariadb-devel
+KRIKRI_FAKE_DNF_STDERR
+exit 1

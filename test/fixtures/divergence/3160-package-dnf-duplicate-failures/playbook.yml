@@ -1,0 +1,28 @@
+---
+# #3160 - package: drops duplicate requested specs from dnf `failures`.
+# daixijun.php's "Install dependencies" task (tasks/prepare.yaml:32): the
+# task YAML is verbatim apart from `use: dnf` (the role's Rocky target picks
+# dnf from ansible_pkg_mgr, which no local run reproduces) and the role's
+# own `php_dependencies` default inlined. fakebin/fakelibs give both engines
+# the same dnf backend on the Debian spec host.
+- name: Install dependencies
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    php_dependencies:
+      - re2c
+      - bison-devel
+      - libzip-devel
+      - openjpeg-devel
+      - libmcrypt-devel
+      - msgpack-devel
+      - bison-devel
+      - mariadb-devel
+  tasks:
+    - name: Install dependencies
+      ansible.builtin.package:
+        name: "{{ php_dependencies }}"
+        state: present
+        update_cache: yes
+        use: dnf
