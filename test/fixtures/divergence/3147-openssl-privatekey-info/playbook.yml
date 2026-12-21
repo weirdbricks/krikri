@@ -1,0 +1,240 @@
+---
+# Full byte-to-byte audit of community.crypto.openssl_privatekey_info
+# (issue #3147): result fields and key order, DSA/ECC/Ed/RSA public and
+# private data, check_consistency across key types (including the
+# undetermined-key warnings), passphrase/return_private_key_data flags,
+# check mode, and the missing/directory/null/argument failure shapes.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: Create directory-path fixture
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/work/adir'
+        state: directory
+        mode: '0700'
+
+    - name: Decode fixed key material
+      ansible.builtin.copy:
+        content: "{{ lookup('file', playbook_dir ~ '/fixtures/' ~ item.src) | b64decode }}"
+        dest: '{{ playbook_dir }}/work/{{ item.dest }}'
+        mode: '0600'
+      loop:
+        - {src: 'rsa_pkcs1.b64', dest: 'rsa.pkcs1.pem'}
+        - {src: 'dsa1024.b64', dest: 'dsa1024.pem'}
+        - {src: 'ec.b64', dest: 'ec.pem'}
+        - {src: 'ed25519.b64', dest: 'ed25519.pem'}
+        - {src: 'ed448.b64', dest: 'ed448.pem'}
+        - {src: 'x25519.b64', dest: 'x25519.pem'}
+        - {src: 'x448.b64', dest: 'x448.pem'}
+        - {src: 'rsa_enc.b64', dest: 'rsa.enc.pem'}
+        - {src: 'ed25519_raw.b64', dest: 'ed25519.raw'}
+
+    - name: RSA info with private data
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+        return_private_key_data: true
+      register: r
+    - name: RSA info result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: DSA info with private data
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/dsa1024.pem'
+        return_private_key_data: true
+      register: r
+    - name: DSA info result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: DSA info without private data
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/dsa1024.pem'
+      register: r
+    - name: DSA public info result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: ECC info with private data
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/ec.pem'
+        return_private_key_data: true
+      register: r
+    - name: ECC info result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Ed25519 info with private data
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/ed25519.pem'
+        return_private_key_data: true
+      register: r
+    - name: Ed25519 info result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Consistency check DSA
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/dsa1024.pem'
+        check_consistency: true
+      register: r
+    - name: DSA consistency result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} consistent={{ r.key_is_consistent }} warnings={{ r.warnings|default([]) }} type={{ r.type }} pubkeys={{ r.public_data.keys()|list }}"
+
+    - name: Consistency check ECC
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/ec.pem'
+        check_consistency: true
+      register: r
+    - name: ECC consistency result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} consistent={{ r.key_is_consistent }} warnings={{ r.warnings|default([]) }} type={{ r.type }} pubkeys={{ r.public_data.keys()|list }}"
+
+    - name: Consistency check Ed25519
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/ed25519.pem'
+        check_consistency: true
+      register: r
+    - name: Ed25519 consistency result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} consistent={{ r.key_is_consistent }} warnings={{ r.warnings|default([]) }} type={{ r.type }}"
+
+    - name: Consistency check Ed448
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/ed448.pem'
+        check_consistency: true
+      register: r
+    - name: Ed448 consistency result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} consistent={{ r.key_is_consistent }} warnings={{ r.warnings|default([]) }} type={{ r.type }}"
+
+    - name: Consistency check X25519
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/x25519.pem'
+        check_consistency: true
+      register: r
+    - name: X25519 consistency result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} consistent={{ r.key_is_consistent }} warnings={{ r.warnings|default([]) }} type={{ r.type }}"
+
+    - name: Consistency check X448
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/x448.pem'
+        check_consistency: true
+      register: r
+    - name: X448 consistency result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} consistent={{ r.key_is_consistent }} warnings={{ r.warnings|default([]) }} type={{ r.type }}"
+
+    - name: Consistency check RSA
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+        check_consistency: true
+      register: r
+    - name: RSA consistency result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} consistent={{ r.key_is_consistent }} warnings={{ r.warnings|default([]) }} type={{ r.type }}"
+
+    - name: Encrypted key with passphrase
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/rsa.enc.pem'
+        passphrase: s3cret
+      register: r
+    - name: Encrypted key result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} type={{ r.type }} size={{ r.public_data.size }} fp_sha256={{ r.public_key_fingerprints.sha256 }}"
+
+    - name: Content input in check mode
+      community.crypto.openssl_privatekey_info:
+        content: "{{ lookup('file', playbook_dir ~ '/work/rsa.pkcs1.pem') }}"
+      check_mode: true
+      register: r
+    - name: Content check-mode result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} type={{ r.type }} size={{ r.public_data.size }} changed={{ r.changed }}"
+
+    - name: Missing private key file
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/absent.pem'
+      register: r
+      ignore_errors: true
+    - name: Missing file result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Directory as private key path
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/adir'
+      register: r
+      ignore_errors: true
+    - name: Directory result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Empty passphrase on encrypted key
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/rsa.enc.pem'
+        passphrase: ''
+      register: r
+      ignore_errors: true
+    - name: Empty passphrase encrypted result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Empty passphrase on plain key
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+        passphrase: ''
+      register: r
+      ignore_errors: true
+    - name: Empty passphrase plain result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Null path
+      community.crypto.openssl_privatekey_info:
+        path: ~
+      register: r
+      ignore_errors: true
+    - name: Null path result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Null content
+      community.crypto.openssl_privatekey_info:
+        content: ~
+      register: r
+      ignore_errors: true
+    - name: Null content result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Tilde path expansion
+      community.crypto.openssl_privatekey_info:
+        path: '~/absent-tilde.key'
+      register: r
+      ignore_errors: true
+    - name: Tilde result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Both path and content
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+        content: "{{ lookup('file', playbook_dir ~ '/work/rsa.pkcs1.pem') }}"
+      register: r
+      ignore_errors: true
+    - name: Both result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Invalid bool option
+      community.crypto.openssl_privatekey_info:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+        return_private_key_data: maybe
+      register: r
+      ignore_errors: true
+    - name: Invalid bool result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"

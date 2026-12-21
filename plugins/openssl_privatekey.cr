@@ -2,6 +2,7 @@
 
 require "json"
 require "openssl"
+require "base64"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/openssl_pkey"
 require "../src/krikri/plugin_helpers/python_lib_gate"
@@ -41,6 +42,7 @@ module Krikri
   # return_content, owner/group/mode, check_mode. select_crypto_backend
   # is accepted and ignored (there is only one backend here).
   class OpensslPrivatekeyPlugin < BasePlugin
+    include PluginHelpers::FileAttrs
     Pkey      = PluginHelpers::Pkey
     NID_RSA   = PluginHelpers::Pkey::NID_RSA
     NID_DSA   = PluginHelpers::Pkey::NID_DSA
@@ -87,7 +89,7 @@ module Krikri
     # (PrivateKeyModule#__init__ -> set_existing).
     @before_info : JSON::Any?
 
-    def execute : PluginResult
+    def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       path = @params["path"]?
       return failure("state is present but all of the following are missing: path") unless path
 
@@ -95,20 +97,28 @@ module Krikri
       state = @params["state"]? || "present"
       check_mode = true?(@params["_ansible_check_mode"]?)
 
-      if state == "absent"
-        # Real validates the args, checks the directory and builds the
-        # backend (community.crypto's cryptography gate) before dispatching
-        # on state, so state=absent needs the library too.
-        if gate = cryptography_gate_failure
-          return gate
-        end
-        return remove(path, check_mode)
-      end
-
       type = @params["type"]? || "RSA"
       size = (@params["size"]? || "4096").to_i
       curve = @params["curve"]?
-      passphrase = @params["passphrase"]?
+
+      # main() checks the destination directory and selects the backend
+      # (the cryptography gate) before dispatching on state, so state=absent
+      # hits both too.
+      base_dir = File.dirname(path)
+      unless Dir.exists?(base_dir)
+        return PluginResult.new(changed: false, failed: true,
+          msg: "The directory #{base_dir} does not exist or the file is not a directory",
+          name: base_dir)
+      end
+      if gate = cryptography_gate_failure
+        return gate
+      end
+
+      if state == "absent"
+        return remove(path, check_mode, type, size, curve)
+      end
+
+      passphrase = explicit_null_param?("passphrase") ? nil : @params["passphrase"]?
       cipher = @params["cipher"]? || "auto"
       format = @params["format"]? || "auto_ignore"
       format_mismatch = @params["format_mismatch"]? || "regenerate"
@@ -119,32 +129,29 @@ module Krikri
         format_mismatch, regenerate, force)
     end
 
-    private def handle_present(path : String, type : String, size : Int32, curve : String?,
+    private def handle_present(path : String, type : String, size : Int32, curve : String?, # ameba:disable Metrics/CyclomaticComplexity
                                passphrase : String?, cipher : String, format : String,
                                format_mismatch : String, regenerate : String, force : Bool) : PluginResult
       if error = curve_failure(type, curve)
         return error
       end
 
-      base_dir = File.dirname(path)
-      unless Dir.exists?(base_dir)
-        # The real module's pre-generation isdir check fail_json's with
-        # name=base_dir beside the msg (openssl_privatekey.py), so the
-        # failure JSON carries a "name" key too - dhach.acme_letsencrypt's
-        # --check run dies here on /etc/letsencrypt, which the role's
-        # file: state=directory task only simulates in check mode.
-        return PluginResult.new(changed: false, failed: true,
-          msg: "The directory #{base_dir} does not exist or the file is not a directory",
-          name: base_dir)
+      if File.directory?(path)
+        return failure("Error while loading #{path} - [Errno 21] Is a directory: '#{path}'")
       end
-
-      # Real's select_backend runs here, after the directory check and before
-      # any key handling, and refuses a target whose Python lacks
-      # `cryptography` (or has < 3.3) - the library only its backend needs.
-      if gate = cryptography_gate_failure
-        return gate
+      if File.exists?(path)
+        begin
+          File.open(path, "rb") { |_file| }
+        rescue ex : IO::Error
+          detail =
+            if errno = ex.os_error
+              "[Errno #{errno.value}] #{errno.message}: '#{path}'"
+            else
+              ex.message || "Unknown error"
+            end
+          return failure("Error while loading #{path} - #{detail}")
+        end
       end
-
       existing = File.exists?(path)
       @before_info = key_info_file(path)
       # Mirrors PrivateKeyBackend#needs_regeneration exactly, including
@@ -168,9 +175,16 @@ module Krikri
 
       # No regeneration needed - owner/group/mode drift is still a real
       # change, exactly as the Ansible module reports it (it runs the file
-      # attribute step unconditionally).
-      changed = apply_attrs(path, default_mode: true)
-      result(changed, path, type, size, curve, nil)
+      # attribute step unconditionally). In check mode the drift is only
+      # reported, never applied (real's set_fs_attributes_if_different).
+      begin
+        changed, failure = apply_attrs_status(path, default_mode: true,
+          check_mode: true?(@params["_ansible_check_mode"]?))
+        return failure if failure
+        result(changed, path, type, size, curve, nil)
+      rescue ex : OwnerLookupFailure
+        file_attr_lookup_failure(path, ex)
+      end
     end
 
     # community.crypto's assert_required_cryptography_version, joined with
@@ -225,8 +239,24 @@ module Krikri
 
     private def write_key(regen : Bool, convert : Bool, path : String, type : String, size : Int32, # ameba:disable Metrics/CyclomaticComplexity
                           curve : String?, passphrase : String?, cipher : String, format : String) : PluginResult
-      return result(true, path, type, size, curve, nil) if true?(@params["_ansible_check_mode"]?)
+      check_mode = true?(@params["_ansible_check_mode"]?)
+      if check_mode
+        # Real generate() skips both the write and its post-write attribute
+        # step in check mode; when the destination already exists the
+        # file-attribute pass still validates/reports through
+        # set_fs_attributes_if_different.
+        if File.exists?(path) && File.file?(path)
+          begin
+            _, failure = apply_attrs_status(path, default_mode: true, check_mode: true)
+            return failure if failure
+          rescue ex : OwnerLookupFailure
+            return file_attr_lookup_failure(path, ex)
+          end
+        end
+        return result(true, path, type, size, curve, nil)
+      end
 
+      backup_file = backup(path)
       if regen
         # The cryptography library's own generate-time ValueErrors - Ansible's
         # module body doesn't catch them, so the msg carries the full
@@ -239,23 +269,67 @@ module Krikri
       # Real serializes AFTER generating; a non-"auto" cipher with a
       # passphrase fails there with this exact fail_json msg (bare, no
       # chain prefix).
-      if (passphrase && !passphrase.empty?) && !cipher.empty? && cipher != "auto"
+      encrypt = !cipher.empty? && passphrase && !passphrase.empty?
+      if encrypt && cipher != "auto"
         return failure("Cryptography backend can only use \"auto\" for cipher option.")
       end
+      effective_passphrase = cipher.empty? ? nil : passphrase
+      if error = serialization_error(type, format, effective_passphrase)
+        return failure(error)
+      end
 
-      backup_file = backup(path)
-      error = regen ? generate(path, type, size, curve, passphrase, format) : convert_format(path, type, passphrase, format)
+      # Real write_file applies the destination's file attributes once before
+      # atomically moving the new bytes into place (an unwritable mode or
+      # missing owner fails before the existing key is replaced).
+      begin
+        if File.exists?(path) && File.file?(path)
+          _, failure = apply_attrs_status(path, default_mode: true, check_mode: false)
+          return failure if failure
+        end
+      rescue ex : OwnerLookupFailure
+        return file_attr_lookup_failure(path, ex)
+      end
+
+      error = regen ? generate(path, type, size, curve, effective_passphrase, format) : convert_format(path, type, effective_passphrase, format)
       # module.warn rides in the result, so the deprecated-curve warning
       # Ansible emits at generate_private_key time shows on the failure
       # result too (fail_json includes the collected warnings).
       if warning = curve_warning(regen ? curve : nil, type)
         return attach_warning(failure(error), warning) if error
+        begin
+          _, failure = apply_attrs_status(path, default_mode: true, check_mode: false)
+          return attach_warning(failure, warning) if failure
+        rescue ex : OwnerLookupFailure
+          return attach_warning(file_attr_lookup_failure(path, ex), warning)
+        end
         return attach_warning(result(true, path, type, size, curve, backup_file), warning)
       end
       return failure(error) if error
-
-      apply_attrs(path, default_mode: true)
+      begin
+        _, failure = apply_attrs_status(path, default_mode: true, check_mode: false)
+        return failure if failure
+      rescue ex : OwnerLookupFailure
+        return file_attr_lookup_failure(path, ex)
+      end
       result(true, path, type, size, curve, backup_file)
+    end
+
+    # cryptography's ValueErrors for key/format combinations it cannot
+    # serialize (the module maps them to this fail_json message).
+    private def serialization_error(type : String, format : String, passphrase : String?) : String?
+      effective = effective_format(type, format)
+      if effective == "raw"
+        unless EDWARDS_TYPES.includes?(type)
+          return "Cryptography backend cannot serialize the private key in the required format \"#{format}\""
+        end
+        if passphrase && !passphrase.empty?
+          return "Cryptography backend cannot serialize the private key in the required format \"#{format}\""
+        end
+      end
+      if format == "pkcs1" && EDWARDS_TYPES.includes?(type)
+        return "Cryptography backend cannot serialize the private key in the required format \"#{format}\""
+      end
+      nil
     end
 
     # The Ansible module's curve table marks these deprecated and warns at
@@ -305,25 +379,38 @@ module Krikri
     private def result(changed : Bool, path : String, type : String, size : Int32,
                        curve : String?, backup_file : String?) : PluginResult
       extra = {} of String => JSON::Any
-      extra["filename"] = JSON::Any.new(path)
-      extra["size"] = JSON::Any.new(size.to_i64)
       extra["type"] = JSON::Any.new(type)
+      extra["size"] = JSON::Any.new(size.to_i64)
+      fp = fingerprints(path, type)
+      extra["fingerprint"] = fp || JSON::Any.new(nil)
       extra["curve"] = JSON::Any.new(curve) if type == "ECC" && curve
-      extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
-      if fp = fingerprints(path)
-        extra["fingerprint"] = JSON::Any.new(fp)
-      end
-      if true?(@params["return_content"]?) && File.exists?(path)
-        extra["privatekey"] = JSON::Any.new(File.read(path))
+      if true?(@params["return_content"]?)
+        extra["privatekey"] = privatekey_content(path)
       end
       extra["diff"] = key_diff(path)
+      extra["filename"] = JSON::Any.new(path)
+      extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
 
       res = PluginResult.new(changed: changed, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
       extra.each { |k, v| res.extra[k] = v }
       res
     end
 
-    private def remove(path : String, check_mode : Bool) : PluginResult
+    # dump(include_key=True)'s privatekey field: the file's text, or its
+    # Base64 form for bare raw key bytes, or None when no key bytes exist
+    # (state=absent / check-mode create).
+    private def privatekey_content(path : String) : JSON::Any
+      return JSON::Any.new(nil) unless File.file?(path)
+      if raw_file?(path)
+        JSON::Any.new(Base64.strict_encode(read_bytes(path)))
+      else
+        JSON::Any.new(File.read(path))
+      end
+    rescue
+      JSON::Any.new(nil)
+    end
+
+    private def remove(path : String, check_mode : Bool, type : String, size : Int32, curve : String?) : PluginResult
       exists = File.exists?(path)
       backup_file = nil
       if exists && !check_mode
@@ -331,15 +418,25 @@ module Krikri
         File.delete(path)
       end
 
-      res = PluginResult.new(changed: exists, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
-      res.extra["filename"] = JSON::Any.new(path)
-      res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
+      extra = {} of String => JSON::Any
+      extra["type"] = JSON::Any.new(type)
+      extra["size"] = JSON::Any.new(size.to_i64)
+      extra["fingerprint"] = JSON::Any.new(nil)
+      extra["curve"] = JSON::Any.new(curve) if type == "ECC" && curve
+      if true?(@params["return_content"]?)
+        extra["privatekey"] = JSON::Any.new(nil)
+      end
       # remove() drops the existing bytes first (set_existing(None)), so both
       # sides are the empty dict and the callback prints nothing.
-      res.extra["diff"] = JSON::Any.new({
+      extra["diff"] = JSON::Any.new({
         "before" => empty_key_info,
         "after"  => empty_key_info,
       })
+      extra["filename"] = JSON::Any.new(path)
+      extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
+
+      res = PluginResult.new(changed: exists, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
+      extra.each { |k, v| res.extra[k] = v }
       res
     end
 
@@ -359,14 +456,22 @@ module Krikri
     # `cryptography` raises "Password was given but private key is not
     # encrypted"), not a harmless extra.
     private def passphrase_ok?(path : String, passphrase : String?) : Bool
-      # Raw key material is never encrypted (the format has nowhere to
-      # put the encryption metadata), so "no passphrase wanted" is the
-      # only passing combination.
-      return passphrase.nil? || passphrase.empty? if raw_file?(path)
+      # Python's None vs "": only None is "no passphrase given"; an empty
+      # string is a password and mismatches an unencrypted key.
+      if raw_file?(path)
+        pkey = Pkey.raw_private(read_bytes(path), @params["type"]? || "RSA")
+        return false unless pkey
+        Pkey.free_pkey(pkey)
+        return passphrase.nil?
+      end
 
       enc = encrypted?(path)
-      return false if enc && (passphrase.nil? || passphrase.empty?)
-      return false if !enc && passphrase && !passphrase.empty?
+      return false if enc && passphrase.nil?
+      return false if !enc && !passphrase.nil?
+      # cryptography raises TypeError for an empty password on a key with
+      # encryption too ("Password was not given..." style), which the
+      # module treats as a mismatch.
+      return false if passphrase && passphrase.empty?
       read_key(path, passphrase) != nil
     end
 
@@ -484,7 +589,15 @@ module Krikri
     # truncates, it does not re-create), so the key is never briefly
     # world-readable.
     private def secure_tempfile(near : String, prefix : String) : String
-      path = File.tempname(prefix, dir: File.dirname(near))
+      # An empty destination (explicit YAML null path) has no directory;
+      # Ansible's write_file stages in the system tempdir and then fails
+      # replacing the cwd, so mirror that temp placement.
+      path =
+        if near.empty?
+          File.tempname(".ansible_tmp")
+        else
+          File.tempname(prefix, dir: File.dirname(near))
+        end
       File.write(path, "")
       File.chmod(path, 0o600)
       path
@@ -504,6 +617,9 @@ module Krikri
         end
         File.rename(tmp, path)
         nil
+      rescue ex : File::Error
+        raise ex unless path.empty?
+        "Error while writing result: Could not replace '#{Dir.current}' with b'#{tmp}'."
       ensure
         File.delete(tmp) if File.exists?(tmp)
         Pkey.free_pkey(pkey)
@@ -549,7 +665,12 @@ module Krikri
 
     private def convert_format(path : String, type : String, passphrase : String?,
                                format : String) : String?
-      pkey = read_key(path, passphrase)
+      pkey =
+        if raw_file?(path)
+          Pkey.raw_private(read_bytes(path), type)
+        else
+          read_key(path, passphrase)
+        end
       return "Unable to read the key. The key is protected with a another passphrase / no passphrase or broken." unless pkey
       tmp = secure_tempfile(path, "privatekey-out")
       begin
@@ -558,6 +679,9 @@ module Krikri
         end
         File.rename(tmp, path)
         nil
+      rescue ex : File::Error
+        raise ex unless path.empty?
+        "Error while writing result: Could not replace '#{Dir.current}' with b'#{tmp}'."
       ensure
         File.delete(tmp) if File.exists?(tmp)
         Pkey.free_pkey(pkey)
@@ -626,6 +750,14 @@ module Krikri
       JSON::Any.new(info)
     end
 
+    private def colon_digest(data : Bytes, algorithm : String) : String?
+      digest = OpenSSL::Digest.new(algorithm)
+      digest.update(data)
+      digest.final.to_slice.map(&.to_s(16).rjust(2, '0')).join(":")
+    rescue
+      nil
+    end
+
     # The key's numeric components only exist as openssl's `-text` output
     # (the same walk openssl_privatekey_info does); the key bytes go in on
     # stdin, so no copy of the key material is ever staged on disk for it.
@@ -650,84 +782,105 @@ module Krikri
     # The Ansible module fingerprints the PUBLIC key's DER
     # (SubjectPublicKeyInfo), colon-separated lowercase hex, over every
     # hashlib algorithm it can - verified: sha256 here equals the
-    # module's own `fingerprint.sha256` for the same key.
-    private def fingerprints(path : String) : Hash(String, JSON::Any)?
-      return nil unless File.exists?(path)
-      # No public key can be derived from bare raw bytes without knowing
-      # the algorithm; the Ansible module returns no fingerprint here either.
-      return nil if raw_file?(path)
-
-      loaded = read_key(path, @params["passphrase"]?)
+    # module's own `fingerprint.sha256` for the same key. The dict is the
+    # same Python-set order X509CertInfo.fingerprints reproduces.
+    private def fingerprints(path : String, type : String) : JSON::Any?
+      return nil unless File.file?(path)
+      loaded =
+        if raw_file?(path)
+          Pkey.raw_private(read_bytes(path), type)
+        else
+          read_key(path, @params["passphrase"]?)
+        end
       return nil unless loaded
-      der = Pkey.public_der(loaded)
-      Pkey.free_pkey(loaded)
-      return nil unless der
-
-      result = {} of String => JSON::Any
-      {
-        "md5"      => "MD5",
-        "sha1"     => "SHA1",
-        "sha224"   => "SHA224",
-        "sha256"   => "SHA256",
-        "sha384"   => "SHA384",
-        "sha512"   => "SHA512",
-        "sha3_224" => "SHA3-224",
-        "sha3_256" => "SHA3-256",
-        "sha3_384" => "SHA3-384",
-        "sha3_512" => "SHA3-512",
-        "blake2b"  => "BLAKE2b512",
-        "blake2s"  => "BLAKE2s256",
-      }.each do |name, algorithm|
-        if hex = colon_digest(der, algorithm)
-          result[name] = JSON::Any.new(hex)
-        end
+      begin
+        der = Pkey.public_der(loaded)
+        return nil unless der
+        X509CertInfo.fingerprints_any(der)
+      ensure
+        Pkey.free_pkey(loaded)
       end
-
-      # The two XOFs have no fixed digest size, so `OpenSSL::Digest`
-      # cannot produce them; Python's hashlib is asked for 32 bytes of
-      # output, which `openssl dgst -xoflen 32` reproduces byte for byte
-      # (verified against the Ansible module's own shake_128/shake_256).
-      # Silently skipped where the CLI is absent or too old to know
-      # -xoflen rather than failing the task over a reporting field.
-      {"shake_128" => "shake128", "shake_256" => "shake256"}.each do |name, algorithm|
-        if hex = shake_digest(der, algorithm)
-          result[name] = JSON::Any.new(hex)
-        end
-      end
-
-      result.empty? ? nil : result
-    end
-
-    private def shake_digest(data : Bytes, algorithm : String) : String?
-      stdout_io = IO::Memory.new
-      err = IO::Memory.new
-      status = Process.run("openssl", ["dgst", "-#{algorithm}", "-xoflen", "32", "-c"],
-        input: IO::Memory.new(data), output: stdout_io, error: err)
-      return nil unless status.success?
-      stdout_io.to_s.split("= ").last?.try(&.strip)
     rescue
       nil
     end
 
-    private def colon_digest(data : Bytes, algorithm : String) : String?
-      digest = OpenSSL::Digest.new(algorithm)
-      digest.update(data)
-      digest.final.to_slice.map(&.to_s(16).rjust(2, '0')).join(":")
-    rescue
-      nil
+    # Raw key material is binary; read it without decoding to UTF-8.
+    private def read_bytes(path : String) : Bytes
+      buf = Bytes.new(File.size(path))
+      File.open(path, "rb") { |file| file.read_fully(buf) }
+      buf
     end
 
-    private def apply_attrs(path : String, default_mode : Bool = false) : Bool
-      return false unless File.exists?(path)
-      before = File.info(path).permissions.value
-      mode = @params["mode"]?
+    # basic.py's set_fs_attributes_if_different: owner, then group, then
+    # mode (numeric or symbolic, with the module's own invalid-mode
+    # fail_json shape). In check mode nothing is mutated; only the
+    # would-change verdict is returned.
+    private def apply_attrs_status(path : String, default_mode : Bool, check_mode : Bool) : {Bool, PluginResult?} # ameba:disable Metrics/CyclomaticComplexity
+      return {false, nil} unless File.file?(path)
+      before = File.info(path)
+      owner = file_attr_param("owner")
+      group = file_attr_param("group")
+      uid = owner ? resolve_owner_uid(owner) : -1
+      gid = group ? resolve_group_gid(group) : -1
+      mode = file_attr_param("mode")
       # "It will have 0600 mode if mode is not explicitly set" - the
       # module's own documented default for this file, not the umask.
       mode = "0600" if mode.nil? && default_mode
-      apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, mode)
-      File.info(path).permissions.value != before
-    rescue
-      false
+      numeric = mode && mode.matches?(/\A0?[0-7]{1,4}\z/) ? mode.to_i(8) : nil
+      current_bits = before.permissions.value.to_i & 0o7777
+
+      if mode && numeric.nil?
+        if clause = invalid_symbolic_clause(mode)
+          return {false, invalid_mode_failure(path, clause)}
+        end
+      end
+      target_bits = mode ? (numeric || resolve_symbolic_mode(current_bits, mode)) : nil
+
+      if check_mode
+        changed = false
+        changed = true if uid != -1 && before.owner_id.to_i != uid
+        changed = true if gid != -1 && before.group_id.to_i != gid
+        changed = true if target_bits && current_bits != target_bits
+        return {changed, nil}
+      end
+
+      if uid != -1 && before.owner_id.to_i != uid
+        if failure = chown(path, uid)
+          return {false, failure}
+        end
+      end
+      if gid != -1 && before.group_id.to_i != gid
+        if failure = chgrp(path, gid)
+          return {false, failure}
+        end
+      end
+      if target_bits && current_bits != target_bits
+        chmod(path, target_bits)
+      end
+      after = File.info(path)
+      {before.owner_id != after.owner_id || before.group_id != after.group_id ||
+        before.permissions != after.permissions, nil}
+    rescue File::Error
+      {false, nil}
+    end
+
+    private def invalid_symbolic_clause(mode : String) : String?
+      mode.split(',').each do |clause|
+        sections = clause.split(/[+=-]/, remove_empty: true)
+        users = sections.shift? || ""
+        users = "ugo" if users.empty? || users == "a"
+        return clause unless users.matches?(/\A[ugo]+\z/)
+        sections.each { |perms| return clause unless perms.matches?(/\A[rwxXstugo]*\z/) }
+      end
+      nil
+    end
+
+    private def invalid_mode_failure(path : String, clause : String) : PluginResult
+      result = PluginResult.new(changed: false, failed: true,
+        msg: "mode must be in octal or symbolic form", path: path)
+      result.extra["details"] = JSON::Any.new("bad symbolic permission for mode: #{clause}")
+      add_path_info(result, path)
+      result
     end
 
     # Ansible's backup_local: "<path>.<pid>.<YYYY-MM-DD@HH:MM:SS>~"

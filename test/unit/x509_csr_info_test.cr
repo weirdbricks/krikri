@@ -92,4 +92,20 @@ describe Krikri::X509CertInfo do
   Minitest.after_run do
     FileUtils.rm_r(FIXTURE) if Dir.exists?(FIXTURE)
   end
+  it "reproduces the loader's PEM/DER/ASN.1 error texts" do
+    Krikri::X509CertInfo.csr_load_error("not a csr").must_equal(
+      "#{Krikri::X509CertInfo::PEM_LOAD_HEADER} MalformedFraming")
+    Krikri::X509CertInfo.csr_load_error(
+      "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n").must_equal(
+      "Valid PEM but no BEGIN CERTIFICATE REQUEST/END CERTIFICATE REQUEST delimiters. Are you sure this is a CSR?")
+    mismatched = "-----BEGIN CERTIFICATE REQUEST-----\nAAAA\n-----END CERTIFICATE-----\n"
+    Krikri::X509CertInfo.csr_load_error(mismatched).must_equal(
+      "#{Krikri::X509CertInfo::PEM_LOAD_HEADER} MismatchedTags(\"CERTIFICATE REQUEST\", \"CERTIFICATE\")")
+    bad_b64 = "-----BEGIN CERTIFICATE REQUEST-----\n!!!!\n-----END CERTIFICATE REQUEST-----\n"
+    Krikri::X509CertInfo.csr_load_error(bad_b64).must_equal(
+      "#{Krikri::X509CertInfo::PEM_LOAD_HEADER} InvalidData(InvalidByte(0, 33))")
+    empty_seq = "-----BEGIN CERTIFICATE REQUEST-----\nMAA=\n-----END CERTIFICATE REQUEST-----\n"
+    Krikri::X509CertInfo.csr_load_error(empty_seq).must_equal(
+      "error parsing asn1 value: ParseError { kind: ShortData { needed: 1 }, location: [\"Csr::csr_info\"] }")
+  end
 end

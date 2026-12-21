@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "file_utils"
+require "base64"
 require "../../src/krikri/plugin_helpers/python_lib_gate"
 
 # community.crypto.openssl_privatekey. Every expectation here was
@@ -422,5 +423,165 @@ describe "openssl_privatekey plugin" do
     after = result["diff"].as_h["after"].as_h
     after.size.must_equal(2)
     after["can_parse_key"].as_bool.must_equal(false)
+  end
+  it "returns the full present-result shape for state=absent" do
+    path = key_path("absent-shape.key")
+    seed_key(path, {"size" => "2048"})
+
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "state" => "absent", "return_content" => "true"})
+
+    result.as_h.keys.must_equal(%w[type size fingerprint privatekey diff filename changed])
+    result["type"].as_s.must_equal("RSA")
+    result["size"].as_i.must_equal(4096)
+    result["fingerprint"].raw.must_be_nil
+    result["privatekey"].raw.must_be_nil
+    result["diff"].as_h["before"].as_h.empty?.must_equal(true)
+    result["diff"].as_h["after"].as_h.empty?.must_equal(true)
+  end
+
+  it "reports the null privatekey for a check-mode create with return_content" do
+    path = key_path("check-content.key")
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "size" => "2048", "return_content" => "true",
+       "_ansible_check_mode" => "true"})
+
+    result["changed"].as_bool.must_equal(true)
+    result["privatekey"].raw.must_be_nil
+    result["fingerprint"].raw.must_be_nil
+    File.exists?(path).must_equal(false)
+  end
+
+  it "fingerprints raw Ed25519 keys and returns their content Base64-encoded" do
+    path = key_path("raw-content.key")
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "type" => "Ed25519", "format" => "raw", "return_content" => "true"})
+
+    result["changed"].as_bool.must_equal(true)
+    result["fingerprint"].as_h["sha256"].as_s.must_match(/^(..:){31}..$/)
+    encoded = result["privatekey"].as_s
+    encoded.size.must_equal(44)
+    Base64.decode(encoded).size.must_equal(32)
+
+    rerun = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "type" => "Ed25519", "format" => "raw", "return_content" => "true"})
+    rerun["changed"].as_bool.must_equal(false)
+    rerun["fingerprint"].as_h["sha256"].as_s.must_equal(result["fingerprint"].as_h["sha256"].as_s)
+    rerun["privatekey"].as_s.must_equal(encoded)
+  end
+
+  it "reports unsupported serialization formats with the module's message" do
+    ed = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => key_path("fail-ed-pkcs1.key"), "type" => "Ed25519", "format" => "pkcs1"})
+    ed["failed"].as_bool.must_equal(true)
+    ed["msg"].as_s.must_equal(
+      "Cryptography backend cannot serialize the private key in the required format \"pkcs1\"")
+
+    raw = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => key_path("fail-rsa-raw.key"), "size" => "1024", "format" => "raw"})
+    raw["failed"].as_bool.must_equal(true)
+    raw["msg"].as_s.must_equal(
+      "Cryptography backend cannot serialize the private key in the required format \"raw\"")
+
+    encrypted_raw = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => key_path("fail-ed-raw-enc.key"), "type" => "Ed25519",
+       "format" => "raw", "passphrase" => "secret"})
+    encrypted_raw["failed"].as_bool.must_equal(true)
+    encrypted_raw["msg"].as_s.must_equal(
+      "Cryptography backend cannot serialize the private key in the required format \"raw\"")
+  end
+
+  it "reports but does not apply mode drift in check mode" do
+    path = key_path("check-chmod.key")
+    seed_key(path, {"size" => "2048"})
+    File.chmod(path, 0o640)
+
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "size" => "2048", "mode" => "0600",
+       "_ansible_check_mode" => "true"})
+
+    result["changed"].as_bool.must_equal(true)
+    File.info(path).permissions.value.must_equal(0o640)
+  end
+
+  it "fails for a directory destination with load_file_if_exists wording" do
+    dir = PluginSpecHelper.tmp_path("adir")
+    Dir.mkdir_p(dir)
+    result = PluginSpecHelper.run("openssl_privatekey", {"path" => dir, "size" => "1024"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Error while loading #{dir} - [Errno 21] Is a directory: '#{dir}'")
+  end
+
+  it "fails with the invalid symbolic mode result shape" do
+    path = key_path("bad-mode.key")
+    seed_key(path, {"size" => "2048"})
+
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "size" => "2048", "mode" => "bogus"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("mode must be in octal or symbolic form")
+    result["details"].as_s.must_equal("bad symbolic permission for mode: bogus")
+    result["path"].as_s.must_equal(path)
+    result["state"].as_s.must_equal("file")
+  end
+
+  it "treats an empty passphrase as a mismatch and a null passphrase as absent" do
+    path = key_path("null-pass.key")
+    seed_key(path, {"size" => "2048"})
+    File.chmod(path, 0o600)
+
+    empty = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "size" => "2048", "passphrase" => "", "regenerate" => "fail"})
+    empty["failed"].as_bool.must_equal(true)
+    expect(str_starts_with?(empty["msg"].as_s, "Unable to read the key.")).must_equal(true)
+
+    null_pass = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "size" => "2048", "passphrase" => Krikri::NONE_SENTINEL,
+       "regenerate" => "fail"})
+    falsey?(null_pass["failed"]?.try(&.as_bool)).must_equal(true)
+    null_pass["changed"].as_bool.must_equal(false)
+  end
+
+  it "generates DSA keys and reports DSA diff public facts" do
+    path = key_path("dsa.key")
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "type" => "DSA", "size" => "1024"})
+
+    result["changed"].as_bool.must_equal(true)
+    result["type"].as_s.must_equal("DSA")
+    result["size"].as_i.must_equal(1024)
+    after = result["diff"].as_h["after"].as_h
+    after["type"].as_s.must_equal("DSA")
+    after["public_data"].as_h.keys.must_equal(%w[size p q g y])
+
+    rerun = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "type" => "DSA", "size" => "1024"})
+    rerun["changed"].as_bool.must_equal(false)
+  end
+
+  it "reports an absent key in a missing directory with name" do
+    path = PluginSpecHelper.tmp_path("missing-absent-dir", "x.key")
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "state" => "absent"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "The directory #{File.dirname(path)} does not exist or the file is not a directory")
+    result["name"].as_s.must_equal(File.dirname(path))
+  end
+
+  it "fails an unresolvable owner lookup in check mode on an existing file" do
+    path = key_path("check-bad-owner.key")
+    seed_key(path, {"size" => "2048"})
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "size" => "2048", "owner" => "no_such_user_xyz",
+       "_ansible_check_mode" => "true"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chown failed: failed to look up user no_such_user_xyz")
+    result["path"].as_s.must_equal(path)
   end
 end

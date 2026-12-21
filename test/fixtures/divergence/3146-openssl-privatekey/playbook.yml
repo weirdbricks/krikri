@@ -1,0 +1,284 @@
+---
+# Full byte-to-byte audit of community.crypto.openssl_privatekey (issue #3146):
+# result fields and key order for present/absent/check-mode/format-conversion,
+# raw-key fingerprints and Base64 return_content, file-attribute/check-mode
+# behavior, argument validation, and the failure shapes of format, size,
+# passphrase and path errors. Fixed key material is committed Base64-encoded
+# and decoded into the scratch tree so every fingerprint/diff is deterministic.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: Create work and directory-path fixtures
+      ansible.builtin.file:
+        path: '{{ item }}'
+        state: directory
+        mode: '0700'
+      loop:
+        - '{{ playbook_dir }}/work'
+        - '{{ playbook_dir }}/work/adir'
+
+    - name: Decode fixed key material
+      ansible.builtin.copy:
+        content: "{{ lookup('file', playbook_dir ~ '/fixtures/' ~ item.src) | b64decode }}"
+        dest: '{{ playbook_dir }}/work/{{ item.dest }}'
+        mode: '0600'
+      loop:
+        - {src: 'rsa_pkcs1.b64', dest: 'rsa.pkcs1.pem'}
+        - {src: 'rsa_pkcs8.b64', dest: 'rsa.pkcs8.pem'}
+        - {src: 'ec.b64', dest: 'ec.pem'}
+        - {src: 'dsa1024.b64', dest: 'dsa1024.pem'}
+        - {src: 'ed25519.b64', dest: 'ed25519.pem'}
+        - {src: 'ed25519_raw.b64', dest: 'ed25519.raw'}
+        - {src: 'rsa_enc.b64', dest: 'rsa.enc.pem'}
+
+    - name: Idempotent RSA key
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+        size: 2048
+      register: r
+    - name: Idempotent RSA result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Idempotent ECC key
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/ec.pem'
+        type: ECC
+        curve: secp256r1
+      register: r
+    - name: Idempotent ECC result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Idempotent DSA key
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/dsa1024.pem'
+        type: DSA
+        size: 1024
+      register: r
+    - name: Idempotent DSA result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Idempotent Ed25519 key
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/ed25519.pem'
+        type: Ed25519
+        size: 1234
+      register: r
+    - name: Idempotent Ed25519 result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Raw Ed25519 key with return_content
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/ed25519.raw'
+        type: Ed25519
+        format: raw
+        return_content: true
+      register: r
+    - name: Raw Ed25519 result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Regenerate-size mismatch refused
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+        size: 3072
+        regenerate: fail
+      register: r
+      ignore_errors: true
+    - name: Size mismatch result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Wrong passphrase refused
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/rsa.enc.pem'
+        passphrase: wrong
+        size: 2048
+        regenerate: fail
+      register: r
+      ignore_errors: true
+    - name: Wrong passphrase result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Unsupported format for Ed25519
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/fail-ed-pkcs1.key'
+        type: Ed25519
+        format: pkcs1
+      register: r
+      ignore_errors: true
+    - name: Ed25519 pkcs1 result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Unsupported format raw for RSA
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/fail-rsa-raw.key'
+        size: 1024
+        format: raw
+      register: r
+      ignore_errors: true
+    - name: RSA raw result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Too-small RSA generation
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/fail-rsa-small.key'
+        size: 96
+      register: r
+      ignore_errors: true
+    - name: Too-small RSA result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Non-auto cipher with passphrase
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/fail-cipher.key'
+        size: 1024
+        passphrase: secret
+        cipher: aes256
+      register: r
+      ignore_errors: true
+    - name: Cipher result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Format conversion with fingerprint preserved
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/rsa.pkcs8.pem'
+        size: 2048
+        format: pkcs1
+        format_mismatch: convert
+      register: r
+    - name: Conversion result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} changed={{ r.changed }} sha256={{ r.fingerprint.sha256 }} after_type={{ r.diff.after.type }} after_size={{ r.diff.after.public_data.size }}"
+
+    - name: Absent with return_content
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/rsa.pkcs8.pem'
+        state: absent
+        return_content: true
+      register: r
+    - name: Absent result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Absent missing with return_content
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/no-such.key'
+        state: absent
+        return_content: true
+      register: r
+    - name: Absent missing result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Check mode create with return_content
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/check-new.key'
+        size: 1024
+        return_content: true
+      check_mode: true
+      register: r
+    - name: Check mode create result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+    - name: Stat check-mode create
+      ansible.builtin.stat:
+        path: '{{ playbook_dir }}/work/check-new.key'
+      register: st
+    - name: Check mode create file state
+      ansible.builtin.debug:
+        msg: "exists={{ st.stat.exists }}"
+
+    - name: Check mode chmod unchanged file
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+        size: 2048
+        mode: '0640'
+      check_mode: true
+      register: r
+    - name: Check mode chmod result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} changed={{ r.changed }}"
+    - name: Stat check-mode chmod
+      ansible.builtin.stat:
+        path: '{{ playbook_dir }}/work/rsa.pkcs1.pem'
+      register: st
+    - name: Check mode chmod file mode
+      ansible.builtin.debug:
+        msg: "mode={{ st.stat.mode }}"
+
+    - name: Check mode absent existing
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/ed25519.pem'
+        state: absent
+      check_mode: true
+      register: r
+    - name: Check mode absent result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+    - name: Stat check-mode absent
+      ansible.builtin.stat:
+        path: '{{ playbook_dir }}/work/ed25519.pem'
+      register: st
+    - name: Check mode absent file state
+      ansible.builtin.debug:
+        msg: "exists={{ st.stat.exists }}"
+
+    - name: Missing destination directory
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/nodir/key.pem'
+      register: r
+      ignore_errors: true
+    - name: Missing directory result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Destination is a directory
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/adir'
+        size: 1024
+      register: r
+      ignore_errors: true
+    - name: Directory destination result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Generate new ECC key result shape
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/new-ec.key'
+        type: ECC
+        curve: secp256r1
+        format: pkcs8
+      register: r
+    - name: Generated ECC selected fields
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} changed={{ r.changed }} type={{ r.type }} size={{ r.size }} curve={{ r.curve }} fpkeys={{ r.fingerprint.keys()|list }} diffaftertype={{ r.diff.after.type }} diffaftercurve={{ r.diff.after.public_data.curve }}"
+
+    - name: Generate new raw Ed25519 with return_content
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/new-edraw.key'
+        type: Ed25519
+        format: raw
+        return_content: true
+      register: r
+    - name: Generated raw Ed25519 selected fields
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} changed={{ r.changed }} type={{ r.type }} fpkeys={{ r.fingerprint.keys()|list }} pklen={{ r.privatekey|length }} has_begin={{ 'BEGIN' in r.privatekey }} diffafterkeys={{ r.diff.after.keys()|list }}"
+
+    - name: Deprecated curve warning
+      community.crypto.openssl_privatekey:
+        path: '{{ playbook_dir }}/work/new-brainpool.key'
+        type: ECC
+        curve: brainpoolP384r1
+      register: r
+    - name: Deprecated curve selected fields
+      ansible.builtin.debug:
+        msg: "changed={{ r.changed }} warnings={{ r.warnings|default([]) }} type={{ r.type }} curve={{ r.curve }}"

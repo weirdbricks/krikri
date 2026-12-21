@@ -1,0 +1,161 @@
+---
+# Full byte-to-byte audit of community.crypto.openssl_csr_info (issue #3145):
+# the CSR result fields and key order (including AKI issuer/serial,
+# extensions_by_oid and the absence of the certificate-only OCSP/issuer URI
+# keys), name_encoding's IDN conversion, otherName/DSA/Ed25519 public keys,
+# the signature_valid failure shape, the PEM/DER loader error wordings,
+# unreadable/missing paths, argument validation and check mode.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: Dump rich CSR info
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/rich.csr'
+      register: r
+    - name: Rich CSR result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Dump rich CSR with idna encoding
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/rich.csr'
+        name_encoding: idna
+      register: r
+    - name: Rich CSR idna result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Dump IDN/otherName CSR with unicode encoding
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/edge.csr'
+        name_encoding: unicode
+      register: r
+    - name: Edge CSR result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Dump IDN/otherName CSR with default encoding
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/edge.csr'
+      register: r
+    - name: Edge default CSR result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Dump DSA CSR info
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/dsa.csr'
+      register: r
+    - name: DSA CSR result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Dump Ed25519 CSR info
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/ed.csr'
+      register: r
+    - name: Ed25519 CSR result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Dump CSR info from content in check mode
+      community.crypto.openssl_csr_info:
+        content: "{{ lookup('file', playbook_dir ~ '/fixtures/simple.csr') }}"
+        select_crypto_backend: cryptography
+      check_mode: true
+      register: r
+    - name: Content check-mode result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Invalid CSR signature
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/badsig.csr'
+      register: r
+      ignore_errors: true
+    - name: Invalid signature result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: DER CSR path
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/simple.der'
+      register: r
+      ignore_errors: true
+    - name: DER result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Non-CSR PEM path
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/rsa.pub.pem'
+      register: r
+      ignore_errors: true
+    - name: Non-CSR PEM result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Garbage content
+      community.crypto.openssl_csr_info:
+        content: 'not a csr'
+      register: r
+      ignore_errors: true
+    - name: Garbage content result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Missing CSR file
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/absent.csr'
+      register: r
+      ignore_errors: true
+    - name: Missing file result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Directory as CSR path
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}'
+      register: r
+      ignore_errors: true
+    - name: Directory result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Null path and null content
+      community.crypto.openssl_csr_info:
+        path: ~
+      register: r
+      ignore_errors: true
+    - name: Null path result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Null content
+      community.crypto.openssl_csr_info:
+        content: ~
+      register: r
+      ignore_errors: true
+    - name: Null content result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Both path and content
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/simple.csr'
+        content: "{{ lookup('file', playbook_dir ~ '/fixtures/simple.csr') }}"
+      register: r
+      ignore_errors: true
+    - name: Both result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+
+    - name: Bad name_encoding
+      community.crypto.openssl_csr_info:
+        path: '{{ playbook_dir }}/fixtures/simple.csr'
+        name_encoding: bogus
+      register: r
+      ignore_errors: true
+    - name: Bad name_encoding result
+      ansible.builtin.debug:
+        msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"

@@ -112,4 +112,102 @@ describe "openssl_privatekey_info plugin" do
     wrong["failed"].as_bool.must_equal(true)
     wrong["can_parse_key"].as_bool.must_equal(false)
   end
+  it "reports DSA public p/q/g/y and private x facts" do
+    path = PluginSpecHelper.tmp_path("dsa.key")
+    `openssl dsaparam -genkey -out #{path} 1024 2>/dev/null`
+
+    result = PluginSpecHelper.run("openssl_privatekey_info",
+      {"path" => path, "return_private_key_data" => "true"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["type"].as_s.must_equal("DSA")
+    result["public_data"].as_h.keys.must_equal(%w[size p q g y])
+    result["private_data"].as_h.keys.must_equal(%w[x])
+  end
+
+  it "checks consistency for DSA/ECC/Ed25519 and warns for X25519" do
+    dsa_path = PluginSpecHelper.tmp_path("dsa-cons.key")
+    `openssl dsaparam -genkey -out #{dsa_path} 1024 2>/dev/null`
+    dsa = PluginSpecHelper.run("openssl_privatekey_info",
+      {"path" => dsa_path, "check_consistency" => "true"})
+    dsa["key_is_consistent"].as_bool.must_equal(true)
+
+    ec_path = PluginSpecHelper.tmp_path("ec-cons.key")
+    `openssl ecparam -genkey -name prime256v1 -out #{ec_path} 2>/dev/null`
+    ec = PluginSpecHelper.run("openssl_privatekey_info",
+      {"path" => ec_path, "check_consistency" => "true"})
+    ec["key_is_consistent"].as_bool.must_equal(true)
+
+    ed_path = PluginSpecHelper.tmp_path("ed-cons.key")
+    `openssl genpkey -algorithm Ed25519 -out #{ed_path} 2>/dev/null`
+    ed = PluginSpecHelper.run("openssl_privatekey_info",
+      {"path" => ed_path, "check_consistency" => "true"})
+    ed["key_is_consistent"].as_bool.must_equal(true)
+
+    x_path = PluginSpecHelper.tmp_path("x-cons.key")
+    `openssl genpkey -algorithm X25519 -out #{x_path} 2>/dev/null`
+    x = PluginSpecHelper.run("openssl_privatekey_info",
+      {"path" => x_path, "check_consistency" => "true"})
+    x["key_is_consistent"].raw.must_be_nil
+    x["warnings"].as_a.map(&.as_s).must_equal([
+      "Cannot determine consistency for key of type " \
+      "<class 'cryptography.hazmat.bindings._rust.openssl.x25519.X25519PrivateKey'>",
+    ])
+  end
+
+  it "fails for a directory path with the module's read error and result flags" do
+    dir = PluginSpecHelper.tmp_path("pki-dir")
+    Dir.mkdir_p(dir)
+    result = PluginSpecHelper.run("openssl_privatekey_info", {"path" => dir})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Error while reading private key file from disk: [Errno 21] Is a directory: '#{dir}'")
+    result["can_load_key"].as_bool.must_equal(false)
+    result["can_parse_key"].as_bool.must_equal(false)
+    result["key_is_consistent"].raw.must_be_nil
+  end
+
+  it "reports the cryptography-50 parse error wording for garbage content" do
+    result = PluginSpecHelper.run("openssl_privatekey_info", {"content" => "not a key"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["can_load_key"].as_bool.must_equal(true)
+    result["can_parse_key"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(
+      "Wrong passphrase provided for private key, or private key cannot be parsed: " \
+      "Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming")
+  end
+
+  it "rejects an empty passphrase as a password mismatch" do
+    path = PluginSpecHelper.tmp_path("plain-empty.key")
+    `openssl genrsa -out #{path} 1024 2>/dev/null`
+    result = PluginSpecHelper.run("openssl_privatekey_info",
+      {"path" => path, "passphrase" => ""})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Wrong or empty passphrase provided for private key")
+    result["can_load_key"].as_bool.must_equal(true)
+    result["can_parse_key"].as_bool.must_equal(false)
+  end
+
+  it "treats a null passphrase as no passphrase" do
+    path = PluginSpecHelper.tmp_path("plain-null.key")
+    `openssl genrsa -out #{path} 1024 2>/dev/null`
+    result = PluginSpecHelper.run("openssl_privatekey_info",
+      {"path" => path, "passphrase" => Krikri::NONE_SENTINEL})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["type"].as_s.must_equal("RSA")
+  end
+
+  it "reproduces the uncaught TypeError for a null path" do
+    result = PluginSpecHelper.run("openssl_privatekey_info",
+      {"path" => Krikri::NONE_SENTINEL})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType")
+    result["can_load_key"]?.must_be_nil
+  end
 end
