@@ -81,6 +81,23 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     whole.includes?("{{").must_equal(false)
   end
 
+  it "renders a dict member chosen by get when another read narrows the same dict, leaving siblings unrun (issue #3156)" do
+    side = PluginSpecHelper.tmp_path("issue3156_get_sibling_side_effect")
+    v = Hash(String, JSON::Any).new
+    v["major"] = JSON::Any.new("42")
+    v["fallback"] = JSON::Any.new("43")
+    v["speed"] = JSON::Any.new("0")
+    v["settings"] = JSON.parse(
+      %({"dconf_default": {"interface": "true"}, "42": {"speed": "{{ speed }}"}, "43": {"privacy": "30"}, "sibling": "{{ lookup('pipe', 'touch #{side}') }}"}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    rendered = renderer.render(
+      "{% set merged = settings.dconf_default | combine(settings.get(major, settings[fallback])) %}{{ merged.speed }}")
+    rendered.must_equal("0")
+    rendered.includes?("{{").must_equal(false)
+    File.exists?(side).must_equal(false)
+  end
+
   it "repeats a string by an Int64 count, not just Int32 (the '| int' filter's own output type)" do
     # Real bug found benchmarking jtyr.motd's own MOTD-formatting
     # template: `{{ ' ' * (motd_initial_spaces | int) }}`. Crinja's `*`

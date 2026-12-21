@@ -1,0 +1,12 @@
+---
+gnome_settings_fallback: "43"
+gnome_touchpad_pointer_speed: "0"
+gnome_base_settings:
+  "dconf_default": &dconf_default
+    "org/gnome/desktop/interface/enable-hot-corners": "false"
+  "42": &42
+    <<: *dconf_default
+    "org/gnome/desktop/peripherals/touchpad/speed": "{{ gnome_touchpad_pointer_speed }}"
+  "43":
+    <<: *42
+    "org/gnome/desktop/privacy/old-files-age": "30"
