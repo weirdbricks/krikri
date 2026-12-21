@@ -4,6 +4,7 @@ require "./param_sentinels"
 require "./spawn_error"
 require "./controller_python"
 require "./module_utils_deprecations"
+require "./plugin_load_warning"
 require "./python_plugin_wrapper"
 require "./plugin_failure"
 # emit_display_deprecations funnels the wrapper's replayed import-time
@@ -893,46 +894,60 @@ module Krikri
           end
         end
 
-        answer = begin
-          run_wrapper_retrying({
-            "action" => "list",
-            "paths"  => [path],
-          })
-        rescue ex : SpawnError
-          # The introspection path has no exception to carry the spawn
-          # failure's text, so stderr is the diagnosability channel.
-          emit_spawn_warning(path, ex.message || "unknown spawn failure")
-          nil
-        end
-        if captured = answer.try(&.captured)
-          worker_noise += worker_stream_noise(captured)
-        end
-        result = answer.try(&.json)
-        set = Set(String).new
-        if result && result["ok"]?.try(&.as_bool?)
-          result["names"]?.try(&.as_a?).try do |exposed|
-            exposed.each { |exposed_name| set << exposed_name.to_s }
-          end
-          if skipped = result["skipped"]?.try(&.as_a?)
-            skipped.each do |entry|
-              error = entry["error"]?.try(&.as_s?) || "unknown error"
-              emit_skip_warning(path, error)
-            end
-          end
-          # Real prints every [WARNING] of the load pass first and the
-          # deprecations second: the deprecations are buffered and emitted
-          # after the whole scan, in the sorted file order they fired in
-          # (live-verified vs 2.21.6 with two unloadable files beside one
-          # good file - issue #1180).
-          deprecations.concat(display_deprecation_lines(result))
-          deprecations.concat(text_import_deprecation_lines(result))
-          @@names_cache[path] = {mtime, set}
-        end
-        set.each { |set_name| names << set_name }
+        worker_noise += load_filter_source(path, mtime, names, deprecations)
       end
       deprecations.each { |line| emit_import_deprecation(line) }
       emit_worker_stream_noise(worker_noise)
       names
+    end
+
+    private def load_filter_source(path : String, mtime : Int64, names : Set(String),
+                                   deprecations : Array(String)) : String
+      answer = begin
+        run_wrapper_retrying({
+          "action" => "list",
+          "paths"  => [path],
+        })
+      rescue ex : SpawnError
+        # The introspection path has no exception to carry the spawn
+        # failure's text, so stderr is the diagnosability channel.
+        emit_spawn_warning(path, ex.message || "unknown spawn failure")
+        nil
+      end
+      worker_noise = ""
+      if captured = answer.try(&.captured)
+        worker_noise = worker_stream_noise(captured)
+      end
+      # A plugin importing ansible.errors before _text fires its
+      # deprecation straight to the wrapper's stderr (controller
+      # context), so it arrives with the response instead of in the
+      # replayed display block. Buffer it with the other load
+      # deprecations so the skip warning still prints first, as real's
+      # TaskExecutor orders a task's warnings ahead of deprecations.
+      deprecations.concat(answer.try(&.stderr_deprecations) || [] of String)
+      result = answer.try(&.json)
+      set = Set(String).new
+      if result && result["ok"]?.try(&.as_bool?)
+        result["names"]?.try(&.as_a?).try do |exposed|
+          exposed.each { |exposed_name| set << exposed_name.to_s }
+        end
+        if skipped = result["skipped"]?.try(&.as_a?)
+          skipped.each do |entry|
+            error = entry["error"]?.try(&.as_s?) || "unknown error"
+            PluginLoadWarning.emit_skip_warning(path, error)
+          end
+        end
+        # Real prints every [WARNING] of the load pass first and the
+        # deprecations second: the deprecations are buffered and emitted
+        # after the whole scan, in the sorted file order they fired in
+        # (live-verified vs 2.21.6 with two unloadable files beside one
+        # good file - issue #1180).
+        deprecations.concat(display_deprecation_lines(result))
+        deprecations.concat(text_import_deprecation_lines(result))
+        @@names_cache[path] = {mtime, set}
+      end
+      set.each { |set_name| names << set_name }
+      worker_noise
     end
 
     # Invokes filter *name* from *sources* with the Jinja operand
@@ -962,6 +977,7 @@ module Krikri
         # spawn text into the FilterError.
         raise FilterError.new("filter plugin wrapper failed to spawn: #{ex.message}")
       end
+      answer.stderr_deprecations.each { |text| emit_import_deprecation(text) }
       if captured = answer.captured
         emit_worker_stream_noise(worker_stream_noise(captured))
       end
@@ -980,20 +996,19 @@ module Krikri
 
     @@names_cache = Hash(String, {Int64, Set(String)}).new
 
-    # Where "Skipping plugin" warnings go - STDERR in production,
-    # replaceable so a spec can capture the text without touching the
-    # process's STDERR.
-    class_property warning_sink : IO = STDERR
+    # Where warning lines go when a spec captures them - forwarding to the
+    # shared sink keeps the old per-runner seam working now that every
+    # plugin loader emits through PluginLoadWarning.
+    def self.warning_sink : IO?
+      PluginLoadWarning.warning_sink
+    end
 
-    # Same plain, uncolored style as the other `[WARNING]:` lines
-    # (playbook_parser.cr); Ansible's wording has no trailing period and
-    # the path is absolute.
-    private def emit_skip_warning(path : String, error : String) : Nil
-      warning_sink.puts "[WARNING]: Skipping plugin (#{File.expand_path(path)}), cannot load: #{error}"
+    def self.warning_sink=(io : IO?)
+      PluginLoadWarning.warning_sink = io
     end
 
     private def emit_spawn_warning(path : String, error : String) : Nil
-      warning_sink.puts "[WARNING]: Filter plugin introspection failed (#{File.expand_path(path)}): #{error}"
+      (PluginLoadWarning.warning_sink || STDERR).puts "[WARNING]: Filter plugin introspection failed (#{File.expand_path(path)}): #{error}"
     end
 
     # The `[WARNING]` prefix ControllerPython#stderr_deprecations keys on: those
@@ -1035,7 +1050,9 @@ module Krikri
     # stderr print used to vanish here while real printed it under the task
     # that first loaded the plugin (issue #2206).
     private def worker_stream_noise(captured : ControllerPython::Captured) : String
-      captured[:stderr].lines(chomp: false).reject(&.includes?(DEPRECATION_LINE_MARKER)).join
+      captured[:stderr].lines(chomp: false).reject do |line|
+        line.includes?(DEPRECATION_LINE_MARKER) || line.includes?(DeprecationHint::HINT_TEXT)
+      end.join
     end
 
     # Real only produces this warning for a worker's own stream, so a write
@@ -1122,7 +1139,7 @@ module Krikri
     # did not answer, plus the process's captured streams so a caller can
     # report what the plugin files wrote straight to stderr (real's
     # WorkerProcess warning - see #emit_worker_stream_noise).
-    record WrapperAnswer, json : JSON::Any?, captured : ControllerPython::Captured?
+    record WrapperAnswer, json : JSON::Any?, captured : ControllerPython::Captured?, stderr_deprecations : Array(String)
 
     # Runs the wrapper script below against one request. Returns nil json when
     # the wrapper RAN but did not answer (nonzero exit, unparseable output, a
@@ -1137,20 +1154,18 @@ module Krikri
       # (issue #778: the plain python3 on PATH need not have ansible).
       captured = ControllerPython.run_wrapper(python_executable, WRAPPER,
         Krikri.wire_json(payload.to_json))
-      return WrapperAnswer.new(nil, captured) unless captured
-      return WrapperAnswer.new(nil, captured) unless captured[:status].success?
+      return WrapperAnswer.new(nil, captured, [] of String) unless captured
+      return WrapperAnswer.new(nil, captured, [] of String) unless captured[:status].success?
 
       # BigJson, not JSON.parse: a filter result with an integer wider
       # than Int64 made plain JSON.parse raise "Invalid Int64".
       parsed = (Krikri::BigJson.parse(captured[:stdout]) rescue nil)
-      return WrapperAnswer.new(nil, captured) unless parsed && parsed.as_h?
+      return WrapperAnswer.new(nil, captured, [] of String) unless parsed && parsed.as_h?
       # The import's controller-context deprecations (see
-      # ControllerPython#stderr_deprecations) are on stderr only, so print
-      # them here - real shows them at the load, before the result.
-      ControllerPython.stderr_deprecations(captured).each do |text|
-        emit_import_deprecation(text)
-      end
-      WrapperAnswer.new(parsed, captured)
+      # ControllerPython#stderr_deprecations) are on stderr only and belong
+      # to the load response - the caller orders them after the skip
+      # warnings real's load pass prints first.
+      WrapperAnswer.new(parsed, captured, ControllerPython.stderr_deprecations(captured))
     end
 
     # The controller-side wrapper: imports each plugin file, merges

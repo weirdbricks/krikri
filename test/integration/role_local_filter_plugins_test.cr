@@ -1536,6 +1536,61 @@ describe "role-local filter_plugins import deprecation in controller context (is
   end
 end
 
+# A plugin that imports ansible.errors (switching module_utils to
+# controller context) and then _text prints its deprecation straight to
+# the wrapper's stderr, including Display's one-time hint line. Real's
+# TaskExecutor still puts the load's "Skipping plugin" warning ahead of
+# those deprecations, and never reports Display's hint as worker stderr
+# noise (guidugli.samba's nt_hash.py, issue #3159).
+describe "role-local filter_plugins controller-context unloadable import (issue #3159)" do
+  it "keeps the skip warning before the deprecation and drops the leaked hint from worker noise" do
+    root = File.tempname("filter-controller-context-broken")
+    begin
+      Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
+      Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+      File.write(File.join(root, "roles", "myrole", "filter_plugins", "nt_hash.py"), <<-PYTHON)
+        from ansible.errors import AnsibleFilterError
+        from ansible.module_utils._text import to_bytes
+        import toml
+
+
+        class FilterModule(object):
+            def filters(self):
+                return {'nt_hash': lambda value: value}
+        PYTHON
+      File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+        - name: use a filter
+          ansible.builtin.debug:
+            msg: "{{ 7 | int }}"
+        YAML
+
+      status, output = run_playbook(root, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          roles:
+            - myrole
+        YAML
+
+      status.success?.must_equal(true, output)
+      output.wont_include("WorkerProcess", output)
+      hint = "[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg."
+      to_bytes_text = "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated. " \
+                      "This feature will be removed from ansible-core version 2.24. " \
+                      "Use ansible.module_utils.common.text.converters instead."
+      skip_idx = output.index("[WARNING]: Skipping plugin (#{File.join(root, "roles", "myrole", "filter_plugins", "nt_hash.py")}), cannot load: No module named 'toml'")
+      hint_idx = output.index(hint)
+      bytes_idx = output.index(to_bytes_text)
+      unless skip_idx && hint_idx && bytes_idx && skip_idx < hint_idx && hint_idx < bytes_idx
+        flunk("expected Skipping plugin -> hint -> to_bytes within:\n#{output}")
+      end
+      output.scan(hint).size.must_equal(1, output)
+    ensure
+      FileUtils.rm_rf(root) if root
+    end
+  end
+end
+
 # Batching only engages off the local connection, so this ordering case
 # needs a real sshd (it skips without one; the throwaway server
 # task_timeout_ssh_loop_test.cr's header documents works, override

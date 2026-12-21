@@ -8,6 +8,8 @@ require "./ansible_config"
 # the executor's conditional-delimiter warnings) so the hint appears
 # exactly once across all kinds, not once per emitter.
 module Krikri::DeprecationHint
+  HINT_TEXT = "Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg."
+
   @@hint_seen = false
   @@hint_mutex = Mutex.new
 
@@ -37,6 +39,6 @@ module Krikri::DeprecationHint
   end
 
   def self.print_hint_once : Nil
-    STDERR.puts "[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg." if claim
+    STDERR.puts "[WARNING]: #{HINT_TEXT}" if claim
   end
 end

@@ -3,6 +3,7 @@ require "./bigint_json"
 require "./controller_python"
 require "./inventory_parser"
 require "./python_filter_runner"
+require "./plugin_load_warning"
 require "./var_origin"
 
 module Krikri
@@ -225,14 +226,14 @@ module Krikri
       if path = result["plugin"]?.try(&.as_s?)
         emit_plugin_error(path, detail)
       else
-        warning_sink.puts "[WARNING]: Vars plugins were not run: #{detail}"
+        (PluginLoadWarning.warning_sink || STDERR).puts "[WARNING]: Vars plugins were not run: #{detail}"
       end
     end
 
     private def emit_skip_warnings(result : JSON::Any) : Nil
       skipped = result["skipped"]?.try(&.as_a?) || return
       skipped.each do |entry|
-        emit_skip_warning(entry["path"]?.try(&.as_s?) || "custom vars plugin",
+        PluginLoadWarning.emit_skip_warning(entry["path"]?.try(&.as_s?) || "custom vars plugin",
           entry["error"]?.try(&.as_s?) || "unknown error")
       end
     end
@@ -274,17 +275,19 @@ module Krikri
       origin.is_a?(FileVarOrigin) && origin.path.includes?("/host_vars/")
     end
 
-    # Where the plugin-load warnings go - STDERR in production,
-    # replaceable so a spec can capture the text without touching the
-    # process's STDERR. Same wording as the other plugin runners.
-    class_property warning_sink : IO = STDERR
+    # Where warning lines go when a spec captures them - forwarding to the
+    # shared sink keeps the old per-runner seam working now that every
+    # plugin loader emits through PluginLoadWarning.
+    def self.warning_sink : IO?
+      PluginLoadWarning.warning_sink
+    end
 
-    private def emit_skip_warning(path : String, error : String) : Nil
-      warning_sink.puts "[WARNING]: Skipping plugin (#{File.expand_path(path)}), cannot load: #{error}"
+    def self.warning_sink=(io : IO?)
+      PluginLoadWarning.warning_sink = io
     end
 
     private def emit_plugin_error(path : String, error : String) : Nil
-      warning_sink.puts "[WARNING]: Vars plugin (#{File.expand_path(path)}) failed: #{error}"
+      (PluginLoadWarning.warning_sink || STDERR).puts "[WARNING]: Vars plugin (#{File.expand_path(path)}) failed: #{error}"
     end
 
     private def run_wrapper(payload : Hash(String, JSON::Any)) : JSON::Any?
