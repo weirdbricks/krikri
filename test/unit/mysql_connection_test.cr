@@ -36,7 +36,9 @@ private def with_mysql_driver_gate_shim(first_imports : Bool, second_imports : B
 end
 
 describe Krikri::PluginHelpers::MysqlConnection do
-  serial! # mutates process-global state (ENV / engine settings)
+  # Mutates process-global ENV["PATH"]: non-serial tests read PATH for
+  # interpreter discovery, so serial! (serial-vs-serial only) is not enough.
+  exclusive!
 
   describe ".add_mariadb_warning" do
     it "adds the ansible.mysql MariaDB warning once for a MariaDB version string" do
