@@ -1,0 +1,496 @@
+---
+# Full byte-to-byte audit of community.general.filesystem against
+# ansible-core 2.21.6 + community.general 12.5.0 (issue #3140). fakebin
+# stands in for blkid/mkfs/wipefs/filesystem tools so both engines run
+# the module's real branches against scratch regular-file images, and
+# calls.log pins the resolved argv of every mutation/probe.
+- name: filesystem full audit
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+    FAKE_BLOCK_COUNT: "1"
+  tasks:
+    - name: create audit images
+      ansible.builtin.command: "truncate -s {{ item.1 }} {{ playbook_dir }}/{{ item.0 }}"
+      loop:
+        - [c1.img, "100000"]
+        - [c2.img, "100000"]
+        - [c3.img, "100000"]
+        - [c4.img, "100000"]
+        - [c5.img, "100000"]
+        - [c6.img, "100000"]
+        - [c7.img, "100000"]
+        - [c8.img, "100000"]
+        - [c9.img, "100000"]
+        - [c10.img, "100000"]
+        - [c11.img, "100000"]
+        - [c14.img, "100000"]
+        - [b1.img, "100000"]
+        - [b2.img, "100000"]
+        - [f1.img, "100000"]
+        - [f2.img, "100000"]
+        - [r-ext4.img, "400000"]
+        - [r-ext4chk.img, "400000"]
+        - [r-whole.img, "0"]
+        - [r-xfs.img, "400000"]
+        - [r-xfsnomnt.img, "400000"]
+        - [r-btrfs.img, "400000"]
+        - [r-btrfsnomnt.img, "400000"]
+        - [r-reiser.img, "400000"]
+        - [r-badinfo.img, "400000"]
+        - [r-f2fs.img, "400000"]
+        - [r-vfat.img, "400000"]
+        - [r-lvm.img, "400000"]
+        - [r-bcachefs.img, "400000"]
+        - [r-ufs.img, "400000"]
+    - name: mark existing audit filesystems
+      ansible.builtin.copy: {content: "{{ item.1 }}", dest: "{{ playbook_dir }}/{{ item.0 }}.blkidtype"}
+      loop:
+        - [c3.img, ext4]
+        - [c4.img, ext4]
+        - [c5.img, ext4]
+        - [c7.img, ext4]
+        - [c9.img, ext4]
+        - [r-ext4.img, ext4]
+        - [r-ext4chk.img, ext4]
+        - [r-whole.img, ext4]
+        - [r-xfs.img, xfs]
+        - [r-xfsnomnt.img, xfs]
+        - [r-btrfs.img, btrfs]
+        - [r-btrfsnomnt.img, btrfs]
+        - [r-reiser.img, reiserfs]
+        - [r-badinfo.img, ext4]
+        - [r-f2fs.img, f2fs]
+        - [r-vfat.img, vfat]
+        - [r-lvm.img, LVM2_member]
+        - [r-bcachefs.img, bcachefs]
+        - [r-ufs.img, ufs]
+    - name: create ext4 with opts and uuid
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c1.img"
+        fstype: ext4
+        opts: "-L audit"
+        uuid: uuid-1
+      register: c1
+    - name: dump create ext4 opts uuid
+      ansible.builtin.debug: {msg: "{{ c1 | to_json }}"}
+    - name: create ext4 for idempotency
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c2.img"
+        fstype: ext4
+      register: c2
+    - name: dump create ext4
+      ansible.builtin.debug: {msg: "{{ c2 | to_json }}"}
+    - name: repeat ext4 create
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c2.img"
+        fstype: ext4
+      register: c2b
+    - name: dump repeat ext4 create
+      ansible.builtin.debug: {msg: "{{ c2b | to_json }}"}
+    - name: alias spellings warn and preserve idempotency
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c3.img"
+        device: "{{ playbook_dir }}/c3.img"
+        fstype: ext4
+        type: ext4
+        state: present
+      register: c3
+    - name: dump alias result
+      ansible.builtin.debug: {msg: "{{ c3 | to_json }}"}
+    - name: force recreate ext4
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c4.img"
+        fstype: ext4
+        opts: "  -L   forced  "
+        force: true
+      register: c4
+    - name: dump force recreate
+      ansible.builtin.debug: {msg: "{{ c4 | to_json }}"}
+    - name: absent in check mode
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c5.img"
+        state: absent
+      check_mode: true
+      register: c5a
+    - name: dump absent check mode
+      ansible.builtin.debug: {msg: "{{ c5a | to_json }}"}
+    - name: absent for real
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c5.img"
+        state: absent
+      register: c5b
+    - name: dump absent real
+      ansible.builtin.debug: {msg: "{{ c5b | to_json }}"}
+    - name: absent idempotent
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c5.img"
+        state: absent
+      register: c5c
+    - name: dump absent idempotent
+      ansible.builtin.debug: {msg: "{{ c5c | to_json }}"}
+    - name: create in check mode
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c6.img"
+        fstype: ext4
+        uuid: uuid-check
+      check_mode: true
+      register: c6
+    - name: dump create check mode
+      ansible.builtin.debug: {msg: "{{ c6 | to_json }}"}
+    - name: already used failure
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c7.img"
+        fstype: xfs
+      register: c7
+      ignore_errors: true
+    - name: dump already used failure
+      ansible.builtin.debug: {msg: "{{ c7 | to_json }}"}
+    - name: mkfs failure
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c8.img"
+        fstype: ext4
+      register: c8
+      ignore_errors: true
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_FAIL_MKFS: "1"
+    - name: dump mkfs failure
+      ansible.builtin.debug: {msg: "{{ c8 | to_json }}"}
+    - name: wipefs failure
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c9.img"
+        state: absent
+      register: c9
+      ignore_errors: true
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_FAIL_WIPE: "1"
+    - name: dump wipefs failure
+      ansible.builtin.debug: {msg: "{{ c9 | to_json }}"}
+    - name: create xfs with uuid runs xfs_admin
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c10.img"
+        fstype: xfs
+        uuid: uuid-x
+      register: c10
+    - name: dump create xfs uuid
+      ansible.builtin.debug: {msg: "{{ c10 | to_json }}"}
+    - name: reset xfs uuid in check mode
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c10.img"
+        fstype: xfs
+        uuid: uuid-x2
+      check_mode: true
+      register: c10b
+    - name: dump xfs uuid check mode
+      ansible.builtin.debug: {msg: "{{ c10b | to_json }}"}
+    - name: reset xfs uuid for real
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c10.img"
+        fstype: xfs
+        uuid: uuid-x2
+      register: c10c
+    - name: dump xfs uuid reset
+      ansible.builtin.debug: {msg: "{{ c10c | to_json }}"}
+    - name: create lvm with uuid adds norestorefile
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c11.img"
+        fstype: lvm
+        uuid: uuid-l
+      register: c11
+    - name: dump create lvm uuid
+      ansible.builtin.debug: {msg: "{{ c11 | to_json }}"}
+    - name: reset lvm uuid ignores value
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c11.img"
+        fstype: lvm
+        uuid: uuid-l2
+      register: c11b
+    - name: dump lvm uuid reset
+      ansible.builtin.debug: {msg: "{{ c11b | to_json }}"}
+    - name: ext4 opts split across whitespace
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c14.img"
+        fstype: ext4
+        opts: "  -L   spaced  "
+      register: c14
+    - name: dump split opts
+      ansible.builtin.debug: {msg: "{{ c14 | to_json }}"}
+    - name: btrfs create with unidentifiable version
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/b1.img"
+        fstype: btrfs
+      register: b1
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_BTRFS_BAD_VERSION: "1"
+    - name: dump btrfs version warning
+      ansible.builtin.debug: {msg: "{{ b1 | to_json }}"}
+    - name: btrfs create with old version
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/b2.img"
+        fstype: btrfs
+      register: b2
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_BTRFS_VERSION: "3.11"
+    - name: dump old btrfs create
+      ansible.builtin.debug: {msg: "{{ b2 | to_json }}"}
+    - name: f2fs create with old version
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/f1.img"
+        fstype: f2fs
+      register: f1
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_F2FS_VERSION: "1.8.0"
+    - name: dump old f2fs create
+      ansible.builtin.debug: {msg: "{{ f1 | to_json }}"}
+    - name: f2fs create with new version
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/f2.img"
+        fstype: f2fs
+      register: f2
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_F2FS_VERSION: "1.9.0"
+    - name: dump new f2fs create
+      ansible.builtin.debug: {msg: "{{ f2 | to_json }}"}
+    - name: missing dev
+      community.general.filesystem:
+        fstype: ext4
+      register: v1
+      ignore_errors: true
+    - name: dump missing dev
+      ansible.builtin.debug: {msg: "{{ v1 | to_json }}"}
+    - name: missing fstype for present state
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c1.img"
+      register: v2
+      ignore_errors: true
+    - name: dump missing fstype
+      ansible.builtin.debug: {msg: "{{ v2 | to_json }}"}
+    - name: bad state choice
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c1.img"
+        fstype: ext4
+        state: bogus
+      register: v3
+      ignore_errors: true
+    - name: dump bad state
+      ansible.builtin.debug: {msg: "{{ v3 | to_json }}"}
+    - name: mutually exclusive resizefs and uuid
+      community.general.filesystem:
+        fstype: ext4
+        resizefs: true
+        uuid: nope
+      register: v4
+      ignore_errors: true
+    - name: dump mutually exclusive
+      ansible.builtin.debug: {msg: "{{ v4 | to_json }}"}
+    - name: bad force boolean
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c1.img"
+        fstype: ext4
+        force: bogus
+      register: v5
+      ignore_errors: true
+    - name: dump bad boolean
+      ansible.builtin.debug: {msg: "{{ v5 | to_json }}"}
+    - name: unsupported parameter
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c1.img"
+        fstype: ext4
+        bogus: 1
+      register: v6
+      ignore_errors: true
+    - name: dump unsupported parameter
+      ansible.builtin.debug: {msg: "{{ v6 | to_json }}"}
+    - name: mutually exclusive beats unsupported parameter
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c1.img"
+        fstype: ext4
+        resizefs: true
+        uuid: nope
+        bogus: 1
+      register: v7
+      ignore_errors: true
+    - name: dump precedence
+      ansible.builtin.debug: {msg: "{{ v7 | to_json }}"}
+    - name: tilde dev path expansion
+      community.general.filesystem:
+        dev: "~/missing-audit.img"
+        fstype: ext4
+      register: v8
+      ignore_errors: true
+    - name: dump tilde expansion
+      ansible.builtin.debug: {msg: "{{ v8 | to_json }}"}
+    - name: environment dev path expansion
+      community.general.filesystem:
+        dev: "$HOME/missing-env-audit.img"
+        fstype: ext4
+      register: v9
+      ignore_errors: true
+    - name: dump env expansion
+      ansible.builtin.debug: {msg: "{{ v9 | to_json }}"}
+    - name: null dev
+      community.general.filesystem:
+        dev: ~
+        fstype: ext4
+      register: v10
+      ignore_errors: true
+    - name: dump null dev
+      ansible.builtin.debug: {msg: "{{ v10 | to_json }}"}
+    - name: null state
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/c1.img"
+        fstype: ext4
+        state: ~
+      register: v11
+      ignore_errors: true
+    - name: dump null state
+      ansible.builtin.debug: {msg: "{{ v11 | to_json }}"}
+    - name: ext4 resize grow
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-ext4.img"
+        fstype: ext4
+        resizefs: true
+      register: r1
+    - name: dump ext4 resize
+      ansible.builtin.debug: {msg: "{{ r1 | to_json }}"}
+    - name: ext4 resize grow check mode
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-ext4chk.img"
+        fstype: ext4
+        resizefs: true
+      check_mode: true
+      register: r2
+    - name: dump ext4 resize check mode
+      ansible.builtin.debug: {msg: "{{ r2 | to_json }}"}
+    - name: ext4 whole device
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-whole.img"
+        fstype: ext4
+        resizefs: true
+      register: r3
+    - name: dump whole device
+      ansible.builtin.debug: {msg: "{{ r3 | to_json }}"}
+    - name: xfs mounted resize grow
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-xfs.img"
+        fstype: xfs
+        resizefs: true
+      register: r4
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_BLOCK_COUNT: "1"
+        FAKE_MOUNTPOINT: /mnt/xfs-audit
+    - name: dump xfs mounted resize
+      ansible.builtin.debug: {msg: "{{ r4 | to_json }}"}
+    - name: xfs unmounted resize fails
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-xfsnomnt.img"
+        fstype: xfs
+        resizefs: true
+      register: r5
+      ignore_errors: true
+    - name: dump xfs unmounted resize
+      ansible.builtin.debug: {msg: "{{ r5 | to_json }}"}
+    - name: btrfs mounted resize grow
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-btrfs.img"
+        fstype: btrfs
+        resizefs: true
+      register: r6
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_BLOCK_COUNT: "1"
+        FAKE_MOUNTPOINT: /mnt/btrfs-audit
+    - name: dump btrfs mounted resize
+      ansible.builtin.debug: {msg: "{{ r6 | to_json }}"}
+    - name: btrfs unmounted resize fails
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-btrfsnomnt.img"
+        fstype: btrfs
+        resizefs: true
+      register: r7
+      ignore_errors: true
+    - name: dump btrfs unmounted resize
+      ansible.builtin.debug: {msg: "{{ r7 | to_json }}"}
+    - name: reiserfs resize unsupported
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-reiser.img"
+        fstype: reiserfs
+        resizefs: true
+      register: r8
+      ignore_errors: true
+    - name: dump reiserfs resize
+      ansible.builtin.debug: {msg: "{{ r8 | to_json }}"}
+    - name: unparseable tune2fs output
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-badinfo.img"
+        fstype: ext4
+        resizefs: true
+      register: r9
+      ignore_errors: true
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_CALL_LOG: "{{ playbook_dir }}/calls.log"
+        FAKE_BLOCK_COUNT: "1"
+        FAKE_BAD_INFO: "1"
+    - name: dump bad tune2fs output
+      ansible.builtin.debug: {msg: "{{ r9 | to_json }}"}
+    - name: f2fs resize grow
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-f2fs.img"
+        fstype: f2fs
+        resizefs: true
+      register: r10
+    - name: dump f2fs resize
+      ansible.builtin.debug: {msg: "{{ r10 | to_json }}"}
+    - name: vfat resize grow
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-vfat.img"
+        fstype: vfat
+        resizefs: true
+      register: r11
+    - name: dump vfat resize
+      ansible.builtin.debug: {msg: "{{ r11 | to_json }}"}
+    - name: lvm resize grow
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-lvm.img"
+        fstype: lvm
+        resizefs: true
+      register: r12
+    - name: dump lvm resize
+      ansible.builtin.debug: {msg: "{{ r12 | to_json }}"}
+    - name: bcachefs resize grow
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-bcachefs.img"
+        fstype: bcachefs
+        resizefs: true
+      register: r13
+    - name: dump bcachefs resize
+      ansible.builtin.debug: {msg: "{{ r13 | to_json }}"}
+    - name: ufs resize grow
+      community.general.filesystem:
+        dev: "{{ playbook_dir }}/r-ufs.img"
+        fstype: ufs
+        resizefs: true
+      register: r14
+    - name: dump ufs resize
+      ansible.builtin.debug: {msg: "{{ r14 | to_json }}"}
+    - name: dump filesystem command calls
+      ansible.builtin.debug: {msg: "{{ lookup('file', playbook_dir + '/calls.log') }}"}

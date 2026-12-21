@@ -65,16 +65,18 @@ module Krikri
         result
       end
 
-      def self.add_command(target : String, setype : String, ftype : String, seuser : String, serange : String) : Array(String)
-        modify_like_command("-a", target, setype, ftype, seuser, serange)
+      def self.add_command(target : String, setype : String, ftype : String, seuser : String, serange : String, noreload : Bool = false) : Array(String)
+        modify_like_command("-a", target, setype, ftype, seuser, serange, noreload)
       end
 
-      def self.modify_command(target : String, setype : String, ftype : String, seuser : String, serange : String) : Array(String)
-        modify_like_command("-m", target, setype, ftype, seuser, serange)
+      def self.modify_command(target : String, setype : String, ftype : String, seuser : String, serange : String, noreload : Bool = false) : Array(String)
+        modify_like_command("-m", target, setype, ftype, seuser, serange, noreload)
       end
 
-      def self.delete_command(target : String, ftype : String) : Array(String)
-        cmd = ["semanage", "fcontext", "-d"]
+      def self.delete_command(target : String, ftype : String, noreload : Bool = false) : Array(String)
+        cmd = ["semanage", "fcontext"]
+        cmd << "-N" if noreload
+        cmd << "-d"
         if flag = FILE_TYPE_FLAG[ftype]?
           cmd += ["-f", flag]
         end
@@ -82,8 +84,20 @@ module Krikri
         cmd
       end
 
-      def self.add_equal_command(target : String, substitute : String, modify : Bool) : Array(String)
-        ["semanage", "fcontext", modify ? "-m" : "-a", "-e", substitute, target]
+      def self.add_equal_command(target : String, substitute : String, modify : Bool, noreload : Bool = false) : Array(String)
+        cmd = ["semanage", "fcontext"]
+        cmd << "-N" if noreload
+        cmd += [modify ? "-m" : "-a", "-e", substitute, target]
+        cmd
+      end
+
+      # semanage(8) deletes a path equivalence with `-d -e TARGET_PATH
+      # FILE_SPEC`; the bare `-d` form deletes a file-context mapping.
+      def self.delete_equal_command(target : String, substitute : String, noreload : Bool = false) : Array(String)
+        cmd = ["semanage", "fcontext"]
+        cmd << "-N" if noreload
+        cmd += ["-d", "-e", substitute, target]
+        cmd
       end
 
       # The module's diff-mode "prepared" blocks, byte for byte: its own
@@ -128,8 +142,10 @@ module Krikri
         value || "None"
       end
 
-      private def self.modify_like_command(flag : String, target : String, setype : String, ftype : String, seuser : String, serange : String) : Array(String)
-        cmd = ["semanage", "fcontext", flag, "-t", setype]
+      private def self.modify_like_command(flag : String, target : String, setype : String, ftype : String, seuser : String, serange : String, noreload : Bool) : Array(String)
+        cmd = ["semanage", "fcontext"]
+        cmd << "-N" if noreload
+        cmd += [flag, "-t", setype]
         cmd += ["-s", seuser]
         cmd += ["-r", serange]
         if f = FILE_TYPE_FLAG[ftype]?

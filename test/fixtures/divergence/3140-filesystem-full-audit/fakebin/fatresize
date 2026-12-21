@@ -1,0 +1,9 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+if [ "$1" = "--info" ]; then
+  echo "fatresize 1.1.0"
+  echo "Size: 4096"
+  exit 0
+fi
+echo "fatresize-out"
+exit 0

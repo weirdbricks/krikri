@@ -1,0 +1,4 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+echo "xfs_admin-out"
+exit 0

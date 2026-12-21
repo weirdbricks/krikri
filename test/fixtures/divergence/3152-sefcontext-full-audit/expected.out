@@ -1,0 +1,250 @@
+
+PLAY [sefcontext full audit] ***************************************************
+
+TASK [add a file context mapping] **********************************************
+# Addition to semanage file context mappings
++/new      a      system_u:object_r:new_t:s0
+changed: [localhost]
+
+TASK [dump add mapping] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Addition to semanage file context mappings\\n+/new      a      system_u:object_r:new_t:s0\\n\"}, \"seuser\": \"system_u\", \"serange\": \"s0\", \"target\": \"/new\", \"ftype\": \"a\", \"setype\": \"new_t\", \"substitute\": null, \"state\": \"present\"}"
+}
+
+TASK [add the same mapping again] **********************************************
+ok: [localhost]
+
+TASK [dump idempotent mapping] *************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"seuser\": \"system_u\", \"serange\": \"s0\", \"target\": \"/new\", \"ftype\": \"a\", \"setype\": \"new_t\", \"substitute\": null, \"state\": \"present\"}"
+}
+
+TASK [change a mapping type while keeping user and range] **********************
+# Change to semanage file context mappings
+-/mod      a      system_u:object_r:old_t:s0
++/mod      a      system_u:object_r:changed_t:s0
+changed: [localhost]
+
+TASK [dump changed mapping] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Change to semanage file context mappings\\n-/mod      a      system_u:object_r:old_t:s0\\n+/mod      a      system_u:object_r:changed_t:s0\\n\"}, \"seuser\": \"system_u\", \"serange\": \"s0\", \"target\": \"/mod\", \"ftype\": \"a\", \"setype\": \"changed_t\", \"substitute\": null, \"state\": \"present\"}"
+}
+
+TASK [change a directory mapping's user range and type] ************************
+# Change to semanage file context mappings
+-/custom      d      custom_u:object_r:custom_t:s0:c1
++/custom      d      other_u:object_r:custom_t2:s0:c2
+changed: [localhost]
+
+TASK [dump changed directory mapping] ******************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Change to semanage file context mappings\\n-/custom      d      custom_u:object_r:custom_t:s0:c1\\n+/custom      d      other_u:object_r:custom_t2:s0:c2\\n\"}, \"seuser\": \"other_u\", \"serange\": \"s0:c2\", \"target\": \"/custom\", \"ftype\": \"d\", \"setype\": \"custom_t2\", \"substitute\": null, \"state\": \"present\"}"
+}
+
+TASK [repeat the directory mapping with inherited user and range] **************
+ok: [localhost]
+
+TASK [dump inherited idempotent mapping] ***************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"seuser\": \"other_u\", \"serange\": \"s0:c2\", \"target\": \"/custom\", \"ftype\": \"d\", \"setype\": \"custom_t2\", \"substitute\": null, \"state\": \"present\"}"
+}
+
+TASK [add a directory mapping] *************************************************
+# Addition to semanage file context mappings
++/typed      d      system_u:object_r:typed_t:s0
+changed: [localhost]
+
+TASK [dump typed mapping] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Addition to semanage file context mappings\\n+/typed      d      system_u:object_r:typed_t:s0\\n\"}, \"seuser\": \"system_u\", \"serange\": \"s0\", \"target\": \"/typed\", \"ftype\": \"d\", \"setype\": \"typed_t\", \"substitute\": null, \"state\": \"present\"}"
+}
+
+TASK [delete a file context mapping] *******************************************
+# Deletion to semanage file context mappings
+-/del      a      system_u:object_r:del_t:s0
+changed: [localhost]
+
+TASK [dump deleted mapping] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Deletion to semanage file context mappings\\n-/del      a      system_u:object_r:del_t:s0\\n\"}, \"target\": \"/del\", \"ftype\": \"a\", \"setype\": null, \"substitute\": null, \"state\": \"absent\"}"
+}
+
+TASK [delete the same mapping again] *******************************************
+ok: [localhost]
+
+TASK [dump idempotent delete] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"target\": \"/del\", \"ftype\": \"a\", \"setype\": null, \"substitute\": null, \"state\": \"absent\"}"
+}
+
+TASK [delete mapping with setype leaves path substitution] *********************
+# Deletion to semanage file context mappings
+-/delmap      a      system_u:object_r:keep_t:s0
+changed: [localhost]
+
+TASK [dump mapping delete keeping substitution] ********************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Deletion to semanage file context mappings\\n-/delmap      a      system_u:object_r:keep_t:s0\\n\"}, \"target\": \"/delmap\", \"ftype\": \"a\", \"setype\": \"ignored_t\", \"substitute\": null, \"state\": \"absent\"}"
+}
+
+TASK [delete remaining path substitution without substitute] *******************
+# Deletion to semanage file context path substitutions
+-/delmap = /other
+changed: [localhost]
+
+TASK [dump substitution delete without substitute] *****************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Deletion to semanage file context path substitutions\\n-/delmap = /other\\n\"}, \"target\": \"/delmap\", \"ftype\": \"a\", \"setype\": null, \"substitute\": null, \"state\": \"absent\"}"
+}
+
+TASK [add a path substitution] *************************************************
+# Addition to semanage file context path substitutions
++/subadd = /subtarget
+changed: [localhost]
+
+TASK [dump add substitution] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Addition to semanage file context path substitutions\\n+/subadd = /subtarget\\n\"}, \"seuser\": null, \"serange\": null, \"target\": \"/subadd\", \"ftype\": \"a\", \"setype\": null, \"substitute\": \"/subtarget\", \"state\": \"present\"}"
+}
+
+TASK [repeat the path substitution] ********************************************
+ok: [localhost]
+
+TASK [dump idempotent substitution] ********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"seuser\": null, \"serange\": null, \"target\": \"/subadd\", \"ftype\": \"a\", \"setype\": null, \"substitute\": \"/subtarget\", \"state\": \"present\"}"
+}
+
+TASK [change a path substitution] **********************************************
+# Change to semanage file context path substitutions
+-/submod = /oldtarget
++/submod = /newtarget
+changed: [localhost]
+
+TASK [dump changed substitution] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Change to semanage file context path substitutions\\n-/submod = /oldtarget\\n+/submod = /newtarget\\n\"}, \"seuser\": null, \"serange\": null, \"target\": \"/submod\", \"ftype\": \"a\", \"setype\": null, \"substitute\": \"/newtarget\", \"state\": \"present\"}"
+}
+
+TASK [delete a path substitution] **********************************************
+# Deletion to semanage file context path substitutions
+-/subdel = /oldtarget
+changed: [localhost]
+
+TASK [dump deleted substitution] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Deletion to semanage file context path substitutions\\n-/subdel = /oldtarget\\n\"}, \"target\": \"/subdel\", \"ftype\": \"a\", \"setype\": null, \"substitute\": \"/oldtarget\", \"state\": \"absent\"}"
+}
+
+TASK [delete path substitution with a different substitute] ********************
+ok: [localhost]
+
+TASK [dump unmatched substitution delete] **************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"target\": \"/subdel\", \"ftype\": \"a\", \"setype\": null, \"substitute\": \"/nope\", \"state\": \"absent\"}"
+}
+
+TASK [delete both mapping and path substitution] *******************************
+# Deletion to semanage file context mappings
+-/both      a      system_u:object_r:both_t:s0
+# Deletion to semanage file context path substitutions
+-/both = /other
+changed: [localhost]
+
+TASK [dump combined delete] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Deletion to semanage file context mappings\\n-/both      a      system_u:object_r:both_t:s0\\n# Deletion to semanage file context path substitutions\\n-/both = /other\\n\"}, \"target\": \"/both\", \"ftype\": \"a\", \"setype\": null, \"substitute\": null, \"state\": \"absent\"}"
+}
+
+TASK [delete both again] *******************************************************
+ok: [localhost]
+
+TASK [dump combined idempotent delete] *****************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"target\": \"/both\", \"ftype\": \"a\", \"setype\": null, \"substitute\": null, \"state\": \"absent\"}"
+}
+
+TASK [check mode add mapping] **************************************************
+# Addition to semanage file context mappings
++/chk      a      system_u:object_r:chk_t:s0
+changed: [localhost]
+
+TASK [dump check mode add] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Addition to semanage file context mappings\\n+/chk      a      system_u:object_r:chk_t:s0\\n\"}, \"seuser\": \"system_u\", \"serange\": \"s0\", \"target\": \"/chk\", \"ftype\": \"a\", \"setype\": \"chk_t\", \"substitute\": null, \"state\": \"present\"}"
+}
+
+TASK [check mode delete existing mapping] **************************************
+# Deletion to semanage file context mappings
+-/new      a      system_u:object_r:new_t:s0
+changed: [localhost]
+
+TASK [dump check mode delete] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Deletion to semanage file context mappings\\n-/new      a      system_u:object_r:new_t:s0\\n\"}, \"target\": \"/new\", \"ftype\": \"a\", \"setype\": null, \"substitute\": null, \"state\": \"absent\"}"
+}
+
+TASK [alias target and substitute spellings win] *******************************
+# Addition to semanage file context path substitutions
++/alias = /sub-new
+changed: [localhost]
+
+TASK [dump alias result] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Both option target and its alias path are set.\", \"Both option substitute and its alias equal are set.\"], \"diff\": {\"prepared\": \"# Addition to semanage file context path substitutions\\n+/alias = /sub-new\\n\"}, \"seuser\": null, \"serange\": null, \"target\": \"/alias\", \"ftype\": \"a\", \"setype\": null, \"substitute\": \"/sub-new\", \"state\": \"present\"}"
+}
+
+TASK [reload false still commits the mapping] **********************************
+# Addition to semanage file context mappings
++/noreload      a      system_u:object_r:nr_t:s0
+changed: [localhost]
+
+TASK [dump reload false result] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"prepared\": \"# Addition to semanage file context mappings\\n+/noreload      a      system_u:object_r:nr_t:s0\\n\"}, \"seuser\": \"system_u\", \"serange\": \"s0\", \"target\": \"/noreload\", \"ftype\": \"a\", \"setype\": \"nr_t\", \"substitute\": null, \"state\": \"present\"}"
+}
+
+PLAY [sefcontext disabled host] ************************************************
+
+TASK [mapping add on a disabled host fails before touching policy] *************
+[ERROR]: Task failed: Module failed: SELinux is disabled on this host.
+Origin: <WORK>/playbook.yml:210:7
+
+208     FAKE_SELINUX_ENABLED: "0"
+209   tasks:
+210     - name: mapping add on a disabled host fails before touching policy
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "SELinux is disabled on this host."}
+...ignoring
+
+TASK [dump disabled host result] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"SELinux is disabled on this host.\"}"
+}
+
+PLAY [sefcontext policy error] *************************************************
+
+TASK [policy listing failure uses the caught exception text] *******************
+[ERROR]: Task failed: Module failed: RuntimeError: policy store busy
+
+Origin: <WORK>/playbook.yml:231:7
+
+229     FAKE_SEMANAGE_ERROR: "policy store busy"
+230   tasks:
+231     - name: policy listing failure uses the caught exception text
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "RuntimeError: policy store busy\n"}
+...ignoring
+
+TASK [dump policy error result] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"RuntimeError: policy store busy\\n\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=46   changed=15   unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
+[WARNING]: Both option target and its alias path are set.
+[WARNING]: Both option substitute and its alias equal are set.

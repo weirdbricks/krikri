@@ -1,0 +1,9 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+if [ -n "$FAKE_FAIL_MKFS" ]; then
+  echo "mkfs stub fail" >&2
+  exit 1
+fi
+for last in "$@"; do :; done
+echo ocfs2 > "$last.blkidtype"
+exit 0

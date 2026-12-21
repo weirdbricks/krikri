@@ -1,0 +1,7 @@
+{"fcontexts": [
+ {"target": "/mod", "ftype": "a", "context": "system_u:object_r:old_t:s0"},
+ {"target": "/custom", "ftype": "d", "context": "custom_u:object_r:custom_t:s0:c1"},
+ {"target": "/del", "ftype": "a", "context": "system_u:object_r:del_t:s0"},
+ {"target": "/delmap", "ftype": "a", "context": "system_u:object_r:keep_t:s0"},
+ {"target": "/both", "ftype": "a", "context": "system_u:object_r:both_t:s0"}
+], "equivalences": {"/submod": "/oldtarget", "/subdel": "/oldtarget", "/both": "/other", "/delmap": "/other"}}

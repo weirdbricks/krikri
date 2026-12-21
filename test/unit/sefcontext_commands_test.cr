@@ -69,6 +69,33 @@ describe Krikri::PluginHelpers::SefcontextCommands do
     end
   end
 
+  # semanage(8)'s delete syntax for a path equivalence is
+  # `--delete (-t TYPE -f FTYPE | -e TARGET_PATH) FILE_SPEC`; the bare -d
+  # form deletes a file-context mapping instead.
+  describe ".delete_equal_command" do
+    it "deletes an equivalence with -d -e substitute target" do
+      Krikri::PluginHelpers::SefcontextCommands.delete_equal_command("/srv/containers", "/var/lib/containers")
+        .must_equal(["semanage", "fcontext", "-d", "-e", "/var/lib/containers", "/srv/containers"])
+    end
+  end
+
+  # reload: false maps to seobject.set_reload(False), the CLI's -N
+  # (--noreload) on mutating commands.
+  describe "reload false -N flag" do
+    it "prefixes every mutating command with -N" do
+      Krikri::PluginHelpers::SefcontextCommands.add_command("/x", "t", "a", "system_u", "s0", true)
+        .must_equal(["semanage", "fcontext", "-N", "-a", "-t", "t", "-s", "system_u", "-r", "s0", "/x"])
+      Krikri::PluginHelpers::SefcontextCommands.modify_command("/x", "t", "d", "u", "s1", true)
+        .must_equal(["semanage", "fcontext", "-N", "-m", "-t", "t", "-s", "u", "-r", "s1", "-f", "d", "/x"])
+      Krikri::PluginHelpers::SefcontextCommands.delete_command("/x", "a", true)
+        .must_equal(["semanage", "fcontext", "-N", "-d", "/x"])
+      Krikri::PluginHelpers::SefcontextCommands.add_equal_command("/x", "/y", false, true)
+        .must_equal(["semanage", "fcontext", "-N", "-a", "-e", "/y", "/x"])
+      Krikri::PluginHelpers::SefcontextCommands.delete_equal_command("/x", "/y", true)
+        .must_equal(["semanage", "fcontext", "-N", "-d", "-e", "/y", "/x"])
+    end
+  end
+
   # The module's diff_mode prepared blocks (live-verified against
   # community.general's sefcontext.py in --check --diff): the branch
   # titles, the six-space column padding, and the raw ftype letter.

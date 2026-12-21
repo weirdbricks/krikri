@@ -1,0 +1,123 @@
+#!/usr/bin/python3
+import json
+import os
+import sys
+
+if os.environ.get("FAKE_SEMANAGE_ERROR"):
+    sys.stderr.write(os.environ["FAKE_SEMANAGE_ERROR"] + "\n")
+    sys.exit(1)
+
+log_path = os.environ.get("FAKE_SEMANAGE_LOG")
+if log_path:
+    with open(log_path, "a") as handle:
+        handle.write(" ".join(sys.argv[1:]) + "\n")
+args = [a for a in sys.argv[1:] if a != "-N"]
+db = os.environ.get("FAKE_SEMANAGE_DB", "semstate.json")
+try:
+    with open(db) as handle:
+        data = json.load(handle)
+except Exception:
+    data = {}
+data.setdefault("fcontexts", [])
+data.setdefault("equivalences", {})
+
+if args[:1] != ["fcontext"]:
+    sys.stderr.write("unsupported semanage command\n")
+    sys.exit(1)
+
+rest = args[1:]
+op = None
+ftype = None
+equal = None
+setype = None
+seuser = None
+serange = None
+positional = []
+i = 0
+while i < len(rest):
+    arg = rest[i]
+    if arg in ("-a", "-m", "-d", "-l"):
+        op = arg
+    elif arg == "-t":
+        i += 1
+        setype = rest[i]
+    elif arg == "-s":
+        i += 1
+        seuser = rest[i]
+    elif arg == "-r":
+        i += 1
+        serange = rest[i]
+    elif arg == "-f":
+        i += 1
+        ftype = rest[i]
+    elif arg == "-e":
+        i += 1
+        equal = rest[i]
+    elif arg == "-C":
+        pass
+    elif arg.startswith("-"):
+        sys.stderr.write("unknown option %s\n" % arg)
+        sys.exit(1)
+    else:
+        positional.append(arg)
+    i += 1
+
+LETTER_TO_STR = {
+    "a": "all files", "b": "block device", "c": "character device",
+    "d": "directory", "f": "regular file", "l": "symbolic link",
+    "p": "named pipe", "s": "socket",
+}
+
+def flag_to_letter(flag):
+    if flag is None:
+        return "a"
+    if flag == "--":
+        return "f"
+    return flag
+
+def save():
+    with open(db, "w") as handle:
+        json.dump(data, handle)
+
+if op == "-l":
+    print("SELinux fcontext                                   type               Context")
+    print()
+    for rec in data["fcontexts"]:
+        ftype_str = LETTER_TO_STR.get(rec["ftype"], rec["ftype"])
+        print(rec["target"].ljust(51) + ftype_str.ljust(19) + rec["context"])
+    print()
+    for target, substitute in data["equivalences"].items():
+        print("%s = %s" % (target, substitute))
+    sys.exit(0)
+
+if op in ("-a", "-m"):
+    if equal is not None:
+        data["equivalences"][positional[0]] = equal
+        save()
+        sys.exit(0)
+    target = positional[0]
+    letter = flag_to_letter(ftype)
+    context = "%s:object_r:%s:%s" % (seuser or "system_u", setype, serange or "s0")
+    data["fcontexts"] = [r for r in data["fcontexts"] if not (r["target"] == target and r["ftype"] == letter)]
+    data["fcontexts"].append({"target": target, "ftype": letter, "context": context})
+    save()
+    sys.exit(0)
+
+if op == "-d":
+    target = positional[0]
+    if equal is not None:
+        if data["equivalences"].get(target) == equal:
+            del data["equivalences"][target]
+        save()
+        sys.exit(0)
+    letter = flag_to_letter(ftype)
+    before = len(data["fcontexts"])
+    data["fcontexts"] = [r for r in data["fcontexts"] if not (r["target"] == target and r["ftype"] == letter)]
+    if len(data["fcontexts"]) == before:
+        sys.stderr.write("fcontext %s not found\n" % target)
+        sys.exit(1)
+    save()
+    sys.exit(0)
+
+sys.stderr.write("bad semanage invocation\n")
+sys.exit(1)

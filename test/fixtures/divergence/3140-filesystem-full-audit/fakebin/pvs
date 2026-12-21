@@ -1,0 +1,4 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+echo "4096"
+exit 0

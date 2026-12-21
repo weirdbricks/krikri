@@ -1,0 +1,4 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+echo "resize-f2fs-out"
+exit 0
