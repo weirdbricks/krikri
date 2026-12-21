@@ -4601,9 +4601,15 @@ module Krikri
                     # misses exactly that merge, so the nested value rides
                     # beside it - the single key only, never the whole
                     # facts dict the pruned payload deliberately withholds.
-                    if (merged_facts = vars_context["ansible_facts"]?.try(&.as_h?)) &&
-                       (merged_pkg_mgr = merged_facts["pkg_mgr"]?)
-                      pruned["ansible_facts"] = JSON::Any.new({"pkg_mgr" => merged_pkg_mgr})
+                    if merged_facts = vars_context["ansible_facts"]?.try(&.as_h?)
+                      extracted = Hash(String, JSON::Any).new
+                      if merged_pkg = merged_facts["pkg_mgr"]?
+                        extracted["pkg_mgr"] = merged_pkg
+                      end
+                      if merged_svc = merged_facts["service_mgr"]?
+                        extracted["service_mgr"] = merged_svc
+                      end
+                      pruned["ansible_facts"] = JSON::Any.new(extracted) unless extracted.empty?
                     end
                     # A controller-only plugin (fetch:) opens its own SSM
                     # session back to the target, so it needs the same
@@ -5460,6 +5466,17 @@ module Krikri
       # Role-private library/ modules and the py_module runner run real
       # Python whose spec we don't know - nothing to validate against.
       return nil if task.unavailable_module
+      # The service ACTION plugin calls args.get('use', 'auto').lower()
+      # before it resolves a backend or validates any module arg: a native
+      # non-string `use` (a list of strings flattens to plain text on the
+      # params wire, so the plugin cannot see it) is an uncaught
+      # AttributeError reported as a bare "Task failed: '<type>' object has
+      # no attribute 'lower'". Python tags literal scalars/containers.
+      if action_level_only
+        if failure = service_use_literal_type_failure(task)
+          return failure
+        end
+      end
       action_name = task.action_name || task.module_name
       # ActionBase.run's async refusal precedes the action's own argument
       # validation for every dispatched action BUT debug, whose plugin
@@ -5719,6 +5736,35 @@ module Krikri
       end
       return nil unless seconds && seconds != 0
       "This action (#{action_name}) does not support async."
+    end
+
+    # The service ACTION plugin's `use:` must be a string: `.lower()` on a
+    # literal scalar/container raises an uncaught AttributeError (the
+    # task-arg values arrive tagged in real Ansible). Matched to 2.21.6.
+    private def service_use_literal_type_failure(task : Task) : JSON::Any?
+      return nil unless task.module_name.split(".").last == "service"
+      literal = task.literal_params.try(&.["use"]?)
+      return nil unless literal
+      native = literal.value
+      return nil unless native
+      type_name = case native.raw
+                  when Bool    then "bool"
+                  when Int64   then "_AnsibleTaggedInt"
+                  when Float64 then "_AnsibleTaggedFloat"
+                  when Array   then "_AnsibleTaggedList"
+                  when Hash    then "_AnsibleTaggedDict"
+                  when Nil     then "NoneType"
+                  end
+      return nil unless type_name
+      wording = "'#{type_name}' object has no attribute 'lower'"
+      Krikri.mark_raised_action_exception(JSON.parse({
+        "changed"               => false,
+        "failed"                => true,
+        "msg"                   => "Task failed: #{wording}",
+        "exception"             => "(traceback unavailable)",
+        "_ansible_error_detail" => wording,
+        "_ansible_action_level" => true,
+      }.to_json))
     end
 
     # The action-level failure shape Ansible's controller gives a result the

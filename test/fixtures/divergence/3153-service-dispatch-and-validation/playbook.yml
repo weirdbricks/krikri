@@ -1,0 +1,173 @@
+# Issue #3153: ansible.builtin.service's argument validation and action
+# dispatch (`use:` module resolution, fallback to the generic service
+# module, module-name spellings in spec errors, unused-param warning
+# order, non-string use AttributeError shapes).
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: missing name for state
+      ansible.builtin.service:
+        state: started
+      register: r1
+      ignore_errors: true
+    - name: missing name dump
+      ansible.builtin.debug:
+        msg: "{{ r1 | to_json }}"
+
+    - name: invalid state
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: bogus
+      register: r2
+      ignore_errors: true
+    - name: invalid state dump
+      ansible.builtin.debug:
+        msg: "{{ r2 | to_json }}"
+
+    - name: invalid bool
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        enabled: maybe
+      register: r3
+      ignore_errors: true
+    - name: invalid bool dump
+      ansible.builtin.debug:
+        msg: "{{ r3 | to_json }}"
+
+    - name: use openrc falls back to generic service
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: openrc
+      register: r4
+      ignore_errors: true
+    - name: use openrc dump
+      ansible.builtin.debug:
+        msg: "{{ r4 | to_json }}"
+
+    - name: use upstart falls back to generic service
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: upstart
+      register: r5
+      ignore_errors: true
+    - name: use upstart dump
+      ansible.builtin.debug:
+        msg: "{{ r5 | to_json }}"
+
+    - name: use unknown falls back to generic service
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: nonsense
+      register: r6
+      ignore_errors: true
+    - name: use unknown dump
+      ansible.builtin.debug:
+        msg: "{{ r6 | to_json }}"
+
+    - name: use fqcn service
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: ansible.builtin.service
+      register: r7
+      ignore_errors: true
+    - name: use fqcn service dump
+      ansible.builtin.debug:
+        msg: "{{ r7 | to_json }}"
+
+    - name: use fqcn systemd unsupported param
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        bogus: 1
+        use: ansible.builtin.systemd
+      register: r8
+      ignore_errors: true
+    - name: use fqcn systemd dump
+      ansible.builtin.debug:
+        msg: "{{ r8 | to_json }}"
+
+    - name: use systemd_service unsupported param
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        bogus: 1
+        use: systemd_service
+      register: r9
+      ignore_errors: true
+    - name: use systemd_service dump
+      ansible.builtin.debug:
+        msg: "{{ r9 | to_json }}"
+
+    - name: use fqcn sysvinit unsupported param
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        bogus: 1
+        use: ansible.builtin.sysvinit
+      register: r10
+      ignore_errors: true
+    - name: use fqcn sysvinit dump
+      ansible.builtin.debug:
+        msg: "{{ r10 | to_json }}"
+
+    - name: use sysvinit missing service
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: sysvinit
+      register: r11
+      ignore_errors: true
+    - name: use sysvinit missing dump
+      ansible.builtin.debug:
+        msg: "{{ r11 | to_json }}"
+
+    - name: unused params warning order
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        sleep: 1
+        arguments: "--a"
+        pattern: x
+        runlevel: y
+      register: r12
+      ignore_errors: true
+    - name: unused params dump
+      ansible.builtin.debug:
+        msg: "{{ r12 | to_json }}"
+
+    - name: use list
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: [systemd]
+      register: r13
+      ignore_errors: true
+    - name: use list dump
+      ansible.builtin.debug:
+        msg: "{{ r13 | to_json }}"
+
+    - name: use null
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: ~
+      register: r14
+      ignore_errors: true
+    - name: use null dump
+      ansible.builtin.debug:
+        msg: "{{ r14 | to_json }}"
+
+    - name: use int
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: 1
+      register: r15
+      ignore_errors: true
+    - name: use int dump
+      ansible.builtin.debug:
+        msg: "{{ r15 | to_json }}"

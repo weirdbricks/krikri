@@ -1,0 +1,148 @@
+# Issue #3153: ansible.builtin.service dispatches to the systemd module on
+# a systemd host; its optional name, aliases, status parsing, errors,
+# warnings and check-mode/result shapes are pinned here through a
+# deterministic systemctl stand-in.
+- hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/bin:/usr/bin:/bin"
+  tasks:
+    - name: name-only query
+      ansible.builtin.service:
+        name: fake-active
+      register: r1
+    - name: name-only dump
+      ansible.builtin.debug:
+        msg: "{{ r1 | to_json }}"
+
+    - name: empty params
+      ansible.builtin.service: {}
+      register: r2
+    - name: empty params dump
+      ansible.builtin.debug:
+        msg: "{{ r2 | to_json }}"
+
+    - name: empty name string
+      ansible.builtin.service:
+        name: ""
+        state: started
+      register: r3
+    - name: empty name dump
+      ansible.builtin.debug:
+        msg: "{{ r3 | to_json }}"
+
+    - name: name alias both
+      ansible.builtin.service:
+        name: fake-active
+        service: fake-inactive
+        state: started
+      register: r4
+      ignore_errors: true
+    - name: name alias dump
+      ansible.builtin.debug:
+        msg: "{{ r4 | to_json }}"
+
+    - name: enabled null
+      ansible.builtin.service:
+        name: fake-active
+        enabled: ~
+      register: r5
+    - name: enabled null dump
+      ansible.builtin.debug:
+        msg: "{{ r5 | to_json }}"
+
+    - name: unknown state
+      ansible.builtin.service:
+        name: fake-unknown
+        state: started
+      register: r6
+      ignore_errors: true
+    - name: unknown state dump
+      ansible.builtin.debug:
+        msg: "{{ r6 | to_json }}"
+
+    - name: load error
+      ansible.builtin.service:
+        name: fake-loaderr
+        state: started
+      register: r7
+      ignore_errors: true
+    - name: load error dump
+      ansible.builtin.debug:
+        msg: "{{ r7 | to_json }}"
+
+    - name: daemon reexec failure
+      ansible.builtin.service:
+        name: fake-active
+        daemon_reexec: true
+      register: r8
+      ignore_errors: true
+    - name: daemon reexec dump
+      ansible.builtin.debug:
+        msg: "{{ r8 | to_json }}"
+
+    - name: mask enabled unit
+      ansible.builtin.service:
+        name: fake-active
+        masked: true
+      register: r9
+    - name: mask dump
+      ansible.builtin.debug:
+        msg: "{{ r9 | to_json }}"
+
+    - name: disable enabled unit
+      ansible.builtin.service:
+        name: fake-active
+        enabled: false
+      register: r10
+    - name: disable dump
+      ansible.builtin.debug:
+        msg: "{{ r10 | to_json }}"
+
+    - name: stop active unit
+      ansible.builtin.service:
+        name: fake-active
+        state: stopped
+      register: r11
+    - name: stop dump
+      ansible.builtin.debug:
+        msg: "{{ r11 | to_json }}"
+
+    - name: restart inactive unit
+      ansible.builtin.service:
+        name: fake-inactive
+        state: restarted
+      register: r12
+    - name: restart dump
+      ansible.builtin.debug:
+        msg: "{{ r12 | to_json }}"
+
+    - name: reload inactive unit
+      ansible.builtin.service:
+        name: fake-inactive
+        state: reloaded
+      register: r13
+    - name: reload dump
+      ansible.builtin.debug:
+        msg: "{{ r13 | to_json }}"
+
+    - name: args alias unused warning
+      ansible.builtin.service:
+        name: fake-active
+        state: started
+        args: "--foo"
+      register: r14
+      ignore_errors: true
+    - name: args alias dump
+      ansible.builtin.debug:
+        msg: "{{ r14 | to_json }}"
+
+    - name: glob in unit name
+      ansible.builtin.service:
+        name: "foo*"
+        state: started
+      register: r15
+      ignore_errors: true
+    - name: glob dump
+      ansible.builtin.debug:
+        msg: "{{ r15 | to_json }}"

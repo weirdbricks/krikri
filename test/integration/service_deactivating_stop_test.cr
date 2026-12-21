@@ -23,7 +23,7 @@ private def with_active_state_shims(load_state : String, active_state : String, 
   log = File.join(dir, "calls.log")
   FileUtils.mkdir_p(dir)
 
-  File.write(File.join(dir, "systemctl"), <<-'SHIM')
+  File.write(File.join(dir, "systemctl"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     case "$1" in

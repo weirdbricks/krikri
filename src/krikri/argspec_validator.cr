@@ -1540,7 +1540,7 @@ module Krikri
 
     # The fact-delegating half of resolve_entry, or nil for a spec that
     # isn't fact-delegated at all.
-    private def resolve_fact_delegate(action_name : String, module_name : String, entry : JSON::Any, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : {String, JSON::Any?, String}?
+    private def resolve_fact_delegate(action_name : String, module_name : String, entry : JSON::Any, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : {String, JSON::Any?, String}? # ameba:disable Metrics/CyclomaticComplexity
       fact_delegate = entry["fact_delegate"]?
       return nil unless fact_delegate
 
@@ -1557,12 +1557,33 @@ module Krikri
       if (use = params["use"]?.try(&.downcase)) && use != "auto"
         generic_name = module_name.split(".").last
         # Ansible's has_plugin() accepts both a short name and an FQCN; an
-        # empty use: names no module at all (`not module`).
+        # empty use: names no module at all (`not module`). Only the
+        # service action's manager modules have the special systemd/
+        # systemd_service/sysvinit spelling rules; every other
+        # fact-delegated action (package) resolves the named backend.
         unless use.empty?
           short = use.split(".").last
-          target = short == generic_name ? module_name : "ansible.builtin.#{short}"
-          if target_entry = table[target]?
-            return {"ansible.legacy.#{short}", merge_consumed_keys(entry, target_entry), target}
+          if generic_name == "service"
+            target = case short
+                     when "systemd", "systemd_service" then "ansible.builtin.systemd"
+                     when "sysvinit"                   then "ansible.builtin.sysvinit"
+                     when "service"                    then module_name
+                     end
+            if target && (target_entry = table[target]?)
+              print_name = if use.includes?('.')
+                             use
+                           elsif short.in?("systemd", "sysvinit", "service")
+                             "ansible.legacy.#{short}"
+                           else
+                             short
+                           end
+              return {print_name, merge_consumed_keys(entry, target_entry), target}
+            end
+          else
+            target = short == generic_name ? module_name : "ansible.builtin.#{short}"
+            if target_entry = table[target]?
+              return {"ansible.legacy.#{short}", merge_consumed_keys(entry, target_entry), target}
+            end
           end
         end
         return {"ansible.legacy.#{generic_name}", entry, module_name}
@@ -1573,6 +1594,12 @@ module Krikri
       target = fact_delegate["map"].as_h[fact_value]?.try(&.as_s)
       if target && (target_entry = table[target]?)
         return {"ansible.legacy.#{target.split(".").last}", merge_consumed_keys(entry, target_entry), target}
+      end
+      if fact == "ansible_service_mgr" && fact_value == "sysvinit" &&
+         vars_context["ansible_facts"]?.try(&.as_h?).try(&.has_key?("service_mgr"))
+        if target_entry = table["ansible.builtin.sysvinit"]?
+          return {"ansible.legacy.sysvinit", merge_consumed_keys(entry, target_entry), "ansible.builtin.sysvinit"}
+        end
       end
       return {action_name, nil, module_name} unless fact == "ansible_service_mgr"
 
@@ -1598,7 +1625,7 @@ module Krikri
       JSON::Any.new(hash)
     end
 
-    SYSTEMD_UNUSED_PARAMS = {"pattern", "runlevel", "sleep", "arguments", "args"}
+    SYSTEMD_UNUSED_PARAMS = %w[pattern runlevel sleep arguments args]
 
     # ansible.module_utils.parsing.convert_bool.BOOLEANS_TRUE/FALSE's
     # string members - the choices a 'True'/'False' value can rewrite to
@@ -1627,7 +1654,8 @@ module Krikri
       effective = params["use"]?.try(&.downcase) || spec_owner.split(".").last
       return params unless effective == "systemd"
       stripped = params.reject { |key, _| SYSTEMD_UNUSED_PARAMS.includes?(key) }
-      (params.keys - stripped.keys).each do |key|
+      SYSTEMD_UNUSED_PARAMS.each do |key|
+        next unless params.has_key?(key)
         Krikri::ResultDisplay.emit_action_warning("Ignoring \"#{key}\" as it is not used in \"systemd\"")
       end
       stripped
@@ -1638,17 +1666,39 @@ module Krikri
     # systemd, any other manager runs the service module ITSELF against
     # its own spec. package: the host's package manager (apt on Debian).
     # An unknown fact stays empty, which no map entry resolves.
-    private def delegating_fact(fact : String, vars_context : Hash(String, JSON::Any)) : String
+    private def delegating_fact(fact : String, vars_context : Hash(String, JSON::Any)) : String # ameba:disable Metrics/CyclomaticComplexity
+      if fact == "ansible_service_mgr"
+        if facts = vars_context["ansible_facts"]?.try(&.as_h?)
+          if facts.has_key?("service_mgr")
+            raw = facts["service_mgr"]
+            return raw.raw.nil? ? "" : (raw.as_s? || raw.to_s)
+          end
+          # ansible_facts exists but has no service_mgr: the action's
+          # ansible_facts.service_mgr lookup is undefined and it gathers
+          # the host's real manager; a flat ansible_service_mgr variable
+          # does not populate ansible_facts.
+          return host_service_mgr_fact
+        end
+        flat = vars_context[fact]?.try(&.as_s?)
+        return flat unless flat.nil? || flat.empty?
+        return host_service_mgr_fact
+      end
       fact_value = vars_context[fact]?.try(&.as_s?) || ""
       return fact_value unless fact_value.empty?
       case fact
       when "ansible_service_mgr"
-        File.read("/proc/1/comm").strip == "systemd" ? "systemd" : "service" rescue "service"
+        host_service_mgr_fact
       when "ansible_pkg_mgr"
         File.exists?("/usr/bin/apt-get") ? "apt" : ""
       else
         ""
       end
+    end
+
+    private def host_service_mgr_fact : String
+      File.read("/proc/1/comm").strip == "systemd" ? "systemd" : "service"
+    rescue
+      "service"
     end
 
     private def alias_map(options : Hash(String, JSON::Any)) : Hash(String, String)

@@ -1,0 +1,165 @@
+
+PLAY [local] *******************************************************************
+
+TASK [name-only query] *********************************************************
+ok: [localhost]
+
+TASK [name-only dump] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": \"fake-active\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"active\", \"UnitFileState\": \"enabled\"}}"
+}
+
+TASK [empty params] ************************************************************
+ok: [localhost]
+
+TASK [empty params dump] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": null, \"status\": {}}"
+}
+
+TASK [empty name string] *******************************************************
+ok: [localhost]
+
+TASK [empty name dump] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": \"\", \"status\": {}}"
+}
+
+TASK [name alias both] *********************************************************
+changed: [localhost]
+
+TASK [name alias dump] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Both option name and its alias service are set.\"], \"name\": \"fake-inactive\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"inactive\"}, \"state\": \"started\"}"
+}
+
+TASK [enabled null] ************************************************************
+ok: [localhost]
+
+TASK [enabled null dump] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": \"fake-active\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"active\", \"UnitFileState\": \"enabled\"}}"
+}
+
+TASK [unknown state] ***********************************************************
+[ERROR]: Task failed: Module failed: Service is in unknown state
+Origin: <WORK>/playbook.yml:54:7
+
+52         msg: "{{ r5 | to_json }}"
+53
+54     - name: unknown state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Service is in unknown state", "status": {"LoadState": "loaded", "SubState": "dead"}}
+...ignoring
+
+TASK [unknown state dump] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Service is in unknown state\", \"status\": {\"LoadState\": \"loaded\", \"SubState\": \"dead\"}}"
+}
+
+TASK [load error] **************************************************************
+[ERROR]: Task failed: Module failed: Error loading unit file 'fake-loaderr': Unit file broken
+Origin: <WORK>/playbook.yml:64:7
+
+62         msg: "{{ r6 | to_json }}"
+63
+64     - name: load error
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error loading unit file 'fake-loaderr': Unit file broken"}
+...ignoring
+
+TASK [load error dump] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error loading unit file 'fake-loaderr': Unit file broken\"}"
+}
+
+TASK [daemon reexec failure] ***************************************************
+[ERROR]: Task failed: Module failed: failure 1 during daemon-reexec: daemon-reexec broke
+
+Origin: <WORK>/playbook.yml:74:7
+
+72         msg: "{{ r7 | to_json }}"
+73
+74     - name: daemon reexec failure
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "failure 1 during daemon-reexec: daemon-reexec broke\n"}
+...ignoring
+
+TASK [daemon reexec dump] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"failure 1 during daemon-reexec: daemon-reexec broke\\n\"}"
+}
+
+TASK [mask enabled unit] *******************************************************
+changed: [localhost]
+
+TASK [mask dump] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"fake-active\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"active\", \"UnitFileState\": \"enabled\"}}"
+}
+
+TASK [disable enabled unit] ****************************************************
+changed: [localhost]
+
+TASK [disable dump] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"fake-active\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"active\", \"UnitFileState\": \"enabled\"}, \"enabled\": false}"
+}
+
+TASK [stop active unit] ********************************************************
+changed: [localhost]
+
+TASK [stop dump] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"fake-active\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"active\", \"UnitFileState\": \"enabled\"}, \"state\": \"stopped\"}"
+}
+
+TASK [restart inactive unit] ***************************************************
+changed: [localhost]
+
+TASK [restart dump] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"fake-inactive\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"inactive\"}, \"state\": \"started\"}"
+}
+
+TASK [reload inactive unit] ****************************************************
+changed: [localhost]
+
+TASK [reload dump] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"fake-inactive\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"inactive\"}, \"state\": \"started\"}"
+}
+
+TASK [args alias unused warning] ***********************************************
+ok: [localhost]
+
+TASK [args alias dump] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"warnings\": [\"Ignoring \\\"args\\\" as it is not used in \\\"systemd\\\"\"], \"name\": \"fake-active\", \"status\": {\"LoadState\": \"loaded\", \"ActiveState\": \"active\", \"UnitFileState\": \"enabled\"}, \"state\": \"started\"}"
+}
+
+TASK [glob in unit name] *******************************************************
+[ERROR]: Task failed: Module failed: This module does not currently support using glob patterns, found '*' in service name: foo*
+Origin: <WORK>/playbook.yml:140:7
+
+138         msg: "{{ r14 | to_json }}"
+139
+140     - name: glob in unit name
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "This module does not currently support using glob patterns, found '*' in service name: foo*"}
+...ignoring
+
+TASK [glob dump] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"This module does not currently support using glob patterns, found '*' in service name: foo*\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=30   changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: Both option name and its alias service are set.
+[WARNING]: Ignoring "args" as it is not used in "systemd"

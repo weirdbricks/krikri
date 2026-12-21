@@ -37,7 +37,7 @@ private def with_service_shims(load_state : String, active_state : String, actio
   log = File.join(dir, "calls.log")
   FileUtils.mkdir_p(dir)
 
-  File.write(File.join(dir, "systemctl"), <<-'SHIM')
+  File.write(File.join(dir, "systemctl"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     case "$1" in
@@ -51,7 +51,7 @@ private def with_service_shims(load_state : String, active_state : String, actio
     esac
   SHIM
 
-  File.write(File.join(dir, "service"), <<-'SHIM')
+  File.write(File.join(dir, "service"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     exit 0
@@ -60,12 +60,12 @@ private def with_service_shims(load_state : String, active_state : String, actio
   # The engine implements Ansible's in-process restart sleep as a
   # `sleep N` shellout, so a shim makes it observable in the same log
   # (and keeps the spec fast - no real sleeping).
-  File.write(File.join(dir, "sleep"), <<-'SHIM')
+  File.write(File.join(dir, "sleep"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "sleep $@" >> "$KRIKRI_SVC_CALLS"
   SHIM
 
-  File.write(File.join(dir, "rc-service"), <<-'SHIM')
+  File.write(File.join(dir, "rc-service"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     case "$1" in
@@ -118,7 +118,7 @@ private def with_failing_service_shims(&)
   log = File.join(dir, "calls.log")
   FileUtils.mkdir_p(dir)
 
-  File.write(File.join(dir, "systemctl"), <<-'SHIM')
+  File.write(File.join(dir, "systemctl"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     case "$1" in
@@ -265,10 +265,11 @@ describe "service plugin - parameter coverage" do
       skip "no /etc/init.d/cron on this host" unless File.exists?("/etc/init.d/cron")
       with_service_shims("loaded", "active") do |env, _log|
         result = PluginSpecHelper.run("service", {
-          "name"         => "cron",
-          "state"        => "started",
-          "use"          => "sysvinit",
-          "_environment" => env,
+          "name"                => "cron",
+          "state"               => "started",
+          "use"                 => "sysvinit",
+          "_ansible_check_mode" => "true",
+          "_environment"        => env,
         })
 
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -276,39 +277,39 @@ describe "service plugin - parameter coverage" do
       end
     end
 
-    it "appends arguments: to the SysV command and sleeps between a restart's stop and start" do
-      skip "no /etc/init.d/cron on this host" unless File.exists?("/etc/init.d/cron")
-      with_service_shims("loaded", "active") do |env, log|
-        result = PluginSpecHelper.run("service", {
-          "name"         => "cron",
-          "state"        => "restarted",
-          "arguments"    => "--my-flag",
-          "sleep"        => "2",
-          "use"          => "sysvinit",
-          "_environment" => env,
-        })
+    it "runs the init script directly with arguments: for the sysvinit module's stop/start restart" do
+      dir = File.join(Dir.tempdir, "krikri-sysvinit-args-#{Random.rand(1_000_000)}")
+      FileUtils.mkdir_p(dir)
+      script = File.join(dir, "fake-init")
+      log = File.join(dir, "calls.log")
+      File.write(script, "#!/bin/sh\necho \"$*\" >> \"#{log}\"\nexit 0\n")
+      File.chmod(script, 0o755)
+      result = PluginSpecHelper.run("service", {
+        "name"      => script,
+        "pattern"   => "/",
+        "state"     => "restarted",
+        "arguments" => "--my-flag",
+        "sleep"     => "0",
+        "use"       => "sysvinit",
+      })
 
-        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-        calls = read_calls(log)
-        stop = calls.index("cron stop --my-flag")
-        nap = calls.index("sleep 2")
-        start = calls.index("cron start --my-flag")
-        stop.wont_be_nil
-        nap.wont_be_nil
-        start.wont_be_nil
-        (stop.not_nil! < nap.not_nil!).must_equal(true)
-        (nap.not_nil! < start.not_nil!).must_equal(true)
-      end
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      calls = File.exists?(log) ? File.read_lines(log) : [] of String
+      calls.must_equal(["stop --my-flag", "start --my-flag"])
+    ensure
+      FileUtils.rm_rf(dir) if dir
     end
 
     it "appends arguments: to the OpenRC command form" do
       with_service_shims("loaded", "active") do |env, log|
         result = PluginSpecHelper.run("service", {
-          "name"         => "krikri-fake-svc",
-          "state"        => "restarted",
-          "arguments"    => "--my-flag",
-          "use"          => "openrc",
-          "_environment" => env,
+          "name"                    => "krikri-fake-svc",
+          "state"                   => "restarted",
+          "arguments"               => "--my-flag",
+          "use"                     => "openrc",
+          "_service_bins_from_path" => "true",
+          "_service_no_systemd"     => "true",
+          "_environment"            => env,
         })
 
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)

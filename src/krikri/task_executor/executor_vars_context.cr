@@ -1747,7 +1747,15 @@ module Krikri
       # ansible pre-seeds an empty dict, so `ansible_facts is defined` is
       # true and `ansible_facts['os_family']` fails with "no attribute",
       # not "'ansible_facts' is undefined".
-      vars_context["ansible_facts"] = JSON::Any.new(facts_dict_for(host.name))
+      # A play/role/inventory var named ansible_facts shadows the magic
+      # dict in Ansible (variable precedence beats the gatherer's magic
+      # value - live-verified vs 2.21.6: play vars ansible_facts with
+      # gather_facts: true still leaves only the play's keys), so only
+      # install the derived dict when the variable merge did not supply
+      # one.
+      unless vars_context.has_key?("ansible_facts")
+        vars_context["ansible_facts"] = JSON::Any.new(facts_dict_for(host.name))
+      end
 
       vars_context["hostvars"] = JSON::Any.new(build_hostvars)
       vars_context["groups"] = JSON::Any.new(build_groups)

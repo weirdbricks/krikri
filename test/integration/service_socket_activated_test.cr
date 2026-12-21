@@ -38,7 +38,7 @@ private def with_socket_activated_shims(running : Bool, &)
   FileUtils.mkdir_p(dir)
   File.write(marker, "") if running
 
-  File.write(File.join(dir, "systemctl"), <<-'SHIM')
+  File.write(File.join(dir, "systemctl"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     case "$1" in

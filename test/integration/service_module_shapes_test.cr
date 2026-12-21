@@ -26,7 +26,7 @@ private def with_openrc_shims(status : String, action_exit : Int32 = 0, action_s
   log = File.join(dir, "calls.log")
   FileUtils.mkdir_p(dir)
 
-  File.write(File.join(dir, "rc-service"), <<-'SHIM')
+  File.write(File.join(dir, "rc-service"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     if [ "$2" = status ]; then
@@ -38,7 +38,7 @@ private def with_openrc_shims(status : String, action_exit : Int32 = 0, action_s
     exit $KRIKRI_ACTION_EXIT
   SHIM
 
-  File.write(File.join(dir, "rc-update"), <<-'SHIM')
+  File.write(File.join(dir, "rc-update"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "rc-update $@" >> "$KRIKRI_SVC_CALLS"
     exit 0
@@ -69,10 +69,12 @@ describe "service plugin - generic service module failure wording" do
   it "fails a refused start with the command's stderr as the whole msg" do
     with_openrc_shims("stopped", action_exit: 1, action_stderr: "init script refused") do |env, _log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "krikri-fake-svc",
-        "state"        => "started",
-        "use"          => "openrc",
-        "_environment" => env,
+        "name"                    => "krikri-fake-svc",
+        "state"                   => "started",
+        "use"                     => "openrc",
+        "_service_bins_from_path" => "true",
+        "_service_no_systemd"     => "true",
+        "_environment"            => env,
       })
 
       result["failed"].as_bool.must_equal(true)
@@ -83,10 +85,12 @@ describe "service plugin - generic service module failure wording" do
   it "falls back to the command's stdout when it wrote no stderr" do
     with_openrc_shims("stopped", action_exit: 1, action_stdout: "start blew up") do |env, _log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "krikri-fake-svc",
-        "state"        => "started",
-        "use"          => "openrc",
-        "_environment" => env,
+        "name"                    => "krikri-fake-svc",
+        "state"                   => "started",
+        "use"                     => "openrc",
+        "_service_bins_from_path" => "true",
+        "_service_no_systemd"     => "true",
+        "_environment"            => env,
       })
 
       result["failed"].as_bool.must_equal(true)
@@ -97,10 +101,12 @@ describe "service plugin - generic service module failure wording" do
   it "counts an upstart 'Job is already running' stderr as success" do
     with_openrc_shims("stopped", action_exit: 1, action_stderr: "init: Job is already running: krikri-fake-svc") do |env, _log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "krikri-fake-svc",
-        "state"        => "started",
-        "use"          => "openrc",
-        "_environment" => env,
+        "name"                    => "krikri-fake-svc",
+        "state"                   => "started",
+        "use"                     => "openrc",
+        "_service_bins_from_path" => "true",
+        "_service_no_systemd"     => "true",
+        "_environment"            => env,
       })
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -113,11 +119,13 @@ describe "service plugin - generic service module result shape" do
   it "reports name/enabled/state/changed with no msg and no status dict" do
     with_openrc_shims("stopped") do |env, log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "krikri-fake-svc",
-        "state"        => "started",
-        "enabled"      => "true",
-        "use"          => "openrc",
-        "_environment" => env,
+        "name"                    => "krikri-fake-svc",
+        "state"                   => "started",
+        "enabled"                 => "true",
+        "use"                     => "openrc",
+        "_service_bins_from_path" => "true",
+        "_service_no_systemd"     => "true",
+        "_environment"            => env,
       })
 
       hash = result.as_h
