@@ -1,0 +1,281 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [non-exclusive present keeps the old line and adds the new one] ***********
+changed: [localhost]
+
+TASK [read non-exclusive.ini] **************************************************
+ok: [localhost]
+
+TASK [report non-exclusive.ini] ************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option added content=\"[sec]\\nopt = old\\nopt = new\\n\""
+}
+
+TASK [non-exclusive absent removes only the requested value] *******************
+changed: [localhost]
+
+TASK [read absent-values.ini] **************************************************
+ok: [localhost]
+
+TASK [report absent-values.ini] ************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option changed content=\"[sec]\\nopt = drop\\n\""
+}
+
+TASK [non-exclusive absent with no value removes nothing] **********************
+ok: [localhost]
+
+TASK [read absent-no-values.ini] ***********************************************
+ok: [localhost]
+
+TASK [report absent-no-values.ini] *********************************************
+ok: [localhost] => {
+    "msg": "changed=False msg=OK content=\"[sec]\\nopt = 1\\nopt = 2\\n\""
+}
+
+TASK [allow_no_value with values claims a match then appends a bare line] ******
+changed: [localhost]
+
+TASK [read anv.ini] ************************************************************
+ok: [localhost]
+
+TASK [report anv.ini] **********************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option added content=\"[sec]\\nopt\\nopt = a\\nopt\\n\""
+}
+
+TASK [ignore_spaces treats opt=1 as already matching opt = 1] ******************
+ok: [localhost]
+
+TASK [read spaces.ini] *********************************************************
+ok: [localhost]
+
+TASK [report spaces.ini] *******************************************************
+ok: [localhost] => {
+    "msg": "changed=False msg=OK content=\"[sec]\\nopt=1\\n\""
+}
+
+TASK [ignore_spaces with no_extra_spaces keeps the existing spacing] ***********
+ok: [localhost]
+
+TASK [read spaces2.ini] ********************************************************
+ok: [localhost]
+
+TASK [report spaces2.ini] ******************************************************
+ok: [localhost] => {
+    "msg": "changed=False msg=OK content=\"[sec]\\nopt = 1\\n\""
+}
+
+TASK [modify_inactive_option false leaves the commented option in place] *******
+changed: [localhost]
+
+TASK [read inactive.ini] *******************************************************
+ok: [localhost]
+
+TASK [report inactive.ini] *****************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option added content=\"[sec]\\nopt = 1\\n#opt=old\\n\""
+}
+
+TASK [section_has_values selects the matching duplicate section] ***************
+changed: [localhost]
+
+TASK [read shv-select.ini] *****************************************************
+ok: [localhost]
+
+TASK [report shv-select.ini] ***************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option changed content=\"[Peer]\\nAllowedIps = 10.0.0.1\\nPublicKey = oldkey\\n[Peer]\\nAllowedIps = 10.0.0.2\\nPublicKey = newkey\\n\""
+}
+
+TASK [section_has_values adds a new section with its conditions] ***************
+changed: [localhost]
+
+TASK [read shv-new.ini] ********************************************************
+ok: [localhost]
+
+TASK [report shv-new.ini] ******************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=section and option added content=\"key = val\\n[Peer]\\nAllowedIps = 10.0.0.3\\nPersistentKeepalive\\nPublicKey = newkey\\n\""
+}
+
+TASK [section_has_values absent removes the matching duplicate section only] ***
+changed: [localhost]
+
+TASK [read shv-absent.ini] *****************************************************
+ok: [localhost]
+
+TASK [report shv-absent.ini] ***************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=section removed content=\"[Peer]\\nAllowedIps = 10.0.0.1\\n\""
+}
+
+TASK [UTF-8 BOM is stripped on rewrite] ****************************************
+changed: [localhost]
+
+TASK [read bom.ini] ************************************************************
+ok: [localhost]
+
+TASK [report bom.ini] **********************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option added content=\"[sec]\\nopt = 1\\nnewopt = x\\n\""
+}
+
+TASK [CRLF input is read with universal newlines] ******************************
+changed: [localhost]
+
+TASK [read crlf.ini] ***********************************************************
+ok: [localhost]
+
+TASK [report crlf.ini] *********************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option changed content=\"[sec]\\nopt = 2\\n\""
+}
+
+TASK [section header with inner spaces matches] ********************************
+changed: [localhost]
+
+TASK [read header-spaces.ini] **************************************************
+ok: [localhost]
+
+TASK [report header-spaces.ini] ************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option added content=\"[ sec ]\\nother = 1\\nopt = 1\\n\""
+}
+
+TASK [leading-space header is not a section header] ****************************
+changed: [localhost]
+
+TASK [read header-leading.ini] *************************************************
+ok: [localhost]
+
+TASK [report header-leading.ini] ***********************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=section and option added content=\"  [sec]\\nother = 1\\n[sec]\\nopt = 1\\n\""
+}
+
+TASK [empty-string section behaves as sectionless] *****************************
+changed: [localhost]
+
+TASK [read empty-section.ini] **************************************************
+ok: [localhost]
+
+TASK [report empty-section.ini] ************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option added content=\"opt = 1\\n[main]\\nkey = val\\n\""
+}
+
+TASK [a line starting with bracket ends the section even when malformed] *******
+changed: [localhost]
+
+TASK [read malformed.ini] ******************************************************
+ok: [localhost]
+
+TASK [report malformed.ini] ****************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option added content=\"[sec]\\na = 1\\nzz = 2\\n[garbage\\nb = 2\\n\""
+}
+
+TASK [backup on an existing file reports backup_file] **************************
+changed: [localhost]
+
+TASK [report existing-file backup shape] ***************************************
+ok: [localhost] => {
+    "msg": "changed=True defined=True"
+}
+
+TASK [backup on a newly created file reports an empty backup_file] *************
+changed: [localhost]
+
+TASK [read new-created.ini] ****************************************************
+ok: [localhost]
+
+TASK [report new-file backup shape] ********************************************
+ok: [localhost] => {
+    "msg": "changed=True defined=True value= content=\"\\n[sec]\\nopt = 1\\n\""
+}
+
+TASK [both path and dest warn and the alias overwrites the canonical path] *****
+changed: [localhost]
+
+TASK [read alias.ini] **********************************************************
+ok: [localhost]
+
+TASK [report alias.ini] ********************************************************
+ok: [localhost] => {
+    "msg": "changed=True warnings=['Both option path and its alias dest are set.'] content=\"[sec]\\nopt = 1\\n\""
+}
+
+TASK [create false against a missing file fails with rc 257] *******************
+[ERROR]: Task failed: Module failed: Destination <WORK>/missing.ini does not exist!
+Origin: <WORK>/playbook.yml:312:7
+
+310         msg: "changed={{ r_alias.changed }} warnings={{ r_alias.warnings | default([]) }} content={{ (f_alias.con...
+311
+312     - name: create false against a missing file fails with rc 257
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Destination <WORK>/missing.ini does not exist!", "rc": 257}
+...ignoring
+
+TASK [report missing-file failure shape] ***************************************
+ok: [localhost] => {
+    "msg": "failed=True rc=257 msg=Destination <WORK>/missing.ini does not exist!"
+}
+
+TASK [null option hits real's re.escape NoneType crash] ************************
+[ERROR]: Task failed: Module failed: decoding to str: need a bytes-like object, NoneType found
+Origin: <WORK>/playbook.yml:325:7
+
+323         msg: "failed={{ r_missing.failed }} rc={{ r_missing.rc | default('none') }} msg={{ r_missing.msg }}"
+324
+325     - name: null option hits real's re.escape NoneType crash
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: decoding to str: need a bytes-like object, NoneType found"}
+...ignoring
+
+TASK [report null-option crash shape] ******************************************
+ok: [localhost] => {
+    "msg": "failed=True msg=Task failed: Module failed: decoding to str: need a bytes-like object, NoneType found"
+}
+
+TASK [invalid UTF-8 fails with the codec error] ********************************
+[ERROR]: Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 12: invalid start byte
+Origin: <WORK>/playbook.yml:336:7
+
+334         msg: "failed={{ r_null_option.failed }} msg={{ r_null_option.msg }}"
+335
+336     - name: invalid UTF-8 fails with the codec error
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 12: invalid start byte"}
+...ignoring
+
+TASK [report invalid-UTF-8 crash shape] ****************************************
+ok: [localhost] => {
+    "msg": "failed=True msg=Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 12: invalid start byte"
+}
+
+TASK [directory path fails with IsADirectoryError] *****************************
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/dir-path.ini'
+Origin: <WORK>/playbook.yml:348:7
+
+346         msg: "failed={{ r_invalid_utf8.failed }} msg={{ r_invalid_utf8.msg }}"
+347
+348     - name: directory path fails with IsADirectoryError
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/dir-path.ini'"}
+...ignoring
+
+TASK [report directory-path crash shape] ***************************************
+ok: [localhost] => {
+    "msg": "failed=True msg=Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/dir-path.ini'"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=64   changed=16   unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: Both option path and its alias dest are set.

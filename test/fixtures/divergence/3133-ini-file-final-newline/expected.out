@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [matching option on a file without a final newline] ***********************
+changed: [localhost]
+
+TASK [read x.ini back] *********************************************************
+ok: [localhost]
+
+TASK [report x.ini] ************************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=OK content=\"[sec]\\nopt = 1\\n\""
+}
+
+TASK [absent option that is not there still adds the final newline] ************
+changed: [localhost]
+
+TASK [read absent.ini back] ****************************************************
+ok: [localhost]
+
+TASK [report absent.ini] *******************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=OK content=\"[sec]\\nopt = 1\\n\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

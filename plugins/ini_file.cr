@@ -2,120 +2,124 @@
 
 require "json"
 require "file_utils"
+require "random/secure"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/file_attrs"
+require "../src/krikri/plugin_helpers/text_file_io"
 
 module Krikri
   # ini_file plugin - manages [section]/option=value entries in an INI-style
-  # config file. Compatible with community.general.ini_file's common shape
-  # (path/dest, section, option, value, state, create, exclusive,
-  # no_extra_spaces, backup, mode).
+  # config file, ported from community.general 12.5.0's ini_file.py
+  # (do_ini/match_opt/match_active_opt) so the line mutations, per-branch
+  # msg strings, diff dict and result fields match byte for byte.
   class IniFilePlugin < BasePlugin
     include PluginHelpers::FileAttrs
 
+    # Real's match_opt/match_active_opt call re.escape(option) on the raw
+    # module param; when option is Python None (task omitted or null option)
+    # re.escape raises this TypeError, which AnsibleModule's top-level handler
+    # turns into a failed module-crash result. Raised from the same match
+    # sites so the exclusive path crashes identically.
+    class OptionNoneMatchCrash < Exception; end
+
+    private struct OptionMatch
+      getter value : String
+      getter comment : String
+
+      def initialize(@value : String, @comment : String)
+      end
+    end
+
+    private struct SectionCondition
+      getter option : String
+      getter values : Array(String)
+
+      def initialize(@option : String, @values : Array(String))
+      end
+    end
+
+    private struct DoIniOutcome
+      getter? changed : Bool
+      getter msg : String
+      getter before : String
+      getter content : String
+      getter target_filename : String
+
+      def initialize(@changed : Bool, @msg : String, @before : String, @content : String, @target_filename : String)
+      end
+    end
+
+    @alias_warning : String? = nil
+
     def execute : PluginResult
-      path = @params["path"]? || @params["dest"]?
+      if @params.has_key?("path") && @params.has_key?("dest")
+        @alias_warning = "Both option path and its alias dest are set."
+      end
+      attach_alias_warning(execute_inner)
+    end
+
+    private def execute_inner : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      resolve_param_aliases!({"path" => ["dest"]})
+
+      path = param_given?("path") ? @params["path"]? : nil
       return missing_param("path") unless path
       path = expand_tilde(path)
 
-      section = parse_section
-      option = @params["option"]?
-      value = @params["value"]?
-      values_param = @params["values"]?
-      state = @params["state"]? || "present"
-      create = @params["create"]? ? true?(@params["create"]) : true
-      exclusive = @params["exclusive"]? ? true?(@params["exclusive"]) : true
-      no_extra_spaces = true?(@params["no_extra_spaces"]?)
-      allow_no_value = true?(@params["allow_no_value"]?)
+      section = param_given?("section") ? @params["section"]? : nil
+      option = param_given?("option") ? @params["option"]? : nil
+      value = param_given?("value") ? @params["value"]? : nil
+      values_param = param_given?("values") ? @params["values"]? : nil
+
+      state = param_given?("state") ? (@params["state"]? || "present") : "present"
+      create = true?(@params["create"]?, true)
+      exclusive = true?(@params["exclusive"]?, true)
+      no_extra_spaces = true?(@params["no_extra_spaces"]?, false)
+      ignore_spaces = true?(@params["ignore_spaces"]?, false)
+      allow_no_value = true?(@params["allow_no_value"]?, false)
+      modify_inactive_option = true?(@params["modify_inactive_option"]?, true)
+      backup = true?(@params["backup"]?, false)
+      follow = true?(@params["follow"]?, false)
       check_mode = true?(@params["_ansible_check_mode"]?)
 
-      merged = merged_values(value, values_param)
-      return merged if merged.is_a?(PluginResult)
-      values = merged
+      initial = initial_values(value, values_param)
+      return initial if initial.is_a?(PluginResult)
+      input_values = initial
 
-      if err = value_required_failure(values, state, allow_no_value)
-        return err
+      if state == "present" && !allow_no_value && value.nil? && (values_param.nil? || input_values.empty?)
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Parameter 'value(s)' must be defined if state=present and allow_no_value=False.")
       end
 
-      if err = validate_inputs(path, create)
-        return err
+      section_conditions = parse_section_has_values
+
+      outcome = begin
+        do_ini(path, section, section_conditions, option, input_values, state, exclusive,
+          no_extra_spaces, ignore_spaces, create, allow_no_value, modify_inactive_option,
+          follow, check_mode)
+      rescue ex : OptionNoneMatchCrash
+        return PluginResult.module_crash(ex.message || "decoding to str: need a bytes-like object, NoneType found")
+      end
+      return outcome if outcome.is_a?(PluginResult)
+
+      backup_file : String? = nil
+      if outcome.changed? && !check_mode && backup
+        backup_file = backup_local(outcome.target_filename)
       end
 
-      original = File.exists?(path) ? File.read(path) : ""
-      lines = initial_lines(original)
+      write_atomic(outcome.target_filename, outcome.content) if outcome.changed? && !check_mode
 
-      new_lines, changed, branch_msg = apply(lines, section, option, values, state, create, exclusive, no_extra_spaces, allow_no_value)
-
-      finish_execute(path, original, new_lines, changed, branch_msg, check_mode)
-    end
-
-    # Real ini_file: `section=None` is SECTIONLESS - the option lines
-    # live above every `[section]` header (real do_ini treats a None
-    # section as "no section in play" and inserts at the top region of
-    # the file), while an EMPTY STRING section is a real (weird) section
-    # named "" and gets a `[]` header. The executor's explicit-null
-    # bookkeeping is what keeps the two apart on the params wire - a
-    # `section: null` task param demotes to "" here (see NONE_SENTINEL
-    # in param_sentinels.cr) and must be lifted back to nil, or the
-    # sectionless spelling sprouted a literal `[]` header after the
-    # last section (found live via modules_data.yml's ini sectionless
-    # probe: real wrote `root-flag = true` above [main], krikri wrote
-    # `[]` + the option after [net]).
-    private def parse_section : String?
-      section = @params["section"]?
-      section = nil if explicit_null_param?("section")
-      section
-    end
-
-    # Real ini_file accepts either `value` (a single string, sugar for a
-    # one-element list) or `values` (the list form), never both - its
-    # argspec declares mutually_exclusive=[['value', 'values']] and
-    # ansible-core rejects the combination with the standard mutual
-    # exclusion failure (same wording blockinfile.cr already uses).
-    #
-    # RedHatOfficial.rhel9_cui (round900703) ships tasks passing `values:`
-    # as a list of plain strings (two ExecStart= lines under [Service]) -
-    # this engine only ever read `value:` and silently ignored `values:`,
-    # failing outright with the value-required error. Both params funnel
-    # into one internal list from here on, mirroring real do_ini's own
-    # `if value is not None: values = [value]` merge. Returns the
-    # mutual-exclusion failure instead when both params were given.
-    private def merged_values(value : String?, values_param : String?) : PluginResult | Array(String)?
-      if value && values_param
-        return PluginResult.new(changed: false, failed: true, msg: "parameters are mutually exclusive: value|values")
-      end
-
-      values_param ? parse_values_list(values_param) : (value ? [value] : nil)
-    end
-
-    private def finish_execute(path : String, original : String, new_lines : Array(String),
-                               changed : Bool, branch_msg : String?, check_mode : Bool) : PluginResult
-      backup_file = maybe_backup(path, changed, true?(@params["backup"]?), check_mode)
-
-      new_content = new_content_of(new_lines)
-
-      # Real ini_file ALWAYS carries a diff dict in its result, with
-      # "<path> (content)" before/after headers (live-verified against
-      # ansible-core 2.19.11) and before/after content filled only in
-      # --diff mode - so an unchanged non-diff-mode result still carries
-      # the (empty-content) dict rather than omitting the key.
       diff = if @diff_mode
-               generate_unified_diff(original, new_content, "#{path} (content)", "#{path} (content)")
+               generate_unified_diff(outcome.before, outcome.content, "#{path} (content)", "#{path} (content)")
              else
                generate_unified_diff("", "", "#{path} (content)", "#{path} (content)")
              end
 
-      write_new_content(path, new_content) if changed && !check_mode
-
-      # Real main()'s own tail, AFTER do_ini returns:
+      changed = outcome.changed?
+      # Real main()'s tail, AFTER do_ini returns:
       # `if not module.check_mode and os.path.exists(path):
       #    changed = module.set_fs_attributes_if_different(file_args, changed)`.
-      # It runs on an UNCHANGED content result too, so a mode:/owner:/
-      # group: that drifted from the file is itself a change - this
-      # plugin used to tie apply_mode to the content write, so a
-      # mode-only task on already-correct content reported changed=false
-      # and never touched the mode (found by kpg32 seed 32 on the
-      # state=absent + mode: playbook pair).
+      # It runs on an UNCHANGED content result too, so a mode:/owner:/group:
+      # that drifted from the file is itself a change.
       if !check_mode && File.exists?(path)
         attrs_changed, failure = apply_file_attrs(path, check_mode)
         return failure if failure
@@ -125,421 +129,655 @@ module Krikri
       result = PluginResult.new(
         changed: changed,
         failed: false,
-        msg: branch_msg || "OK",
+        msg: outcome.msg,
         diff: diff,
         path: path,
         key_order: SUCCESS_KEY_ORDER
       )
-      # Ansible module includes backup_file only when a backup was actually
-      # made (its None default is dropped by exit_json).
-      result.extra["backup_file"] = JSON::Any.new(backup_file) unless backup_file.empty?
-      # Ansible's exit_json runs add_path_info over every result whose
-      # `path` still exists, so the file's stat fields are part of the
-      # success result too, not just a failure's.
+      # Real passes backup_local's return straight through: an existing file's
+      # backup is its path, a missing created file's is the empty string (the
+      # key is still present because main only skips None).
+      if bf = backup_file
+        result.extra["backup_file"] = JSON::Any.new(bf)
+      end
       add_path_info(result, path)
       result
     end
 
-    # Ansible.builtin.ini_file's registered-result key order
-    # (live-verified vs 2.19.11 via `{{ r | to_json }}` on registered
-    # ini_file: tasks): changed, diff, msg, path, then backup_file only
-    # when a backup was taken, then the add_path_info stat block and
-    # failed - identical on create/change/remove/no-op runs. In check
-    # mode against a not-yet-existing path the stat block is absent (the
-    # file does not exist at exit) and the same constant reduces to
-    # changed, diff, msg, path, failed.
+    # Ansible.builtin.ini_file's registered-result key order (live-verified
+    # via `{{ r | to_json }}` on registered ini_file: tasks): changed, diff,
+    # msg, path, then backup_file only when one was taken, then the
+    # add_path_info stat block and failed.
     private SUCCESS_KEY_ORDER = %w[changed diff msg path backup_file uid gid owner group mode state secontext size failed]
 
-    private def initial_lines(original : String) : Array(String)
-      # Ansible's own ini_file module force-seeds a single blank line
-      # (`if not ini_lines: ini_lines.append("\n")`) whenever the starting
-      # line list is empty - a brand-new file, or an existing-but-0-byte
-      # one - before any section/option insertion logic runs, so a freshly
-      # created config always gets exactly one leading blank line before
-      # its first `[section]` header. This plugin previously started from
-      # a genuinely empty array in that case, producing no leading blank
-      # line at all - a real, silent byte-for-byte divergence from
-      # Ansible's output (not a crash) found benchmarking robertdebock.
-      # python_pip's own `Configure pip proxy`/`Trust hosts` tasks writing
-      # a brand-new `/etc/pip.conf`.
-      lines = split_lines(original)
-      lines = [""] of String if lines.empty?
-      lines
+    # main()'s value/values merge (value=v is values=[v]) and its argument
+    # mutual-exclusion check: Ansible counts KEY PRESENCE, so both keys given
+    # is rejected even when one is null.
+    private def initial_values(value : String?, values_param : String?) : Array(String) | PluginResult
+      if @params.has_key?("value") && @params.has_key?("values")
+        return PluginResult.new(changed: false, failed: true, msg: "parameters are mutually exclusive: value|values")
+      end
+
+      if !value.nil?
+        [value]
+      elsif values_param.nil?
+        [] of String
+      else
+        parse_values_list(values_param)
+      end
     end
 
-    private def new_content_of(new_lines : Array(String)) : String
-      new_content = new_lines.join("\n")
-      new_content += "\n" if new_lines.size > 0
-      new_content
-    end
-
-    # `values` arrives as the JSON-stringified list form (params are
-    # flattened to strings by BasePlugin); same parse convention as
-    # the other list-valued params. Ansible's type=list conversion also
-    # accepts a plain string (comma-split, check_type_list) and a bare
-    # number (single-element list), so those wire shapes map to lists
-    # too; a genuinely malformed container value stays nil (the argspec
-    # layer reports that shape's own failure before the plugin runs).
-    private def parse_values_list(raw : String) : Array(String)?
+    # `values` arrives as the JSON-stringified list form from the playbook
+    # parser (list-valued module params are comma-joined otherwise, which
+    # fuses commas and erases an empty-string member). A plain string gets
+    # Ansible's type=list comma split; a bare scalar is one element.
+    private def parse_values_list(raw : String) : Array(String)
+      if native = non_string_param("values")
+        case value = native.raw
+        when String
+          return value.split(",")
+        when Array
+          return value.map { |item| item.as_s? || scalar_text(item) }
+        when Nil
+          return [] of String
+        else
+          return [scalar_text(native)]
+        end
+      end
       parsed = JSON.parse(raw) rescue nil
       if parsed
-        return parsed.as_a.map(&.as_s) if parsed.as_a?
+        if arr = parsed.as_a?
+          return arr.map { |item| item.as_s? || scalar_text(item) }
+        end
         return parsed.as_s.split(",") if parsed.as_s?
-        return nil
       end
       raw.split(",")
     rescue
-      nil
+      raw.split(",")
     end
 
-    # Real main()'s own guard, BEFORE any file access:
-    # `if state == 'present' and not allow_no_value and value is None
-    # and not values` - note there is NO option requirement (a bare
-    # path/section call fails too) and an explicitly EMPTY values list
-    # fails the same way. allow_no_value=True skips the guard entirely
-    # and lets do_ini manage bare (no-value) option lines.
-    private def value_required_failure(values : Array(String)?, state : String, allow_no_value : Bool) : PluginResult?
-      return nil unless state == "present" && !allow_no_value && (values.nil? || values.empty?)
-      PluginResult.new(changed: false, failed: true,
-        msg: "Parameter 'value(s)' must be defined if state=present and allow_no_value=False.")
-    end
+    # section_has_values is a JSON array on the wire (the parser's container
+    # marker is stripped to compact JSON). Real main normalizes each condition
+    # so value=v becomes values=[v] and a missing/null values becomes [].
+    private def parse_section_has_values : Array(SectionCondition)
+      raw = @params["section_has_values"]?
+      return [] of SectionCondition if raw.nil? || raw.empty?
 
-    # Real do_ini has exactly ONE precondition here - the destination
-    # file - and its `create` gate covers the file alone, never a
-    # section header: a missing `[section]` is appended (with its
-    # option) even under create=false, reporting "section and option
-    # added". This plugin used to also fail a missing section with an
-    # invented "Section [x] does not exist" message, so a
-    # create=false task aimed at a not-yet-existing section
-    # hard-failed where real succeeded (found by kpg32 seed 32).
-    private def validate_inputs(path : String, create : Bool) : PluginResult?
-      unless File.exists?(path) || create
-        return PluginResult.new(changed: false, failed: true, msg: "Destination #{path} does not exist!")
-      end
+      parsed = JSON.parse(raw) rescue nil
+      list = parsed.try(&.as_a?)
+      return [] of SectionCondition unless list
 
-      nil
-    end
-
-    private def maybe_backup(path : String, changed : Bool, backup : Bool, check_mode : Bool) : String
-      if changed && backup && File.exists?(path) && !check_mode
-        write_backup(path)
-      else
-        ""
-      end
-    end
-
-    private def write_new_content(path : String, new_content : String) : Nil
-      dir = File.dirname(path)
-      Dir.mkdir_p(dir) unless Dir.exists?(dir)
-      File.write(path, new_content)
-    end
-
-    private def missing_param(name : String) : PluginResult
-      PluginResult.new(changed: false, failed: true, msg: "Missing required parameter: #{name}")
-    end
-
-    private def read_lines(path : String) : Array(String)
-      File.exists?(path) ? split_lines(File.read(path)) : [] of String
-    end
-
-    private def split_lines(content : String) : Array(String)
-      lines = content.split("\n")
-      lines.pop if lines.size > 0 && lines.last.empty?
-      lines
-    end
-
-    private def find_section_header(lines : Array(String), section : String) : Int32?
-      target = "[#{section}]"
-      lines.each_with_index do |line, idx|
-        return idx if line.strip == target
-      end
-      nil
-    end
-
-    private def section_header?(line : String) : Bool
-      stripped = line.strip
-      stripped.starts_with?('[') && stripped.ends_with?(']')
-    end
-
-    private def find_block_end(lines : Array(String), block_start : Int32) : Int32
-      (block_start...lines.size).each do |i|
-        return i if section_header?(lines[i])
-      end
-      lines.size
-    end
-
-    # Matches option lines the same way Ansible's own `match_opt`
-    # does: an OPTIONAL leading `#`/`;` comment marker is allowed before
-    # the option name, since `modify_inactive_option` (default `true`)
-    # means a commented-out `#option=value` line counts as a match and
-    # gets uncommented/replaced in place, not treated as absent. Only
-    # bare-name matching used to look at active (non-commented) lines
-    # at all - `#LineMax=48K` never matched `option: LineMax`, so
-    # `matches.empty?` was always true for a role that ships its config
-    # template with every option pre-listed but commented out (very
-    # common, e.g. journald.conf/logind.conf's own upstream defaults) -
-    # krikri-playbook always appended a brand-new active line at the
-    # end of the section instead of uncommenting the existing one in
-    # place, unlike Ansible. Found benchmarking robertdebock.
-    # systemd's own journald.conf `LineMax` setting.
-    #
-    # With `active_only` set, the comment marker is disallowed entirely,
-    # matching Ansible's own `match_active_opt`: Ansible's
-    # state=absent branch hard-codes `match_active_opt` and ignores
-    # `modify_inactive_option` completely, so a commented-out line is
-    # never a match for removal (adfinis-sygroup.systemd_journald's
-    # `Storage: absent` task on a fresh journald.conf whose `#Storage=auto`
-    # is still commented out - krikri-playbook used to delete the comment
-    # and report changed where Ansible reports ok).
-    private def option_line_index?(line : String, option : String, active_only : Bool = false, bare_ok : Bool = false) : Bool
-      # bare_ok mirrors real match_opt's `(=|$)` terminator: a bare
-      # `option` line with no `=` at all counts as a match (reachable
-      # only via the allow_no_value no-values path, which is the only
-      # place real itself ever rewrites bare option lines).
-      match = if active_only
-                line.match(/^\s*([^=;#\s][^=]*?)\s*(=)/)
-              elsif bare_ok
-                line.match(/^\s*[#;]?\s*([^=;#\s][^=]*?)\s*(=|$)/)
-              else
-                line.match(/^\s*[#;]?\s*([^=;#\s][^=]*?)\s*=/)
+      list.compact_map do |entry|
+        raw_entry = entry.raw
+        obj = if raw_entry.is_a?(Hash)
+                entry.as_h?
+              elsif raw_entry.is_a?(String)
+                parse_condition_string(raw_entry)
               end
-      return false unless match
-      match[1].strip == option
+        next unless obj
+        condition_from_hash(obj)
+      end
+    end
+
+    private def condition_from_hash(obj : Hash(String, JSON::Any)) : SectionCondition?
+      opt_text = obj["option"]?.try(&.as_s?)
+      return nil unless opt_text
+
+      vals = [] of String
+      if value_raw = obj["value"]?
+        if !value_raw.raw.nil?
+          vals << scalar_text(value_raw)
+        elsif values_raw = obj["values"]?
+          append_scalar_values(vals, values_raw)
+        end
+      elsif values_raw = obj["values"]?
+        append_scalar_values(vals, values_raw)
+      end
+      SectionCondition.new(opt_text, vals)
+    end
+
+    # Ansible's check_type_dict accepts a JSON/dict-shaped string or
+    # key=value fields separated by commas/spaces for a list element.
+    private def parse_condition_string(text : String) : Hash(String, JSON::Any)?
+      trimmed = text.strip
+      if trimmed.starts_with?("{")
+        parsed = JSON.parse(trimmed) rescue nil
+        if hash = parsed.try(&.as_h?)
+          return hash
+        end
+      end
+      return nil unless trimmed.includes?("=")
+      fields = split_dict_fields(trimmed)
+      return nil if fields.empty?
+      hash = Hash(String, JSON::Any).new
+      fields.each do |field|
+        key, sep, val = field.partition("=")
+        return nil unless sep == "="
+        hash[key] = JSON::Any.new(val)
+      end
+      hash
+    end
+
+    private def split_dict_fields(text : String) : Array(String)
+      fields = [] of String
+      buffer = String::Builder.new
+      in_quote : Char? = nil
+      in_escape = false
+      text.strip.each_char do |char|
+        if in_escape
+          buffer << char
+          in_escape = false
+        elsif char == '\\'
+          in_escape = true
+        elsif in_quote.nil? && (char == '\'' || char == '"')
+          in_quote = char
+        elsif in_quote == char
+          in_quote = nil
+        elsif in_quote.nil? && (char == ',' || char == ' ')
+          field = buffer.to_s
+          fields << field unless field.empty?
+          buffer = String::Builder.new
+        else
+          buffer << char
+        end
+      end
+      field = buffer.to_s
+      fields << field unless field.empty?
+      fields
+    end
+
+    private def append_scalar_values(vals : Array(String), raw : JSON::Any) : Nil
+      if arr = raw.as_a?
+        arr.each { |item| vals << scalar_text(item) }
+      elsif !raw.raw.nil?
+        vals << scalar_text(raw)
+      end
+    end
+
+    private def scalar_text(raw : JSON::Any) : String
+      case value = raw.raw
+      when String then value
+      when Bool   then value ? "True" : "False"
+      when Nil    then ""
+      else             value.to_s
+      end
+    end
+
+    # Real do_ini's algorithm over lines WITHOUT their trailing newline (all
+    # lines are normalized to have one before the logic runs, exactly like
+    # Python's text-mode reading). Returns a failure PluginResult for
+    # create=false against a missing destination, or the outcome.
+    private def do_ini(path : String, section : String?, section_conditions : Array(SectionCondition), # ameba:disable Metrics/CyclomaticComplexity
+                       option : String?, input_values : Array(String), state : String,
+                       exclusive : Bool, no_extra_spaces : Bool, ignore_spaces : Bool,
+                       create : Bool, allow_no_value : Bool, modify_inactive_option : Bool,
+                       follow : Bool, check_mode : Bool) : DoIniOutcome | PluginResult
+      values = dedupe_values(input_values)
+
+      target_filename = follow && File.symlink?(path) ? resolve_realpath(path) : path
+      lines = [] of String
+      before = ""
+      no_final_newline = false
+
+      if !File.exists?(target_filename)
+        unless create
+          failure = PluginResult.new(changed: false, failed: true,
+            msg: "Destination #{target_filename} does not exist!")
+          failure.extra["rc"] = JSON::Any.new(257_i64)
+          return failure
+        end
+        destpath = File.dirname(target_filename)
+        if !Dir.exists?(destpath) && !check_mode
+          begin
+            Dir.mkdir_p(destpath)
+          rescue ex : File::Error
+            return PluginResult.module_crash(ex.message || "")
+          end
+        end
+      else
+        read_result = read_ini_text(target_filename)
+        return read_result if read_result.is_a?(PluginResult)
+        before = read_result
+        lines = split_python_lines(before)
+        no_final_newline = !before.empty? && !before.ends_with?("\n")
+      end
+
+      changed = false
+      lines << "" if lines.empty?
+      changed = true if no_final_newline
+
+      fake_section = "ad01e11446efb704fcdbdb21f2c43757423d91c5"
+      lines.insert(0, "[#{fake_section}]")
+      lines << "["
+      section_name = (section.nil? || section.empty?) ? fake_section : section
+      within_section = false
+      section_start = 0
+      section_end = 0
+      msg = "OK"
+      option_no_value_present = false
+
+      section_pattern = Regex.new("\\A\\[\\s*#{Regex.escape(section_name.strip)}\\s*\\]")
+      lines.each_with_index do |line, index|
+        if within_section && line.starts_with?("[")
+          if check_section_has_values(section_conditions, lines[section_start...index])
+            section_end = index
+            break
+          else
+            within_section = false
+            section_start = 0
+            section_end = 0
+          end
+        end
+        if section_pattern.matches?(line)
+          within_section = true
+          section_start = index
+        end
+      end
+
+      before_lines = lines[0...section_start]
+      section_lines = lines[section_start...section_end]
+      after_lines = lines[section_end...lines.size]
+      changed_lines = Array(Int32).new(section_lines.size, 0)
+
+      if state == "present"
+        if opt = option
+          unless opt.empty?
+            changed, msg, option_no_value_present = present_option_pass(changed, msg, section_lines, changed_lines,
+              opt, values, allow_no_value, no_extra_spaces, ignore_spaces,
+              modify_inactive_option)
+          end
+        end
+      end
+
+      if state == "present" && exclusive && !allow_no_value
+        changed, msg = exclusive_passes(changed, msg, section_lines, changed_lines,
+          option, values, no_extra_spaces, ignore_spaces, modify_inactive_option)
+      end
+
+      if state == "present"
+        changed, msg = insert_missing_lines(changed, msg, section_lines, option, values,
+          allow_no_value, no_extra_spaces, option_no_value_present)
+      end
+
+      if state == "absent"
+        changed, msg, section_lines = absent_pass(changed, msg, section_lines, option, values, exclusive)
+      end
+
+      lines = before_lines + section_lines + after_lines
+      lines.delete_at(0) unless lines.empty?
+      lines.pop unless lines.empty?
+
+      if !within_section && state == "present"
+        lines << "[#{section_name}]"
+        msg = "section and option added"
+        section_conditions.each do |cond|
+          if opt = option
+            if cond.option != opt
+              append_condition_lines(lines, cond, no_extra_spaces, allow_no_value)
+            elsif !exclusive
+              cond.values.each { |val| values << val unless values.includes?(val) }
+            end
+          else
+            append_condition_lines(lines, cond, no_extra_spaces, allow_no_value)
+          end
+        end
+        if opt = option
+          if !opt.empty? && !values.empty?
+            values.each { |val| lines << format_option(opt, val, no_extra_spaces) }
+          elsif !opt.empty? && values.empty? && allow_no_value
+            lines << opt
+          else
+            msg = "only section added"
+          end
+        else
+          msg = "only section added"
+        end
+        changed = true
+      end
+
+      content = lines.empty? ? "" : lines.map { |line| "#{line}\n" }.join
+      DoIniOutcome.new(changed, msg, before, content, target_filename)
+    end
+
+    private def append_condition_lines(lines : Array(String), cond : SectionCondition,
+                                       no_extra_spaces : Bool, allow_no_value : Bool) : Nil
+      if !cond.values.empty?
+        cond.values.each { |val| lines << format_option(cond.option, val, no_extra_spaces) }
+      elsif allow_no_value
+        lines << cond.option
+      end
+    end
+
+    # Python os.path.realpath resolves a dangling symlink lexically (the
+    # target path need not exist), while Crystal File.realpath stats through
+    # the link and raises for a missing target. follow=true on a dangling
+    # symlink must create the target file and leave the link itself alone.
+    private def resolve_realpath(path : String) : String
+      begin
+        return File.realpath(path)
+      rescue File::Error
+      end
+      current = File.expand_path(path)
+      40.times do
+        break unless File.symlink?(current)
+        link = File.readlink(current)
+        current = File.expand_path(link, File.dirname(current))
+      end
+      current
+    end
+
+    # Reads the file the way Python's io.open(..., encoding="utf-8-sig") does:
+    # discard a leading UTF-8 BOM and translate \r\n / \r to \n (universal
+    # newlines). Both are observable: real rewrites CRLF files as LF on any
+    # change and never preserves the BOM.
+    private def read_ini_text(path : String) : String | PluginResult
+      raw = begin
+        File.read(path)
+      rescue ex : IO::Error
+        return PluginResult.module_crash(python_open_error(path, ex))
+      end
+      bytes = raw.to_slice
+      # Python's utf-8-sig strips the 3-byte BOM before decoding, so decode
+      # error positions are relative to the post-BOM bytes too.
+      if bytes.size >= 3 && bytes[0] == 0xEF_u8 && bytes[1] == 0xBB_u8 && bytes[2] == 0xBF_u8
+        bytes = bytes[3..]
+      end
+      decoded, failure = PluginHelpers::TextFileIO.decode(bytes, "utf-8")
+      if failure
+        return PluginResult.module_crash(failure)
+      end
+      decoded = decoded.gsub("\r\n", "\n")
+      decoded.gsub("\r", "\n")
+    end
+
+    # Python's str(OSError) for open(path) failures, which AnsibleModule's
+    # crash wrapper surfaces verbatim (e.g. a directory path raises
+    # IsADirectoryError: "[Errno 21] Is a directory: '<path>'").
+    private def python_open_error(path : String, ex : IO::Error) : String
+      if errno = ex.os_error
+        strerror = errno.try(&.message) || "Unknown error"
+        return "[Errno #{errno.value}] #{strerror}: '#{path}'"
+      end
+      ex.message || "OSError"
+    end
+
+    # Python readlines() on a file whose lines are already newline-normalized:
+    # split on \n and drop the empty tail a final newline produces.
+    private def split_python_lines(text : String) : Array(String)
+      return [] of String if text.empty?
+      parts = text.split('\n')
+      parts.pop if parts.last?.try(&.empty?)
+      parts
+    end
+
+    private def dedupe_values(values : Array(String)) : Array(String)
+      unique = [] of String
+      values.each { |value| unique << value unless unique.includes?(value) }
+      unique
+    end
+
+    private def check_section_has_values(conditions : Array(SectionCondition), lines : Array(String)) : Bool
+      conditions.each do |condition|
+        matched = false
+        lines.each do |line|
+          match = match_option(condition.option, line, false)
+          if match && (condition.values.empty? || condition.values.includes?(match.value))
+            matched = true
+            break
+          end
+        end
+        return false unless matched
+      end
+      true
+    end
+
+    # The present-state first pass: edit all lines whose parsed value is in
+    # values[], consuming each matched value; with allow_no_value and an empty
+    # values list the first matching line becomes a bare option line and the
+    # loop stops.
+    private def present_option_pass(changed : Bool, msg : String, section_lines : Array(String),
+                                    changed_lines : Array(Int32), option : String, values : Array(String),
+                                    allow_no_value : Bool, no_extra_spaces : Bool, ignore_spaces : Bool,
+                                    modify_inactive_option : Bool) : {Bool, String, Bool}
+      option_no_value_present = false
+      index = 0
+      while index < section_lines.size
+        line = section_lines[index]
+        match = match_option(option, line, !modify_inactive_option)
+        if match
+          if !values.empty? && values.includes?(match.value)
+            matched_value = match.value
+            if matched_value.empty? && allow_no_value
+              newline = option
+              option_no_value_present = true
+            else
+              newline = format_option(option, matched_value, no_extra_spaces)
+            end
+            changed, msg = update_section_line(option, changed, section_lines, index, changed_lines,
+              ignore_spaces, newline, msg)
+            if pos = values.index(matched_value)
+              values.delete_at(pos)
+            end
+          elsif values.empty? && allow_no_value
+            changed, msg = update_section_line(option, changed, section_lines, index, changed_lines,
+              ignore_spaces, option, msg)
+            option_no_value_present = true
+            break
+          end
+        end
+        index += 1
+      end
+      {changed, msg, option_no_value_present}
+    end
+
+    private def update_section_line(option : String, changed : Bool, section_lines : Array(String),
+                                    index : Int32, changed_lines : Array(Int32), ignore_spaces : Bool,
+                                    newline : String, msg : String) : {Bool, String}
+      option_changed : Bool? = nil
+      if ignore_spaces
+        old_match = match_option(option, section_lines[index], false)
+        if old_match && old_match.comment.empty?
+          new_match = match_option(option, newline, false)
+          option_changed = old_match.value != (new_match.try(&.value) || "")
+        end
+      end
+      oc = option_changed
+      oc = section_lines[index] != newline if oc.nil?
+      if oc
+        section_lines[index] = newline
+      end
+      changed = changed || oc
+      msg = "option changed" if oc
+      changed_lines[index] = 1
+      {changed, msg}
+    end
+
+    # Real's exclusive override/cleanup passes: unclaimed lines absorb the
+    # still-unplaced values (values.pop(0)) and leftover matching lines are
+    # deleted. The cleanup range stops at index 1 like Python's range(..., 0,
+    # -1), and like real it calls match_function even when option is None,
+    # which is where community.general crashes with the re.escape TypeError.
+    private def exclusive_passes(changed : Bool, msg : String, section_lines : Array(String),
+                                 changed_lines : Array(Int32), option : String?, values : Array(String),
+                                 no_extra_spaces : Bool, ignore_spaces : Bool,
+                                 modify_inactive_option : Bool) : {Bool, String}
+      unless values.empty?
+        index = 0
+        while index < section_lines.size
+          if changed_lines[index] == 0
+            match = match_option_checked(option, section_lines[index], !modify_inactive_option)
+            if match
+              opt = option.as(String)
+              newline = format_option(opt, values.shift, no_extra_spaces)
+              changed, msg = update_section_line(opt, changed, section_lines, index,
+                changed_lines, ignore_spaces, newline, msg)
+              break if values.empty?
+            end
+          end
+          index += 1
+        end
+      end
+      if section_lines.size > 1
+        index = section_lines.size - 1
+        while index >= 1
+          if changed_lines[index] == 0 && match_option_checked(option, section_lines[index], !modify_inactive_option)
+            section_lines.delete_at(index)
+            changed_lines.delete_at(index)
+            changed = true
+            msg = "option changed"
+          end
+          index -= 1
+        end
+      end
+      {changed, msg}
+    end
+
+    private def insert_missing_lines(changed : Bool, msg : String, section_lines : Array(String),
+                                     option : String?, values : Array(String), allow_no_value : Bool,
+                                     no_extra_spaces : Bool, option_no_value_present : Bool) : {Bool, String}
+      return {changed, msg} if section_lines.empty?
+      index = section_lines.size
+      while index >= 1
+        unless blank_or_comment_line?(section_lines[index - 1])
+          if opt = option
+            if !opt.empty? && !values.empty?
+              values.reverse_each do |element|
+                section_lines.insert(index, format_option(opt, element, no_extra_spaces))
+                msg = "option added"
+                changed = true
+              end
+            elsif !opt.empty? && values.empty? && allow_no_value && !option_no_value_present
+              section_lines.insert(index, opt)
+              msg = "option added"
+              changed = true
+            end
+          end
+          break
+        end
+        index -= 1
+      end
+      {changed, msg}
+    end
+
+    private def absent_pass(changed : Bool, msg : String, section_lines : Array(String),
+                            option : String?, values : Array(String), exclusive : Bool) : {Bool, String, Array(String)}
+      opt = option || ""
+      if !opt.empty?
+        if exclusive
+          new_section_lines = section_lines.reject { |line| !match_option(opt, line, true).nil? }
+          if section_lines != new_section_lines
+            changed = true
+            msg = "option changed"
+            section_lines = new_section_lines
+          end
+        elsif !exclusive && !values.empty?
+          new_section_lines = section_lines.reject do |line|
+            if match = match_option(opt, line, true)
+              values.includes?(match.value)
+            else
+              false
+            end
+          end
+          if section_lines != new_section_lines
+            changed = true
+            msg = "option changed"
+            section_lines = new_section_lines
+          end
+        end
+      else
+        if !section_lines.empty?
+          section_lines = [] of String
+          msg = "section removed"
+          changed = true
+        end
+      end
+      {changed, msg, section_lines}
+    end
+
+    private def match_option_checked(option : String?, line : String, active_only : Bool) : OptionMatch?
+      if option.nil?
+        raise OptionNoneMatchCrash.new("decoding to str: need a bytes-like object, NoneType found")
+      end
+      match_option(option.as(String), line, active_only)
+    end
+
+    # Python re.match pattern match_opt / match_active_opt (active drops the
+    # optional #/; comment group). Group 8 is the value after '=' or end of
+    # line; group 2 records whether the line was commented out.
+    private def match_option(option : String, line : String, active_only : Bool) : OptionMatch?
+      escaped = Regex.escape(option)
+      comment_group = active_only ? "()" : "([#;]?)"
+      regex = Regex.new("\\A( |\\t)*#{comment_group}( |\\t)*(#{escaped})( |\\t)*(=|$)( |\\t)*(.*)")
+      match = regex.match(line)
+      return nil unless match
+      OptionMatch.new(match[8]? || "", match[2]? || "")
+    end
+
+    private def blank_or_comment_line?(line : String) : Bool
+      rest = line.lstrip(" \t")
+      rest.empty? || rest.starts_with?('#') || rest.starts_with?(';')
     end
 
     private def format_option(option : String, value : String, no_extra_spaces : Bool) : String
       no_extra_spaces ? "#{option}=#{value}" : "#{option} = #{value}"
     end
 
-    private def apply(lines : Array(String), section : String?, option : String?, values : Array(String)?,
-                      state : String, create : Bool, exclusive : Bool, no_extra_spaces : Bool,
-                      allow_no_value : Bool = false) : {Array(String), Bool, String?}
-      new_lines = lines.dup
-      changed = false
-      msg = nil
-
-      header_idx, section_added, abort = prepare_section(new_lines, section, state)
-      return {new_lines, false, nil} if abort
-
-      block_start = header_idx ? header_idx + 1 : 0
-      block_end = find_block_end(new_lines, block_start)
-
-      if option
-        option_changed, option_msg = apply_option(new_lines, option, values, state, block_start, block_end, exclusive, no_extra_spaces, allow_no_value)
-        if option_changed
-          changed = true
-          msg = option_msg
+    private def backup_local(path : String) : String
+      return "" unless File.exists?(path)
+      timestamp = Time.local.to_s("%Y-%m-%d@%H:%M:%S")
+      backup = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
+      File.copy(path, backup)
+      if st = raw_stat(path)
+        File.chmod(backup, (st.st_mode & 0o7777).to_i)
+        begin
+          File.chown(backup, st.st_uid.to_i, st.st_gid.to_i)
+        rescue File::Error
         end
-      elsif state == "absent" && header_idx
-        (header_idx...block_end).to_a.reverse_each { |i| new_lines.delete_at(i) }
-        changed = true
-        msg = "section removed"
       end
-
-      # Real do_ini overrides the msg when the section itself was newly
-      # appended (its `not within_section` branch): "section and option
-      # added" when an option line goes in with it, "only section added"
-      # otherwise.
-      msg = option ? "section and option added" : "only section added" if section_added
-
-      {new_lines, changed, msg}
+      backup
     end
 
-    # Locates (or appends, state=present only) the section header.
-    # Returns {header_idx, section_added, abort} - abort true means the
-    # Ansible module's absent-on-missing-section no-op and nothing further
-    # should run.
-    private def prepare_section(new_lines : Array(String), section : String?, state : String) : {Int32?, Bool, Bool}
-      header_idx = section ? find_section_header(new_lines, section) : nil
-      if section && !header_idx
-        return {nil, false, true} if state == "absent"
-        return {append_section(new_lines, section), true, false}
-      end
-      {header_idx, false, false}
-    end
-
-    private def append_section(new_lines : Array(String), section : String) : Int32
-      # Real do_ini appends a new section header DIRECTLY - no blank-line
-      # separator (`ini_lines.append(f"[{section}]\n")`). The only blank
-      # line real ever produces is the empty-file seed in initial_lines,
-      # which is already in `new_lines` by the time a second section is
-      # appended; adding another one here put a spurious blank line
-      # between the previous section's last option and every newly
-      # appended `[section]` header (caught by the podman-diff harness's
-      # byte-for-byte `cat` of the final file).
-      new_lines << "[#{section}]"
-      new_lines.size - 1
-    end
-
-    # Returns {changed, msg} - real do_ini's per-branch msg strings
-    # (live-verified against ansible-core 2.19.11): "option added" when
-    # the option line is newly inserted, "option changed" for an
-    # in-place rewrite, a dedup removal, or a state=absent removal,
-    # nil ("OK" upstream) when nothing changed.
-    #
-    # `values` is the merged list form of real do_ini's own value/values
-    # params (a singular `value:` enters here as a one-element list, and
-    # the list is deduped like do_ini's values_unique). The multi-value
-    # algorithm follows real do_ini's own four documented steps for
-    # state=present (round900703 RedHatOfficial.rhel9_cui's ExecStart
-    # values list): 1) claim existing lines already holding one of the
-    # requested values, 2) with exclusive (the default) overwrite
-    # remaining unclaimed option lines with still-unplaced values and
-    # delete whatever option lines are left over, 3) insert unplaced
-    # values at the end of the section, 4) changed if anything was
-    # touched. Without exclusive the legacy single-value behavior is
-    # kept instead: rewrite unclaimed matching lines in place with the
-    # unplaced values, never delete, insert only what no existing line
-    # could absorb.
-    private def apply_option(new_lines : Array(String), option : String, values : Array(String)?,
-                             state : String, block_start : Int32, block_end : Int32,
-                             exclusive : Bool, no_extra_spaces : Bool, allow_no_value : Bool = false) : {Bool, String?}
-      # state=absent only ever matches ACTIVE (uncommented) option lines,
-      # per Ansible's hard-coded match_active_opt in its absent branch.
-      active_only = state == "absent"
-      matches = (block_start...block_end).select { |i| option_line_index?(new_lines[i], option, active_only) }
-
-      if state == "present"
-        # allow_no_value=True with NO values at all: real do_ini's first
-        # loop rewrites the FIRST matching line (match_opt matches bare
-        # `option` lines too - `(=|$)`) to a bare `option` line and
-        # breaks, and its insertion pass adds a bare `option` line at the
-        # end of the section only when no bare line was seen. The
-        # exclusive-override and deletion passes are skipped entirely
-        # (they only run `and not allow_no_value`).
-        if (values.nil? || values.empty?) && allow_no_value
-          bare_matches = (block_start...block_end).select { |i| option_line_index?(new_lines[i], option, active_only, bare_ok: true) }
-          if first = bare_matches.first?
-            formatted = option
-            if new_lines[first] != formatted
-              new_lines[first] = formatted
-              return {true, "option changed"}
-            end
-            return {false, nil}
+    # Real do_ini writes through tempfile.mkstemp + module.atomic_move:
+    # os.rename replaces a symlink at dest with a regular file (follow=false),
+    # breaks hard links, preserves the old destination's mode/owner, and a
+    # newly created destination gets 0666 & ~umask. A plain File.write would
+    # follow the symlink, keep its mode 0644, and modify hardlinked siblings.
+    private def write_atomic(dest : String, content : String) : Nil
+      dir = File.dirname(dest)
+      Dir.mkdir_p(dir) unless Dir.exists?(dir)
+      existed = File.exists?(dest)
+      old_stat = existed ? raw_stat(dest) : nil
+      temp = File.join(dir, ".#{File.basename(dest)}.krikri-#{Process.pid}-#{Random::Secure.hex(6)}.tmp")
+      begin
+        File.open(temp, "w", 0o666) { |file| file.print(content) }
+        if st = old_stat
+          File.chmod(temp, (st.st_mode & 0o7777).to_i)
+          begin
+            File.chown(temp, st.st_uid.to_i, st.st_gid.to_i)
+          rescue File::Error
           end
-          insert_at = section_insert_index(new_lines, block_start, block_end)
-          new_lines.insert(insert_at, option)
-          return {true, "option added"}
         end
-
-        # do_ini dedupes the values list (values_unique) before any of
-        # its matching passes run.
-        remaining = dedupe_values(values || [] of String)
-        claimed = Set(Int32).new
-
-        changed = claim_requested_values(new_lines, option, matches, remaining, claimed, no_extra_spaces)
-        changed = replace_unclaimed_lines(new_lines, option, matches, remaining, claimed, exclusive, no_extra_spaces) || changed
-
-        # Insertion pass - values no existing line could claim go in at
-        # the end of the section, i.e. after its last non-blank,
-        # non-comment line (do_ini searches backwards for exactly that
-        # point), kept in original list order.
-        unless remaining.empty?
-          insert_at = section_insert_index(new_lines, block_start, block_end)
-          remaining.reverse_each do |value|
-            new_lines.insert(insert_at, format_option(option, value, no_extra_spaces))
-          end
-          return {true, "option added"}
-        end
-
-        return {true, "option changed"} if changed
-      else
-        unless matches.empty?
-          matches.reverse_each { |i| new_lines.delete_at(i) }
-          return {true, "option changed"}
-        end
+        File.rename(temp, dest)
+      rescue ex
+        File.delete(temp) if File.exists?(temp)
+        raise ex
       end
-
-      {false, nil}
     end
 
-    # Claim pass - an existing line whose parsed value is still requested
-    # is rewritten with its own (canonical) value in place and that value
-    # is consumed, exactly like do_ini's first loop with
-    # `values.remove(matched_value)`.
-    private def claim_requested_values(new_lines : Array(String), option : String, matches : Array(Int32),
-                                       remaining : Array(String), claimed : Set(Int32), no_extra_spaces : Bool) : Bool
-      changed = false
-      matches.each do |i|
-        existing = option_line_value(new_lines[i], option)
-        next unless existing && remaining.includes?(existing)
-        changed = rewrite_option_line(new_lines, i, option, existing, no_extra_spaces) || changed
-        remaining.delete(existing)
-        claimed << i
-      end
-      changed
+    private def missing_param(name : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: "Missing required parameter: #{name}")
     end
 
-    # Exclusive: stale option lines (value not requested) absorb the
-    # still-unplaced values in list order - do_ini's exclusive
-    # `values.pop(0)` replacement - and whatever option lines remain
-    # unclaimed after that carry values not requested anymore and are
-    # deleted. Non-exclusive keeps this engine's historical semantics for
-    # a singular value (rewrite the first matching line in place, never
-    # delete duplicates) generalized to the list.
-    private def replace_unclaimed_lines(new_lines : Array(String), option : String, matches : Array(Int32),
-                                        remaining : Array(String), claimed : Set(Int32),
-                                        exclusive : Bool, no_extra_spaces : Bool) : Bool
-      changed = false
-      matches.each do |i|
-        next if claimed.includes?(i)
-        break if remaining.empty?
-        changed = rewrite_option_line(new_lines, i, option, remaining.shift, no_extra_spaces) || changed
-        claimed << i if exclusive
-      end
-      if exclusive
-        matches.reverse_each do |i|
-          next if claimed.includes?(i)
-          new_lines.delete_at(i)
-          changed = true
-        end
-      end
-      changed
-    end
-
-    private def rewrite_option_line(new_lines : Array(String), index : Int32, option : String,
-                                    value : String, no_extra_spaces : Bool) : Bool
-      formatted = format_option(option, value, no_extra_spaces)
-      return false if new_lines[index] == formatted
-      new_lines[index] = formatted
-      true
-    end
-
-    private def dedupe_values(values : Array(String)) : Array(String)
-      unique = [] of String
-      values.each { |v| unique << v unless unique.includes?(v) }
-      unique
-    end
-
-    # Extracts the value part of a matched option line the way real
-    # match_opt's group(8) does: everything after `=` with the spaces and
-    # tabs immediately following it consumed, trailing content (including
-    # trailing whitespace) kept verbatim.
-    private def option_line_value(line : String, option : String) : String?
-      match = line.match(/^[ \t]*[#;]?[ \t]*#{Regex.escape(option)}[ \t]*=(.*)$/)
-      return nil unless match
-      match[1].lstrip(" \t")
-    end
-
-    # Real do_ini inserts new option lines after the section's last
-    # non-blank, non-comment line (its non_blank_non_comment_pattern
-    # backward scan), NOT at the raw end of the section - trailing blank
-    # lines between this section and the next `[header]` stay after the
-    # inserted options. The section header itself always terminates the
-    # backward scan, so block_start is the fallback.
-    private def section_insert_index(lines : Array(String), block_start : Int32, block_end : Int32) : Int32
-      (block_start...block_end).reverse_each do |i|
-        stripped = lines[i].strip
-        return i + 1 unless stripped.empty? || stripped.starts_with?('#') || stripped.starts_with?(';')
-      end
-      block_start
-    end
-
-    private def write_backup(path : String) : String
-      timestamp = Time.utc.to_s("%Y-%m-%d@%H:%M:%S")
-      backup_file = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
-      File.copy(path, backup_file)
-      backup_file
+    # AnsibleModule._handle_aliases warn()s once when the task spelled both
+    # an option and its alias; every exit_json/fail_json result carries the
+    # warning list (an uncaught module crash rebuilds the result without it).
+    private def attach_alias_warning(result : PluginResult) : PluginResult
+      warning = @alias_warning
+      return result unless warning
+      return result if ModuleCrashWording.crash_msg?(result.msg)
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      result.extra["warnings"] = JSON::Any.new(existing + [JSON::Any.new(warning)])
+      result
     end
   end
 end

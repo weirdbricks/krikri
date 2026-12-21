@@ -1,0 +1,92 @@
+# #3132 repro. The first task is the issue's php.ini task verbatim except
+# dest points into the scratch directory; the remaining tasks are the same
+# root cause's bare-option variants from the issue body.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: set option when the file has a bare option-name comment line
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/php.ini"
+        section: sec
+        option: error_reporting
+        value: "E_ALL & ~E_DEPRECATED & ~E_STRICT"
+      register: bare_comment
+
+    - name: read php.ini back
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/php.ini"
+      register: php_after
+
+    - name: report php.ini
+      ansible.builtin.debug:
+        msg: "changed={{ bare_comment.changed }} msg={{ bare_comment.msg }} content={{ (php_after.content | b64decode) | to_json }}"
+
+    - name: rewrite a bare active option line in place
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/bare-active.ini"
+        section: sec
+        option: opt
+        value: x
+      register: bare_active
+
+    - name: read bare-active.ini back
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/bare-active.ini"
+      register: bare_active_after
+
+    - name: report bare-active.ini
+      ansible.builtin.debug:
+        msg: "changed={{ bare_active.changed }} msg={{ bare_active.msg }} content={{ (bare_active_after.content | b64decode) | to_json }}"
+
+    - name: claim a bare commented option line with an empty values item
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/bare-comment.ini"
+        section: sec
+        option: opt
+        values: ['']
+      register: bare_comment_empty
+
+    - name: read bare-comment.ini back
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/bare-comment.ini"
+      register: bare_comment_after
+
+    - name: report bare-comment.ini
+      ansible.builtin.debug:
+        msg: "changed={{ bare_comment_empty.changed }} msg={{ bare_comment_empty.msg }} content={{ (bare_comment_after.content | b64decode) | to_json }}"
+
+    - name: remove a bare active option line with state absent
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/bare-active.ini"
+        section: sec
+        option: opt
+        state: absent
+      register: bare_absent
+
+    - name: read bare-active.ini back after removal
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/bare-active.ini"
+      register: bare_absent_after
+
+    - name: report bare-active.ini after removal
+      ansible.builtin.debug:
+        msg: "changed={{ bare_absent.changed }} msg={{ bare_absent.msg }} content={{ (bare_absent_after.content | b64decode) | to_json }}"
+
+    - name: allow_no_value with values claims then rewrites the second match to bare
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/anv.ini"
+        section: sec
+        option: opt
+        value: a
+        allow_no_value: true
+      register: anv_second
+
+    - name: read anv.ini back
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/anv.ini"
+      register: anv_second_after
+
+    - name: report anv.ini
+      ansible.builtin.debug:
+        msg: "changed={{ anv_second.changed }} msg={{ anv_second.msg }} content={{ (anv_second_after.content | b64decode) | to_json }}"

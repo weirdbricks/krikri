@@ -1,0 +1,358 @@
+# #3134 full ini_file audit: the divergences found comparing
+# community.general 12.5.0's do_ini byte for byte (beyond the two tasks in
+# #3132/#3133), adapted to scratch-relative files so the case stays
+# self-contained.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: non-exclusive present keeps the old line and adds the new one
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/non-exclusive.ini"
+        section: sec
+        option: opt
+        value: new
+        exclusive: false
+      register: r_non_exclusive
+    - name: read non-exclusive.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/non-exclusive.ini"
+      register: f_non_exclusive
+    - name: report non-exclusive.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_non_exclusive.changed }} msg={{ r_non_exclusive.msg }} content={{ (f_non_exclusive.content | b64decode) | to_json }}"
+
+    - name: non-exclusive absent removes only the requested value
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/absent-values.ini"
+        section: sec
+        option: opt
+        value: keep
+        state: absent
+        exclusive: false
+      register: r_absent_values
+    - name: read absent-values.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/absent-values.ini"
+      register: f_absent_values
+    - name: report absent-values.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_absent_values.changed }} msg={{ r_absent_values.msg }} content={{ (f_absent_values.content | b64decode) | to_json }}"
+
+    - name: non-exclusive absent with no value removes nothing
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/absent-no-values.ini"
+        section: sec
+        option: opt
+        state: absent
+        exclusive: false
+      register: r_absent_no_values
+    - name: read absent-no-values.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/absent-no-values.ini"
+      register: f_absent_no_values
+    - name: report absent-no-values.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_absent_no_values.changed }} msg={{ r_absent_no_values.msg }} content={{ (f_absent_no_values.content | b64decode) | to_json }}"
+
+    - name: allow_no_value with values claims a match then appends a bare line
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/anv.ini"
+        section: sec
+        option: opt
+        value: a
+        allow_no_value: true
+      register: r_anv
+    - name: read anv.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/anv.ini"
+      register: f_anv
+    - name: report anv.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_anv.changed }} msg={{ r_anv.msg }} content={{ (f_anv.content | b64decode) | to_json }}"
+
+    - name: ignore_spaces treats opt=1 as already matching opt = 1
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/spaces.ini"
+        section: sec
+        option: opt
+        value: "1"
+        ignore_spaces: true
+      register: r_spaces
+    - name: read spaces.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/spaces.ini"
+      register: f_spaces
+    - name: report spaces.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_spaces.changed }} msg={{ r_spaces.msg }} content={{ (f_spaces.content | b64decode) | to_json }}"
+
+    - name: ignore_spaces with no_extra_spaces keeps the existing spacing
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/spaces2.ini"
+        section: sec
+        option: opt
+        value: "1"
+        no_extra_spaces: true
+        ignore_spaces: true
+      register: r_spaces2
+    - name: read spaces2.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/spaces2.ini"
+      register: f_spaces2
+    - name: report spaces2.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_spaces2.changed }} msg={{ r_spaces2.msg }} content={{ (f_spaces2.content | b64decode) | to_json }}"
+
+    - name: modify_inactive_option false leaves the commented option in place
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/inactive.ini"
+        section: sec
+        option: opt
+        value: "1"
+        modify_inactive_option: false
+      register: r_inactive
+    - name: read inactive.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/inactive.ini"
+      register: f_inactive
+    - name: report inactive.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_inactive.changed }} msg={{ r_inactive.msg }} content={{ (f_inactive.content | b64decode) | to_json }}"
+
+    - name: section_has_values selects the matching duplicate section
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/shv-select.ini"
+        section: Peer
+        section_has_values:
+          - option: AllowedIps
+            value: 10.0.0.2
+        option: PublicKey
+        value: newkey
+      register: r_shv_select
+    - name: read shv-select.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/shv-select.ini"
+      register: f_shv_select
+    - name: report shv-select.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_shv_select.changed }} msg={{ r_shv_select.msg }} content={{ (f_shv_select.content | b64decode) | to_json }}"
+
+    - name: section_has_values adds a new section with its conditions
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/shv-new.ini"
+        section: Peer
+        section_has_values:
+          - option: AllowedIps
+            value: 10.0.0.3
+          - option: PersistentKeepalive
+        option: PublicKey
+        value: newkey
+        allow_no_value: true
+      register: r_shv_new
+    - name: read shv-new.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/shv-new.ini"
+      register: f_shv_new
+    - name: report shv-new.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_shv_new.changed }} msg={{ r_shv_new.msg }} content={{ (f_shv_new.content | b64decode) | to_json }}"
+
+    - name: section_has_values absent removes the matching duplicate section only
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/shv-absent.ini"
+        section: Peer
+        section_has_values:
+          - option: AllowedIps
+            value: 10.0.0.2
+        state: absent
+      register: r_shv_absent
+    - name: read shv-absent.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/shv-absent.ini"
+      register: f_shv_absent
+    - name: report shv-absent.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_shv_absent.changed }} msg={{ r_shv_absent.msg }} content={{ (f_shv_absent.content | b64decode) | to_json }}"
+
+    - name: UTF-8 BOM is stripped on rewrite
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/bom.ini"
+        section: sec
+        option: newopt
+        value: x
+      register: r_bom
+    - name: read bom.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/bom.ini"
+      register: f_bom
+    - name: report bom.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_bom.changed }} msg={{ r_bom.msg }} content={{ (f_bom.content | b64decode) | to_json }}"
+
+    - name: CRLF input is read with universal newlines
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/crlf.ini"
+        section: sec
+        option: opt
+        value: "2"
+      register: r_crlf
+    - name: read crlf.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/crlf.ini"
+      register: f_crlf
+    - name: report crlf.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_crlf.changed }} msg={{ r_crlf.msg }} content={{ (f_crlf.content | b64decode) | to_json }}"
+
+    - name: section header with inner spaces matches
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/header-spaces.ini"
+        section: sec
+        option: opt
+        value: "1"
+      register: r_header_spaces
+    - name: read header-spaces.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/header-spaces.ini"
+      register: f_header_spaces
+    - name: report header-spaces.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_header_spaces.changed }} msg={{ r_header_spaces.msg }} content={{ (f_header_spaces.content | b64decode) | to_json }}"
+
+    - name: leading-space header is not a section header
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/header-leading.ini"
+        section: sec
+        option: opt
+        value: "1"
+      register: r_header_leading
+    - name: read header-leading.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/header-leading.ini"
+      register: f_header_leading
+    - name: report header-leading.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_header_leading.changed }} msg={{ r_header_leading.msg }} content={{ (f_header_leading.content | b64decode) | to_json }}"
+
+    - name: empty-string section behaves as sectionless
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/empty-section.ini"
+        section: ''
+        option: opt
+        value: "1"
+      register: r_empty_section
+    - name: read empty-section.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/empty-section.ini"
+      register: f_empty_section
+    - name: report empty-section.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_empty_section.changed }} msg={{ r_empty_section.msg }} content={{ (f_empty_section.content | b64decode) | to_json }}"
+
+    - name: a line starting with bracket ends the section even when malformed
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/malformed.ini"
+        section: sec
+        option: zz
+        value: "2"
+      register: r_malformed
+    - name: read malformed.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/malformed.ini"
+      register: f_malformed
+    - name: report malformed.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_malformed.changed }} msg={{ r_malformed.msg }} content={{ (f_malformed.content | b64decode) | to_json }}"
+
+    - name: backup on an existing file reports backup_file
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/backup-existing.ini"
+        section: sec
+        option: opt
+        value: "2"
+        backup: true
+      register: r_backup_existing
+    - name: report existing-file backup shape
+      ansible.builtin.debug:
+        msg: "changed={{ r_backup_existing.changed }} defined={{ r_backup_existing.backup_file is defined }}"
+
+    - name: backup on a newly created file reports an empty backup_file
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/new-created.ini"
+        section: sec
+        option: opt
+        value: "1"
+        backup: true
+      register: r_backup_new
+    - name: read new-created.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/new-created.ini"
+      register: f_backup_new
+    - name: report new-file backup shape
+      ansible.builtin.debug:
+        msg: "changed={{ r_backup_new.changed }} defined={{ r_backup_new.backup_file is defined }} value={{ r_backup_new.backup_file | default('MISSING') }} content={{ (f_backup_new.content | b64decode) | to_json }}"
+
+    - name: both path and dest warn and the alias overwrites the canonical path
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/alias.ini"
+        path: "{{ playbook_dir }}/alias-other.ini"
+        section: sec
+        option: opt
+        value: "1"
+      register: r_alias
+    - name: read alias.ini
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/alias.ini"
+      register: f_alias
+    - name: report alias.ini
+      ansible.builtin.debug:
+        msg: "changed={{ r_alias.changed }} warnings={{ r_alias.warnings | default([]) }} content={{ (f_alias.content | b64decode) | to_json }}"
+
+    - name: create false against a missing file fails with rc 257
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/missing.ini"
+        section: sec
+        option: opt
+        value: "1"
+        create: false
+      register: r_missing
+      ignore_errors: true
+    - name: report missing-file failure shape
+      ansible.builtin.debug:
+        msg: "failed={{ r_missing.failed }} rc={{ r_missing.rc | default('none') }} msg={{ r_missing.msg }}"
+
+    - name: null option hits real's re.escape NoneType crash
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/alias.ini"
+        section: sec
+        value: "1"
+      register: r_null_option
+      ignore_errors: true
+    - name: report null-option crash shape
+      ansible.builtin.debug:
+        msg: "failed={{ r_null_option.failed }} msg={{ r_null_option.msg }}"
+
+    - name: invalid UTF-8 fails with the codec error
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/invalid-utf8.ini"
+        section: sec
+        option: opt
+        value: "2"
+      register: r_invalid_utf8
+      ignore_errors: true
+    - name: report invalid-UTF-8 crash shape
+      ansible.builtin.debug:
+        msg: "failed={{ r_invalid_utf8.failed }} msg={{ r_invalid_utf8.msg }}"
+
+    - name: directory path fails with IsADirectoryError
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/dir-path.ini"
+        section: sec
+        option: opt
+        value: "1"
+      register: r_dir_path
+      ignore_errors: true
+    - name: report directory-path crash shape
+      ansible.builtin.debug:
+        msg: "failed={{ r_dir_path.failed }} msg={{ r_dir_path.msg }}"

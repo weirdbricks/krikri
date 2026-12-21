@@ -13459,7 +13459,26 @@ module Krikri
             # IniFilePlugin#parse_values_list decodes it back into an
             # Array(String) on the plugin side.
             entries = value.as_a.map { |item| stringify_value(item) }
-            params[param_key] = entries.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + entries.to_json
+          elsif (module_name == "community.general.ini_file" || module_name == "ini_file") &&
+                key.to_s == "values" && (text = value.as_s?) &&
+                !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
+            # A scalar string `values:` (even one that looks like JSON,
+            # `values: '["a"]'`) is split on commas by Ansible's type=list,
+            # not parsed as JSON; mark it as a scalar so the plugin can
+            # tell it apart from the parser's JSON-encoded list wire above.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
+          elsif (module_name == "community.general.ini_file" || module_name == "ini_file") &&
+                key.to_s == "section_has_values" && (list = value.as_a?) &&
+                !list.empty? && list.all? { |item| item.raw.is_a?(String) }
+            # A list of string section conditions (`- option=AllowedIps`
+            # or a JSON/dict-shaped string) is a list of dicts to Ansible's
+            # argspec (check_type_dict converts each member); the generic
+            # comma-join below would pass one bare string and reject it
+            # before the module ever runs. JSON-encode the list so the
+            # argspec sees its list shape; each string member is parsed as
+            # a condition dict plugin-side.
+            params[param_key] = list.map { |item| item.as_s }.to_json
           elsif (module_name == "ansible.builtin.debconf" || module_name == "debconf") &&
                 key.to_s.in?({"value", "answer"}) && value.as_a?
             # debconf's `value:` is type raw and, after 2.17, a list under

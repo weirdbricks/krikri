@@ -1,0 +1,39 @@
+# #3133 repro: the issue's matching option on a file without a final newline
+# (dest adapted to scratch), plus an absent no-op that also adds the newline.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: matching option on a file without a final newline
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/x.ini"
+        section: sec
+        option: opt
+        value: "1"
+      register: newline_only
+
+    - name: read x.ini back
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/x.ini"
+      register: x_after
+
+    - name: report x.ini
+      ansible.builtin.debug:
+        msg: "changed={{ newline_only.changed }} msg={{ newline_only.msg }} content={{ (x_after.content | b64decode) | to_json }}"
+
+    - name: absent option that is not there still adds the final newline
+      community.general.ini_file:
+        dest: "{{ playbook_dir }}/absent.ini"
+        section: sec
+        option: nothere
+        state: absent
+      register: absent_newline
+
+    - name: read absent.ini back
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/absent.ini"
+      register: absent_after
+
+    - name: report absent.ini
+      ansible.builtin.debug:
+        msg: "changed={{ absent_newline.changed }} msg={{ absent_newline.msg }} content={{ (absent_after.content | b64decode) | to_json }}"
