@@ -1,0 +1,228 @@
+- name: 'Repro issue 3139: community.general.easy_install argument and result shapes'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: missing name
+      community.general.easy_install:
+      ignore_errors: true
+      register: r_missing
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_missing | to_json }}"
+
+    - name: bad state
+      community.general.easy_install:
+        name: newpkg
+        state: absent
+      ignore_errors: true
+      register: r_state_absent
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_state_absent | to_json }}"
+
+    - name: null state
+      community.general.easy_install:
+        name: installed-pkg
+        state:
+      ignore_errors: true
+      register: r_state_null
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_state_null | to_json }}"
+
+    - name: unsupported parameter
+      community.general.easy_install:
+        name: installed-pkg
+        bogus: true
+      ignore_errors: true
+      register: r_unsupported
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_unsupported | to_json }}"
+
+    - name: invalid bool
+      community.general.easy_install:
+        name: installed-pkg
+        virtualenv_site_packages: maybe
+      ignore_errors: true
+      register: r_bad_bool
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_bad_bool | to_json }}"
+
+    - name: present install
+      community.general.easy_install:
+        name: newpkg
+      register: r_present
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_present | to_json }}"
+
+    - name: present idempotent
+      community.general.easy_install:
+        name: installed-pkg
+      register: r_present_same
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_present_same | to_json }}"
+
+    - name: latest upgrade
+      community.general.easy_install:
+        name: latest-pkg
+        state: latest
+      register: r_latest
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_latest | to_json }}"
+
+    - name: latest idempotent
+      community.general.easy_install:
+        name: installed-pkg
+        state: latest
+      register: r_latest_same
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_latest_same | to_json }}"
+
+    - name: executable basename
+      community.general.easy_install:
+        name: installed-pkg
+        executable: easy_install-3.3
+      register: r_exec_basename
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_exec_basename | to_json }}"
+
+    - name: executable basename fallback
+      community.general.easy_install:
+        name: installed-pkg
+        executable: no-such-easy_install
+      register: r_exec_fallback
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_exec_fallback | to_json }}"
+
+    - name: executable absolute
+      community.general.easy_install:
+        name: installed-pkg
+        executable: "{{ playbook_dir }}/fakebin/easy_install-3.3"
+      register: r_exec_abs
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_exec_abs | to_json }}"
+
+    - name: virtualenv create
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-new"
+      register: r_venv_new
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_venv_new | to_json }}"
+
+    - name: virtualenv existing with its own easy_install
+      community.general.easy_install:
+        name: installed-pkg
+        virtualenv: "{{ playbook_dir }}/existing-venv2"
+      register: r_venv_own
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_venv_own | to_json }}"
+
+    - name: virtualenv existing falls back to PATH
+      community.general.easy_install:
+        name: installed-pkg
+        virtualenv: "{{ playbook_dir }}/existing-venv"
+      register: r_venv_fallback
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_venv_fallback | to_json }}"
+
+    - name: virtualenv with site packages
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-site"
+        virtualenv_site_packages: true
+        virtualenv_command: virtualenv-require-site-packages
+      register: r_venv_site
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_venv_site | to_json }}"
+
+    - name: virtualenv command absolute
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-abs"
+        virtualenv_command: "{{ playbook_dir }}/fakebin/virtualenv"
+      register: r_venv_abs_cmd
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_venv_abs_cmd | to_json }}"
+
+    - name: empty virtualenv stays a string
+      community.general.easy_install:
+        name: installed-pkg
+        virtualenv: ""
+      register: r_venv_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_venv_empty | to_json }}"
+
+    - name: null virtualenv is JSON null
+      community.general.easy_install:
+        name: installed-pkg
+        virtualenv:
+      register: r_venv_null
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_venv_null | to_json }}"
+
+    - name: empty executable falls back
+      community.general.easy_install:
+        name: installed-pkg
+        executable: ""
+      register: r_exec_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_exec_empty | to_json }}"
+
+    - name: null executable falls back
+      community.general.easy_install:
+        name: installed-pkg
+        executable:
+      register: r_exec_null
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_exec_null | to_json }}"
+
+    - name: null name becomes empty string
+      community.general.easy_install:
+        name:
+      register: r_name_null
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_name_null | to_json }}"
+
+    - name: list name becomes python repr
+      community.general.easy_install:
+        name: [a, b]
+      register: r_name_list
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_name_list | to_json }}"
+
+    - name: dict name becomes python repr
+      community.general.easy_install:
+        name: {a: b}
+      register: r_name_dict
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_name_dict | to_json }}"
+
+    - name: int name becomes string
+      community.general.easy_install:
+        name: 42
+      register: r_name_int
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ r_name_int | to_json }}"

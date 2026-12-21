@@ -1,0 +1,111 @@
+- name: 'Repro issue 3139: community.general.easy_install check mode'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: check new package
+      community.general.easy_install:
+        name: newpkg
+      register: c_new
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_new | to_json }}"
+
+    - name: check installed package
+      community.general.easy_install:
+        name: installed-pkg
+      register: c_installed
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_installed | to_json }}"
+
+    - name: check virtualenv missing activate
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-check-missing"
+      register: c_venv_missing
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_venv_missing | to_json }}"
+
+    - name: check virtualenv existing activate new package
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/existing-venv"
+      register: c_venv_new
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_venv_new | to_json }}"
+
+    - name: check virtualenv existing activate installed package
+      community.general.easy_install:
+        name: installed-pkg
+        virtualenv: "{{ playbook_dir }}/existing-venv"
+      register: c_venv_installed
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_venv_installed | to_json }}"
+
+    - name: check virtualenv with own easy_install
+      community.general.easy_install:
+        name: installed-pkg
+        virtualenv: "{{ playbook_dir }}/existing-venv2"
+      register: c_venv_own
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_venv_own | to_json }}"
+
+    - name: check latest upgrade
+      community.general.easy_install:
+        name: latest-pkg
+        state: latest
+      register: c_latest
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_latest | to_json }}"
+
+    - name: check missing virtualenv command with missing activate
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-check-missing"
+        virtualenv_command: no_such_virtualenv
+      ignore_errors: true
+      register: c_venv_cmd_missing
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_venv_cmd_missing | to_json }}"
+
+    - name: check missing virtualenv command with existing activate
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/existing-venv"
+        virtualenv_command: no_such_virtualenv
+      ignore_errors: true
+      register: c_venv_cmd_missing2
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_venv_cmd_missing2 | to_json }}"
+
+    - name: check probe failure
+      community.general.easy_install:
+        name: probe-fail
+      ignore_errors: true
+      register: c_probe_fail
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ c_probe_fail | to_json }}"
+
+    - name: venv directory was not created in check mode
+      stat:
+        path: "{{ playbook_dir }}/venv-check-missing"
+      register: c_stat
+    - debug: msg="{{ c_stat.stat.exists }}"
+
+    - name: check missing venv activate short circuits before easy_install
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-check-shortcircuit"
+        virtualenv_command: "{{ playbook_dir }}/fakebin/virtualenv"
+      register: c_short
+      environment:
+        PATH: "{{ playbook_dir }}/emptybin"
+    - debug: msg="{{ c_short | to_json }}"

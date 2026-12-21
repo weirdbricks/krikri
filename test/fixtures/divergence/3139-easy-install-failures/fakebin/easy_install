@@ -1,0 +1,21 @@
+#!/bin/sh
+is_probe=0
+for a in "$@"; do
+  [ "$a" = "--dry-run" ] && is_probe=1
+done
+pkg=$(for a in "$@"; do printf '%s\n' "$a"; done | tail -n 1)
+if [ "$is_probe" = 1 ]; then
+  case "$pkg" in
+    installed-pkg) echo "Best match: installed-pkg 1.0" ;;
+    probe-fail-empty) exit 3 ;;
+    probe-fail) echo "probe boom" >&2; exit 3 ;;
+    *) echo "Downloading $pkg" ;;
+  esac
+  exit 0
+fi
+case "$pkg" in
+  install-fail-empty) exit 4 ;;
+  install-fail) echo "install boom" >&2; exit 4 ;;
+  *) echo "Installed $pkg" ;;
+esac
+exit 0

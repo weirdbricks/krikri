@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "SHOULD NOT CREATE $1" >&2
+exit 11

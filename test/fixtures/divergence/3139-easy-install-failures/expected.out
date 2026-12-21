@@ -1,0 +1,336 @@
+
+PLAY [Repro issue 3139: community.general.easy_install failure shapes] *********
+
+TASK [probe failure stderr] ****************************************************
+[ERROR]: Task failed: Module failed: probe boom
+
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: probe failure stderr
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "probe boom\n"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"probe boom\\n\"}"
+}
+
+TASK [probe failure empty stderr] **********************************************
+[ERROR]: Task failed: Module failed: Unknown error.
+Origin: <WORK>/playbook.yml:14:7
+
+12     - debug: msg="{{ f_probe | to_json }}"
+13
+14     - name: probe failure empty stderr
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Unknown error."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: Unknown error.\"}"
+}
+
+TASK [install failure stderr] **************************************************
+[ERROR]: Task failed: Module failed: install boom
+
+Origin: <WORK>/playbook.yml:23:7
+
+21     - debug: msg="{{ f_probe_empty | to_json }}"
+22
+23     - name: install failure stderr
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": null, "msg": "install boom\n"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"install boom\\n\", \"cmd\": null}"
+}
+
+TASK [install failure empty stderr] ********************************************
+[ERROR]: Task failed: Module failed: Unknown error.
+Origin: <WORK>/playbook.yml:32:7
+
+30     - debug: msg="{{ f_install | to_json }}"
+31
+32     - name: install failure empty stderr
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": null, "msg": "Task failed: Module failed: Unknown error."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: Unknown error.\", \"cmd\": null}"
+}
+
+TASK [missing default easy_install] ********************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "easy_install" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:41:7
+
+39     - debug: msg="{{ f_install_empty | to_json }}"
+40
+41     - name: missing default easy_install
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"easy_install\" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"easy_install\\\" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin\"}"
+}
+
+TASK [missing custom executable] ***********************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "custom_easy_install" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:50:7
+
+48     - debug: msg="{{ f_missing_default | to_json }}"
+49
+50     - name: missing custom executable
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"custom_easy_install\" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"custom_easy_install\\\" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin\"}"
+}
+
+TASK [missing empty executable] ************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:60:7
+
+58     - debug: msg="{{ f_missing_custom | to_json }}"
+59
+60     - name: missing empty executable
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"\" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"\\\" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin\"}"
+}
+
+TASK [missing virtualenv command with existing activate] ***********************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no_such_virtualenv" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:70:7
+
+68     - debug: msg="{{ f_missing_empty_exec | to_json }}"
+69
+70     - name: missing virtualenv command with existing activate
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no_such_virtualenv\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"no_such_virtualenv\\\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"}"
+}
+
+TASK [missing virtualenv command with missing activate] ************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no_such_virtualenv" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:81:7
+
+79     - debug: msg="{{ f_missing_venv_cmd | to_json }}"
+80
+81     - name: missing virtualenv command with missing activate
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no_such_virtualenv\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"no_such_virtualenv\\\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"}"
+}
+
+TASK [empty virtualenv command with virtualenv] ********************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:92:7
+
+90     - debug: msg="{{ f_missing_venv_cmd2 | to_json }}"
+91
+92     - name: empty virtualenv command with virtualenv
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"\\\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"}"
+}
+
+TASK [missing easy_install with existing virtualenv opt dir] *******************
+[ERROR]: Task failed: Module failed: Failed to find required executable "easy_install" in paths: <WORK>/existing-venv/bin:<WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:103:7
+
+101     - debug: msg="{{ f_empty_venv_cmd | to_json }}"
+102
+103     - name: missing easy_install with existing virtualenv opt dir
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"easy_install\" in paths: <WORK>/existing-venv/bin:<WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"easy_install\\\" in paths: <WORK>/existing-venv/bin:<WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin\"}"
+}
+
+TASK [absolute executable missing] *********************************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'<WORK>/fakebin/does-not-exist'
+Origin: <WORK>/playbook.yml:114:7
+
+112     - debug: msg="{{ f_missing_with_optdir | to_json }}"
+113
+114     - name: absolute executable missing
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/does-not-exist --dry-run newpkg", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error executing command.\", \"rc\": 2, \"stdout\": \"\", \"stderr\": \"\", \"cmd\": \"<WORK>/fakebin/does-not-exist --dry-run newpkg\", \"stdout_lines\": [], \"stderr_lines\": []}"
+}
+
+TASK [absolute executable not executable] **************************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 13] Permission denied: b'<WORK>/fakebin/notexec'
+Origin: <WORK>/playbook.yml:124:7
+
+122     - debug: msg="{{ f_abs_missing | to_json }}"
+123
+124     - name: absolute executable not executable
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/notexec --dry-run newpkg", "msg": "Error executing command.", "rc": 13, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error executing command.\", \"rc\": 13, \"stdout\": \"\", \"stderr\": \"\", \"cmd\": \"<WORK>/fakebin/notexec --dry-run newpkg\", \"stdout_lines\": [], \"stderr_lines\": []}"
+}
+
+TASK [virtualenv creation failure with install success] ************************
+[ERROR]: Task failed: Module failed: venv creating boom
+
+Origin: <WORK>/playbook.yml:134:7
+
+132     - debug: msg="{{ f_abs_notexec | to_json }}"
+133
+134     - name: virtualenv creation failure with install success
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": null, "msg": "venv creating boom\n"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"venv creating boom\\n\", \"cmd\": null}"
+}
+
+TASK [virtualenv creation failure with probe failure] **************************
+[ERROR]: Task failed: Module failed: probe boom
+
+Origin: <WORK>/playbook.yml:145:7
+
+143     - debug: msg="{{ f_venv_ok_install | to_json }}"
+144
+145     - name: virtualenv creation failure with probe failure
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "probe boom\n"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"probe boom\\n\"}"
+}
+
+TASK [virtualenv creation failure with install failure] ************************
+[ERROR]: Task failed: Module failed: venv creating boom
+install boom
+
+Origin: <WORK>/playbook.yml:156:7
+
+154     - debug: msg="{{ f_venv_probe | to_json }}"
+155
+156     - name: virtualenv creation failure with install failure
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": null, "msg": "venv creating boom\ninstall boom\n"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"venv creating boom\\ninstall boom\\n\", \"cmd\": null}"
+}
+
+TASK [virtualenv creation failure already installed] ***************************
+[ERROR]: Task failed: Module failed: venv creating boom
+
+Origin: <WORK>/playbook.yml:167:7
+
+165     - debug: msg="{{ f_venv_install | to_json }}"
+166
+167     - name: virtualenv creation failure already installed
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": null, "msg": "venv creating boom\n"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"venv creating boom\\n\", \"cmd\": null}"
+}
+
+TASK [virtualenv creation failure empty stderr] ********************************
+[ERROR]: Task failed: Module failed: Unknown error.
+Origin: <WORK>/playbook.yml:178:7
+
+176     - debug: msg="{{ f_venv_installed | to_json }}"
+177
+178     - name: virtualenv creation failure empty stderr
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": null, "msg": "Task failed: Module failed: Unknown error."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: Unknown error.\", \"cmd\": null}"
+}
+
+TASK [missing absolute virtualenv command] *************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "<WORK>/fakebin/no-such-virtualenv" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:189:7
+
+187     - debug: msg="{{ f_venv_empty | to_json }}"
+188
+189     - name: missing absolute virtualenv command
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"<WORK>/fakebin/no-such-virtualenv\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"<WORK>/fakebin/no-such-virtualenv\\\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=38   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=19  
+

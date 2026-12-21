@@ -1,6 +1,7 @@
 require "../minitest_helper"
 require "../../src/krikri/plugin_helpers/modprobe_command"
 require "../../src/krikri/plugin_helpers/easy_install"
+require "../../src/krikri/shell"
 
 # Regression specs for the shell-injection sweep (finding H1 of
 # SECURITY_REVIEW_DEEPSEEK.md): a task param containing shell
@@ -100,7 +101,13 @@ describe "shell-quoted command builders" do
       .must_equal("easy_install --dry-run 'pkg; touch /tmp/pwned'")
     Krikri::PluginHelpers::EasyInstall.install_command("easy_install", [] of String, "pkg; touch /tmp/pwned")
       .must_equal("easy_install 'pkg; touch /tmp/pwned'")
-    Krikri::PluginHelpers::EasyInstall.venv_create_command("virtualenv", "/venv; touch /tmp/pwned", false)
-      .must_equal("virtualenv '/venv; touch /tmp/pwned'")
+    # Real builds the virtualenv command as an unquoted f-string and
+    # shlex-splits it before Popen(shell=False); the plugin keeps each
+    # resulting word quoted when it runs the command through the target
+    # shell, so the semicolon can never start a second command.
+    command = Krikri::PluginHelpers::EasyInstall.venv_create_command("virtualenv", "/venv; touch /tmp/pwned", false)
+    command.must_equal("virtualenv /venv; touch /tmp/pwned")
+    Krikri::PluginHelpers::EasyInstall.shell_command(Krikri::Shell.shlex_split(command))
+      .must_equal("virtualenv '/venv;' touch /tmp/pwned")
   end
 end
