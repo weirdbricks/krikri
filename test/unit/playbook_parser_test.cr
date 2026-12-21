@@ -1423,14 +1423,30 @@ describe Krikri::PlaybookParser do
       end
     end
 
-    it "keeps a bare name a captured collection ships on the lazy unavailable path (issue #2895)" do
-      # Real's module loader searches every collection it can see for a bare
-      # name, so community.general's own git_config_info resolves there even
-      # though krikri has not ported it - the task skips like any other
-      # unimplemented module instead of refusing the load. Treating the
-      # absent-from-krikri name as a miss would abort a play real runs.
+    it "refuses a bare name only an unscoped collection ships (issue #3131)" do
+      # Real's legacy module finder never scans unscoped collections for a
+      # bare name, so community.general's git_config_info/btrfs_subvolume
+      # cannot resolve without a collections: scope - real refuses the whole
+      # playbook at load (live-verified vs 2.21.6).
+      ["git_config_info", "btrfs_subvolume"].each do |name|
+        assert_raises_message(Krikri::UnresolvedModuleError,
+          "couldn't resolve module/action '#{name}'. " \
+          "This often indicates a misspelling, missing collection, or incorrect module path.") do
+          Krikri::PlaybookParser.parse_string(<<-YAML
+            - hosts: all
+              tasks:
+                - #{name}:
+            YAML
+          )
+        end
+      end
+    end
+
+    it "keeps a bare name in the collections: scope on the lazy unavailable path (issue #3131)" do
       task = Krikri::PlaybookParser.parse_string(<<-YAML
           - hosts: all
+            collections:
+              - community.general
             tasks:
               - git_config_info:
         YAML

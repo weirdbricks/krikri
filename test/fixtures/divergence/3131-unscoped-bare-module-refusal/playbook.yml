@@ -1,0 +1,12 @@
+---
+# Issue #3131: `btrfs_subvolume` is shipped by community.general, but a bare
+# module name is not searched across unscoped collections: real's legacy module
+# finder searches library paths and ansible.builtin routing only. Real refuses
+# the whole playbook at load (rc=4, no PLAY output, couldn't-resolve line).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Create BTRFS subvolumes
+      btrfs_subvolume:
+        state: present
+        path: /x

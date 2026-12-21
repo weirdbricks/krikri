@@ -345,6 +345,22 @@ module Krikri
             # the name still resolves - and warns - like real.
             value = if key == "play_hosts"
                       @cache[key]? || convert(key)
+                    elsif VarSubstitutor.preparing_var_in_flight?(key)
+                      # A key whose OWN preparation is in progress must not
+                      # be prepared again here: real's `vars` dict resolves a
+                      # member lazily and never re-enters a value's own
+                      # templating, while this pass resolves every name
+                      # whether the template reads it or not - and a value
+                      # whose template reads `vars` starts exactly such a
+                      # pass mid-preparation. Re-entering the key re-runs its
+                      # unresolvable probe (and a container-valued verdict's
+                      # strict re-render), which spun `d: "{{
+                      # vars.ansible_version }}"` to a standstill. The raw
+                      # value passes through unrendered, the same lenient
+                      # bail the repeat-name guard in
+                      # JinjaRenderer.prepare_var gives, and still counts as
+                      # a key, so `{{ vars | length }}` agrees with real.
+                      JinjaRenderer.engine_value_from_json(@raw_vars[key])
                     else
                       resolve(key)
                     end

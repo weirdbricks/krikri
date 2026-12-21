@@ -40,6 +40,25 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.reference_resolves?("docker")[:resolves].must_equal(false)
   end
 
+  # Real's legacy module finder searches legacy library paths and then only
+  # ansible.builtin.<name> routing; it never scans unscoped collections for a
+  # bare name (issue #3131). Captured community.general ships btrfs_subvolume
+  # and cargo, but they resolve only through the task's collections: scope.
+  it "does not resolve a bare name just because an unscoped collection ships it (issue #3131)" do
+    Krikri::CollectionIndex.reference_resolves?("btrfs_subvolume")[:resolves].must_equal(false)
+    Krikri::CollectionIndex.reference_resolves?("cargo")[:resolves].must_equal(false)
+    Krikri::CollectionIndex.reference_resolves?("btrfs_subvolume", ["community.general"])[:resolves].must_equal(true)
+  end
+
+  # The contrast case: bare `k8s:` is no global-scan result either -
+  # ansible_builtin_runtime.yml routes it to kubernetes.core.k8s (issue
+  # #3087's redirect family, live-verified vs 2.21.6). The capture kept no
+  # module tree for that collection, so the routing alone can only leave the
+  # name undecidable, never resolve it through an unscoped search.
+  it "routes a bare name through builtin runtime data, not a collection scan (issue #3131)" do
+    Krikri::CollectionIndex.reference_resolves?("k8s")[:resolves].must_be_nil
+  end
+
   # amazon.aws is in module_scope with an empty captured tree, which cannot
   # prove a module absent (it ships ec2_ami_info, issue #2014), so only the
   # probed names the pinned release really dropped (`ec2`) stay a miss.

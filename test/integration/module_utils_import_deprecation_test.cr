@@ -300,10 +300,11 @@ describe "module_utils import deprecations come from the baked payload capture" 
 
   it "scopes the action plugin lookup to the task's own collections (issue #1352)" do
     # Real's action loader only searches the collections a task scopes,
-    # while its MODULE loader finds a bare name in every collection - so
-    # an unscoped bare name that resolves its module elsewhere still runs
-    # through the generic `normal` action plugin and imports no action
-    # plugin at all (live-verified vs ansible-core 2.21.6 +
+    # while its MODULE loader resolves a bare name through ansible-core's
+    # own routing (bare k8s: -> kubernetes.core.k8s) - so an unscoped bare
+    # name that resolves its module through routing still runs through the
+    # generic `normal` action plugin and imports no action plugin at all
+    # (live-verified vs ansible-core 2.21.6 +
     # kubernetes.core 6.1.0). All three answers come from the baked
     # action-plugin inventory, so a fixture tree cannot move them.
     Krikri::CollectionIndex.action_plugin_in_scope?("k8s", [] of String)
