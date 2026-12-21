@@ -1,0 +1,42 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Set getent_on_group] *****************************************************
+ok: [localhost]
+
+TASK [Override user and group with inferred settings if feature is enabled] ****
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'data_group': object of type 'bool' has no attribute 'values'
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10             getent_group:
+11               root: [root, x, 0]
+12     - name: Override user and group with inferred settings if feature is enabled
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11               root: [root, x, 0]
+12     - name: Override user and group with inferred settings if feature is enabled
+13       set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'data_group': object of type 'bool' has no attribute 'values'
+Origin: <WORK>/playbook.yml:16:21
+
+14         user: "hplip"
+15         data_user: "root"
+16         data_group: "{{ ((getent_on_group.values() | first).values() | first).keys() | first }}"
+                       ^ column 21
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'data_group': object of type 'bool' has no attribute 'values'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
