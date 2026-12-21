@@ -1,0 +1,165 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [missing required arguments] **********************************************
+[ERROR]: Task failed: Module failed: missing required arguments: capability, path
+Origin: <WORK>/playbook.yml:15:7
+
+13     FAKE_CAP_LOG: "{{ work }}/caplog"
+14   tasks:
+15     - name: missing required arguments
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: capability, path"}
+...ignoring
+
+TASK [unsupported parameter] ***************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.capabilities) module: bogus. Supported parameters include: capability, path, state (cap, key).
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18
+19     - name: unsupported parameter
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.capabilities) module: bogus. Supported parameters include: capability, path, state (cap, key)."}
+...ignoring
+
+TASK [alias both on failure uses key and warns] ********************************
+[ERROR]: Task failed: Module failed: Unable to get capabilities of /no-such-B
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22
+23     - name: alias both on failure uses key and warns
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to get capabilities of /no-such-B", "stderr": "/no-such-B (No such file or directory)\n", "stderr_lines": ["/no-such-B (No such file or directory)"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [alias both on success warns and registers] *******************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ALIASOK {\"changed\": false, \"failed\": false, \"warnings\": [\"Both option path and its alias key are set.\"], \"state\": \"absent\"}"
+}
+
+TASK [old form already present] ************************************************
+ok: [localhost]
+
+TASK [multi form second present] ***********************************************
+ok: [localhost]
+
+TASK [new form first present] **************************************************
+ok: [localhost]
+
+TASK [new form second cap is unseen by real] ***********************************
+changed: [localhost]
+
+TASK [new form double space] ***************************************************
+ok: [localhost]
+
+TASK [comma grouped second cap] ************************************************
+ok: [localhost]
+
+TASK [comma group with space is malformed] *************************************
+[ERROR]: Task failed: Module failed: Couldn't find operator (one of: ('=', '-', '+'))
+Origin: <WORK>/playbook.yml:56:7
+
+54       check_mode: true
+55       register: c6
+56     - name: comma group with space is malformed
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Couldn't find operator (one of: ('=', '-', '+'))"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "CHECKS [false, false, false, true, false, false, false]"
+}
+
+TASK [present replaces the entry for the cap name] *****************************
+changed: [localhost]
+
+TASK [absent removes one comma-grouped cap] ************************************
+changed: [localhost]
+
+TASK [setcap success stdout is returned] ***************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "SETOK {\"changed\": true, \"failed\": false, \"msg\": \"capabilities changed\", \"state\": \"present\", \"stdout\": \"out line\\n\", \"stdout_lines\": [\"out line\"]}"
+}
+
+TASK [getcap parenthesized error shape] ****************************************
+[ERROR]: Task failed: Module failed: Unable to get capabilities of /paren
+Origin: <WORK>/playbook.yml:75:7
+
+73     - debug: {msg: "SETOK {{ set_ok | to_json }}"}
+74
+75     - name: getcap parenthesized error shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to get capabilities of /paren", "stderr": "", "stderr_lines": [], "stdout": "/paren cap_net_raw+ep (Something)", "stdout_lines": ["/paren cap_net_raw+ep (Something)"]}
+...ignoring
+
+TASK [getcap stderr error shape] ***********************************************
+[ERROR]: Task failed: Module failed: Unable to get capabilities of /stderr
+Origin: <WORK>/playbook.yml:78:7
+
+76       community.general.capabilities: {path: /paren, capability: cap_a+ep, state: absent}
+77       ignore_errors: true
+78     - name: getcap stderr error shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to get capabilities of /stderr", "stderr": "warn\n", "stderr_lines": ["warn"], "stdout": "/stderr cap_net_raw+ep", "stdout_lines": ["/stderr cap_net_raw+ep"]}
+...ignoring
+
+TASK [getcap nonzero exit error shape] *****************************************
+[ERROR]: Task failed: Module failed: Unable to get capabilities of /rc
+Origin: <WORK>/playbook.yml:81:7
+
+79       community.general.capabilities: {path: /stderr, capability: cap_a+ep, state: absent}
+80       ignore_errors: true
+81     - name: getcap nonzero exit error shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to get capabilities of /rc", "stderr": "", "stderr_lines": [], "stdout": "/rc cap_net_raw+ep", "stdout_lines": ["/rc cap_net_raw+ep"]}
+...ignoring
+
+TASK [getcap empty output crashes like Python IndexError] **********************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:84:7
+
+82       community.general.capabilities: {path: /rc, capability: cap_a+ep, state: absent}
+83       ignore_errors: true
+84     - name: getcap empty output crashes like Python IndexError
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [setcap failure shape] ****************************************************
+[ERROR]: Task failed: Module failed: Unable to set capabilities of /plain
+Origin: <WORK>/playbook.yml:88:7
+
+86       ignore_errors: true
+87
+88     - name: setcap failure shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to set capabilities of /plain", "stderr": "setcap boom\n", "stderr_lines": ["setcap boom"], "stdout": "some out\n", "stdout_lines": ["some out"]}
+...ignoring
+
+TASK [show setcap invocations] *************************************************
+ok: [localhost] => {
+    "msg": "setcap|cap_a=eip|/order\nsetcap|cap_chown+ep|/comma\nsetcap|cap_a+ep|/plain\nsetcap|cap_a+ep|/plain"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=23   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=9   
+
+[WARNING]: Both option path and its alias key are set.

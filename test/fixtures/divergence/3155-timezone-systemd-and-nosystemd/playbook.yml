@@ -1,0 +1,114 @@
+---
+# Issue #3155: community.general.timezone byte-for-byte audit against
+# ansible-core 2.21.6 + community.general 12.5.0. The systemd backend runs
+# against the case's fake timedatectl (state files in the scratch tree),
+# so no host timezone is changed; the nosystemd tasks fail before touching
+# configuration files (zone check and helper-binary lookup order).
+- hosts: localhost
+  gather_facts: false
+  vars:
+    work: "{{ playbook_dir }}"
+  environment:
+    PATH: "{{ work }}/fakebin:/usr/bin:/bin"
+    FAKE_TDC_STATE: "{{ work }}/tdcstate"
+    FAKE_TDC_LOG: "{{ work }}/tdclog"
+  tasks:
+    - name: missing both arguments
+      community.general.timezone: {}
+      ignore_errors: true
+    - name: invalid hwclock
+      community.general.timezone: {hwclock: bogus}
+      ignore_errors: true
+    - name: unsupported parameter
+      community.general.timezone: {name: Etc/UTC, extra: x}
+      ignore_errors: true
+
+    - name: alias rtc overwrites hwclock and warns
+      community.general.timezone: {hwclock: UTC, rtc: local}
+      check_mode: true
+      register: alias_both
+    - debug: {msg: "ALIAS {{ alias_both | to_json }}"}
+
+    - name: explicit null hwclock is an invalid choice
+      community.general.timezone: {hwclock: null}
+      check_mode: true
+      ignore_errors: true
+    - name: explicit null name is skipped
+      community.general.timezone: {hwclock: UTC, name: null}
+      check_mode: true
+      register: null_name
+    - debug: {msg: "NULLNAME {{ null_name | to_json }}"}
+
+    - name: check mode both keys shows spec order
+      community.general.timezone: {name: Etc/UTC, hwclock: local}
+      check_mode: true
+      register: both_ch
+    - debug: {msg: "BOTH {{ both_ch | to_json }}"}
+
+    - name: change name
+      community.general.timezone: {name: Etc/UTC}
+      register: r1
+    - debug: {msg: "R1 {{ r1 | to_json }}"}
+    - name: change name idempotent
+      community.general.timezone: {name: Etc/UTC}
+      register: r2
+    - debug: {msg: "R2 {{ r2 | to_json }}"}
+    - name: change both keys
+      community.general.timezone: {name: Etc/UTC, hwclock: local}
+      register: r3
+    - debug: {msg: "R3 {{ r3 | to_json }}"}
+    - name: change both keys in reverse task order
+      community.general.timezone: {hwclock: UTC, name: America/New_York}
+      register: r4
+    - debug: {msg: "R4 {{ r4 | to_json }}"}
+
+    - name: set command failure shape
+      community.general.timezone: {name: Etc/UTC}
+      environment:
+        FAKE_TDC_SET_RC: "1"
+        FAKE_TDC_SET_ERR: "set boom\n"
+      ignore_errors: true
+
+    - name: still not desired state abort shape
+      community.general.timezone: {name: Etc/UTC}
+      environment:
+        FAKE_TDC_NOOP_SET: "1"
+      ignore_errors: true
+
+    - name: status command failure shape
+      community.general.timezone: {name: America/New_York}
+      environment:
+        FAKE_TDC_STATUS_RC: "1"
+        FAKE_TDC_STATUS_ERR: "status boom\n"
+      ignore_errors: true
+
+    - name: unparseable status crashes like Python
+      community.general.timezone: {name: America/New_York}
+      environment:
+        FAKE_TDC_STATUS_OVERRIDE: "weird output\n"
+      ignore_errors: true
+
+    - name: invalid zone fails before helper lookup
+      community.general.timezone: {name: Krikri/NoSuchZone}
+      environment:
+        PATH: "{{ work }}/empty"
+      check_mode: true
+      ignore_errors: true
+
+    - name: nosystemd missing cp
+      community.general.timezone: {name: Etc/UTC}
+      environment:
+        PATH: "{{ work }}/empty"
+      check_mode: true
+      ignore_errors: true
+
+    - name: nosystemd missing ln after cp and hwclock
+      community.general.timezone: {name: Etc/UTC}
+      environment:
+        PATH: "{{ work }}/cp_hw_no_ln"
+      check_mode: true
+      ignore_errors: true
+
+    - name: show timedatectl invocations
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', work ~ '/tdclog') }}"

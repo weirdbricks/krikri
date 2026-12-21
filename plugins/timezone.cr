@@ -2,11 +2,12 @@
 
 # timezone module (community.general.timezone) - sets the system timezone.
 #
-# Real community.general.timezone's AnsibleModule surface (argument_spec:
-# hwclock type=str choices local/UTC alias rtc, name type=str;
-# required_one_of hwclock/name): choices first, then required_one_of
-# ("one of the following is required: hwclock, name"), then unsupported
-# params - all in module init, before Timezone.__new__ picks a backend.
+# Real community.general.timezone 12.5.0's AnsibleModule surface
+# (argument_spec: hwclock type=str choices local/UTC alias rtc, name
+# type=str; required_one_of hwclock/name): choices first, then
+# required_one_of ("one of the following is required: hwclock, name"),
+# then unsupported params - all in module init, before Timezone.__new__
+# picks a backend.
 #
 # Backend selection reproduces Timezone.__new__ on Linux: probe
 # `timedatectl` (get_bin_path + run rc==0); usable -> SystemdTimezone
@@ -16,12 +17,10 @@
 # actually exercise: edit /etc/timezone's first matching line (deleting
 # extras), `ln -sf` the zoneinfo file over /etc/localtime,
 # `dpkg-reconfigure --frontend noninteractive tzdata` on Debian
-# (dpkg-reconfigure present), else the RHEL/SUSE /etc/sysconfig/clock
-# branch with `tzdata-update` when available and /etc/localtime not a
-# symlink (the SuSE TIMEZONE= line-shape detection is not reproduced -
-# no benchmarked target runs SUSE). hwclock edits /etc/default/rcS
-# (Debian) or /etc/sysconfig/clock (RHEL) and runs
-# `hwclock --systohc --utc|--localtime`.
+# (dpkg-reconfigure present), else the Alpine/Gentoo or RHEL/SUSE
+# branches. 12.5.0 resolves hwclock unconditionally in NosystemdTimezone
+# init (after the zone check and cp, before dpkg-reconfigure/ln), so even
+# a name-only task fails on a host without hwclock.
 #
 # Both backends verify the planned zone exists as
 # /usr/share/zoneinfo/<name> at init, failing with Ansible's wrapped abort
@@ -33,7 +32,9 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
+require "../src/krikri/plugin_helpers/bool_conversion"
 require "../src/krikri/plugin_helpers/get_bin_path"
+require "../src/krikri/plugin_helpers/run_command_failure"
 
 module Krikri
   class TimezonePlugin < BasePlugin
@@ -42,16 +43,45 @@ module Krikri
     # Real community.general.timezone's argument_spec, insertion order.
     SPEC = {
       "hwclock" => %w[rtc],
-      "name"    => %w[],
+      "name"    => [] of String,
     }
 
     HWCLOCK_CHOICES = %w[local UTC]
-    EXTRA_BIN_DIRS  = %w[/sbin /usr/sbin /bin /usr/bin]
 
-    # Raised by #run_checked when a backend command exits non-zero,
-    # carrying the fail_json msg real run_command(check_rc=True) hands
-    # the module (stderr, falling back to stdout).
+    # Raised by abort(): fail_json with the error wrapped under an
+    # "Error message:" header, appending everything the backend already
+    # logged under "Other message(s):".
+    class TimezoneAbortError < Exception
+    end
+
+    # Timezone.__new__/init get_bin_path(required=True) failure: plain
+    # fail_json, no abort() wrapper.
+    class TimezoneMissingBinary < Exception
+      getter name : String
+
+      def initialize(@name : String)
+        super(@name)
+      end
+    end
+
+    # module.boolean() rejection: fail_json with the TypeError text alone.
+    class TimezoneBooleanError < Exception
+    end
+
+    # An uncaught Python exception inside the module (a status scrape
+    # whose regex matched nothing raises AttributeError on None.group()).
+    class TimezoneCrash < Exception
+    end
+
+    # run_command(check_rc=True) failure: fail_json exits immediately with
+    # basic.py's run_command result shape (cmd/rc/stdout/stderr/msg and
+    # the derived *_lines), never Timezone.abort's wrapper.
     class TimezoneCommandFailure < Exception
+      getter result : PluginResult
+
+      def initialize(@result : PluginResult)
+        super(@result.msg)
+      end
     end
 
     @check_mode : Bool
@@ -62,40 +92,51 @@ module Krikri
     @hwclock_conf = "/etc/default/rcS"
     @name_regex = /^([^\s]+)/
     @name_format = "%s\n"
-    @debian = true
+    @update_timezone = [] of Array(String)
+    @status_cache = {} of Symbol => String
+    @alias_warnings = [] of String
 
     def initialize(config : JSON::Any)
       super(config)
       @check_mode = true?(@params["_ansible_check_mode"]?)
-      if (rtc = @params["rtc"]?) && !@params.has_key?("hwclock")
-        @params["hwclock"] = rtc
+      # AnsibleModule._handle_aliases: `rtc` overwrites `hwclock` whatever
+      # the task also spelled there, and warns when both were supplied.
+      # Decide the warning from the task's own keys before resolution adds
+      # the canonical key for an alias-only spelling.
+      if @params.has_key?("hwclock") && @params.has_key?("rtc")
+        @alias_warnings << "Both option hwclock and its alias rtc are set."
       end
+      resolve_param_aliases!(SPEC)
     end
 
-    def execute : PluginResult
+    def finalize_result(result : PluginResult) : PluginResult
+      result = super
+      return result if @alias_warnings.empty? || ModuleCrashWording.crash_msg?(result.msg)
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      result.extra["warnings"] = JSON::Any.new(
+        @alias_warnings.map { |text| JSON::Any.new(text) } + existing.to_a)
+      result
+    end
+
+    def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       if error = validate_params
         return error
       end
 
-      # planned: only params actually passed (real __init__ skips None
-      # values), in argument_spec insertion order.
+      # planned: only params actually passed and non-None (real __init__
+      # skips None values), in argument_spec insertion order.
       planned = {} of String => String
-      if hwclock = @params["hwclock"]?
-        planned["hwclock"] = hwclock
+      if @params.has_key?("hwclock") && !explicit_null_param?("hwclock")
+        planned["hwclock"] = @params["hwclock"]
       end
-      if name = @params["name"]?
-        planned["name"] = name
+      if @params.has_key?("name") && !explicit_null_param?("name")
+        planned["name"] = @params["name"]
       end
 
       systemd_backend = pick_backend
-      init_nosystemd_paths unless systemd_backend
+      init_backend(planned, systemd_backend)
 
-      # Backend init, in Ansible's own order.
-      if error = init_backend(planned, systemd_backend)
-        return error
-      end
-
-      before = planned.keys.to_h { |key| {key, get_value(key, systemd_backend, planned[key])} }
+      before = planned.keys.to_h { |key| {key, get_value(key, systemd_backend, planned[key], :before)} }
 
       after, apply_error = apply_changes(planned, systemd_backend, before)
       return apply_error if apply_error
@@ -111,68 +152,29 @@ module Krikri
         diff: generate_attribute_diff(before, after),
         key_order: ["changed", "diff"],
       )
-    end
-
-    # Backend init, in Ansible's own order. NosystemdTimezone.__init__
-    # verifies the planned zone FIRST, then resolves its helper binaries
-    # - cp, then hwclock, then the Debian branch's ln - so a bad timezone
-    # name is reported even on a host that has no hwclock at all, and a
-    # missing helper binary is reported through module_utils' own
-    # unwrapped get_bin_path failure (NOT through the module's abort()
-    # "Error message:" wrapper, which only the zone check and the
-    # command failures use).
-    #
-    # SystemdTimezone.__init__ instead resolves timedatectl (already
-    # probed by pick_backend) and only then verifies the zone.
-    private def init_backend(planned : Hash(String, String), systemd_backend : Bool) : PluginResult?
-      if systemd_backend
-        return verify_timezone(planned["name"]) if planned.has_key?("name")
-        return nil
-      end
-
-      if planned.has_key?("name")
-        if error = verify_timezone(planned["name"])
-          return error
-        end
-        return missing_binary("cp") if @bins["cp"].empty?
-      end
-      return missing_binary("hwclock") if planned.has_key?("hwclock") && @bins["hwclock"].empty?
-      return missing_binary("ln") if @debian && planned.has_key?("name") && @bins["ln"].empty?
-      nil
-    end
-
-    private def apply_changes(planned : Hash(String, String), systemd_backend : Bool, before : Hash(String, String)) : {Hash(String, String), PluginResult?}
-      if @check_mode
-        return {planned.dup, nil}
-      end
-
-      begin
-        planned.each do |key, value|
-          set_value(key, value, systemd_backend) if before[key] != value
-        end
-      rescue e : TimezoneCommandFailure
-        return {planned, PluginResult.new(changed: false, failed: true, msg: e.message.to_s)}
-      end
-
-      after = planned.keys.to_h { |key| {key, get_value(key, systemd_backend, planned[key])} }
-      if after != planned
-        return {after, fail("still not desired state, though changes have made - planned: #{planned}, after: #{after}")}
-      end
-      {after, nil}
+    rescue ex : TimezoneAbortError
+      fail_result(ex.message || "")
+    rescue ex : TimezoneMissingBinary
+      PluginResult.new(changed: false, failed: true,
+        msg: PluginHelpers::GetBinPath.missing_executable_error(ex.name, @searched_paths))
+    rescue ex : TimezoneBooleanError
+      PluginResult.new(changed: false, failed: true, msg: ex.message || "")
+    rescue ex : TimezoneCommandFailure
+      ex.result
+    rescue ex : TimezoneCrash
+      PluginResult.module_crash(ex.message || "timezone module error")
     end
 
     private def validate_params : PluginResult?
-      SPEC.each do |param, _aliases|
-        raw = @params[param]?
-        next unless raw
-        if param == "hwclock" && !HWCLOCK_CHOICES.includes?(raw)
+      if @params.has_key?("hwclock")
+        raw = explicit_null_param?("hwclock") ? "None" : @params["hwclock"]
+        unless HWCLOCK_CHOICES.includes?(raw)
           return choices_error("hwclock", HWCLOCK_CHOICES, raw)
         end
       end
 
       unless @params.has_key?("hwclock") || @params.has_key?("name")
-        return PluginResult.new(changed: false, failed: true,
-          msg: "one of the following is required: hwclock, name")
+        return required_one_of_error(["hwclock", "name"])
       end
 
       if unsupported = unsupported_param_keys(@params, SPEC)
@@ -184,10 +186,7 @@ module Krikri
       nil
     end
 
-    # Real abort(): fail_json with the error wrapped under an
-    # "Error message:" header, appending everything the backend already
-    # logged under "Other message(s):".
-    private def fail(error_msg : String) : PluginResult
+    private def fail_result(error_msg : String) : PluginResult
       lines = ["Error message:", error_msg]
       unless @msg.empty?
         lines << "Other message(s):"
@@ -196,124 +195,285 @@ module Krikri
       PluginResult.new(changed: false, failed: true, msg: lines.join("\n"))
     end
 
-    # the Ansible module get_bin_path(required=True) failure: plain
-    # fail_json, no abort() "Error message:" wrapper (confirmed live
-    # against ansible-playbook 2.19.11 on a host without hwclock).
-    private def missing_binary(name : String) : PluginResult
-      PluginResult.new(changed: false, failed: true,
-        msg: PluginHelpers::GetBinPath.missing_executable_error(name, @searched_paths))
-    end
-
     # Timezone.__new__ on Linux: timedatectl found AND usable -> systemd.
     # The usability probe is run_command WITHOUT check_rc (a failing
     # timedatectl just means "not usable").
     private def pick_backend : Bool
       resolve_binaries
       return false if @bins["timedatectl"].empty?
-      remote_exec("#{@bins["timedatectl"]}")[:exit_code] == 0
+      remote_exec(Shell.quote_arg(@bins["timedatectl"]))[:exit_code] == 0
     end
 
-    # Real NosystemdTimezone.__init__'s distribution wiring (Debian vs
-    # RHEL/SUSE): which config file holds the zone, which line regex
-    # matches it, and its line format.
-    private def init_nosystemd_paths : Nil
-      @debian = !@bins["dpkg-reconfigure"].empty?
-      if @debian
+    private def resolve_binaries : Nil
+      found, searched = PluginHelpers::GetBinPath.find_many(
+        ->(cmd : String) { remote_exec(cmd) },
+        %w[timedatectl cp hwclock dpkg-reconfigure ln tzdata-update setup-timezone])
+      found.each { |name, path| @bins[name] = path }
+      @searched_paths = searched
+    end
+
+    # Backend init, in Ansible's own order. NosystemdTimezone.__init__
+    # verifies the planned zone FIRST, then resolves cp (only for a
+    # planned name), then hwclock ALWAYS (12.5.0), then the
+    # distribution-specific wiring (dpkg-reconfigure -> ln, Alpine ->
+    # setup-timezone, RHEL/SUSE -> tzdata-update + config read).
+    # SystemdTimezone.__init__ resolves timedatectl (already probed) and
+    # only then verifies the zone.
+    private def init_backend(planned : Hash(String, String), systemd_backend : Bool) : Nil # ameba:disable Metrics/CyclomaticComplexity
+      if systemd_backend
+        verify_timezone(planned["name"]) if planned.has_key?("name")
+        return
+      end
+
+      tzfile = ""
+      if planned.has_key?("name")
+        verify_timezone(planned["name"])
+        tzfile = "/usr/share/zoneinfo/#{planned["name"]}"
+        cp = required_bin("cp")
+        @update_timezone = [[cp, "--remove-destination", tzfile, "/etc/localtime"]]
+      end
+      required_bin("hwclock")
+
+      distribution = distribution_name
+      dpkg_reconfigure = @bins["dpkg-reconfigure"]
+      if !dpkg_reconfigure.empty?
         @name_conf = "/etc/timezone"
         @hwclock_conf = "/etc/default/rcS"
         @name_regex = /^([^\s]+)/
         @name_format = "%s\n"
+        if planned.has_key?("name")
+          ln = required_bin("ln")
+          @update_timezone = [
+            [ln, "-sf", tzfile, "/etc/localtime"],
+            [dpkg_reconfigure, "--frontend", "noninteractive", "tzdata"],
+          ]
+        end
+      elsif distribution == "Alpine" || distribution == "Gentoo"
+        @name_conf = "/etc/timezone"
+        @hwclock_conf = "/etc/conf.d/hwclock"
+        @name_regex = /^([^\s]+)/
+        @name_format = "%s\n"
+        if distribution == "Alpine" && planned.has_key?("name")
+          setup = required_bin("setup-timezone")
+          @update_timezone = [[setup, "-z", planned["name"]]]
+        end
       else
+        tzdata_update = @bins["tzdata-update"]
+        if !tzdata_update.empty? && !File.symlink?("/etc/localtime")
+          @update_timezone = [[tzdata_update]]
+        end
         @name_conf = "/etc/sysconfig/clock"
         @hwclock_conf = "/etc/sysconfig/clock"
-        @name_regex = /^ZONE\s*=\s*"?([^"\s]+)"?/
-        @name_format = "ZONE=\"%s\"\n"
+        sysconfig_clock = begin
+          File.read(@name_conf)
+        rescue File::NotFoundError
+          nil
+        rescue File::Error
+          raise TimezoneAbortError.new(%(could not read configuration file "#{@name_conf}"))
+        end
+        if sysconfig_clock
+          if sysconfig_clock =~ /^TIMEZONE\s*=/m
+            @name_regex = /^TIMEZONE\s*=\s*"?([^"\s]+)"?/
+            @name_format = "TIMEZONE=\"%s\"\n"
+          else
+            @name_regex = /^ZONE\s*=\s*"?([^"\s]+)"?/
+            @name_format = "ZONE=\"%s\"\n"
+          end
+        elsif distribution == "SuSE"
+          @name_regex = /^TIMEZONE\s*=\s*"?([^"\s]+)"?/
+          @name_format = "TIMEZONE=\"%s\"\n"
+        else
+          @name_regex = /^ZONE\s*=\s*"?([^"\s]+)"?/
+          @name_format = "ZONE=\"%s\"\n"
+        end
       end
+    end
+
+    private def required_bin(name : String) : String
+      path = @bins[name]
+      raise TimezoneMissingBinary.new(name) if path.empty?
+      path
+    end
+
+    # Real get_distribution(): distro.id().capitalize(), with amzn/rhel
+    # mapped and an empty id becoming OtherLinux.
+    private def distribution_name : String
+      id = ""
+      ["/etc/os-release", "/usr/lib/os-release"].each do |path|
+        content = begin
+          File.read(path)
+        rescue File::Error
+          nil
+        end
+        next unless content
+        content.each_line do |line|
+          if match = line.match(/^ID=(.*)$/)
+            id = match[1].strip.strip('"')
+            break
+          end
+        end
+        break unless id.empty?
+      end
+      return "OtherLinux" if id.empty?
+      distribution = id.capitalize
+      distribution = "Amazon" if distribution == "Amzn"
+      distribution = "Redhat" if distribution == "Rhel"
+      distribution
     end
 
     # _verify_timezone: the planned zone must exist as a zoneinfo FILE.
-    private def verify_timezone(tz : String) : PluginResult?
+    private def verify_timezone(tz : String) : Nil
       tzfile = "/usr/share/zoneinfo/#{tz}"
-      rc = remote_exec("[ -f #{shell_single_quote(tzfile)} ] && echo y || echo n")
+      rc = remote_exec("[ -f #{Shell.single_quote(tzfile)} ] && echo y || echo n")
       if rc[:stdout].to_s.strip == "n"
-        return fail(%(given timezone "#{tz}" is not available))
+        raise TimezoneAbortError.new(%(given timezone "#{tz}" is not available))
       end
-      nil
     end
 
-    # Real SystemdTimezone.get: scrape `timedatectl status` (cached per
-    # phase there; the values can't change mid-task here). A status line
-    # that matches neither regexp would be Ansible's own uncaught
-    # AttributeError - can't be reproduced with a sane failure, the
-    # scrape simply yields "".
-    private def get_value(key : String, systemd_backend : Bool, planned_value : String) : String
+    private def apply_changes(planned : Hash(String, String), systemd_backend : Bool, before : Hash(String, String)) : {Hash(String, String), PluginResult?}
+      if @check_mode
+        return {planned.dup, nil}
+      end
+
+      planned.each do |key, value|
+        set_value(key, value, systemd_backend) if before[key] != value
+      end
+
+      @status_cache.clear
+      after = planned.keys.to_h { |key| {key, get_value(key, systemd_backend, planned[key], :after)} }
+      if after != planned
+        raise TimezoneAbortError.new(
+          "still not desired state, though changes have made - planned: #{python_dict_repr(planned)}, after: #{python_dict_repr(after)}")
+      end
+      {after, nil}
+    end
+
+    private def python_dict_repr(values : Hash(String, String)) : String
+      "{" + values.map { |key, value| "#{python_string_repr(key)}: #{python_string_repr(value)}" }.join(", ") + "}"
+    end
+
+    private def python_string_repr(text : String) : String
+      String.build do |io|
+        io << '\''
+        text.each_char do |char|
+          case char
+          when '\\' then io << "\\\\"
+          when '\'' then io << "\\'"
+          when '\n' then io << "\\n"
+          when '\r' then io << "\\r"
+          when '\t' then io << "\\t"
+          else           io << char
+          end
+        end
+        io << '\''
+      end
+    end
+
+    # Real SystemdTimezone.get / NosystemdTimezone.get, dispatched on the
+    # chosen backend; *phase* is :before or :after (only the nosystemd
+    # name lookup's missing-key wording depends on it, and the systemd
+    # status cache is per phase).
+    private def get_value(key : String, systemd_backend : Bool, planned_value : String, phase : Symbol) : String
       if systemd_backend
-        status = remote_exec("#{@bins["timedatectl"]} status")[:stdout].to_s
+        status = systemd_status(phase)
         if key == "name"
-          status.match(/^\s*Time ?zone\s*:\s*(\S+)/m).try(&.[1]) || ""
+          match = status.match(/^\s*Time ?zone\s*:\s*(\S+)/m)
+          raise TimezoneCrash.new("'NoneType' object has no attribute 'group'") unless match
+          match[1]
         else
-          status.match(/^\s*RTC in local TZ\s*:\s*(\S+)/m).try(&.[1]) == "yes" ? "local" : "UTC"
+          match = status.match(/^\s*RTC in local TZ\s*:\s*(\S+)/m)
+          raise TimezoneCrash.new("'NoneType' object has no attribute 'group'") unless match
+          module_boolean(match[1]) ? "local" : "UTC"
         end
       elsif key == "name"
-        get_name_from_config(planned_value)
+        get_name_from_config(planned_value, phase)
       else
-        get_hwclock_from_config(planned_value)
+        get_hwclock_from_config(planned_value, phase)
       end
     end
 
-    # Real NosystemdTimezone.get(key="name"): read the config file, then
-    # when it already matches the planned value, cross-check whatever
-    # /etc/localtime actually points at (or its content when not a
-    # symlink) - a stale symlink pointing elsewhere reports THAT zone
-    # instead, and anything unresolvable reports "n/a".
-    private def get_name_from_config(planned : String) : String
-      content = read_config(@name_conf)
+    private def systemd_status(phase : Symbol) : String
+      if cached = @status_cache[phase]?
+        return cached
+      end
+      argv = [@bins["timedatectl"], "status"]
+      result = remote_exec(argv.map { |arg| Shell.quote_arg(arg) }.join(' '))
+      if result[:exit_code] != 0
+        raise TimezoneCommandFailure.new(PluginHelpers::RunCommandFailure.nonzero_exit(
+          PluginHelpers::RunCommandFailure.clean_args(argv),
+          result[:exit_code], result[:stdout], result[:stderr]))
+      end
+      @status_cache[phase] = result[:stdout]
+    end
+
+    # module.boolean(): strict convert_bool.boolean(); invalid text fails
+    # through module.boolean's fail_json(msg=TypeError text).
+    private def module_boolean(value : String) : Bool
+      normalized = value.strip.downcase
+      return true if PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(normalized)
+      return false if PluginHelpers::BoolConversion::FALSE_STRINGS.includes?(normalized)
+      raise TimezoneBooleanError.new(PluginHelpers::BoolConversion.detail(value))
+    end
+
+    # _get_value_from_config's read: ENOENT reads as missing (caller maps
+    # per key/phase), any other OSError aborts with the read wording.
+    # Python's text-mode open translates universal newlines on read.
+    private def read_config_checked(path : String, key : String) : String?
+      File.read(path).gsub("\r\n", "\n").gsub("\r", "\n")
+    rescue File::NotFoundError
+      nil
+    rescue File::Error
+      raise TimezoneAbortError.new(%(tried to configure #{key} using a file "#{path}", but could not read it))
+    end
+
+    # Real NosystemdTimezone.get(key="name").
+    private def get_name_from_config(planned : String, phase : Symbol) : String
+      content = read_config_checked(@name_conf, "name")
       return "n/a" if content.nil?
-      value = content.match(@name_regex).try(&.[1])
-      return "n/a" unless value
+      match = content.match(@name_regex)
+      unless match
+        return "n/a" if phase == :before
+        raise TimezoneAbortError.new(
+          %(tried to configure name using a file "#{@name_conf}", but could not find a valid value in it))
+      end
+      value = match[1]
       return value unless value == planned
 
-      out = remote_exec(<<-SH)[:stdout].to_s.strip
-        if [ -L /etc/localtime ]; then
-          if [ -e /etc/localtime ]; then
-            readlink /etc/localtime
-          else
-            echo __BROKEN__
-          fi
-        else
-          echo __NOTLINK__
-        fi
-        SH
-      return "n/a" if out == "__BROKEN__"
-      if out == "__NOTLINK__"
-        cmp = remote_exec("cmp -s /etc/localtime #{shell_single_quote("/usr/share/zoneinfo/#{planned}")} && echo same || echo diff")
-        return cmp[:stdout].to_s.strip == "same" ? value : "n/a"
+      if File.symlink?("/etc/localtime")
+        if File.exists?("/etc/localtime")
+          path = File.readlink("/etc/localtime")
+          link_match = path.match(/(?:\/(?:usr\/share|etc)\/zoneinfo\/)(.+)/m)
+          if link_match
+            link_tz = link_match[1]
+            return link_tz == planned ? value : link_tz
+          end
+          return "n/a"
+        end
+        return "n/a"
       end
-      if link_tz = out.match(/(?:\/(?:usr\/share|etc)\/zoneinfo\/)(.+)/m).try(&.[1])
-        return link_tz == planned ? value : link_tz
+
+      begin
+        zone = File.read("/usr/share/zoneinfo/#{planned}")
+        current = File.read("/etc/localtime")
+        return current == zone ? value : "n/a"
+      rescue File::Error
+        return "n/a"
       end
-      "n/a"
     end
 
-    # Real NosystemdTimezone.get(key="hwclock"): UTC= in the hwclock
-    # config file (yes->UTC, no->local), falling back to /etc/adjtime's
-    # UTC/LOCAL line only when the config already matches the planned
-    # value. Missing config reads "n/a"; missing adjtime defaults UTC.
-    private def get_hwclock_from_config(planned : String) : String
-      content = read_config(@hwclock_conf)
-      value = nil
-      if content
-        if utc = content.match(/^UTC\s*=\s*(\S+)/m).try(&.[1])
-          value = (utc == "yes") ? "UTC" : "local"
-        end
-      end
-      return "n/a" unless value
+    # Real NosystemdTimezone.get(key="hwclock").
+    private def get_hwclock_from_config(planned : String, phase : Symbol) : String
+      content = read_config_checked(@hwclock_conf, "hwclock")
+      return "n/a" if content.nil?
+      match = content.match(/^UTC\s*=\s*(\S+)/m)
+      return "n/a" unless match
+      value = module_boolean(match[1]) ? "UTC" : "local"
       return value unless value == planned
 
-      adj = read_config("/etc/adjtime")
+      adj = read_config_checked("/etc/adjtime", "adjtime")
       return "UTC" if adj.nil?
-      if utc = adj.match(/^(UTC|LOCAL)$/m).try(&.[1])
-        utc == "UTC" ? "UTC" : "local"
+      if adj_match = adj.match(/^(UTC|LOCAL)$/m)
+        adj_match[1] == "UTC" ? "UTC" : "local"
       else
         "UTC"
       end
@@ -323,7 +483,7 @@ module Krikri
       if systemd_backend
         subcmd = key == "name" ? "set-timezone" : "set-local-rtc"
         arg = key == "hwclock" ? (value == "local" ? "yes" : "no") : value
-        run_checked("#{@bins["timedatectl"]} #{subcmd} #{shell_single_quote(arg)}", log: true)
+        run_checked_argv([@bins["timedatectl"], subcmd, arg], log: true)
       elsif key == "name"
         set_timezone_nosystemd(value)
       else
@@ -331,88 +491,73 @@ module Krikri
       end
     end
 
-    # Real NosystemdTimezone.set_timezone: edit the config file's first
-    # matched line (deleting extras), then the backend's update commands
-    # - Debian: ln -sf + dpkg-reconfigure; else ln -sf (or cp
-    # --remove-destination, the branch's default) + tzdata-update when
-    # /etc/localtime is NOT a symlink.
     private def set_timezone_nosystemd(value : String) : Nil
       new_line = @name_format.gsub("%s", value)
-      deleted = edit_config_file(@name_conf, @name_regex, new_line)
-      @msg << "Added 1 line and deleted #{deleted} line(s) on #{@name_conf}"
-
-      tzfile = "/usr/share/zoneinfo/#{value}"
-      if @debian
-        remote_exec("ln -sf #{shell_single_quote(tzfile)} /etc/localtime")
-        remote_exec("#{@bins["dpkg-reconfigure"]} --frontend noninteractive tzdata")
-      else
-        is_link = remote_exec("[ -L /etc/localtime ] && echo y || echo n")[:stdout].to_s.strip == "y"
-        if is_link
-          remote_exec("cp --remove-destination #{shell_single_quote(tzfile)} /etc/localtime")
-        elsif !@bins["tzdata-update"].empty?
-          remote_exec("#{@bins["tzdata-update"]}")
-        end
+      edit_config_file(@name_conf, @name_regex, new_line, "name")
+      @update_timezone.each do |argv|
+        run_checked_argv(argv)
       end
     end
 
     private def set_hwclock_nosystemd(value : String) : Nil
       utc = value == "local" ? "no" : "yes"
       option = value == "local" ? "--localtime" : "--utc"
-      # The hwclock config file may not exist yet (Ansible's allow_no_file
-      # treats ENOENT as an empty file and creates it); the edit always
-      # runs on this branch.
-      deleted = edit_config_file(@hwclock_conf, /^UTC\s*=/, "UTC=#{utc}\n")
-      @msg << "Added 1 line and deleted #{deleted} line(s) on #{@hwclock_conf}"
-      # real logs the hwclock invocation (execute log=True) AND fails the
-      # module through check_rc when it exits non-zero - in a container
-      # without an accessible RTC, "hwclock: Cannot access the Hardware
-      # Clock" fails the task even though the rcS edit landed.
-      @msg << "executed `#{@bins["hwclock"]} --systohc #{option}`"
-      run_checked("#{@bins["hwclock"]} --systohc #{option}")
+      edit_config_file(@hwclock_conf, /^UTC\s*=/, "UTC=#{utc}\n", "hwclock")
+      run_checked_argv([@bins["hwclock"], "--systohc", option], log: true)
+    end
+
+    # Real execute(*commands, log=...): run_command(argv, check_rc=True);
+    # on success (and only then, when log) append "executed `argv`" with
+    # the arguments unquoted, exactly like Python's ' '.join(commands).
+    private def run_checked_argv(argv : Array(String), log : Bool = false) : Nil
+      result = remote_exec(argv.map { |arg| Shell.quote_arg(arg) }.join(' '))
+      if result[:exit_code] != 0
+        raise TimezoneCommandFailure.new(PluginHelpers::RunCommandFailure.nonzero_exit(
+          PluginHelpers::RunCommandFailure.clean_args(argv),
+          result[:exit_code], result[:stdout], result[:stderr]))
+      end
+      @msg << "executed `#{argv.join(" ")}`" if log
     end
 
     # Real _edit_file: replace the FIRST matched line, delete any other
     # matches, insert at the first match's index (0 when nothing
-    # matched), report "Added 1 line and deleted N line(s)".
-    private def edit_config_file(path : String, pattern : Regex, new_line : String) : Int32
-      lines = (read_config(path) || "").lines
-      matched = lines.each_index.select { |i| lines[i] =~ pattern }.to_a
-      insert_at = matched.first? || 0
-      matched.reverse_each { |i| lines.delete_at(i) }
-      lines.insert(insert_at, new_line.chomp)
-      File.write(path, lines.map { |line| "#{line}\n" }.join)
-      matched.size
-    end
-
-    # ENOENT reads as missing content (Ansible's allow_no_file); any other
-    # OSError would abort with Ansible's "could not read configuration
-    # file" wording - not reproduced, the plugin runs as root wherever
-    # the module would.
-    private def read_config(path : String) : String?
-      File.exists?(path) ? File.read(path) : nil
-    end
-
-    # Real execute(*commands): run_command(check_rc=True), failing the
-    # module the moment anything exits non-zero. Only callers with
-    # log=True append to the msg list (set-timezone / set-local-rtc /
-    # hwclock --systohc; the ln/cp/dpkg-reconfigure/tzdata-update
-    # commands are NOT logged by real).
-    private def run_checked(cmd : String, log : Bool = false) : Nil
-      result = remote_exec(cmd)
-      @msg << "executed `#{cmd}`" if log
-      if result[:exit_code] != 0
-        err = result[:stderr].to_s
-        out = result[:stdout].to_s
-        raise TimezoneCommandFailure.new(!err.strip.empty? ? err : out)
+    # matched), report "Added 1 line and deleted N line(s)", preserving
+    # whether the last existing line had a trailing newline (Python
+    # readlines/writelines round-trip).
+    private def edit_config_file(path : String, pattern : Regex, new_line : String, key : String) : Nil
+      raw = read_config_checked(path, key)
+      lines = raw ? split_keepends(raw) : [] of String
+      matched = [] of Int32
+      lines.each_with_index do |line, index|
+        matched << index if line =~ pattern
       end
+      insert_at = matched.first? || 0
+      matched.reverse_each { |index| lines.delete_at(index) }
+      lines.insert(insert_at, new_line)
+      begin
+        File.write(path, lines.join)
+      rescue File::Error
+        raise TimezoneAbortError.new(%(tried to configure #{key} using a file "#{path}", but could not write to it))
+      end
+      @msg << "Added 1 line and deleted #{matched.size} line(s) on #{path}"
     end
 
-    private def resolve_binaries : Nil
-      found, searched = PluginHelpers::GetBinPath.find_many(
-        ->(cmd : String) { remote_exec(cmd) },
-        %w[timedatectl cp hwclock dpkg-reconfigure ln tzdata-update], extra_dirs: EXTRA_BIN_DIRS)
-      found.each { |name, path| @bins[name] = path }
-      @searched_paths = searched
+    # Python's universal-newline readlines(keepends) after the newline
+    # translation open() performs on read.
+    private def split_keepends(raw : String) : Array(String)
+      content = raw.gsub("\r\n", "\n").gsub("\r", "\n")
+      lines = [] of String
+      builder = String::Builder.new
+      content.each_char do |char|
+        builder << char
+        if char == '\n'
+          lines << builder.to_s
+          builder = String::Builder.new
+        end
+      end
+      tail = builder.to_s
+      lines << tail unless tail.empty?
+      lines
     end
   end
 end

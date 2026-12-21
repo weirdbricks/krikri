@@ -1,0 +1,15 @@
+#!/bin/sh
+[ -n "$FAKE_DCONF_LOG" ] && printf '%s\n' "$*" >> "$FAKE_DCONF_LOG"
+key="$2"
+file="$FAKE_DCONF_STATE_DIR/$(printf '%s' "$key" | tr '/' '_')"
+case "$1" in
+  read)
+    if [ -n "$FAKE_DCONF_READ_RC" ] && [ "$FAKE_DCONF_READ_RC" != 0 ]; then printf '%s' "$FAKE_DCONF_READ_ERR" >&2; exit "$FAKE_DCONF_READ_RC"; fi
+    [ -f "$file" ] && cat "$file"; exit 0 ;;
+  write)
+    if [ -n "$FAKE_DCONF_WRITE_RC" ] && [ "$FAKE_DCONF_WRITE_RC" != 0 ]; then printf '%s' "$FAKE_DCONF_WRITE_ERR" >&2; exit "$FAKE_DCONF_WRITE_RC"; fi
+    printf '%s\n' "$3" > "$file"; exit 0 ;;
+  reset)
+    if [ -n "$FAKE_DCONF_RESET_RC" ] && [ "$FAKE_DCONF_RESET_RC" != 0 ]; then printf '%s' "$FAKE_DCONF_RESET_ERR" >&2; exit "$FAKE_DCONF_RESET_RC"; fi
+    rm -f "$file"; exit 0 ;;
+esac

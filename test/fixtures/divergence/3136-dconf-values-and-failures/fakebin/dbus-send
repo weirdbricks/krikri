@@ -1,0 +1,2 @@
+#!/bin/sh
+exit "${FAKE_DBUS_SEND_RC:-0}"

@@ -1,0 +1,176 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [present with explicit null value is accepted] ****************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "PN {\"changed\": true, \"failed\": false}"
+}
+
+TASK [null value on an existing key crashes like GLib] *************************
+[ERROR]: Task failed: Module failed: Argument 1 does not allow None as a value
+Origin: <WORK>/playbook.yml:22:7
+
+20     - debug: {msg: "PN {{ pn | to_json }}"}
+21
+22     - name: null value on an existing key crashes like GLib
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Argument 1 does not allow None as a value"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "NE {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: Argument 1 does not allow None as a value\"}"
+}
+
+TASK [write boolean false] *****************************************************
+changed: [localhost]
+
+TASK [write integer] ***********************************************************
+changed: [localhost]
+
+TASK [write float] *************************************************************
+changed: [localhost]
+
+TASK [write string list] *******************************************************
+changed: [localhost]
+
+TASK [write mixed list] ********************************************************
+changed: [localhost]
+
+TASK [write dict] **************************************************************
+changed: [localhost]
+
+TASK [GVariant equality checks] ************************************************
+ok: [localhost] => (item={'key': '/eq_bool', 'value': 'true'})
+ok: [localhost] => (item={'key': '/eq_boolkw', 'value': 'true'})
+ok: [localhost] => (item={'key': '/eq_int5', 'value': '5'})
+ok: [localhost] => (item={'key': '/eq_u5', 'value': '5'})
+ok: [localhost] => (item={'key': '/eq_u5', 'value': 'int32 5'})
+ok: [localhost] => (item={'key': '/eq_dbl', 'value': '1.50'})
+changed: [localhost] => (item={'key': '/eq_dbl', 'value': '1'})
+ok: [localhost] => (item={'key': '/eq_sci', 'value': '1000.0'})
+ok: [localhost] => (item={'key': '/eq_dot5', 'value': '.5'})
+ok: [localhost] => (item={'key': '/eq_strhi', 'value': "'hi'"})
+ok: [localhost] => (item={'key': '/eq_strhi', 'value': '"hi"'})
+changed: [localhost] => (item={'key': '/eq_strhi', 'value': 'hi'})
+ok: [localhost] => (item={'key': '/eq_uni', 'value': "'café'"})
+changed: [localhost] => (item={'key': '/eq_emptyarr', 'value': '@as []'})
+ok: [localhost] => (item={'key': '/eq_oct', 'value': '8'})
+ok: [localhost] => (item={'key': '/eq_hex', 'value': '16'})
+ok: [localhost] => (item={'key': '/eq_plus', 'value': '+5'})
+ok: [localhost] => (item={'key': '/eq_arr', 'value': '[1,2]'})
+changed: [localhost] => (item={'key': '/eq_arrorder', 'value': '[2,1]'})
+ok: [localhost] => (item={'key': '/eq_arrdouble', 'value': '[1, 2]'})
+ok: [localhost] => (item={'key': '/eq_dict', 'value': "{'a':1,'b':2}"})
+changed: [localhost] => (item={'key': '/eq_dictorder', 'value': "{'b': 2, 'a': 1}"})
+ok: [localhost] => (item={'key': '/eq_nested', 'value': "[('a',1),('b',2)]"})
+changed: [localhost] => (item={'key': '/eq_big', 'value': 'uint32 4294967295'})
+changed: [localhost] => (item={'key': '/eq_trailing', 'value': '[1, 2,]'})
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "EQ [false, false, false, false, false, false, true, false, false, false, false, true, false, true, false, false, false, false, true, false, false, true, false, true, true]"
+}
+
+TASK [read a set value] ********************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "READ {\"changed\": false, \"failed\": false, \"value\": \"true\"}"
+}
+
+TASK [read an unset value] *****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "READUNSET {\"changed\": false, \"failed\": false, \"value\": null}"
+}
+
+TASK [read failure shape] ******************************************************
+[ERROR]: Task failed: Module failed: dconf failed while reading the value with error: read boom
+
+Origin: <WORK>/playbook.yml:85:7
+
+83     - debug: {msg: "READUNSET {{ ru | to_json }}"}
+84
+85     - name: read failure shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "read boom\n", "msg": "dconf failed while reading the value with error: read boom\n", "out": ""}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "RF {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"dconf failed while reading the value with error: read boom\\n\", \"out\": \"\", \"err\": \"read boom\\n\"}"
+}
+
+TASK [write failure shape] *****************************************************
+[ERROR]: Task failed: Module failed: dconf failed while writing key /wf, value v with error: write boom
+
+Origin: <WORK>/playbook.yml:93:7
+
+91       register: rf
+92     - debug: {msg: "RF {{ rf | to_json }}"}
+93     - name: write failure shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "write boom\n", "msg": "dconf failed while writing key /wf, value v with error: write boom\n", "out": ""}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "WF {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"dconf failed while writing key /wf, value v with error: write boom\\n\", \"out\": \"\", \"err\": \"write boom\\n\"}"
+}
+
+TASK [reset failure shape] *****************************************************
+[ERROR]: Task failed: Module failed: dconf failed while resetting the value with error: reset boom
+
+Origin: <WORK>/playbook.yml:101:7
+
+ 99       register: wf
+100     - debug: {msg: "WF {{ wf | to_json }}"}
+101     - name: reset failure shape
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "reset boom\n", "msg": "dconf failed while resetting the value with error: reset boom\n", "out": ""}
+...ignoring
+
+TASK [dbus-run-session internal error] *****************************************
+[ERROR]: Task failed: Module failed: Failed to run passed-in command, dbus-run-session faced an internal error: no bus
+
+Origin: <WORK>/playbook.yml:107:7
+
+105         FAKE_DCONF_RESET_ERR: "reset boom\n"
+106       ignore_errors: true
+107     - name: dbus-run-session internal error
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to run passed-in command, dbus-run-session faced an internal error: no bus\n"}
+...ignoring
+
+TASK [missing dconf binary] ****************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "dconf" in paths: <WORK>/empty:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:114:7
+
+112         FAKE_DBUS_RUN_ERR: "no bus\n"
+113       ignore_errors: true
+114     - name: missing dconf binary
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"dconf\" in paths: <WORK>/empty:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [show dconf invocations] **************************************************
+ok: [localhost] => {
+    "msg": "read /eq_null\nwrite /eq_null\nread /hasval\nread /w_false\nwrite /w_false false\nread /w_int\nwrite /w_int 0\nread /w_float\nwrite /w_float 1.5\nread /w_ls\nwrite /w_ls ['a', 'b']\nread /w_lm\nwrite /w_lm ['a', 1, True]\nread /w_dict\nwrite /w_dict {'a': 1}\nread /eq_bool\nread /eq_boolkw\nread /eq_int5\nread /eq_u5\nread /eq_u5\nread /eq_dbl\nread /eq_dbl\nread /eq_sci\nread /eq_dot5\nread /eq_strhi\nread /eq_strhi\nread /eq_strhi\nread /eq_uni\nread /eq_emptyarr\nread /eq_oct\nread /eq_hex\nread /eq_plus\nread /eq_arr\nread /eq_arrorder\nread /eq_arrdouble\nread /eq_dict\nread /eq_dictorder\nread /eq_nested\nread /eq_big\nread /eq_trailing\nread /eq_bool\nread /never_set\nread /rf\nread /wf\nwrite /wf v\nread /eq_bool\nreset /eq_bool\nread /wf2"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=24   changed=8    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

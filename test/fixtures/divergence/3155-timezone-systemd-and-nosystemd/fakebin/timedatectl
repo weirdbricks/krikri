@@ -1,0 +1,24 @@
+#!/bin/sh
+[ -n "$FAKE_TDC_LOG" ] && printf '%s\n' "$*" >> "$FAKE_TDC_LOG"
+state="$FAKE_TDC_STATE"
+cmd="$1"
+case "$cmd" in
+  "")
+    exit "${FAKE_TDC_PROBE_RC:-0}" ;;
+  status)
+    if [ -n "$FAKE_TDC_STATUS_RC" ] && [ "$FAKE_TDC_STATUS_RC" != 0 ]; then printf '%s' "$FAKE_TDC_STATUS_ERR" >&2; exit "$FAKE_TDC_STATUS_RC"; fi
+    if [ -n "$FAKE_TDC_STATUS_OVERRIDE" ]; then printf '%s' "$FAKE_TDC_STATUS_OVERRIDE"; exit 0; fi
+    tz=$(cat "$state.tz" 2>/dev/null || echo America/New_York)
+    rtc=$(cat "$state.rtc" 2>/dev/null || echo no)
+    printf '               Local time: Tue 2026-12-20 22:00:00 UTC\n                Time zone: %s (EST, -0500)\n              RTC in local TZ: %s\n' "$tz" "$rtc"
+    exit 0 ;;
+  set-timezone)
+    if [ -n "$FAKE_TDC_SET_RC" ] && [ "$FAKE_TDC_SET_RC" != 0 ]; then printf '%s' "$FAKE_TDC_SET_ERR" >&2; exit "$FAKE_TDC_SET_RC"; fi
+    [ "${FAKE_TDC_NOOP_SET:-0}" = 1 ] || printf '%s' "$2" > "$state.tz"
+    exit 0 ;;
+  set-local-rtc)
+    if [ -n "$FAKE_TDC_SET_RC" ] && [ "$FAKE_TDC_SET_RC" != 0 ]; then printf '%s' "$FAKE_TDC_SET_ERR" >&2; exit "$FAKE_TDC_SET_RC"; fi
+    [ "${FAKE_TDC_NOOP_SET:-0}" = 1 ] || printf '%s' "$2" > "$state.rtc"
+    exit 0 ;;
+esac
+exit 1

@@ -1,0 +1,3 @@
+#!/bin/sh
+if [ "${FAKE_DBUS_RUN_RC:-0}" != 0 ]; then printf '%s' "${FAKE_DBUS_RUN_ERR:-}" >&2; exit "$FAKE_DBUS_RUN_RC"; fi
+exec "$@"

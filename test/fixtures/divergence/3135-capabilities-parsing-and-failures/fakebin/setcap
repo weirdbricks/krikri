@@ -1,0 +1,8 @@
+#!/bin/sh
+[ -n "$FAKE_CAP_LOG" ] && printf 'setcap|%s|%s\n' "$1" "$2" >> "$FAKE_CAP_LOG"
+if [ "${FAKE_SETCAP_FAIL:-0}" = 1 ]; then
+  printf '%s' "${FAKE_SETCAP_ERR:-setcap boom\n}" >&2
+  printf '%s' "${FAKE_SETCAP_OUT:-some out\n}"
+  exit 1
+fi
+printf '%s' "${FAKE_SETCAP_OUT:-}"

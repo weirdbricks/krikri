@@ -1,0 +1,16 @@
+#!/bin/sh
+path="$2"
+case "$path" in
+  /old) printf '/old = cap_net_raw+ep\n' ;;
+  /multi) printf '/multi = cap_net_raw+ep cap_chown+eip\n' ;;
+  /newtwo) printf '/newtwo cap_net_raw+ep cap_chown+eip\n' ;;
+  /newsp) printf '/newsp  cap_net_raw+ep\n' ;;
+  /comma) printf '/comma = cap_net_raw,cap_chown+ep\n' ;;
+  /commaspace) printf '/commaspace = cap_net_raw, cap_chown+ep\n' ;;
+  /paren) printf '/paren cap_net_raw+ep (Something)\n' ;;
+  /stderr) printf '/stderr cap_net_raw+ep\n'; printf 'warn\n' >&2 ;;
+  /rc) printf '/rc cap_net_raw+ep\n'; exit 5 ;;
+  /empty) ;;
+  /no-such-*) printf '%s (No such file or directory)\n' "$path" >&2 ;;
+  *) printf '%s\n' "$path" ;;
+esac
