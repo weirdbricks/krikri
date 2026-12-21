@@ -1,0 +1,12 @@
+#!/bin/sh
+d=${FAKE_LVM_DIR:?}
+{
+  printf 'lvcreate'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+  printf 'env LANG=%s|LC_ALL=%s|LC_MESSAGES=%s|LC_CTYPE=%s\n' "${LANG-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LC_CTYPE-}"
+} >> "$d/argv.log"
+if [ -f "$d/lvcreate.out" ]; then cat "$d/lvcreate.out"; fi
+if [ -f "$d/lvcreate.err" ]; then cat "$d/lvcreate.err" >&2; fi
+if [ -f "$d/lvcreate.rc" ]; then exit "$(cat "$d/lvcreate.rc")"; fi
+exit 0

@@ -1,0 +1,1530 @@
+
+PLAY [lvol audit (3144-lvol-validation)] ***************************************
+
+TASK [vg_missing] **************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: vg
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: vg_missing
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: vg"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: vg\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [state_bogus_nolv] ********************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, got: bogus
+Origin: <WORK>/playbook.yml:16:7
+
+14     - debug: msg="{{ r_vg_missing | to_json }}"
+15     - debug: msg="{{ lookup('file', playbook_dir + '/state/vg_missing/argv.log') }}"
+16     - name: state_bogus_nolv
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, got: bogus"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: absent, present, got: bogus\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [state_bogus_bool_bad] ****************************************************
+[ERROR]: Task failed: Module failed: argument 'force' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:27:7
+
+25     - debug: msg="{{ r_state_bogus_nolv | to_json }}"
+26     - debug: msg="{{ lookup('file', playbook_dir + '/state/state_bogus_nolv/argv.log') }}"
+27     - name: state_bogus_bool_bad
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'force' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'force' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_bad_missing_vg] *****************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: vg
+Origin: <WORK>/playbook.yml:40:7
+
+38     - debug: msg="{{ r_state_bogus_bool_bad | to_json }}"
+39     - debug: msg="{{ lookup('file', playbook_dir + '/state/state_bogus_bool_bad/argv.log') }}"
+40     - name: bool_bad_missing_vg
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: vg"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: vg\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_bad] ****************************************************************
+[ERROR]: Task failed: Module failed: argument 'force' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:51:7
+
+49     - debug: msg="{{ r_bool_bad_missing_vg | to_json }}"
+50     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_bad_missing_vg/argv.log') }}"
+51     - name: bool_bad
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'force' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'force' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_float] **************************************************************
+[ERROR]: Task failed: Module failed: argument 'force' is of type float and we were unable to convert to bool: The value '1.5' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:64:7
+
+62     - debug: msg="{{ r_bool_bad | to_json }}"
+63     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_bad/argv.log') }}"
+64     - name: bool_float
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'force' is of type float and we were unable to convert to bool: The value '1.5' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'force' is of type float and we were unable to convert to bool: The value '1.5' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_int2] ***************************************************************
+[ERROR]: Task failed: Module failed: argument 'force' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:77:7
+
+75     - debug: msg="{{ r_bool_float | to_json }}"
+76     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_float/argv.log') }}"
+77     - name: bool_int2
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'force' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'force' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_null_force] *********************************************************
+[ERROR]: Task failed: Module failed: argument 'force' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:90:7
+
+88     - debug: msg="{{ r_bool_int2 | to_json }}"
+89     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_int2/argv.log') }}"
+90     - name: bool_null_force
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'force' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'force' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_null_shrink] ********************************************************
+[ERROR]: Task failed: Module failed: argument 'shrink' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:103:7
+
+101     - debug: msg="{{ r_bool_null_force | to_json }}"
+102     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_null_force/argv.log') }}"
+103     - name: bool_null_shrink
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'shrink' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'shrink' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_null_active] ********************************************************
+[ERROR]: Task failed: Module failed: argument 'active' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:116:7
+
+114     - debug: msg="{{ r_bool_null_shrink | to_json }}"
+115     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_null_shrink/argv.log') }}"
+116     - name: bool_null_active
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'active' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'active' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_null_resizefs] ******************************************************
+[ERROR]: Task failed: Module failed: argument 'resizefs' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:129:7
+
+127     - debug: msg="{{ r_bool_null_active | to_json }}"
+128     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_null_active/argv.log') }}"
+129     - name: bool_null_resizefs
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'resizefs' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'resizefs' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [bool_list] ***************************************************************
+[ERROR]: Task failed: Module failed: argument 'force' is of type list and we were unable to convert to bool: <class 'list'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:142:7
+
+140     - debug: msg="{{ r_bool_null_resizefs | to_json }}"
+141     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_null_resizefs/argv.log') }}"
+142     - name: bool_list
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'force' is of type list and we were unable to convert to bool: <class 'list'> cannot be converted to a bool"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'force' is of type list and we were unable to convert to bool: <class 'list'> cannot be converted to a bool\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [pvs_dict] ****************************************************************
+[ERROR]: Task failed: Module failed: argument 'pvs' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:155:7
+
+153     - debug: msg="{{ r_bool_list | to_json }}"
+154     - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_list/argv.log') }}"
+155     - name: pvs_dict
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'pvs' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'pvs' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [pvs_resizefs_order] ******************************************************
+[ERROR]: Task failed: Module failed: argument 'pvs' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:169:7
+
+167     - debug: msg="{{ r_pvs_dict | to_json }}"
+168     - debug: msg="{{ lookup('file', playbook_dir + '/state/pvs_dict/argv.log') }}"
+169     - name: pvs_resizefs_order
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'pvs' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'pvs' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [state_null] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, got: 
+Origin: <WORK>/playbook.yml:184:7
+
+182     - debug: msg="{{ r_pvs_resizefs_order | to_json }}"
+183     - debug: msg="{{ lookup('file', playbook_dir + '/state/pvs_resizefs_order/argv.log') }}"
+184     - name: state_null
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, got: "}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: absent, present, got: \"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [state_empty] *************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, got: 
+Origin: <WORK>/playbook.yml:197:7
+
+195     - debug: msg="{{ r_state_null | to_json }}"
+196     - debug: msg="{{ lookup('file', playbook_dir + '/state/state_null/argv.log') }}"
+197     - name: state_empty
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, got: "}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: absent, present, got: \"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [state_active_choice] *****************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, got: active
+Origin: <WORK>/playbook.yml:210:7
+
+208     - debug: msg="{{ r_state_empty | to_json }}"
+209     - debug: msg="{{ lookup('file', playbook_dir + '/state/state_empty/argv.log') }}"
+210     - name: state_active_choice
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, got: active"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: absent, present, got: active\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [state_bool] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, got: True
+Origin: <WORK>/playbook.yml:223:7
+
+221     - debug: msg="{{ r_state_active_choice | to_json }}"
+222     - debug: msg="{{ lookup('file', playbook_dir + '/state/state_active_choice/argv.log') }}"
+223     - name: state_bool
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, got: True"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: absent, present, got: True\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [size_bad_abc] ************************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of 'abc'
+Origin: <WORK>/playbook.yml:236:7
+
+234     - debug: msg="{{ r_state_bool | to_json }}"
+235     - debug: msg="{{ lookup('file', playbook_dir + '/state/state_bool/argv.log') }}"
+236     - name: size_bad_abc
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of 'abc'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of 'abc'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_bad_dot5] ***********************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of '.5'
+Origin: <WORK>/playbook.yml:248:7
+
+246     - debug: msg="{{ r_size_bad_abc | to_json }}"
+247     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_abc/argv.log') }}"
+248     - name: size_bad_dot5
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of '.5'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of '.5'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_bad_1x] *************************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of '1x'
+Origin: <WORK>/playbook.yml:260:7
+
+258     - debug: msg="{{ r_size_bad_dot5 | to_json }}"
+259     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_dot5/argv.log') }}"
+260     - name: size_bad_1x
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of '1x'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of '1x'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_bad_znbmkp] *********************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of 'znbmk'
+Origin: <WORK>/playbook.yml:272:7
+
+270     - debug: msg="{{ r_size_bad_1x | to_json }}"
+271     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_1x/argv.log') }}"
+272     - name: size_bad_znbmkp
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of 'znbmk'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of 'znbmk'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_bad_plusznbmkp] *****************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of 'znbmk'
+Origin: <WORK>/playbook.yml:284:7
+
+282     - debug: msg="{{ r_size_bad_znbmkp | to_json }}"
+283     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_znbmkp/argv.log') }}"
+284     - name: size_bad_plusznbmkp
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of 'znbmk'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of 'znbmk'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_pct_101] ************************************************************
+[ERROR]: Task failed: Module failed: Size percentage cannot be larger than 100%
+Origin: <WORK>/playbook.yml:296:7
+
+294     - debug: msg="{{ r_size_bad_plusznbmkp | to_json }}"
+295     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_plusznbmkp/argv.log') }}"
+296     - name: size_pct_101
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Size percentage cannot be larger than 100%"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Size percentage cannot be larger than 100%\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_pct_lv] *************************************************************
+[ERROR]: Task failed: Module failed: Specify extents as a percentage of VG|PVS|FREE|ORIGIN
+Origin: <WORK>/playbook.yml:308:7
+
+306     - debug: msg="{{ r_size_pct_101 | to_json }}"
+307     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_pct_101/argv.log') }}"
+308     - name: size_pct_lv
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Specify extents as a percentage of VG|PVS|FREE|ORIGIN"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Specify extents as a percentage of VG|PVS|FREE|ORIGIN\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_origin_nosnap] ******************************************************
+[ERROR]: Task failed: Module failed: Percentage of ORIGIN supported only for snapshot volumes
+Origin: <WORK>/playbook.yml:320:7
+
+318     - debug: msg="{{ r_size_pct_lv | to_json }}"
+319     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_pct_lv/argv.log') }}"
+320     - name: size_origin_nosnap
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Percentage of ORIGIN supported only for snapshot volumes"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Percentage of ORIGIN supported only for snapshot volumes\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_pct_101_or] *********************************************************
+[ERROR]: Task failed: Module failed: Size percentage cannot be larger than 100%
+Origin: <WORK>/playbook.yml:332:7
+
+330     - debug: msg="{{ r_size_origin_nosnap | to_json }}"
+331     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_origin_nosnap/argv.log') }}"
+332     - name: size_pct_101_or
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Size percentage cannot be larger than 100%"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Size percentage cannot be larger than 100%\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_dash] ***************************************************************
+[ERROR]: Task failed: Module failed: string index out of range
+Origin: <WORK>/playbook.yml:345:7
+
+343     - debug: msg="{{ r_size_pct_101_or | to_json }}"
+344     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_pct_101_or/argv.log') }}"
+345     - name: size_dash
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: string index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: string index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_plusdash] ***********************************************************
+[ERROR]: Task failed: Module failed: string index out of range
+Origin: <WORK>/playbook.yml:357:7
+
+355     - debug: msg="{{ r_size_dash | to_json }}"
+356     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_dash/argv.log') }}"
+357     - name: size_plusdash
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: string index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: string index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_percent_badint] *****************************************************
+[ERROR]: Task failed: Module failed: invalid literal for int() with base 10: 'abc'
+Origin: <WORK>/playbook.yml:369:7
+
+367     - debug: msg="{{ r_size_plusdash | to_json }}"
+368     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_plusdash/argv.log') }}"
+369     - name: size_percent_badint
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: invalid literal for int() with base 10: 'abc'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: invalid literal for int() with base 10: 'abc'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_percent_empty] ******************************************************
+[ERROR]: Task failed: Module failed: invalid literal for int() with base 10: ''
+Origin: <WORK>/playbook.yml:381:7
+
+379     - debug: msg="{{ r_size_percent_badint | to_json }}"
+380     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_percent_badint/argv.log') }}"
+381     - name: size_percent_empty
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: invalid literal for int() with base 10: ''"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: invalid literal for int() with base 10: ''\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_whitespace] *********************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of ' 4 '
+Origin: <WORK>/playbook.yml:393:7
+
+391     - debug: msg="{{ r_size_percent_empty | to_json }}"
+392     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_percent_empty/argv.log') }}"
+393     - name: size_whitespace
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of ' 4 '"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of ' 4 '\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_plus_space] *********************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of ' 4'
+Origin: <WORK>/playbook.yml:405:7
+
+403     - debug: msg="{{ r_size_whitespace | to_json }}"
+404     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_whitespace/argv.log') }}"
+405     - name: size_plus_space
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of ' 4'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of ' 4'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_pct_space] **********************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:417:7
+
+415     - debug: msg="{{ r_size_plus_space | to_json }}"
+416     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_plus_space/argv.log') }}"
+417     - name: size_pct_space
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_1_000_quoted] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|1_000m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_1_000_dot5] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|1_000.5m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_1e3] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|1e3m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_bool] ***************************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of 'Tru'
+Origin: <WORK>/playbook.yml:465:7
+
+463     - debug: msg="{{ r_size_1e3 | to_json }}"
+464     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_1e3/argv.log') }}"
+465     - name: size_bool
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of 'Tru'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of 'Tru'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_list] ***************************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of '['a', 'b']'
+Origin: <WORK>/playbook.yml:477:7
+
+475     - debug: msg="{{ r_size_bool | to_json }}"
+476     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bool/argv.log') }}"
+477     - name: size_list
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of '['a', 'b']'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of '['a', 'b']'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [size_dict] ***************************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of '{'a': 'b'}'
+Origin: <WORK>/playbook.yml:489:7
+
+487     - debug: msg="{{ r_size_list | to_json }}"
+488     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_list/argv.log') }}"
+489     - name: size_dict
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of '{'a': 'b'}'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of '{'a': 'b'}'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_unmatched_single] ***************************************************
+[ERROR]: Task failed: Module failed: No closing quotation
+Origin: <WORK>/playbook.yml:502:7
+
+500     - debug: msg="{{ r_size_dict | to_json }}"
+501     - debug: msg="{{ lookup('file', playbook_dir + '/state/size_dict/argv.log') }}"
+502     - name: opts_unmatched_single
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: No closing quotation"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: No closing quotation\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_unmatched_double] ***************************************************
+[ERROR]: Task failed: Module failed: No closing quotation
+Origin: <WORK>/playbook.yml:515:7
+
+513     - debug: msg="{{ r_opts_unmatched_single | to_json }}"
+514     - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_unmatched_single/argv.log') }}"
+515     - name: opts_unmatched_double
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: No closing quotation"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: No closing quotation\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_trailing_bs] ********************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:528:7
+
+526     - debug: msg="{{ r_opts_unmatched_double | to_json }}"
+527     - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_unmatched_double/argv.log') }}"
+528     - name: opts_trailing_bs
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_null] ***************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:541:7
+
+539     - debug: msg="{{ r_opts_trailing_bs | to_json }}"
+540     - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_trailing_bs/argv.log') }}"
+541     - name: opts_null
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_empty] **************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:554:7
+
+552     - debug: msg="{{ r_opts_null | to_json }}"
+553     - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_null/argv.log') }}"
+554     - name: opts_empty
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_list] ***************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:567:7
+
+565     - debug: msg="{{ r_opts_empty | to_json }}"
+566     - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_empty/argv.log') }}"
+567     - name: opts_list
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_dict] ***************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:580:7
+
+578     - debug: msg="{{ r_opts_list | to_json }}"
+579     - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_list/argv.log') }}"
+580     - name: opts_dict
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_int] ****************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:594:7
+
+592     - debug: msg="{{ r_opts_dict | to_json }}"
+593     - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_dict/argv.log') }}"
+594     - name: opts_int
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_bool] ***************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:607:7
+
+605     - debug: msg="{{ r_opts_int | to_json }}"
+606     - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_int/argv.log') }}"
+607     - name: opts_bool
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vg_null] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vg_empty] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vg_number] ***************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|123\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|123\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|123\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vg_list] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|['a', 'b']\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|['a', 'b']\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|['a', 'b']\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vg_dict] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|{'a': 'b'}\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|{'a': 'b'}\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|{'a': 'b'}\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lv_null] *****************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:681:7
+
+679     - debug: msg="{{ r_vg_dict | to_json }}"
+680     - debug: msg="{{ lookup('file', playbook_dir + '/state/vg_dict/argv.log') }}"
+681     - name: lv_null
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lv_empty] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n||-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lv_empty_nosize] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n||-L|Nonem|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [thinpool_empty] **********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [thinpool_int] ************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-L|4m|-T|vg0/1\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [snapshot_int] ************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:740:7
+
+738     - debug: msg="{{ r_thinpool_int | to_json }}"
+739     - debug: msg="{{ lookup('file', playbook_dir + '/state/thinpool_int/argv.log') }}"
+740     - name: snapshot_int
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvmver_fail] *************************************************************
+[ERROR]: Task failed: Module failed: Failed to get LVM version number
+Origin: <WORK>/playbook.yml:753:7
+
+751     - debug: msg="{{ r_snapshot_int | to_json }}"
+752     - debug: msg="{{ lookup('file', playbook_dir + '/state/snapshot_int/argv.log') }}"
+753     - name: lvmver_fail
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to get LVM version number"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to get LVM version number\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvmver_bad] **************************************************************
+[ERROR]: Task failed: Module failed: Failed to get LVM version number
+Origin: <WORK>/playbook.yml:765:7
+
+763     - debug: msg="{{ r_lvmver_fail | to_json }}"
+764     - debug: msg="{{ lookup('file', playbook_dir + '/state/lvmver_fail/argv.log') }}"
+765     - name: lvmver_bad
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to get LVM version number"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to get LVM version number\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvmver_date_nextline] ****************************************************
+[ERROR]: Task failed: Module failed: Failed to get LVM version number
+Origin: <WORK>/playbook.yml:777:7
+
+775     - debug: msg="{{ r_lvmver_bad | to_json }}"
+776     - debug: msg="{{ lookup('file', playbook_dir + '/state/lvmver_bad/argv.log') }}"
+777     - name: lvmver_date_nextline
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to get LVM version number"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to get LVM version number\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvmver_no_date] **********************************************************
+[ERROR]: Task failed: Module failed: Failed to get LVM version number
+Origin: <WORK>/playbook.yml:789:7
+
+787     - debug: msg="{{ r_lvmver_date_nextline | to_json }}"
+788     - debug: msg="{{ lookup('file', playbook_dir + '/state/lvmver_date_nextline/argv.log') }}"
+789     - name: lvmver_no_date
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to get LVM version number"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to get LVM version number\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vgs_fail_present] ********************************************************
+[ERROR]: Task failed: Module failed: Volume group vg0 does not exist.
+Origin: <WORK>/playbook.yml:801:7
+
+799     - debug: msg="{{ r_lvmver_no_date | to_json }}"
+800     - debug: msg="{{ lookup('file', playbook_dir + '/state/lvmver_no_date/argv.log') }}"
+801     - name: vgs_fail_present
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "vgs boom\n", "msg": "Volume group vg0 does not exist.", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Volume group vg0 does not exist.\", \"rc\": 5, \"err\": \"vgs boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vgs_fail_absent] *********************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"stdout\": \"Volume group vg0 does not exist.\", \"stdout_lines\": [\"Volume group vg0 does not exist.\"]}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvs_fail_present] ********************************************************
+[ERROR]: Task failed: Module failed: Volume group vg0 does not exist.
+Origin: <WORK>/playbook.yml:825:7
+
+823     - debug: msg="{{ r_vgs_fail_absent | to_json }}"
+824     - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_fail_absent/argv.log') }}"
+825     - name: lvs_fail_present
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "lvs boom\n", "msg": "Volume group vg0 does not exist.", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Volume group vg0 does not exist.\", \"rc\": 5, \"err\": \"lvs boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvs_fail_absent] *********************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"stdout\": \"Volume group vg0 does not exist.\", \"stdout_lines\": [\"Volume group vg0 does not exist.\"]}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vgs_empty_present] *******************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:849:7
+
+847     - debug: msg="{{ r_lvs_fail_absent | to_json }}"
+848     - debug: msg="{{ lookup('file', playbook_dir + '/state/lvs_fail_absent/argv.log') }}"
+849     - name: vgs_empty_present
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vgs_empty_absent] ********************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:861:7
+
+859     - debug: msg="{{ r_vgs_empty_present | to_json }}"
+860     - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_empty_present/argv.log') }}"
+861     - name: vgs_empty_absent
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vgs_bad_float] ***********************************************************
+[ERROR]: Task failed: Module failed: could not convert string to float: 'abc'
+Origin: <WORK>/playbook.yml:873:7
+
+871     - debug: msg="{{ r_vgs_empty_absent | to_json }}"
+872     - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_empty_absent/argv.log') }}"
+873     - name: vgs_bad_float
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: could not convert string to float: 'abc'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: could not convert string to float: 'abc'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [vgs_short] ***************************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:885:7
+
+883     - debug: msg="{{ r_vgs_bad_float | to_json }}"
+884     - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_bad_float/argv.log') }}"
+885     - name: vgs_short
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvs_bad_float] ***********************************************************
+[ERROR]: Task failed: Module failed: could not convert string to float: 'abc'
+Origin: <WORK>/playbook.yml:897:7
+
+895     - debug: msg="{{ r_vgs_short | to_json }}"
+896     - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_short/argv.log') }}"
+897     - name: lvs_bad_float
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: could not convert string to float: 'abc'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: could not convert string to float: 'abc'\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvs_short_attr] **********************************************************
+[ERROR]: Task failed: Module failed: string index out of range
+Origin: <WORK>/playbook.yml:909:7
+
+907     - debug: msg="{{ r_lvs_bad_float | to_json }}"
+908     - debug: msg="{{ lookup('file', playbook_dir + '/state/lvs_bad_float/argv.log') }}"
+909     - name: lvs_short_attr
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: string index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: string index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvs_short_fields] ********************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:921:7
+
+919     - debug: msg="{{ r_lvs_short_attr | to_json }}"
+920     - debug: msg="{{ lookup('file', playbook_dir + '/state/lvs_short_attr/argv.log') }}"
+921     - name: lvs_short_fields
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=225  changed=12   unreachable=0    failed=0    skipped=0    rescued=0    ignored=61  
+

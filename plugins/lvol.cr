@@ -4,6 +4,7 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/lvol_size"
+require "../src/krikri/py_dump"
 
 module Krikri
   # lvol plugin - creates, resizes, (de)activates or removes LVM logical
@@ -13,11 +14,12 @@ module Krikri
   # repo registers one binary under both FQCNs, same shape as the
   # mysql_db/mariadb_db dual-namespace registrations).
   #
-  # Implemented against real lvol.py's own main() (community.general,
-  # read from a live collection install), following its control flow
-  # command for command:
+  # Implemented against community.general 12.5.0's lvol.py main(), following
+  # its control flow command for command:
+  #   - get_lvm_version() runs `lvm version` before anything else and gates
+  #     the --yes flag on >= 2.2.99
   #   - vgs/lvs discovery of the VG and LV state (same -o field lists,
-  #     same --separator ";" parsing)
+  #     same --separator ";" parsing and Python-shape crashes on bad rows)
   #   - create via lvcreate, resize via lvextend/lvreduce (+ --resizefs),
   #     remove via lvremove (force: true required), (de)activate via
   #     lvchange -ay/-an
@@ -26,18 +28,8 @@ module Krikri
   #     too large" shrink semantics
   #   - thin pools (-T), thin volumes (-V onto an existing pool) and
   #     snapshots (-s -n)
-  #   - check mode: discovery runs for real, mutating commands are not
-  #     run (Ansible module's --test no-ops, with the same changed verdict)
-  #
-  # Deliberately out of scope (both mirror a real-module precondition
-  # this environment can't satisfy, not a corner cut):
-  #   - gss-tsig-style oddities: none - but the `lvm version >= 2.2.99`
-  #     probe for --yes is skipped: every LVM2 release since 2012 has it,
-  #     so --yes is always passed (Ansible module would otherwise only pass
-  #     it on modern LVM)
-  #   - `opts:` is split on whitespace rather than full shlex (real
-  #     roles pass flags like "--type cache-pool" / "-r 16"; quoted
-  #     opt values are not supported)
+  #   - check mode mirrors the module's `--test` commands (and its lvchange
+  #     tail, which upstream runs without --test even in check mode)
   class LvolPlugin < BasePlugin
     include PluginHelpers::AnsibleArgValidation
 
@@ -59,21 +51,31 @@ module Krikri
       "thinpool" => [] of String,
     }
 
-    private LVOL_BOOL_PARAMS = %w[force shrink active resizefs]
-
     private LVOL_STATES = %w[absent present]
 
+    # lvol.py sets module.run_command_environ_update = LVOL_ENV_VARS, which
+    # overrides the task environment for every child command it spawns.
+    private LVOL_ENV = {
+      "LANG"        => "C",
+      "LC_ALL"      => "C",
+      "LC_MESSAGES" => "C",
+      "LC_CTYPE"    => "C",
+    }
+
+    private LVOL_LV_KEY_ORDER       = %w[changed vg lv size]
+    private LVOL_FAIL_KEY_ORDER     = %w[rc err failed msg changed exception]
+    private LVOL_FAIL_OUT_KEY_ORDER = %w[rc err out failed msg changed exception]
+
+    private alias VgInfo = NamedTuple(name: String, size: Float64, free: Float64, ext_size: Float64)
+    private alias LvInfo = NamedTuple(name: String, size: Float64, active: Bool, thinpool: Bool, thinvol: Bool)
+    private alias ResizeOutcome = NamedTuple(
+      changed_flag: Bool, failed: Bool, msg: String,
+      rc: Int32?, err: String?, out: String?, early: Symbol?)
+
     def execute : PluginResult
-      # AnsibleModule setup validation, in real order: unsupported
-      # params first (message wording live-verified via the podman-diff
-      # lvol_edge_cases LV3 case: "Unsupported parameters for
-      # (community.general.lvol) module: X. Supported parameters
-      # include: ..."), then required (LV1: "missing required
-      # arguments: vg" - the previous hand-rolled singular
-      # "missing required argument: vg" was never real), then
-      # required_one_of (LV2), then state choices (LV5: Ansible's choice
-      # list is [absent, present] - active/inactive are NOT real
-      # choices) and bool-typed params (LV4).
+      # AnsibleModule setup validation, in real Ansible's ArgumentSpecValidator
+      # error order: unsupported params, required arguments, type checks in
+      # argument_spec order, choices, then required_one_of.
       unsupported = unsupported_param_keys(@params, LVOL_SPEC)
       unless unsupported.empty?
         return unsupported_params_error(
@@ -82,413 +84,684 @@ module Krikri
         )
       end
 
-      vg = @params["vg"]?
-      return missing_required_error(["vg"]) unless vg
+      return missing_required_error(["vg"]) unless @params.has_key?("vg")
 
-      lv = @params["lv"]?
-      thinpool = @params["thinpool"]?
-      return PluginResult.new(changed: false, failed: true,
-        msg: "one of the following is required: lv, thinpool") unless lv || thinpool
+      # Type checks in argument_spec order for the options that can fail:
+      # force, shrink, active (bool), pvs (list), resizefs (bool). A null
+      # value on a defaulted option is type-checked too, so force: null
+      # fails with NoneType wording instead of falling through to false.
+      if err = validate_bool_param("force")
+        return err
+      end
+      if err = validate_bool_param("shrink")
+        return err
+      end
+      if err = validate_bool_param("active")
+        return err
+      end
+      if err = validate_pvs_param
+        return err
+      end
+      if err = validate_bool_param("resizefs")
+        return err
+      end
 
-      state = @params["state"]? || "present"
+      # state has type str + choices; check_type_str turns an explicit null
+      # into "" but leaves a missing key to its "present" default.
+      state = if @params.has_key?("state")
+                explicit_null_param?("state") ? "" : @params["state"]
+              else
+                "present"
+              end
       unless LVOL_STATES.includes?(state)
         return choices_error("state", LVOL_STATES, state)
       end
 
-      LVOL_BOOL_PARAMS.each do |bool_param|
-        next unless (raw = @params[bool_param]?)
-        unless bool_convertible?(raw)
-          return bool_type_error(bool_param, raw)
-        end
+      # check_required_one_of tests parameter KEY presence, so an explicit
+      # lv: null/lv: "" still satisfies it (real later crashes on the null).
+      unless @params.has_key?("lv") || @params.has_key?("thinpool")
+        return required_one_of_error(["lv", "thinpool"])
       end
 
-      check_mode = true?(@params["_ansible_check_mode"]?)
-      state = @params["state"]? || "present"
+      # Real main() starts with get_lvm_version() -> get_bin_path("lvm",
+      # required=True) and `lvm version`, before reading size/opts/pvs.
+      lvm_path = find_required_binary("lvm") || return failed(missing_executable_message("lvm"))
+      version_result = run_tool([lvm_path, "version"])
+      if version_result[:exit_code] != 0
+        return failed("Failed to get LVM version number")
+      end
+      lvm_version = parse_lvm_version(version_result[:stdout]) || return failed("Failed to get LVM version number")
+      yesopt = lvm_version >= 2_002_099 ? ["--yes"] : [] of String
 
-      # Real main() starts with get_lvm_version() ->
-      # get_bin_path("lvm", required=True) - so a host without the LVM2
-      # tools fails with that exact message before the size grammar,
-      # the VG discovery, or anything else module-level runs. This
-      # plugin previously parsed/validated size and probed the VG first
-      # and reported its own downstream failures ("Bad size
-      # specification of 'X'", "Volume group X does not exist.") on
-      # hosts where Ansible stops at the executable lookup.
-      unless find_required_binary("lvm")
-        return PluginResult.new(changed: false, failed: true,
-          msg: missing_executable_message("lvm"))
+      vg = @params["vg"]? || ""
+      lv = null_aware_param("lv")
+      thinpool = null_aware_param("thinpool")
+      snapshot = null_aware_param("snapshot")
+      size = null_aware_param("size")
+      opts_raw = null_aware_param("opts") || ""
+
+      opts, opts_error = shlex_split(opts_raw)
+      return PluginResult.module_crash(opts_error) if opts_error
+
+      parsed_size, size_error = PluginHelpers::LvolSize.parse(size)
+      if size_error
+        return size_error.crash ? PluginResult.module_crash(size_error.msg) : failed(size_error.msg)
       end
 
-      parsed_size, size_error = PluginHelpers::LvolSize.parse(@params["size"]?)
-      return failed(size_error.not_nil!) if size_error
-
-      snapshot = @params["snapshot"]?
       if (whole = parsed_size.try(&.whole)) && whole == "ORIGIN" && snapshot.nil?
         return failed("Percentage of ORIGIN supported only for snapshot volumes")
       end
 
-      opts = (@params["opts"]? || "").split
-      pvs = parse_pvs
-      force = true?(@params["force"]?)
-      shrink = true?(@params["shrink"]?, default: true)
-      active = true?(@params["active"]?, default: true)
-      resizefs = true?(@params["resizefs"]?)
+      pvs = pvs_values
+      force = param_bool("force", default: false)
+      shrink = param_bool("shrink", default: true)
+      active = param_bool("active", default: true)
+      resizefs = param_bool("resizefs", default: false)
+      check_mode = true?(@params["_ansible_check_mode"]?)
+      test_opt = check_mode ? ["--test"] : [] of String
 
-      vgs_result = remote_exec(vgs_command(vg, parsed_size.try(&.units_flag) || "m"))
+      # Get information on volume group requested
+      vgs_path = find_required_binary("vgs") || return failed(missing_executable_message("vgs"))
+      units = (parsed_size.try(&.units_flag) || "m").downcase
+      vgs_result = run_tool([
+        vgs_path, "--noheadings", "--nosuffix", "-o", "vg_name,size,free,vg_extent_size",
+        "--units", units, "--separator", ";", vg,
+      ])
       return absent_vg_result(vg, state, vgs_result) if vgs_result[:exit_code] != 0
-      this_vg = parse_vgs(vgs_result[:stdout])
-      return failed("Volume group #{vg} does not exist.") if this_vg.empty?
 
-      lvs_result = remote_exec(lvs_command(vg, parsed_size.try(&.units_flag) || "m"))
+      vgs_list, vgs_parse_error = parse_vgs(vgs_result[:stdout])
+      return PluginResult.module_crash(vgs_parse_error) if vgs_parse_error
+      return PluginResult.module_crash("list index out of range") if vgs_list.empty?
+      this_vg = vgs_list[0]
+
+      # Get information on logical volume requested
+      lvs_path = find_required_binary("lvs") || return failed(missing_executable_message("lvs"))
+      lvs_result = run_tool([
+        lvs_path, "-a", "--noheadings", "--nosuffix", "-o", "lv_name,size,lv_attr",
+        "--units", units, "--separator", ";", vg,
+      ])
       return absent_vg_result(vg, state, lvs_result) if lvs_result[:exit_code] != 0
-      lvs = parse_lvs(lvs_result[:stdout])
 
-      # check_lv mirrors Ansible module: the name looked up in lvs output
-      check_lv = if snapshot
-                   origin = lvs.find { |test| test[:name] == lv || test[:name] == thinpool }
-                   if origin.nil?
-                     return failed("Snapshot origin LV #{lv} does not exist in volume group #{vg}.")
-                   elsif !origin[:thinpool] && thinpool.nil?
-                     # plain origin - fine
-                   else
-                     return failed("Snapshots of thin pool LVs are not supported.")
-                   end
-                   snapshot
-                 elsif thinpool && lv
-                   unless lvs.any? { |test| test[:name] == thinpool }
-                     return failed("Thin pool LV #{thinpool} does not exist in volume group #{vg}.")
-                   end
-                   lv
-                 else
-                   (lv || thinpool).not_nil!
-                 end
+      lvs, lvs_parse_error = parse_lvs(lvs_result[:stdout])
+      return PluginResult.module_crash(lvs_parse_error) if lvs_parse_error
 
-      this_lv = lvs.find { |test| test[:name] == check_lv || test[:name] == check_lv.split('/')[-1] }
+      # Snapshot / thin-pool preconditions, mirroring Python truthiness for
+      # snapshot/thinpool and the loop's first matching origin.
+      check_lv : String?
+      if py_truthy(snapshot)
+        origin = lvs.find { |test_lv| test_lv[:name] == lv || test_lv[:name] == thinpool }
+        if origin.nil?
+          return failed("Snapshot origin LV #{py_str(lv)} does not exist in volume group #{vg}.")
+        elsif !origin[:thinpool] && !py_truthy(thinpool)
+          # plain origin - fine
+        else
+          return failed("Snapshots of thin pool LVs are not supported.")
+        end
+        check_lv = snapshot
+      elsif py_truthy(thinpool)
+        if py_truthy(lv)
+          unless lvs.any? { |test_lv| test_lv[:name] == thinpool }
+            return failed("Thin pool LV #{thinpool} does not exist in volume group #{vg}.")
+          end
+          check_lv = lv
+        else
+          check_lv = thinpool
+        end
+      else
+        check_lv = lv
+      end
+
+      # lvol.py calls check_lv.rsplit("/", 1) inside the lvs loop, so a
+      # null lv with no thinpool/snapshot crashes only when there is at
+      # least one lvs row to iterate over.
+      this_lv : LvInfo? = nil
+      if check_lv.nil?
+        return PluginResult.module_crash("'NoneType' object has no attribute 'rsplit'") unless lvs.empty?
+      else
+        check_lv_last = python_rsplit_last(check_lv)
+        this_lv = lvs.find { |test_lv| test_lv[:name] == check_lv || test_lv[:name] == check_lv_last }
+      end
 
       changed = false
 
       if this_lv.nil?
         if state == "present"
-          if (op = parsed_size.try(&.operator)) &&
-             (op == "-" || !["VG", "PVS", "FREE", "ORIGIN", nil].includes?(parsed_size.try(&.whole)))
-            return failed("Bad size specification of '#{op}#{parsed_size.not_nil!.stripped}' for creating LV")
-          end
-          unless parsed_size
-            # Ansible module: size required when creating, except a snapshot
-            # of a thin volume - which this port does not support either.
-            return failed("No size given.")
+          if (op = parsed_size.try(&.operator))
+            whole = parsed_size.try(&.whole)
+            if op == "-" || !["VG", "PVS", "FREE", "ORIGIN", nil].includes?(whole)
+              return failed("Bad size specification of '#{op}#{parsed_size.not_nil!.stripped}' for creating LV")
+            end
           end
 
-          # Ansible's check-mode create runs `lvcreate --test` and falls
-          # through to the final exit_json(changed=changed, msg=msg)
-          # with the (empty) msg variable - the registered shape is
-          # [changed, msg, failed] with msg "", not a "Would create"
-          # invention (round 992003 lvol_create capture).
-          return PluginResult.new(changed: true, failed: false, msg: "",
-            include_empty_msg: true, key_order: %w[changed msg]) if check_mode
-
-          if thinpool && lv && parsed_size.not_nil!.opt == "l"
-            return failed("Thin volume sizing with percentage not supported.")
+          size_truthy = py_truthy(size)
+          if (py_truthy(lv) || py_truthy(thinpool)) && !size_truthy
+            # A snapshot of a thin volume is allowed without a size.
+            allowed_thin_snapshot = lvs.any? do |test_lv|
+              test_lv[:name] == lv && test_lv[:thinvol] && py_truthy(snapshot)
+            end
+            return failed("No size given.") unless allowed_thin_snapshot
           end
 
-          cmd = build_create_command(vg, lv, thinpool, snapshot, parsed_size.not_nil!, opts, pvs)
-          create_result = remote_exec(cmd)
-          if create_result[:exit_code] != 0
+          lvcreate_path = find_required_binary("lvcreate") || return failed(missing_executable_message("lvcreate"))
+          cmd = [lvcreate_path] + test_opt + yesopt
+          size_opt = parsed_size.try(&.opt) || "L"
+          size_unit = parsed_size.try(&.value_unit) || "m"
+          size_value = parsed_size ? parsed_size.value : py_str(size)
+
+          if !snapshot.nil?
+            if size_truthy
+              cmd << "-#{size_opt}"
+              cmd << "#{size_value}#{size_unit}"
+            end
+            cmd += ["-s", "-n", snapshot]
+            cmd += opts
+            cmd << "#{vg}/#{py_str(lv)}"
+          elsif py_truthy(thinpool)
+            if py_truthy(lv)
+              if size_opt == "l"
+                return failed("Thin volume sizing with percentage not supported.")
+              end
+              size_opt = "V"
+              cmd += ["-n", lv.not_nil!]
+            end
+            cmd << "-#{size_opt}"
+            cmd << "#{size_value}#{size_unit}"
+            cmd += opts
+            cmd += ["-T", "#{vg}/#{thinpool}"]
+          else
+            # run_command drops a None argument, so a null lv leaves -n with
+            # nothing after it; an empty string lv is kept as an empty arg.
+            cmd << "-n"
+            cmd << lv if lv
+            cmd << "-#{size_opt}"
+            cmd << "#{size_value}#{size_unit}"
+            cmd += opts
+            cmd << vg
+            cmd += pvs
+          end
+
+          create_result = run_tool(cmd)
+          if create_result[:exit_code] == 0
+            changed = true
+          else
             return PluginResult.new(changed: false, failed: true,
-              msg: "Creating logical volume '#{lv}' failed",
+              msg: "Creating logical volume '#{py_str(lv)}' failed",
               rc: create_result[:exit_code], err: create_result[:stderr],
-              key_order: %w[rc err failed msg changed exception])
+              key_order: LVOL_FAIL_KEY_ORDER)
           end
-
-          changed = true
         end
       elsif state == "absent"
         return failed("Sorry, no removal of logical volume #{this_lv[:name]} without force=true.") unless force
 
-        # Ansible's check-mode removal runs `lvremove --test` and exits
-        # exit_json(changed=True) - no msg key (lvol.py's absent branch).
-        return PluginResult.new(changed: true, failed: false,
-          key_order: %w[changed]) if check_mode
-
-        remove_result = remote_exec("lvremove --force #{shell_quote("#{vg}/#{this_lv[:name]}")}")
-        if remove_result[:exit_code] != 0
-          return PluginResult.new(changed: false, failed: true,
-            msg: "Failed to remove logical volume #{lv}",
-            rc: remove_result[:exit_code], err: remove_result[:stderr],
-            key_order: %w[rc err failed msg changed exception])
+        lvremove_path = find_required_binary("lvremove") || return failed(missing_executable_message("lvremove"))
+        remove_result = run_tool([lvremove_path] + test_opt + ["--force", "#{vg}/#{this_lv[:name]}"])
+        if remove_result[:exit_code] == 0
+          return PluginResult.new(changed: true, failed: false, key_order: %w[changed])
         end
-
-        return PluginResult.new(changed: true, failed: false, key_order: %w[changed])
-      elsif !parsed_size
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Failed to remove logical volume #{py_str(lv)}",
+          rc: remove_result[:exit_code], err: remove_result[:stderr],
+          key_order: LVOL_FAIL_KEY_ORDER)
+      elsif !py_truthy(size)
         # no size change requested; fall through to activation handling
-      else
-        resized = resize(this_vg.first, this_lv, lv, parsed_size.not_nil!, opts, pvs,
-          force, shrink, resizefs, check_mode)
-        # Ansible's resize failure carries the rc/err run_command kwargs,
-        # which lead the registered result ahead of failed/msg
-        # (round 992003 lvol_fail: [rc, err, failed, msg, changed,
-        # exception], msg "Unable to resize kop_lv to 1G").
-        if resized[:failed]
-          if (rc = resized[:rc])
-            return PluginResult.new(changed: false, failed: true,
-              msg: resized[:msg],
-              rc: rc, err: resized[:err],
-              key_order: resized[:out] ? %w[rc err out failed msg changed exception] : %w[rc err failed msg changed exception])
-          end
-          return failed(resized[:msg])
+      elsif parsed_size.try(&.opt) == "l"
+        if this_vg[:ext_size] == 0.0
+          return PluginResult.module_crash("float modulo by zero")
         end
-        case resized[:early]
-        when :matches
-          # Ansible's convergent no-op exit: exit_json(changed=False,
-          # vg=vg, lv=this_lv["name"], size=this_lv["size"]) - no msg.
-          return PluginResult.new(changed: false, failed: false,
-            vg: vg, lv: this_lv[:name], size: this_lv[:size],
-            key_order: LVOL_LV_KEY_ORDER)
-        when :not_larger
-          return PluginResult.new(changed: false, failed: false,
-            vg: vg, lv: this_lv[:name], size: this_lv[:size],
-            msg: "Original size is larger than requested size",
-            err: resized[:err],
-            key_order: %w[changed vg lv size msg err])
+        resized = resize_percent(vg, this_vg, this_lv, lv, parsed_size.not_nil!, pvs,
+          force, shrink, resizefs, check_mode)
+        if (handled = finish_resize(resized, vg, this_lv))
+          return handled
+        end
+        changed = true if resized[:changed_flag]
+      else
+        resized = resize_absolute(vg, this_lv, lv, parsed_size.not_nil!, pvs,
+          force, shrink, resizefs, check_mode)
+        if (handled = finish_resize(resized, vg, this_lv))
+          return handled
         end
         changed = true if resized[:changed_flag]
       end
 
-      if this_lv && !check_mode
+      if this_lv
+        # Real lvol.py runs lvchange without --test even in check mode.
+        lvchange_path = find_required_binary("lvchange") || return failed(missing_executable_message("lvchange"))
         lvchange_flag = active ? "-ay" : "-an"
-        change_result = remote_exec("lvchange #{lvchange_flag} #{shell_quote("#{vg}/#{this_lv[:name]}")}")
+        change_result = run_tool([lvchange_path, lvchange_flag, "#{vg}/#{this_lv[:name]}"])
         if change_result[:exit_code] != 0
           return PluginResult.new(changed: false, failed: true,
-            msg: "Failed to #{active ? "activate" : "deactivate"} logical volume #{lv}",
+            msg: "Failed to #{active ? "activate" : "deactivate"} logical volume #{py_str(lv)}",
             rc: change_result[:exit_code], err: change_result[:stderr],
-            key_order: %w[rc err failed msg changed exception])
+            key_order: LVOL_FAIL_KEY_ORDER)
         end
         changed = ((this_lv[:active] != active) || changed)
-      elsif this_lv
-        changed = ((this_lv[:active] != active) || changed)
-      end
-
-      if this_lv
-        # Ansible's this_lv-exists exit (lvol.py's lvchange section, both
-        # the active and inactive branches):
-        # exit_json(changed=..., vg=vg, lv=this_lv["name"],
-        # size=this_lv["size"]) - no msg key at all, not even in check
-        # mode (round 992003 lvol_exists/lvol_check captures), and
-        # size is the CURRENT LV size as a JSON float (64.0).
         PluginResult.new(changed: changed, failed: false,
           vg: vg, lv: this_lv[:name], size: this_lv[:size],
           key_order: LVOL_LV_KEY_ORDER)
       else
-        # Ansible's create-path exit is the final
-        # exit_json(changed=changed, msg=msg) with the empty msg
-        # variable passed explicitly - the key exists even when empty
-        # (round 992003 lvol_create), and carries no vg/lv/size.
+        # Ansible's create-path exit is exit_json(changed=changed, msg=msg)
+        # with the empty msg variable passed explicitly.
         PluginResult.new(changed: changed, failed: false, msg: "",
           include_empty_msg: true, key_order: %w[changed msg])
       end
     end
 
-    # The registered key order for every lvol exit that reaches the
-    # lvchange tail with this_lv present.
-    private LVOL_LV_KEY_ORDER = %w[changed vg lv size]
-
-    # The two resize branches of real main() (percent-based and
-    # absolute-based), collapsed: both compute the requested size, pick
-    # lvextend or lvreduce, and append the same command tail. Returns a
-    # named tuple {changed_flag, failed, msg, rc, err, out, early} -
-    # rc/err/out carry Ansible's fail_json kwargs on a command failure and
-    # early marks Ansible's early exit_json branches (:matches,
-    # Observed behavior: not_larger) that bypass the lvchange tail.
-    private def resize(
-      vg_info : NamedTuple(name: String, size: Float64, free: Float64, ext_size: Float64),
-      this_lv : NamedTuple(name: String, size: Float64, active: Bool, thinpool: Bool, thinvol: Bool),
-      lv : String?, parsed : PluginHelpers::LvolSize::Parsed,
-      opts : Array(String), pvs : Array(String),
-      force : Bool, shrink : Bool, resizefs : Bool, check_mode : Bool,
-    )
-      lv_path = "#{vg_info[:name]}/#{this_lv[:name]}"
-
-      if parsed.opt == "l"
-        size_percent = parsed.percent.not_nil!
-        size_requested = if parsed.whole == "VG" || parsed.whole == "PVS"
-                           size_percent * vg_info[:size] / 100
-                         else
-                           size_percent * vg_info[:free] / 100
-                         end
-        case parsed.operator
-        when "+"
-          size_requested += this_lv[:size]
-        when "-"
-          size_requested = this_lv[:size] - size_requested
-        end
-        # all LVM tools round down to whole extents
-        size_requested -= size_requested % vg_info[:ext_size]
-
-        if this_lv[:size] < size_requested
-          size_free = vg_info[:free]
-          if size_free <= 0 || size_free < (size_requested - this_lv[:size])
-            return {changed_flag: false, failed: true,
-                    msg: "Logical Volume #{this_lv[:name]} could not be extended. Not enough free space left " \
-                         "(#{size_requested - this_lv[:size]}m required / #{size_free}m available)",
-                    rc: nil, err: nil, out: nil, early: nil}
+    private def finish_resize(resized : ResizeOutcome, _vg : String, this_lv : LvInfo) : PluginResult?
+      if resized[:failed]
+        if (rc = resized[:rc])
+          if (out_val = resized[:out])
+            return PluginResult.new(changed: false, failed: true,
+              msg: resized[:msg], rc: rc, err: resized[:err], out: out_val,
+              key_order: LVOL_FAIL_OUT_KEY_ORDER)
           end
-          return resize_run(lv, "lvextend", size_requested, parsed, lv_path, opts, pvs, resizefs, check_mode, false)
-        elsif shrink && this_lv[:size] > size_requested + vg_info[:ext_size]
-          return {changed_flag: false, failed: true,
-                  msg: "Sorry, no shrinking of #{this_lv[:name]} to 0 permitted.",
-                  rc: nil, err: nil, out: nil, early: nil} if size_requested < 1
-          return {changed_flag: false, failed: true,
-                  msg: "Sorry, no shrinking of #{this_lv[:name]} without force=true",
-                  rc: nil, err: nil, out: nil, early: nil} unless force
-          return resize_run(lv, "lvreduce --force", size_requested, parsed, lv_path, opts, pvs, resizefs, check_mode, true)
+          return PluginResult.new(changed: false, failed: true,
+            msg: resized[:msg], rc: rc, err: resized[:err],
+            key_order: LVOL_FAIL_KEY_ORDER)
         end
-      else
-        size_val = parsed.value.to_f64
-        if size_val > this_lv[:size] || parsed.operator == "+"
-          return resize_run(lv, "lvextend", size_val, parsed, lv_path, opts, pvs, resizefs, check_mode, false)
-        elsif shrink && (size_val < this_lv[:size] || parsed.operator == "-")
-          return {changed_flag: false, failed: true,
-                  msg: "Sorry, no shrinking of #{this_lv[:name]} to 0 permitted.",
-                  rc: nil, err: nil, out: nil, early: nil} if size_val == 0
-          return {changed_flag: false, failed: true,
-                  msg: "Sorry, no shrinking of #{this_lv[:name]} without force=true.",
-                  rc: nil, err: nil, out: nil, early: nil} unless force
-          return resize_run(lv, "lvreduce --force", size_val, parsed, lv_path, opts, pvs, resizefs, check_mode, true)
-        end
+        return failed(resized[:msg])
       end
-
-      {changed_flag: false, failed: false, msg: "", rc: nil, err: nil, out: nil, early: nil}
+      case resized[:early]
+      when :matches
+        return PluginResult.new(changed: false, failed: false,
+          vg: _vg, lv: this_lv[:name], size: this_lv[:size],
+          key_order: LVOL_LV_KEY_ORDER)
+      when :not_larger
+        return PluginResult.new(changed: false, failed: false,
+          vg: _vg, lv: this_lv[:name], size: this_lv[:size],
+          msg: "Original size is larger than requested size",
+          err: resized[:err],
+          key_order: %w[changed vg lv size msg err])
+      end
+      nil
     end
 
-    private def resize_run(
-      lv_param : String?, tool : String, size_requested : Float64, parsed : PluginHelpers::LvolSize::Parsed,
-      lv_path : String, opts : Array(String), pvs : Array(String),
-      resizefs : Bool, check_mode : Bool, shrinking : Bool,
-    )
-      return {changed_flag: true, failed: false, msg: "Would resize #{lv_path}",
-              rc: nil, err: nil, out: nil, early: nil} if check_mode
+    # The two resize branches of real main(), split the same way: percent
+    # computes size_requested from vgs/lvs values, absolute compares float(size).
+    private def resize_percent(
+      vg : String, vg_info : VgInfo, this_lv : LvInfo, lv : String?,
+      parsed : PluginHelpers::LvolSize::Parsed, pvs : Array(String),
+      force : Bool, shrink : Bool, resizefs : Bool, check_mode : Bool,
+    ) : ResizeOutcome
+      lv_path = "#{vg}/#{this_lv[:name]}"
+      size_percent = parsed.percent.not_nil!
+      size_requested = if parsed.whole == "VG" || parsed.whole == "PVS"
+                         size_percent * vg_info[:size] / 100.0
+                       else
+                         size_percent * vg_info[:free] / 100.0
+                       end
+      case parsed.operator
+      when "+"
+        size_requested += this_lv[:size]
+      when "-"
+        size_requested = this_lv[:size] - size_requested
+      end
+      # Python's % keeps the divisor's sign; Crystal's Float64#% is fmod.
+      ext_size = vg_info[:ext_size]
+      rem = size_requested % ext_size
+      rem += ext_size if rem != 0 && (rem < 0) != (ext_size < 0)
+      size_requested -= rem
 
-      resizefs_flag = resizefs ? " --resizefs" : ""
-      operator = parsed.operator ? parsed.operator : ""
-      cmd = "#{tool}#{resizefs_flag} -#{parsed.opt} #{operator}#{parsed.value}#{parsed.value_unit} " \
-            "#{opts.join(' ')} #{shell_quote(lv_path)} #{pvs.join(' ')}".split(' ', remove_empty: true).join(' ')
-      result = remote_exec(cmd)
-      out = result[:stdout]
-      err = result[:stderr]
-      # Ansible's own failure wording: fail_json(msg="Unable to resize {lv}
-      # to {size}{unit}", rc=rc, err=err) - the param lv name, the
-      # requested size WITHOUT the operator, and the raw stderr as err
-      # (round 992003 lvol_fail). The COW branch adds the out kwarg.
-      unable = "Unable to resize #{lv_param || lv_path.split('/')[-1]} to #{parsed.value}#{parsed.value_unit}"
-      if out.includes?("Reached maximum COW size")
-        return {changed_flag: false, failed: true, msg: unable,
-                rc: result[:exit_code], err: err, out: out, early: nil}
-      elsif result[:exit_code] != 0
-        # Ansible module's own convergent-no-op exits: lvm sometimes refuses
-        # with these messages when the request lands on the current size
-        # (common with --resizefs) - reported as changed: false, not a
-        # failure.
-        if out.includes?("matches existing size") || err.includes?("matches existing size")
-          return {changed_flag: false, failed: false, msg: "",
-                  rc: nil, err: nil, out: nil, early: :matches}
-        elsif out.includes?("not larger than existing size") || err.includes?("not larger than existing size")
-          return {changed_flag: false, failed: false, msg: "Original size is larger than requested size",
-                  rc: result[:exit_code], err: err, out: nil, early: :not_larger}
+      tool_path : String? = nil
+      args_prefix = [] of String
+      if this_lv[:size] < size_requested
+        size_free = vg_info[:free]
+        if size_free > 0 && size_free >= (size_requested - this_lv[:size])
+          tool_path = find_required_binary("lvextend")
+          return missing_binary_outcome("lvextend") unless tool_path
+        else
+          required = size_requested - this_lv[:size]
+          return failed_outcome(
+            "Logical Volume #{this_lv[:name]} could not be extended. Not enough free space left " \
+            "(#{PyDump.py_float_str(required)}m required / #{PyDump.py_float_str(size_free)}m available)")
         end
-        return {changed_flag: false, failed: true, msg: unable,
-                rc: result[:exit_code], err: err, out: nil, early: nil}
+      elsif shrink && this_lv[:size] > size_requested + vg_info[:ext_size]
+        if size_requested < 1
+          return failed_outcome("Sorry, no shrinking of #{this_lv[:name]} to 0 permitted.")
+        elsif !force
+          return failed_outcome("Sorry, no shrinking of #{this_lv[:name]} without force=true")
+        else
+          tool_path = find_required_binary("lvreduce")
+          return missing_binary_outcome("lvreduce") unless tool_path
+          args_prefix << "--force"
+        end
       end
 
-      {changed_flag: true, failed: false, msg: "Volume #{lv_path} resized",
+      return ResizeOutcome.new(changed_flag: false, failed: false, msg: "",
+        rc: nil, err: nil, out: nil, early: nil) unless tool_path
+
+      args = [tool_path]
+      args += args_prefix
+      args << "--resizefs" if resizefs
+      args += ["--test"] if check_mode
+      args << "-#{parsed.opt}"
+      size_arg = "#{parsed.operator}#{parsed.value}#{parsed.value_unit}"
+      args << size_arg
+      args << lv_path
+      args += pvs
+
+      run_resize_command(args, this_lv, lv, parsed)
+    end
+
+    private def resize_absolute(
+      vg : String, this_lv : LvInfo, lv : String?,
+      parsed : PluginHelpers::LvolSize::Parsed, pvs : Array(String),
+      force : Bool, shrink : Bool, resizefs : Bool, check_mode : Bool,
+    ) : ResizeOutcome
+      lv_path = "#{vg}/#{this_lv[:name]}"
+      size_val = parsed.numeric.not_nil!
+
+      tool_path : String? = nil
+      args_prefix = [] of String
+      if size_val > this_lv[:size] || parsed.operator == "+"
+        tool_path = find_required_binary("lvextend")
+        return missing_binary_outcome("lvextend") unless tool_path
+      elsif (shrink && size_val < this_lv[:size]) || parsed.operator == "-"
+        if size_val == 0
+          return failed_outcome("Sorry, no shrinking of #{this_lv[:name]} to 0 permitted.")
+        end
+        unless force
+          return failed_outcome("Sorry, no shrinking of #{this_lv[:name]} without force=true.")
+        end
+        tool_path = find_required_binary("lvreduce")
+        return missing_binary_outcome("lvreduce") unless tool_path
+        args_prefix << "--force"
+      end
+
+      return ResizeOutcome.new(changed_flag: false, failed: false, msg: "",
+        rc: nil, err: nil, out: nil, early: nil) unless tool_path
+
+      args = [tool_path]
+      args += args_prefix
+      args << "--resizefs" if resizefs
+      args += ["--test"] if check_mode
+      args << "-#{parsed.opt}"
+      args << "#{parsed.operator}#{parsed.value}#{parsed.value_unit}"
+      args << lv_path
+      args += pvs
+
+      run_resize_command(args, this_lv, lv, parsed)
+    end
+
+    private def run_resize_command(args : Array(String), this_lv : LvInfo, lv_param : String?,
+                                   parsed : PluginHelpers::LvolSize::Parsed) : ResizeOutcome
+      result = run_tool(args)
+      out = result[:stdout]
+      err = result[:stderr]
+      unable = "Unable to resize #{py_str(lv_param)} to #{parsed.value}#{parsed.value_unit}"
+
+      if out.includes?("Reached maximum COW size")
+        {changed_flag: false, failed: true, msg: unable,
+         rc: result[:exit_code], err: err, out: out, early: nil}
+      elsif result[:exit_code] == 0
+        {changed_flag: true, failed: false, msg: "",
+         rc: nil, err: nil, out: nil, early: nil}
+      elsif out.includes?("matches existing size") || err.includes?("matches existing size")
+        {changed_flag: false, failed: false, msg: "",
+         rc: nil, err: nil, out: nil, early: :matches}
+      elsif out.includes?("not larger than existing size") || err.includes?("not larger than existing size")
+        {changed_flag: false, failed: false, msg: "Original size is larger than requested size",
+         rc: result[:exit_code], err: err, out: nil, early: :not_larger}
+      else
+        {changed_flag: false, failed: true, msg: unable,
+         rc: result[:exit_code], err: err, out: nil, early: nil}
+      end
+    end
+
+    private def failed_outcome(msg : String) : ResizeOutcome
+      {changed_flag: false, failed: true, msg: msg,
        rc: nil, err: nil, out: nil, early: nil}
     end
 
-    private def build_create_command(
-      vg : String, lv : String?, thinpool : String?, snapshot : String?,
-      parsed : PluginHelpers::LvolSize::Parsed, opts : Array(String), pvs : Array(String),
-    ) : String
-      cmd = ["lvcreate", "--yes"]
-      if snapshot
-        cmd << "-#{parsed.opt} #{parsed.value}#{parsed.value_unit}"
-        cmd << "-s"
-        cmd << "-n #{snapshot}"
-      elsif thinpool && lv
-        cmd << "-n #{lv}"
-        cmd << "-V #{parsed.value}#{parsed.value_unit}"
-        cmd << "-T #{shell_quote("#{vg}/#{thinpool}")}"
-        return cmd.concat(opts).concat(pvs).join(' ')
-      elsif thinpool
-        cmd << "-#{parsed.opt} #{parsed.value}#{parsed.value_unit}"
-        cmd << "-T #{shell_quote("#{vg}/#{thinpool}")}"
-        return cmd.concat(opts).concat(pvs).join(' ')
+    private def missing_binary_outcome(name : String) : ResizeOutcome
+      failed_outcome(missing_executable_message(name))
+    end
+
+    private def parse_lvm_version(stdout : String) : Int64?
+      if match = /LVM version:\s+(\d+)\.(\d+)\.(\d+).*(\d{4}-\d{2}-\d{2})/.match(stdout)
+        major = match[1].to_i64
+        minor = match[2].to_i64
+        patch = match[3].to_i64
+        major * 1_000_000_i64 + minor * 1000_i64 + patch
+      end
+    end
+
+    private def validate_bool_param(name : String) : PluginResult?
+      return bool_none_type_error(name) if explicit_null_param?(name)
+      raw = @params[name]?
+      return nil if raw.nil?
+      native = non_string_param(name)
+
+      case native.try(&.raw)
+      when Bool
+        return nil
+      when Int64
+        return nil if native.not_nil!.as_i64.in?({0_i64, 1_i64})
+        return bool_type_failure(name, "int", PluginHelpers::BoolConversion.detail(raw))
+      when Float64
+        value = native.not_nil!.as_f
+        return nil if value == 0.0 || value == 1.0
+        return bool_type_failure(name, "float", PluginHelpers::BoolConversion.detail(raw))
+      when Array
+        return bool_type_failure(name, "list", "<class 'list'> cannot be converted to a bool")
+      when Hash
+        return bool_type_failure(name, "dict", "<class 'dict'> cannot be converted to a bool")
+      end
+
+      return nil if bool_convertible?(raw)
+      bool_type_failure(name, "str", PluginHelpers::BoolConversion.detail(raw))
+    end
+
+    private def bool_type_failure(name : String, type_name : String, detail : String) : PluginResult
+      PluginResult.new(changed: false, failed: true,
+        msg: PluginHelpers::BoolConversion.error(name, type_name, detail))
+    end
+
+    private def validate_pvs_param : PluginResult?
+      native = non_string_param("pvs")
+      return nil unless native && native.raw.is_a?(Hash)
+      PluginResult.new(changed: false, failed: true,
+        msg: "argument 'pvs' is of type dict and we were unable to convert to list: " \
+             "<class 'dict'> cannot be converted to a list")
+    end
+
+    private def param_bool(name : String, default : Bool) : Bool
+      return default unless @params.has_key?(name)
+      return default if explicit_null_param?(name)
+      if native = non_string_param(name)
+        case raw = native.raw
+        when Bool    then return raw
+        when Int64   then return raw != 0
+        when Float64 then return raw != 0.0
+        end
+      end
+      true?(@params[name]?, default: default)
+    end
+
+    private def null_aware_param(key : String) : String?
+      return nil unless @params.has_key?(key)
+      return nil if explicit_null_param?(key)
+      @params[key]
+    end
+
+    private def py_truthy(value : String?) : Bool
+      !value.nil? && !value.empty?
+    end
+
+    private def py_str(value : String?) : String
+      value.nil? ? "None" : value
+    end
+
+    private def python_rsplit_last(value : String) : String
+      if idx = value.rindex('/')
+        value[(idx + 1)..]
       else
-        cmd << "-n #{lv}"
-        cmd << "-#{parsed.opt} #{parsed.value}#{parsed.value_unit}"
-      end
-      cmd.concat(opts)
-      cmd << shell_quote(vg)
-      cmd.concat(pvs)
-      cmd.join(' ')
-    end
-
-    private def vgs_command(vg : String, units : String) : String
-      "vgs --noheadings --nosuffix -o vg_name,size,free,vg_extent_size " \
-      "--units #{units.downcase} --separator ';' #{shell_quote(vg)}"
-    end
-
-    private def lvs_command(vg : String, units : String) : String
-      "lvs -a --noheadings --nosuffix -o lv_name,size,lv_attr " \
-      "--units #{units.downcase} --separator ';' #{shell_quote(vg)}"
-    end
-
-    private def parse_vgs(data : String)
-      data.split('\n').compact_map do |line|
-        parts = line.strip.split(';')
-        next nil if parts.size < 4
-        {name: parts[0], size: parts[1].to_f? || 0.0,
-         free: parts[2].to_f? || 0.0, ext_size: parts[3].to_f? || 0.0}
+        value
       end
     end
 
-    private def parse_lvs(data : String)
-      data.split('\n').compact_map do |line|
+    private def pvs_values : Array(String)
+      return [] of String unless @params.has_key?("pvs")
+      return [] of String if explicit_null_param?("pvs")
+
+      if members = non_string_member_list("pvs")
+        return members.map { |member| py_str_json(member) }
+      end
+
+      if native = non_string_param("pvs")
+        case raw = native.raw
+        when Array
+          return raw.map { |member| py_str_json(member) }
+        when Hash, Nil
+          return [] of String
+        else
+          return [Krikri.non_string_param_text(native)]
+        end
+      end
+
+      raw = @params["pvs"]? || ""
+      if raw.starts_with?('[')
+        if parsed = (JSON.parse(raw) rescue nil)
+          if list = parsed.as_a?
+            return list.map { |member| py_str_json(member) }
+          end
+        end
+      end
+      raw.split(',')
+    end
+
+    private def py_str_json(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil     then ""
+      when String  then raw
+      when Bool    then raw ? "True" : "False"
+      when Int64   then raw.to_s
+      when Float64 then PyDump.py_float_str(raw)
+      else              value.to_s
+      end
+    end
+
+    private def parse_vgs(data : String) : {Array(VgInfo), String?}
+      vgs = [] of VgInfo
+      PluginHelpers::AnsibleSplitlines.split(data).each do |line|
         parts = line.strip.split(';')
-        next nil if parts.size < 3
+        name = parts[0]
+        return {vgs, "list index out of range"} if parts.size < 2
+        size = PluginHelpers::LvolSize.python_float(parts[1])
+        return {vgs, "could not convert string to float: '#{parts[1]}'"} unless size
+        return {vgs, "list index out of range"} if parts.size < 3
+        free = PluginHelpers::LvolSize.python_float(parts[2])
+        return {vgs, "could not convert string to float: '#{parts[2]}'"} unless free
+        return {vgs, "list index out of range"} if parts.size < 4
+        ext_size = PluginHelpers::LvolSize.python_float(parts[3])
+        return {vgs, "could not convert string to float: '#{parts[3]}'"} unless ext_size
+        vgs << {name: name, size: size, free: free, ext_size: ext_size}
+      end
+      {vgs, nil}
+    end
+
+    private def parse_lvs(data : String) : {Array(LvInfo), String?}
+      lvs = [] of LvInfo
+      PluginHelpers::AnsibleSplitlines.split(data).each do |line|
+        parts = line.strip.split(';')
+        name = parts[0].delete("[]")
+        return {lvs, "list index out of range"} if parts.size < 2
+        size = PluginHelpers::LvolSize.python_float(parts[1])
+        return {lvs, "could not convert string to float: '#{parts[1]}'"} unless size
+        return {lvs, "list index out of range"} if parts.size < 3
         attr = parts[2]
-        {name: parts[0].delete("[]"), size: parts[1].to_f? || 0.0,
-         active: attr.size > 4 && attr[4] == 'a',
-         thinpool: attr.size > 0 && attr[0] == 't',
-         thinvol: attr.size > 0 && attr[0] == 'V'}
+        return {lvs, "string index out of range"} if attr.size < 5
+        lvs << {name: name, size: size,
+                active: attr[4] == 'a',
+                thinpool: attr[0] == 't',
+                thinvol: attr[0] == 'V'}
       end
+      {lvs, nil}
     end
 
-    private def parse_pvs : Array(String)
-      raw = @params["pvs"]?
-      return [] of String unless raw
-      values = if raw.lstrip.starts_with?('[')
-                 JSON.parse(raw).as_a.map(&.as_s)
-               else
-                 raw.split(',').map(&.strip).reject(&.empty?)
-               end
-      values.map { |dev| shell_quote(dev) }
-    rescue JSON::ParseException
-      [] of String
+    # Python shlex.split (posix, no comments): quotes group, backslash
+    # escapes outside single quotes, and malformed quoting raises the same
+    # ValueError text lvol.py turns into a module crash.
+    private def shlex_split(input : String) : {Array(String), String?}
+      tokens = [] of String
+      token = String::Builder.new
+      in_token = false
+      state = :none
+      chars = input.chars
+      i = 0
+      while i < chars.size
+        c = chars[i]
+        case state
+        when :none
+          if c == ' ' || c == '\t' || c == '\r' || c == '\n'
+            if in_token
+              tokens << token.to_s
+              token = String::Builder.new
+              in_token = false
+            end
+          elsif c == '\''
+            state = :single
+            in_token = true
+          elsif c == '"'
+            state = :double
+            in_token = true
+          elsif c == '\\'
+            i += 1
+            return {tokens, "No escaped character"} if i >= chars.size
+            token << chars[i]
+            in_token = true
+          else
+            token << c
+            in_token = true
+          end
+        when :single
+          if c == '\''
+            state = :none
+          else
+            token << c
+          end
+        when :double
+          if c == '"'
+            state = :none
+          elsif c == '\\'
+            i += 1
+            if i >= chars.size
+              token << '\\'
+            else
+              nxt = chars[i]
+              if nxt == '"' || nxt == '\\'
+                token << nxt
+              else
+                token << '\\'
+                token << nxt
+              end
+            end
+          else
+            token << c
+          end
+        end
+        i += 1
+      end
+      return {tokens, "No closing quotation"} if state != :none
+      tokens << token.to_s if in_token
+      {tokens, nil}
+    end
+
+    private def run_tool(args : Array(String)) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+      command = args.map { |arg| shell_quote(arg) }.join(' ')
+      remote_exec(command, extra_env: LVOL_ENV)
     end
 
     private def absent_vg_result(vg : String, state : String, probe : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
       if state == "absent"
-        # Ansible module: state=absent against a missing VG exits ok with
-        # changed=false and NO msg (live-verified via the podman-diff
-        # lvol_edge_cases LV7 case - the "Volume group ... does not
-        # exist." msg was this engine's own invention there).
-        PluginResult.new(changed: false, failed: false)
+        # Real lvol.py's absent branch exits ok with stdout set (and no msg).
+        PluginResult.new(changed: false, failed: false,
+          stdout: "Volume group #{vg} does not exist.",
+          key_order: %w[changed stdout])
       else
-        # Ansible's present-state failure carries the vgs run_command
-        # result as rc/err kwargs, which lead the registered result
-        # (lvol.py: fail_json(msg=..., rc=rc, err=err)).
         PluginResult.new(changed: false, failed: true,
           msg: "Volume group #{vg} does not exist.",
           rc: probe[:exit_code], err: probe[:stderr],
-          key_order: %w[rc err failed msg changed exception])
+          key_order: LVOL_FAIL_KEY_ORDER)
       end
     end
 
