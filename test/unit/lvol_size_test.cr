@@ -56,13 +56,15 @@ describe Krikri::PluginHelpers::LvolSize do
     it "rejects percentages above 100" do
       parsed, error = Krikri::PluginHelpers::LvolSize.parse("101%VG")
       parsed.must_be_nil
-      error.must_equal("Size percentage cannot be larger than 100%")
+      error.not_nil!.msg.must_equal("Size percentage cannot be larger than 100%")
+      error.not_nil!.crash.must_equal(false)
     end
 
     it "rejects unknown percentage targets" do
       parsed, error = Krikri::PluginHelpers::LvolSize.parse("50%LV")
       parsed.must_be_nil
-      error.must_equal("Specify extents as a percentage of VG|PVS|FREE|ORIGIN")
+      error.not_nil!.msg.must_equal("Specify extents as a percentage of VG|PVS|FREE|ORIGIN")
+      error.not_nil!.crash.must_equal(false)
     end
 
     it "rejects bad size specifications" do
@@ -70,8 +72,12 @@ describe Krikri::PluginHelpers::LvolSize do
       [".5", "abc", "1x"].each do |bad|
         parsed, error = Krikri::PluginHelpers::LvolSize.parse(bad)
         parsed.must_be_nil
-        error.must_equal("Bad size specification of '#{bad}'")
+        error.not_nil!.msg.must_equal("Bad size specification of '#{bad}'")
+        error.not_nil!.crash.must_equal(false)
       end
+      parsed, error = Krikri::PluginHelpers::LvolSize.parse(" 4 ")
+      parsed.must_be_nil
+      error.not_nil!.msg.must_equal("Bad size specification of ' 4 '")
     end
 
     it "quotes the size after the unit suffix was stripped" do
@@ -79,17 +85,41 @@ describe Krikri::PluginHelpers::LvolSize do
       # fail_json message shows that remainder, so 'znbmkp' reports 'znbmk'
       parsed, error = Krikri::PluginHelpers::LvolSize.parse("znbmkp")
       parsed.must_be_nil
-      error.must_equal("Bad size specification of 'znbmk'")
+      error.not_nil!.msg.must_equal("Bad size specification of 'znbmk'")
 
       parsed, error = Krikri::PluginHelpers::LvolSize.parse("+znbmkp")
       parsed.must_be_nil
-      error.must_equal("Bad size specification of 'znbmk'")
+      error.not_nil!.msg.must_equal("Bad size specification of 'znbmk'")
 
-      # Ansible raises an uncaught IndexError for a bare "-" (size[0] of an
-      # empty string); report the emptied remainder instead of crashing
+      # operator stripped to nothing: lvol.py indexes size[-1] outside its
+      # try block and the uncaught IndexError becomes a module crash
       parsed, error = Krikri::PluginHelpers::LvolSize.parse("-")
       parsed.must_be_nil
-      error.must_equal("Bad size specification of ''")
+      error.not_nil!.crash.must_equal(true)
+      error.not_nil!.msg.must_equal("string index out of range")
+    end
+
+    it "uses Python float() semantics for absolute sizes" do
+      parsed = Krikri::PluginHelpers::LvolSize.parse("1_000")[0].not_nil!
+      parsed.value.must_equal("1_000")
+      parsed.numeric.must_equal(1000.0)
+
+      parsed = Krikri::PluginHelpers::LvolSize.parse("1e3")[0].not_nil!
+      parsed.numeric.must_equal(1000.0)
+
+      parsed = Krikri::PluginHelpers::LvolSize.parse("4 ")[0].not_nil!
+      parsed.value.must_equal("4 ")
+      parsed.numeric.must_equal(4.0)
+    end
+
+    it "reports Python int() failures for percentages as crashes" do
+      parsed, error = Krikri::PluginHelpers::LvolSize.parse("abc%VG")
+      parsed.must_be_nil
+      error.not_nil!.crash.must_equal(true)
+      error.not_nil!.msg.must_equal("invalid literal for int() with base 10: 'abc'")
+
+      parsed = Krikri::PluginHelpers::LvolSize.parse(" 50%VG")[0].not_nil!
+      parsed.percent.must_equal(50)
     end
 
     it "rejects a bare operator with no value" do

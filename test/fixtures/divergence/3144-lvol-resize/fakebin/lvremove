@@ -1,0 +1,12 @@
+#!/bin/sh
+d=${FAKE_LVM_DIR:?}
+{
+  printf 'lvremove'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+  printf 'env LANG=%s|LC_ALL=%s|LC_MESSAGES=%s|LC_CTYPE=%s\n' "${LANG-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LC_CTYPE-}"
+} >> "$d/argv.log"
+if [ -f "$d/lvremove.out" ]; then cat "$d/lvremove.out"; fi
+if [ -f "$d/lvremove.err" ]; then cat "$d/lvremove.err" >&2; fi
+if [ -f "$d/lvremove.rc" ]; then exit "$(cat "$d/lvremove.rc")"; fi
+exit 0

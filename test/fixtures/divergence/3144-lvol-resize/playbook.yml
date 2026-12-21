@@ -1,0 +1,359 @@
+- name: lvol audit (3144-lvol-resize)
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: resize_pct_extend
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: +10%VG
+      ignore_errors: true
+      register: r_resize_pct_extend
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_extend"
+    - debug: msg="{{ r_resize_pct_extend | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_extend/argv.log') }}"
+    - name: resize_pct_nofree
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 100%VG
+      ignore_errors: true
+      register: r_resize_pct_nofree
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_nofree"
+    - debug: msg="{{ r_resize_pct_nofree | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_nofree/argv.log') }}"
+    - name: resize_pct_zero
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 0%FREE
+      ignore_errors: true
+      register: r_resize_pct_zero
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_zero"
+    - debug: msg="{{ r_resize_pct_zero | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_zero/argv.log') }}"
+    - name: resize_pct_shrink_noforce
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 5%VG
+      ignore_errors: true
+      register: r_resize_pct_shrink_noforce
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_shrink_noforce"
+    - debug: msg="{{ r_resize_pct_shrink_noforce | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_shrink_noforce/argv.log') }}"
+    - name: resize_pct_shrink_force
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 5%VG
+        force: true
+      ignore_errors: true
+      register: r_resize_pct_shrink_force
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_shrink_force"
+    - debug: msg="{{ r_resize_pct_shrink_force | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_shrink_force/argv.log') }}"
+    - name: resize_pct_shrink_check
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 5%VG
+        force: true
+      check_mode: true
+      ignore_errors: true
+      register: r_resize_pct_shrink_check
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_shrink_check"
+    - debug: msg="{{ r_resize_pct_shrink_check | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_shrink_check/argv.log') }}"
+    - name: resize_pct_shrink_false
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 5%VG
+        shrink: false
+      ignore_errors: true
+      register: r_resize_pct_shrink_false
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_shrink_false"
+    - debug: msg="{{ r_resize_pct_shrink_false | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_shrink_false/argv.log') }}"
+    - name: resize_pct_negative
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: -50%VG
+        force: true
+      ignore_errors: true
+      register: r_resize_pct_negative
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_negative"
+    - debug: msg="{{ r_resize_pct_negative | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_negative/argv.log') }}"
+    - name: resize_pct_space
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: " 50%VG"
+      ignore_errors: true
+      register: r_resize_pct_space
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_pct_space"
+    - debug: msg="{{ r_resize_pct_space | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_space/argv.log') }}"
+    - name: resize_abs_extend
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+        opts: -r 16
+      ignore_errors: true
+      register: r_resize_abs_extend
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_extend"
+    - debug: msg="{{ r_resize_abs_extend | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_extend/argv.log') }}"
+    - name: resize_abs_extend_resizefs
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+        resizefs: true
+      ignore_errors: true
+      register: r_resize_abs_extend_resizefs
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_extend_resizefs"
+    - debug: msg="{{ r_resize_abs_extend_resizefs | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_extend_resizefs/argv.log') }}"
+    - name: resize_abs_extend_check_resizefs
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+        resizefs: true
+      check_mode: true
+      ignore_errors: true
+      register: r_resize_abs_extend_check_resizefs
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_extend_check_resizefs"
+    - debug: msg="{{ r_resize_abs_extend_check_resizefs | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_extend_check_resizefs/argv.log') }}"
+    - name: resize_abs_shrink_noforce
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 50
+      ignore_errors: true
+      register: r_resize_abs_shrink_noforce
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_shrink_noforce"
+    - debug: msg="{{ r_resize_abs_shrink_noforce | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_shrink_noforce/argv.log') }}"
+    - name: resize_abs_shrink_force
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 50
+        force: true
+      ignore_errors: true
+      register: r_resize_abs_shrink_force
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_shrink_force"
+    - debug: msg="{{ r_resize_abs_shrink_force | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_shrink_force/argv.log') }}"
+    - name: resize_abs_shrink_zero
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 0
+        force: true
+      ignore_errors: true
+      register: r_resize_abs_shrink_zero
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_shrink_zero"
+    - debug: msg="{{ r_resize_abs_shrink_zero | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_shrink_zero/argv.log') }}"
+    - name: resize_abs_shrink_false_opminus_force
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: -10m
+        shrink: false
+        force: true
+      ignore_errors: true
+      register: r_resize_abs_shrink_false_opminus_force
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_shrink_false_opminus_force"
+    - debug: msg="{{ r_resize_abs_shrink_false_opminus_force | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_shrink_false_opminus_force/argv.log') }}"
+    - name: resize_abs_shrink_false_opminus_noforce
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: -10m
+        shrink: false
+      ignore_errors: true
+      register: r_resize_abs_shrink_false_opminus_noforce
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_shrink_false_opminus_noforce"
+    - debug: msg="{{ r_resize_abs_shrink_false_opminus_noforce | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_shrink_false_opminus_noforce/argv.log') }}"
+    - name: resize_abs_neg_int
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: -10
+        force: true
+      ignore_errors: true
+      register: r_resize_abs_neg_int
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_neg_int"
+    - debug: msg="{{ r_resize_abs_neg_int | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_neg_int/argv.log') }}"
+    - name: resize_abs_plus
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: +10
+      ignore_errors: true
+      register: r_resize_abs_plus
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_abs_plus"
+    - debug: msg="{{ r_resize_abs_plus | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_plus/argv.log') }}"
+    - name: resize_matches
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+      ignore_errors: true
+      register: r_resize_matches
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_matches"
+    - debug: msg="{{ r_resize_matches | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_matches/argv.log') }}"
+    - name: resize_notlarger
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+      ignore_errors: true
+      register: r_resize_notlarger
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_notlarger"
+    - debug: msg="{{ r_resize_notlarger | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_notlarger/argv.log') }}"
+    - name: resize_cow
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+      ignore_errors: true
+      register: r_resize_cow
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_cow"
+    - debug: msg="{{ r_resize_cow | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_cow/argv.log') }}"
+    - name: resize_fail
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+      ignore_errors: true
+      register: r_resize_fail
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_fail"
+    - debug: msg="{{ r_resize_fail | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_fail/argv.log') }}"
+    - name: resize_check_ok
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+      check_mode: true
+      ignore_errors: true
+      register: r_resize_check_ok
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_check_ok"
+    - debug: msg="{{ r_resize_check_ok | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_check_ok/argv.log') }}"
+    - name: resize_check_fail
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 200
+      check_mode: true
+      ignore_errors: true
+      register: r_resize_check_fail
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_check_fail"
+    - debug: msg="{{ r_resize_check_fail | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_check_fail/argv.log') }}"
+    - name: resize_thinpool_fail
+      community.general.lvol:
+        vg: vg0
+        thinpool: pool0
+        size: 200
+      ignore_errors: true
+      register: r_resize_thinpool_fail
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_thinpool_fail"
+    - debug: msg="{{ r_resize_thinpool_fail | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_thinpool_fail/argv.log') }}"
+    - name: resize_lv_slash
+      community.general.lvol:
+        vg: vg0
+        lv: vg0/lv0
+        size: 200
+      ignore_errors: true
+      register: r_resize_lv_slash
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_lv_slash"
+    - debug: msg="{{ r_resize_lv_slash | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_lv_slash/argv.log') }}"
+    - name: resize_snapshot_existing
+      community.general.lvol:
+        vg: vg0
+        lv: snap0
+        snapshot: snap0
+        size: 50%ORIGIN
+        force: true
+      ignore_errors: true
+      register: r_resize_snapshot_existing
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/resize_snapshot_existing"
+    - debug: msg="{{ r_resize_snapshot_existing | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_snapshot_existing/argv.log') }}"

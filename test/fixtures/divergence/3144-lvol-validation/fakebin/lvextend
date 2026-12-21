@@ -1,0 +1,12 @@
+#!/bin/sh
+d=${FAKE_LVM_DIR:?}
+{
+  printf 'lvextend'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+  printf 'env LANG=%s|LC_ALL=%s|LC_MESSAGES=%s|LC_CTYPE=%s\n' "${LANG-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LC_CTYPE-}"
+} >> "$d/argv.log"
+if [ -f "$d/lvextend.out" ]; then cat "$d/lvextend.out"; fi
+if [ -f "$d/lvextend.err" ]; then cat "$d/lvextend.err" >&2; fi
+if [ -f "$d/lvextend.rc" ]; then exit "$(cat "$d/lvextend.rc")"; fi
+exit 0

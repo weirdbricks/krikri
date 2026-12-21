@@ -1,0 +1,760 @@
+
+PLAY [lvol audit (3144-lvol-lifecycle)] ****************************************
+
+TASK [create_ok] ***************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [create_upper_unit] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4M|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [create_b_unit] ***********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|b|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|b|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4096b|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [create_percent] **********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-l|100%FREE|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [create_fail] *************************************************************
+[ERROR]: Task failed: Module failed: Creating logical volume 'lv0' failed
+Origin: <WORK>/playbook.yml:53:7
+
+51     - debug: msg="{{ r_create_percent | to_json }}"
+52     - debug: msg="{{ lookup('file', playbook_dir + '/state/create_percent/argv.log') }}"
+53     - name: create_fail
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "boom create\n", "msg": "Creating logical volume 'lv0' failed", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Creating logical volume 'lv0' failed\", \"rc\": 5, \"err\": \"boom create\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [create_check] ************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--test|--yes|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [create_check_fail] *******************************************************
+[ERROR]: Task failed: Module failed: Creating logical volume 'lv0' failed
+Origin: <WORK>/playbook.yml:78:7
+
+76     - debug: msg="{{ r_create_check | to_json }}"
+77     - debug: msg="{{ lookup('file', playbook_dir + '/state/create_check/argv.log') }}"
+78     - name: create_check_fail
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "boom create\n", "msg": "Creating logical volume 'lv0' failed", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Creating logical volume 'lv0' failed\", \"rc\": 5, \"err\": \"boom create\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--test|--yes|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [create_badop] ************************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of '-512' for creating LV
+Origin: <WORK>/playbook.yml:91:7
+
+89     - debug: msg="{{ r_create_check_fail | to_json }}"
+90     - debug: msg="{{ lookup('file', playbook_dir + '/state/create_check_fail/argv.log') }}"
+91     - name: create_badop
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of '-512' for creating LV"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of '-512' for creating LV\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [create_neg_zero] *********************************************************
+[ERROR]: Task failed: Module failed: Bad size specification of '-0' for creating LV
+Origin: <WORK>/playbook.yml:103:7
+
+101     - debug: msg="{{ r_create_badop | to_json }}"
+102     - debug: msg="{{ lookup('file', playbook_dir + '/state/create_badop/argv.log') }}"
+103     - name: create_neg_zero
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Bad size specification of '-0' for creating LV"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Bad size specification of '-0' for creating LV\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [nosize] ******************************************************************
+[ERROR]: Task failed: Module failed: No size given.
+Origin: <WORK>/playbook.yml:115:7
+
+113     - debug: msg="{{ r_create_neg_zero | to_json }}"
+114     - debug: msg="{{ lookup('file', playbook_dir + '/state/create_neg_zero/argv.log') }}"
+115     - name: nosize
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No size given."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"No size given.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvmver_old] **************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvmver_new] **************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [thinpool_ok] *************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-L|64m|--type|thin-pool|-T|vg0/pool0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [thinpool_pct] ************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-l|50%FREE|-T|vg0/pool0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [thinvol_ok] **************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|tv0|-V|32m|--chunksize|64k|-T|vg0/pool0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [thinvol_pct] *************************************************************
+[ERROR]: Task failed: Module failed: Thin volume sizing with percentage not supported.
+Origin: <WORK>/playbook.yml:191:7
+
+189     - debug: msg="{{ r_thinvol_ok | to_json }}"
+190     - debug: msg="{{ lookup('file', playbook_dir + '/state/thinvol_ok/argv.log') }}"
+191     - name: thinvol_pct
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Thin volume sizing with percentage not supported."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Thin volume sizing with percentage not supported.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [thinvol_pct_check] *******************************************************
+[ERROR]: Task failed: Module failed: Thin volume sizing with percentage not supported.
+Origin: <WORK>/playbook.yml:204:7
+
+202     - debug: msg="{{ r_thinvol_pct | to_json }}"
+203     - debug: msg="{{ lookup('file', playbook_dir + '/state/thinvol_pct/argv.log') }}"
+204     - name: thinvol_pct_check
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Thin volume sizing with percentage not supported."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Thin volume sizing with percentage not supported.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [snap_ok] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-L|20m|-s|-n|snap0|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [snap_missing] ************************************************************
+[ERROR]: Task failed: Module failed: Snapshot origin LV nope does not exist in volume group vg0.
+Origin: <WORK>/playbook.yml:232:7
+
+230     - debug: msg="{{ r_snap_ok | to_json }}"
+231     - debug: msg="{{ lookup('file', playbook_dir + '/state/snap_ok/argv.log') }}"
+232     - name: snap_missing
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Snapshot origin LV nope does not exist in volume group vg0."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Snapshot origin LV nope does not exist in volume group vg0.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [snap_thinpool] ***********************************************************
+[ERROR]: Task failed: Module failed: Snapshots of thin pool LVs are not supported.
+Origin: <WORK>/playbook.yml:245:7
+
+243     - debug: msg="{{ r_snap_missing | to_json }}"
+244     - debug: msg="{{ lookup('file', playbook_dir + '/state/snap_missing/argv.log') }}"
+245     - name: snap_thinpool
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Snapshots of thin pool LVs are not supported."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Snapshots of thin pool LVs are not supported.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [snap_thinvol_nosize] *****************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-s|-n|snap0|vg0/tv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [snap_empty_name] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-L|20m|-s|-n||vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [snap_empty_thinpool] *****************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-L|20m|-s|-n|snap0|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_quoted] *************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|--config|a b=c|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_backslash] **********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|--config|a b|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [opts_multispace] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|-r|16|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_list] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0|/dev/sda|/dev/sdb\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_str] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0|/dev/sda|/dev/sdb\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_empty] ***************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_null] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_spaces] **************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0|/dev/sda| /dev/sdb|\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_bool] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0|True\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_int] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0|123\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_float] ***************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0|1.5\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [pvs_list_null_int] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0|/dev/sda||42\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [active_false_create] *****************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvcreate|--yes|-n|lv0|-L|4m|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [existing_converged] ******************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [existing_inactive] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [existing_inactive_check] *************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [deactivate_active] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-an|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [deactivate_inactive] *****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-an|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lvchange_fail] ***********************************************************
+[ERROR]: Task failed: Module failed: Failed to activate logical volume lv0
+Origin: <WORK>/playbook.yml:532:7
+
+530     - debug: msg="{{ r_deactivate_inactive | to_json }}"
+531     - debug: msg="{{ lookup('file', playbook_dir + '/state/deactivate_inactive/argv.log') }}"
+532     - name: lvchange_fail
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "chg boom\n", "msg": "Failed to activate logical volume lv0", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to activate logical volume lv0\", \"rc\": 5, \"err\": \"chg boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [absent_noforce] **********************************************************
+[ERROR]: Task failed: Module failed: Sorry, no removal of logical volume lv0 without force=true.
+Origin: <WORK>/playbook.yml:544:7
+
+542     - debug: msg="{{ r_lvchange_fail | to_json }}"
+543     - debug: msg="{{ lookup('file', playbook_dir + '/state/lvchange_fail/argv.log') }}"
+544     - name: absent_noforce
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Sorry, no removal of logical volume lv0 without force=true."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Sorry, no removal of logical volume lv0 without force=true.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [absent_ok] ***************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvremove|--force|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [absent_check] ************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvremove|--test|--force|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [absent_fail] *************************************************************
+[ERROR]: Task failed: Module failed: Failed to remove logical volume lv0
+Origin: <WORK>/playbook.yml:583:7
+
+581     - debug: msg="{{ r_absent_check | to_json }}"
+582     - debug: msg="{{ lookup('file', playbook_dir + '/state/absent_check/argv.log') }}"
+583     - name: absent_fail
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "rm boom\n", "msg": "Failed to remove logical volume lv0", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to remove logical volume lv0\", \"rc\": 5, \"err\": \"rm boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvremove|--force|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [absent_check_fail] *******************************************************
+[ERROR]: Task failed: Module failed: Failed to remove logical volume lv0
+Origin: <WORK>/playbook.yml:596:7
+
+594     - debug: msg="{{ r_absent_fail | to_json }}"
+595     - debug: msg="{{ lookup('file', playbook_dir + '/state/absent_fail/argv.log') }}"
+596     - name: absent_check_fail
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "rm boom\n", "msg": "Failed to remove logical volume lv0", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to remove logical volume lv0\", \"rc\": 5, \"err\": \"rm boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvremove|--test|--force|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [absent_missing_lv] *******************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"msg\": \"\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [lv_slash_existing] *******************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=147  changed=32   unreachable=0    failed=0    skipped=0    rescued=0    ignored=13  
+

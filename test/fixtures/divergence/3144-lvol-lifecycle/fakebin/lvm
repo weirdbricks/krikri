@@ -1,0 +1,14 @@
+#!/bin/sh
+d=${FAKE_LVM_DIR:?}
+{
+  printf 'lvm'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+  printf 'env LANG=%s|LC_ALL=%s|LC_MESSAGES=%s|LC_CTYPE=%s\n' "${LANG-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LC_CTYPE-}"
+} >> "$d/argv.log"
+if [ "$1" = "version" ]; then
+  if [ -f "$d/lvm-version.out" ]; then cat "$d/lvm-version.out"; else printf '  LVM version:     2.03.31(2) (2025-02-27)\n  Library version: 1.02.205 (2025-02-27)\n'; fi
+  if [ -f "$d/lvm-version.rc" ]; then exit "$(cat "$d/lvm-version.rc")"; fi
+  exit 0
+fi
+exit 0

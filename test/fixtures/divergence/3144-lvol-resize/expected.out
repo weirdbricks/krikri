@@ -1,0 +1,487 @@
+
+PLAY [lvol audit (3144-lvol-resize)] *******************************************
+
+TASK [resize_pct_extend] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-l|+10%VG|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_pct_nofree] *******************************************************
+[ERROR]: Task failed: Module failed: Logical Volume lv0 could not be extended. Not enough free space left (924.0m required / 512.0m available)
+Origin: <WORK>/playbook.yml:17:7
+
+15     - debug: msg="{{ r_resize_pct_extend | to_json }}"
+16     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_extend/argv.log') }}"
+17     - name: resize_pct_nofree
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Logical Volume lv0 could not be extended. Not enough free space left (924.0m required / 512.0m available)"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Logical Volume lv0 could not be extended. Not enough free space left (924.0m required / 512.0m available)\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_pct_zero] *********************************************************
+[ERROR]: Task failed: Module failed: Sorry, no shrinking of lv0 to 0 permitted.
+Origin: <WORK>/playbook.yml:29:7
+
+27     - debug: msg="{{ r_resize_pct_nofree | to_json }}"
+28     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_nofree/argv.log') }}"
+29     - name: resize_pct_zero
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Sorry, no shrinking of lv0 to 0 permitted."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Sorry, no shrinking of lv0 to 0 permitted.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_pct_shrink_noforce] ***********************************************
+[ERROR]: Task failed: Module failed: Sorry, no shrinking of lv0 without force=true
+Origin: <WORK>/playbook.yml:41:7
+
+39     - debug: msg="{{ r_resize_pct_zero | to_json }}"
+40     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_zero/argv.log') }}"
+41     - name: resize_pct_shrink_noforce
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Sorry, no shrinking of lv0 without force=true"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Sorry, no shrinking of lv0 without force=true\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_pct_shrink_force] *************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvreduce|--force|-l|5%VG|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_pct_shrink_check] *************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvreduce|--force|--test|-l|5%VG|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_pct_shrink_false] *************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_pct_negative] *****************************************************
+[ERROR]: Task failed: Module failed: Sorry, no shrinking of lv0 to 0 permitted.
+Origin: <WORK>/playbook.yml:93:7
+
+91     - debug: msg="{{ r_resize_pct_shrink_false | to_json }}"
+92     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_pct_shrink_false/argv.log') }}"
+93     - name: resize_pct_negative
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Sorry, no shrinking of lv0 to 0 permitted."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Sorry, no shrinking of lv0 to 0 permitted.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_pct_space] ********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-l| 50%VG|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_extend] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_extend_resizefs] **********************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|--resizefs|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_extend_check_resizefs] ****************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|--resizefs|--test|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_shrink_noforce] ***********************************************
+[ERROR]: Task failed: Module failed: Sorry, no shrinking of lv0 without force=true.
+Origin: <WORK>/playbook.yml:158:7
+
+156     - debug: msg="{{ r_resize_abs_extend_check_resizefs | to_json }}"
+157     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_extend_check_resizefs/argv.log') }}"
+158     - name: resize_abs_shrink_noforce
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Sorry, no shrinking of lv0 without force=true."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Sorry, no shrinking of lv0 without force=true.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_shrink_force] *************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvreduce|--force|-L|50m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_shrink_zero] **************************************************
+[ERROR]: Task failed: Module failed: Sorry, no shrinking of lv0 to 0 permitted.
+Origin: <WORK>/playbook.yml:183:7
+
+181     - debug: msg="{{ r_resize_abs_shrink_force | to_json }}"
+182     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_shrink_force/argv.log') }}"
+183     - name: resize_abs_shrink_zero
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Sorry, no shrinking of lv0 to 0 permitted."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Sorry, no shrinking of lv0 to 0 permitted.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_shrink_false_opminus_force] ***********************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvreduce|--force|-L|-10m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_shrink_false_opminus_noforce] *********************************
+[ERROR]: Task failed: Module failed: Sorry, no shrinking of lv0 without force=true.
+Origin: <WORK>/playbook.yml:210:7
+
+208     - debug: msg="{{ r_resize_abs_shrink_false_opminus_force | to_json }}"
+209     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_shrink_false_opminus_force/argv.log') }}"
+210     - name: resize_abs_shrink_false_opminus_noforce
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Sorry, no shrinking of lv0 without force=true."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Sorry, no shrinking of lv0 without force=true.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_neg_int] ******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvreduce|--force|-L|-10m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_abs_plus] *********************************************************
+[ERROR]: Task failed: Module failed: Sorry, no shrinking of lv0 without force=true.
+Origin: <WORK>/playbook.yml:236:7
+
+234     - debug: msg="{{ r_resize_abs_neg_int | to_json }}"
+235     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_abs_neg_int/argv.log') }}"
+236     - name: resize_abs_plus
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Sorry, no shrinking of lv0 without force=true."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Sorry, no shrinking of lv0 without force=true.\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_matches] **********************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_notlarger] ********************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"msg\": \"Original size is larger than requested size\", \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0, \"err\": \"not larger than existing size\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_cow] **************************************************************
+[ERROR]: Task failed: Module failed: Unable to resize lv0 to 200m
+Origin: <WORK>/playbook.yml:272:7
+
+270     - debug: msg="{{ r_resize_notlarger | to_json }}"
+271     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_notlarger/argv.log') }}"
+272     - name: resize_cow
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "", "msg": "Unable to resize lv0 to 200m", "out": "Reached maximum COW size\n", "rc": 0}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to resize lv0 to 200m\", \"rc\": 0, \"err\": \"\", \"out\": \"Reached maximum COW size\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_fail] *************************************************************
+[ERROR]: Task failed: Module failed: Unable to resize lv0 to 200m
+Origin: <WORK>/playbook.yml:284:7
+
+282     - debug: msg="{{ r_resize_cow | to_json }}"
+283     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_cow/argv.log') }}"
+284     - name: resize_fail
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "ext boom\n", "msg": "Unable to resize lv0 to 200m", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to resize lv0 to 200m\", \"rc\": 5, \"err\": \"ext boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_check_ok] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|--test|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_check_fail] *******************************************************
+[ERROR]: Task failed: Module failed: Unable to resize lv0 to 200m
+Origin: <WORK>/playbook.yml:309:7
+
+307     - debug: msg="{{ r_resize_check_ok | to_json }}"
+308     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_check_ok/argv.log') }}"
+309     - name: resize_check_fail
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "ext boom\n", "msg": "Unable to resize lv0 to 200m", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to resize lv0 to 200m\", \"rc\": 5, \"err\": \"ext boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|--test|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_thinpool_fail] ****************************************************
+[ERROR]: Task failed: Module failed: Unable to resize None to 200m
+Origin: <WORK>/playbook.yml:322:7
+
+320     - debug: msg="{{ r_resize_check_fail | to_json }}"
+321     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_check_fail/argv.log') }}"
+322     - name: resize_thinpool_fail
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "ext boom\n", "msg": "Unable to resize None to 200m", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to resize None to 200m\", \"rc\": 5, \"err\": \"ext boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-L|200m|vg0/pool0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_lv_slash] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"vg\": \"vg0\", \"lv\": \"lv0\", \"size\": 100.0}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-L|200m|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvchange|-ay|vg0/lv0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+TASK [resize_snapshot_existing] ************************************************
+[ERROR]: Task failed: Module failed: Unable to resize snap0 to 50%ORIGIN
+Origin: <WORK>/playbook.yml:346:7
+
+344     - debug: msg="{{ r_resize_lv_slash | to_json }}"
+345     - debug: msg="{{ lookup('file', playbook_dir + '/state/resize_lv_slash/argv.log') }}"
+346     - name: resize_snapshot_existing
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "ext boom\n", "msg": "Unable to resize snap0 to 50%ORIGIN", "rc": 5}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to resize snap0 to 50%ORIGIN\", \"rc\": 5, \"err\": \"ext boom\\n\"}"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lvm|version\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nvgs|--noheadings|--nosuffix|-o|vg_name,size,free,vg_extent_size|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvs|-a|--noheadings|--nosuffix|-o|lv_name,size,lv_attr|--units|m|--separator|;|vg0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C\nlvextend|-l|50%ORIGIN|vg0/snap0\nenv LANG=C|LC_ALL=C|LC_MESSAGES=C|LC_CTYPE=C"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=84   changed=12   unreachable=0    failed=0    skipped=0    rescued=0    ignored=13  
+

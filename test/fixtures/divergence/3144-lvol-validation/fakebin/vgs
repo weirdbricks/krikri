@@ -1,0 +1,12 @@
+#!/bin/sh
+d=${FAKE_LVM_DIR:?}
+{
+  printf 'vgs'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+  printf 'env LANG=%s|LC_ALL=%s|LC_MESSAGES=%s|LC_CTYPE=%s\n' "${LANG-}" "${LC_ALL-}" "${LC_MESSAGES-}" "${LC_CTYPE-}"
+} >> "$d/argv.log"
+if [ -f "$d/vgs.out" ]; then cat "$d/vgs.out"; fi
+if [ -f "$d/vgs.err" ]; then cat "$d/vgs.err" >&2; fi
+if [ -f "$d/vgs.rc" ]; then exit "$(cat "$d/vgs.rc")"; fi
+exit 0

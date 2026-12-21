@@ -1,0 +1,932 @@
+- name: lvol audit (3144-lvol-validation)
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: vg_missing
+      community.general.lvol:
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vg_missing
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vg_missing"
+    - debug: msg="{{ r_vg_missing | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vg_missing/argv.log') }}"
+    - name: state_bogus_nolv
+      community.general.lvol:
+        vg: vg0
+        state: bogus
+      ignore_errors: true
+      register: r_state_bogus_nolv
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/state_bogus_nolv"
+    - debug: msg="{{ r_state_bogus_nolv | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/state_bogus_nolv/argv.log') }}"
+    - name: state_bogus_bool_bad
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        state: bogus
+        force: maybe
+      ignore_errors: true
+      register: r_state_bogus_bool_bad
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/state_bogus_bool_bad"
+    - debug: msg="{{ r_state_bogus_bool_bad | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/state_bogus_bool_bad/argv.log') }}"
+    - name: bool_bad_missing_vg
+      community.general.lvol:
+        lv: lv0
+        force: maybe
+      ignore_errors: true
+      register: r_bool_bad_missing_vg
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_bad_missing_vg"
+    - debug: msg="{{ r_bool_bad_missing_vg | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_bad_missing_vg/argv.log') }}"
+    - name: bool_bad
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        force: maybe
+      ignore_errors: true
+      register: r_bool_bad
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_bad"
+    - debug: msg="{{ r_bool_bad | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_bad/argv.log') }}"
+    - name: bool_float
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        force: 1.5
+      ignore_errors: true
+      register: r_bool_float
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_float"
+    - debug: msg="{{ r_bool_float | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_float/argv.log') }}"
+    - name: bool_int2
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        force: 2
+      ignore_errors: true
+      register: r_bool_int2
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_int2"
+    - debug: msg="{{ r_bool_int2 | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_int2/argv.log') }}"
+    - name: bool_null_force
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        force: null
+      ignore_errors: true
+      register: r_bool_null_force
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_null_force"
+    - debug: msg="{{ r_bool_null_force | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_null_force/argv.log') }}"
+    - name: bool_null_shrink
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        shrink: null
+      ignore_errors: true
+      register: r_bool_null_shrink
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_null_shrink"
+    - debug: msg="{{ r_bool_null_shrink | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_null_shrink/argv.log') }}"
+    - name: bool_null_active
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        active: null
+      ignore_errors: true
+      register: r_bool_null_active
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_null_active"
+    - debug: msg="{{ r_bool_null_active | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_null_active/argv.log') }}"
+    - name: bool_null_resizefs
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        resizefs: null
+      ignore_errors: true
+      register: r_bool_null_resizefs
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_null_resizefs"
+    - debug: msg="{{ r_bool_null_resizefs | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_null_resizefs/argv.log') }}"
+    - name: bool_list
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        force: [a, b]
+      ignore_errors: true
+      register: r_bool_list
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/bool_list"
+    - debug: msg="{{ r_bool_list | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/bool_list/argv.log') }}"
+    - name: pvs_dict
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        pvs:
+          a: b
+      ignore_errors: true
+      register: r_pvs_dict
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/pvs_dict"
+    - debug: msg="{{ r_pvs_dict | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/pvs_dict/argv.log') }}"
+    - name: pvs_resizefs_order
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        pvs:
+          a: b
+        resizefs: maybe
+      ignore_errors: true
+      register: r_pvs_resizefs_order
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/pvs_resizefs_order"
+    - debug: msg="{{ r_pvs_resizefs_order | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/pvs_resizefs_order/argv.log') }}"
+    - name: state_null
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        state: null
+      ignore_errors: true
+      register: r_state_null
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/state_null"
+    - debug: msg="{{ r_state_null | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/state_null/argv.log') }}"
+    - name: state_empty
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        state: ""
+      ignore_errors: true
+      register: r_state_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/state_empty"
+    - debug: msg="{{ r_state_empty | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/state_empty/argv.log') }}"
+    - name: state_active_choice
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        state: active
+      ignore_errors: true
+      register: r_state_active_choice
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/state_active_choice"
+    - debug: msg="{{ r_state_active_choice | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/state_active_choice/argv.log') }}"
+    - name: state_bool
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        state: true
+      ignore_errors: true
+      register: r_state_bool
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/state_bool"
+    - debug: msg="{{ r_state_bool | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/state_bool/argv.log') }}"
+    - name: size_bad_abc
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: abc
+      ignore_errors: true
+      register: r_size_bad_abc
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_bad_abc"
+    - debug: msg="{{ r_size_bad_abc | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_abc/argv.log') }}"
+    - name: size_bad_dot5
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: ".5"
+      ignore_errors: true
+      register: r_size_bad_dot5
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_bad_dot5"
+    - debug: msg="{{ r_size_bad_dot5 | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_dot5/argv.log') }}"
+    - name: size_bad_1x
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 1x
+      ignore_errors: true
+      register: r_size_bad_1x
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_bad_1x"
+    - debug: msg="{{ r_size_bad_1x | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_1x/argv.log') }}"
+    - name: size_bad_znbmkp
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: znbmkp
+      ignore_errors: true
+      register: r_size_bad_znbmkp
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_bad_znbmkp"
+    - debug: msg="{{ r_size_bad_znbmkp | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_znbmkp/argv.log') }}"
+    - name: size_bad_plusznbmkp
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: +znbmkp
+      ignore_errors: true
+      register: r_size_bad_plusznbmkp
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_bad_plusznbmkp"
+    - debug: msg="{{ r_size_bad_plusznbmkp | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bad_plusznbmkp/argv.log') }}"
+    - name: size_pct_101
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 101%VG
+      ignore_errors: true
+      register: r_size_pct_101
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_pct_101"
+    - debug: msg="{{ r_size_pct_101 | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_pct_101/argv.log') }}"
+    - name: size_pct_lv
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 50%LV
+      ignore_errors: true
+      register: r_size_pct_lv
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_pct_lv"
+    - debug: msg="{{ r_size_pct_lv | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_pct_lv/argv.log') }}"
+    - name: size_origin_nosnap
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 100%ORIGIN
+      ignore_errors: true
+      register: r_size_origin_nosnap
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_origin_nosnap"
+    - debug: msg="{{ r_size_origin_nosnap | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_origin_nosnap/argv.log') }}"
+    - name: size_pct_101_or
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        snapshot: snap0
+        size: 101%ORIGIN
+      ignore_errors: true
+      register: r_size_pct_101_or
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_pct_101_or"
+    - debug: msg="{{ r_size_pct_101_or | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_pct_101_or/argv.log') }}"
+    - name: size_dash
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: "-"
+      ignore_errors: true
+      register: r_size_dash
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_dash"
+    - debug: msg="{{ r_size_dash | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_dash/argv.log') }}"
+    - name: size_plusdash
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: "+"
+      ignore_errors: true
+      register: r_size_plusdash
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_plusdash"
+    - debug: msg="{{ r_size_plusdash | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_plusdash/argv.log') }}"
+    - name: size_percent_badint
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: abc%VG
+      ignore_errors: true
+      register: r_size_percent_badint
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_percent_badint"
+    - debug: msg="{{ r_size_percent_badint | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_percent_badint/argv.log') }}"
+    - name: size_percent_empty
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: "%VG"
+      ignore_errors: true
+      register: r_size_percent_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_percent_empty"
+    - debug: msg="{{ r_size_percent_empty | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_percent_empty/argv.log') }}"
+    - name: size_whitespace
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: " 4 "
+      ignore_errors: true
+      register: r_size_whitespace
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_whitespace"
+    - debug: msg="{{ r_size_whitespace | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_whitespace/argv.log') }}"
+    - name: size_plus_space
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: "+ 4"
+      ignore_errors: true
+      register: r_size_plus_space
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_plus_space"
+    - debug: msg="{{ r_size_plus_space | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_plus_space/argv.log') }}"
+    - name: size_pct_space
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: " 50%VG"
+      ignore_errors: true
+      register: r_size_pct_space
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_pct_space"
+    - debug: msg="{{ r_size_pct_space | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_pct_space/argv.log') }}"
+    - name: size_1_000_quoted
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: "1_000"
+      ignore_errors: true
+      register: r_size_1_000_quoted
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_1_000_quoted"
+    - debug: msg="{{ r_size_1_000_quoted | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_1_000_quoted/argv.log') }}"
+    - name: size_1_000_dot5
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: "1_000.5"
+      ignore_errors: true
+      register: r_size_1_000_dot5
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_1_000_dot5"
+    - debug: msg="{{ r_size_1_000_dot5 | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_1_000_dot5/argv.log') }}"
+    - name: size_1e3
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 1e3
+      ignore_errors: true
+      register: r_size_1e3
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_1e3"
+    - debug: msg="{{ r_size_1e3 | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_1e3/argv.log') }}"
+    - name: size_bool
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: true
+      ignore_errors: true
+      register: r_size_bool
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_bool"
+    - debug: msg="{{ r_size_bool | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_bool/argv.log') }}"
+    - name: size_list
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: [a, b]
+      ignore_errors: true
+      register: r_size_list
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_list"
+    - debug: msg="{{ r_size_list | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_list/argv.log') }}"
+    - name: size_dict
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size:
+          a: b
+      ignore_errors: true
+      register: r_size_dict
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/size_dict"
+    - debug: msg="{{ r_size_dict | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/size_dict/argv.log') }}"
+    - name: opts_unmatched_single
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts: --foo 'bar
+      ignore_errors: true
+      register: r_opts_unmatched_single
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_unmatched_single"
+    - debug: msg="{{ r_opts_unmatched_single | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_unmatched_single/argv.log') }}"
+    - name: opts_unmatched_double
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts: '--foo "bar'
+      ignore_errors: true
+      register: r_opts_unmatched_double
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_unmatched_double"
+    - debug: msg="{{ r_opts_unmatched_double | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_unmatched_double/argv.log') }}"
+    - name: opts_trailing_bs
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts: '--foo bar\\'
+      ignore_errors: true
+      register: r_opts_trailing_bs
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_trailing_bs"
+    - debug: msg="{{ r_opts_trailing_bs | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_trailing_bs/argv.log') }}"
+    - name: opts_null
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts: null
+      ignore_errors: true
+      register: r_opts_null
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_null"
+    - debug: msg="{{ r_opts_null | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_null/argv.log') }}"
+    - name: opts_empty
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts: ""
+      ignore_errors: true
+      register: r_opts_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_empty"
+    - debug: msg="{{ r_opts_empty | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_empty/argv.log') }}"
+    - name: opts_list
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts: [a, b]
+      ignore_errors: true
+      register: r_opts_list
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_list"
+    - debug: msg="{{ r_opts_list | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_list/argv.log') }}"
+    - name: opts_dict
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts:
+          a: b
+      ignore_errors: true
+      register: r_opts_dict
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_dict"
+    - debug: msg="{{ r_opts_dict | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_dict/argv.log') }}"
+    - name: opts_int
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts: 123
+      ignore_errors: true
+      register: r_opts_int
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_int"
+    - debug: msg="{{ r_opts_int | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_int/argv.log') }}"
+    - name: opts_bool
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+        opts: true
+      ignore_errors: true
+      register: r_opts_bool
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/opts_bool"
+    - debug: msg="{{ r_opts_bool | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/opts_bool/argv.log') }}"
+    - name: vg_null
+      community.general.lvol:
+        vg: null
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vg_null
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vg_null"
+    - debug: msg="{{ r_vg_null | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vg_null/argv.log') }}"
+    - name: vg_empty
+      community.general.lvol:
+        vg: ""
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vg_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vg_empty"
+    - debug: msg="{{ r_vg_empty | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vg_empty/argv.log') }}"
+    - name: vg_number
+      community.general.lvol:
+        vg: 123
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vg_number
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vg_number"
+    - debug: msg="{{ r_vg_number | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vg_number/argv.log') }}"
+    - name: vg_list
+      community.general.lvol:
+        vg: [a, b]
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vg_list
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vg_list"
+    - debug: msg="{{ r_vg_list | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vg_list/argv.log') }}"
+    - name: vg_dict
+      community.general.lvol:
+        vg:
+          a: b
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vg_dict
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vg_dict"
+    - debug: msg="{{ r_vg_dict | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vg_dict/argv.log') }}"
+    - name: lv_null
+      community.general.lvol:
+        vg: vg0
+        lv: null
+        size: 4
+      ignore_errors: true
+      register: r_lv_null
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lv_null"
+    - debug: msg="{{ r_lv_null | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lv_null/argv.log') }}"
+    - name: lv_empty
+      community.general.lvol:
+        vg: vg0
+        lv: ""
+        size: 4
+      ignore_errors: true
+      register: r_lv_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lv_empty"
+    - debug: msg="{{ r_lv_empty | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lv_empty/argv.log') }}"
+    - name: lv_empty_nosize
+      community.general.lvol:
+        vg: vg0
+        lv: ""
+      ignore_errors: true
+      register: r_lv_empty_nosize
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lv_empty_nosize"
+    - debug: msg="{{ r_lv_empty_nosize | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lv_empty_nosize/argv.log') }}"
+    - name: thinpool_empty
+      community.general.lvol:
+        vg: vg0
+        thinpool: ""
+        size: 4
+      ignore_errors: true
+      register: r_thinpool_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/thinpool_empty"
+    - debug: msg="{{ r_thinpool_empty | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/thinpool_empty/argv.log') }}"
+    - name: thinpool_int
+      community.general.lvol:
+        vg: vg0
+        thinpool: 1
+        size: 4
+      ignore_errors: true
+      register: r_thinpool_int
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/thinpool_int"
+    - debug: msg="{{ r_thinpool_int | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/thinpool_int/argv.log') }}"
+    - name: snapshot_int
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        snapshot: 1
+        size: 4
+      ignore_errors: true
+      register: r_snapshot_int
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/snapshot_int"
+    - debug: msg="{{ r_snapshot_int | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/snapshot_int/argv.log') }}"
+    - name: lvmver_fail
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_lvmver_fail
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvmver_fail"
+    - debug: msg="{{ r_lvmver_fail | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvmver_fail/argv.log') }}"
+    - name: lvmver_bad
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_lvmver_bad
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvmver_bad"
+    - debug: msg="{{ r_lvmver_bad | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvmver_bad/argv.log') }}"
+    - name: lvmver_date_nextline
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_lvmver_date_nextline
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvmver_date_nextline"
+    - debug: msg="{{ r_lvmver_date_nextline | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvmver_date_nextline/argv.log') }}"
+    - name: lvmver_no_date
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_lvmver_no_date
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvmver_no_date"
+    - debug: msg="{{ r_lvmver_no_date | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvmver_no_date/argv.log') }}"
+    - name: vgs_fail_present
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vgs_fail_present
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vgs_fail_present"
+    - debug: msg="{{ r_vgs_fail_present | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_fail_present/argv.log') }}"
+    - name: vgs_fail_absent
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        state: absent
+      ignore_errors: true
+      register: r_vgs_fail_absent
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vgs_fail_absent"
+    - debug: msg="{{ r_vgs_fail_absent | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_fail_absent/argv.log') }}"
+    - name: lvs_fail_present
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_lvs_fail_present
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvs_fail_present"
+    - debug: msg="{{ r_lvs_fail_present | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvs_fail_present/argv.log') }}"
+    - name: lvs_fail_absent
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        state: absent
+      ignore_errors: true
+      register: r_lvs_fail_absent
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvs_fail_absent"
+    - debug: msg="{{ r_lvs_fail_absent | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvs_fail_absent/argv.log') }}"
+    - name: vgs_empty_present
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vgs_empty_present
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vgs_empty_present"
+    - debug: msg="{{ r_vgs_empty_present | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_empty_present/argv.log') }}"
+    - name: vgs_empty_absent
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        state: absent
+      ignore_errors: true
+      register: r_vgs_empty_absent
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vgs_empty_absent"
+    - debug: msg="{{ r_vgs_empty_absent | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_empty_absent/argv.log') }}"
+    - name: vgs_bad_float
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vgs_bad_float
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vgs_bad_float"
+    - debug: msg="{{ r_vgs_bad_float | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_bad_float/argv.log') }}"
+    - name: vgs_short
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 4
+      ignore_errors: true
+      register: r_vgs_short
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/vgs_short"
+    - debug: msg="{{ r_vgs_short | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/vgs_short/argv.log') }}"
+    - name: lvs_bad_float
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 100
+      ignore_errors: true
+      register: r_lvs_bad_float
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvs_bad_float"
+    - debug: msg="{{ r_lvs_bad_float | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvs_bad_float/argv.log') }}"
+    - name: lvs_short_attr
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 100
+      ignore_errors: true
+      register: r_lvs_short_attr
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvs_short_attr"
+    - debug: msg="{{ r_lvs_short_attr | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvs_short_attr/argv.log') }}"
+    - name: lvs_short_fields
+      community.general.lvol:
+        vg: vg0
+        lv: lv0
+        size: 100
+      ignore_errors: true
+      register: r_lvs_short_fields
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        FAKE_LVM_DIR: "{{ playbook_dir }}/state/lvs_short_fields"
+    - debug: msg="{{ r_lvs_short_fields | to_json }}"
+    - debug: msg="{{ lookup('file', playbook_dir + '/state/lvs_short_fields/argv.log') }}"

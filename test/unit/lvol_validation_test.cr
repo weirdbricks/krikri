@@ -53,12 +53,46 @@ describe "lvol plugin argument validation" do
     result["msg"].as_s.must_equal("value of state must be one of: absent, present, got: mounted")
   end
 
-  it "exits ok with changed=false and NO msg for state=absent against a missing VG (LV7)" do
+  it "exits ok with changed=false and stdout for state=absent against a missing VG (LV7)" do
     result = PluginSpecHelper.run("lvol", {"vg" => "krikri-lvol-nosuch-vg", "lv" => "krikri-lv", "state" => "absent"})
 
     expect(falsey?(result["failed"]?.try(&.as_bool))).must_equal(true)
     result["changed"].as_bool.must_equal(false)
     result["msg"]?.must_be_nil
+    result["stdout"].as_s.must_equal("Volume group krikri-lvol-nosuch-vg does not exist.")
+  end
+
+  it "checks state choices before required_one_of" do
+    result = PluginSpecHelper.run("lvol", {"vg" => "krikri-vg", "state" => "bogus"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("value of state must be one of: absent, present, got: bogus")
+  end
+
+  it "rejects an explicitly null bool param with NoneType wording" do
+    result = PluginSpecHelper.run_raw("lvol", {
+      "vg"    => JSON::Any.new("krikri-vg"),
+      "lv"    => JSON::Any.new("krikri-lv"),
+      "size"  => JSON::Any.new("4"),
+      "force" => JSON::Any.new(nil),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("argument 'force' is of type NoneType and we were unable to convert to bool: " \
+                                  "<class 'NoneType'> cannot be converted to a bool")
+  end
+
+  it "rejects a dict pvs with list conversion wording" do
+    result = PluginSpecHelper.run_raw("lvol", {
+      "vg"   => JSON::Any.new("krikri-vg"),
+      "lv"   => JSON::Any.new("krikri-lv"),
+      "size" => JSON::Any.new("4"),
+      "pvs"  => JSON::Any.new({"a" => JSON::Any.new("b")}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("argument 'pvs' is of type dict and we were unable to convert to list: " \
+                                  "<class 'dict'> cannot be converted to a list")
   end
 
   it "still fails state=present against a missing VG with Ansible's discovery wording (LV6)" do
