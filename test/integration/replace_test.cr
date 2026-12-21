@@ -917,6 +917,62 @@ describe "replace plugin" do
     File.read(path).must_equal("a=1\n")
   end
 
+  # replace.py lands the rewritten file through atomic_move, which
+  # captures the destination's SELinux context BEFORE the rename and
+  # relabels the staged inode to it afterwards (basic.py's
+  # selinux_context / set_context_if_different). Without that capture the
+  # rename leaves a package-owned file with the creating process's
+  # context and services reading it fail under enforcing SELinux (issue
+  # #3170). This box has no selinuxfs, so fake it with the
+  # KRIKRI_SELINUX_FS_PATH seam and ls/chcon shims that report a
+  # different context once the rewritten content has landed.
+  it "relabels the destination to its pre-write SELinux context after the replace rename (issue #3170)" do
+    scratch = PluginSpecHelper.tmp_path("replace-selinux")
+    shim_dir = File.join(scratch, "fakebin")
+    fs_dir = File.join(scratch, "selinuxfs")
+    Dir.mkdir_p(shim_dir)
+    Dir.mkdir_p(fs_dir)
+    File.write(File.join(fs_dir, "mls"), "1\n")
+
+    context_state = File.join(scratch, "context")
+    chcon_log = File.join(scratch, "chcon.log")
+    File.write(File.join(shim_dir, "ls"), <<-'SH')
+      #!/bin/sh
+      for last; do :; done
+      if [ -f "$KRIKRI_FAKE_SELINUX_CONTEXT" ]; then
+        cat "$KRIKRI_FAKE_SELINUX_CONTEXT"
+      elif grep -q 'Line managed' "$last" 2>/dev/null; then
+        echo "unconfined_u:object_r:nagios_etc_t:s0"
+      else
+        echo "system_u:object_r:nrpe_etc_t:s0"
+      fi
+      SH
+    File.write(File.join(shim_dir, "chcon"), <<-'SH')
+      #!/bin/sh
+      printf '%s\n' "$*" >> "$KRIKRI_FAKE_CHCON_LOG"
+      printf '%s\n' "$2" > "$KRIKRI_FAKE_SELINUX_CONTEXT"
+      SH
+    File.chmod(File.join(shim_dir, "ls"), 0o755)
+    File.chmod(File.join(shim_dir, "chcon"), 0o755)
+
+    path = fresh_file("nrpe.cfg", "allowed_hosts=127.0.0.1\n")
+    result = PluginSpecHelper.run("replace", {
+      "path" => path, "regexp" => "^allowed_hosts=(.*)",
+      "replace" => "#allowed_hosts=\\1 # Line managed by Ansible",
+    }, env: {
+      "PATH"                        => "#{shim_dir}:#{ENV["PATH"]? || "/usr/bin:/bin"}",
+      "KRIKRI_SELINUX_FS_PATH"      => fs_dir,
+      "KRIKRI_FAKE_SELINUX_CONTEXT" => context_state,
+      "KRIKRI_FAKE_CHCON_LOG"       => chcon_log,
+    })
+
+    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("#allowed_hosts=127.0.0.1 # Line managed by Ansible\n")
+    log = File.exists?(chcon_log) ? File.read(chcon_log) : ""
+    log.includes?("system_u:object_r:nrpe_etc_t:s0").must_equal(true)
+  end
+
   it "reports an unreadable file with replace.py's message chain" do
     # replace.py re-raises the OpenError as a NEW exception; basic.py's
     # fail_json then joins that text to its direct cause with

@@ -1169,11 +1169,21 @@ module Krikri
         end
       end
 
+      # atomic_move's context capture, read BEFORE the rename (issue
+      # #3170): the staged inode replaces dest's, so dest has to be
+      # relabelled to the context the write was meant to land on (an
+      # existing dest's own, a new one's policy default).
+      secontext = prewrite_selinux_context(dest)
+
       begin
         File.rename(temp_file, dest)
       rescue ex
         File.delete(temp_file) if File.exists?(temp_file)
         return PluginResult.new(changed: false, failed: true, msg: "Failed to move file to destination: #{ex.message}")
+      end
+
+      if failure = relabel_written_file(dest, secontext)
+        return failure
       end
 
       nil

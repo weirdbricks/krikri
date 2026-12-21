@@ -2323,16 +2323,22 @@ module Krikri
     # Live-verified against ansible-core 2.21.6 on a Rocky 9 guest
     # (SELinux enforcing, MLS-enabled policy, xfs root) and unchanged on
     # this non-SELinux host.
+    # Spec seam (same as facts_gatherer): a sandbox without selinuxfs can
+    # otherwise never reach the enabled branch.
+    private def selinux_fs_path : String
+      ENV["KRIKRI_SELINUX_FS_PATH"]? || "/sys/fs/selinux"
+    end
+
     protected def selinux_enabled? : Bool
       # libselinux's is_selinux_enabled(): the selinuxfs mount point only
       # exists while SELinux is active in the kernel.
-      Dir.exists?("/sys/fs/selinux")
+      Dir.exists?(selinux_fs_path)
     end
 
     # is_selinux_mls_enabled(): only an MLS-enabled policy's context has
     # the 4th (level) part that selevel: addresses.
     protected def selinux_mls_enabled? : Bool
-      File.read("/sys/fs/selinux/mls").strip == "1"
+      File.read(File.join(selinux_fs_path, "mls")).strip == "1"
     rescue
       false
     end
