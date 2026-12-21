@@ -13470,6 +13470,18 @@ module Krikri
             # question as changed. JSON-encoded here; DebconfPlugin's
             # #value_array_param decodes it back.
             params[param_key] = value.to_json
+          elsif (module_name == "community.general.dconf" || module_name == "dconf") &&
+                key.to_s == "value" && (value.as_a? || value.as_h?)
+            # dconf's `value:` is type raw: a YAML list/dict reaches the
+            # Python module as a real container and is written through
+            # Python's str() (`['a', 'b']`, `{'a': 1}` - quotes and spaces
+            # included). The generic comma-join below would erase the list
+            # shape for an all-string list ("a,b"), indistinguishable from
+            # a user-authored string, and the bare JSON text for a dict
+            # would be mistaken for the user's own GVariant text. Ride the
+            # whole-value literal marker so DconfPlugin sees the native
+            # container and python-reprs it.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif DOCKER_CONTAINER_LIST_PARAMS.includes?(module_name) &&
                 {"command", "entrypoint", "volumes", "ports", "published_ports", "env", "labels", "tmpfs", "exposed_ports", "expose", "exposed", "capabilities", "cap_drop", "devices", "dns_servers", "dns_opts", "dns_search_domains", "groups", "links", "security_opts", "ulimits", "volumes_from", "device_cgroup_rules", "env_file", "sysctls", "storage_opts", "etc_hosts", "log_options", "log_opt", "mounts", "networks", "device_read_bps", "device_write_bps", "device_read_iops", "device_write_iops", "device_requests"}.includes?(key.to_s) && value.as_a?
             # community.docker's docker_container takes `command` as an

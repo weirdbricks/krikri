@@ -1,0 +1,98 @@
+---
+# Issue #3135: community.general.capabilities byte-for-byte audit against
+# ansible-core 2.21.6 + community.general 12.5.0. Every task drives the
+# module against the case's fake getcap/setcap so the real host is never
+# touched; the getcap output shapes and the setcap failure/stdout surface
+# are what diverged.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    work: "{{ playbook_dir }}"
+  environment:
+    PATH: "{{ work }}/fakebin:/usr/bin:/bin"
+    FAKE_CAP_LOG: "{{ work }}/caplog"
+  tasks:
+    - name: missing required arguments
+      community.general.capabilities: {}
+      ignore_errors: true
+
+    - name: unsupported parameter
+      community.general.capabilities: {path: /plain, capability: cap_net_raw+ep, bogus: x}
+      ignore_errors: true
+
+    - name: alias both on failure uses key and warns
+      community.general.capabilities: {path: /no-such-A, key: /no-such-B, capability: cap_net_raw+ep}
+      ignore_errors: true
+
+    - name: alias both on success warns and registers
+      community.general.capabilities: {path: /plain, key: /plain, capability: cap_net_raw+ep, state: absent}
+      register: alias_ok
+    - debug: {msg: "ALIASOK {{ alias_ok | to_json }}"}
+
+    - name: old form already present
+      community.general.capabilities: {path: /old, capability: cap_net_raw+ep, state: present}
+      check_mode: true
+      register: c1
+    - name: multi form second present
+      community.general.capabilities: {path: /multi, capability: cap_chown+eip, state: present}
+      check_mode: true
+      register: c2
+    - name: new form first present
+      community.general.capabilities: {path: /newtwo, capability: cap_net_raw+ep, state: present}
+      check_mode: true
+      register: c3
+    - name: new form second cap is unseen by real
+      community.general.capabilities: {path: /newtwo, capability: cap_chown+eip, state: present}
+      check_mode: true
+      register: c4
+    - name: new form double space
+      community.general.capabilities: {path: /newsp, capability: cap_net_raw+ep, state: present}
+      check_mode: true
+      register: c5
+    - name: comma grouped second cap
+      community.general.capabilities: {path: /comma, capability: cap_chown+ep, state: present}
+      check_mode: true
+      register: c6
+    - name: comma group with space is malformed
+      community.general.capabilities: {path: /commaspace, capability: cap_chown+ep, state: present}
+      check_mode: true
+      ignore_errors: true
+      register: c7
+    - debug: {msg: "CHECKS {{ [c1.changed, c2.changed, c3.changed, c4.changed, c5.changed, c6.changed, c7.changed] | to_json }}"}
+
+    - name: present replaces the entry for the cap name
+      community.general.capabilities: {path: /order, capability: cap_a=eip, state: present}
+    - name: absent removes one comma-grouped cap
+      community.general.capabilities: {path: /comma, capability: cap_net_raw, state: absent}
+
+    - name: setcap success stdout is returned
+      community.general.capabilities: {path: /plain, capability: cap_a+ep, state: present}
+      environment:
+        FAKE_SETCAP_OUT: "out line\n"
+      register: set_ok
+    - debug: {msg: "SETOK {{ set_ok | to_json }}"}
+
+    - name: getcap parenthesized error shape
+      community.general.capabilities: {path: /paren, capability: cap_a+ep, state: absent}
+      ignore_errors: true
+    - name: getcap stderr error shape
+      community.general.capabilities: {path: /stderr, capability: cap_a+ep, state: absent}
+      ignore_errors: true
+    - name: getcap nonzero exit error shape
+      community.general.capabilities: {path: /rc, capability: cap_a+ep, state: absent}
+      ignore_errors: true
+    - name: getcap empty output crashes like Python IndexError
+      community.general.capabilities: {path: /empty, capability: cap_a+ep, state: absent}
+      ignore_errors: true
+
+    - name: setcap failure shape
+      community.general.capabilities: {path: /plain, capability: cap_a+ep, state: present}
+      environment:
+        FAKE_SETCAP_FAIL: "1"
+        FAKE_SETCAP_ERR: "setcap boom\n"
+        FAKE_SETCAP_OUT: "some out\n"
+      ignore_errors: true
+
+    - name: show setcap invocations
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', work ~ '/caplog') }}"

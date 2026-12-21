@@ -1,0 +1,204 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [missing both arguments] **************************************************
+[ERROR]: Task failed: Module failed: one of the following is required: hwclock, name
+Origin: <WORK>/playbook.yml:16:7
+
+14     FAKE_TDC_LOG: "{{ work }}/tdclog"
+15   tasks:
+16     - name: missing both arguments
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "one of the following is required: hwclock, name"}
+...ignoring
+
+TASK [invalid hwclock] *********************************************************
+[ERROR]: Task failed: Module failed: value of hwclock must be one of: local, UTC, got: bogus
+Origin: <WORK>/playbook.yml:19:7
+
+17       community.general.timezone: {}
+18       ignore_errors: true
+19     - name: invalid hwclock
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of hwclock must be one of: local, UTC, got: bogus"}
+...ignoring
+
+TASK [unsupported parameter] ***************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.timezone) module: extra. Supported parameters include: hwclock, name (rtc).
+Origin: <WORK>/playbook.yml:22:7
+
+20       community.general.timezone: {hwclock: bogus}
+21       ignore_errors: true
+22     - name: unsupported parameter
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.timezone) module: extra. Supported parameters include: hwclock, name (rtc)."}
+...ignoring
+
+TASK [alias rtc overwrites hwclock and warns] **********************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "ALIAS {\"changed\": true, \"failed\": false, \"warnings\": [\"Both option hwclock and its alias rtc are set.\"], \"diff\": {\"before\": {\"hwclock\": \"UTC\"}, \"after\": {\"hwclock\": \"local\"}}}"
+}
+
+TASK [explicit null hwclock is an invalid choice] ******************************
+[ERROR]: Task failed: Module failed: value of hwclock must be one of: local, UTC, got: None
+Origin: <WORK>/playbook.yml:32:7
+
+30     - debug: {msg: "ALIAS {{ alias_both | to_json }}"}
+31
+32     - name: explicit null hwclock is an invalid choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of hwclock must be one of: local, UTC, got: None"}
+...ignoring
+
+TASK [explicit null name is skipped] *******************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "NULLNAME {\"changed\": false, \"failed\": false, \"diff\": {\"before\": {\"hwclock\": \"UTC\"}, \"after\": {\"hwclock\": \"UTC\"}}}"
+}
+
+TASK [check mode both keys shows spec order] ***********************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "BOTH {\"changed\": true, \"failed\": false, \"diff\": {\"before\": {\"hwclock\": \"UTC\", \"name\": \"America/New_York\"}, \"after\": {\"hwclock\": \"local\", \"name\": \"Etc/UTC\"}}}"
+}
+
+TASK [change name] *************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "R1 {\"changed\": true, \"failed\": false, \"msg\": \"executed `<WORK>/fakebin/timedatectl set-timezone Etc/UTC`\", \"diff\": {\"before\": {\"name\": \"America/New_York\"}, \"after\": {\"name\": \"Etc/UTC\"}}}"
+}
+
+TASK [change name idempotent] **************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "R2 {\"changed\": false, \"failed\": false, \"diff\": {\"before\": {\"name\": \"Etc/UTC\"}, \"after\": {\"name\": \"Etc/UTC\"}}}"
+}
+
+TASK [change both keys] ********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "R3 {\"changed\": true, \"failed\": false, \"msg\": \"executed `<WORK>/fakebin/timedatectl set-local-rtc yes`\", \"diff\": {\"before\": {\"hwclock\": \"UTC\", \"name\": \"Etc/UTC\"}, \"after\": {\"hwclock\": \"local\", \"name\": \"Etc/UTC\"}}}"
+}
+
+TASK [change both keys in reverse task order] **********************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "R4 {\"changed\": true, \"failed\": false, \"msg\": \"executed `<WORK>/fakebin/timedatectl set-local-rtc no`\\nexecuted `<WORK>/fakebin/timedatectl set-timezone America/New_York`\", \"diff\": {\"before\": {\"hwclock\": \"local\", \"name\": \"Etc/UTC\"}, \"after\": {\"hwclock\": \"UTC\", \"name\": \"America/New_York\"}}}"
+}
+
+TASK [set command failure shape] ***********************************************
+[ERROR]: Task failed: Module failed: set boom
+Origin: <WORK>/playbook.yml:65:7
+
+63     - debug: {msg: "R4 {{ r4 | to_json }}"}
+64
+65     - name: set command failure shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/timedatectl set-timezone Etc/UTC", "msg": "set boom", "rc": 1, "stderr": "set boom\n", "stderr_lines": ["set boom"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [still not desired state abort shape] *************************************
+[ERROR]: Task failed: Module failed: Error message:
+still not desired state, though changes have made - planned: {'name': 'Etc/UTC'}, after: {'name': 'America/New_York'}
+Other message(s):
+executed `<WORK>/fakebin/timedatectl set-timezone Etc/UTC`
+Origin: <WORK>/playbook.yml:72:7
+
+70       ignore_errors: true
+71
+72     - name: still not desired state abort shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error message:\nstill not desired state, though changes have made - planned: {'name': 'Etc/UTC'}, after: {'name': 'America/New_York'}\nOther message(s):\nexecuted `<WORK>/fakebin/timedatectl set-timezone Etc/UTC`"}
+...ignoring
+
+TASK [status command failure shape] ********************************************
+[ERROR]: Task failed: Module failed: status boom
+Origin: <WORK>/playbook.yml:78:7
+
+76       ignore_errors: true
+77
+78     - name: status command failure shape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/timedatectl status", "msg": "status boom", "rc": 1, "stderr": "status boom\n", "stderr_lines": ["status boom"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [unparseable status crashes like Python] **********************************
+[ERROR]: Task failed: Module failed: 'NoneType' object has no attribute 'group'
+Origin: <WORK>/playbook.yml:85:7
+
+83       ignore_errors: true
+84
+85     - name: unparseable status crashes like Python
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'NoneType' object has no attribute 'group'"}
+...ignoring
+
+TASK [invalid zone fails before helper lookup] *********************************
+[ERROR]: Task failed: Module failed: Error message:
+given timezone "Krikri/NoSuchZone" is not available
+Origin: <WORK>/playbook.yml:91:7
+
+89       ignore_errors: true
+90
+91     - name: invalid zone fails before helper lookup
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error message:\ngiven timezone \"Krikri/NoSuchZone\" is not available"}
+...ignoring
+
+TASK [nosystemd missing cp] ****************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "cp" in paths: <WORK>/empty:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:98:7
+
+96       ignore_errors: true
+97
+98     - name: nosystemd missing cp
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"cp\" in paths: <WORK>/empty:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [nosystemd missing ln after cp and hwclock] *******************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "ln" in paths: <WORK>/cp_hw_no_ln:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:105:7
+
+103       ignore_errors: true
+104
+105     - name: nosystemd missing ln after cp and hwclock
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"ln\" in paths: <WORK>/cp_hw_no_ln:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [show timedatectl invocations] ********************************************
+ok: [localhost] => {
+    "msg": "\nstatus\n\nstatus\n\nstatus\n\nstatus\nset-timezone Etc/UTC\nstatus\n\nstatus\nstatus\n\nstatus\nset-local-rtc yes\nstatus\n\nstatus\nset-local-rtc no\nset-timezone America/New_York\nstatus\n\nstatus\nset-timezone Etc/UTC\n\nstatus\nset-timezone Etc/UTC\nstatus\n\nstatus\n\nstatus"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=26   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=11  
+
+[WARNING]: Both option hwclock and its alias rtc are set.

@@ -1,0 +1,122 @@
+---
+# Issue #3136: community.general.dconf byte-for-byte audit against
+# ansible-core 2.21.6 + community.general 12.5.0. Every task drives the
+# module against the case's fake dconf / D-Bus helpers so the real dconf
+# database is never read or written; the value coercion, GVariant equality
+# (GLib Variant.parse semantics), required_if key-presence and failure
+# shapes are what diverged.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    work: "{{ playbook_dir }}"
+  environment:
+    PATH: "{{ work }}/fakebin:/usr/bin:/bin"
+    FAKE_DCONF_STATE_DIR: "{{ work }}/state"
+    FAKE_DCONF_LOG: "{{ work }}/dconflog"
+  tasks:
+    - name: present with explicit null value is accepted
+      community.general.dconf: {key: /eq_null, value: null}
+      register: pn
+    - debug: {msg: "PN {{ pn | to_json }}"}
+
+    - name: null value on an existing key crashes like GLib
+      community.general.dconf: {key: /hasval, value: null}
+      check_mode: true
+      ignore_errors: true
+      register: ne
+    - debug: {msg: "NE {{ ne | to_json }}"}
+
+    - name: write boolean false
+      community.general.dconf: {key: /w_false, value: false}
+    - name: write integer
+      community.general.dconf: {key: /w_int, value: 0}
+    - name: write float
+      community.general.dconf: {key: /w_float, value: 1.5}
+    - name: write string list
+      community.general.dconf: {key: /w_ls, value: ['a', 'b']}
+    - name: write mixed list
+      community.general.dconf: {key: /w_lm, value: ['a', 1, true]}
+    - name: write dict
+      community.general.dconf: {key: /w_dict, value: {a: 1}}
+
+    - name: GVariant equality checks
+      community.general.dconf:
+        key: "{{ item.key }}"
+        value: "{{ item.value }}"
+      loop:
+        - { key: /eq_bool, value: "true" }
+        - { key: /eq_boolkw, value: "true" }
+        - { key: /eq_int5, value: "5" }
+        - { key: /eq_u5, value: "5" }
+        - { key: /eq_u5, value: "int32 5" }
+        - { key: /eq_dbl, value: "1.50" }
+        - { key: /eq_dbl, value: "1" }
+        - { key: /eq_sci, value: "1000.0" }
+        - { key: /eq_dot5, value: ".5" }
+        - { key: /eq_strhi, value: "'hi'" }
+        - { key: /eq_strhi, value: '"hi"' }
+        - { key: /eq_strhi, value: "hi" }
+        - { key: /eq_uni, value: "'café'" }
+        - { key: /eq_emptyarr, value: "@as []" }
+        - { key: /eq_oct, value: "8" }
+        - { key: /eq_hex, value: "16" }
+        - { key: /eq_plus, value: "+5" }
+        - { key: /eq_arr, value: "[1,2]" }
+        - { key: /eq_arrorder, value: "[2,1]" }
+        - { key: /eq_arrdouble, value: "[1, 2]" }
+        - { key: /eq_dict, value: "{'a':1,'b':2}" }
+        - { key: /eq_dictorder, value: "{'b': 2, 'a': 1}" }
+        - { key: /eq_nested, value: "[('a',1),('b',2)]" }
+        - { key: /eq_big, value: "uint32 4294967295" }
+        - { key: /eq_trailing, value: "[1, 2,]" }
+      check_mode: true
+      register: eq
+    - debug: {msg: "EQ {{ eq.results | map(attribute='changed') | list | to_json }}"}
+
+    - name: read a set value
+      community.general.dconf: {key: /eq_bool, state: read}
+      register: rv
+    - debug: {msg: "READ {{ rv | to_json }}"}
+    - name: read an unset value
+      community.general.dconf: {key: /never_set, state: read}
+      register: ru
+    - debug: {msg: "READUNSET {{ ru | to_json }}"}
+
+    - name: read failure shape
+      community.general.dconf: {key: /rf, state: read}
+      environment:
+        FAKE_DCONF_READ_RC: "1"
+        FAKE_DCONF_READ_ERR: "read boom\n"
+      ignore_errors: true
+      register: rf
+    - debug: {msg: "RF {{ rf | to_json }}"}
+    - name: write failure shape
+      community.general.dconf: {key: /wf, value: "v"}
+      environment:
+        FAKE_DCONF_WRITE_RC: "1"
+        FAKE_DCONF_WRITE_ERR: "write boom\n"
+      ignore_errors: true
+      register: wf
+    - debug: {msg: "WF {{ wf | to_json }}"}
+    - name: reset failure shape
+      community.general.dconf: {key: /eq_bool, state: absent}
+      environment:
+        FAKE_DCONF_RESET_RC: "1"
+        FAKE_DCONF_RESET_ERR: "reset boom\n"
+      ignore_errors: true
+    - name: dbus-run-session internal error
+      community.general.dconf: {key: /wf2, value: "v"}
+      environment:
+        FAKE_DBUS_SEND_RC: "1"
+        FAKE_DBUS_RUN_RC: "127"
+        FAKE_DBUS_RUN_ERR: "no bus\n"
+      ignore_errors: true
+    - name: missing dconf binary
+      community.general.dconf: {key: /x, state: read}
+      environment:
+        PATH: "{{ work }}/empty"
+      ignore_errors: true
+
+    - name: show dconf invocations
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', work ~ '/dconflog') }}"
