@@ -1,0 +1,787 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create default scheme] ***************************************************
+changed: [localhost]
+
+TASK [read create] *************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "A1={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/create and added johndoe\"} KEYS=['changed', 'failed', 'msg'] C=johndoe:$apr1"
+}
+
+TASK [create again] ************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "A2={\"changed\": false, \"failed\": false, \"msg\": \"johndoe already present\"}"
+}
+
+TASK [create plaintext exact] **************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "B1={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/plainnew and added alice\"} FILE=\"alice:secret\\n\""
+}
+
+TASK [plaintext idempotent] ****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "B2={\"changed\": false, \"failed\": false, \"msg\": \"alice already present\"}"
+}
+
+TASK [plaintext update] ********************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "B3={\"changed\": true, \"failed\": false, \"msg\": \"Add/update alice\"} FILE=\"alice:changed\\n\""
+}
+
+TASK [plaintext remove] ********************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "B4={\"changed\": true, \"failed\": false, \"msg\": \"Remove alice\"} FILE=\"\""
+}
+
+TASK [absent missing path] *****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "B5={\"changed\": false, \"failed\": false, \"warnings\": [\"<WORK>/pw/nofile does not exist\"], \"msg\": \"ghost not present\"} KEYS=['changed', 'failed', 'warnings', 'msg']"
+}
+
+TASK [absent user not in existing file] ****************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "B6={\"changed\": false, \"failed\": false, \"msg\": \"ghost not present\"}"
+}
+
+TASK [absent existing user] ****************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "B7={\"changed\": true, \"failed\": false, \"msg\": \"Remove alice\"} FILE=\"bob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\n\""
+}
+
+TASK [check mode new file] *****************************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "C1={\"changed\": true, \"failed\": false, \"msg\": \"Create <WORK>/pw/sub/newfile\"} DIR=False"
+}
+
+TASK [create with missing parent] **********************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "C2={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/sub/deep/newfile and added alice\"} FILE=\"alice:pw2\\n\""
+}
+
+TASK [bare relative path] ******************************************************
+[ERROR]: Task failed: Module failed: [Errno 2] No such file or directory: ''
+Origin: <WORK>/playbook.yml:78:7
+
+76     - debug: {msg: "C2={{ c2 | to_json }} FILE={{ (fc2.content | b64decode) | to_json }}"}
+77
+78     - name: bare relative path
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 2] No such file or directory: ''"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "C3={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 2] No such file or directory: ''\"}"
+}
+
+TASK [create false missing] ****************************************************
+[ERROR]: Task failed: Module failed: Destination <WORK>/pw/missing-create-false does not exist
+Origin: <WORK>/playbook.yml:84:7
+
+82     - debug: {msg: "C3={{ c3 | to_json }}"}
+83
+84     - name: create false missing
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Destination <WORK>/pw/missing-create-false does not exist"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "C4={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Destination <WORK>/pw/missing-create-false does not exist\"}"
+}
+
+TASK [directory path present] **************************************************
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/pw/dirpath'
+Origin: <WORK>/playbook.yml:90:7
+
+88     - debug: {msg: "C4={{ c4 | to_json }}"}
+89
+90     - name: directory path present
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 21] Is a directory: '<WORK>/pw/dirpath'"}
+...ignoring
+
+TASK [directory path absent] ***************************************************
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/pw/dirpath'
+Origin: <WORK>/playbook.yml:94:7
+
+92       ignore_errors: true
+93       register: c5
+94     - name: directory path absent
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 21] Is a directory: '<WORK>/pw/dirpath'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "C5={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 21] Is a directory: '<WORK>/pw/dirpath'\"} C6={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 21] Is a directory: '<WORK>/pw/dirpath'\"}"
+}
+
+TASK [malformed line present] **************************************************
+[ERROR]: Task failed: Module failed: malformed htpasswd file (error reading line 1)
+Origin: <WORK>/playbook.yml:100:7
+
+ 98     - debug: {msg: "C5={{ c5 | to_json }} C6={{ c6 | to_json }}"}
+ 99
+100     - name: malformed line present
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "malformed htpasswd file (error reading line 1)"}
+...ignoring
+
+TASK [malformed line absent] ***************************************************
+[ERROR]: Task failed: Module failed: malformed htpasswd file (error reading line 1)
+Origin: <WORK>/playbook.yml:104:7
+
+102       ignore_errors: true
+103       register: d1
+104     - name: malformed line absent
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "malformed htpasswd file (error reading line 1)"}
+...ignoring
+
+TASK [extra colon present] *****************************************************
+[ERROR]: Task failed: Module failed: malformed htpasswd file (error reading line 1)
+Origin: <WORK>/playbook.yml:108:7
+
+106       ignore_errors: true
+107       register: d2
+108     - name: extra colon present
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "malformed htpasswd file (error reading line 1)"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "D1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"malformed htpasswd file (error reading line 1)\"} D2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"malformed htpasswd file (error reading line 1)\"} D3={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"malformed htpasswd file (error reading line 1)\"}"
+}
+
+TASK [blank lines present idempotent] ******************************************
+ok: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "E1={\"changed\": false, \"failed\": false, \"msg\": \"bob already present\"} FILE=\"# c\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\n\""
+}
+
+TASK [blank lines check mode present] ******************************************
+ok: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "E2={\"changed\": false, \"failed\": false, \"msg\": \"bob already present\"} FILE=\"# c\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\n\""
+}
+
+TASK [blank lines check mode absent] *******************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "E3={\"changed\": true, \"failed\": false, \"msg\": \"Remove bob\"}"
+}
+
+TASK [comments add user] *******************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "F1={\"changed\": true, \"failed\": false, \"msg\": \"Add/update carol\"} FILE=\"# comment\\n alice:$apr1$abcdefgh$h9FWgUz3n9YxylKLlR5SQ/\\n# trailing\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\ncarol:pw2\\n\""
+}
+
+TASK [comments update leading-space user not matched] **************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "F2={\"changed\": true, \"failed\": false, \"msg\": \"Add/update alice\"} FILE=\"# comment\\n alice:$apr1$abcdefgh$h9FWgUz3n9YxylKLlR5SQ/\\n# trailing\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\ncarol:pw2\\nalice:new\\n\""
+}
+
+TASK [duplicate remove first] **************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "F3={\"changed\": true, \"failed\": false, \"msg\": \"Remove alice\"} FILE=\"alice:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\n\""
+}
+
+TASK [crlf update write normalizes] ********************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "F4={\"changed\": true, \"failed\": false, \"msg\": \"Add/update alice\"} FILE=\"alice:new\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\n\""
+}
+
+TASK [plaintext fixed existing idempotent] *************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "G1={\"changed\": false, \"failed\": false, \"msg\": \"alice already present\"}"
+}
+
+TASK [ldap sha1 fixed existing idempotent] *************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "G2={\"changed\": false, \"failed\": false, \"msg\": \"bob already present\"}"
+}
+
+TASK [apr fixed existing idempotent] *******************************************
+ok: [localhost]
+
+TASK [md5 fixed existing idempotent] *******************************************
+ok: [localhost]
+
+TASK [sha256 fixed existing idempotent] ****************************************
+ok: [localhost]
+
+TASK [sha512 fixed existing idempotent] ****************************************
+ok: [localhost]
+
+TASK [des fixed existing idempotent] *******************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "G3={\"changed\": false, \"failed\": false, \"msg\": \"alice already present\"} G4={\"changed\": false, \"failed\": false, \"msg\": \"alice already present\"} G5={\"changed\": false, \"failed\": false, \"msg\": \"alice already present\"} G6={\"changed\": false, \"failed\": false, \"msg\": \"alice already present\"} G7={\"changed\": false, \"failed\": false, \"msg\": \"alice already present\"}"
+}
+
+TASK [malformed hash apr verify] ***********************************************
+[ERROR]: Task failed: Module failed: expected apr_md5_crypt hash, got apr_md5_crypt config string instead
+Origin: <WORK>/playbook.yml:190:7
+
+188     - debug: {msg: "G3={{ g3 | to_json }} G4={{ g4 | to_json }} G5={{ g5 | to_json }} G6={{ g6 | to_json }} G7={{...
+189
+190     - name: malformed hash apr verify
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "expected apr_md5_crypt hash, got apr_md5_crypt config string instead"}
+...ignoring
+
+TASK [malformed hash bcrypt verify] ********************************************
+[ERROR]: Task failed: Module failed: salt too small (bcrypt requires exactly 22 chars)
+Origin: <WORK>/playbook.yml:194:7
+
+192       ignore_errors: true
+193       register: h1
+194     - name: malformed hash bcrypt verify
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "salt too small (bcrypt requires exactly 22 chars)"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "H1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"expected apr_md5_crypt hash, got apr_md5_crypt config string instead\"} H2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"salt too small (bcrypt requires exactly 22 chars)\"}"
+}
+
+TASK [alias path dest warning] *************************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "I1={\"changed\": true, \"failed\": false, \"warnings\": [\"Both option path and its alias dest are set.\"], \"msg\": \"Created <WORK>/pw/alias-dest and added alice\"} ALIAS=False FILE=\"alice:pw2\\n\""
+}
+
+TASK [alias dest only] *********************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "I2={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/destonly and added alice\"} FILE=\"alice:pw2\\n\""
+}
+
+TASK [alias crypt scheme warning and alias wins] *******************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "I3={\"changed\": true, \"failed\": false, \"warnings\": [\"Both option hash_scheme and its alias crypt_scheme are set.\"], \"msg\": \"Created <WORK>/pw/alias-scheme and added alice\"} FILE=\"alice:{SHA}8Wyi36Noi/CMek4hVErxW9WYy3A=\\n\""
+}
+
+TASK [unknown scheme present] **************************************************
+[ERROR]: Task failed: Module failed: "no crypt handler found for algorithm: 'nosuchscheme'"
+Origin: <WORK>/playbook.yml:223:7
+
+221     - debug: {msg: "I3={{ i3 | to_json }} FILE={{ (fi3.content | b64decode) | to_json }}"}
+222
+223     - name: unknown scheme present
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "\"no crypt handler found for algorithm: 'nosuchscheme'\""}
+...ignoring
+
+TASK [unknown scheme absent] ***************************************************
+ok: [localhost]
+
+TASK [uppercase scheme] ********************************************************
+[ERROR]: Task failed: Module failed: "multiple handlers with same name: 'apr_md5_crypt'"
+Origin: <WORK>/playbook.yml:230:7
+
+228       community.general.htpasswd: {path: "{{ pw }}/unknown-scheme", name: alice, state: absent, hash_scheme: nosu...
+229       register: j2
+230     - name: uppercase scheme
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "\"multiple handlers with same name: 'apr_md5_crypt'\""}
+...ignoring
+
+TASK [null scheme] *************************************************************
+[ERROR]: Task failed: Module failed: "no crypt handler found for algorithm: ''"
+Origin: <WORK>/playbook.yml:234:7
+
+232       ignore_errors: true
+233       register: j3
+234     - name: null scheme
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "\"no crypt handler found for algorithm: ''\""}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "J1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"\\\"no crypt handler found for algorithm: 'nosuchscheme'\\\"\"} J2={\"changed\": false, \"failed\": false, \"warnings\": [\"<WORK>/pw/unknown-scheme does not exist\"], \"msg\": \"alice not present\"} J3={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"\\\"multiple handlers with same name: 'apr_md5_crypt'\\\"\"} J4={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"\\\"no crypt handler found for algorithm: ''\\\"\"}"
+}
+
+TASK [unknown scheme missing create false order] *******************************
+[ERROR]: Task failed: Module failed: "no crypt handler found for algorithm: 'nosuchscheme'"
+Origin: <WORK>/playbook.yml:240:7
+
+238     - debug: {msg: "J1={{ j1 | to_json }} J2={{ j2 | to_json }} J3={{ j3 | to_json }} J4={{ j4 | to_json }}"}
+239
+240     - name: unknown scheme missing create false order
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "\"no crypt handler found for algorithm: 'nosuchscheme'\""}
+...ignoring
+
+TASK [check mode missing file no password] *************************************
+changed: [localhost]
+
+TASK [check mode existing missing user no password] ****************************
+changed: [localhost]
+
+TASK [existing missing user no password non-check] *****************************
+[ERROR]: Task failed: Module failed: secret must be unicode or bytes, not None
+Origin: <WORK>/playbook.yml:252:7
+
+250       check_mode: true
+251       register: k3
+252     - name: existing missing user no password non-check
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "secret must be unicode or bytes, not None"}
+...ignoring
+
+TASK [check mode existing user no password] ************************************
+[ERROR]: Task failed: Module failed: secret must be unicode or bytes, not None
+Origin: <WORK>/playbook.yml:256:7
+
+254       ignore_errors: true
+255       register: k4
+256     - name: check mode existing user no password
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "secret must be unicode or bytes, not None"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "K1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"\\\"no crypt handler found for algorithm: 'nosuchscheme'\\\"\"} K2={\"changed\": true, \"failed\": false, \"msg\": \"Create <WORK>/pw/nopass-chk\"} K3={\"changed\": true, \"failed\": false, \"msg\": \"Add/update newuser\"} K4={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"secret must be unicode or bytes, not None\"} K5={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"secret must be unicode or bytes, not None\"}"
+}
+
+TASK [mode on create] **********************************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "L1={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/modenew and added alice and ownership, perms or SE linux context changed\"} MODE=0600"
+}
+
+TASK [mode rerun same] *********************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "L2={\"changed\": false, \"failed\": false, \"msg\": \"alice already present\"}"
+}
+
+TASK [mode rerun drift] ********************************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "L3={\"changed\": true, \"failed\": false, \"msg\": \"alice already presentownership, perms or SE linux context changed\"} MODE=0640"
+}
+
+TASK [mode check mode drift] ***************************************************
+changed: [localhost]
+
+TASK [check mode drift mode 0600] **********************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "L4={\"changed\": true, \"failed\": false, \"msg\": \"alice already presentownership, perms or SE linux context changed\"} MODE=0644"
+}
+
+TASK [check mode missing file with mode] ***************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "L5={\"changed\": true, \"failed\": false, \"msg\": \"Create <WORK>/pw/chk-missing-mode and ownership, perms or SE linux context changed\"}"
+}
+
+TASK [invalid username colon] **************************************************
+[ERROR]: Task failed: Module failed: user contains invalid characters: b'a:b'
+Origin: <WORK>/playbook.yml:298:7
+
+296     - debug: {msg: "L5={{ l5 | to_json }}"}
+297
+298     - name: invalid username colon
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "user contains invalid characters: b'a:b'"}
+...ignoring
+
+TASK [invalid username newline] ************************************************
+[ERROR]: Task failed: Module failed: user contains invalid characters: b'a\nb'
+Origin: <WORK>/playbook.yml:302:7
+
+300       ignore_errors: true
+301       register: n1
+302     - name: invalid username newline
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "user contains invalid characters: b'a\\nb'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "N1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"user contains invalid characters: b'a:b'\"} N2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"user contains invalid characters: b'a\\\\nb'\"}"
+}
+
+TASK [missing required path name] **********************************************
+[ERROR]: Task failed: Module failed: missing required arguments: path
+Origin: <WORK>/playbook.yml:308:7
+
+306     - debug: {msg: "N1={{ n1 | to_json }} N2={{ n2 | to_json }}"}
+307
+308     - name: missing required path name
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: path"}
+...ignoring
+
+TASK [unsupported param] *******************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.htpasswd) module: bogus. Supported parameters include: attributes, create, group, hash_scheme, mode, name, owner, password, path, selevel, serole, setype, seuser, state, unsafe_writes (attr, crypt_scheme, dest, destfile, username).
+Origin: <WORK>/playbook.yml:312:7
+
+310       ignore_errors: true
+311       register: o1
+312     - name: unsupported param
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.htpasswd) module: bogus. Supported parameters include: attributes, create, group, hash_scheme, mode, name, owner, password, path, selevel, serole, setype, seuser, state, unsafe_writes (attr, crypt_scheme, dest, destfile, username)."}
+...ignoring
+
+TASK [bogus state] *************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: present, absent, got: bogus
+Origin: <WORK>/playbook.yml:316:7
+
+314       ignore_errors: true
+315       register: o2
+316     - name: bogus state
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: present, absent, got: bogus"}
+...ignoring
+
+TASK [bogus create bool] *******************************************************
+[ERROR]: Task failed: Module failed: argument 'create' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:320:7
+
+318       ignore_errors: true
+319       register: o3
+320     - name: bogus create bool
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'create' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "O1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: path\"} O2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (community.general.htpasswd) module: bogus. Supported parameters include: attributes, create, group, hash_scheme, mode, name, owner, password, path, selevel, serole, setype, seuser, state, unsafe_writes (attr, crypt_scheme, dest, destfile, username).\"} O3={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: present, absent, got: bogus\"} O4={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'create' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [path tilde and env expansion] ********************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "P1={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/home/tildeht and added alice\"} EXISTS=True MSG=Created <WORK>/home/tildeht and added alice"
+}
+
+TASK [fresh blank check present existing user] *********************************
+ok: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [fresh blank check present new user] **************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [fresh blank check absent existing user] **********************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [fresh blank absent strips and removes] ***********************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q1={\"changed\": false, \"failed\": false, \"msg\": \"bob already present\"} FQ1=\"\\n# c\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\n\\n\" Q2={\"changed\": true, \"failed\": false, \"msg\": \"Add/update bob\"} FQ2=\"\\n# c\\n\\n\" Q3={\"changed\": true, \"failed\": false, \"msg\": \"Remove bob\"} FQ3=\"\\n# c\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\n\\n\" Q4={\"changed\": true, \"failed\": false, \"msg\": \"Remove alice\"} FQ4=\"# c\\nbob:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=\\n\""
+}
+
+TASK [invalid utf8 present] ****************************************************
+[ERROR]: Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte
+Origin: <WORK>/playbook.yml:358:7
+
+356     - debug: {msg: "Q1={{ q1 | to_json }} FQ1={{ (fq1.content | b64decode) | to_json }} Q2={{ q2 | to_json }} FQ2...
+357
+358     - name: invalid utf8 present
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte"}
+...ignoring
+
+TASK [invalid utf8 absent] *****************************************************
+[ERROR]: Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte
+Origin: <WORK>/playbook.yml:362:7
+
+360       ignore_errors: true
+361       register: q5
+362     - name: invalid utf8 absent
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q5={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte\"} Q6={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 4: invalid start byte\"}"
+}
+
+TASK [no_log masking on failure] ***********************************************
+[ERROR]: Task failed: Module failed: Destination <WORK>/pw/********-file does not exist
+Origin: <WORK>/playbook.yml:368:7
+
+366     - debug: {msg: "Q5={{ q5 | to_json }} Q6={{ q6 | to_json }}"}
+367
+368     - name: no_log masking on failure
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Destination <WORK>/pw/********-file does not exist"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q7={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Destination <WORK>/pw/********-file does not exist\"}"
+}
+
+TASK [bcrypt create] ***********************************************************
+changed: [localhost]
+
+TASK [bcrypt rerun] ************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q8={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/bcryptnew and added bob\"} Q9={\"changed\": false, \"failed\": false, \"msg\": \"bob already present\"}"
+}
+
+TASK [null attrs skipped] ******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q10={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/nullattrs and added bob\"}"
+}
+
+TASK [symbolic mode create] ****************************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q11={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/symmode and added bob and ownership, perms or SE linux context changed\"} MODE=0644"
+}
+
+TASK [env expansion path] ******************************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q12={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/pw/envfile and added bob\"} EXISTS=True"
+}
+
+TASK [absent missing path with mode no attrs applied] **************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q13={\"changed\": false, \"failed\": false, \"warnings\": [\"<WORK>/pw/never-there does not exist\"], \"msg\": \"bob not present\"}"
+}
+
+TASK [check mode missing with attributes] **************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q14={\"changed\": true, \"failed\": false, \"msg\": \"Create <WORK>/pw/chk-attr-missing and ownership, perms or SE linux context changed\"}"
+}
+
+TASK [short password collision plaintext] **************************************
+changed: [localhost]
+
+TASK [short password collision rerun] ******************************************
+[ERROR]: Task failed: Module failed: expected des_crypt hash, got des_crypt config string instead
+Origin: <WORK>/playbook.yml:416:7
+
+414       community.general.htpasswd: {path: "{{ pw }}/shortpw", name: bob, password: pw, hash_scheme: plaintext}
+415       register: q15
+416     - name: short password collision rerun
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "expected des_crypt hash, got des_crypt config string instead"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Q15={\"changed\": true, \"failed\": false, \"msg\": \"Created <WORK>/********/short******** and added bob\"} Q16={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"expected des_crypt hash, got des_crypt config string instead\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=151  changed=32   unreachable=0    failed=0    skipped=0    rescued=0    ignored=25  
+
+[WARNING]: <WORK>/pw/nofile does not exist
+[WARNING]: Both option path and its alias dest are set.
+[WARNING]: Both option hash_scheme and its alias crypt_scheme are set.
+[WARNING]: <WORK>/pw/unknown-scheme does not exist
+[WARNING]: <WORK>/pw/never-there does not exist

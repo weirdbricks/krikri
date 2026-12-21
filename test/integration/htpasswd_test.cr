@@ -96,13 +96,15 @@ describe "htpasswd plugin" do
     result["failed"].as_bool.must_equal(true)
   end
 
-  it "fails with a clear message for an unsupported crypt_scheme" do
-    path = PluginSpecHelper.tmp_path("htpasswd-bad-scheme")
+  it "hashes with bcrypt through passlib" do
+    path = PluginSpecHelper.tmp_path("htpasswd-bcrypt")
+    File.delete(path) if File.exists?(path)
 
     result = PluginSpecHelper.run("htpasswd", {"path" => path, "name" => "johndoe", "password" => "x", "crypt_scheme" => "bcrypt"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_include("crypt_scheme")
+    result["failed"]?.try(&.as_bool).must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).starts_with?("johndoe:$2b$").must_equal(true)
   end
 
   # Regression spec for the ad-hoc CLI sweep (2026-09-13): the first (create)
@@ -260,7 +262,7 @@ describe "htpasswd plugin" do
     File.delete(path) if File.exists?(path)
 
     result = PluginSpecHelper.run("htpasswd", {
-      "path" => path, "name" => "johndoe", "password" => "x", "create" => "false",
+      "path" => path, "name" => "johndoe", "password" => "pwsecret", "create" => "false",
     })
 
     result["msg"].as_s.must_equal("Destination #{path} does not exist")
@@ -306,7 +308,8 @@ describe "htpasswd plugin" do
     result["changed"].as_bool.must_equal(true)
     hash = File.read(path).strip.split(":")[1]
     hash.starts_with?("$6$").must_equal(true)
-    salt = hash["$6$".size..].split("$").first
+    parts = hash.split("$")
+    salt = parts[2].starts_with?("rounds=") ? parts[3] : parts[2]
     salt.size.must_equal(16)
     salt.each_char.all? { |char| "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".includes?(char) }.must_equal(true)
   end
@@ -321,11 +324,73 @@ describe "htpasswd plugin" do
       PluginSpecHelper.run("htpasswd", {
         "path" => path, "name" => "johndoe", "password" => "pw", "hash_scheme" => "sha512_crypt",
       })
-      salt = File.read(path).strip.split(":")[1]["$6$".size..].split("$").first
+      parts = File.read(path).strip.split(":")[1].split("$")
+      salt = parts[2].starts_with?("rounds=") ? parts[3] : parts[2]
       File.delete(path)
       salt
     end
 
     (salts[0] != salts[1]).must_equal(true)
+  end
+
+  it "preserves comments, duplicate lines and order when rewriting" do
+    path = PluginSpecHelper.tmp_path("htpasswd-preserve")
+    File.write(path, "# comment\nalice:old\nalice:dup\n# trailing\n")
+
+    result = PluginSpecHelper.run("htpasswd", {"path" => path, "name" => "bob", "password" => "pw", "hash_scheme" => "plaintext"})
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("# comment\nalice:old\nalice:dup\n# trailing\nbob:pw\n")
+  end
+
+  it "fails malformed files like passlib's parser" do
+    path = PluginSpecHelper.tmp_path("htpasswd-malformed")
+    File.write(path, "a:b:c\n")
+
+    result = PluginSpecHelper.run("htpasswd", {"path" => path, "name" => "alice", "password" => "pw"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("malformed htpasswd file (error reading line 1)")
+  end
+
+  it "warns and reports <user> not present when removing from a missing path" do
+    path = PluginSpecHelper.tmp_path("htpasswd-absent-missing")
+    File.delete(path) if File.exists?(path)
+
+    result = PluginSpecHelper.run("htpasswd", {"path" => path, "name" => "ghost", "state" => "absent"})
+
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("ghost not present")
+    result["warnings"].as_a.map(&.as_s).must_equal(["#{path} does not exist"])
+  end
+
+  it "strips blank lines without reporting changed, and keeps them untouched in check mode" do
+    path = PluginSpecHelper.tmp_path("htpasswd-blank")
+    File.write(path, "# c\n\nalice:secret\n\n")
+
+    result = PluginSpecHelper.run("htpasswd", {"path" => path, "name" => "alice", "password" => "secret", "hash_scheme" => "plaintext"})
+
+    result["changed"].as_bool.must_equal(false)
+    File.read(path).must_equal("# c\nalice:secret\n")
+
+    check_path = PluginSpecHelper.tmp_path("htpasswd-blank-check")
+    File.write(check_path, "# c\n\nalice:secret\n\n")
+
+    checked = PluginSpecHelper.run("htpasswd", {"path" => check_path, "name" => "bob", "password" => "pw", "hash_scheme" => "plaintext", "_ansible_check_mode" => "true"})
+
+    checked["changed"].as_bool.must_equal(true)
+    checked["msg"].as_s.must_equal("Add/update bob")
+    File.read(check_path).must_equal("# c\n\nalice:secret\n\n")
+  end
+
+  it "hashes and verifies des_crypt through passlib" do
+    path = PluginSpecHelper.tmp_path("htpasswd-des")
+    File.delete(path) if File.exists?(path)
+
+    created = PluginSpecHelper.run("htpasswd", {"path" => path, "name" => "alice", "password" => "secret", "hash_scheme" => "des_crypt"})
+    created["changed"].as_bool.must_equal(true)
+    again = PluginSpecHelper.run("htpasswd", {"path" => path, "name" => "alice", "password" => "secret", "hash_scheme" => "des_crypt"})
+    again["changed"].as_bool.must_equal(false)
+    again["msg"].as_s.must_equal("alice already present")
   end
 end

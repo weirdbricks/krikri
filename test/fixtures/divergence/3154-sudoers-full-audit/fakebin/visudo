@@ -1,0 +1,6 @@
+#!/bin/sh
+data=$(cat)
+printf 'FAKEVISUDO-OUT:%s\n' "$data"
+printf 'FAKEVISUDO-ERR line\n' >&2
+case "$data" in *"forbidden"*) exit 1;; esac
+exit 0

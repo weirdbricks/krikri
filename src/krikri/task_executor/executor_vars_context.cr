@@ -5162,7 +5162,8 @@ module Krikri
         # list-result path already rides a NON_STRING marker; mark the
         # string-result path as a scalar so the plugin can tell the two
         # apart instead of JSON-parsing a rendered string.
-        ini_values_param = (module_name == "community.general.ini_file" || module_name == "ini_file") && key == "values"
+        ini_values_param = ((module_name == "community.general.ini_file" || module_name == "ini_file") && key == "values") ||
+                           ((module_name == "community.general.sudoers" || module_name == "sudoers") && key == "commands")
         begin
           # fail's `msg:` keeps a literal list/dict so the action can put it
           # into result['msg'] verbatim (see parse_module_params's fail

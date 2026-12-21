@@ -107,11 +107,22 @@ describe "sudoers plugin" do
   it "matches ansible's unbound-owner crash when neither user nor group is given" do
     dir = tmp_path("sudoers-unbound-owner")
     `rm -rf #{dir}`
+    Dir.mkdir_p(dir)
 
     result = PluginSpecHelper.run("sudoers", {"name" => "allow-backup", "commands" => "/usr/local/bin/backup", "sudoers_path" => dir, "validation" => "absent"})
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("cannot access local variable 'owner' where it is not associated with a value")
+  end
+
+  it "reports the open() error before content() when the destination directory is missing" do
+    dir = tmp_path("sudoers-unbound-missing-dir")
+    `rm -rf #{dir}`
+
+    result = PluginSpecHelper.run("sudoers", {"name" => "allow-backup", "commands" => "/usr/local/bin/backup", "sudoers_path" => dir, "validation" => "absent"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("[Errno 2] No such file or directory: '#{File.join(dir, "allow-backup")}'")
   end
 
   it "validates the generated rule via visudo when validation: detect (the default)" do
@@ -204,7 +215,7 @@ describe "sudoers plugin" do
     result = PluginSpecHelper.run("sudoers", {"name" => "rule", "user" => "testu", "commands" => "ALL", "bogus" => "1", "sudoers_path" => dir, "validation" => "absent"})
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Unsupported parameters for (community.general.sudoers) module: bogus. Supported parameters include: commands, defaults, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation.")
+    result["msg"].as_s.must_equal("Unsupported parameters for (community.general.sudoers) module: bogus. Supported parameters include: commands, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation.")
   end
 
   it "fails the write when sudoers_path does not exist (no dir auto-creation)" do
@@ -240,14 +251,73 @@ describe "sudoers plugin" do
     File.read(File.join(dir, "rule")).must_equal("testu ALL=NOPASSWD: cmd1,  cmd2\n")
   end
 
-  it "writes Defaults directives scoped to the owner before the rule (Ansible 13.1.0 defaults param)" do
+  it "rejects the 13.1.0 defaults parameter as unsupported in 12.5.0" do
     dir = tmp_path("sudoers-defaults")
     `rm -rf #{dir}`
     Dir.mkdir_p(dir)
 
     result = PluginSpecHelper.run("sudoers", {"name" => "rule", "user" => "testu", "commands" => "ALL", "defaults" => %(["!targetpw"]), "sudoers_path" => dir, "validation" => "absent"})
 
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Unsupported parameters for (community.general.sudoers) module: defaults. Supported parameters include: commands, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation.")
+  end
+
+  it "reports only changed on a successful write" do
+    dir = tmp_path("sudoers-changed-only")
+    `rm -rf #{dir}`
+    Dir.mkdir_p(dir)
+
+    result = PluginSpecHelper.run("sudoers", {"name" => "rule", "user" => "testu", "commands" => "ALL", "sudoers_path" => dir, "validation" => "absent"})
+
     result["changed"].as_bool.must_equal(true)
-    File.read(File.join(dir, "rule")).must_equal("Defaults:testu !targetpw\ntestu ALL=NOPASSWD: ALL\n")
+    result.as_h.has_key?("msg").must_equal(false)
+  end
+
+  it "does not build content in check mode when the destination is missing and validation is absent" do
+    dir = tmp_path("sudoers-check-missing-no-owner")
+    `rm -rf #{dir}`
+    Dir.mkdir_p(dir)
+
+    result = PluginSpecHelper.run("sudoers", {"name" => "rule", "commands" => "ALL", "sudoers_path" => dir, "validation" => "absent", "_ansible_check_mode" => "true"})
+
+    result["changed"].as_bool.must_equal(true)
+    result["failed"]?.try(&.as_bool).must_be_nil
+    File.exists?(File.join(dir, "rule")).must_equal(false)
+  end
+
+  it "joins an absolute name the way os.path.join does, discarding sudoers_path" do
+    dir = tmp_path("sudoers-abs-base")
+    absolute = tmp_path("sudoers-abs-target")
+    `rm -rf #{dir} #{absolute}`
+    Dir.mkdir_p(dir)
+
+    result = PluginSpecHelper.run("sudoers", {"name" => absolute, "user" => "testu", "commands" => "ALL", "sudoers_path" => dir, "validation" => "absent"})
+
+    result["changed"].as_bool.must_equal(true)
+    File.exists?(absolute).must_equal(true)
+    File.read(absolute).must_equal("testu ALL=NOPASSWD: ALL\n")
+    File.exists?(File.join(dir, absolute)).must_equal(false)
+  end
+
+  it "keeps commas inside list commands instead of splitting them" do
+    dir = tmp_path("sudoers-list-comma")
+    `rm -rf #{dir}`
+    Dir.mkdir_p(dir)
+
+    result = PluginSpecHelper.run("sudoers", {"name" => "rule", "user" => "testu", "commands" => %(["/bin/echo a,b", "/bin/ls"]), "sudoers_path" => dir, "validation" => "absent"})
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(File.join(dir, "rule")).must_equal("testu ALL=NOPASSWD: /bin/echo a,b, /bin/ls\n")
+  end
+
+  it "reproduces the null commands join error" do
+    dir = tmp_path("sudoers-null-commands")
+    `rm -rf #{dir}`
+    Dir.mkdir_p(dir)
+
+    result = PluginSpecHelper.run("sudoers", {"name" => "rule", "user" => "testu", "commands" => "__crystal_ansible_none__", "sudoers_path" => dir, "validation" => "absent"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("can only join an iterable")
   end
 end

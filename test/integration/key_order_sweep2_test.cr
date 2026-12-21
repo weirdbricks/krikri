@@ -245,7 +245,7 @@ describe "service_facts plugin result key order" do
 end
 
 describe "sudoers plugin result key order" do
-  it "registers changed first (Ansible 2.19.11: changed, failed - the module's wire is just {changed})" do
+  it "registers changed, failed (the module's wire is just {changed})" do
     dir = PluginSpecHelper.tmp_path("sudoers-order-#{Random::Secure.hex(4)}")
     FileUtils.mkdir_p(dir)
     keys = run_registered_dump2(<<-YAML)
@@ -264,8 +264,7 @@ describe "sudoers plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
       YAML
-    keys.first.must_equal("changed")
-    keys.last.must_equal("msg")
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   ensure
     FileUtils.rm_r(dir) if dir && Dir.exists?(dir)
   end

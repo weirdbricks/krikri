@@ -133,19 +133,19 @@ module Krikri
       private def apply_attrs(path : String, check_mode : Bool) : {Bool, PluginResult?}
         changed = false
 
-        if owner = @params["owner"]?
+        if owner = file_attr_param("owner")
           owner_changed, failure = apply_named_attr(path, Attr::Owner, owner, before_uid(path), check_mode)
           return {false, failure} if failure
           changed = changed || owner_changed
         end
 
-        if group = @params["group"]?
+        if group = file_attr_param("group")
           group_changed, failure = apply_named_attr(path, Attr::Group, group, before_gid(path), check_mode)
           return {false, failure} if failure
           changed = changed || group_changed
         end
 
-        if mode = @params["mode"]?
+        if mode = file_attr_param("mode")
           mode_changed, failure = apply_mode(path, mode, check_mode)
           return {false, failure} if failure
           changed = changed || mode_changed
