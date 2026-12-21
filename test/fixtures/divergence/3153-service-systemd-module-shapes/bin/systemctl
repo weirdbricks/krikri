@@ -1,0 +1,34 @@
+#!/bin/sh
+# Deterministic stand-in for systemctl, keyed on the unit name, so the
+# service action's systemd-module dispatch (name optional, aliases,
+# status parsing, LoadError, daemon-reexec, mask/enable/state, warnings)
+# can be replayed without touching the host's units.
+cmd="$1"; shift
+name="${1#\'}"; name="${name%\'}"
+case "$cmd" in
+  show)
+    case "$name" in
+      fake-inactive) printf 'LoadState=loaded\nActiveState=inactive\n' ;;
+      fake-unknown)  printf 'LoadState=loaded\nSubState=dead\n' ;;
+      fake-loaderr)  printf 'LoadState=loaded\nActiveState=active\nLoadError=Unit file broken\n' ;;
+      fake-missing)  printf 'LoadState=not-found\nActiveState=inactive\n' ;;
+      *)             printf 'LoadState=loaded\nActiveState=active\nUnitFileState=enabled\n' ;;
+    esac
+    ;;
+  is-enabled)
+    case "$name" in
+      fake-disabled) printf 'disabled\n'; exit 1 ;;
+      *)             printf 'enabled\n' ;;
+    esac
+    ;;
+  daemon-reexec)
+    printf 'daemon-reexec broke\n' >&2
+    exit 1
+    ;;
+  daemon-reload)
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac

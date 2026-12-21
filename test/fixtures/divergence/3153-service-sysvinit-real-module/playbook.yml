@@ -1,0 +1,80 @@
+# Issue #3153: ansible.builtin.service with `use: sysvinit` runs the
+# ansible.legacy.sysvinit module; its absolute script-path names,
+# pattern/arguments/sleep handling, runlevel status shape and warnings
+# are pinned through a throwaway init script under the scratch tree.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: stop absolute init script
+      ansible.builtin.service:
+        name: "{{ playbook_dir }}/fake-init"
+        pattern: "/"
+        state: stopped
+        arguments: "--flag value"
+        use: sysvinit
+      register: r1
+    - name: stop dump
+      ansible.builtin.debug:
+        msg: "{{ r1 | to_json }}"
+
+    - name: restart absolute init script
+      ansible.builtin.service:
+        name: "{{ playbook_dir }}/fake-init"
+        pattern: "/"
+        state: restarted
+        sleep: 0
+        use: sysvinit
+      register: r2
+    - name: restart dump
+      ansible.builtin.debug:
+        msg: "{{ r2 | to_json }}"
+
+    - name: runlevel status in check mode
+      ansible.builtin.service:
+        name: "{{ playbook_dir }}/fake-init"
+        pattern: "/"
+        enabled: true
+        runlevels:
+          - "2"
+          - "3"
+        use: sysvinit
+      check_mode: true
+      register: r3
+    - name: runlevel dump
+      ansible.builtin.debug:
+        msg: "{{ r3 | to_json }}"
+
+    - name: arguments and args alias warning
+      ansible.builtin.service:
+        name: "{{ playbook_dir }}/fake-init"
+        pattern: "/"
+        state: stopped
+        arguments: "--one"
+        args: "--two"
+        use: sysvinit
+      register: r4
+    - name: alias dump
+      ansible.builtin.debug:
+        msg: "{{ r4 | to_json }}"
+
+    - name: pattern miss warning
+      ansible.builtin.service:
+        name: "{{ playbook_dir }}/fake-init"
+        pattern: "no-such-process-pattern-xyz"
+        state: started
+        use: sysvinit
+      register: r5
+    - name: pattern miss dump
+      ansible.builtin.debug:
+        msg: "{{ r5 | to_json }}"
+
+    - name: missing absolute init script
+      ansible.builtin.service:
+        name: "{{ playbook_dir }}/no-such-init"
+        state: started
+        use: sysvinit
+      register: r6
+      ignore_errors: true
+    - name: missing dump
+      ansible.builtin.debug:
+        msg: "{{ r6 | to_json }}"

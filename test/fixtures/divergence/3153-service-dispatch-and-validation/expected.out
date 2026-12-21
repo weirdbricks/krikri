@@ -1,0 +1,265 @@
+
+PLAY [local] *******************************************************************
+
+TASK [missing name for state] **************************************************
+[ERROR]: Task failed: Module failed: missing parameter(s) required by 'state': name
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: missing name for state
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing parameter(s) required by 'state': name"}
+...ignoring
+
+TASK [missing name dump] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing parameter(s) required by 'state': name\"}"
+}
+
+TASK [invalid state] ***********************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: reloaded, restarted, started, stopped, got: bogus
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ r1 | to_json }}"
+16
+17     - name: invalid state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: reloaded, restarted, started, stopped, got: bogus"}
+...ignoring
+
+TASK [invalid state dump] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: reloaded, restarted, started, stopped, got: bogus\"}"
+}
+
+TASK [invalid bool] ************************************************************
+[ERROR]: Task failed: Module failed: argument 'enabled' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:27:7
+
+25         msg: "{{ r2 | to_json }}"
+26
+27     - name: invalid bool
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'enabled' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [invalid bool dump] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'enabled' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [use openrc falls back to generic service] ********************************
+[ERROR]: Task failed: Module failed: systemd could not find the requested service "'krikri-no-such-unit'": 
+Origin: <WORK>/playbook.yml:37:7
+
+35         msg: "{{ r3 | to_json }}"
+36
+37     - name: use openrc falls back to generic service
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "systemd could not find the requested service \"'krikri-no-such-unit'\": "}
+...ignoring
+
+TASK [use openrc dump] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"systemd could not find the requested service \\\"'krikri-no-such-unit'\\\": \"}"
+}
+
+TASK [use upstart falls back to generic service] *******************************
+[ERROR]: Task failed: Module failed: systemd could not find the requested service "'krikri-no-such-unit'": 
+Origin: <WORK>/playbook.yml:48:7
+
+46         msg: "{{ r4 | to_json }}"
+47
+48     - name: use upstart falls back to generic service
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "systemd could not find the requested service \"'krikri-no-such-unit'\": "}
+...ignoring
+
+TASK [use upstart dump] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"systemd could not find the requested service \\\"'krikri-no-such-unit'\\\": \"}"
+}
+
+TASK [use unknown falls back to generic service] *******************************
+[ERROR]: Task failed: Module failed: systemd could not find the requested service "'krikri-no-such-unit'": 
+Origin: <WORK>/playbook.yml:59:7
+
+57         msg: "{{ r5 | to_json }}"
+58
+59     - name: use unknown falls back to generic service
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "systemd could not find the requested service \"'krikri-no-such-unit'\": "}
+...ignoring
+
+TASK [use unknown dump] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"systemd could not find the requested service \\\"'krikri-no-such-unit'\\\": \"}"
+}
+
+TASK [use fqcn service] ********************************************************
+[ERROR]: Task failed: Module failed: systemd could not find the requested service "'krikri-no-such-unit'": 
+Origin: <WORK>/playbook.yml:70:7
+
+68         msg: "{{ r6 | to_json }}"
+69
+70     - name: use fqcn service
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "systemd could not find the requested service \"'krikri-no-such-unit'\": "}
+...ignoring
+
+TASK [use fqcn service dump] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"systemd could not find the requested service \\\"'krikri-no-such-unit'\\\": \"}"
+}
+
+TASK [use fqcn systemd unsupported param] **************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.builtin.systemd) module: bogus. Supported parameters include: daemon_reexec, daemon_reload, enabled, force, masked, name, no_block, scope, state (daemon-reexec, daemon-reload, service, unit).
+Origin: <WORK>/playbook.yml:81:7
+
+79         msg: "{{ r7 | to_json }}"
+80
+81     - name: use fqcn systemd unsupported param
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.builtin.systemd) module: bogus. Supported parameters include: daemon_reexec, daemon_reload, enabled, force, masked, name, no_block, scope, state (daemon-reexec, daemon-reload, service, unit)."}
+...ignoring
+
+TASK [use fqcn systemd dump] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (ansible.builtin.systemd) module: bogus. Supported parameters include: daemon_reexec, daemon_reload, enabled, force, masked, name, no_block, scope, state (daemon-reexec, daemon-reload, service, unit).\"}"
+}
+
+TASK [use systemd_service unsupported param] ***********************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (systemd_service) module: bogus. Supported parameters include: daemon_reexec, daemon_reload, enabled, force, masked, name, no_block, scope, state (daemon-reexec, daemon-reload, service, unit).
+Origin: <WORK>/playbook.yml:93:7
+
+91         msg: "{{ r8 | to_json }}"
+92
+93     - name: use systemd_service unsupported param
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (systemd_service) module: bogus. Supported parameters include: daemon_reexec, daemon_reload, enabled, force, masked, name, no_block, scope, state (daemon-reexec, daemon-reload, service, unit)."}
+...ignoring
+
+TASK [use systemd_service dump] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (systemd_service) module: bogus. Supported parameters include: daemon_reexec, daemon_reload, enabled, force, masked, name, no_block, scope, state (daemon-reexec, daemon-reload, service, unit).\"}"
+}
+
+TASK [use fqcn sysvinit unsupported param] *************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.builtin.sysvinit) module: bogus. Supported parameters include: arguments, daemonize, enabled, name, pattern, runlevels, sleep, state (args, service).
+Origin: <WORK>/playbook.yml:105:7
+
+103         msg: "{{ r9 | to_json }}"
+104
+105     - name: use fqcn sysvinit unsupported param
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.builtin.sysvinit) module: bogus. Supported parameters include: arguments, daemonize, enabled, name, pattern, runlevels, sleep, state (args, service)."}
+...ignoring
+
+TASK [use fqcn sysvinit dump] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (ansible.builtin.sysvinit) module: bogus. Supported parameters include: arguments, daemonize, enabled, name, pattern, runlevels, sleep, state (args, service).\"}"
+}
+
+TASK [use sysvinit missing service] ********************************************
+[ERROR]: Task failed: Module failed: Could not find the requested service krikri-no-such-unit: 
+Origin: <WORK>/playbook.yml:117:7
+
+115         msg: "{{ r10 | to_json }}"
+116
+117     - name: use sysvinit missing service
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find the requested service krikri-no-such-unit: "}
+...ignoring
+
+TASK [use sysvinit missing dump] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not find the requested service krikri-no-such-unit: \"}"
+}
+
+TASK [unused params warning order] *********************************************
+[ERROR]: Task failed: Module failed: Could not find the requested service krikri-no-such-unit: host
+Origin: <WORK>/playbook.yml:128:7
+
+126         msg: "{{ r11 | to_json }}"
+127
+128     - name: unused params warning order
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find the requested service krikri-no-such-unit: host"}
+...ignoring
+
+TASK [unused params dump] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Ignoring \\\"pattern\\\" as it is not used in \\\"systemd\\\"\", \"Ignoring \\\"runlevel\\\" as it is not used in \\\"systemd\\\"\", \"Ignoring \\\"sleep\\\" as it is not used in \\\"systemd\\\"\", \"Ignoring \\\"arguments\\\" as it is not used in \\\"systemd\\\"\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not find the requested service krikri-no-such-unit: host\"}"
+}
+
+TASK [use list] ****************************************************************
+[ERROR]: Task failed: '_AnsibleTaggedList' object has no attribute 'lower'
+Origin: <WORK>/playbook.yml:142:7
+
+140         msg: "{{ r12 | to_json }}"
+141
+142     - name: use list
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: '_AnsibleTaggedList' object has no attribute 'lower'"}
+...ignoring
+
+TASK [use list dump] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: '_AnsibleTaggedList' object has no attribute 'lower'\"}"
+}
+
+TASK [use null] ****************************************************************
+[ERROR]: Task failed: 'NoneType' object has no attribute 'lower'
+Origin: <WORK>/playbook.yml:153:7
+
+151         msg: "{{ r13 | to_json }}"
+152
+153     - name: use null
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'NoneType' object has no attribute 'lower'"}
+...ignoring
+
+TASK [use null dump] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: 'NoneType' object has no attribute 'lower'\"}"
+}
+
+TASK [use int] *****************************************************************
+[ERROR]: Task failed: '_AnsibleTaggedInt' object has no attribute 'lower'
+Origin: <WORK>/playbook.yml:164:7
+
+162         msg: "{{ r14 | to_json }}"
+163
+164     - name: use int
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: '_AnsibleTaggedInt' object has no attribute 'lower'"}
+...ignoring
+
+TASK [use int dump] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: '_AnsibleTaggedInt' object has no attribute 'lower'\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=30   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=15  
+
+[WARNING]: Ignoring "pattern" as it is not used in "systemd"
+[WARNING]: Ignoring "runlevel" as it is not used in "systemd"
+[WARNING]: Ignoring "sleep" as it is not used in "systemd"
+[WARNING]: Ignoring "arguments" as it is not used in "systemd"

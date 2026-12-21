@@ -1,0 +1,45 @@
+
+PLAY [local] *******************************************************************
+
+TASK [routed to sysvinit module] ***********************************************
+[ERROR]: Task failed: Module failed: Could not find the requested service krikri-no-such-unit: 
+Origin: <WORK>/playbook.yml:12:7
+
+10       service_mgr: sysvinit
+11   tasks:
+12     - name: routed to sysvinit module
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find the requested service krikri-no-such-unit: "}
+...ignoring
+
+TASK [routed dump] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not find the requested service krikri-no-such-unit: \"}"
+}
+
+TASK [explicit use still beats fact] *******************************************
+[ERROR]: Task failed: Module failed: Could not find the requested service krikri-no-such-unit: host
+Origin: <WORK>/playbook.yml:22:7
+
+20         msg: "{{ r1 | to_json }}"
+21
+22     - name: explicit use still beats fact
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find the requested service krikri-no-such-unit: host"}
+...ignoring
+
+TASK [explicit dump] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not find the requested service krikri-no-such-unit: host\"}"
+}
+
+TASK [show the shadowing fact] *************************************************
+ok: [localhost] => {
+    "msg": "mgr=sysvinit keys=['service_mgr']"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

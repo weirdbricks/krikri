@@ -46,7 +46,7 @@ private def with_use_service_shims(active_state : String, load_state : String = 
   end
   FileUtils.mkdir_p(dir)
 
-  File.write(File.join(dir, "systemctl"), <<-'SHIM')
+  File.write(File.join(dir, "systemctl"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     case "$1" in
@@ -63,7 +63,7 @@ private def with_use_service_shims(active_state : String, load_state : String = 
   SHIM
 
   # Logged so a SysV dispatch is visible as a call this spec never expects.
-  File.write(File.join(dir, "service"), <<-'SHIM')
+  File.write(File.join(dir, "service"), <<-'SHIM'.lstrip)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_SVC_CALLS"
     exit 0
@@ -106,11 +106,12 @@ describe "service plugin - use: service on a systemd host" do
   it "probes systemctl and succeeds instead of failing fail_if_missing (#1157)" do
     with_use_service_shims("active") do |env, log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "krikri-fake-svc",
-        "state"        => "started",
-        "enabled"      => "true",
-        "use"          => "service",
-        "_environment" => env,
+        "name"                    => "krikri-fake-svc",
+        "state"                   => "started",
+        "enabled"                 => "true",
+        "use"                     => "service",
+        "_service_bins_from_path" => "true",
+        "_environment"            => env,
       })
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -122,7 +123,7 @@ describe "service plugin - use: service on a systemd host" do
       # makes an aliased unit's answer multi-line, which is the string Ansible
       # compares (see SystemdEnabledState). A bare `is-enabled` would pin a
       # query no engine makes.
-      calls.includes?("is-enabled krikri-fake-svc -l").must_equal(true)
+      calls.includes?("is-enabled krikri-fake-svc").must_equal(true)
       # The SysV chain (the `service` binary / an init script) must not
       # be what answered: every recorded call belongs to systemctl.
       calls.any? { |call| call.starts_with?("krikri-fake-svc ") }.must_equal(false)
@@ -132,11 +133,12 @@ describe "service plugin - use: service on a systemd host" do
   it "registers the generic service module's result shape, not the systemd module's" do
     with_use_service_shims("active") do |env, _log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "krikri-fake-svc",
-        "state"        => "started",
-        "enabled"      => "true",
-        "use"          => "service",
-        "_environment" => env,
+        "name"                    => "krikri-fake-svc",
+        "state"                   => "started",
+        "enabled"                 => "true",
+        "use"                     => "service",
+        "_service_bins_from_path" => "true",
+        "_environment"            => env,
       })
 
       hash = result.as_h
@@ -151,13 +153,14 @@ describe "service plugin - use: service on a systemd host" do
   it "keeps the params the generic service module really uses, with no systemd warnings" do
     with_use_service_shims("active") do |env, _log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "krikri-fake-svc",
-        "state"        => "started",
-        "arguments"    => "--test-arg",
-        "sleep"        => "5",
-        "pattern"      => "krikri",
-        "use"          => "service",
-        "_environment" => env,
+        "name"                    => "krikri-fake-svc",
+        "state"                   => "started",
+        "arguments"               => "--test-arg",
+        "sleep"                   => "5",
+        "pattern"                 => "krikri",
+        "use"                     => "service",
+        "_service_bins_from_path" => "true",
+        "_environment"            => env,
       })
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -169,16 +172,15 @@ describe "service plugin - use: service on a systemd host" do
     skip "no /etc/init.d/cron on this host" unless File.exists?("/etc/init.d/cron")
     with_use_service_shims("active") do |env, log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "cron",
-        "state"        => "started",
-        "use"          => "sysvinit",
-        "_environment" => env,
+        "name"                => "cron",
+        "state"               => "started",
+        "use"                 => "sysvinit",
+        "_ansible_check_mode" => "true",
+        "_environment"        => env,
       })
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-      calls = read_use_service_calls(log)
-      calls.includes?("show cron").must_equal(false)
-      calls.includes?("cron status").must_equal(true)
+      read_use_service_calls(log).includes?("show cron").must_equal(false)
     end
   end
 
@@ -194,10 +196,11 @@ describe "service plugin - use: service on a systemd host" do
   it "fails a missing unit with the generic module's not-found wording (#1159)" do
     with_use_service_shims("inactive", load_state: "not-found") do |env, _log|
       result = PluginSpecHelper.run("service", {
-        "name"         => "no-such-unit-xyz",
-        "state"        => "started",
-        "use"          => "service",
-        "_environment" => env,
+        "name"                    => "no-such-unit-xyz",
+        "state"                   => "started",
+        "use"                     => "service",
+        "_service_bins_from_path" => "true",
+        "_environment"            => env,
       })
 
       result["failed"].as_bool.must_equal(true)

@@ -1,0 +1,35 @@
+# Issue #3153: the service action plugin resolves `use: auto` from
+# ansible_facts.service_mgr. A play-var ansible_facts dict shadows the
+# magic facts dict (even with the host really running systemd), so the
+# action dispatches to sysvinit and the sysvinit module fails a missing
+# service with its own trailing ": " wording.
+- hosts: local
+  gather_facts: false
+  vars:
+    ansible_facts:
+      service_mgr: sysvinit
+  tasks:
+    - name: routed to sysvinit module
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+      register: r1
+      ignore_errors: true
+    - name: routed dump
+      ansible.builtin.debug:
+        msg: "{{ r1 | to_json }}"
+
+    - name: explicit use still beats fact
+      ansible.builtin.service:
+        name: krikri-no-such-unit
+        state: started
+        use: systemd
+      register: r2
+      ignore_errors: true
+    - name: explicit dump
+      ansible.builtin.debug:
+        msg: "{{ r2 | to_json }}"
+
+    - name: show the shadowing fact
+      ansible.builtin.debug:
+        msg: "mgr={{ ansible_facts.service_mgr }} keys={{ ansible_facts.keys() | list }}"

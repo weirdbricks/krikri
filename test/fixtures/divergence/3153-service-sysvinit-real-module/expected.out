@@ -1,0 +1,65 @@
+
+PLAY [local] *******************************************************************
+
+TASK [stop absolute init script] ***********************************************
+changed: [localhost]
+
+TASK [stop dump] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"<WORK>/fake-init\", \"status\": {\"enabled\": {\"changed\": false, \"rc\": null, \"stdout\": null, \"stderr\": null}, \"stopped\": {\"changed\": true, \"rc\": 0, \"stdout\": \"fake-init: stop --flag value\\n\", \"stderr\": \"\"}}}"
+}
+
+TASK [restart absolute init script] ********************************************
+changed: [localhost]
+
+TASK [restart dump] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"<WORK>/fake-init\", \"status\": {\"enabled\": {\"changed\": false, \"rc\": null, \"stdout\": null, \"stderr\": null}, \"restarted\": {\"changed\": true, \"rc\": 0, \"stdout\": \"fake-init: start\\n\", \"stderr\": \"\"}}}"
+}
+
+TASK [runlevel status in check mode] *******************************************
+changed: [localhost]
+
+TASK [runlevel dump] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"<WORK>/fake-init\", \"status\": {\"enabled\": {\"changed\": true, \"rc\": null, \"stdout\": null, \"stderr\": null, \"runlevels\": [\"2\", \"3\"]}, \"null\": {\"changed\": false, \"rc\": null, \"stdout\": null, \"stderr\": null}}}"
+}
+
+TASK [arguments and args alias warning] ****************************************
+changed: [localhost]
+
+TASK [alias dump] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Both option arguments and its alias args are set.\"], \"name\": \"<WORK>/fake-init\", \"status\": {\"enabled\": {\"changed\": false, \"rc\": null, \"stdout\": null, \"stderr\": null}, \"stopped\": {\"changed\": true, \"rc\": 0, \"stdout\": \"fake-init: stop --two\\n\", \"stderr\": \"\"}}}"
+}
+
+TASK [pattern miss warning] ****************************************************
+changed: [localhost]
+
+TASK [pattern miss dump] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Unable to determine if service is up, assuming it is down\"], \"name\": \"<WORK>/fake-init\", \"status\": {\"enabled\": {\"changed\": false, \"rc\": null, \"stdout\": null, \"stderr\": null}, \"started\": {\"changed\": true, \"rc\": 0, \"stdout\": \"fake-init: start\\n\", \"stderr\": \"\"}}}"
+}
+
+TASK [missing absolute init script] ********************************************
+[ERROR]: Task failed: Module failed: Could not find the requested service <WORK>/no-such-init: 
+Origin: <WORK>/playbook.yml:71:7
+
+69         msg: "{{ r5 | to_json }}"
+70
+71     - name: missing absolute init script
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find the requested service <WORK>/no-such-init: "}
+...ignoring
+
+TASK [missing dump] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not find the requested service <WORK>/no-such-init: \"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Both option arguments and its alias args are set.
+[WARNING]: Unable to determine if service is up, assuming it is down
