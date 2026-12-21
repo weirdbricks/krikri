@@ -787,7 +787,9 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
     a collection no capture ever saw, an FQCR whose subdir package is absent, or a name the pinned
     release was probed and found absent (issues #1909, #2246, #2497); an `ansible.builtin.`/
     `ansible.legacy.` leaf ansible-core ships neither as a module, an action plugin, nor a redirect
-    for; and any bare name no captured collection's module tree ships. The refusal carries real's
+    for; and any bare name ansible-core's builtin/runtime redirect tables, the task's or role's
+    `collections:` scope, and the role/playbook `library/` sources do not resolve (unscoped
+    collections are never searched, issue #3131). The refusal carries real's
     own `[ERROR]` line and Origin block, and the escapes real's loader has stay: a role's or
     playbook's own `library/` source, an external module plugin, and the playbook-adjacent
     `collections/` tree. A legacy `action:`/`local_action:` directive stays lazy (real resolves

@@ -310,7 +310,6 @@ module Krikri
     @@baked_redirects : {Hash(String, String), Hash(String, String), Hash(String, String)}?
     @@builtin_module_names : Set(String)?
     @@builtin_lookup_names : Set(String)?
-    @@captured_module_leaves : Set(String)?
 
     private def self.builtin_module_names : Set(String)
       @@builtin_module_names ||= Krikri.builtin_module_names.to_set
@@ -424,10 +423,11 @@ module Krikri
     #
     # Real's TaskExecutor._get_action_handler runs
     # `action_loader.has_plugin(action, collection_list=task.collections)`
-    # before importing one, and the module LOADER is the permissive one: it
-    # searches every collection for a bare module name (bare `k8s:` found
-    # kubernetes.core.k8s with no `collections:` keyword), while the ACTION
-    # loader only searches the collections the task scopes. Real therefore
+    # before importing one, and the module LOADER resolves a bare name
+    # through ansible-core's own routing (bare `k8s:` redirects to
+    # kubernetes.core.k8s with no `collections:` keyword) or the task's
+    # listed collections, while the ACTION loader only searches the
+    # collections the task scopes. Real therefore
     # runs such a task through `normal` and imports no action plugin, so its
     # `to_bytes`/`to_native`/`to_text` deprecations never print (issue
     # #1352, shonpaz123.dockercoins). A bare name does load one when
@@ -597,7 +597,8 @@ module Krikri
 
     # The bare-name branch: ansible-core module file, builtin-runtime
     # redirect, the `collections:` keyword's listed collections, then the
-    # role/playbook-private library/ roots.
+    # role/playbook-private library/ roots. Unscoped collections are never
+    # consulted: ansible's legacy finder only routes ansible.builtin.*.
     private def self.bare_resolution(name : String,
                                      task_collections : Array(String),
                                      role_path : String?,
@@ -622,13 +623,12 @@ module Krikri
 
       return {resolves: true} if task_collections.any? { |entry| listed_collection_provides?(name, entry) }
 
-      # Real's module loader - unlike its action loader - searches EVERY
-      # collection it can see for a bare name (bare `k8s:` finds
-      # kubernetes.core's module with no `collections:` keyword,
-      # live-verified), so a leaf any captured release ships is a name real
-      # resolves and runs. krikri may simply not have ported it, which is the
-      # graceful unavailable-module flow, never a miss.
-      return {resolves: true} if captured_collection_module?(name)
+      # Real's _find_plugin_legacy searches legacy library paths and then
+      # only tries the ansible.builtin.<name> routing (issue #3131): it never
+      # scans unscoped collections for a bare module name. A leaf another
+      # collection ships (community.general's btrfs_subvolume) is a miss real
+      # refuses the playbook for at load unless the task's collections: scope
+      # lists it, which is decided above.
 
       # A task/play `collections:` list naming a release the capture kept no
       # module tree for is undecidable, not a miss: real searches that
@@ -689,27 +689,6 @@ module Krikri
       return false unless entry.count('.') == 1
       record = CollectionRuntimeData.collection(entry) || return false
       (paths = record.paths).nil? || paths.empty?
-    end
-
-    # Whether any captured collection ships a MODULE file named `leaf`. Built
-    # once per process: the union of the baked file trees (~760 leaves) is a
-    # Set lookup rather than a per-name walk of every collection.
-    private def self.captured_collection_module?(leaf : String) : Bool
-      captured_module_leaves.includes?(leaf)
-    end
-
-    private def self.captured_module_leaves : Set(String)
-      @@captured_module_leaves ||= begin
-        leaves = Set(String).new
-        CollectionRuntimeData.collections.each_value do |record|
-          paths = record.paths || next
-          paths.each do |path|
-            next unless path.starts_with?("plugins/modules/") && path.ends_with?(".py")
-            leaves << File.basename(path, ".py")
-          end
-        end
-        leaves
-      end
     end
 
     # Whether the bare-name redirect `target` lands on a collection the
