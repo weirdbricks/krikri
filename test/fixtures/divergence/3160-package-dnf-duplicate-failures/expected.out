@@ -1,0 +1,17 @@
+
+PLAY [Install dependencies] ****************************************************
+
+TASK [Install dependencies] ****************************************************
+[ERROR]: Task failed: Module failed: Failed to install some of the specified packages
+Origin: <WORK>/playbook.yml:23:7
+
+21       - mariadb-devel
+22   tasks:
+23     - name: Install dependencies
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failures": ["No package re2c available.", "No package bison-devel available.", "No package libzip-devel available.", "No package openjpeg-devel available.", "No package libmcrypt-devel available.", "No package msgpack-devel available.", "No package bison-devel available.", "mariadb-devel All matches were filtered out by modular filtering for argument: mariadb-devel"], "msg": "Failed to install some of the specified packages", "rc": 1, "results": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
