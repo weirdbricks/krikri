@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "groupdel $*"
+echo "groupdel-warn" >&2
+exit 0

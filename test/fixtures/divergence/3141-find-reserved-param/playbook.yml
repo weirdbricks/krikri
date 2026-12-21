@@ -1,0 +1,9 @@
+---
+# Issue #3141: a user task arg starting `_ansible_` is refused by real's
+# mod_args parser before the play starts (free-form actions excepted).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.find:
+        paths: /tmp
+        _ansible_foo: true

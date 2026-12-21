@@ -1,6 +1,7 @@
 #!/usr/bin/env crystal
 
 require "json"
+require "big"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/group_state"
 
@@ -77,7 +78,7 @@ module Krikri
     # module setup by BasePlugin#validate_bool_params! - see its block
     # comment for the real-Ansible semantics and message wording.
     protected def bool_params : Array(String)
-      %w[force local non_unique system]
+      %w[force system local non_unique]
     end
 
     def execute : PluginResult
@@ -85,10 +86,6 @@ module Krikri
       return missing_param("name") unless name
       validate_bool_params!
 
-      # Ansible's argument-validation order (live-verified): the
-      # AnsibleModule ctor's required_if check first, then main()'s
-      # force+local mutual-exclusion, then Group.__init__'s gid_min/gid_max
-      # + local refusals - all before any state read.
       if failure = param_validation_failure
         return failure
       end
@@ -113,6 +110,46 @@ module Krikri
       else
         ensure_present(name, current, check_mode)
       end
+    end
+
+    # A check_type_int option's converted value: the canonical decimal
+    # digits for numeric equality, plus the text Python's str(value)
+    # would emit for the command line (a bool is an int subclass and
+    # check_type_int returns it unchanged, so -g "True" / "False" while
+    # comparisons see 1/0).
+    private record IntParam, digits : String, text : String
+
+    private def int_param(key : String) : IntParam? # ameba:disable Metrics/CyclomaticComplexity
+      return nil unless @params.has_key?(key) && !explicit_null_param?(key)
+      if native = non_string_param(key)
+        case raw = native.raw
+        when Bool
+          return IntParam.new(raw ? "1" : "0", raw ? "True" : "False")
+        when Int64
+          digits = raw.to_s
+          return IntParam.new(digits, digits)
+        when Float64
+          return nil unless raw.finite? && raw == raw.trunc
+          digits = raw.to_i64.to_s
+          return IntParam.new(digits, digits)
+        end
+        return nil
+      end
+      raw = @params[key]?
+      return nil if raw.nil?
+      digits = normalized_int_text(raw)
+      digits ? IntParam.new(digits, digits) : nil
+    end
+
+    private def normalized_int_text(raw : String) : String?
+      stripped = raw.strip
+      return nil if stripped.empty?
+      decimal = BigDecimal.new(stripped)
+      integral = decimal.to_big_i
+      return nil unless decimal == BigDecimal.new(integral)
+      integral.to_s
+    rescue
+      nil
     end
 
     # `local: true` bypasses NSS for the existence check: Ansible's
@@ -158,7 +195,10 @@ module Krikri
     # - force+local mutual exclusion (main(), before Group.__init__)
     # - gid_min/gid_max + local refusals (Group.__init__)
     private def param_validation_failure : PluginResult?
-      if true?(@params["non_unique"]?) && !@params["gid"]?.presence
+      # Ansible's required_if/check_required_if counts a present KEY even
+      # when its value is None (`non_unique: true` + `gid: null` passes and
+      # runs the no-change path), unlike required_by's None-is-absent rule.
+      if true?(@params["non_unique"]?) && !@params.has_key?("gid")
         return PluginResult.new(changed: false, failed: true,
           msg: "non_unique is True but all of the following are missing: gid")
       end
@@ -185,89 +225,121 @@ module Krikri
     # Ansible's own _local_check_gid_exists, run before every
     # lgroupadd/lgroupmod carrying a gid: scan the NSS-wide group list
     # (getent group, full db) for a DIFFERENT group owning the same gid.
-    private def local_gid_conflict(name : String, gid : String?) : PluginResult?
-      g = gid.presence
-      return nil unless g && local?
+    private def local_gid_conflict(name : String, gid : IntParam?) : PluginResult?
+      return nil unless gid && local?
+      return nil if gid.digits == "0"
 
       result = remote_exec("getent group")
       return nil unless result[:exit_code] == 0
-      if owner = PluginHelpers::GroupState.local_gid_conflict(result[:stdout], name, g)
+      if owner = PluginHelpers::GroupState.local_gid_conflict(result[:stdout], name, gid.digits, gid.text)
         PluginResult.new(changed: false, failed: true,
-          msg: "GID '#{g}' already exists with group '#{owner}'")
+          msg: "GID '#{gid.text}' already exists with group '#{owner}'")
       end
     end
 
     private def ensure_absent(name : String, current : PluginHelpers::GroupState::Group?, check_mode : Bool) : PluginResult
       unless current
-        # Real group.py echoes name/state with changed: false even for a
-        # group that doesn't exist (its main() sets both before the state
-        # branches run); no msg on success.
         absent = PluginResult.new(changed: false, failed: false, key_order: GROUP_ABSENT_ORDER)
         attach_identity(absent, name, "absent")
         return absent
       end
 
-      # Ansible exits with bare exit_json(changed=True) in check mode - no
-      # name/state echo at all (registered shape: [changed, failed]).
       return PluginResult.new(changed: true, failed: false, key_order: GROUP_CHECK_ONLY_ORDER) if check_mode
 
-      # force is delete-only (see class comment) - groupdel's -f, never
-      # anything on the add/mod path; force+local already failed above.
-      args = ["-f"] if true?(@params["force"]?)
-      args ||= [] of String
+      binary_name = local? ? "lgroupdel" : "groupdel"
+      binary = find_required_binary(binary_name)
+      return missing_binary(binary_name) unless binary
+
+      args = [] of String
+      args << "-f" if true?(@params["force"]?)
       args << shell_single_quote(name)
-      result = remote_exec("#{local? ? "lgroupdel" : "groupdel"} #{args.join(" ")}")
+      result = remote_exec("#{shell_single_quote(binary)} #{args.join(" ")}")
       return command_failure(name, "remove group", result) unless result[:exit_code] == 0
 
-      removed = PluginResult.new(changed: true, failed: false, key_order: GROUP_ABSENT_ORDER)
-      attach_identity(removed, name, "absent")
+      removed = PluginResult.new(changed: true, failed: false,
+        key_order: success_key_order(GROUP_ABSENT_ORDER + ["system", "gid"], result[:stdout], result[:stderr]))
+      attach_command_output(removed, result[:stdout], result[:stderr])
+      attach_facts(removed, name, state: "absent", lookup_facts: true)
       removed
     end
 
-    private def ensure_present(name : String, current : PluginHelpers::GroupState::Group?, check_mode : Bool) : PluginResult
-      gid = @params["gid"]?
+    private def ensure_present(name : String, current : PluginHelpers::GroupState::Group?, check_mode : Bool) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      gid = int_param("gid")
       system = true?(@params["system"]?)
       non_unique = true?(@params["non_unique"]?)
 
       unless current
-        # Ansible exits with bare exit_json(changed=True) in check mode - the
-        # create branch early-outs before anything else runs.
         return PluginResult.new(changed: true, failed: false, key_order: GROUP_CHECK_ONLY_ORDER) if check_mode
 
         if conflict = local_gid_conflict(name, gid)
           return conflict
         end
 
-        args = PluginHelpers::GroupState.groupadd_args(name, gid, system, non_unique,
-          @params["gid_min"]?, @params["gid_max"]?, local?)
-        result = remote_exec("#{local? ? "lgroupadd" : "groupadd"} #{args.join(" ")}")
+        binary_name = local? ? "lgroupadd" : "groupadd"
+        binary = find_required_binary(binary_name)
+        return missing_binary(binary_name) unless binary
+
+        args = PluginHelpers::GroupState.groupadd_args(name, gid.try(&.text), system, non_unique,
+          int_param("gid_min").try(&.text), int_param("gid_max").try(&.text), local?)
+        result = remote_exec("#{shell_single_quote(binary)} #{args.join(" ")}")
         return command_failure(name, "create group", result) unless result[:exit_code] == 0
 
-        return attach_facts(PluginResult.new(changed: true, failed: false, key_order: GROUP_EXISTS_ORDER),
-          name, state: "present", lookup_facts: true)
+        created = PluginResult.new(changed: true, failed: false,
+          key_order: success_key_order(GROUP_EXISTS_ORDER, result[:stdout], result[:stderr]))
+        attach_command_output(created, result[:stdout], result[:stderr])
+        return attach_facts(created, name, state: "present", lookup_facts: true)
       end
 
-      flags = PluginHelpers::GroupState.groupmod_flags(current, gid, non_unique)
+      # Real Linux group_mod calls _local_check_gid_exists (local only,
+      # gid truthy) and get_bin_path(command_name, True) BEFORE it decides
+      # whether the gid differs or returns in check mode: a local modify
+      # against a host without lgroupmod fails even for a no-op/check-mode
+      # task, and a conflicting gid fails before that lookup.
+      if local? && gid && gid.digits != "0"
+        if conflict = local_gid_conflict(name, gid)
+          return conflict
+        end
+      end
+      binary_name = local? ? "lgroupmod" : "groupmod"
+      binary = find_required_binary(binary_name)
+      return missing_binary(binary_name) unless binary
+
+      flags = PluginHelpers::GroupState.groupmod_flags(current, gid.try(&.text), non_unique, gid.try(&.digits))
       if flags.empty?
         return attach_facts(PluginResult.new(changed: false, failed: false, key_order: GROUP_EXISTS_ORDER),
           name, state: "present", facts: current)
       end
 
-      # Check mode with an actual change: Ansible's group_mod returns rc=0
-      # without running groupmod - the full exists-after shape with the
-      # requested change reported.
       return attach_facts(PluginResult.new(changed: true, failed: false, key_order: GROUP_EXISTS_ORDER),
         name, state: "present", facts: current) if check_mode
 
-      if conflict = local_gid_conflict(name, gid)
-        return conflict
-      end
-
-      result = remote_exec("#{local? ? "lgroupmod" : "groupmod"} #{flags.join(" ")} #{shell_single_quote(name)}")
+      result = remote_exec("#{shell_single_quote(binary)} #{flags.join(" ")} #{shell_single_quote(name)}")
       return command_failure(name, "modify group", result) unless result[:exit_code] == 0
 
-      attach_facts(PluginResult.new(changed: true, failed: false, key_order: GROUP_EXISTS_ORDER),
-        name, state: "present", lookup_facts: true)
+      modified = PluginResult.new(changed: true, failed: false,
+        key_order: success_key_order(GROUP_EXISTS_ORDER, result[:stdout], result[:stderr]))
+      attach_command_output(modified, result[:stdout], result[:stderr])
+      attach_facts(modified, name, state: "present", lookup_facts: true)
+    end
+
+    # Real result insertion order is name, state, changed, then any command
+    # stdout/stderr, then system/gid when the group exists after the task.
+    private def success_key_order(base : Array(String), stdout : String, stderr : String) : Array(String)
+      changed_at = base.index!("changed")
+      order = base[0..changed_at]
+      order << "stdout" unless stdout.empty?
+      order << "stderr" unless stderr.empty?
+      order.concat(base[(changed_at + 1)..])
+      order
+    end
+
+    private def attach_command_output(result : PluginResult, stdout : String, stderr : String) : Nil
+      result.extra["stdout"] = JSON.parse(stdout.to_json) unless stdout.empty?
+      result.extra["stderr"] = JSON.parse(stderr.to_json) unless stderr.empty?
+    end
+
+    private def missing_binary(name : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: missing_executable_message(name))
     end
 
     private def attach_identity(result : PluginResult, name : String, state : String) : Nil
@@ -305,7 +377,7 @@ module Krikri
     end
 
     private def missing_param(name : String) : PluginResult
-      PluginResult.new(changed: false, failed: true, msg: "Missing required parameter: #{name}")
+      PluginResult.new(changed: false, failed: true, msg: "missing required arguments: #{name}")
     end
   end
 end

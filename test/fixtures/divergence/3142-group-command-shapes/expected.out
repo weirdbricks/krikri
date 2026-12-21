@@ -1,0 +1,80 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [group creates with normalized gid and gid_min/gid_max ranges] ************
+changed: [localhost]
+
+TASK [dump create result] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"krikri-audit-3142-create\", \"state\": \"present\", \"stdout\": \"groupadd -g 100 -o -r -K GID_MIN=500 -K GID_MAX=1000 krikri-audit-3142-create\\n\", \"stdout_lines\": [\"groupadd -g 100 -o -r -K GID_MIN=500 -K GID_MAX=1000 krikri-audit-3142-create\"]}"
+}
+
+TASK [group create with bool gid keeps Python str(True) on the command] ********
+changed: [localhost]
+
+TASK [dump bool-gid create result] *********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"krikri-audit-3142-booltrue\", \"state\": \"present\", \"stdout\": \"groupadd -g True -o krikri-audit-3142-booltrue\\n\", \"stdout_lines\": [\"groupadd -g True -o krikri-audit-3142-booltrue\"]}"
+}
+
+TASK [group create failure uses raw stderr as msg plus the name echo] **********
+[ERROR]: Task failed: Module failed: FAKEERR
+
+Origin: <WORK>/playbook.yml:40:7
+
+38         msg: "{{ r_booltrue | to_json }}"
+39
+40     - name: group create failure uses raw stderr as msg plus the name echo
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "FAKEERR\n", "name": "krikri-audit-3142-failgrp"}
+...ignoring
+
+TASK [dump create failure] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"FAKEERR\\n\", \"name\": \"krikri-audit-3142-failgrp\"}"
+}
+
+TASK [group modifies an existing gid with normalized gid text] *****************
+changed: [localhost]
+
+TASK [dump modify result] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"root\", \"state\": \"present\", \"stdout\": \"groupmod -g 42424 -o root\\n\", \"system\": false, \"gid\": 0, \"stdout_lines\": [\"groupmod -g 42424 -o root\"]}"
+}
+
+TASK [group removes with -f and reports post-delete group state] ***************
+changed: [localhost]
+
+TASK [dump delete result] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"root\", \"state\": \"absent\", \"stdout\": \"groupdel -f root\\n\", \"stderr\": \"groupdel-warn\\n\", \"system\": false, \"gid\": 0, \"stdout_lines\": [\"groupdel -f root\"], \"stderr_lines\": [\"groupdel-warn\"]}"
+}
+
+TASK [group local create routes through lgroupadd with -r] *********************
+changed: [localhost]
+
+TASK [dump local create result] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"krikri-audit-3142-local\", \"state\": \"present\", \"stdout\": \"lgroupadd -g 42424 -r krikri-audit-3142-local\\n\", \"stdout_lines\": [\"lgroupadd -g 42424 -r krikri-audit-3142-local\"]}"
+}
+
+TASK [group local modify routes through lgroupmod] *****************************
+changed: [localhost]
+
+TASK [dump local modify result] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"root\", \"state\": \"present\", \"stdout\": \"lgroupmod -g 42424 root\\n\", \"system\": false, \"gid\": 0, \"stdout_lines\": [\"lgroupmod -g 42424 root\"]}"
+}
+
+TASK [group local delete routes through lgroupdel] *****************************
+changed: [localhost]
+
+TASK [dump local delete result] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"root\", \"state\": \"absent\", \"stdout\": \"lgroupdel root\\n\", \"system\": false, \"gid\": 0, \"stdout_lines\": [\"lgroupdel root\"]}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=16   changed=7    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

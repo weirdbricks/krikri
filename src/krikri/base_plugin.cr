@@ -483,6 +483,16 @@ module Krikri
         aliases.each do |alias_name|
           next unless @params.has_key?(alias_name)
           @params[canonical] = @params[alias_name]
+          if native = @non_string_params[alias_name]?
+            @non_string_params[canonical] = native
+          else
+            @non_string_params.delete(canonical)
+          end
+          if members = @non_string_member_lists[alias_name]?
+            @non_string_member_lists[canonical] = members
+          else
+            @non_string_member_lists.delete(canonical)
+          end
           # Real copies the VALUE, so an explicitly-null alias spelling
           # leaves the canonical key None too - without this the demoted ""
           # under the canonical name read as a real empty string, and

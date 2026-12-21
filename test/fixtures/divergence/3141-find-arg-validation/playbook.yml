@@ -1,0 +1,156 @@
+---
+# ansible.builtin.find argument-validation audit (issue #3141): mode is raw
+# and rejects truthy non-strings (including an unquoted YAML octal-looking
+# int) while falsy non-strings mean "no mode"; choice/int arguments fail in
+# the module's own setup wording.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Seed one file for the falsy-mode probes
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          rm -rf "{{ playbook_dir }}/tree"
+          mkdir -p "{{ playbook_dir }}/tree"
+          printf 'x' > "{{ playbook_dir }}/tree/top.txt"
+          chmod 0644 "{{ playbook_dir }}/tree/top.txt"
+
+    - name: find rejects an unquoted octal-looking integer mode
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        mode: 0644
+      register: r_mode_int
+      ignore_errors: true
+
+    - name: dump int-mode failure
+      ansible.builtin.debug:
+        msg: "{{ r_mode_int | to_json }}"
+
+    - name: find rejects a list mode
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        mode: [644]
+      register: r_mode_list
+      ignore_errors: true
+
+    - name: dump list-mode failure
+      ansible.builtin.debug:
+        msg: "{{ r_mode_list | to_json }}"
+
+    - name: find rejects a bool mode
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        mode: true
+      register: r_mode_bool
+      ignore_errors: true
+
+    - name: dump bool-mode failure
+      ansible.builtin.debug:
+        msg: "{{ r_mode_bool | to_json }}"
+
+    - name: find treats integer zero mode as no filter
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        mode: 0
+      register: r_mode_zero
+
+    - name: dump zero-mode matches
+      ansible.builtin.debug:
+        msg: "{{ {'matched': r_mode_zero.matched, 'failed': r_mode_zero.failed} | to_json }}"
+
+    - name: find treats boolean false mode as no filter
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        mode: false
+      register: r_mode_false
+
+    - name: dump false-mode matches
+      ansible.builtin.debug:
+        msg: "{{ {'matched': r_mode_false.matched, 'failed': r_mode_false.failed} | to_json }}"
+
+    - name: find rejects an invalid file_type choice
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        file_type: bogus
+      register: r_bad_type
+      ignore_errors: true
+
+    - name: dump file_type failure
+      ansible.builtin.debug:
+        msg: "{{ r_bad_type | to_json }}"
+
+    - name: find rejects an invalid age_stamp choice
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        age_stamp: bogus
+      register: r_bad_stamp
+      ignore_errors: true
+
+    - name: dump age_stamp failure
+      ansible.builtin.debug:
+        msg: "{{ r_bad_stamp | to_json }}"
+
+    - name: find rejects an invalid checksum_algorithm choice
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        checksum_algorithm: bogus
+      register: r_bad_algo
+      ignore_errors: true
+
+    - name: dump checksum_algorithm failure
+      ansible.builtin.debug:
+        msg: "{{ r_bad_algo | to_json }}"
+
+    - name: find rejects an unparseable age
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        age: banana
+      register: r_bad_age
+      ignore_errors: true
+
+    - name: dump age failure
+      ansible.builtin.debug:
+        msg: "{{ r_bad_age | to_json }}"
+
+    - name: find rejects an unparseable size
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        size: banana
+      register: r_bad_size
+      ignore_errors: true
+
+    - name: dump size failure
+      ansible.builtin.debug:
+        msg: "{{ r_bad_size | to_json }}"
+
+    - name: find rejects a non-positive limit
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        limit: 0
+      register: r_bad_limit
+      ignore_errors: true
+
+    - name: dump limit failure
+      ansible.builtin.debug:
+        msg: "{{ r_bad_limit | to_json }}"
+
+    - name: find rejects non-integer depth and limit values
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        depth: abc
+      register: r_bad_depth
+      ignore_errors: true
+
+    - name: dump depth failure
+      ansible.builtin.debug:
+        msg: "{{ r_bad_depth | to_json }}"
+
+    - name: find requires paths
+      ansible.builtin.find:
+        patterns: '*'
+      register: r_no_paths
+      ignore_errors: true
+
+    - name: dump missing-paths failure
+      ansible.builtin.debug:
+        msg: "{{ r_no_paths | to_json }}"

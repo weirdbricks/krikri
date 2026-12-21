@@ -1,3 +1,4 @@
+require "big"
 require "../shell"
 
 module Krikri
@@ -68,14 +69,24 @@ module Krikri
       # when the gid is free. Faithfully replicates the Ansible module's
       # Python-truthiness quirk: `if self.gid:` means gid 0 skips the check
       # entirely (live-verified - gid 0 with a different name does NOT fail).
-      def self.local_gid_conflict(content : String, name : String, gid : String) : String?
-        return nil if gid == "0"
+      def self.local_gid_conflict(content : String, name : String, gid : String, display_gid : String = gid) : String?
+        return nil if same_gid?(gid, "0")
         content.each_line do |line|
           fields = line.strip.split(":")
           next if fields.size < 3
-          return fields[0] if fields[2] == gid && fields[0] != name
+          return fields[0] if same_gid?(fields[2], gid) && fields[0] != name
         end
         nil
+      end
+
+      # group_mod's own gid comparison is Python int equality, so a gid
+      # spelled "00"/"0" or a bool True (int subclass, command text
+      # "True") compares numerically against grp's gid; the command and
+      # failure messages still use str(value).
+      def self.same_gid?(left : String, right : String) : Bool
+        BigInt.new(left.strip) == BigInt.new(right.strip)
+      rescue
+        left.strip == right.strip
       end
 
       # groupadd/lgroupadd argument list for a brand new group. Desired
@@ -124,8 +135,8 @@ module Krikri
       # changing - Ansible nests it inside its own gid-differs branch
       # (live-verified: `groupmod -g 4711 -o root`, and nothing when the
       # gid already matches).
-      def self.groupmod_flags(current : Group, desired_gid : String?, non_unique : Bool = false) : Array(String)
-        return [] of String if desired_gid.nil? || desired_gid == current.gid
+      def self.groupmod_flags(current : Group, desired_gid : String?, non_unique : Bool = false, compare_gid : String? = nil) : Array(String)
+        return [] of String if desired_gid.nil? || same_gid?(compare_gid || desired_gid, current.gid)
         flags = ["-g #{Shell.single_quote(desired_gid)}"]
         flags << "-o" if non_unique
         flags

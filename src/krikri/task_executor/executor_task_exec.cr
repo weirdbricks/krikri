@@ -5524,7 +5524,7 @@ module Krikri
           return action_failure_result(error)
         end
       end
-      failure = ArgspecValidator.validate(action_name, task.module_name, params, vars_context, task_environment)
+      failure = ArgspecValidator.validate(action_name, task.module_name, params, vars_context, task_environment, task.args_supplied_keys)
       return nil unless failure
       # The pre-action hook (action_level_only) takes only the
       # action-plugin-level failures; the post-action hook takes only

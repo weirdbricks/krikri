@@ -622,9 +622,8 @@ describe "find plugin" do
       # Real find.py opens contains: files as TEXT with open()'s default
       # codec (UTF-8, strict error handling); an undecodable byte raises
       # UnicodeDecodeError, which contentfilter re-raises as "Failed to
-      # read the file <path> due to an encoding error. current encoding:
-      # None (default determined by the Python built-in function
-      # \"open\")" - the main loop then skips the WHOLE search path with
+      # decode the file '<path>' with encoding: utf-8 (Python default)"
+      # (ansible-core 2.21.6) - the main loop then skips the WHOLE search path with
       # that reason, warns, and flips the msg. krikri previously read
       # such files as raw bytes and matched latin-1-style straight
       # through them, silently (issue #893: a git object file produced
@@ -640,13 +639,11 @@ describe "find plugin" do
       result["examined"].as_i64.must_equal(1)
       result["msg"].as_s.must_equal("Not all paths examined, check warnings for details")
       result["skipped_paths"].as_h[dir].as_s.must_equal(
-        "Failed to read the file #{blob} due to an encoding error. " \
-        "current encoding: None (default determined by the Python built-in function \"open\")"
+        "Failed to decode the file '#{blob}' with encoding: utf-8 (Python default)"
       )
       result["warnings"].as_a.map(&.as_s).must_equal([
         "Skipped '#{dir}' path due to this access issue: " \
-        "Failed to read the file #{blob} due to an encoding error. " \
-        "current encoding: None (default determined by the Python built-in function \"open\")\n",
+        "Failed to decode the file '#{blob}' with encoding: utf-8 (Python default)\n",
       ])
     end
 
@@ -663,8 +660,7 @@ describe "find plugin" do
 
       result["matched"].as_i64.must_equal(0)
       result["skipped_paths"].as_h[dir].as_s.must_equal(
-        "Failed to read the file #{blob} due to an encoding error. " \
-        "current encoding: None (default determined by the Python built-in function \"open\")"
+        "Failed to decode the file '#{blob}' with encoding: utf-8 (Python default)"
       )
     end
 

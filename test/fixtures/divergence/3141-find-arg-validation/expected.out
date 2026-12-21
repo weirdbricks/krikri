@@ -1,0 +1,212 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed one file for the falsy-mode probes] *********************************
+changed: [localhost]
+
+TASK [find rejects an unquoted octal-looking integer mode] *********************
+[ERROR]: Task failed: Module failed: argument 'mode' is not a string and conversion is not allowed, value is of type int
+Origin: <WORK>/playbook.yml:18:7
+
+16           chmod 0644 "{{ playbook_dir }}/tree/top.txt"
+17
+18     - name: find rejects an unquoted octal-looking integer mode
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'mode' is not a string and conversion is not allowed, value is of type int"}
+...ignoring
+
+TASK [dump int-mode failure] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'mode' is not a string and conversion is not allowed, value is of type int\"}"
+}
+
+TASK [find rejects a list mode] ************************************************
+[ERROR]: Task failed: Module failed: argument 'mode' is not a string and conversion is not allowed, value is of type list
+Origin: <WORK>/playbook.yml:29:7
+
+27         msg: "{{ r_mode_int | to_json }}"
+28
+29     - name: find rejects a list mode
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'mode' is not a string and conversion is not allowed, value is of type list"}
+...ignoring
+
+TASK [dump list-mode failure] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'mode' is not a string and conversion is not allowed, value is of type list\"}"
+}
+
+TASK [find rejects a bool mode] ************************************************
+[ERROR]: Task failed: Module failed: argument 'mode' is not a string and conversion is not allowed, value is of type bool
+Origin: <WORK>/playbook.yml:40:7
+
+38         msg: "{{ r_mode_list | to_json }}"
+39
+40     - name: find rejects a bool mode
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'mode' is not a string and conversion is not allowed, value is of type bool"}
+...ignoring
+
+TASK [dump bool-mode failure] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'mode' is not a string and conversion is not allowed, value is of type bool\"}"
+}
+
+TASK [find treats integer zero mode as no filter] ******************************
+ok: [localhost]
+
+TASK [dump zero-mode matches] **************************************************
+ok: [localhost] => {
+    "msg": "{\"matched\": 1, \"failed\": false}"
+}
+
+TASK [find treats boolean false mode as no filter] *****************************
+ok: [localhost]
+
+TASK [dump false-mode matches] *************************************************
+ok: [localhost] => {
+    "msg": "{\"matched\": 1, \"failed\": false}"
+}
+
+TASK [find rejects an invalid file_type choice] ********************************
+[ERROR]: Task failed: Module failed: value of file_type must be one of: any, directory, file, link, got: bogus
+Origin: <WORK>/playbook.yml:71:7
+
+69         msg: "{{ {'matched': r_mode_false.matched, 'failed': r_mode_false.failed} | to_json }}"
+70
+71     - name: find rejects an invalid file_type choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of file_type must be one of: any, directory, file, link, got: bogus"}
+...ignoring
+
+TASK [dump file_type failure] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of file_type must be one of: any, directory, file, link, got: bogus\"}"
+}
+
+TASK [find rejects an invalid age_stamp choice] ********************************
+[ERROR]: Task failed: Module failed: value of age_stamp must be one of: atime, ctime, mtime, got: bogus
+Origin: <WORK>/playbook.yml:82:7
+
+80         msg: "{{ r_bad_type | to_json }}"
+81
+82     - name: find rejects an invalid age_stamp choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of age_stamp must be one of: atime, ctime, mtime, got: bogus"}
+...ignoring
+
+TASK [dump age_stamp failure] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of age_stamp must be one of: atime, ctime, mtime, got: bogus\"}"
+}
+
+TASK [find rejects an invalid checksum_algorithm choice] ***********************
+[ERROR]: Task failed: Module failed: value of checksum_algorithm must be one of: md5, sha1, sha224, sha256, sha384, sha512, got: bogus
+Origin: <WORK>/playbook.yml:93:7
+
+91         msg: "{{ r_bad_stamp | to_json }}"
+92
+93     - name: find rejects an invalid checksum_algorithm choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of checksum_algorithm must be one of: md5, sha1, sha224, sha256, sha384, sha512, got: bogus"}
+...ignoring
+
+TASK [dump checksum_algorithm failure] *****************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of checksum_algorithm must be one of: md5, sha1, sha224, sha256, sha384, sha512, got: bogus\"}"
+}
+
+TASK [find rejects an unparseable age] *****************************************
+[ERROR]: Task failed: Module failed: failed to process age
+Origin: <WORK>/playbook.yml:104:7
+
+102         msg: "{{ r_bad_algo | to_json }}"
+103
+104     - name: find rejects an unparseable age
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"age": "banana", "changed": false, "msg": "failed to process age"}
+...ignoring
+
+TASK [dump age failure] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"failed to process age\", \"age\": \"banana\"}"
+}
+
+TASK [find rejects an unparseable size] ****************************************
+[ERROR]: Task failed: Module failed: failed to process size
+Origin: <WORK>/playbook.yml:115:7
+
+113         msg: "{{ r_bad_age | to_json }}"
+114
+115     - name: find rejects an unparseable size
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "failed to process size", "size": "banana"}
+...ignoring
+
+TASK [dump size failure] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"failed to process size\", \"size\": \"banana\"}"
+}
+
+TASK [find rejects a non-positive limit] ***************************************
+[ERROR]: Task failed: Module failed: limit cannot be 0 (use None for unlimited)
+Origin: <WORK>/playbook.yml:126:7
+
+124         msg: "{{ r_bad_size | to_json }}"
+125
+126     - name: find rejects a non-positive limit
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "limit cannot be 0 (use None for unlimited)"}
+...ignoring
+
+TASK [dump limit failure] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"limit cannot be 0 (use None for unlimited)\"}"
+}
+
+TASK [find rejects non-integer depth and limit values] *************************
+[ERROR]: Task failed: Module failed: argument 'depth' is of type str and we were unable to convert to int: "'abc'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:137:7
+
+135         msg: "{{ r_bad_limit | to_json }}"
+136
+137     - name: find rejects non-integer depth and limit values
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'depth' is of type str and we were unable to convert to int: \"'abc'\" cannot be converted to an int"}
+...ignoring
+
+TASK [dump depth failure] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'depth' is of type str and we were unable to convert to int: \\\"'abc'\\\" cannot be converted to an int\"}"
+}
+
+TASK [find requires paths] *****************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: paths
+Origin: <WORK>/playbook.yml:148:7
+
+146         msg: "{{ r_bad_depth | to_json }}"
+147
+148     - name: find requires paths
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: paths"}
+...ignoring
+
+TASK [dump missing-paths failure] **********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: paths\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=27   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=11  
+

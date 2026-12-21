@@ -370,13 +370,14 @@ module Krikri
       params : Hash(String, String),
       vars_context : Hash(String, JSON::Any),
       task_environment : Hash(String, String)? = nil,
+      user_supplied_keys : Set(String)? = nil,
     ) : Failure?
       entry = table[module_name]?
       return nil unless entry
       return nil if entry["no_validate"]?
       return nil if FACTS_MODULE_NAMES.includes?(module_name)
 
-      outcome = validate_spec_entry(action_name, module_name, entry, params, vars_context, task_environment)
+      outcome = validate_spec_entry(action_name, module_name, entry, params, vars_context, task_environment, user_supplied_keys)
 
       # A removed_in_version-marked param the task passed deprecates at
       # the Ansible module's own bootstrap (_handle_params). The warning
@@ -433,6 +434,7 @@ module Krikri
       params : Hash(String, String),
       vars_context : Hash(String, JSON::Any),
       task_environment : Hash(String, String)? = nil,
+      user_supplied_keys : Set(String)? = nil,
     ) : SpecOutcome
       if failure = action_plugin_required_params(module_name, params)
         return SpecOutcome.new(failure, false)
@@ -447,7 +449,7 @@ module Krikri
 
       params = prepare_module_params(module_name, params, entry)
 
-      outcome = action_plugin_preflight(module_name, params, entry, non_string_natives, non_string_lists, vars_context)
+      outcome = action_plugin_preflight(module_name, params, entry, non_string_natives, non_string_lists, vars_context, user_supplied_keys)
       return SpecOutcome.new(outcome.failure, false) if outcome.failure
       return SpecOutcome.new(nil, true) if outcome.defer?
 
@@ -480,7 +482,7 @@ module Krikri
       if module_name == "ansible.builtin.package"
         params = params.reject { |key, _| key == "use" }
       end
-      SpecOutcome.new(validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists, task_environment), false)
+      SpecOutcome.new(validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists, task_environment, user_supplied_keys), false)
     end
 
     # What the action-plugin checks that run BEFORE module argument
@@ -685,13 +687,14 @@ module Krikri
       non_string_natives : Hash(String, JSON::Any),
       non_string_lists : Hash(String, JSON::Any),
       vars_context : Hash(String, JSON::Any),
+      user_supplied_keys : Set(String)? = nil,
     ) : ActionOutcome
       if module_name == "ansible.builtin.assemble" && assemble_action_local_path?(params)
         return ActionOutcome.new(nil, true) unless (src = params["src"]?) && Dir.exists?(src)
         if copy_entry = table["ansible.builtin.copy"]?
           delegated = params.reject { |key, _| ASSEMBLE_ACTION_CONSUMED.includes?(key) }
           return ActionOutcome.new(validate_spec_entry("ansible.builtin.copy", "ansible.builtin.copy", delegated,
-            copy_entry, non_string_natives, non_string_lists, vars_context), true)
+            copy_entry, non_string_natives, non_string_lists, vars_context, nil, user_supplied_keys), true)
         end
       end
 
@@ -1002,12 +1005,13 @@ module Krikri
       non_string_lists : Hash(String, JSON::Any),
       vars_context : Hash(String, JSON::Any),
       task_environment : Hash(String, String)? = nil,
+      user_supplied_keys : Set(String)? = nil,
     ) : Failure?
       print_name, entry, spec_owner = resolve_entry(action_name, module_name, entry, params, vars_context)
       return nil unless entry
 
       params = strip_service_unused_params(module_name, spec_owner, params)
-      validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists, task_environment)
+      validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists, task_environment, user_supplied_keys)
     end
 
     private def validate_spec_entry_tail(
@@ -1019,17 +1023,18 @@ module Krikri
       non_string_natives : Hash(String, JSON::Any),
       non_string_lists : Hash(String, JSON::Any),
       task_environment : Hash(String, String)? = nil,
+      user_supplied_keys : Set(String)? = nil,
     ) : Failure?
       if supported = entry["supported"]?.try(&.as_a?)
-        return virtual_supported_failure(action_name, print_name, entry, params, supported)
+        return virtual_supported_failure(action_name, print_name, entry, params, supported, user_supplied_keys)
       end
       if entry["unsupported_kind"]?.try(&.as_s?) == "invalid_options"
         valid = entry["valid"]?.try(&.as_a?.try(&.map(&.as_s))) || [] of String
-        return virtual_invalid_options_failure(print_name, params, valid)
+        return virtual_invalid_options_failure(print_name, params, valid, user_supplied_keys)
       end
 
       options = entry["options"]?.try(&.as_h?) || Hash(String, JSON::Any).new
-      provided, unsupported = collect_provided(params, options, consumed_keys(entry))
+      provided, unsupported = collect_provided(params, options, consumed_keys(entry), user_supplied_keys)
       action_level = entry["action_level"]?.try(&.as_bool?) || false
 
       defaults = default_values(options)
@@ -1237,6 +1242,7 @@ module Krikri
       params : Hash(String, String),
       options : Hash(String, JSON::Any),
       consumed : Array(String),
+      user_supplied_keys : Set(String)? = nil,
     ) : {Hash(String, String), Array(String)}
       provided = Hash(String, String).new
       unsupported = [] of String
@@ -1246,7 +1252,7 @@ module Krikri
       # alias's, independent of wire order (issue #2553 - see
       # each_alias_resolved_param).
       params.each do |key, value|
-        next if key.starts_with?("_ansible_") || INTERNAL_KEYS.includes?(key)
+        next if (key.starts_with?("_ansible_") && !(user_supplied_keys && user_supplied_keys.includes?(key))) || INTERNAL_KEYS.includes?(key)
         next if consumed.includes?(key)
         next if aliases.has_key?(key)
         if options.has_key?(key)
@@ -2859,9 +2865,10 @@ module Krikri
       entry : JSON::Any,
       params : Hash(String, String),
       supported : Array(JSON::Any),
+      user_supplied_keys : Set(String)? = nil,
     ) : Failure?
       unsupported = params.keys.reject do |key|
-        key.starts_with?("_ansible_") || INTERNAL_KEYS.includes?(key) ||
+        (key.starts_with?("_ansible_") && !(user_supplied_keys && user_supplied_keys.includes?(key))) || INTERNAL_KEYS.includes?(key) ||
           supported.map(&.as_s).includes?(key)
       end.sort!
       return nil if unsupported.empty?
@@ -2876,9 +2883,9 @@ module Krikri
     # fail/group_by/wait_for_connection: the action plugin's own
     # "Invalid options for <action>: <names>" check (comma, no space,
     # Ansible's ','.join of the offending set).
-    private def virtual_invalid_options_failure(print_name : String, params : Hash(String, String), valid : Array(String)) : Failure?
+    private def virtual_invalid_options_failure(print_name : String, params : Hash(String, String), valid : Array(String), user_supplied_keys : Set(String)? = nil) : Failure?
       unsupported = params.keys.reject do |key|
-        key.starts_with?("_ansible_") || INTERNAL_KEYS.includes?(key) || valid.includes?(key)
+        (key.starts_with?("_ansible_") && !(user_supplied_keys && user_supplied_keys.includes?(key))) || INTERNAL_KEYS.includes?(key) || valid.includes?(key)
       end.sort!
       return nil if unsupported.empty?
       Failure.new("Invalid options for #{print_name}: #{unsupported.join(",")}", action_level: true)

@@ -110,10 +110,31 @@ module Krikri
       shiftjis2004 sjis_2004 strk1048_2002 unicode_escape utf_8_sig
     ])
 
+    # The UTF-16/UTF-32 families are missing from the generated table
+    # (its source registry enumeration skipped them), but CPython and
+    # iconv both support them; find's encoding: option needs them to decode
+    # a UTF-16 file rather than reporting "unknown encoding".
+    EXTRA_ICONV_NAMES = {
+      "utf_16"    => "UTF-16",
+      "utf16"     => "UTF-16",
+      "u16"       => "UTF-16",
+      "utf_16_le" => "UTF-16LE",
+      "utf16le"   => "UTF-16LE",
+      "utf_16_be" => "UTF-16BE",
+      "utf16be"   => "UTF-16BE",
+      "utf_32"    => "UTF-32",
+      "utf32"     => "UTF-32",
+      "u32"       => "UTF-32",
+      "utf_32_le" => "UTF-32LE",
+      "utf32le"   => "UTF-32LE",
+      "utf_32_be" => "UTF-32BE",
+      "utf32be"   => "UTF-32BE",
+    }
+
     # Whether Python's codecs.lookup() has a codec under this name.
     def known?(name : String) : Bool
       key = normalize(name)
-      ICONV_NAMES.has_key?(key) || UNTRANSLATABLE.includes?(key)
+      ICONV_NAMES.has_key?(key) || EXTRA_ICONV_NAMES.has_key?(key) || UNTRANSLATABLE.includes?(key)
     end
 
     # The spelling this host's iconv converts with, or nil for a codec
@@ -121,7 +142,8 @@ module Krikri
     # writing the file's bytes verbatim in that case (the substitution
     # itself is byte-preserving, so the round trip still holds).
     def iconv_name(name : String) : String?
-      ICONV_NAMES[normalize(name)]?
+      key = normalize(name)
+      ICONV_NAMES[key]? || EXTRA_ICONV_NAMES[key]?
     end
 
     # codecs.lookup()'s own normalization (encodings.normalize_encoding):

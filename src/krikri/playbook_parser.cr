@@ -2449,6 +2449,18 @@ module Krikri
     end
   end
 
+  # mod_args.parse's reserved-namespace refusal: a user task arg starting
+  # `_ansible_` (other than a free-form action's) aborts the playbook load
+  # with this bare [ERROR] line and rc=1 before any play banner.
+  class InvalidReservedParamError < Exception
+    getter render : String
+    getter exit_code : Int32
+
+    def initialize(@render : String, @exit_code : Int32 = 1)
+      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "invalid reserved parameter")
+    end
+  end
+
   # A play-level key ansible-core's Play.fattributes does not declare -
   # Base._validate_attributes refuses the whole playbook at load time
   # with "'<key>' is not a valid attribute for a Play", rc=4, the Origin
@@ -3962,6 +3974,8 @@ module Krikri
             # Same bypass - an invalid task attribute is Ansible's own
             # playbook-load refusal (rc=4), not a per-task degradation.
             raise ex
+          rescue ex : InvalidReservedParamError
+            raise ex
           rescue ex : InvalidPlayAttributeError
             # Same bypass - an unknown play key is Ansible's own
             # playbook-load refusal (rc=4), not a per-import warning.
@@ -4061,6 +4075,8 @@ module Krikri
         rescue ex : InvalidTaskAttributeError
           # Same bypass - an invalid task attribute is Ansible's own
           # playbook-load refusal (rc=4), not a per-task degradation.
+          raise ex
+        rescue ex : InvalidReservedParamError
           raise ex
         rescue ex : InvalidPlayAttributeError
           # Same bypass - an unknown play key refuses the whole playbook
@@ -5376,6 +5392,8 @@ module Krikri
         rescue ex : InvalidTaskAttributeError
           # Same bypass - an invalid task attribute is Ansible's own
           # playbook-load refusal (rc=4), not a per-task degradation.
+          raise ex
+        rescue ex : InvalidReservedParamError
           raise ex
         rescue ex : StaticImportRoleUndefinedError
           raise ex
@@ -6772,6 +6790,21 @@ module Krikri
       safe_yaml_to_string(value)
     end
 
+    # C.MODULE_REQUIRE_ARGS - the free-form actions mod_args skips in its
+    # `_ansible_` prefix check.
+    RESERVED_PARAM_FREEFORM_ACTIONS = Set{
+      "command", "shell", "raw", "script", "win_command", "win_shell",
+      "ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.raw",
+      "ansible.builtin.script", "ansible.builtin.win_command", "ansible.builtin.win_shell",
+      "ansible.legacy.command", "ansible.legacy.shell", "ansible.legacy.raw",
+      "ansible.legacy.script", "ansible.legacy.win_command", "ansible.legacy.win_shell",
+      "ansible.windows.win_command", "ansible.windows.win_shell",
+    }
+
+    private def self.reserved_param_freeform?(written : String, resolved : String) : Bool
+      RESERVED_PARAM_FREEFORM_ACTIONS.includes?(written) || RESERVED_PARAM_FREEFORM_ACTIONS.includes?(resolved)
+    end
+
     # Parse a single task
     private def self.parse_task(yaml : YAML::Any, index : Int32, play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", handler : Bool = false) : Task
       unless yaml.as_h?
@@ -7816,6 +7849,14 @@ module Krikri
         task.params = parse_module_params(params_yaml, module_name)
         task.literal_params = literal_param_values(params_yaml, task.params)
         task.module_args_string_form = true if module_params.try(&.as_s?)
+      end
+
+      unless reserved_param_freeform?(as_written_module_name, module_name)
+        task.params.each_key do |param_key|
+          next unless param_key.starts_with?("_ansible_")
+          message = "Invalid parameter specified beginning with keyword '_ansible_' for action '#{as_written_module_name}': '#{param_key}'. The prefix '_ansible_' is reserved for internal use only."
+          raise InvalidReservedParamError.new("[ERROR]: #{message}\n")
+        end
       end
 
       # args: - a sibling keyword (not nested inside the module's own
@@ -13548,6 +13589,20 @@ module Krikri
             # XmlPlugin#children_param decodes it back with check_type_list's
             # own rules.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
+          elsif module_name == "ansible.builtin.find" &&
+                key.to_s.in?({"paths", "name", "path", "patterns", "pattern", "excludes", "exclude"}) &&
+                (value.as_a? || value.as_h? || value.raw.is_a?(Int64 | Int32 | Float64 | Bool) ||
+                ((str = value.as_s?) && str.strip.starts_with?('[') && str.strip.ends_with?(']')))
+            # find's list options keep their native shape (a comma inside a
+            # list member is one member; a quoted string that looks like a
+            # bracketed list is still that literal string).
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif key.to_s == "mode" && module_name == "ansible.builtin.find" && !value.raw.nil? && !value.as_s?
+            # find.py's mode guard rejects a truthy non-string (including an
+            # unquoted YAML octal-looking int like 0644) and treats a falsy
+            # non-string (0/false) as no mode; the permission modules'
+            # int-to-octal rescue below must not turn that int into a string.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif value.as_a?.try(&.empty?)
             # A literal empty-list param value (any module, any key -
             # Ansible keeps a literal YAML `[]` a natively-typed

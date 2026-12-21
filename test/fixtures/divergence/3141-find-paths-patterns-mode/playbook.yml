@@ -1,0 +1,233 @@
+---
+# ansible.builtin.find full-surface audit (issue #3141): paths expansion
+# and normpath, YAML list members containing commas, exact pattern/list
+# handling, alias warnings, the full symbolic chmod grammar, invalid
+# regex/mode path skips, the 2.21.6 decode-error wording, alias checksum
+# resolution, empty patterns and limit's early-break examined count.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Seed the find fixture tree
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          base="{{ playbook_dir }}"
+          rm -rf "$base/tree" "$base/decode" "$base/lim1" "$base/lim2" "$HOME/find3141"
+          mkdir -p "$base/tree/sub/deep" "$base/tree/emptydir" "$base/decode" "$base/lim1" "$base/lim2" "$HOME/find3141"
+          printf 'needle at start\n' > "$base/tree/top.txt"
+          printf 'other\n' > "$base/tree/top.log"
+          printf 'needle hidden\n' > "$base/tree/.hidden"
+          printf 'prefix needle\n' > "$base/tree/sub/mid.txt"
+          printf 'needle deep\n' > "$base/tree/sub/deep/deep.txt"
+          printf '[section]\nkey = needle\n' > "$base/tree/sub/another.cfg"
+          printf 'comma\n' > "$base/tree/a,b.txt"
+          chmod 0644 "$base/tree/top.txt" "$base/tree/.hidden" "$base/tree/a,b.txt"
+          chmod 0600 "$base/tree/top.log"
+          chmod 0755 "$base/tree/sub/mid.txt"
+          chmod 0444 "$base/tree/sub/deep/deep.txt"
+          chmod 0664 "$base/tree/sub/another.cfg"
+          ln -s top.txt "$base/tree/linkfile"
+          ln -s sub "$base/tree/linkdir"
+          printf 'tree\n' > "$base/decode/bad.bin"
+          printf '\377\376' >> "$base/decode/bad.bin"
+          printf 'x' > "$base/lim1/a.txt"
+          printf 'x' > "$base/lim2/b.log"
+          printf 'x' > "$HOME/find3141/home.txt"
+
+    - name: find normalizes doubled/trailing search paths and recurses
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}//tree"
+        patterns:
+          - '*.txt'
+          - '*.log'
+        recurse: true
+      register: r_norm
+
+    - name: report normalized paths
+      ansible.builtin.debug:
+        msg: "{{ {'paths': r_norm.files | map(attribute='path') | list | sort, 'matched': r_norm.matched, 'examined': r_norm.examined} | to_json }}"
+
+    - name: find expands ~ and $HOME in paths
+      ansible.builtin.find:
+        paths: "~/find3141,${HOME}/find3141"
+        patterns: '*.txt'
+      register: r_home
+
+    - name: report expanded paths
+      ansible.builtin.debug:
+        msg: "{{ {'paths': r_home.files | map(attribute='path') | list | sort, 'matched': r_home.matched} | to_json }}"
+
+    - name: find keeps a comma inside a YAML list pattern member
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns:
+          - 'a,b.txt'
+          - 'top.txt'
+      register: r_comma
+
+    - name: report comma-member matches
+      ansible.builtin.debug:
+        msg: "{{ {'paths': r_comma.files | map(attribute='path') | list | sort, 'matched': r_comma.matched} | to_json }}"
+
+    - name: find does not strip whitespace after commas in string patterns
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns: '*.txt, *.log'
+      register: r_space
+
+    - name: report spaced-pattern matches
+      ansible.builtin.debug:
+        msg: "{{ {'paths': r_space.files | map(attribute='path') | list | sort, 'matched': r_space.matched} | to_json }}"
+
+    - name: find matches Python [!seq] glob negation
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns: '[!t]*'
+      register: r_negate
+
+    - name: report negated-glob matches
+      ansible.builtin.debug:
+        msg: "{{ {'paths': r_negate.files | map(attribute='path') | list | sort, 'matched': r_negate.matched} | to_json }}"
+
+    - name: find warns when both patterns and its pattern alias are set
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        path: "{{ playbook_dir }}/tree"
+        patterns: '*.nomatch'
+        pattern: '*.nomatch'
+      register: r_alias
+
+    - name: dump the alias-warning result
+      ansible.builtin.debug:
+        msg: "{{ r_alias | to_json }}"
+
+    - name: find resolves checksum aliases and emits the warning
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns: 'top.txt'
+        get_checksum: true
+        checksum_algorithm: sha256
+        checksum: md5
+      register: r_sum
+
+    - name: report the checksum, stat key order and alias warning
+      ansible.builtin.debug:
+        msg: "{{ {'checksum': r_sum.files[0].checksum, 'keys': r_sum.files[0].keys() | list, 'warnings': r_sum.warnings | default([])} | to_json }}"
+
+    - name: find matches the full symbolic mode expression
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns: '*.txt'
+        mode: 'u=rw-x+X,g=r-x+X,o=r-x+X'
+      register: r_mode
+
+    - name: report symbolic-mode matches
+      ansible.builtin.debug:
+        msg: "{{ {'paths': r_mode.files | map(attribute='path') | list | sort, 'matched': r_mode.matched} | to_json }}"
+
+    - name: "find treats an empty mode as no filter"
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        mode: ''
+      register: r_empty_mode
+
+    - name: report empty-mode matches
+      ansible.builtin.debug:
+        msg: "{{ {'paths': r_empty_mode.files | map(attribute='path') | list | sort, 'matched': r_empty_mode.matched} | to_json }}"
+
+    - name: find skips the search path for an invalid symbolic mode
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns: 'top.txt'
+        mode: '999'
+      register: r_bad_mode
+
+    - name: report invalid-mode skip
+      ansible.builtin.debug:
+        msg: "{{ {'msg': r_bad_mode.msg, 'warnings': r_bad_mode.warnings | default([]), 'skipped': r_bad_mode.skipped_paths} | to_json }}"
+
+    - name: find skips the search path for an invalid regex pattern
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns: '['
+        use_regex: true
+      register: r_bad_re
+
+    - name: report invalid-pattern skip
+      ansible.builtin.debug:
+        msg: "{{ {'msg': r_bad_re.msg, 'warnings': r_bad_re.warnings | default([]), 'skipped': r_bad_re.skipped_paths} | to_json }}"
+
+    - name: find only compiles a directory search pattern on a directory
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        file_type: directory
+        patterns: '['
+        use_regex: true
+      register: r_dir_re
+
+    - name: report directory regex skip
+      ansible.builtin.debug:
+        msg: "{{ {'msg': r_dir_re.msg, 'warnings': r_dir_re.warnings | default([]), 'skipped': r_dir_re.skipped_paths} | to_json }}"
+
+    - name: find skips the search path for an invalid contains regex
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns: 'top.txt'
+        contains: '['
+      register: r_bad_contains
+
+    - name: report invalid-contains skip
+      ansible.builtin.debug:
+        msg: "{{ {'msg': r_bad_contains.msg, 'warnings': r_bad_contains.warnings | default([]), 'skipped': r_bad_contains.skipped_paths} | to_json }}"
+
+    - name: find reports the 2.21 decode error wording for an undecodable file
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/decode"
+        contains: 'tree'
+      register: r_decode
+
+    - name: report decode skip
+      ansible.builtin.debug:
+        msg: "{{ {'msg': r_decode.msg, 'warnings': r_decode.warnings | default([]), 'skipped': r_decode.skipped_paths} | to_json }}"
+
+    - name: find rejects an unknown encoding as a search-path skip
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/decode"
+        contains: 'tree'
+        encoding: 'bogus-enc'
+      register: r_unknown_enc
+
+    - name: report unknown-encoding skip
+      ansible.builtin.debug:
+        msg: "{{ {'msg': r_unknown_enc.msg, 'warnings': r_unknown_enc.warnings | default([]), 'skipped': r_unknown_enc.skipped_paths} | to_json }}"
+
+    - name: find treats a quoted bracketed path as a literal string
+      ansible.builtin.find:
+        paths: '["{{ playbook_dir }}/tree"]'
+      register: r_quoted
+
+    - name: report quoted-bracket path skip
+      ansible.builtin.debug:
+        msg: "{{ {'matched': r_quoted.matched, 'msg': r_quoted.msg, 'warnings': r_quoted.warnings | default([]), 'skipped': r_quoted.skipped_paths} | to_json }}"
+
+    - name: "find treats patterns: '' as one empty pattern, not the match-all default"
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/tree"
+        patterns: ''
+      register: r_empty_patterns
+
+    - name: report empty-pattern match count
+      ansible.builtin.debug:
+        msg: "{{ {'matched': r_empty_patterns.matched} | to_json }}"
+
+    - name: find reaches the limit on the first path and breaks path two on its first entry
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}/lim1,{{ playbook_dir }}/lim2"
+        patterns: '*.txt'
+        limit: 1
+        recurse: true
+      register: r_limit
+
+    - name: report limit break shape
+      ansible.builtin.debug:
+        msg: "{{ {'paths': r_limit.files | map(attribute='path') | list, 'matched': r_limit.matched, 'examined': r_limit.examined, 'msg': r_limit.msg} | to_json }}"

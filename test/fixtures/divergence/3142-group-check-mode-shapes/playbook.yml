@@ -1,0 +1,167 @@
+---
+# ansible.builtin.group audit (issue #3142) - check-mode and argument
+# validation shapes, all read-only. Covers gid int normalization ("00"),
+# explicit-null gid, required_if's key-presence rule for non_unique, local
+# gid conflict before check-mode return, and validation failure wording.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: group existing with matching gid is unchanged
+      ansible.builtin.group:
+        name: root
+        gid: 0
+      register: r_noop
+
+    - name: dump noop
+      ansible.builtin.debug:
+        msg: "{{ r_noop | to_json }}"
+
+    - name: group existing with a new gid reports a check-mode change
+      ansible.builtin.group:
+        name: root
+        gid: 42424
+      register: r_change
+
+    - name: dump change
+      ansible.builtin.debug:
+        msg: "{{ r_change | to_json }}"
+
+    - name: group existing with a zero-padded gid string compares numerically
+      ansible.builtin.group:
+        name: root
+        gid: '00'
+      register: r_padded
+
+    - name: dump padded gid
+      ansible.builtin.debug:
+        msg: "{{ r_padded | to_json }}"
+
+    - name: group existing with a null gid means no gid change
+      ansible.builtin.group:
+        name: root
+        gid: null
+      register: r_null_gid
+
+    - name: dump null gid
+      ansible.builtin.debug:
+        msg: "{{ r_null_gid | to_json }}"
+
+    - name: group non_unique with a null gid satisfies required_if's key check
+      ansible.builtin.group:
+        name: root
+        non_unique: true
+        gid: null
+      register: r_null_nonunique
+
+    - name: dump null non_unique gid
+      ansible.builtin.debug:
+        msg: "{{ r_null_nonunique | to_json }}"
+
+    - name: group missing group reports a check-mode create
+      ansible.builtin.group:
+        name: krikri-audit-3142-missing
+      register: r_create
+
+    - name: dump create
+      ansible.builtin.debug:
+        msg: "{{ r_create | to_json }}"
+
+    - name: group absent missing group is a no-op
+      ansible.builtin.group:
+        name: krikri-audit-3142-missing
+        state: absent
+      register: r_absent_missing
+
+    - name: dump absent missing
+      ansible.builtin.debug:
+        msg: "{{ r_absent_missing | to_json }}"
+
+    - name: group absent existing group reports a check-mode removal
+      ansible.builtin.group:
+        name: root
+        state: absent
+      register: r_absent
+
+    - name: dump absent existing
+      ansible.builtin.debug:
+        msg: "{{ r_absent | to_json }}"
+
+    - name: group local modify checks gid conflict even in check mode
+      ansible.builtin.group:
+        name: root
+        gid: 4
+        local: true
+      register: r_local_conflict
+      ignore_errors: true
+
+    - name: dump local conflict
+      ansible.builtin.debug:
+        msg: "{{ r_local_conflict | to_json }}"
+
+    - name: group validation wording examples
+      ansible.builtin.group:
+        name: root
+        state: bogus
+      register: r_bad_state
+      ignore_errors: true
+
+    - name: dump bad state
+      ansible.builtin.debug:
+        msg: "{{ r_bad_state | to_json }}"
+
+    - name: group rejects invalid gid type
+      ansible.builtin.group:
+        name: root
+        gid: abc
+      register: r_bad_gid
+      ignore_errors: true
+
+    - name: dump bad gid
+      ansible.builtin.debug:
+        msg: "{{ r_bad_gid | to_json }}"
+
+    - name: group rejects gid_min with local
+      ansible.builtin.group:
+        name: root
+        gid_min: 0
+        local: true
+      register: r_bad_gidmin
+      ignore_errors: true
+
+    - name: dump bad gid_min
+      ansible.builtin.debug:
+        msg: "{{ r_bad_gidmin | to_json }}"
+
+    - name: group rejects force with local
+      ansible.builtin.group:
+        name: root
+        force: true
+        local: true
+      register: r_bad_force
+      ignore_errors: true
+
+    - name: dump bad force
+      ansible.builtin.debug:
+        msg: "{{ r_bad_force | to_json }}"
+
+    - name: group rejects a reserved parameter supplied through sibling args
+      ansible.builtin.group:
+        name: root
+      args:
+        _ansible_foo: true
+      register: r_args_reserved
+      ignore_errors: true
+
+    - name: dump sibling args reserved
+      ansible.builtin.debug:
+        msg: "{{ r_args_reserved | to_json }}"
+
+    - name: group requires name
+      ansible.builtin.group:
+        state: present
+      register: r_no_name
+      ignore_errors: true
+
+    - name: dump missing name
+      ansible.builtin.debug:
+        msg: "{{ r_no_name | to_json }}"

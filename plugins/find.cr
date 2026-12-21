@@ -4,6 +4,11 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/stat_fields"
 require "../src/krikri/plugin_helpers/find_mode_filter"
+require "../src/krikri/plugin_helpers/python_path"
+require "../src/krikri/plugin_helpers/python_fnmatch"
+require "../src/krikri/plugin_helpers/python_pattern"
+require "../src/krikri/plugin_helpers/python_codecs"
+require "../src/krikri/plugin_helpers/text_file_io"
 
 module Krikri
   # Find plugin - recursively searches for files/directories matching
@@ -40,13 +45,11 @@ module Krikri
   #   get_checksum false, matching Ansible's find default)
   #
   # - mode / exact_mode: filters matched files by permission bits -
-  #   octal ("0644") or the `u=rw,g=r,o=r` symbolic assignment form -
-  #   see `PluginHelpers::FindModeFilter`'s own doc comment for exact
-  #   semantics (verified against the Ansible module's own
-  #   `mode_filter` source, including its non-obvious non-exact "ANY
-  #   requested bit present" semantics) and its documented scope cut
-  #   (only `=` assignment, not the fuller chmod(1) `+`/`-`/`X`/`s`/`t`
-  #   grammar).
+  #   octal ("0644") or the chmod symbolic form - see
+  #   `PluginHelpers::FindModeFilter`'s own doc comment for the full
+  #   implementation (verified against the Ansible module's own
+  #   `mode_filter`/`_symbolic_mode_to_octal` source, including its
+  #   non-obvious non-exact "ANY requested bit present" semantics).
   # - limit: stops once this many matches are found. The walk reproduces
   #   os.walk's own ordering (see walk): per directory, its files then
   #   its subdirectories, descending depth-first only after the whole
@@ -64,7 +67,7 @@ module Krikri
   #   contentfilter opens the file with `open(..., encoding=encoding)`).
   #   When not given, content is decoded with Python's default codec
   #   (UTF-8) strictly: an undecodable byte abandons the whole search
-  #   path with real's "Failed to read the file ..." encoding-error
+  #   path with real's "Failed to decode the file ..." encoding-error
   #   skip - it does not fall back to byte-wise matching. Encoding does
   #   NOT affect get_checksum - Ansible's digest_from_file hashes raw
   #   bytes regardless of encoding.
@@ -87,27 +90,47 @@ module Krikri
     # filtering and turns a failure into a skipped entry (see match).
     private alias EntryStat = Hash(String, JSON::Any)? | Errno
 
-    # A contains: read failure real find turns into a per-search-path
-    # skip, not a per-file miss: an unknown encoding: name (open()'s
-    # LookupError, "unknown encoding: X") or an undecodable file under
-    # the strict default/UTF-8 decode ("Failed to read the file <path>
-    # due to an encoding error. current encoding: ...").
-    # collect_matches records the exception's str() verbatim in
-    # skipped_paths and warns about the TOP search path.
-    class UnknownEncoding < Exception; end
+    # An error raised while matching one entry that real find catches at
+    # the search-path level and turns into a skipped path plus warning:
+    # an unknown/undecodable encoding, an invalid regex or mode, or a
+    # checksum read failure. collect_matches records the exception's
+    # str() verbatim in skipped_paths and warns about the TOP search path.
+    class SkipPathError < Exception; end
+
+    # A contains: decode failure (see raise_decode_error).
+    class UnknownEncoding < SkipPathError; end
 
     # A directory-listing error Ansible's handle_walk_errors does NOT swallow
     # (anything but EPERM/EACCES/ENOENT): real re-raises it out of
     # os.walk into the per-search-path handler, which records the TOP
     # search path (not the failing subdirectory) and warns about it.
-    class WalkError < Exception; end
+    class WalkError < SkipPathError; end
+
+    # ansible.builtin.find's argument_spec aliases, in declaration order.
+    # Resolved at construction by BasePlugin#resolve_param_aliases!, so a
+    # singular path:/pattern:/exclude: or checksum alias reaches every
+    # read below as its canonical key.
+    PARAM_ALIASES = {
+      "paths"              => ["name", "path"],
+      "patterns"           => ["pattern"],
+      "excludes"           => ["exclude"],
+      "checksum_algorithm" => ["checksum", "checksum_algo"],
+    }
+
+    def initialize(config : JSON::Any)
+      super(config)
+      @alias_warnings = compute_alias_warnings
+      resolve_param_aliases!(PARAM_ALIASES)
+    end
+
+    @alias_warnings : Array(String)
 
     # ansible.builtin.find's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.find). Validated at
     # module setup by BasePlugin#validate_bool_params! - see its block
     # comment for the real-Ansible semantics and message wording.
     protected def bool_params : Array(String)
-      %w[exact_mode follow get_checksum hidden read_whole_file recurse use_regex]
+      %w[read_whole_file recurse hidden follow get_checksum use_regex exact_mode]
     end
 
     # Bundles every filter/output option parsed from @params once, rather
@@ -130,38 +153,90 @@ module Krikri
       read_whole_file : Bool,
       get_checksum : Bool,
       algorithm : String,
-      now : Int64,
+      now : Float64,
       mode : String?,
       exact_mode : Bool,
       limit : Int32?,
       follow : Bool,
-      encoding : String?
+      encoding : String?,
+      umask : Int32
 
     def execute : PluginResult
+      attach_alias_warnings(execute_impl)
+    end
+
+    # AnsibleModule's _handle_aliases warn()s "Both option <canonical> and
+    # its alias <alias> are set." for each alias key that sees the canonical
+    # key already present - including a canonical key an EARLIER alias in
+    # the same list just populated (paths: + path: + name: warns name then
+    # path). The warnings ride every result: success, fail_json and the
+    # module's own body failures alike.
+    private def compute_alias_warnings : Array(String)
+      warnings = [] of String
+      PARAM_ALIASES.each do |canonical, aliases|
+        canonical_seen = @params.has_key?(canonical)
+        aliases.each do |alias_name|
+          next unless @params.has_key?(alias_name)
+          warnings << "Both option #{canonical} and its alias #{alias_name} are set." if canonical_seen
+          canonical_seen = true
+        end
+      end
+      warnings
+    end
+
+    private def attach_alias_warnings(result : PluginResult) : PluginResult
+      return result if @alias_warnings.empty?
+
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      texts = existing.map { |entry| entry.as_s? || entry.to_s }
+      merged = @alias_warnings + texts
+      result.extra["warnings"] = JSON::Any.new(merged.map { |text| JSON::Any.new(text) })
+      result
+    end
+
+    private def execute_impl : PluginResult
       validate_bool_params!
-      # Ansible's find module declares `paths` with aliases `path`
-      # and `name` (`ansible.plugins.modules.find`'s own argument_spec) -
-      # a single-path invocation almost always uses the singular form
-      # (`path: /var/spool/mail`, robertdebock.dovecot's own "Find users
-      # in /var/spool/mail" task), which Ansible accepts
-      # transparently. This plugin only ever recognized the plural
-      # `paths:`, failing outright ("missing required argument: paths")
-      # on the far more common singular spelling.
-      paths_param = @params["paths"]? || @params["path"]? || @params["name"]?
+      paths_param = @params["paths"]?
       unless paths_param
-        return PluginResult.new(changed: false, failed: true, msg: "missing required argument: paths")
+        return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: paths")
       end
 
-      paths = parse_list_param(paths_param, keep_empty: true)
-      # Same argument_spec alias family as paths' `path`/`name` above:
-      # Ansible's find declares the singular `pattern` for `patterns`
-      # and `exclude` for `excludes` - a hardcoded single-pattern task
-      # (`pattern: ".authorized_keys"`, robertdebock.forensics) was
-      # silently ignored here, matching every file in the walk instead
-      # of just the named one.
+      # find.py's one module-body type guard (after AnsibleModule setup):
+      # `if params['mode'] and not isinstance(params['mode'], str)`. A
+      # falsy non-string (0, false, None, empty container) passes and later
+      # behaves as "no mode"; a truthy one fails before any path is walked.
+      if failure = mode_non_string_failure
+        return failure
+      end
+
+      # paths are type='list', elements='path': check_type_path runs
+      # expanduser(expandvars(value)) on every element before os.path.isdir.
+      paths = parse_list_param("paths", paths_param, keep_empty: true).map do |path|
+        expand_tilde(expand_dollar_vars(path))
+      end
+
+      patterns = if raw = @params["patterns"]?
+                   parse_list_param("patterns", raw, keep_empty: true)
+                 else
+                   [] of String
+                 end
+      excludes = if raw = @params["excludes"]?
+                   parse_list_param("excludes", raw, keep_empty: true)
+                 else
+                   [] of String
+                 end
+      mode_param = @params["mode"]?
+      native_mode = non_string_param("mode")
+      mode = if native_mode && native_falsy?(native_mode)
+               nil
+             elsif mode_param.nil? || mode_param.empty? || explicit_null_param?("mode")
+               nil
+             else
+               mode_param
+             end
       options = Options.new(
-        patterns: parse_list_param(@params["patterns"]? || @params["pattern"]? || ""),
-        excludes: parse_list_param(@params["excludes"]? || @params["exclude"]? || ""),
+        patterns: patterns,
+        excludes: excludes,
         use_regex: true?(@params["use_regex"]?, default: false),
         file_type: @params["file_type"]? || "file",
         recurse: true?(@params["recurse"]?, default: false),
@@ -174,20 +249,15 @@ module Krikri
         read_whole_file: true?(@params["read_whole_file"]?, default: false),
         get_checksum: true?(@params["get_checksum"]?, default: false),
         algorithm: @params["checksum_algorithm"]? || "sha1",
-        now: Time.utc.to_unix,
-        mode: @params["mode"]?,
+        now: Time.utc.to_unix_f,
+        mode: mode,
         exact_mode: true?(@params["exact_mode"]?, default: true),
         limit: @params["limit"]?.try(&.to_i?),
         follow: true?(@params["follow"]?, default: false),
         encoding: @params["encoding"]?,
+        umask: mode ? PluginHelpers::FindModeFilter.current_umask : 0o022,
       )
 
-      # find.py declares the same checksum_algorithm choices as stat.py
-      # and parameters.py rejects anything else at module setup - before
-      # the age/size gates below and whether or not get_checksum is set
-      # (live-verified against ansible-core 2.21.6) - which krikri used
-      # to accept by folding the name onto SHA1 in native_checksum
-      # (issue #2665).
       if error = checksum_algorithm_choice_error(options.algorithm)
         return PluginResult.new(changed: false, failed: true, msg: error)
       end
@@ -207,14 +277,6 @@ module Krikri
 
       files, examined, skipped_paths, warnings, limited = collect_matches(paths, options)
 
-      # Real find.py warns ONLY for the per-search-path failures (a
-      # not-a-directory path, an UnknownEncoding hit, a non-EPERM/EACCES/
-      # ENOENT directory-listing error), for every ENTRY whose upfront
-      # lstat failed (see match's own comment), and - live-verified vs
-      # 2.19.11 - any warning flips the result msg to "Not all paths
-      # examined, check warnings for details". An unreadable directory
-      # recorded by os.walk's onerror handler stays silent: msg unchanged,
-      # no warnings key (see walk's rescue).
       extra = warnings.empty? ? nil : warnings
       msg = if extra
               "Not all paths examined, check warnings for details"
@@ -238,10 +300,6 @@ module Krikri
         )
       end
 
-      # Ansible's registered find result runs files, changed, msg, matched,
-      # examined, skipped_paths, failed (live-verified vs 2.19.11 via
-      # `{{ r | to_json }}`; check mode is the same shape). warnings is
-      # unlisted - it trails (its real position was not confirmed live).
       PluginResult.new(
         changed: false,
         failed: false,
@@ -252,6 +310,47 @@ module Krikri
         skipped_paths: skipped_paths,
         key_order: FIND_KEY_ORDER
       )
+    end
+
+    private def native_falsy?(value : JSON::Any) : Bool
+      case raw = value.raw
+      when Nil     then true
+      when Bool    then !raw
+      when Int64   then raw == 0
+      when Float64 then raw == 0.0
+      when String  then raw.empty?
+      when Array   then raw.empty?
+      when Hash    then raw.empty?
+      else              false
+      end
+    end
+
+    # A truthy natively-typed mode: parameter fails find.py's
+    # isinstance(str) guard with Python's class name in the message.
+    private def mode_non_string_failure : PluginResult?
+      native = non_string_param("mode")
+      return nil unless native
+      type_name = case raw = native.raw
+                  when Bool
+                    return nil unless raw
+                    "bool"
+                  when Int64
+                    return nil if raw == 0
+                    "int"
+                  when Float64
+                    return nil if raw == 0.0
+                    "float"
+                  when Array
+                    return nil if raw.empty?
+                    "list"
+                  when Hash
+                    return nil if raw.empty?
+                    "dict"
+                  else
+                    return nil
+                  end
+      PluginResult.new(changed: false, failed: true,
+        msg: "argument 'mode' is not a string and conversion is not allowed, value is of type #{type_name}")
     end
 
     private def collect_matches(paths : Array(String), options : Options) : {Array(JSON::Any), Int32, Hash(String, JSON::Any), Array(String), Bool}
@@ -270,37 +369,42 @@ module Krikri
         end
 
         begin
-          # The entry loop lives HERE, not in a helper, so the examined
-          # count survives a mid-path decode error: real counts every
-          # filesystem object of the directories it yielded before the
-          # failing one, and a helper-local counter would be unwound
-          # with the exception.
-          reached = false
-          list_entries(search_path, options, skipped_paths).each do |listing|
-            # os.walk's own accounting: every name the root yielded is
-            # examined whether or not the depth/hidden filters keep it.
+          stopped = false
+          walk_each(search_path, search_path, options, skipped_paths) do |listing|
             examined += listing.entries.size
             listing.entries.each do |entry_path, stat_or_errno|
-              next if depth_excluded?(listing.depth, options)
-              next if !options.hidden && hidden_path?(entry_path)
-
-              if stat_hash = match(entry_path, stat_or_errno, options, skipped_paths, warnings)
-                files << JSON::Any.new(stat_hash)
+              fsname = PluginHelpers::PythonPath.normpath(entry_path)
+              next if depth_excluded?(real_depth(fsname, search_path), options)
+              next if !options.hidden && hidden_path?(fsname)
+              if stat_or_errno.is_a?(Errno)
+                text = errno_text(fsname, stat_or_errno)
+                skipped_paths[fsname] = JSON::Any.new(text)
+                warnings << "Skipped entry '#{fsname}' due to access issue: #{text}"
+                next
               end
-
-              reached = true if (limit = options.limit) && files.size == limit
-              break if reached
+              stat_hash = stat_or_errno.as?(Hash(String, JSON::Any)) || next
+              if matched = match(fsname, stat_hash, options)
+                files << JSON::Any.new(matched)
+              end
+              # Real find.py checks len(filelist) == limit after EVERY
+              # object that passed depth/hidden/lstat (matched or not) and
+              # breaks the walk for this search path, setting the msg. On
+              # the next search path the check fires again after its first
+              # such entry, so a first non-match stops immediately while a
+              # first match can overshoot the limit (live-verified vs
+              # 2.21.6).
+              if (limit = options.limit) && files.size == limit
+                limited = true
+                stopped = true
+                break
+              end
             end
-            break if reached
+            !stopped
           end
-          limited ||= reached
-        rescue ex : UnknownEncoding
-          skipped_paths[search_path] = JSON::Any.new(ex.message.to_s)
-          warnings << "Skipped '#{search_path}' path due to this access issue: #{ex.message}\n"
-          next
-        rescue ex : WalkError
-          skipped_paths[search_path] = JSON::Any.new(ex.message.to_s)
-          warnings << "Skipped '#{search_path}' path due to this access issue: #{ex.message}\n"
+        rescue ex : SkipPathError | PluginHelpers::FindModeFilter::SymbolicModeError
+          message = ex.message.to_s
+          skipped_paths[search_path] = JSON::Any.new(message)
+          warnings << "Skipped '#{search_path}' path due to this access issue: #{message}\n"
           next
         end
       end
@@ -308,31 +412,21 @@ module Krikri
       {files, examined, skipped_paths, warnings, limited}
     end
 
-    # `paths:`/`patterns:`/`excludes:` accept Ansible's comma-
-    # separated string idiom directly, but a `{{ some_list_var }}`
-    # template resolving to a real array (robertdebock.unowned_files'
-    # own `paths: "{{ unowned_files_directories }}"`) instead renders to
-    # the array's own bracketed text form (`["/opt/unowned_test"]`) -
-    # this codebase's plugin params are always plain strings, and
-    # nothing re-parses that bracketed text back into real elements
-    # before this plugin's own naive `.split(",")` saw it, so a
-    # single-element list became ONE path literally containing the
-    # brackets and quotes, "not a directory". Same bug class documented
-    # repeatedly elsewhere (apt.cr/package.cr/dnf.cr's own
-    # `parse_package_names`) - each plugin that accepts a list-shaped
-    # param needs this same defensive re-parse; find.cr never got it.
-    #
-    # A `paths:` entry that renders EMPTY is still one search path to real
-    # find - its `type='list', elements='path'` spec splits the value on
-    # commas and keeps the blank element, so `paths: ""` becomes `[""]`,
-    # fails `os.path.isdir('')` and warns "Skipped '' path ... '' is not a
-    # directory" (usegalaxy_eu.flower's `paths: "{{ flower_app_dir }}"`
-    # over the role's empty default, issue #2213). Dropping blank
-    # elements here left krikri with zero paths, no warning and `msg: All
-    # paths examined`. patterns/excludes keep dropping them: an empty
-    # pattern list is what makes real substitute its `*`/`.*` match-all,
-    # so a blank entry there is not a search subject at all.
-    private def parse_list_param(raw : String, keep_empty : Bool = false) : Array(String)
+    # `paths:`/`patterns:`/`excludes:` accept Ansible's comma-separated
+    # string idiom, but a whole-value `{{ list_var }}` arrives on krikri's
+    # string-only plugin wire as its bracketed JSON text (`["/opt/x"]`).
+    # Real's check_type_list only comma-splits a STRING; it does NOT strip
+    # whitespace or drop blank entries from either form - `patterns: ""`
+    # is [""] (matches nothing) while an omitted patterns is [] (defaults
+    # to *), and `patterns: "*.txt, *.log"` keeps the leading space on the
+    # second pattern (live-verified vs 2.21.6).
+    private def parse_list_param(key : String, raw : String, keep_empty : Bool = true) : Array(String)
+      if native = non_string_param(key)
+        return list_from_native(native)
+      end
+
+      # Legacy string-only wire (direct plugin callers): a bracketed JSON
+      # array still decodes to its members.
       trimmed = raw.strip
       if trimmed.starts_with?('[') && trimmed.ends_with?(']')
         parsed = begin
@@ -340,79 +434,96 @@ module Krikri
         rescue
           nil
         end
-        # ONLY valid JSON - never a Python-repr repair pass: a value that
-        # merely LOOKS like a container is a plain STRING in
-        # ansible-core (live-verified vs ansible-playbook 2.19.11, see
-        # apt.cr's parse_package_names). A whole-value `{{ list_var }}`
-        # container arg arrives as the double-quoted JSON the wire
-        # serialized it to (see substitute_task_params's
-        # whole-single-span comment), which the plain JSON parse above
-        # already handles.
-        return clean_entries(parsed, keep_empty) if parsed
+        return parsed if parsed
       end
 
-      clean_entries(trimmed.split(","), keep_empty)
+      entries = raw.split(",")
+      keep_empty ? entries : entries.reject(&.empty?)
     end
 
-    private def clean_entries(entries : Array(String), keep_empty : Bool) : Array(String)
-      entries = entries.map(&.strip)
-      keep_empty ? entries : entries.reject(&.empty?)
+    # check_type_list + elements='str'/'path' applied to a native value:
+    # a list keeps its members (no comma split, no strip), a scalar is one
+    # member, None stringifies to '' like check_type_str.
+    private def list_from_native(native : JSON::Any) : Array(String)
+      case raw = native.raw
+      when Array
+        raw.map { |item| list_scalar_text(item) }
+      when String
+        raw.split(",")
+      when Nil
+        [""]
+      else
+        [list_scalar_text(native)]
+      end
+    end
+
+    private def list_scalar_text(value : JSON::Any) : String
+      case raw = value.raw
+      when String then raw
+      when Bool   then raw ? "True" : "False"
+      when Nil    then ""
+      else             raw.to_s
+      end
     end
 
     # Returns the stat hash for entry_path if it passes every filter, nil
     # otherwise. stat_or_errno is the entry's upfront lstat outcome (see
     # EntryStat).
-    private def match(entry_path : String, stat_or_errno : EntryStat, options : Options, skipped_paths : Hash(String, JSON::Any), warnings : Array(String)) : Hash(String, JSON::Any)?
-      # Real find lstats EVERY walked entry before any pattern filtering
-      # and turns a failing lstat into a per-entry skip, not a silent
-      # drop: the entry is dropped from the results, recorded in
-      # skipped_paths under its OWN path with the OSError str() text and
-      # warned about (error_as_warning's chain rendering is
-      # "Skipped entry '<path>' due to access issue: <errno text>",
-      # live-verified vs 2.19.11 with a read-but-no-execute directory),
-      # and has_warnings flips the result msg (see execute). The pattern
-      # filters run AFTER the stat in real, so a failing lstat warns even
-      # when the basename would not have matched. claranet.log4shell's
-      # recursive scan of / trips this on vanishing /proc/<pid>/fd/*
-      # symlinks (ENOENT) - krikri previously swallowed the failure
-      # without any warning.
-      if stat_or_errno.is_a?(Errno)
-        text = errno_text(entry_path, stat_or_errno)
-        skipped_paths[entry_path] = JSON::Any.new(text)
-        warnings << "Skipped entry '#{entry_path}' due to access issue: #{text}"
+    private def match(fsname : String, stat_hash : Hash(String, JSON::Any), options : Options) : Hash(String, JSON::Any)?
+      # os.path.normpath's result is what real find reports (and what its
+      # depth arithmetic/checksum/contains calls use), not the raw walk path.
+      stat_hash["path"] = JSON::Any.new(fsname)
+      basename = File.basename(fsname)
+      case options.file_type
+      when "any"
+        return nil unless matches_patterns?(basename, options.patterns, options.use_regex)
+        return nil if excluded?(basename, options)
+        return nil unless matches_age?(stat_hash, options)
+        return nil unless matches_mode?(stat_hash, options)
+        if stat_hash["isreg"].as_bool && options.get_checksum
+          add_checksum(stat_hash, fsname, options.algorithm)
+        end
+        return nil unless matches_size?(stat_hash, options.size_filter)
+      when "directory"
+        return nil unless stat_hash["isdir"].as_bool
+        return nil unless matches_patterns?(basename, options.patterns, options.use_regex)
+        return nil if excluded?(basename, options)
+        return nil unless matches_age?(stat_hash, options)
+        return nil unless matches_mode?(stat_hash, options)
+      when "file"
+        return nil unless stat_hash["isreg"].as_bool
+        return nil unless matches_patterns?(basename, options.patterns, options.use_regex)
+        return nil if excluded?(basename, options)
+        return nil unless matches_age?(stat_hash, options)
+        return nil unless matches_size?(stat_hash, options.size_filter)
+        return nil unless matches_contains?(fsname, options.contains, options.read_whole_file, options.encoding)
+        return nil unless matches_mode?(stat_hash, options)
+        add_checksum(stat_hash, fsname, options.algorithm) if options.get_checksum
+      when "link"
+        return nil unless stat_hash["islnk"].as_bool
+        return nil unless matches_patterns?(basename, options.patterns, options.use_regex)
+        return nil if excluded?(basename, options)
+        return nil unless matches_age?(stat_hash, options)
+        return nil unless matches_mode?(stat_hash, options)
+      else
         return nil
       end
-      stat_hash = stat_or_errno
-      return nil unless stat_hash.is_a?(Hash(String, JSON::Any))
 
-      basename = File.basename(entry_path)
-      return nil unless matches_patterns?(basename, options.patterns, options.use_regex)
-      return nil if !options.excludes.empty? && matches_patterns?(basename, options.excludes, options.use_regex)
-      return nil unless matches_file_type?(stat_hash, options.file_type)
-      return nil unless matches_size?(stat_hash, options.size_filter)
-      return nil unless matches_age?(stat_hash, options.age_filter, options.age_stamp, options.now)
-      return nil if options.file_type == "file" && !matches_contains?(entry_path, options.contains, options.read_whole_file, options.encoding)
-      return nil if (mode = options.mode) && !PluginHelpers::FindModeFilter.matches?(stat_hash["mode"].as_s.to_i(8), mode, options.exact_mode)
-
-      add_checksum(stat_hash, entry_path, options.algorithm) if options.get_checksum && stat_hash["isreg"].as_bool
-
-      # Real find's per-file dicts are a REDUCED stat shape - no `exists`
-      # (every listed file exists by construction), no block_size/
-      # device_type (live-verified vs 2.19.11 at -v; the full shape is
-      # the stat module's own output, which find's docs point at but
-      # do not reproduce), and no `lnk_source`/`lnk_target` either: find's
-      # own statinfo() never resolves a symlink's target (live-verified
-      # vs 2.21.6 - the stat module adds those two, find does not, even
-      # with follow: true). 2.21 find's statinfo() ADDS `blocks` and
-      # `disk_usage_bytes` after `isgid` (stat grew disk_usage_bytes in
-      # the same release), so those two keys stay - and they already sit
-      # in that position in the shared table, with block_size/device_type
-      # (which find never carried) removed after them.
       stat_hash.delete("exists")
       stat_hash.delete("block_size")
       stat_hash.delete("device_type")
 
       reorder_stat_owners_after_ctime(stat_hash)
+    end
+
+    private def excluded?(basename : String, options : Options) : Bool
+      !options.excludes.empty? && matches_patterns?(basename, options.excludes, options.use_regex)
+    end
+
+    private def matches_mode?(stat_hash : Hash(String, JSON::Any), options : Options) : Bool
+      mode = options.mode
+      return true if mode.nil? || mode.empty?
+      PluginHelpers::FindModeFilter.matches?(stat_hash["mode"].as_s.to_i(8), mode, options.exact_mode, options.umask)
     end
 
     # The stat field table is shared with the stat module, whose shape keeps
@@ -437,8 +548,8 @@ module Krikri
     end
 
     # One os.walk yield: a root's listing (its files then its dirs, the
-    # order real find iterates), with the depth its entries sit at.
-    private record Listing, depth : Int32, entries : Array(Tuple(String, EntryStat))
+    # order real find iterates).
+    private record Listing, entries : Array(Tuple(String, EntryStat))
 
     # find's own `if params['depth']:` gate: an unset OR ZERO depth is no
     # limit at all (Python's falsiness), a negative one excludes every
@@ -454,43 +565,30 @@ module Krikri
       !limit.nil? && depth > limit
     end
 
-    # os.walk descends into every subdirectory at or inside the depth
-    # limit, so the one SITTING AT the limit is still listed (its entries
-    # are examined, then dropped by depth_excluded?) - recurse: false stops
-    # after the search path's own listing.
-    private def walk_into?(subdirectory_depth : Int32, options : Options) : Bool
-      return false unless options.recurse
-      limit = depth_filter(options)
-      limit.nil? || subdirectory_depth <= limit
+    # find.py's exact depth arithmetic, on the NORMALIZED fsname against
+    # the raw search path: `int(fsname.count('/')) - int(wpath.count('/')) + 1`
+    # where wpath = npath.rstrip('/') + '/'. Relative/odd search paths
+    # therefore shift the numbering the way real does (a "." search path
+    # puts top-level entries at depth 0).
+    private def real_depth(fsname : String, search_path : String) : Int32
+      wpath = search_path.rstrip('/') + "/"
+      fsname.count('/') - wpath.count('/') + 1
     end
 
-    # Lists every path under search_path (not including search_path
-    # itself) as os.walk yields them - direct children are depth 1,
-    # matching real `find <path> -mindepth 1 -maxdepth N`'s own
-    # numbering, which this replaces. Symlinked directories are descended
-    # into only when follow: true, matching Ansible's own
-    # os.walk(followlinks=...) - with follow: false (the default) the
-    # symlink itself is still listed/examined (os.walk puts it in `dirs`
-    # either way), just not walked into. Unreadable directories are
-    # skipped silently rather than failing the whole search, matching the
-    # previous shell implementation's `2>/dev/null`.
-    private def list_entries(search_path : String, options : Options, skipped_paths : Hash(String, JSON::Any)) : Array(Listing)
-      listings = [] of Listing
-      walk(search_path, 1, options, listings, skipped_paths)
-      listings
-    end
-
-    private def walk(dir : String, depth : Int32, options : Options, listings : Array(Listing), skipped_paths : Hash(String, JSON::Any)) : Nil
+    # Walks search_path yielding one Listing per directory in os.walk's
+    # top-down depth-first order. The block returns false to stop the walk
+    # (limit reached). Lazy rather than building the whole array first:
+    # real os.walk does not visit directories past a limit/mid-path error,
+    # and an eager walk would record/deepen through skipped paths real
+    # never reaches. Unreadable directories are recorded silently via
+    # handle_walk_errors (only EPERM/EACCES/ENOENT; others re-raise as the
+    # per-search-path WalkError).
+    private def walk_each(dir : String, search_path : String, options : Options, skipped_paths : Hash(String, JSON::Any), &block : Listing -> Bool) : Bool
       files = [] of Tuple(String, EntryStat)
       dirs = [] of Tuple(String, EntryStat)
 
       Dir.each_child(dir) do |child|
         child_path = File.join(dir, child)
-        # The upfront lstat the entry itself is classified with - the
-        # previous stat(File.directory?)+lstat(File.symlink?) pair cost
-        # two syscalls per entry and its stat EACCES-aborted the whole
-        # level on a read-but-no-execute directory, recording the PARENT's
-        # path in skipped_paths where real find keeps walking.
         stat_or_errno = native_stat_ex(child_path, false)
         if walk_dir_group?(stat_or_errno, child_path)
           dirs << {child_path, stat_or_errno}
@@ -499,39 +597,25 @@ module Krikri
         end
       end
 
-      # os.walk hands real find each directory's (dirs, files) split and
-      # find iterates `files + dirs`, so a directory's regular files are
-      # always reported before its subdirectories - both in readdir
-      # order within their own group. A plain readdir order put a
-      # directory between two files whenever the filesystem happened to
-      # list it there (issue #905), and descending into each directory as
-      # soon as it was listed interleaved a subtree's matches with its
-      # siblings' instead of emitting the whole level first.
-      listings << Listing.new(depth, files + dirs)
+      return false unless block.call(Listing.new(files + dirs))
 
-      # Descent decision as os.walk makes it: every name in the dirs
-      # bucket is walked unless it is a symlink and follow: false - follow
-      # only widens the walk, never re-classifies a symlink as its target
-      # type in the results (see walk_dir_group?).
+      return true unless options.recurse
+      limit = depth_filter(options)
       dirs.each do |child_path, stat_or_errno|
         stat = stat_or_errno.as?(Hash(String, JSON::Any)) || next
         next unless stat["isdir"].as_bool || options.follow
-        next unless walk_into?(depth, options)
-        walk(child_path, depth + 1, options, listings, skipped_paths)
+        if limit
+          child_depth = real_depth(PluginHelpers::PythonPath.normpath(child_path), search_path)
+          next if child_depth > limit
+        end
+        return false unless walk_each(child_path, search_path, options, skipped_paths, &block)
       end
+      true
     rescue ex : File::Error
-      # Ansible's os.walk(onerror=handle_walk_errors) - live-verified vs
-      # 2.19.11: an unreadable directory is NOT a silent skip and NOT a
-      # failure. EPERM/EACCES/ENOENT are recorded in skipped_paths under
-      # the UNLISTABLE directory's own path with Python's OSError str()
-      # text ("[Errno 13] Permission denied: '<path>'"), swallowed
-      # silently - no warning, msg stays "All paths examined", the
-      # registered result carries no warnings key. Any other errno
-      # re-raises out of os.walk into the per-search-path handler, which
-      # records the TOP search path and warns (WalkError).
       case ex.os_error
       when Errno::EACCES, Errno::EPERM, Errno::ENOENT
         skipped_paths[dir] = JSON::Any.new(os_error_text(dir, ex))
+        true
       else
         raise WalkError.new(os_error_text(dir, ex))
       end
@@ -573,19 +657,31 @@ module Krikri
       return true if patterns.empty?
 
       if use_regex
-        patterns.any? { |pattern| basename.matches?(Regex.new("\\A(?:#{pattern})")) }
+        patterns.any? do |pattern|
+          compile_python_regex(pattern, anchored: true).matches?(basename)
+        end
       else
-        patterns.any? { |pattern| File.match?(pattern, basename) }
+        patterns.any? { |pattern| PluginHelpers::PythonFnmatch.matches?(basename, pattern) }
       end
     end
 
-    private def matches_file_type?(stat_hash : Hash(String, JSON::Any), wanted : String) : Bool
-      case wanted
-      when "file"      then stat_hash["isreg"].as_bool
-      when "directory" then stat_hash["isdir"].as_bool
-      when "link"      then stat_hash["islnk"].as_bool
-      when "any"       then true
-      else                  false
+    # Compiles a pattern the way Python's re would, turning an invalid
+    # pattern into find's per-search-path skip with re.error's wording.
+    private def compile_python_regex(pattern : String, anchored : Bool) : Regex
+      scan = PythonPattern.scan(pattern)
+      if err = scan.error
+        raise SkipPathError.new(err)
+      end
+      begin
+        Regex.new(scan.translated)
+      rescue ex : Regex::Error | ArgumentError
+        raise SkipPathError.new(PythonPattern.python_pcre_error(ex.message || "", scan))
+      end
+      source = anchored ? "\\A(?:#{scan.translated})" : scan.translated
+      begin
+        Regex.new(source)
+      rescue ex : Regex::Error | ArgumentError
+        raise SkipPathError.new(PythonPattern.python_pcre_error(ex.message || "", scan))
       end
     end
 
@@ -624,17 +720,15 @@ module Krikri
     # (now - timestamp >= age), negative means "at most this old"
     # (now - timestamp <= abs(age)) - verified against Ansible's own
     # find.py agefilter() source, not guessed from the docs' prose.
-    private def matches_age?(stat_hash : Hash(String, JSON::Any), age_filter : String?, age_stamp : String, now : Int64) : Bool
+    private def matches_age?(stat_hash : Hash(String, JSON::Any), options : Options) : Bool
+      age_filter = options.age_filter
       return true unless age_filter
 
       age = parse_age(age_filter)
       return true unless age
 
-      # atime/mtime/ctime are float seconds now (matching Python's
-      # st_atime etc. that Ansible carries through) - elapsed is
-      # compared as float, same result at whole-second age granularity.
-      timestamp = stat_hash[age_stamp]?.try(&.as_f) || stat_hash["mtime"].as_f
-      elapsed = now.to_f - timestamp
+      timestamp = stat_hash[options.age_stamp]?.try(&.as_f) || stat_hash["mtime"].as_f
+      elapsed = options.now - timestamp
       age >= 0 ? elapsed >= age.abs : elapsed <= age.abs
     end
 
@@ -670,16 +764,16 @@ module Krikri
     # real opens the file as text (see read_decoded) and lets the decode
     # error abandon the whole search path, so it propagates out of here.
     private def matches_contains?(path : String, contains : String?, read_whole_file : Bool, encoding : String?) : Bool
-      return true unless contains
+      return true if contains.nil?
 
-      pattern = Regex.new(contains)
       if read_whole_file
-        !!(read_decoded(path, encoding) =~ pattern)
+        regex = compile_python_regex(contains, anchored: false)
+        !!(read_decoded(path, encoding) =~ regex)
       else
-        anchored = Regex.new("\\A(?:#{contains})")
+        anchored = compile_python_regex(contains, anchored: true)
         any_line_matches?(path, encoding, anchored)
       end
-    rescue File::Error | Regex::Error
+    rescue File::Error
       false
     end
 
@@ -702,34 +796,23 @@ module Krikri
         raise_decode_error(path, encoding) unless raw.valid_encoding?
         return raw
       end
+      unless PythonCodecs.known?(encoding)
+        raise UnknownEncoding.new("unknown encoding: #{encoding}")
+      end
 
       case normalize_encoding(encoding)
       when "UTF-8"
-        # read_whole_file: true reads the entire file (f.read()) before
-        # searching, so the first undecodable byte anywhere wins, match
-        # or not.
         raise_decode_error(path, encoding) unless raw.valid_encoding?
         raw
       when "ASCII"
         raise_decode_error(path, encoding) unless raw.ascii_only?
         raw
       when "ISO-8859-1"
-        # Latin-1 cannot produce a decode error - every byte maps to the
-        # same codepoint - which is exactly why real cannot hit one with
-        # it either.
         raw.bytes.map(&.chr).join
       else
-        begin
-          File.open(path) do |file|
-            file.set_encoding(normalize_encoding(encoding), invalid: :skip)
-            file.gets_to_end
-          end
-        rescue ArgumentError
-          # Python's LookupError text; find.py re-raises LookupError
-          # untouched and the per-path `except Exception` abandons the
-          # whole search path with this as the skip reason
-          raise UnknownEncoding.new("unknown encoding: #{encoding}")
-        end
+        text, failure = PluginHelpers::TextFileIO.decode(raw.to_slice, encoding)
+        raise_decode_error(path, encoding) if failure
+        text
       end
     end
 
@@ -742,7 +825,7 @@ module Krikri
       if encoding.nil? || {"UTF-8", "ASCII"}.includes?(normalize_encoding(encoding))
         return any_strict_line_matches?(path, encoding, anchored)
       end
-      read_decoded(path, encoding).each_line.any?(&.matches?(anchored))
+      read_decoded(path, encoding).each_line(chomp: false).any?(&.matches?(anchored))
     end
 
     # Real's TextIOWrapper decodes the file in 8192-byte chunks
@@ -776,7 +859,7 @@ module Krikri
         end
         raise_decode_error(path, encoding)
       end
-      content.each_line.any?(&.matches?(anchored))
+      content.each_line(chomp: false).any?(&.matches?(anchored))
     end
 
     # The byte offset of the first byte Python's strict decoder rejects -
@@ -823,12 +906,51 @@ module Krikri
       nil
     end
 
-    # contentfilter's UnicodeDecodeError conversion - the exact skip
-    # reason real records for the search path and warns with (fsname
-    # unquoted; encoding None names open()'s locale-default codec).
+    # contentfilter's UnicodeDecodeError conversion (ansible-core 2.21.6):
+    # 'Failed to decode the file <repr(fsname)> with encoding: <encoding>',
+    # where the default encoding is named "<locale codec> (Python default)".
     private def raise_decode_error(path : String, encoding : String?) : NoReturn
-      shown = encoding || "None (default determined by the Python built-in function \"open\")"
-      raise UnknownEncoding.new("Failed to read the file #{path} due to an encoding error. current encoding: #{shown}")
+      shown = encoding || "#{preferred_encoding} (Python default)"
+      raise UnknownEncoding.new("Failed to decode the file #{python_str_repr(path)} with encoding: #{shown}")
+    end
+
+    # locale.getpreferredencoding(False).lower(). Linux Python runs in
+    # UTF-8 mode for the C/POSIX/unset locales, and any *.UTF-8 locale
+    # resolves to the same codec.
+    private def preferred_encoding : String
+      locale = ENV["LC_ALL"]? || ENV["LC_CTYPE"]? || ENV["LANG"]?
+      return "utf-8" if locale.nil? || locale.empty? || locale == "C" || locale == "POSIX"
+      code = if dot = locale.index('.')
+               locale[(dot + 1)..]
+             else
+               locale
+             end
+      code = code.downcase
+      code.in?("utf-8", "utf8") ? "utf-8" : code
+    end
+
+    # CPython's repr() of a str (single quotes preferred, double when the
+    # text holds a single quote and no double quote).
+    private def python_str_repr(text : String) : String
+      quote = text.includes?('\'') && !text.includes?('"') ? '"' : '\''
+      escaped = String.build do |io|
+        text.each_char do |char|
+          case char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          when quote then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
     end
 
     # Accepts Python's codec alias spellings ("latin-1", "utf8", "us-ascii")
@@ -846,9 +968,29 @@ module Krikri
 
     private def add_checksum(stat_hash : Hash(String, JSON::Any), path : String, algorithm : String) : Nil
       stat_hash["checksum"] = JSON::Any.new(native_checksum(path, algorithm))
-    rescue File::Error
-      # A checksum failure (e.g. permission denied) just omits the field
-      # rather than dropping the whole match.
+    rescue ex : File::Error
+      # digest_from_file returns None for a path that vanished between
+      # lstat and open (result checksum: null); any other OSError (e.g.
+      # permission denied) escapes contentfilter's loop in real find and
+      # abandons the whole search path. The filename in that OSError is
+      # the bytes object open() was handed (os.path.realpath(b_filename)),
+      # hence the b'...' repr.
+      resolved = begin
+        File.realpath(path)
+      rescue
+        path
+      end
+      unless File.exists?(resolved)
+        stat_hash["checksum"] = JSON::Any.new(nil)
+        return
+      end
+      errno = ex.os_error
+      detail = if e = errno
+                 "[Errno #{e.value}] #{e.message}: b#{python_str_repr(resolved)}"
+               else
+                 "[Errno 0] #{ex.message}: b#{python_str_repr(resolved)}"
+               end
+      raise SkipPathError.new(detail)
     end
   end
 end
