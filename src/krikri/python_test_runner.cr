@@ -4,6 +4,7 @@ require "./spawn_error"
 require "./controller_python"
 require "./python_plugin_wrapper"
 require "./plugin_failure"
+require "./plugin_load_warning"
 # emit_display_deprecations funnels the wrapper's replayed import-time
 # deprecations through ResultDisplay.emit_core_deprecation (run-wide dedup
 # plus the one-time "deprecation_warnings=False" hint) - a leaf-file require,
@@ -120,7 +121,7 @@ module Krikri
           end
         end
 
-        result = begin
+        answer = begin
           run_wrapper_retrying({
             "action" => "list",
             "paths"  => [path],
@@ -131,6 +132,8 @@ module Krikri
           emit_spawn_warning(path, ex.message || "unknown spawn failure")
           nil
         end
+        deprecations.concat(answer.try(&.stderr_deprecations) || [] of String)
+        result = answer.try(&.json)
         set = Set(String).new
         if result && result["ok"]?.try(&.as_bool?)
           result["names"]?.try(&.as_a?).try do |exposed|
@@ -139,7 +142,7 @@ module Krikri
           if skipped = result["skipped"]?.try(&.as_a?)
             skipped.each do |entry|
               error = entry["error"]?.try(&.as_s?) || "unknown error"
-              emit_skip_warning(path, error)
+              PluginLoadWarning.emit_skip_warning(path, error)
             end
           end
           # Real prints every [WARNING] of the load pass first and the
@@ -165,7 +168,7 @@ module Krikri
     def call_test(name : String, sources : Array(String), value : JSON::Any,
                   args : Array(JSON::Any), kwargs : Hash(String, JSON::Any),
                   vars : Hash(String, JSON::Any)? = nil) : JSON::Any
-      result = begin
+      answer = begin
         run_wrapper({
           "action" => "call",
           "paths"  => sources,
@@ -180,6 +183,9 @@ module Krikri
         # spawn text into the TestError.
         raise TestError.new("test plugin wrapper failed to spawn: #{ex.message}")
       end
+      raise TestError.new("test plugin wrapper produced no result (is python3 available?)") unless answer
+      answer.stderr_deprecations.each { |text| ResultDisplay.emit_core_deprecation(text) }
+      result = answer.json
       raise TestError.new("test plugin wrapper produced no result (is python3 available?)") unless result
       # The call path re-imports the plugin files in a fresh process, so a
       # first dispatch before any "list" introspection still reports the
@@ -194,20 +200,19 @@ module Krikri
 
     @@names_cache = Hash(String, {Int64, Set(String)}).new
 
-    # Where "Skipping plugin" warnings go - STDERR in production,
-    # replaceable so a spec can capture the text without touching the
-    # process's STDERR.
-    class_property warning_sink : IO = STDERR
+    # Where warning lines go when a spec captures them - forwarding to the
+    # shared sink keeps the old per-runner seam working now that every
+    # plugin loader emits through PluginLoadWarning.
+    def self.warning_sink : IO?
+      PluginLoadWarning.warning_sink
+    end
 
-    # Same plain, uncolored style as the other `[WARNING]:` lines
-    # (playbook_parser.cr); Ansible's wording has no trailing period and
-    # the path is absolute.
-    private def emit_skip_warning(path : String, error : String) : Nil
-      warning_sink.puts "[WARNING]: Skipping plugin (#{File.expand_path(path)}), cannot load: #{error}"
+    def self.warning_sink=(io : IO?)
+      PluginLoadWarning.warning_sink = io
     end
 
     private def emit_spawn_warning(path : String, error : String) : Nil
-      warning_sink.puts "[WARNING]: Test plugin introspection failed (#{File.expand_path(path)}): #{error}"
+      (PluginLoadWarning.warning_sink || STDERR).puts "[WARNING]: Test plugin introspection failed (#{File.expand_path(path)}): #{error}"
     end
 
     # The wrapper replays a plugin file's IMPORT-time deprecations (the
@@ -238,13 +243,15 @@ module Krikri
       lines
     end
 
+    record WrapperAnswer, json : JSON::Any?, stderr_deprecations : Array(String)
+
     # Runs the wrapper script below against one request. Returns the
     # parsed response JSON, nil when the wrapper RAN but did not answer
     # (nonzero exit, unparseable output, a post-spawn I/O failure), and
     # raises Krikri::SpawnError only when python3 could not be spawned
     # at all - LocalExecutor's #704 rule, so a wrapper that ran is never
     # reclassified as a spawn failure.
-    private def run_wrapper(payload) : JSON::Any?
+    private def run_wrapper(payload) : WrapperAnswer?
       # wire_json: a bigint marker must reach the test as a
       # real Python int, the way Ansible passes its own int objects.
       # ControllerPython retries an interpreter that answered "ansible is
@@ -260,12 +267,9 @@ module Krikri
       parsed = (Krikri::BigJson.parse(captured[:stdout]) rescue nil)
       return nil unless parsed && parsed.as_h?
       # The import's controller-context deprecations (see
-      # ControllerPython#stderr_deprecations) are on stderr only, so print
-      # them here - real shows them at the load, before the result.
-      ControllerPython.stderr_deprecations(captured).each do |text|
-        ResultDisplay.emit_core_deprecation(text)
-      end
-      parsed
+      # ControllerPython#stderr_deprecations) are on stderr only and ride
+      # the response so the caller orders them after the load warnings.
+      WrapperAnswer.new(parsed, ControllerPython.stderr_deprecations(captured))
     end
 
     # Retries ONLY an environment-level spawn failure (Krikri::SpawnError)
@@ -278,7 +282,7 @@ module Krikri
     # render. The exhausted SpawnError propagates - test_names turns it
     # into the stderr introspection warning. The "call" action is never
     # routed through here, since a test may have side effects.
-    private def run_wrapper_retrying(payload) : JSON::Any?
+    private def run_wrapper_retrying(payload) : WrapperAnswer?
       run_wrapper(payload)
     rescue ex : SpawnError
       err = ex

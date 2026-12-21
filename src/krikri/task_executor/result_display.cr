@@ -990,7 +990,7 @@ module Krikri
     # cannot spend it (see #emit_or_defer_deprecation).
     private def self.emit_deprecation_hint : Nil
       return unless Krikri::DeprecationHint.claim
-      emit_warning_stderr("[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.".colorize(:light_magenta).to_s)
+      emit_warning_stderr("[WARNING]: #{DeprecationHint::HINT_TEXT}".colorize(:light_magenta).to_s)
     end
 
     # The `play_hosts` magic variable's READ deprecation (ansible-core

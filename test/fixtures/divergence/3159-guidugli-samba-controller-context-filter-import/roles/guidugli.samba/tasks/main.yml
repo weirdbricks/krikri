@@ -1,0 +1,3 @@
+---
+- name: Include variable validation tasks
+  ansible.builtin.include_tasks: assert.yml

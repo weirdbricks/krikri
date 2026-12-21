@@ -239,6 +239,33 @@ describe "configured plugin dirs resolve custom plugins (issue #793)" do
     FileUtils.rm_r(root) if root
   end
 
+  it "warns once for an unloadable vars plugin through the shared plugin-load emitter" do
+    root = PluginSpecHelper.tmp_path("configured-plugins-vars-broken")
+    Dir.mkdir_p(File.join(root, "vars_plugins"))
+    broken = File.join(root, "vars_plugins", "broken.py")
+    File.write(broken, "import toml\n")
+    File.write(File.join(root, "inv.ini"), <<-INI)
+      [all]
+      localhost ansible_connection=local
+      INI
+    File.write(File.join(root, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - debug:
+              msg: ok
+      YAML
+
+    output, status = ps_run_vars(root, {} of String => String)
+    status.success?.must_equal(true, output)
+    output.scan("Skipping plugin").size.must_equal(1, output)
+    output.must_include(
+      "[WARNING]: Skipping plugin (#{File.expand_path(broken)}), cannot load: No module named 'toml'",
+      output)
+  ensure
+    FileUtils.rm_r(root) if root
+  end
+
   it "skips a REQUIRES_ENABLED vars plugin unless ANSIBLE_VARS_ENABLED names it" do
     root = PluginSpecHelper.tmp_path("configured-plugins-vars-enabled")
     Dir.mkdir_p(File.join(root, "vars_plugins"))
