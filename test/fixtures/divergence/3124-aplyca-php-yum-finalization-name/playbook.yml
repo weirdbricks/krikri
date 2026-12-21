@@ -1,0 +1,14 @@
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  vars:
+    php:
+      modules:
+        - cli
+        - mbstring
+  tasks:
+    - name: Ensure PHP modules are present using yum
+      yum:
+        name: "{{ php.package }}-{{ item.1 }}"
+        state: present
+      with_indexed_items: "{{ php.modules }}"
