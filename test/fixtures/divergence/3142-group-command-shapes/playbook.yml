@@ -1,0 +1,117 @@
+---
+# ansible.builtin.group command/result-shape audit (issue #3142). Every
+# mutating binary is a stub on the module process's PATH, so no host group
+# database is touched. Covers gid/gid_min/gid_max normalization (including
+# bool ints), full command argument order, stdout/stderr fields in the
+# result's key order, absent-path post-check system/gid, and the raw-stderr
+# failure shape.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: group creates with normalized gid and gid_min/gid_max ranges
+      ansible.builtin.group:
+        name: krikri-audit-3142-create
+        gid: '00100'
+        system: true
+        non_unique: true
+        gid_min: '0500'
+        gid_max: '1e3'
+      environment:
+        PATH: '{{ playbook_dir }}/stubbin:/usr/bin:/bin'
+      register: r_create
+
+    - name: dump create result
+      ansible.builtin.debug:
+        msg: "{{ r_create | to_json }}"
+
+    - name: group create with bool gid keeps Python str(True) on the command
+      ansible.builtin.group:
+        name: krikri-audit-3142-booltrue
+        gid: true
+        non_unique: true
+      environment:
+        PATH: '{{ playbook_dir }}/stubbin:/usr/bin:/bin'
+      register: r_booltrue
+
+    - name: dump bool-gid create result
+      ansible.builtin.debug:
+        msg: "{{ r_booltrue | to_json }}"
+
+    - name: group create failure uses raw stderr as msg plus the name echo
+      ansible.builtin.group:
+        name: krikri-audit-3142-failgrp
+        gid: 100
+      environment:
+        PATH: '{{ playbook_dir }}/stubbin:/usr/bin:/bin'
+      register: r_fail
+      ignore_errors: true
+
+    - name: dump create failure
+      ansible.builtin.debug:
+        msg: "{{ r_fail | to_json }}"
+
+    - name: group modifies an existing gid with normalized gid text
+      ansible.builtin.group:
+        name: root
+        gid: '042424'
+        non_unique: true
+      environment:
+        PATH: '{{ playbook_dir }}/stubbin:/usr/bin:/bin'
+      register: r_mod
+
+    - name: dump modify result
+      ansible.builtin.debug:
+        msg: "{{ r_mod | to_json }}"
+
+    - name: group removes with -f and reports post-delete group state
+      ansible.builtin.group:
+        name: root
+        state: absent
+        force: true
+      environment:
+        PATH: '{{ playbook_dir }}/stubbin:/usr/bin:/bin'
+      register: r_del
+
+    - name: dump delete result
+      ansible.builtin.debug:
+        msg: "{{ r_del | to_json }}"
+
+    - name: group local create routes through lgroupadd with -r
+      ansible.builtin.group:
+        name: krikri-audit-3142-local
+        gid: 42424
+        system: true
+        local: true
+      environment:
+        PATH: '{{ playbook_dir }}/stubbin:/usr/bin:/bin'
+      register: r_lcreate
+
+    - name: dump local create result
+      ansible.builtin.debug:
+        msg: "{{ r_lcreate | to_json }}"
+
+    - name: group local modify routes through lgroupmod
+      ansible.builtin.group:
+        name: root
+        gid: 42424
+        local: true
+      environment:
+        PATH: '{{ playbook_dir }}/stubbin:/usr/bin:/bin'
+      register: r_lmod
+
+    - name: dump local modify result
+      ansible.builtin.debug:
+        msg: "{{ r_lmod | to_json }}"
+
+    - name: group local delete routes through lgroupdel
+      ansible.builtin.group:
+        name: root
+        state: absent
+        local: true
+      environment:
+        PATH: '{{ playbook_dir }}/stubbin:/usr/bin:/bin'
+      register: r_ldel
+
+    - name: dump local delete result
+      ansible.builtin.debug:
+        msg: "{{ r_ldel | to_json }}"

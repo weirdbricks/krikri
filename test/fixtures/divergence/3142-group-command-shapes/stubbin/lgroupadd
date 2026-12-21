@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "lgroupadd $*"
+exit 0

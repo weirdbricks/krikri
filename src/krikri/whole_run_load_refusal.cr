@@ -137,6 +137,7 @@ module Krikri
       case ex
       when ConflictingActionStatementsError,
            InvalidTaskAttributeError,
+           InvalidReservedParamError,
            InvalidPlayAttributeError,
            PlayHostsRequiredError,
            MetaActionTypeError,
@@ -195,6 +196,7 @@ module Krikri
       when ImportPlaybookRecursionError      then ex.exit_code
       when RuntimeRecursionError             then ex.exit_code
       when KeywordValueTypeError             then ex.exit_code
+      when InvalidReservedParamError         then ex.exit_code
       else                                        4
       end)
     end
@@ -230,6 +232,7 @@ module Krikri
       when ImportPlaybookRecursionError      then ex.render
       when RuntimeRecursionError             then ex.render
       when KeywordValueTypeError             then ex.render
+      when InvalidReservedParamError         then ex.render
       end
     end
   end

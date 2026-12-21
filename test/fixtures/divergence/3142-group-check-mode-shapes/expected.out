@@ -1,0 +1,189 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [group existing with matching gid is unchanged] ***************************
+ok: [localhost]
+
+TASK [dump noop] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": \"root\", \"state\": \"present\", \"system\": false, \"gid\": 0}"
+}
+
+TASK [group existing with a new gid reports a check-mode change] ***************
+changed: [localhost]
+
+TASK [dump change] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"root\", \"state\": \"present\", \"system\": false, \"gid\": 0}"
+}
+
+TASK [group existing with a zero-padded gid string compares numerically] *******
+ok: [localhost]
+
+TASK [dump padded gid] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": \"root\", \"state\": \"present\", \"system\": false, \"gid\": 0}"
+}
+
+TASK [group existing with a null gid means no gid change] **********************
+ok: [localhost]
+
+TASK [dump null gid] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": \"root\", \"state\": \"present\", \"system\": false, \"gid\": 0}"
+}
+
+TASK [group non_unique with a null gid satisfies required_if's key check] ******
+ok: [localhost]
+
+TASK [dump null non_unique gid] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": \"root\", \"state\": \"present\", \"system\": false, \"gid\": 0}"
+}
+
+TASK [group missing group reports a check-mode create] *************************
+changed: [localhost]
+
+TASK [dump create] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [group absent missing group is a no-op] ***********************************
+ok: [localhost]
+
+TASK [dump absent missing] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"name\": \"krikri-audit-3142-missing\", \"state\": \"absent\"}"
+}
+
+TASK [group absent existing group reports a check-mode removal] ****************
+changed: [localhost]
+
+TASK [dump absent existing] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [group local modify checks gid conflict even in check mode] ***************
+[ERROR]: Task failed: Module failed: GID '4' already exists with group 'adm'
+Origin: <WORK>/playbook.yml:89:7
+
+87         msg: "{{ r_absent | to_json }}"
+88
+89     - name: group local modify checks gid conflict even in check mode
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "GID '4' already exists with group 'adm'"}
+...ignoring
+
+TASK [dump local conflict] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"GID '4' already exists with group 'adm'\"}"
+}
+
+TASK [group validation wording examples] ***************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, got: bogus
+Origin: <WORK>/playbook.yml:101:7
+
+ 99         msg: "{{ r_local_conflict | to_json }}"
+100
+101     - name: group validation wording examples
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, got: bogus"}
+...ignoring
+
+TASK [dump bad state] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: absent, present, got: bogus\"}"
+}
+
+TASK [group rejects invalid gid type] ******************************************
+[ERROR]: Task failed: Module failed: argument 'gid' is of type str and we were unable to convert to int: "'abc'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:112:7
+
+110         msg: "{{ r_bad_state | to_json }}"
+111
+112     - name: group rejects invalid gid type
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'gid' is of type str and we were unable to convert to int: \"'abc'\" cannot be converted to an int"}
+...ignoring
+
+TASK [dump bad gid] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'gid' is of type str and we were unable to convert to int: \\\"'abc'\\\" cannot be converted to an int\"}"
+}
+
+TASK [group rejects gid_min with local] ****************************************
+[ERROR]: Task failed: Module failed: 'gid_min' can not be used with 'local'
+Origin: <WORK>/playbook.yml:123:7
+
+121         msg: "{{ r_bad_gid | to_json }}"
+122
+123     - name: group rejects gid_min with local
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "'gid_min' can not be used with 'local'"}
+...ignoring
+
+TASK [dump bad gid_min] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"'gid_min' can not be used with 'local'\"}"
+}
+
+TASK [group rejects force with local] ******************************************
+[ERROR]: Task failed: Module failed: force is not a valid option for local, force=True and local=True are mutually exclusive
+Origin: <WORK>/playbook.yml:135:7
+
+133         msg: "{{ r_bad_gidmin | to_json }}"
+134
+135     - name: group rejects force with local
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "force is not a valid option for local, force=True and local=True are mutually exclusive"}
+...ignoring
+
+TASK [dump bad force] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"force is not a valid option for local, force=True and local=True are mutually exclusive\"}"
+}
+
+TASK [group rejects a reserved parameter supplied through sibling args] ********
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.builtin.group) module: _ansible_foo. Supported parameters include: force, gid, gid_max, gid_min, local, name, non_unique, state, system.
+Origin: <WORK>/playbook.yml:147:7
+
+145         msg: "{{ r_bad_force | to_json }}"
+146
+147     - name: group rejects a reserved parameter supplied through sibling args
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.builtin.group) module: _ansible_foo. Supported parameters include: force, gid, gid_max, gid_min, local, name, non_unique, state, system."}
+...ignoring
+
+TASK [dump sibling args reserved] **********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (ansible.builtin.group) module: _ansible_foo. Supported parameters include: force, gid, gid_max, gid_min, local, name, non_unique, state, system.\"}"
+}
+
+TASK [group requires name] *****************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name
+Origin: <WORK>/playbook.yml:159:7
+
+157         msg: "{{ r_args_reserved | to_json }}"
+158
+159     - name: group requires name
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name"}
+...ignoring
+
+TASK [dump missing name] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: name\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=30   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+

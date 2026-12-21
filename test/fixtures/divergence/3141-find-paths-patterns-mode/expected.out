@@ -1,0 +1,161 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed the find fixture tree] **********************************************
+changed: [localhost]
+
+TASK [find normalizes doubled/trailing search paths and recurses] **************
+ok: [localhost]
+
+TASK [report normalized paths] *************************************************
+ok: [localhost] => {
+    "msg": "{\"paths\": [\"<WORK>/tree/a,b.txt\", \"<WORK>/tree/sub/deep/deep.txt\", \"<WORK>/tree/sub/mid.txt\", \"<WORK>/tree/top.log\", \"<WORK>/tree/top.txt\"], \"matched\": 5, \"examined\": 12}"
+}
+
+TASK [find expands ~ and $HOME in paths] ***************************************
+ok: [localhost]
+
+TASK [report expanded paths] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"paths\": [\"<WORK>/home/find3141/home.txt\", \"<WORK>/home/find3141/home.txt\"], \"matched\": 2}"
+}
+
+TASK [find keeps a comma inside a YAML list pattern member] ********************
+ok: [localhost]
+
+TASK [report comma-member matches] *********************************************
+ok: [localhost] => {
+    "msg": "{\"paths\": [\"<WORK>/tree/a,b.txt\", \"<WORK>/tree/top.txt\"], \"matched\": 2}"
+}
+
+TASK [find does not strip whitespace after commas in string patterns] **********
+ok: [localhost]
+
+TASK [report spaced-pattern matches] *******************************************
+ok: [localhost] => {
+    "msg": "{\"paths\": [\"<WORK>/tree/a,b.txt\", \"<WORK>/tree/top.txt\"], \"matched\": 2}"
+}
+
+TASK [find matches Python [!seq] glob negation] ********************************
+ok: [localhost]
+
+TASK [report negated-glob matches] *********************************************
+ok: [localhost] => {
+    "msg": "{\"paths\": [\"<WORK>/tree/a,b.txt\"], \"matched\": 1}"
+}
+
+TASK [find warns when both patterns and its pattern alias are set] *************
+ok: [localhost]
+
+TASK [dump the alias-warning result] *******************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"warnings\": [\"Both option paths and its alias path are set.\", \"Both option patterns and its alias pattern are set.\"], \"msg\": \"All paths examined\", \"files\": [], \"matched\": 0, \"examined\": 8, \"skipped_paths\": {}}"
+}
+
+TASK [find resolves checksum aliases and emits the warning] ********************
+ok: [localhost]
+
+TASK [report the checksum, stat key order and alias warning] *******************
+ok: [localhost] => {
+    "msg": "{\"checksum\": \"0e5e3e0396ea8453bc358489a86e282c\", \"keys\": [\"path\", \"mode\", \"isdir\", \"ischr\", \"isblk\", \"isreg\", \"isfifo\", \"islnk\", \"issock\", \"uid\", \"gid\", \"size\", \"inode\", \"dev\", \"nlink\", \"atime\", \"mtime\", \"ctime\", \"gr_name\", \"pw_name\", \"wusr\", \"rusr\", \"xusr\", \"wgrp\", \"rgrp\", \"xgrp\", \"woth\", \"roth\", \"xoth\", \"isuid\", \"isgid\", \"blocks\", \"disk_usage_bytes\", \"checksum\"], \"warnings\": [\"Both option checksum_algorithm and its alias checksum are set.\"]}"
+}
+
+TASK [find matches the full symbolic mode expression] **************************
+ok: [localhost]
+
+TASK [report symbolic-mode matches] ********************************************
+ok: [localhost] => {
+    "msg": "{\"paths\": [\"<WORK>/tree/a,b.txt\", \"<WORK>/tree/top.txt\"], \"matched\": 2}"
+}
+
+TASK [find treats an empty mode as no filter] **********************************
+ok: [localhost]
+
+TASK [report empty-mode matches] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"paths\": [\"<WORK>/tree/a,b.txt\", \"<WORK>/tree/top.log\", \"<WORK>/tree/top.txt\"], \"matched\": 3}"
+}
+
+TASK [find skips the search path for an invalid symbolic mode] *****************
+ok: [localhost]
+
+TASK [report invalid-mode skip] ************************************************
+ok: [localhost] => {
+    "msg": "{\"msg\": \"Not all paths examined, check warnings for details\", \"warnings\": [\"Skipped '<WORK>/tree' path due to this access issue: bad symbolic permission for mode: 999\\n\"], \"skipped\": {\"<WORK>/tree\": \"bad symbolic permission for mode: 999\"}}"
+}
+
+TASK [find skips the search path for an invalid regex pattern] *****************
+ok: [localhost]
+
+TASK [report invalid-pattern skip] *********************************************
+ok: [localhost] => {
+    "msg": "{\"msg\": \"Not all paths examined, check warnings for details\", \"warnings\": [\"Skipped '<WORK>/tree' path due to this access issue: unterminated character set at position 0\\n\"], \"skipped\": {\"<WORK>/tree\": \"unterminated character set at position 0\"}}"
+}
+
+TASK [find only compiles a directory search pattern on a directory] ************
+ok: [localhost]
+
+TASK [report directory regex skip] *********************************************
+ok: [localhost] => {
+    "msg": "{\"msg\": \"Not all paths examined, check warnings for details\", \"warnings\": [\"Skipped '<WORK>/tree' path due to this access issue: unterminated character set at position 0\\n\"], \"skipped\": {\"<WORK>/tree\": \"unterminated character set at position 0\"}}"
+}
+
+TASK [find skips the search path for an invalid contains regex] ****************
+ok: [localhost]
+
+TASK [report invalid-contains skip] ********************************************
+ok: [localhost] => {
+    "msg": "{\"msg\": \"Not all paths examined, check warnings for details\", \"warnings\": [\"Skipped '<WORK>/tree' path due to this access issue: unterminated character set at position 0\\n\"], \"skipped\": {\"<WORK>/tree\": \"unterminated character set at position 0\"}}"
+}
+
+TASK [find reports the 2.21 decode error wording for an undecodable file] ******
+ok: [localhost]
+
+TASK [report decode skip] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"msg\": \"Not all paths examined, check warnings for details\", \"warnings\": [\"Skipped '<WORK>/decode' path due to this access issue: Failed to decode the file '<WORK>/decode/bad.bin' with encoding: utf-8 (Python default)\\n\"], \"skipped\": {\"<WORK>/decode\": \"Failed to decode the file '<WORK>/decode/bad.bin' with encoding: utf-8 (Python default)\"}}"
+}
+
+TASK [find rejects an unknown encoding as a search-path skip] ******************
+ok: [localhost]
+
+TASK [report unknown-encoding skip] ********************************************
+ok: [localhost] => {
+    "msg": "{\"msg\": \"Not all paths examined, check warnings for details\", \"warnings\": [\"Skipped '<WORK>/decode' path due to this access issue: unknown encoding: bogus-enc\\n\"], \"skipped\": {\"<WORK>/decode\": \"unknown encoding: bogus-enc\"}}"
+}
+
+TASK [find treats a quoted bracketed path as a literal string] *****************
+ok: [localhost]
+
+TASK [report quoted-bracket path skip] *****************************************
+ok: [localhost] => {
+    "msg": "{\"matched\": 0, \"msg\": \"Not all paths examined, check warnings for details\", \"warnings\": [\"Skipped '[\\\"<WORK>/tree\\\"]' path due to this access issue: '[\\\"<WORK>/tree\\\"]' is not a directory\\n\"], \"skipped\": {\"[\\\"<WORK>/tree\\\"]\": \"'[\\\"<WORK>/tree\\\"]' is not a directory\"}}"
+}
+
+TASK [find treats patterns: '' as one empty pattern, not the match-all default] ***
+ok: [localhost]
+
+TASK [report empty-pattern match count] ****************************************
+ok: [localhost] => {
+    "msg": "{\"matched\": 0}"
+}
+
+TASK [find reaches the limit on the first path and breaks path two on its first entry] ***
+ok: [localhost]
+
+TASK [report limit break shape] ************************************************
+ok: [localhost] => {
+    "msg": "{\"paths\": [\"<WORK>/lim1/a.txt\"], \"matched\": 1, \"examined\": 2, \"msg\": \"Limit of matches reached\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=37   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Both option paths and its alias path are set.
+[WARNING]: Both option patterns and its alias pattern are set.
+[WARNING]: Both option checksum_algorithm and its alias checksum are set.
+[WARNING]: Skipped '<WORK>/tree' path due to this access issue: bad symbolic permission for mode: 999
+[WARNING]: Skipped '<WORK>/tree' path due to this access issue: unterminated character set at position 0
+[WARNING]: Skipped '<WORK>/decode' path due to this access issue: Failed to decode the file '<WORK>/decode/bad.bin' with encoding: utf-8 (Python default)
+[WARNING]: Skipped '<WORK>/decode' path due to this access issue: unknown encoding: bogus-enc
+[WARNING]: Skipped '["<WORK>/tree"]' path due to this access issue: '["<WORK>/tree"]' is not a directory

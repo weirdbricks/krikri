@@ -4861,6 +4861,9 @@ module Krikri
     private def templated_mode_octal_rescue_applies?(module_name : String?) : Bool
       return true unless module_name
       resolved = PlaybookParser.resolve_module_name(module_name) || module_name
+      # find.py rejects a truthy non-string mode outright; keeping the
+      # native value lets the plugin run that guard.
+      return false if resolved == "ansible.builtin.find"
       spec_type = ArgspecValidator.option_type(resolved, "mode")
       return true unless spec_type
       spec_type == "raw"
