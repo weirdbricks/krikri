@@ -13084,6 +13084,17 @@ module Krikri
       Krikri::NON_STRING_PARAM_PREFIX + value.to_json
     end
 
+    # Whether a scalar string parses as a JSON object/array - the shape
+    # Ansible's argument-spec machinery sees as text for str/list options
+    # unless the parser marks it (see the deploy_helper/dnf_config_manager
+    # branch above).
+    private def self.json_container_string?(text : String) : Bool
+      stripped = text.lstrip
+      return false unless stripped.starts_with?('{') || stripped.starts_with?('[')
+      parsed = JSON.parse(text) rescue return false
+      parsed.raw.is_a?(Hash) || parsed.raw.is_a?(Array)
+    end
+
     # The wire key for one module param (see the VARNAME_KEY_TYPE_PREFIX
     # comment in param_sentinels.cr, issue #2673): set_fact's arg keys are
     # fact names real validates with validate_variable_name, so a
@@ -13603,6 +13614,33 @@ module Krikri
             # non-string (0/false) as no mode; the permission modules'
             # int-to-octal rescue below must not turn that int into a string.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif (module_name == "community.general.dnf_config_manager" || module_name == "dnf_config_manager") &&
+                key.to_s.in?({"name", "state"}) && (value.as_a? || value.as_h?)
+            # dnf_config_manager's name: is type:list, elements:str and
+            # state: is type:str with choices. The generic comma-join would
+            # fuse a list member containing a comma into two repo ids, and
+            # the empty-list wire ("[]") could not be told from a quoted
+            # "[]" string (which check_type_list treats as ONE repo id).
+            # Carry the container natively so the plugin's check_type_list
+            # applies the exact conversion.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif (module_name == "community.general.deploy_helper" || module_name == "deploy_helper") &&
+                value.as_a?.try(&.empty?)
+            # deploy_helper's keep_releases: is type:int; a literal empty
+            # list is a list to check_type_int (native [] fails as list,
+            # not as the string "[]"), so keep the empty container marked
+            # for the plugin and argspec validator.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + "[]"
+          elsif (module_name == "community.general.deploy_helper" || module_name == "deploy_helper" ||
+                module_name == "community.general.dnf_config_manager" || module_name == "dnf_config_manager") &&
+                (text = value.as_s?) && json_container_string?(text)
+            # A quoted string that merely looks like a JSON object/array is
+            # a Python str to Ansible's check_type_str/check_type_list (a
+            # comma-split for list options, a plain value for str options),
+            # not a container. Mark it as the native string it is so the
+            # controller's JSON-shape heuristics and the plugin do not
+            # reclassify it.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + text.to_json
           elsif value.as_a?.try(&.empty?)
             # A literal empty-list param value (any module, any key -
             # Ansible keeps a literal YAML `[]` a natively-typed

@@ -4548,7 +4548,15 @@ module Krikri
       rescue JSON::ParseException
         return nil
       end
-      return nil if native.raw.is_a?(String) || native.raw.nil?
+      if native.raw.is_a?(String)
+        # A whole-span template rendering to a JSON-looking string (e.g.
+        # '{"a":1}') is still a Python str; mark it so the argspec
+        # validator's JSON-shape heuristics do not reclassify it as a
+        # container (issue #3137/#3138).
+        return nil unless plain_string_marker_module?(module_name)
+        return Krikri::NON_STRING_PARAM_PREFIX + payload
+      end
+      return nil if native.raw.nil?
       # A str/path option whose value is a CONTAINER: real's check_type_str
       # renders it through Python str(), i.e. its repr, so the conversion
       # happens here and the param stays a plain string. A str/path
@@ -4578,7 +4586,9 @@ module Krikri
                                             module_name : String?, key : String,
                                             keep_marker : Bool) : String
       payload = wire[Krikri::NATIVE_TYPED_PREFIX.size..]
-      return native.as_s if native.raw.is_a?(String)
+      if native.raw.is_a?(String)
+        return plain_string_marker_module?(module_name) ? Krikri::NON_STRING_PARAM_PREFIX + payload : native.as_s
+      end
       return wire if keep_marker
       return Krikri::NONE_SENTINEL if native.raw.nil?
       if ENGINE_WIRE_PARAM_KEYS.includes?(key) || key.starts_with?('_')
@@ -4588,6 +4598,15 @@ module Krikri
         return Krikri::ResultDisplay.python_repr(native)
       end
       Krikri::NON_STRING_PARAM_PREFIX + payload
+    end
+
+    # deploy_helper/dnf_config_manager's str/list checks must tell a
+    # template-rendered JSON-looking STRING from a native container; mark
+    # string results for those modules (issue #3137/#3138).
+    private def plain_string_marker_module?(module_name : String?) : Bool
+      return false unless module_name
+      module_name.in?({"community.general.deploy_helper", "deploy_helper",
+                       "community.general.dnf_config_manager", "dnf_config_manager"})
     end
 
     # Whether Ansible's argument spec converts this option through

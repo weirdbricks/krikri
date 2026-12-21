@@ -1,0 +1,410 @@
+# #3137 full deploy_helper audit: community.general 12.5.0's defaults, empty
+# strings, null/empty release, cleanup slice semantics, dangling symlinks,
+# alias warnings, crash shapes and check-mode attribute handling.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: present with empty releases_path/current_path/unfinished_filename
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/empty-paths"
+        release: r1
+        releases_path: ""
+        current_path: ""
+        unfinished_filename: ""
+      register: r_empty_paths
+    - debug: msg="{{ r_empty_paths | to_json }}"
+
+    - name: unfinished_filename null
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/unfin-null"
+        release: r1
+        unfinished_filename:
+      register: r_unfin_null
+    - debug: msg="{{ r_unfin_null | to_json }}"
+
+    - name: release null with finalize crashes in os.path.join
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/rel-null"
+        state: finalize
+        release:
+      ignore_errors: true
+      register: r_rel_null
+    - debug: msg="{{ r_rel_null | to_json }}"
+
+    - name: release empty with finalize crashes in os.path.join
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/rel-empty"
+        state: finalize
+        release: ""
+      ignore_errors: true
+      register: r_rel_empty
+    - debug: msg="{{ r_rel_empty | to_json }}"
+
+    - name: clean with missing releases directory crashes in os.listdir
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/clean-missing"
+        state: clean
+      ignore_errors: true
+      register: r_clean_missing
+    - debug: msg="{{ r_clean_missing | to_json }}"
+
+    - name: prepare releases-as-file directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/relfile"
+        state: directory
+        mode: "0755"
+    - name: prepare releases as a file
+      ansible.builtin.copy:
+        content: "x\n"
+        dest: "{{ playbook_dir }}/relfile/releases"
+        mode: "0644"
+    - name: clean with releases as a file crashes in os.listdir
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/relfile"
+        state: clean
+      ignore_errors: true
+      register: r_clean_file
+    - debug: msg="{{ r_clean_file | to_json }}"
+
+    - name: prepare release directory for empty unfinished_filename
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/unfin-empty/releases/r1"
+        state: directory
+        mode: "0755"
+    - name: finalize with empty unfinished_filename crashes removing the directory
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/unfin-empty"
+        release: r1
+        state: finalize
+        unfinished_filename: ""
+        clean: false
+      ignore_errors: true
+      register: r_unfin_empty
+    - debug: msg="{{ r_unfin_empty | to_json }}"
+
+    - name: prepare regular current path
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/link-file"
+        state: directory
+        mode: "0755"
+    - name: prepare regular file at current
+      ansible.builtin.copy:
+        content: "x\n"
+        dest: "{{ playbook_dir }}/link-file/current"
+        mode: "0644"
+    - name: finalize over a regular current path crashes in os.symlink
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/link-file"
+        release: r2
+        state: finalize
+        clean: false
+      ignore_errors: true
+      register: r_link_file
+    - debug: msg="{{ r_link_file | to_json }}"
+
+    - name: prepare drifted directory for check mode
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/mode-check"
+        state: directory
+        mode: "0700"
+    - name: check mode reports a drifted mode as changed
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/mode-check"
+        release: r1
+        mode: "0755"
+      check_mode: true
+      register: r_mode_check
+    - debug: msg="{{ r_mode_check | to_json }}"
+
+    - name: path and dest both set warns and dest wins
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/alias-path"
+        dest: "{{ playbook_dir }}/alias-dest"
+        release: r1
+      register: r_alias_path
+    - debug: msg="{{ r_alias_path | to_json }}"
+
+    - name: attributes and attr both set warns
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/alias-attr"
+        release: r1
+        attributes: ""
+        attr: ""
+      register: r_alias_attr
+    - debug: msg="{{ r_alias_attr | to_json }}"
+
+    - name: prepare existing tree for attributes check mode
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/attr-check/releases"
+        state: directory
+        mode: "0755"
+    - name: prepare shared for attributes check mode
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/attr-check/shared"
+        state: directory
+        mode: "0755"
+    - name: check mode reports differing attributes as changed without running chattr
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/attr-check"
+        release: r1
+        attributes: "+i"
+      check_mode: true
+      register: r_attr_check
+    - debug: msg="{{ r_attr_check | to_json }}"
+
+    - name: keep_releases null
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/kr-null"
+        keep_releases:
+      ignore_errors: true
+      register: r_kr_null
+    - debug: msg="{{ r_kr_null | to_json }}"
+
+    - name: keep_releases empty list
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/kr-list"
+        keep_releases: []
+        state: query
+      ignore_errors: true
+      register: r_kr_list
+    - debug: msg="{{ r_kr_list | to_json }}"
+
+    - name: keep_releases dict
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/kr-dict"
+        keep_releases: {a: 1}
+        state: query
+      ignore_errors: true
+      register: r_kr_dict
+    - debug: msg="{{ r_kr_dict | to_json }}"
+
+    - name: keep_releases quoted JSON-looking string
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/kr-jsonstr"
+        keep_releases: '{"a":1}'
+        state: query
+      ignore_errors: true
+      register: r_kr_jsonstr
+    - debug: msg="{{ r_kr_jsonstr | to_json }}"
+
+    - name: keep_releases quoted true string
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/kr-truestr"
+        keep_releases: "true"
+        state: query
+      ignore_errors: true
+      register: r_kr_truestr
+    - debug: msg="{{ r_kr_truestr | to_json }}"
+
+    - name: keep_releases boolean true reaches the clean body
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/kr-bool-true"
+        state: clean
+        keep_releases: true
+      ignore_errors: true
+      register: r_kr_bool_true
+    - debug: msg="{{ r_kr_bool_true | to_json }}"
+
+    - name: keep_releases boolean false is accepted by query
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/kr-bool-false"
+        state: query
+        release: r1
+        keep_releases: false
+      register: r_kr_bool_false
+    - debug: msg="{{ r_kr_bool_false | to_json }}"
+
+    - name: prepare release old1 for negative keep cleanup
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/neg/releases/old1"
+        state: directory
+        mode: "0755"
+    - name: space out release ctimes 1
+      ansible.builtin.command:
+        argv: [sleep, "0.05"]
+      changed_when: false
+    - name: prepare release old2 for negative keep cleanup
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/neg/releases/old2"
+        state: directory
+        mode: "0755"
+    - name: space out release ctimes 2
+      ansible.builtin.command:
+        argv: [sleep, "0.05"]
+      changed_when: false
+    - name: prepare release old3 for negative keep cleanup
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/neg/releases/old3"
+        state: directory
+        mode: "0755"
+    - name: clean check mode with negative keep_releases
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/neg"
+        state: clean
+        keep_releases: -1
+      check_mode: true
+      register: r_neg_check
+    - debug: msg="{{ r_neg_check | to_json }}"
+    - name: clean with negative keep_releases deletes from the end
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/neg"
+        state: clean
+        keep_releases: -1
+      register: r_neg_real
+    - debug: msg="{{ r_neg_real | to_json }}"
+    - name: list remaining negative-keep releases
+      ansible.builtin.command:
+        argv: [ls, -1, "{{ playbook_dir }}/neg/releases"]
+      register: r_neg_ls
+    - debug: msg="{{ r_neg_ls.stdout_lines }}"
+
+    - name: prepare empty releases directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/emptyrel/releases"
+        state: directory
+        mode: "0755"
+    - name: check mode with negative keep_releases reports changed on an empty directory
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/emptyrel"
+        state: clean
+        keep_releases: -1
+      check_mode: true
+      register: r_emptyrel
+    - debug: msg="{{ r_emptyrel | to_json }}"
+
+    - name: prepare three releases for boolean false keep cleanup
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/boolrel/releases/rel{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [1, 2, 3]
+    - name: clean with boolean false keep_releases deletes everything
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/boolrel"
+        state: clean
+        keep_releases: false
+      register: r_boolrel
+    - debug: msg="{{ r_boolrel | to_json }}"
+    - name: list remaining boolean-false releases
+      ansible.builtin.command:
+        argv: [ls, -1, "{{ playbook_dir }}/boolrel/releases"]
+      register: r_boolrel_ls
+    - debug: msg="{{ r_boolrel_ls.stdout_lines }}"
+
+    - name: prepare dangling symlink project
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/dangling"
+        state: directory
+        mode: "0755"
+    - name: create dangling current symlink
+      ansible.builtin.file:
+        src: "{{ playbook_dir }}/dangling/releases/missing"
+        dest: "{{ playbook_dir }}/dangling/current"
+        state: link
+        force: true
+    - name: query reports a dangling current symlink's target
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/dangling"
+        release: r1
+        state: query
+      register: r_dangling_query
+    - debug: msg="{{ r_dangling_query | to_json }}"
+    - name: present keeps a dangling current symlink and reports its target
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/dangling"
+        release: r1
+        state: present
+      register: r_dangling_present
+    - debug: msg="{{ r_dangling_present | to_json }}"
+
+    - name: query a missing project path gathers facts without creating it
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/query-missing"
+        release: q1
+        state: query
+      register: r_query_missing
+    - debug: msg="{{ r_query_missing | to_json }}"
+
+    - name: prepare project for absent
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/absent/sub"
+        state: directory
+        mode: "0755"
+    - name: absent removes the project and returns an empty deploy_helper fact
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/absent"
+        state: absent
+      register: r_absent
+    - debug: msg="{{ r_absent | to_json }}"
+
+    - name: prepare blocking file for mkdir-not-a-directory crash
+      ansible.builtin.copy:
+        content: "x\n"
+        dest: "{{ playbook_dir }}/blocker"
+        mode: "0644"
+    - name: present under a regular file crashes with ENOTDIR
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/blocker/sub"
+        release: r1
+      ignore_errors: true
+      register: r_mkdir_notdir
+    - debug: msg="{{ r_mkdir_notdir | to_json }}"
+
+    - name: prepare directory symlink for absent
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/symlink-target/sub"
+        state: directory
+        mode: "0755"
+    - name: create directory symlink
+      ansible.builtin.file:
+        src: "{{ playbook_dir }}/symlink-target"
+        dest: "{{ playbook_dir }}/symlink-dir"
+        state: link
+    - name: absent on a directory symlink fails as shutil.rmtree does
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/symlink-dir"
+        state: absent
+      ignore_errors: true
+      register: r_absent_symlink
+    - debug: msg="{{ r_absent_symlink | to_json }}"
+
+    - name: state null
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/state-null"
+        state:
+      ignore_errors: true
+      register: r_state_null
+    - debug: msg="{{ r_state_null | to_json }}"
+
+    - name: state boolean true
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/state-bool"
+        state: true
+      ignore_errors: true
+      register: r_state_bool
+    - debug: msg="{{ r_state_bool | to_json }}"
+
+    - name: clean null
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/clean-null"
+        clean:
+      ignore_errors: true
+      register: r_clean_null
+    - debug: msg="{{ r_clean_null | to_json }}"
+
+    - name: release list converts with Python str
+      community.general.deploy_helper:
+        path: "{{ playbook_dir }}/rel-list"
+        release: [a, b]
+        state: query
+      register: r_rel_list
+    - debug: msg="{{ r_rel_list | to_json }}"
+
+    - name: path list converts with Python str
+      community.general.deploy_helper:
+        path: [a, b]
+        release: r1
+        state: query
+      register: r_path_list
+    - debug: msg="{{ r_path_list | to_json }}"

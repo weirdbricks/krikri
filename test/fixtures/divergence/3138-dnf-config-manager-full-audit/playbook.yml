@@ -1,0 +1,141 @@
+# #3138 full community.general.dnf_config_manager audit (argument validation
+# and missing-binary shapes on a host without /usr/bin/dnf; the dnf
+# interaction shapes are pinned by the unit/integration parity tests and
+# the live/cases.txt replay).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    jstr: '{"a":1}'
+    nlist: [baseos, crb]
+  tasks:
+    - name: state bogus
+      community.general.dnf_config_manager:
+        name: crb
+        state: bogus
+      ignore_errors: true
+      register: r_state_bogus
+    - debug: msg="{{ r_state_bogus | to_json }}"
+
+    - name: state boolean true
+      community.general.dnf_config_manager:
+        name: crb
+        state: true
+      ignore_errors: true
+      register: r_state_bool
+    - debug: msg="{{ r_state_bool | to_json }}"
+
+    - name: state null
+      community.general.dnf_config_manager:
+        name: crb
+        state:
+      ignore_errors: true
+      register: r_state_null
+    - debug: msg="{{ r_state_null | to_json }}"
+
+    - name: state list
+      community.general.dnf_config_manager:
+        name: crb
+        state: [enabled]
+      ignore_errors: true
+      register: r_state_list
+    - debug: msg="{{ r_state_list | to_json }}"
+
+    - name: unsupported parameter
+      community.general.dnf_config_manager:
+        name: crb
+        bogus: true
+      ignore_errors: true
+      register: r_unsupported
+    - debug: msg="{{ r_unsupported | to_json }}"
+
+    - name: name null
+      community.general.dnf_config_manager:
+        name:
+      ignore_errors: true
+      register: r_name_null
+    - debug: msg="{{ r_name_null | to_json }}"
+
+    - name: name dict
+      community.general.dnf_config_manager:
+        name: {a: b}
+      ignore_errors: true
+      register: r_name_dict
+    - debug: msg="{{ r_name_dict | to_json }}"
+
+    - name: name dict beats a bad state choice
+      community.general.dnf_config_manager:
+        name: {a: b}
+        state: bogus
+      ignore_errors: true
+      register: r_name_dict_state_bogus
+    - debug: msg="{{ r_name_dict_state_bogus | to_json }}"
+
+    - name: name quoted JSON object string
+      community.general.dnf_config_manager:
+        name: '{"a":1}'
+      ignore_errors: true
+      register: r_name_jsonstr
+    - debug: msg="{{ r_name_jsonstr | to_json }}"
+
+    - name: name templated JSON object string
+      community.general.dnf_config_manager:
+        name: "{{ jstr }}"
+      ignore_errors: true
+      register: r_name_tmpl_jsonstr
+    - debug: msg="{{ r_name_tmpl_jsonstr | to_json }}"
+
+    - name: name quoted empty list string
+      community.general.dnf_config_manager:
+        name: "[]"
+      ignore_errors: true
+      register: r_name_emptystr
+    - debug: msg="{{ r_name_emptystr | to_json }}"
+
+    - name: name native empty list
+      community.general.dnf_config_manager:
+        name: []
+      ignore_errors: true
+      register: r_name_emptylist
+    - debug: msg="{{ r_name_emptylist | to_json }}"
+
+    - name: name list with comma member
+      community.general.dnf_config_manager:
+        name: ["baseos,crb"]
+      ignore_errors: true
+      register: r_name_comma
+    - debug: msg="{{ r_name_comma | to_json }}"
+
+    - name: name boolean true
+      community.general.dnf_config_manager:
+        name: true
+      ignore_errors: true
+      register: r_name_bool
+    - debug: msg="{{ r_name_bool | to_json }}"
+
+    - name: name integer
+      community.general.dnf_config_manager:
+        name: 123
+      ignore_errors: true
+      register: r_name_int
+    - debug: msg="{{ r_name_int | to_json }}"
+
+    - name: name list with null member
+      community.general.dnf_config_manager:
+        name: [baseos, null]
+      ignore_errors: true
+      register: r_name_lnull
+    - debug: msg="{{ r_name_lnull | to_json }}"
+
+    - name: name templated list
+      community.general.dnf_config_manager:
+        name: "{{ nlist }}"
+      ignore_errors: true
+      register: r_name_tmpl_list
+    - debug: msg="{{ r_name_tmpl_list | to_json }}"
+
+    - name: omitted name and state
+      community.general.dnf_config_manager: {}
+      ignore_errors: true
+      register: r_empty
+    - debug: msg="{{ r_empty | to_json }}"
