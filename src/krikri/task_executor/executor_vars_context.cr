@@ -6644,16 +6644,18 @@ module Krikri
       name_line = locate_name_line(lines, task)
       if name_line
         name_idx, name_col = name_line
-        # Locate by the module name AS WRITTEN in the source: for a
-        # redirected builtin spelled with its FQCN
-        # (`ansible.builtin.authorized_key:`) the reported name is the
-        # redirect target (ansible.posix.authorized_key), which matches
-        # nothing in the playbook text and would drop the whole block.
-        # Engine-internal pseudo modules (include_tasks parses as
-        # _include_tasks) never appear as-written, so they still rely on
-        # the finalization_module_name fallback, whose short form matches
-        # a bare-name line.
-        module_line = locate_module_key_line(lines, name_idx, task.module_name) ||
+        # Locate by the module name AS WRITTEN in the source
+        # (task.action_name, the pre-resolution spelling): the resolved
+        # task.module_name is the redirect target for a redirected
+        # builtin (`ansible.builtin.authorized_key:` ->
+        # ansible.posix.authorized_key) and ansible.builtin.<leaf> for
+        # an `ansible.legacy.<leaf>:` key, and neither reported name
+        # matches the playbook text, so locating by it alone drops the
+        # whole block (issue #3130). The resolved and reported names
+        # stay as fallbacks for tasks built outside the parser (no
+        # action_name), whose short form matches a bare-name line.
+        module_line = locate_module_key_line(lines, name_idx, task.action_name || task.module_name) ||
+                      locate_module_key_line(lines, name_idx, task.module_name) ||
                       locate_module_key_line(lines, name_idx, finalization_module_name(task)) ||
                       directive_mapping_module_position(lines, name_idx) ||
                       (free_form_directive ? directive_free_form_module_position(lines, name_idx, task.module_name.split(".").last) : nil)
@@ -8356,7 +8358,8 @@ module Krikri
     private def module_key_position(lines : Array(String), task : Task) : {Int32?, Int32}
       name_line = locate_name_line(lines, task)
       if name_line
-        if module_line = locate_module_key_line(lines, name_line[0], task.module_name)
+        if module_line = locate_module_key_line(lines, name_line[0], task.action_name || task.module_name) ||
+                         locate_module_key_line(lines, name_line[0], task.module_name)
           return {module_line[0], module_line[1]}
         end
         return {nil, 0}

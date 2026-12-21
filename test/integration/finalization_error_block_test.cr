@@ -251,3 +251,65 @@ describe "task-arg finalization error block (whitespace before a key's colon, is
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 end
+
+describe "task-arg finalization error block (non-resolving module key spellings, issue #3130)" do
+  it "prints the whole chain for an ansible.legacy.<module> task key" do
+    # ansible.legacy.command resolves to ansible.builtin.command (what the
+    # chain names, like real), so neither the resolved name nor its bare
+    # leaf matches the `ansible.legacy.command:` key line real Origins the
+    # middle stanza at - locating by the resolved name alone dropped the
+    # whole block.
+    playbook = File.tempname("finalization-block-legacy-key", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          php: {}
+        tasks:
+          - name: Run it
+            ansible.legacy.command:
+              cmd: "{{ php.package }}"
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    status.exit_code.must_equal(2)
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for 'cmd': object of type 'dict' has no attribute 'package'")
+    text.must_include("\nTask failed.\nOrigin: #{playbook}:6:7")
+    text.must_include("\nFinalization of task args for 'ansible.builtin.command' failed.\nOrigin: #{playbook}:7:7")
+    text.must_include("Error while resolving value for 'cmd': object of type 'dict' has no attribute 'package'\nOrigin: #{playbook}:8:14")
+    text.scan("<<< caused by >>>").size.must_equal(2)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "prints the whole chain for a task key whose module name resolves to another prefix" do
+    # ansible.builtin.gem redirects to community.general.gem (the name the
+    # chain reports), so the middle Origin must still land on the
+    # `ansible.builtin.gem:` key line as written.
+    playbook = File.tempname("finalization-block-redirected-key", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          php: {}
+        tasks:
+          - name: Run it
+            ansible.builtin.gem:
+              name: "{{ php.package }}"
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    status.exit_code.must_equal(2)
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'community.general.gem' failed: Error while resolving value for 'name': object of type 'dict' has no attribute 'package'")
+    text.must_include("\nTask failed.\nOrigin: #{playbook}:6:7")
+    text.must_include("\nFinalization of task args for 'community.general.gem' failed.\nOrigin: #{playbook}:7:7")
+    text.must_include("Error while resolving value for 'name': object of type 'dict' has no attribute 'package'\nOrigin: #{playbook}:8:15")
+    text.scan("<<< caused by >>>").size.must_equal(2)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+end
