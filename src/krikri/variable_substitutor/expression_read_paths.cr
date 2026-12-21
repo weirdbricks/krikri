@@ -209,9 +209,14 @@ module Krikri
 
       private def self.collect_template_expr(expr : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any),
                                              merged : Hash(String, Array(Array(String))?), bound : Set(String)) : Nil
-        new(expr, vars).read_accesses.each do |name, paths|
+        reader = new(expr, vars)
+        reader.read_accesses.each do |name, paths|
           next if bound.includes?(name)
           merge_template_access(merged, name, paths)
+        end
+        reader.operand_read_names.each do |name|
+          next if bound.includes?(name)
+          merge_template_access(merged, name, nil)
         end
       end
 
@@ -292,6 +297,15 @@ module Krikri
       # VarSubstitutor#tagged_value_read_in_expression?).
       def read_accesses : Hash(String, Array(Array(String))?)
         paths || {} of String => Array(Array(String))?
+      end
+
+      # Names handed to a filter/test/call as an operand. A template's static
+      # read walk must keep these unnarrowed even when another read subscripts
+      # the same name, since the consumer selects members dynamically
+      # (issue #3156).
+      def operand_read_names : Array(String)
+        paths
+        operand_names.try(&.to_a) || [] of String
       end
 
       # The key/index paths the operation in progress subscripts *name*
@@ -463,34 +477,45 @@ module Krikri
       end
 
       # See ExpressionReadPaths.read_paths: nil unless this expression
-      # narrows *name* to the paths it subscripts it through.
+      # narrows *name* to the paths it subscripts it through. A name also
+      # handed to a consumer as an operand stays unnarrowed: that consumer can
+      # select any direct member at runtime (`d.get(dynamic_key)`), so
+      # keeping only another read's subscript paths left the selected member's
+      # own templates unrendered (issue #3156).
       def accesses(name : String) : Array(Array(String))?
-        paths.try(&.[name]?)
+        map = paths || return nil
+        return nil if operand_names.try(&.includes?(name))
+        map[name]?
       end
 
       def reached?(name : String, path : Array(String), list_container : Bool = false) : Bool
         map = paths || return true
+        operand = operand_names.try(&.includes?(name)) || false
         if map.has_key?(name)
           accesses = map[name] || return true
-          return accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
+          return true if accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
+          return operand_reaches?(path, list_container) if operand
+          return false
         end
-        if operand_names.try(&.includes?(name))
-          # A filter whose own argument names an unset variable fails before
-          # the filter runs in real ansible; its container target is still a
-          # lazy object, so no leaf template is rendered and no deprecation
-          # fires (issue #2339's undefined combine argument).
-          return false if filter_argument_undefined?
-          # A filter whose RESULT still holds the operand's own members hands
-          # them back for the operation's own finalization, which walks them
-          # at any depth - real renders every one, not just the direct members
-          # a consumer itself touches (entercloudsuite.ansible_cfssl's
-          # `{{ certificate_directive | dict2items }}`, issue #2430). Every
-          # other consumer walks only the DIRECT members.
-          return true if member_preserving?
-          return true if list_container && list_operand_walks?
-          return path.size == 1
-        end
+        return operand_reaches?(path, list_container) if operand
         true
+      end
+
+      private def operand_reaches?(path : Array(String), list_container : Bool) : Bool
+        # A filter whose own argument names an unset variable fails before
+        # the filter runs in real ansible; its container target is still a
+        # lazy object, so no leaf template is rendered and no deprecation
+        # fires (issue #2339's undefined combine argument).
+        return false if filter_argument_undefined?
+        # A filter whose RESULT still holds the operand's own members hands
+        # them back for the operation's own finalization, which walks them
+        # at any depth - real renders every one, not just the direct members
+        # a consumer itself touches (entercloudsuite.ansible_cfssl's
+        # `{{ certificate_directive | dict2items }}`, issue #2430). Every
+        # other consumer walks only the DIRECT members.
+        return true if member_preserving?
+        return true if list_container && list_operand_walks?
+        path.size == 1
       end
 
       # Whether the operation's outermost filter builds a result ansible
@@ -639,12 +664,23 @@ module Krikri
 
       # A method call materializes its receiver (`u.values()`), so its method
       # name is never a dict member: the receiver chain (not the call's own
-      # attribute) is what the expression reads (issue #3007).
+      # attribute) is what the expression reads (issue #3007). A static
+      # `.get(key)` is the exception: real's lazy dict renders only the
+      # requested member (live-verified vs 2.21.6: `.get('a')` leaves a
+      # sibling lookup unrun), so it records that key as the receiver's path
+      # instead of widening the receiver; only an unresolvable key falls back
+      # to an operand read (issue #3156).
       private def collect_call(call : KrikriJinja::Nodes::CallExprNode,
                                paths : Hash(String, Array(Array(String))?),
                                operands : Set(String)) : Bool
-        receiver = call.func.as?(KrikriJinja::Nodes::GetattrNode).try(&.obj) || call.func
-        return false unless collect_call_operand(receiver, paths, operands)
+        func = call.func.as?(KrikriJinja::Nodes::GetattrNode)
+        receiver = func.try(&.obj) || call.func
+        if func && func.attr == "get" && (key_arg = call.args.first?) &&
+           (key = subscript_key(key_arg, @vars)) && chain_node?(receiver)
+          return false unless collect_chain(receiver, [key], paths, operands)
+        else
+          return false unless collect_call_operand(receiver, paths, operands)
+        end
         return false unless call.args.all? { |arg| collect_call_operand(arg, paths, operands) }
         call.kwargs.all? { |kwarg| collect_call_operand(kwarg[1], paths, operands) }
       end
@@ -656,15 +692,17 @@ module Krikri
       end
 
       # Records *node*, which a filter/test/call reads as an OPERAND: a bare
-      # name is marked as such (it keeps no read path - a consumer walks its
-      # direct members at most, see #operand?), while a subscripted chain keeps
-      # the path it reaches.
+      # name is marked as such (a consumer walks its direct members at most,
+      # see #operand?), while a subscripted chain keeps the path it reaches.
+      # The bare name stays an operand even when another read of the same
+      # expression subscripts it, so that subscript cannot narrow the
+      # consumer's dynamic member access away (issue #3156).
       private def collect_operand(node : KrikriJinja::Nodes::ExprNode,
                                   paths : Hash(String, Array(Array(String))?),
                                   operands : Set(String)) : Bool
         collect_chain(node, [] of String, paths, operands)
         if name = node.as?(KrikriJinja::Nodes::NameNode)
-          operands << name.name unless paths.has_key?(name.name)
+          operands << name.name
         end
         true
       end

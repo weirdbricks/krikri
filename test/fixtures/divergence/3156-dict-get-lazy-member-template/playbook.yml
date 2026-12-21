@@ -1,0 +1,19 @@
+---
+- hosts: local
+  gather_facts: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Set gnome major version
+      ansible.builtin.set_fact:
+        gnome_major_version: "42"
+
+    - name: Write system-wide gnome dconf defaults
+      ansible.builtin.template:
+        src: gnome-base.j2
+        dest: "{{ playbook_dir }}/00-gnome-base"
+        mode: "0644"
+
+    - name: Show rendered dconf defaults
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/00-gnome-base') }}"
