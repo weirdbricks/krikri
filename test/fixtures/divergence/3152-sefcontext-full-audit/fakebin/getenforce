@@ -1,0 +1,7 @@
+#!/bin/sh
+if [ "${FAKE_SELINUX_ENABLED:-1}" = "0" ]; then
+  echo Disabled
+else
+  echo Enforcing
+fi
+exit 0

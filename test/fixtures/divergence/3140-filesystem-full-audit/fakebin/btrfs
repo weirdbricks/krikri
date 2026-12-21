@@ -1,0 +1,12 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+if [ "$1" = "filesystem" ] && [ "$2" = "usage" ]; then
+  echo "Device size: 4096"
+  exit 0
+fi
+if [ "$1" = "filesystem" ] && [ "$2" = "resize" ]; then
+  echo "btrfs-resize-out"
+  exit 0
+fi
+echo "btrfs-out"
+exit 0

@@ -108,7 +108,7 @@ describe "filesystem check_rc failure result" do
       env: {"PATH" => "#{stub_dir}:#{ENV["PATH"]? || "/usr/bin:/bin"}"})
 
     result.as_h.keys.must_equal(
-      ["changed", "cmd", "msg", "rc", "stderr", "stderr_lines", "stdout", "stdout_lines",
+      ["changed", "cmd", "msg", "rc", "stdout", "stderr", "stdout_lines", "stderr_lines",
        "exception", "failed"])
     result["changed"].as_bool.must_equal(false)
     result["failed"].as_bool.must_equal(true)

@@ -78,3 +78,71 @@ describe "filesystem plugin fstype class instantiation" do
     result["changed"].as_bool.must_equal(false)
   end
 end
+
+# AnsibleModule's argument-spec validation order/wording for the plugin
+# path (the controller's baked spec catches playbook runs first), plus
+# type=path expansion on dev.
+describe "filesystem plugin argument validation and path expansion" do
+  it "reports the mutually exclusive pair before missing required dev" do
+    result = PluginSpecHelper.run("filesystem",
+      {"fstype" => "ext4", "resizefs" => "true", "uuid" => "u"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are mutually exclusive: resizefs|uuid")
+  end
+
+  it "requires fstype when state is present" do
+    result = PluginSpecHelper.run("filesystem", {"dev" => "/krikri-no-such-device"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("state is present but all of the following are missing: fstype")
+  end
+
+  it "rejects an unsupported parameter with Ansible's wording" do
+    result = PluginSpecHelper.run("filesystem",
+      {"dev" => "/krikri-no-such-device", "fstype" => "ext4", "bogus" => "1"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Unsupported parameters for (community.general.filesystem) module: bogus. " \
+      "Supported parameters include: dev, force, fstype, opts, resizefs, state, uuid (device, type).")
+  end
+
+  it "rejects an unconvertible force boolean" do
+    result = PluginSpecHelper.run("filesystem",
+      {"dev" => "/krikri-no-such-device", "fstype" => "ext4", "force" => "bogus"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.starts_with?(
+      "argument 'force' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: "
+    ).must_equal(true, result["msg"].as_s)
+  end
+
+  it "expands ~ and environment variables in the path-typed dev" do
+    home = ENV["HOME"]? || ""
+    result = PluginSpecHelper.run("filesystem",
+      {"dev" => "~/krikri-no-such-expanded.img", "fstype" => "ext4"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Device #{home}/krikri-no-such-expanded.img not found.")
+
+    result = PluginSpecHelper.run("filesystem",
+      {"dev" => "$HOME/krikri-no-such-expanded.img", "fstype" => "ext4"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Device #{home}/krikri-no-such-expanded.img not found.")
+  end
+
+  it "warns about both option-and-alias pairs in argument-spec order" do
+    result = PluginSpecHelper.run("filesystem",
+      {"dev" => "/krikri-no-such-device", "device" => "/krikri-no-such-device",
+       "fstype" => "ext4", "type" => "ext4"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Device /krikri-no-such-device not found.")
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "Both option fstype and its alias type are set.",
+      "Both option dev and its alias device are set.",
+    ])
+  end
+end

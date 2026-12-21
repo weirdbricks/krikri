@@ -1,0 +1,13 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+if [ "$1" = "/dev/null" ]; then
+  echo "        F2FS-tools: mkfs.f2fs Ver: ${FAKE_F2FS_VERSION:-1.16.0} (2023-01-01)"
+  exit 0
+fi
+if [ -n "$FAKE_FAIL_MKFS" ]; then
+  echo "mkfs stub fail" >&2
+  exit 1
+fi
+for last in "$@"; do :; done
+echo f2fs > "$last.blkidtype"
+exit 0

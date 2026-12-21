@@ -1,0 +1,7 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+if [ -n "$FAKE_MOUNTPOINT" ]; then
+  echo "$FAKE_MOUNTPOINT"
+  exit 0
+fi
+exit 1

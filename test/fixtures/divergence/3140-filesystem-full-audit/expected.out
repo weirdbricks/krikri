@@ -1,0 +1,606 @@
+
+PLAY [filesystem full audit] ***************************************************
+
+TASK [create audit images] *****************************************************
+changed: [localhost] => (item=['c1.img', '100000'])
+changed: [localhost] => (item=['c2.img', '100000'])
+changed: [localhost] => (item=['c3.img', '100000'])
+changed: [localhost] => (item=['c4.img', '100000'])
+changed: [localhost] => (item=['c5.img', '100000'])
+changed: [localhost] => (item=['c6.img', '100000'])
+changed: [localhost] => (item=['c7.img', '100000'])
+changed: [localhost] => (item=['c8.img', '100000'])
+changed: [localhost] => (item=['c9.img', '100000'])
+changed: [localhost] => (item=['c10.img', '100000'])
+changed: [localhost] => (item=['c11.img', '100000'])
+changed: [localhost] => (item=['c14.img', '100000'])
+changed: [localhost] => (item=['b1.img', '100000'])
+changed: [localhost] => (item=['b2.img', '100000'])
+changed: [localhost] => (item=['f1.img', '100000'])
+changed: [localhost] => (item=['f2.img', '100000'])
+changed: [localhost] => (item=['r-ext4.img', '400000'])
+changed: [localhost] => (item=['r-ext4chk.img', '400000'])
+changed: [localhost] => (item=['r-whole.img', '0'])
+changed: [localhost] => (item=['r-xfs.img', '400000'])
+changed: [localhost] => (item=['r-xfsnomnt.img', '400000'])
+changed: [localhost] => (item=['r-btrfs.img', '400000'])
+changed: [localhost] => (item=['r-btrfsnomnt.img', '400000'])
+changed: [localhost] => (item=['r-reiser.img', '400000'])
+changed: [localhost] => (item=['r-badinfo.img', '400000'])
+changed: [localhost] => (item=['r-f2fs.img', '400000'])
+changed: [localhost] => (item=['r-vfat.img', '400000'])
+changed: [localhost] => (item=['r-lvm.img', '400000'])
+changed: [localhost] => (item=['r-bcachefs.img', '400000'])
+changed: [localhost] => (item=['r-ufs.img', '400000'])
+
+TASK [mark existing audit filesystems] *****************************************
+changed: [localhost] => (item=['c3.img', 'ext4'])
+changed: [localhost] => (item=['c4.img', 'ext4'])
+changed: [localhost] => (item=['c5.img', 'ext4'])
+changed: [localhost] => (item=['c7.img', 'ext4'])
+changed: [localhost] => (item=['c9.img', 'ext4'])
+changed: [localhost] => (item=['r-ext4.img', 'ext4'])
+changed: [localhost] => (item=['r-ext4chk.img', 'ext4'])
+changed: [localhost] => (item=['r-whole.img', 'ext4'])
+changed: [localhost] => (item=['r-xfs.img', 'xfs'])
+changed: [localhost] => (item=['r-xfsnomnt.img', 'xfs'])
+changed: [localhost] => (item=['r-btrfs.img', 'btrfs'])
+changed: [localhost] => (item=['r-btrfsnomnt.img', 'btrfs'])
+changed: [localhost] => (item=['r-reiser.img', 'reiserfs'])
+changed: [localhost] => (item=['r-badinfo.img', 'ext4'])
+changed: [localhost] => (item=['r-f2fs.img', 'f2fs'])
+changed: [localhost] => (item=['r-vfat.img', 'vfat'])
+changed: [localhost] => (item=['r-lvm.img', 'LVM2_member'])
+changed: [localhost] => (item=['r-bcachefs.img', 'bcachefs'])
+changed: [localhost] => (item=['r-ufs.img', 'ufs'])
+
+TASK [create ext4 with opts and uuid] ******************************************
+changed: [localhost]
+
+TASK [dump create ext4 opts uuid] **********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [create ext4 for idempotency] *********************************************
+changed: [localhost]
+
+TASK [dump create ext4] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [repeat ext4 create] ******************************************************
+ok: [localhost]
+
+TASK [dump repeat ext4 create] *************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false}"
+}
+
+TASK [alias spellings warn and preserve idempotency] ***************************
+ok: [localhost]
+
+TASK [dump alias result] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"warnings\": [\"Both option fstype and its alias type are set.\", \"Both option dev and its alias device are set.\"]}"
+}
+
+TASK [force recreate ext4] *****************************************************
+changed: [localhost]
+
+TASK [dump force recreate] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [absent in check mode] ****************************************************
+changed: [localhost]
+
+TASK [dump absent check mode] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [absent for real] *********************************************************
+changed: [localhost]
+
+TASK [dump absent real] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [absent idempotent] *******************************************************
+ok: [localhost]
+
+TASK [dump absent idempotent] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false}"
+}
+
+TASK [create in check mode] ****************************************************
+changed: [localhost]
+
+TASK [dump create check mode] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [already used failure] ****************************************************
+[ERROR]: Task failed: Module failed: '<WORK>/c7.img' is already used as ext4, use force=true to overwrite
+Origin: <WORK>/playbook.yml:144:7
+
+142     - name: dump create check mode
+143       ansible.builtin.debug: {msg: "{{ c6 | to_json }}"}
+144     - name: already used failure
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "", "msg": "'<WORK>/c7.img' is already used as ext4, use force=true to overwrite", "rc": 0}
+...ignoring
+
+TASK [dump already used failure] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"'<WORK>/c7.img' is already used as ext4, use force=true to overwrite\", \"rc\": 0, \"err\": \"\"}"
+}
+
+TASK [mkfs failure] ************************************************************
+[ERROR]: Task failed: Module failed: mkfs stub fail
+Origin: <WORK>/playbook.yml:152:7
+
+150     - name: dump already used failure
+151       ansible.builtin.debug: {msg: "{{ c7 | to_json }}"}
+152     - name: mkfs failure
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/mkfs.ext4 -F <WORK>/c8.img", "msg": "mkfs stub fail", "rc": 1, "stderr": "mkfs stub fail\n", "stderr_lines": ["mkfs stub fail"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump mkfs failure] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"mkfs stub fail\", \"rc\": 1, \"cmd\": \"<WORK>/fakebin/mkfs.ext4 -F <WORK>/c8.img\", \"stdout\": \"\", \"stderr\": \"mkfs stub fail\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"mkfs stub fail\"]}"
+}
+
+TASK [wipefs failure] **********************************************************
+[ERROR]: Task failed: Module failed: wipe fail
+Origin: <WORK>/playbook.yml:164:7
+
+162     - name: dump mkfs failure
+163       ansible.builtin.debug: {msg: "{{ c8 | to_json }}"}
+164     - name: wipefs failure
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/wipefs --all <WORK>/c9.img", "msg": "wipe fail", "rc": 1, "stderr": "wipe fail\n", "stderr_lines": ["wipe fail"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump wipefs failure] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"wipe fail\", \"rc\": 1, \"cmd\": \"<WORK>/fakebin/wipefs --all <WORK>/c9.img\", \"stdout\": \"\", \"stderr\": \"wipe fail\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"wipe fail\"]}"
+}
+
+TASK [create xfs with uuid runs xfs_admin] *************************************
+changed: [localhost]
+
+TASK [dump create xfs uuid] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [reset xfs uuid in check mode] ********************************************
+ok: [localhost]
+
+TASK [dump xfs uuid check mode] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"msg\": \"Changing XFS filesystem UUID on device <WORK>/c10.img\", \"change\": true}"
+}
+
+TASK [reset xfs uuid for real] *************************************************
+changed: [localhost]
+
+TASK [dump xfs uuid reset] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"xfs_admin-out\\n\"}"
+}
+
+TASK [create lvm with uuid adds norestorefile] *********************************
+changed: [localhost]
+
+TASK [dump create lvm uuid] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [reset lvm uuid ignores value] ********************************************
+changed: [localhost]
+
+TASK [dump lvm uuid reset] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"pvchange-out\\n\"}"
+}
+
+TASK [ext4 opts split across whitespace] ***************************************
+changed: [localhost]
+
+TASK [dump split opts] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [btrfs create with unidentifiable version] ********************************
+changed: [localhost]
+
+TASK [dump btrfs version warning] **********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Unable to identify mkfs.btrfs version ('no btrfs version here\\\\n', '')\"]}"
+}
+
+TASK [btrfs create with old version] *******************************************
+changed: [localhost]
+
+TASK [dump old btrfs create] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [f2fs create with old version] ********************************************
+changed: [localhost]
+
+TASK [dump old f2fs create] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [f2fs create with new version] ********************************************
+changed: [localhost]
+
+TASK [dump new f2fs create] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [missing dev] *************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: dev
+Origin: <WORK>/playbook.yml:269:7
+
+267     - name: dump new f2fs create
+268       ansible.builtin.debug: {msg: "{{ f2 | to_json }}"}
+269     - name: missing dev
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: dev"}
+...ignoring
+
+TASK [dump missing dev] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: dev\"}"
+}
+
+TASK [missing fstype for present state] ****************************************
+[ERROR]: Task failed: Module failed: state is present but all of the following are missing: fstype
+Origin: <WORK>/playbook.yml:276:7
+
+274     - name: dump missing dev
+275       ansible.builtin.debug: {msg: "{{ v1 | to_json }}"}
+276     - name: missing fstype for present state
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "state is present but all of the following are missing: fstype"}
+...ignoring
+
+TASK [dump missing fstype] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"state is present but all of the following are missing: fstype\"}"
+}
+
+TASK [bad state choice] ********************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: present, absent, got: bogus
+Origin: <WORK>/playbook.yml:283:7
+
+281     - name: dump missing fstype
+282       ansible.builtin.debug: {msg: "{{ v2 | to_json }}"}
+283     - name: bad state choice
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: present, absent, got: bogus"}
+...ignoring
+
+TASK [dump bad state] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: present, absent, got: bogus\"}"
+}
+
+TASK [mutually exclusive resizefs and uuid] ************************************
+[ERROR]: Task failed: Module failed: parameters are mutually exclusive: resizefs|uuid
+Origin: <WORK>/playbook.yml:292:7
+
+290     - name: dump bad state
+291       ansible.builtin.debug: {msg: "{{ v3 | to_json }}"}
+292     - name: mutually exclusive resizefs and uuid
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "parameters are mutually exclusive: resizefs|uuid"}
+...ignoring
+
+TASK [dump mutually exclusive] *************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"parameters are mutually exclusive: resizefs|uuid\"}"
+}
+
+TASK [bad force boolean] *******************************************************
+[ERROR]: Task failed: Module failed: argument 'force' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:301:7
+
+299     - name: dump mutually exclusive
+300       ansible.builtin.debug: {msg: "{{ v4 | to_json }}"}
+301     - name: bad force boolean
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'force' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [dump bad boolean] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'force' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [unsupported parameter] ***************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.filesystem) module: bogus. Supported parameters include: dev, force, fstype, opts, resizefs, state, uuid (device, type).
+Origin: <WORK>/playbook.yml:310:7
+
+308     - name: dump bad boolean
+309       ansible.builtin.debug: {msg: "{{ v5 | to_json }}"}
+310     - name: unsupported parameter
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.filesystem) module: bogus. Supported parameters include: dev, force, fstype, opts, resizefs, state, uuid (device, type)."}
+...ignoring
+
+TASK [dump unsupported parameter] **********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (community.general.filesystem) module: bogus. Supported parameters include: dev, force, fstype, opts, resizefs, state, uuid (device, type).\"}"
+}
+
+TASK [mutually exclusive beats unsupported parameter] **************************
+[ERROR]: Task failed: Module failed: parameters are mutually exclusive: resizefs|uuid
+Origin: <WORK>/playbook.yml:319:7
+
+317     - name: dump unsupported parameter
+318       ansible.builtin.debug: {msg: "{{ v6 | to_json }}"}
+319     - name: mutually exclusive beats unsupported parameter
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "parameters are mutually exclusive: resizefs|uuid"}
+...ignoring
+
+TASK [dump precedence] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"parameters are mutually exclusive: resizefs|uuid\"}"
+}
+
+TASK [tilde dev path expansion] ************************************************
+[ERROR]: Task failed: Module failed: Device <WORK>/home/missing-audit.img not found.
+Origin: <WORK>/playbook.yml:330:7
+
+328     - name: dump precedence
+329       ansible.builtin.debug: {msg: "{{ v7 | to_json }}"}
+330     - name: tilde dev path expansion
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Device <WORK>/home/missing-audit.img not found."}
+...ignoring
+
+TASK [dump tilde expansion] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Device <WORK>/home/missing-audit.img not found.\"}"
+}
+
+TASK [environment dev path expansion] ******************************************
+[ERROR]: Task failed: Module failed: Device <WORK>/home/missing-env-audit.img not found.
+Origin: <WORK>/playbook.yml:338:7
+
+336     - name: dump tilde expansion
+337       ansible.builtin.debug: {msg: "{{ v8 | to_json }}"}
+338     - name: environment dev path expansion
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Device <WORK>/home/missing-env-audit.img not found."}
+...ignoring
+
+TASK [dump env expansion] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Device <WORK>/home/missing-env-audit.img not found.\"}"
+}
+
+TASK [null dev] ****************************************************************
+[ERROR]: Task failed: Module failed: Device  not found.
+Origin: <WORK>/playbook.yml:346:7
+
+344     - name: dump env expansion
+345       ansible.builtin.debug: {msg: "{{ v9 | to_json }}"}
+346     - name: null dev
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Device  not found."}
+...ignoring
+
+TASK [dump null dev] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Device  not found.\"}"
+}
+
+TASK [null state] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: present, absent, got: 
+Origin: <WORK>/playbook.yml:354:7
+
+352     - name: dump null dev
+353       ansible.builtin.debug: {msg: "{{ v10 | to_json }}"}
+354     - name: null state
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: present, absent, got: "}
+...ignoring
+
+TASK [dump null state] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: present, absent, got: \"}"
+}
+
+TASK [ext4 resize grow] ********************************************************
+changed: [localhost]
+
+TASK [dump ext4 resize] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"resize2fs-out-line\\n\"}"
+}
+
+TASK [ext4 resize grow check mode] *********************************************
+changed: [localhost]
+
+TASK [dump ext4 resize check mode] *********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"resizing filesystem Ext4 on device <WORK>/r-ext4chk.img\"}"
+}
+
+TASK [ext4 whole device] *******************************************************
+ok: [localhost]
+
+TASK [dump whole device] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"msg\": \"Ext4 filesystem is using the whole device <WORK>/r-whole.img\"}"
+}
+
+TASK [xfs mounted resize grow] *************************************************
+changed: [localhost]
+
+TASK [dump xfs mounted resize] *************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"xfs_growfs-out\\n\"}"
+}
+
+TASK [xfs unmounted resize fails] **********************************************
+[ERROR]: Task failed: Module failed: <WORK>/r-xfsnomnt.img needs to be mounted for XFS operations
+Origin: <WORK>/playbook.yml:401:7
+
+399     - name: dump xfs mounted resize
+400       ansible.builtin.debug: {msg: "{{ r4 | to_json }}"}
+401     - name: xfs unmounted resize fails
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "<WORK>/r-xfsnomnt.img needs to be mounted for XFS operations"}
+...ignoring
+
+TASK [dump xfs unmounted resize] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"<WORK>/r-xfsnomnt.img needs to be mounted for XFS operations\"}"
+}
+
+TASK [btrfs mounted resize grow] ***********************************************
+changed: [localhost]
+
+TASK [dump btrfs mounted resize] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"btrfs-resize-out\\n\"}"
+}
+
+TASK [btrfs unmounted resize fails] ********************************************
+[ERROR]: Task failed: Module failed: <WORK>/r-btrfsnomnt.img needs to be mounted for Btrfs operations
+Origin: <WORK>/playbook.yml:423:7
+
+421     - name: dump btrfs mounted resize
+422       ansible.builtin.debug: {msg: "{{ r6 | to_json }}"}
+423     - name: btrfs unmounted resize fails
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "<WORK>/r-btrfsnomnt.img needs to be mounted for Btrfs operations"}
+...ignoring
+
+TASK [dump btrfs unmounted resize] *********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"<WORK>/r-btrfsnomnt.img needs to be mounted for Btrfs operations\"}"
+}
+
+TASK [reiserfs resize unsupported] *********************************************
+[ERROR]: Task failed: Module failed: module does not support resizing reiserfs filesystem yet.
+Origin: <WORK>/playbook.yml:432:7
+
+430     - name: dump btrfs unmounted resize
+431       ansible.builtin.debug: {msg: "{{ r7 | to_json }}"}
+432     - name: reiserfs resize unsupported
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "module does not support resizing reiserfs filesystem yet."}
+...ignoring
+
+TASK [dump reiserfs resize] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"module does not support resizing reiserfs filesystem yet.\"}"
+}
+
+TASK [unparseable tune2fs output] **********************************************
+[ERROR]: Task failed: Module failed: unable to process tune2fs output for <WORK>/r-badinfo.img
+Origin: <WORK>/playbook.yml:441:7
+
+439     - name: dump reiserfs resize
+440       ansible.builtin.debug: {msg: "{{ r8 | to_json }}"}
+441     - name: unparseable tune2fs output
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to process tune2fs output for <WORK>/r-badinfo.img"}
+...ignoring
+
+TASK [dump bad tune2fs output] *************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"unable to process tune2fs output ''garbage line\\\\n''\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"unable to process tune2fs output for <WORK>/r-badinfo.img\"}"
+}
+
+TASK [f2fs resize grow] ********************************************************
+changed: [localhost]
+
+TASK [dump f2fs resize] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"resize-f2fs-out\\n\"}"
+}
+
+TASK [vfat resize grow] ********************************************************
+changed: [localhost]
+
+TASK [dump vfat resize] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"fatresize-out\\n\"}"
+}
+
+TASK [lvm resize grow] *********************************************************
+changed: [localhost]
+
+TASK [dump lvm resize] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"pvresize-out\\n\"}"
+}
+
+TASK [bcachefs resize grow] ****************************************************
+changed: [localhost]
+
+TASK [dump bcachefs resize] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"bcachefs-out\\n\"}"
+}
+
+TASK [ufs resize grow] *********************************************************
+changed: [localhost]
+
+TASK [dump ufs resize] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"growfs-out\\n\"}"
+}
+
+TASK [dump filesystem command calls] *******************************************
+ok: [localhost] => {
+    "msg": "mkfs.ext4 -F -L audit -U uuid-1 <WORK>/c1.img\nmkfs.ext4 -F <WORK>/c2.img\nmkfs.ext4 -F -L forced <WORK>/c4.img\nwipefs --all <WORK>/c5.img\nmkfs.ext4 -F <WORK>/c8.img\nwipefs --all <WORK>/c9.img\nmkfs.xfs -f <WORK>/c10.img\nxfs_admin -U uuid-x <WORK>/c10.img\nxfs_admin -U uuid-x2 <WORK>/c10.img\npvcreate -f -u uuid-l --norestorefile <WORK>/c11.img\npvchange -u <WORK>/c11.img\nmkfs.ext4 -F -L spaced <WORK>/c14.img\nmkfs.btrfs --version\nmkfs.btrfs -f <WORK>/b1.img\nmkfs.btrfs --version\nmkfs.btrfs <WORK>/b2.img\nmkfs.f2fs /dev/null\nmkfs.f2fs <WORK>/f1.img\nmkfs.f2fs /dev/null\nmkfs.f2fs -f <WORK>/f2.img\ntune2fs -l <WORK>/r-ext4.img\nresize2fs <WORK>/r-ext4.img\ntune2fs -l <WORK>/r-ext4chk.img\ntune2fs -l <WORK>/r-whole.img\nfindmnt --mtab --noheadings --output TARGET --source <WORK>/r-xfs.img\nxfs_info /mnt/xfs-audit\nfindmnt --mtab --noheadings --output TARGET --source <WORK>/r-xfs.img\nxfs_growfs /mnt/xfs-audit\nfindmnt --mtab --noheadings --output TARGET --source <WORK>/r-xfsnomnt.img\nxfs_info <WORK>/r-xfsnomnt.img\nfindmnt --mtab --noheadings --output TARGET --source <WORK>/r-xfsnomnt.img\nmkfs.btrfs --version\nfindmnt --mtab --noheadings --output TARGET --source <WORK>/r-btrfs.img\nbtrfs filesystem usage -b /mnt/btrfs-audit\nfindmnt --mtab --noheadings --output TARGET --source <WORK>/r-btrfs.img\nbtrfs filesystem resize max /mnt/btrfs-audit\nmkfs.btrfs --version\nfindmnt --mtab --noheadings --output TARGET --source <WORK>/r-btrfsnomnt.img\ntune2fs -l <WORK>/r-badinfo.img\nmkfs.f2fs /dev/null\ndump.f2fs <WORK>/r-f2fs.img\nresize.f2fs <WORK>/r-f2fs.img\nfatresize --info <WORK>/r-vfat.img\nfatresize -s max <WORK>/r-vfat.img\npvs --noheadings -o pv_size --units b --nosuffix <WORK>/r-lvm.img\npvresize <WORK>/r-lvm.img\nbcachefs show-super <WORK>/r-bcachefs.img\nbcachefs device resize <WORK>/r-bcachefs.img\ndumpfs <WORK>/r-ufs.img\ngrowfs -y <WORK>/r-ufs.img"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=97   changed=26   unreachable=0    failed=0    skipped=0    rescued=0    ignored=18  
+
+[WARNING]: Both option fstype and its alias type are set.
+[WARNING]: Both option dev and its alias device are set.
+[WARNING]: Unable to identify mkfs.btrfs version ('no btrfs version here\n', '')
+[WARNING]: unable to process tune2fs output ''garbage line\n''

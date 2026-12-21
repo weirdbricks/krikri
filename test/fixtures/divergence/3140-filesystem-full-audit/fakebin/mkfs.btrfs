@@ -1,0 +1,17 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+if [ "$1" = "--version" ]; then
+  if [ -n "$FAKE_BTRFS_BAD_VERSION" ]; then
+    echo "no btrfs version here"
+    exit 0
+  fi
+  echo "btrfs-progs v${FAKE_BTRFS_VERSION:-6.2}"
+  exit 0
+fi
+if [ -n "$FAKE_FAIL_MKFS" ]; then
+  echo "mkfs stub fail" >&2
+  exit 1
+fi
+for last in "$@"; do :; done
+echo btrfs > "$last.blkidtype"
+exit 0

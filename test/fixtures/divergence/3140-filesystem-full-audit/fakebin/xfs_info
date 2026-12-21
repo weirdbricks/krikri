@@ -1,0 +1,4 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+echo "data     =                       bsize=${FAKE_XFS_BSIZE:-4096}   blocks=${FAKE_XFS_BLOCKS:-10}, imaxpct=25"
+exit 0

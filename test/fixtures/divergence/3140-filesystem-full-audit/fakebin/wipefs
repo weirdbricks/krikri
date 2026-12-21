@@ -1,0 +1,9 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+for last in "$@"; do :; done
+if [ -n "$FAKE_FAIL_WIPE" ]; then
+  echo "wipe fail" >&2
+  exit 1
+fi
+rm -f "$last.blkidtype"
+exit 0

@@ -1,0 +1,239 @@
+---
+# Full byte-to-byte audit of community.general.sefcontext against
+# ansible-core 2.21.6 + community.general 12.5.0 (issue #3152). The real
+# module drives libsemanage through seobject; fakelib/seobject.py records
+# the same policy edits into a JSON store that fakebin/semanage edits for
+# krikri's native CLI path, so both engines start from semstate.json and
+# compare results, diffs and the resulting idempotent state.
+- name: sefcontext full audit
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/fakelib"
+    PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    FAKE_SEMANAGE_DB: "{{ playbook_dir }}/semstate.json"
+    FAKE_SELINUX_ENABLED: "1"
+  tasks:
+    - name: add a file context mapping
+      community.general.sefcontext:
+        target: /new
+        setype: new_t
+      register: p1
+    - name: dump add mapping
+      ansible.builtin.debug:
+        msg: "{{ p1 | to_json }}"
+    - name: add the same mapping again
+      community.general.sefcontext:
+        target: /new
+        setype: new_t
+      register: p2
+    - name: dump idempotent mapping
+      ansible.builtin.debug:
+        msg: "{{ p2 | to_json }}"
+    - name: change a mapping type while keeping user and range
+      community.general.sefcontext:
+        target: /mod
+        setype: changed_t
+      register: p3
+    - name: dump changed mapping
+      ansible.builtin.debug:
+        msg: "{{ p3 | to_json }}"
+    - name: change a directory mapping's user range and type
+      community.general.sefcontext:
+        target: /custom
+        ftype: d
+        setype: custom_t2
+        seuser: other_u
+        selevel: "s0:c2"
+      register: p4
+    - name: dump changed directory mapping
+      ansible.builtin.debug:
+        msg: "{{ p4 | to_json }}"
+    - name: repeat the directory mapping with inherited user and range
+      community.general.sefcontext:
+        target: /custom
+        ftype: d
+        setype: custom_t2
+      register: p5
+    - name: dump inherited idempotent mapping
+      ansible.builtin.debug:
+        msg: "{{ p5 | to_json }}"
+    - name: add a directory mapping
+      community.general.sefcontext:
+        target: /typed
+        ftype: d
+        setype: typed_t
+      register: p6
+    - name: dump typed mapping
+      ansible.builtin.debug:
+        msg: "{{ p6 | to_json }}"
+    - name: delete a file context mapping
+      community.general.sefcontext:
+        target: /del
+        state: absent
+      register: p7
+    - name: dump deleted mapping
+      ansible.builtin.debug:
+        msg: "{{ p7 | to_json }}"
+    - name: delete the same mapping again
+      community.general.sefcontext:
+        target: /del
+        state: absent
+      register: p8
+    - name: dump idempotent delete
+      ansible.builtin.debug:
+        msg: "{{ p8 | to_json }}"
+    - name: delete mapping with setype leaves path substitution
+      community.general.sefcontext:
+        target: /delmap
+        setype: ignored_t
+        state: absent
+      register: p9
+    - name: dump mapping delete keeping substitution
+      ansible.builtin.debug:
+        msg: "{{ p9 | to_json }}"
+    - name: delete remaining path substitution without substitute
+      community.general.sefcontext:
+        target: /delmap
+        state: absent
+      register: p10
+    - name: dump substitution delete without substitute
+      ansible.builtin.debug:
+        msg: "{{ p10 | to_json }}"
+    - name: add a path substitution
+      community.general.sefcontext:
+        target: /subadd
+        substitute: /subtarget
+      register: p11
+    - name: dump add substitution
+      ansible.builtin.debug:
+        msg: "{{ p11 | to_json }}"
+    - name: repeat the path substitution
+      community.general.sefcontext:
+        target: /subadd
+        substitute: /subtarget
+      register: p12
+    - name: dump idempotent substitution
+      ansible.builtin.debug:
+        msg: "{{ p12 | to_json }}"
+    - name: change a path substitution
+      community.general.sefcontext:
+        target: /submod
+        substitute: /newtarget
+      register: p13
+    - name: dump changed substitution
+      ansible.builtin.debug:
+        msg: "{{ p13 | to_json }}"
+    - name: delete a path substitution
+      community.general.sefcontext:
+        target: /subdel
+        substitute: /oldtarget
+        state: absent
+      register: p14
+    - name: dump deleted substitution
+      ansible.builtin.debug:
+        msg: "{{ p14 | to_json }}"
+    - name: delete path substitution with a different substitute
+      community.general.sefcontext:
+        target: /subdel
+        substitute: /nope
+        state: absent
+      register: p15
+    - name: dump unmatched substitution delete
+      ansible.builtin.debug:
+        msg: "{{ p15 | to_json }}"
+    - name: delete both mapping and path substitution
+      community.general.sefcontext:
+        target: /both
+        state: absent
+      register: p16
+    - name: dump combined delete
+      ansible.builtin.debug:
+        msg: "{{ p16 | to_json }}"
+    - name: delete both again
+      community.general.sefcontext:
+        target: /both
+        state: absent
+      register: p17
+    - name: dump combined idempotent delete
+      ansible.builtin.debug:
+        msg: "{{ p17 | to_json }}"
+    - name: check mode add mapping
+      community.general.sefcontext:
+        target: /chk
+        setype: chk_t
+      check_mode: true
+      register: p18
+    - name: dump check mode add
+      ansible.builtin.debug:
+        msg: "{{ p18 | to_json }}"
+    - name: check mode delete existing mapping
+      community.general.sefcontext:
+        target: /new
+        state: absent
+      check_mode: true
+      register: p19
+    - name: dump check mode delete
+      ansible.builtin.debug:
+        msg: "{{ p19 | to_json }}"
+    - name: alias target and substitute spellings win
+      community.general.sefcontext:
+        target: /alias-old
+        path: /alias
+        substitute: /sub-old
+        equal: /sub-new
+      register: p20
+    - name: dump alias result
+      ansible.builtin.debug:
+        msg: "{{ p20 | to_json }}"
+    - name: reload false still commits the mapping
+      community.general.sefcontext:
+        target: /noreload
+        setype: nr_t
+        reload: false
+      register: p21
+    - name: dump reload false result
+      ansible.builtin.debug:
+        msg: "{{ p21 | to_json }}"
+
+- name: sefcontext disabled host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/fakelib"
+    PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    FAKE_SEMANAGE_DB: "{{ playbook_dir }}/semstate.json"
+    FAKE_SELINUX_ENABLED: "0"
+  tasks:
+    - name: mapping add on a disabled host fails before touching policy
+      community.general.sefcontext:
+        target: /disabled
+        setype: dis_t
+      register: d1
+      ignore_errors: true
+    - name: dump disabled host result
+      ansible.builtin.debug:
+        msg: "{{ d1 | to_json }}"
+
+- name: sefcontext policy error
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/fakelib"
+    PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    FAKE_SEMANAGE_DB: "{{ playbook_dir }}/semstate.json"
+    FAKE_SELINUX_ENABLED: "1"
+    FAKE_SEMANAGE_ERROR: "policy store busy"
+  tasks:
+    - name: policy listing failure uses the caught exception text
+      community.general.sefcontext:
+        target: /broken
+        state: absent
+      register: e1
+      ignore_errors: true
+    - name: dump policy error result
+      ansible.builtin.debug:
+        msg: "{{ e1 | to_json }}"

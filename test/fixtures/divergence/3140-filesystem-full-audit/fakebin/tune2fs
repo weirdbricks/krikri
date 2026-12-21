@@ -1,0 +1,13 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+if [ "$1" = "-l" ]; then
+  if [ -n "$FAKE_BAD_INFO" ]; then
+    printf 'garbage line\n'
+    exit 0
+  fi
+  echo "Block count: ${FAKE_BLOCK_COUNT:-1024}"
+  echo "Block size: ${FAKE_BLOCK_SIZE:-4096}"
+  exit 0
+fi
+echo "tune2fs-uuid-out"
+exit 0

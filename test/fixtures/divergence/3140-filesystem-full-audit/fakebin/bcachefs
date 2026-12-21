@@ -1,0 +1,8 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+if [ "$1" = "show-super" ]; then
+  echo "Size: 1.00 KiB"
+  exit 0
+fi
+echo "bcachefs-out"
+exit 0

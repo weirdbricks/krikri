@@ -1,0 +1,5 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+echo "Info: sector size = 512"
+echo "Info: total FS sectors = 10 (0 MB)"
+exit 0

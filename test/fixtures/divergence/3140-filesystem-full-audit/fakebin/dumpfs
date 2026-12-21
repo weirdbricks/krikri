@@ -1,0 +1,5 @@
+#!/bin/sh
+. "$(dirname "$0")/_log.sh"; logcall "$@"
+echo "fsize 1024"
+echo "providersize 4"
+exit 0
