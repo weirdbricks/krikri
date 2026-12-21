@@ -1,0 +1,5 @@
+- name: Install dependencies
+  package:
+    name: "{{ php_dependencies }}"
+    state: present
+    update_cache: yes

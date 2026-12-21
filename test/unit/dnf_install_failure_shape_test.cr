@@ -56,6 +56,11 @@ private def with_failing_dnf_shim_and_probe(stdout : String, stderr : String, &)
   File.chmod("#{shim_dir}/dnf", 0o755)
   File.write("#{shim_dir}/yum", script)
   File.chmod("#{shim_dir}/yum", 0o755)
+  # Nothing is installed on this spec host; an explicit rpm that always
+  # misses keeps the installed? classification independent of which other
+  # test last touched the process-wide PATH.
+  File.write("#{shim_dir}/rpm", "#!/bin/sh\nexit 1\n")
+  File.chmod("#{shim_dir}/rpm", 0o755)
   probe_json = {"results" => PROBE_RESULTS}.to_json
   File.write("#{shim_dir}/python3", "#!/bin/sh\necho '#{probe_json}'\n")
   File.chmod("#{shim_dir}/python3", 0o755)
@@ -98,6 +103,11 @@ private def with_failing_dnf_shim(stdout : String, stderr : String, probe_result
   # an equally failing shim or the compound would exit 0.
   File.write("#{shim_dir}/yum", script)
   File.chmod("#{shim_dir}/yum", 0o755)
+  # Nothing is installed on this spec host; an explicit rpm that always
+  # misses keeps the installed? classification independent of which other
+  # test last touched the process-wide PATH.
+  File.write("#{shim_dir}/rpm", "#!/bin/sh\nexit 1\n")
+  File.chmod("#{shim_dir}/rpm", 0o755)
   # The would-transaction probe shells out to the target's python-dnf
   # (issue #1038); on the spec host no interpreter has the dnf module,
   # so a canned python3 stands in for the probe's first candidate.
@@ -1958,6 +1968,292 @@ describe "package: dnf duplicate requested specs in failures (issue 3160)" do
       result["results"].as_a.must_equal([] of JSON::Any)
       result["rc"].as_i.must_equal(1)
       result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+end
+
+# Issue #3161 (daixijun.php, Rocky 9): ansible's dnf module refreshes the
+# repo metadata in _setup_base (base.update_cache() before fill_sack) and
+# then resolves the transaction, so a failed install with update_cache: yes
+# still reports its resolved `results`. The embedded replay now mirrors
+# that refresh, so the probe must no longer be skipped when update_cache is
+# set.
+private def with_dnf3161_spy_probe(&)
+  root = PluginSpecHelper.tmp_path("dnf-3161-spy")
+  bin_dir = File.join(root, "bin")
+  lib_dir = File.join(root, "lib")
+  log = File.join(root, "probe.log")
+  Dir.mkdir_p(bin_dir)
+  Dir.mkdir_p(File.join(lib_dir, "dnf"))
+
+  failing = "#!/bin/sh\n" \
+            "cat <<'KRIKRI_FAKE_DNF_EOF'\nNo match for argument: bison-devel\nKRIKRI_FAKE_DNF_EOF\n" \
+            "echo 'Error: Unable to find a match: bison-devel' >&2\n" \
+            "exit 1\n"
+  File.write(File.join(bin_dir, "dnf"), failing)
+  File.write(File.join(bin_dir, "yum"), failing)
+  File.write(File.join(bin_dir, "rpm"), "#!/bin/sh\nexit 1\n")
+  {"dnf", "yum", "rpm"}.each { |bin| File.chmod(File.join(bin_dir, bin), 0o755) }
+
+  File.write(File.join(lib_dir, "dnf", "__init__.py"), <<-'PY')
+    import os
+    import sys
+    import types
+
+    LOG = os.environ["KRIKRI_PY3161_LOG"]
+
+
+    def _log(line):
+        with open(LOG, "a") as handle:
+            handle.write(line + "\n")
+
+
+    class _Substitutions(dict):
+        def update_from_etc(self, root):
+            pass
+
+
+    class _Conf:
+        def __init__(self):
+            self.exclude = []
+            self.disable_excludes = []
+            self.substitutions = _Substitutions()
+            self.strict = 1
+            self.best = True
+            self.install_weak_deps = True
+            self.clean_requirements_on_remove = False
+
+        def read(self):
+            pass
+
+        def prepend_installroot(self, opt):
+            pass
+
+
+    class _Query:
+        def installed(self):
+            return self
+
+        def filter(self, **kwargs):
+            return self
+
+        def __bool__(self):
+            return False
+
+        def __len__(self):
+            return 0
+
+        def __getitem__(self, index):
+            raise IndexError
+
+
+    class _Sack:
+        def query(self):
+            return _Query()
+
+
+    class _Package:
+        def __init__(self, text):
+            self._text = text
+
+        def __str__(self):
+            return self._text
+
+        @property
+        def name(self):
+            return "gcc"
+
+        @property
+        def arch(self):
+            return "x86_64"
+
+
+    class _Transaction:
+        def __init__(self):
+            self.install_set = [_Package("gcc-11.5.0-17.el9_9.x86_64")]
+            self.remove_set = []
+
+
+    class _Repos:
+        def get_matching(self, pattern):
+            return []
+
+
+    class _Base:
+        def __init__(self):
+            self.conf = _Conf()
+            self.repos = _Repos()
+            self.sack = _Sack()
+            self.transaction = _Transaction()
+
+        def setup_loggers(self):
+            pass
+
+        def init_plugins(self, *args):
+            pass
+
+        def pre_configure_plugins(self):
+            pass
+
+        def read_all_repos(self):
+            pass
+
+        def configure_plugins(self):
+            pass
+
+        def update_cache(self):
+            _log("update_cache")
+
+        def fill_sack(self, **kwargs):
+            _log("fill_sack")
+
+        def read_comps(self):
+            pass
+
+        def install(self, spec, strict=None):
+            _log("install:" + str(spec))
+
+        def upgrade(self, spec, strict=None):
+            pass
+
+        def upgrade_all(self):
+            pass
+
+        def remove(self, spec):
+            pass
+
+        def autoremove(self):
+            pass
+
+        def add_remote_rpms(self, filenames):
+            return []
+
+        def resolve(self, allow_erasing=False):
+            _log("resolve")
+            return True
+
+
+    class _Subject:
+        def __init__(self, spec):
+            self.spec = spec
+
+        def get_best_query(self, sack=None):
+            return _Query()
+
+        def get_best_solution(self, sack=None):
+            return {"query": _Query(), "nevra": None}
+
+
+    def _is_glob_pattern(spec):
+        return any(ch in spec for ch in "*?[")
+
+
+    const_mod = types.ModuleType("dnf.const")
+    const_mod.GROUP_PACKAGE_TYPES = []
+
+    exceptions_mod = types.ModuleType("dnf.exceptions")
+
+
+    class _MarkingError(Exception):
+        pass
+
+
+    class _DepsolveError(Exception):
+        pass
+
+
+    class _Error(Exception):
+        pass
+
+
+    class _CompsError(Exception):
+        pass
+
+
+    class _PackagesNotInstalledError(Exception):
+        pass
+
+
+    exceptions_mod.MarkingError = _MarkingError
+    exceptions_mod.DepsolveError = _DepsolveError
+    exceptions_mod.Error = _Error
+    exceptions_mod.CompsError = _CompsError
+    exceptions_mod.PackagesNotInstalledError = _PackagesNotInstalledError
+
+    package_mod = types.ModuleType("dnf.package")
+    package_mod.Package = _Package
+
+    subject_mod = types.ModuleType("dnf.subject")
+    subject_mod.Subject = _Subject
+
+    util_mod = types.ModuleType("dnf.util")
+    util_mod.is_glob_pattern = _is_glob_pattern
+
+    sys.modules["dnf.const"] = const_mod
+    sys.modules["dnf.exceptions"] = exceptions_mod
+    sys.modules["dnf.package"] = package_mod
+    sys.modules["dnf.subject"] = subject_mod
+    sys.modules["dnf.util"] = util_mod
+
+    const = const_mod
+    exceptions = exceptions_mod
+    package = package_mod
+    subject = subject_mod
+    util = util_mod
+    Base = _Base
+    PY
+
+  env = {
+    "PATH"              => "#{bin_dir}:/usr/bin:/bin",
+    "PYTHONPATH"        => lib_dir,
+    "KRIKRI_PY3161_LOG" => log,
+  }.to_json
+  yield env, log
+ensure
+  FileUtils.rm_rf(root) if root
+end
+
+describe "dnf failed-install replay honours update_cache (issue 3161)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
+  it "carries the replay's resolved transaction when update_cache is set" do
+    with_failing_dnf_shim_and_probe(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "[\"vim\", \"redhat-lsb-core\"]", "state" => "present",
+         "update_cache" => "true", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
+      result["results"].as_a.map(&.as_s).must_equal(PROBE_RESULTS)
+      result["rc"].as_i.must_equal(1)
+    end
+  end
+
+  it "runs base.update_cache before fill_sack only when update_cache is set" do
+    with_dnf3161_spy_probe do |env, log|
+      result = PluginSpecHelper.run("dnf", {
+        "name"         => "[\"gcc\", \"bison-devel\"]",
+        "state"        => "present",
+        "update_cache" => "true",
+        "_environment" => env,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["results"].as_a.map(&.as_s).must_equal(["Installed: gcc-11.5.0-17.el9_9.x86_64"])
+      lines = File.read(log).lines
+      refresh = lines.index("update_cache") || -1
+      fill = lines.index("fill_sack") || -1
+      (refresh >= 0).must_equal(true)
+      (refresh < fill).must_equal(true)
+
+      File.write(log, "")
+      PluginSpecHelper.run("dnf", {
+        "name"         => "[\"gcc\", \"bison-devel\"]",
+        "state"        => "present",
+        "_environment" => env,
+      })
+      File.read(log).lines.includes?("update_cache").must_equal(false)
     end
   end
 end
