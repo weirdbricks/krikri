@@ -2,10 +2,10 @@ require "../minitest_helper"
 
 # postgresql_db must reject an invalid `state` at argument-validation
 # time, BEFORE any connection attempt - matching Ansible's argument_spec
-# (verified in the podman-diff harness, cases Q3/Q10: Ansible reports
-# "value of state must be one of: absent, dump, present, restore, got:
-# ..." against a server that isn't even reachable, while this plugin
-# used to connect first and fail on the unreachable server instead).
+# (verified against ansible-core 2.21.6 + community.postgresql 4.2.0:
+# Ansible reports "value of state must be one of: absent, dump, present,
+# rename, restore, got: ..." against a server that isn't even reachable,
+# while this plugin used to connect first and fail on the unreachable server).
 # No PostgreSQL server is needed or wanted here: the point is precisely
 # that these failures happen without one.
 describe "postgresql_db invalid-state validation order" do
@@ -20,7 +20,7 @@ describe "postgresql_db invalid-state validation order" do
     result["failed"].as_bool.must_equal(true)
     result["changed"].as_bool.must_equal(false)
     result["msg"].as_s.must_equal(
-      "value of state must be one of: absent, dump, present, restore, got: krikri_state")
+      "value of state must be one of: absent, dump, present, rename, restore, got: krikri_state")
   end
 
   it "still defaults state to present (no state given fails on connection, not args)" do

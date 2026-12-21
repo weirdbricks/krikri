@@ -13675,6 +13675,19 @@ module Krikri
             # controller's JSON-shape heuristics and the plugin do not
             # reclassify it.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + text.to_json
+          elsif (module_name.split('.').last == "postgresql_query") &&
+                key.to_s.in?({"query", "positional_args", "named_args", "search_path"}) &&
+                (value.as_a? || value.as_h?)
+            # postgresql_query's query/positional_args/named_args/search_path
+            # are raw/list/dict options whose elements can contain SQL commas,
+            # template text or native non-string members (a positional list
+            # like [1, 2, 3] becomes a PostgreSQL array, named args keep
+            # their JSON types). The generic comma-join would fuse them and
+            # lose the member types; keep the container JSON behind the
+            # non-string marker, which BasePlugin demotes back to JSON text
+            # for the plugin's own decoders while still rendering template
+            # leaves first (same wire the mysql_query cases use).
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
           elsif value.as_a?.try(&.empty?)
             # A literal empty-list param value (any module, any key -
             # Ansible keeps a literal YAML `[]` a natively-typed

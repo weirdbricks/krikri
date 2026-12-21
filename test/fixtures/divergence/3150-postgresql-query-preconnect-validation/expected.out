@@ -1,0 +1,74 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mapping query fails before connecting] ***********************************
+[ERROR]: Task failed: Module failed: query argument must be of type string or list
+Origin: <WORK>/playbook.yml:9:7
+
+7   # carry postgresql_query's default-database warning.
+8   tasks:
+9     - name: mapping query fails before connecting
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "query argument must be of type string or list"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"query argument must be of type string or list\"}"
+}
+
+TASK [numeric query fails before connecting] ***********************************
+[ERROR]: Task failed: Module failed: query argument must be of type string or list
+Origin: <WORK>/playbook.yml:19:7
+
+17         msg: "{{ mapping_query | to_json }}"
+18
+19     - name: numeric query fails before connecting
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "query argument must be of type string or list"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"query argument must be of type string or list\"}"
+}
+
+TASK [trust_input rejects a dangerous session_role] ****************************
+[ERROR]: Task failed: Module failed: Passed input 'r; DROP TABLE x' is potentially dangerous
+Origin: <WORK>/playbook.yml:28:7
+
+26         msg: "{{ numeric_query | to_json }}"
+27
+28     - name: trust_input rejects a dangerous session_role
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Passed input 'r; DROP TABLE x' is potentially dangerous"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Passed input 'r; DROP TABLE x' is potentially dangerous\"}"
+}
+
+TASK [autocommit with check mode fails without the default-db warning] *********
+[ERROR]: Task failed: Module failed: Using autocommit is mutually exclusive with check_mode
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "{{ dangerous_role | to_json }}"
+38
+39     - name: autocommit with check mode fails without the default-db warning
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Using autocommit is mutually exclusive with check_mode"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Using autocommit is mutually exclusive with check_mode\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

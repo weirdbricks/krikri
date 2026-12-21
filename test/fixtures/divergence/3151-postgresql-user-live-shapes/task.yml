@@ -1,0 +1,160 @@
+# Issue #3151's live half: run through real ansible-playbook 2.21.6 and
+# bin/krikri-playbook against the throwaway PostgreSQL from scripts/db_tests.sh
+# (127.0.0.1:15432, postgres/rootpass). Pins role creation, frozenset-ordered
+# role_attr_flags queries, password verifier idempotency, combined ALTER USER
+# statements, expires/conn_limit/comment/configuration, PUBLIC handling,
+# fail_on_user and check-mode output. The in-process corpus case
+# 3151-postgresql-user-trust-input pins the pre-connection trust_input screen.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    pg: &pg
+      login_host: 127.0.0.1
+      login_port: 15432
+      login_user: postgres
+      login_password: rootpass
+      login_db: postgres
+  tasks:
+    - name: reset audit database
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3151_owned
+        state: absent
+        force: true
+      ignore_errors: true
+
+    - name: reset audit roles
+      community.postgresql.postgresql_query:
+        <<: *pg
+        query:
+          - DROP OWNED BY pg3151_u
+          - DROP OWNED BY pg3151_owner
+          - DROP ROLE IF EXISTS pg3151_u
+          - DROP ROLE IF EXISTS pg3151_owner
+      ignore_errors: true
+
+    - name: create role with password and flags
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_u
+        password: secret1
+        role_attr_flags: CREATEDB,LOGIN
+      register: create_result
+
+    - ansible.builtin.debug: {msg: "create {{ create_result | to_json }}"}
+
+    - name: repeat create is idempotent
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_u
+        password: secret1
+        role_attr_flags: CREATEDB,LOGIN
+      register: repeat_result
+
+    - ansible.builtin.debug: {msg: "repeat {{ repeat_result | to_json }}"}
+
+    - name: change password and flags in one ALTER
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_u
+        password: secret2
+        role_attr_flags: NOCREATEDB,INHERIT
+      register: alter_result
+
+    - ansible.builtin.debug: {msg: "alter {{ alter_result | to_json }}"}
+
+    - name: set expires, conn_limit and comment
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_u
+        expires: "2030-01-01"
+        conn_limit: 3
+        comment: "it's a user"
+      register: attrs_result
+
+    - ansible.builtin.debug: {msg: "attrs {{ attrs_result | to_json }}"}
+
+    - name: repeat attrs is idempotent
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_u
+        expires: "2030-01-01"
+        conn_limit: 3
+        comment: "it's a user"
+      register: attrs_repeat
+
+    - ansible.builtin.debug: {msg: "attrsrepeat {{ attrs_repeat | to_json }}"}
+
+    - name: set and reset configuration
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_u
+        configuration:
+          work_mem: 16MB
+      register: config_result
+
+    - ansible.builtin.debug: {msg: "config {{ config_result | to_json }}"}
+
+    - name: reset unspecified configuration
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_u
+        configuration: {}
+        reset_unspecified_configuration: true
+      register: config_reset
+
+    - ansible.builtin.debug: {msg: "configreset {{ config_reset | to_json }}"}
+
+    - name: check mode alter is rolled back
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_u
+        password: secret3
+        comment: changed
+      check_mode: true
+      register: check_result
+
+    - ansible.builtin.debug: {msg: "check {{ check_result | to_json }}"}
+
+    - name: create owner role and owned database
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_owner
+      register: owner_result
+
+    - name: create database owned by that role
+      community.postgresql.postgresql_db:
+        <<: *pg
+        name: pg3151_owned
+        owner: pg3151_owner
+      register: owned_db_result
+
+    - name: dropping owner fails
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_owner
+        state: absent
+      register: drop_fail
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "dropfail {{ drop_fail | to_json }}"}
+
+    - name: dropping owner with fail_on_user false reports not removed
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: pg3151_owner
+        state: absent
+        fail_on_user: false
+      register: drop_soft
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "dropsoft {{ drop_soft | to_json }}"}
+
+    - name: PUBLIC present fails on configuration lookup
+      community.postgresql.postgresql_user:
+        <<: *pg
+        name: PUBLIC
+      register: public_result
+      ignore_errors: true
+
+    - ansible.builtin.debug: {msg: "public {{ public_result | to_json }}"}

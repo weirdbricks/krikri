@@ -1,0 +1,49 @@
+- hosts: localhost
+  gather_facts: false
+  # community.postgresql.postgresql_db's pre-connection checks: the
+  # deprecated rename state warns before validating target/maintenance_db,
+  # and trust_input: false screens its options before any connection.
+  tasks:
+    - name: rename without target is rejected after the deprecation warning
+      community.postgresql.postgresql_db:
+        db: krikri_db
+        state: rename
+      register: rename_missing_target
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ rename_missing_target | to_json }}"
+
+    - name: rename to the same database name is rejected
+      community.postgresql.postgresql_db:
+        name: krikri_db
+        state: rename
+        target: krikri_db
+      register: rename_same_name
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ rename_same_name | to_json }}"
+
+    - name: rename from the maintenance database is rejected
+      community.postgresql.postgresql_db:
+        name: postgres
+        state: rename
+        target: krikri_target
+        maintenance_db: postgres
+      register: rename_maintenance
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ rename_maintenance | to_json }}"
+
+    - name: trust_input rejects dangerous database options before connecting
+      community.postgresql.postgresql_db:
+        name: "x'; DROP TABLE y; --"
+        owner: "o'--"
+        trust_input: false
+      register: dangerous_input
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ dangerous_input | to_json }}"

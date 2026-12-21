@@ -73,8 +73,17 @@ module Krikri
       # alias). Call BEFORE PostgresqlDeprecations.finalize so the
       # registered result orders the two lists as Ansible does:
       # ..., failed, warnings, deprecations.
-      def self.add_default_db_warning(result : PluginResult, params : Hash(String, String)) : PluginResult
-        return result if params.has_key?("login_db") || params.has_key?("db")
+      def self.add_default_db_warning(result : PluginResult, params : Hash(String, String), reached_connection : Bool = true) : PluginResult
+        # psycopg's get_conn_params() treats an empty login_db/db the same
+        # as absent (`params_dict.get(...)` is falsy), so an explicit empty
+        # value still gets the default-database warning.
+        db_name = params["login_db"]? || params["db"]?
+        return result if db_name && !db_name.empty?
+        # A module-body failure raised BEFORE get_conn_params() (query type,
+        # trust_input, autocommit/check_mode) never emits Ansible's
+        # module.warn() at all - only paths that reached the connect stage
+        # carry it.
+        return result unless reached_connection
 
         # The warning is module.warn()ed from get_conn_params(), which real
         # only reaches after ensure_required_libs() has passed - a

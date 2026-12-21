@@ -16,12 +16,40 @@ require "../../src/krikri/plugin_helpers/postgresql_connection"
 # Validation failures happen before any connection, so these run
 # without a PostgreSQL server.
 describe "postgresql_query plugin argument validation" do
-  it "fails on no parameters at all (nil query crashes the Ansible module)" do
-    result = PluginSpecHelper.run("postgresql_query", {} of String => String)
+  # A nil query is not rejected before the connect: real assigns it to
+  # query_list, then fails the statement loop with "'NoneType' object is
+  # not iterable" only after connect_to_db succeeds (live-verified against
+  # ansible-core 2.21.6 + community.postgresql 4.2.0). An unreachable socket
+  # therefore reports the connection failure instead.
+  it "connects before failing on a nil query" do
+    result = PluginSpecHelper.run("postgresql_query", {
+      "login_unix_socket" => "/nonexistent-krikri/socket",
+    })
 
     result["failed"].as_bool.must_equal(true)
     result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("MODULE FAILURE")
+    result["msg"].as_s.must_include("unable to connect to database: connection to server on socket")
+    result["msg"].as_s.must_include("/nonexistent-krikri/socket/.s.PGSQL.5432")
+  end
+
+  it "fails a mapping query before connecting" do
+    result = PluginSpecHelper.run("postgresql_query", {
+      "query"             => Krikri::NON_STRING_PARAM_PREFIX + %({"a": 1}),
+      "login_unix_socket" => "/nonexistent-krikri/socket",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("query argument must be of type string or list")
+  end
+
+  it "fails a numeric query before connecting" do
+    result = PluginSpecHelper.run("postgresql_query", {
+      "query"             => Krikri::NON_STRING_PARAM_PREFIX + "123",
+      "login_unix_socket" => "/nonexistent-krikri/socket",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("query argument must be of type string or list")
   end
 
   it "fails positional_args and named_args together" do

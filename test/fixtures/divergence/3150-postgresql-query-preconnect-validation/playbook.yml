@@ -1,0 +1,48 @@
+- hosts: localhost
+  gather_facts: false
+  # community.postgresql.postgresql_query's module-body checks that run
+  # before ensure_required_libs()/connect_to_db(): a non-string/list query,
+  # trust_input screening of session_role, and the autocommit/check_mode
+  # mutual exclusion. None of these reach get_conn_params(), so none may
+  # carry postgresql_query's default-database warning.
+  tasks:
+    - name: mapping query fails before connecting
+      community.postgresql.postgresql_query:
+        query:
+          a: 1
+      register: mapping_query
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ mapping_query | to_json }}"
+
+    - name: numeric query fails before connecting
+      community.postgresql.postgresql_query:
+        query: 123
+      register: numeric_query
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ numeric_query | to_json }}"
+
+    - name: trust_input rejects a dangerous session_role
+      community.postgresql.postgresql_query:
+        query: SELECT 1
+        session_role: "r; DROP TABLE x"
+        trust_input: false
+      register: dangerous_role
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ dangerous_role | to_json }}"
+
+    - name: autocommit with check mode fails without the default-db warning
+      community.postgresql.postgresql_query:
+        query: SELECT 1
+        autocommit: true
+      check_mode: true
+      register: autocommit_check
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ autocommit_check | to_json }}"

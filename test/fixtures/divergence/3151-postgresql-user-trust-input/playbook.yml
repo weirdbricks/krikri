@@ -1,0 +1,39 @@
+- hosts: localhost
+  gather_facts: false
+  # community.postgresql.postgresql_user's trust_input screen runs before
+  # ensure_required_libs()/connect_to_db(). The module passes `comment`
+  # twice into check_input(), so a dangerous comment is reported twice;
+  # configuration dict keys are checked before their values.
+  tasks:
+    - name: dangerous user name is rejected before connecting
+      community.postgresql.postgresql_user:
+        name: "x'; DROP TABLE y; --"
+        trust_input: false
+      register: dangerous_name
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ dangerous_name | to_json }}"
+
+    - name: dangerous comment is reported twice by the duplicated check_input argument
+      community.postgresql.postgresql_user:
+        name: krikri_user
+        comment: "a' UNION SELECT 1"
+        trust_input: false
+      register: dangerous_comment
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ dangerous_comment | to_json }}"
+
+    - name: dangerous configuration key and value are both reported
+      community.postgresql.postgresql_user:
+        name: krikri_user
+        configuration:
+          "bad'; DROP TABLE x": "v' UNION SELECT 1"
+        trust_input: false
+      register: dangerous_configuration
+      ignore_errors: true
+
+    - ansible.builtin.debug:
+        msg: "{{ dangerous_configuration | to_json }}"
