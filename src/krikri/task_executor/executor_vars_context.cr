@@ -5125,6 +5125,14 @@ module Krikri
         # list)` branch serializes a whole-span container content the same
         # way (issue #1959).
         copy_content_param = copy_content_module && key == "content"
+        # community.general.ini_file's values: is type=list: a templated
+        # whole-span expression that renders a STRING goes through
+        # check_type_list's comma split (a string '["a"]' is ONE value),
+        # while an expression that yields a list must stay an array. The
+        # list-result path already rides a NON_STRING marker; mark the
+        # string-result path as a scalar so the plugin can tell the two
+        # apart instead of JSON-parsing a rendered string.
+        ini_values_param = (module_name == "community.general.ini_file" || module_name == "ini_file") && key == "values"
         begin
           # fail's `msg:` keeps a literal list/dict so the action can put it
           # into result['msg'] verbatim (see parse_module_params's fail
@@ -5298,6 +5306,11 @@ module Krikri
             if stripped.in?("true", "false", "True", "False", "yes", "no")
               substituted_value = Krikri::NATIVE_TYPED_PREFIX + substituted_value.to_json
             end
+          end
+          if ini_values_param && !substituted_value.starts_with?(Krikri::NON_STRING_PARAM_PREFIX) &&
+             !substituted_value.starts_with?(Krikri::NATIVE_TYPED_PREFIX) &&
+             (value.includes?("{{") || value.includes?("{%") || value.includes?("{#"))
+            substituted_value = Krikri::NON_STRING_PARAM_PREFIX + substituted_value.to_json
           end
         rescue e : UndefinedVariableError
           # ansible-core 2.19 wraps every undefined module-arg

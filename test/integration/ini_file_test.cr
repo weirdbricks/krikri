@@ -525,4 +525,384 @@ describe "ini_file plugin" do
       result["changed"].as_bool.must_equal(false)
     end
   end
+
+  # Audit regressions from the full byte-for-byte comparison against
+  # community.general 12.5.0's ini_file.py (issues #3132, #3133, #3134).
+  describe "ini_file 12.5.0 full-audit regressions" do
+    it "matches and removes a bare commented option line through the exclusive cleanup pass (#3132)" do
+      path = PluginSpecHelper.tmp_path("ini_file-bare-commented")
+      File.write(path, "[sec]\n; error_reporting\nerror_reporting = E_ALL\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "error_reporting", "value" => "E_ALL"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option changed")
+      File.read(path).must_equal("[sec]\nerror_reporting = E_ALL\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "rewrites a bare active option line in place (#3132)" do
+      path = PluginSpecHelper.tmp_path("ini_file-bare-active")
+      File.write(path, "[sec]\nopt\nother = 1\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "x"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option changed")
+      File.read(path).must_equal("[sec]\nopt = x\nother = 1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "removes a bare active option line with state=absent (#3132)" do
+      path = PluginSpecHelper.tmp_path("ini_file-bare-absent")
+      File.write(path, "[sec]\nopt\nother = 1\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "state" => "absent"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option changed")
+      File.read(path).must_equal("[sec]\nother = 1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "reports changed and appends the missing final newline when nothing else changes (#3133)" do
+      path = PluginSpecHelper.tmp_path("ini_file-eof-newline")
+      File.write(path, "[sec]\nopt = 1")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("OK")
+      File.read(path).must_equal("[sec]\nopt = 1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "reports changed for an absent no-op that only adds the final newline (#3133)" do
+      path = PluginSpecHelper.tmp_path("ini_file-eof-absent")
+      File.write(path, "[sec]\nopt = 1")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "nothere", "state" => "absent"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("OK")
+      File.read(path).must_equal("[sec]\nopt = 1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "reports changed for a newline-only fix in check mode without writing (#3133)" do
+      path = PluginSpecHelper.tmp_path("ini_file-eof-check")
+      File.write(path, "[sec]\nopt = 1")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1", "_ansible_check_mode" => "true"})
+
+      result["changed"].as_bool.must_equal(true)
+      File.read(path).must_equal("[sec]\nopt = 1")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "keeps the old line and appends the new one with exclusive=false" do
+      path = PluginSpecHelper.tmp_path("ini_file-non-exclusive")
+      File.write(path, "[sec]\nopt = old\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "new", "exclusive" => "false"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option added")
+      File.read(path).must_equal("[sec]\nopt = old\nopt = new\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "removes only matching active values with absent exclusive=false" do
+      path = PluginSpecHelper.tmp_path("ini_file-absent-non-exclusive")
+      File.write(path, "[sec]\nopt = keep\nopt = drop\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "keep", "state" => "absent", "exclusive" => "false"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option changed")
+      File.read(path).must_equal("[sec]\nopt = drop\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "removes nothing with absent exclusive=false and no values" do
+      path = PluginSpecHelper.tmp_path("ini_file-absent-non-exclusive-noval")
+      File.write(path, "[sec]\nopt = 1\nopt = 2\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "state" => "absent", "exclusive" => "false"})
+
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("OK")
+      File.read(path).must_equal("[sec]\nopt = 1\nopt = 2\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "allow_no_value skips exclusive cleanup and rewrites a following match to bare" do
+      path = PluginSpecHelper.tmp_path("ini_file-anv-second")
+      File.write(path, "[sec]\nopt = a\nopt = b\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "a", "allow_no_value" => "true"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option changed")
+      File.read(path).must_equal("[sec]\nopt = a\nopt\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "ignore_spaces keeps an active line's existing spacing and reports ok" do
+      path = PluginSpecHelper.tmp_path("ini_file-ignore-spaces")
+      File.write(path, "[sec]\nopt=1\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1", "ignore_spaces" => "true"})
+
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("OK")
+      File.read(path).must_equal("[sec]\nopt=1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "ignore_spaces with no_extra_spaces keeps existing spaces around =" do
+      path = PluginSpecHelper.tmp_path("ini_file-ignore-spaces2")
+      File.write(path, "[sec]\nopt = 1\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1", "no_extra_spaces" => "true", "ignore_spaces" => "true"})
+
+      result["changed"].as_bool.must_equal(false)
+      File.read(path).must_equal("[sec]\nopt = 1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "modify_inactive_option=false ignores commented option lines" do
+      path = PluginSpecHelper.tmp_path("ini_file-inactive-false")
+      File.write(path, "[sec]\n#opt=old\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1", "modify_inactive_option" => "false"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option added")
+      File.read(path).must_equal("[sec]\nopt = 1\n#opt=old\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "selects the matching duplicate section with section_has_values" do
+      path = PluginSpecHelper.tmp_path("ini_file-shv-select")
+      File.write(path, "[Peer]\nAllowedIps = 10.0.0.1\nPublicKey = oldkey\n[Peer]\nAllowedIps = 10.0.0.2\nPublicKey = oldkey2\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "Peer",
+                                                 "section_has_values" => %([{"option":"AllowedIps","value":"10.0.0.2"}]),
+                                                 "option" => "PublicKey", "value" => "newkey"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option changed")
+      File.read(path).must_equal("[Peer]\nAllowedIps = 10.0.0.1\nPublicKey = oldkey\n[Peer]\nAllowedIps = 10.0.0.2\nPublicKey = newkey\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "adds section_has_values conditions on a newly appended section" do
+      path = PluginSpecHelper.tmp_path("ini_file-shv-new")
+      File.write(path, "key = val\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "Peer",
+                                                 "section_has_values" => %([{"option":"AllowedIps","value":"10.0.0.3"},{"option":"PersistentKeepalive"}]),
+                                                 "option" => "PublicKey", "value" => "newkey", "allow_no_value" => "true"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("section and option added")
+      File.read(path).must_equal("key = val\n[Peer]\nAllowedIps = 10.0.0.3\nPersistentKeepalive\nPublicKey = newkey\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "removes the matching duplicate section with section_has_values absent" do
+      path = PluginSpecHelper.tmp_path("ini_file-shv-absent")
+      File.write(path, "[Peer]\nAllowedIps = 10.0.0.1\n[Peer]\nAllowedIps = 10.0.0.2\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "Peer",
+                                                 "section_has_values" => %([{"option":"AllowedIps","value":"10.0.0.2"}]), "state" => "absent"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("section removed")
+      File.read(path).must_equal("[Peer]\nAllowedIps = 10.0.0.1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "discards a UTF-8 BOM when rewriting" do
+      path = PluginSpecHelper.tmp_path("ini_file-bom")
+      File.write(path, "\u{FEFF}[sec]\nopt = 1\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "newopt", "value" => "x"})
+
+      result["changed"].as_bool.must_equal(true)
+      File.read(path).must_equal("[sec]\nopt = 1\nnewopt = x\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "normalizes CRLF input to LF when rewriting" do
+      path = PluginSpecHelper.tmp_path("ini_file-crlf")
+      File.write(path, "[sec]\r\nopt = 1\r\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "2"})
+
+      result["changed"].as_bool.must_equal(true)
+      File.read(path).must_equal("[sec]\nopt = 2\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "treats an empty section string as sectionless" do
+      path = PluginSpecHelper.tmp_path("ini_file-empty-section")
+      File.write(path, "[main]\nkey = val\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "", "option" => "opt", "value" => "1"})
+
+      result["changed"].as_bool.must_equal(true)
+      File.read(path).must_equal("opt = 1\n[main]\nkey = val\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "matches section headers with inner whitespace but not leading whitespace" do
+      path = PluginSpecHelper.tmp_path("ini_file-header-inner")
+      File.write(path, "[ sec ]\nother = 1\n")
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1"})
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("option added")
+      File.read(path).must_equal("[ sec ]\nother = 1\nopt = 1\n")
+      File.delete(path)
+
+      File.write(path, "  [sec]\nother = 1\n")
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1"})
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("section and option added")
+      File.read(path).must_equal("  [sec]\nother = 1\n[sec]\nopt = 1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "resolves the dest alias over path and warns when both are set" do
+      path = PluginSpecHelper.tmp_path("ini_file-alias-path")
+      dest = PluginSpecHelper.tmp_path("ini_file-alias-dest")
+      File.write(path, "[sec]\nopt = 0\n")
+      File.write(dest, "[sec]\nopt = 0\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "dest" => dest, "section" => "sec", "option" => "opt", "value" => "1"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["warnings"].as_a.map(&.as_s).must_equal(["Both option path and its alias dest are set."])
+      result["path"].as_s.must_equal(dest)
+      File.read(dest).must_equal("[sec]\nopt = 1\n")
+      File.read(path).must_equal("[sec]\nopt = 0\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+      File.delete(dest) if dest && File.exists?(dest)
+    end
+
+    it "includes rc 257 when create=false against a missing file" do
+      path = PluginSpecHelper.tmp_path("ini_file-missing-create-false")
+      File.delete(path) if File.exists?(path)
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1", "create" => "false"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Destination #{path} does not exist!")
+      result["rc"].as_i64.must_equal(257_i64)
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "reproduces real's NoneType crash for a null option on the exclusive path" do
+      path = PluginSpecHelper.tmp_path("ini_file-null-option")
+      File.write(path, "[sec]\na = 1\n")
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "value" => "1"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Task failed: Module failed: decoding to str: need a bytes-like object, NoneType found")
+      File.read(path).must_equal("[sec]\na = 1\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "replaces a symlink with a regular file when follow is false and updates the target when true" do
+      dir = PluginSpecHelper.tmp_path("ini_file-symlink")
+      Dir.mkdir_p(dir) unless Dir.exists?(dir)
+      link = File.join(dir, "link.ini")
+      target = File.join(dir, "target.ini")
+      File.write(target, "[sec]\nopt = 1\n")
+      File.symlink(target, link)
+
+      result = PluginSpecHelper.run("ini_file", {"path" => link, "section" => "sec", "option" => "opt", "value" => "2"})
+
+      result["changed"].as_bool.must_equal(true)
+      File.symlink?(link).must_equal(false)
+      File.read(link).must_equal("[sec]\nopt = 2\n")
+      File.read(target).must_equal("[sec]\nopt = 1\n")
+      File.delete(link)
+
+      File.symlink(target, link)
+      result = PluginSpecHelper.run("ini_file", {"path" => link, "section" => "sec", "option" => "opt", "value" => "3", "follow" => "true"})
+
+      result["changed"].as_bool.must_equal(true)
+      File.symlink?(link).must_equal(true)
+      File.read(target).must_equal("[sec]\nopt = 3\n")
+    ensure
+      File.delete(link) if link && File.symlink?(link)
+      File.delete(link) if link && File.exists?(link)
+      File.delete(target) if target && File.exists?(target)
+    end
+
+    it "reports an empty backup_file when creating a new file with backup" do
+      path = PluginSpecHelper.tmp_path("ini_file-backup-new")
+      File.delete(path) if File.exists?(path)
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1", "backup" => "true"})
+
+      result["changed"].as_bool.must_equal(true)
+      result["backup_file"].as_s.must_equal("")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "creates a new file with 0666 & ~umask" do
+      path = PluginSpecHelper.tmp_path("ini_file-umask")
+      File.delete(path) if File.exists?(path)
+
+      PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "1"}, umask: 0o022)
+
+      (File.info(path).permissions.value & 0o777).must_equal(0o644)
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
+    it "fails invalid UTF-8 input with Python's codec error" do
+      path = PluginSpecHelper.tmp_path("ini_file-invalid-utf8")
+      File.open(path, "wb") do |file|
+        file.write("[sec]\nopt = ".to_slice)
+        file.write(Bytes[0xFF_u8])
+        file.write("\n".to_slice)
+      end
+
+      result = PluginSpecHelper.run("ini_file", {"path" => path, "section" => "sec", "option" => "opt", "value" => "2"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 12: invalid start byte")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+  end
 end

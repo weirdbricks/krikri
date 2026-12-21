@@ -1,0 +1,61 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [set option when the file has a bare option-name comment line] ************
+changed: [localhost]
+
+TASK [read php.ini back] *******************************************************
+ok: [localhost]
+
+TASK [report php.ini] **********************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option changed content=\"[sec]\\nerror_reporting = E_ALL & ~E_DEPRECATED & ~E_STRICT\\n\""
+}
+
+TASK [rewrite a bare active option line in place] ******************************
+changed: [localhost]
+
+TASK [read bare-active.ini back] ***********************************************
+ok: [localhost]
+
+TASK [report bare-active.ini] **************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option changed content=\"[sec]\\nopt = x\\nother = 1\\n\""
+}
+
+TASK [claim a bare commented option line with an empty values item] ************
+changed: [localhost]
+
+TASK [read bare-comment.ini back] **********************************************
+ok: [localhost]
+
+TASK [report bare-comment.ini] *************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option changed content=\"[sec]\\nopt = \\n\""
+}
+
+TASK [remove a bare active option line with state absent] **********************
+changed: [localhost]
+
+TASK [read bare-active.ini back after removal] *********************************
+ok: [localhost]
+
+TASK [report bare-active.ini after removal] ************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option changed content=\"[sec]\\nother = 1\\n\""
+}
+
+TASK [allow_no_value with values claims then rewrites the second match to bare] ***
+changed: [localhost]
+
+TASK [read anv.ini back] *******************************************************
+ok: [localhost]
+
+TASK [report anv.ini] **********************************************************
+ok: [localhost] => {
+    "msg": "changed=True msg=option changed content=\"[sec]\\nopt = a\\nopt\\n\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
