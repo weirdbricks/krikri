@@ -1218,6 +1218,11 @@ module Krikri
         next if %w[started finished].includes?(key)
         merged[key] = value
       end
+      # Ansible's UnifiedTaskResult always exports `changed` (bool, default
+      # false) to callbacks and registers, so a job file that omits it -
+      # async_wrapper's Timeout exceeded record is one - still carries
+      # changed: false in the wrapped poll result.
+      merged["changed"] = JSON::Any.new(false) unless merged.has_key?("changed")
       if captured = module_stderr
         AsyncJobs.merge_module_stderr(merged, captured,
           preserve_lines: status.as_h.has_key?("stderr_lines"))

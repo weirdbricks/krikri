@@ -116,6 +116,33 @@ describe "async timeout output shape" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  it "carries changed:false on a polled timeout record whose file omits it" do
+    # A local job whose async budget expires before the single poll tick
+    # leaves async_wrapper's Timeout exceeded record, which has no changed
+    # key; the poll wrapper's result must still carry ansible's default
+    # changed:false in the fatal dump.
+    home = PluginSpecHelper.tmp_path("home")
+    Dir.mkdir_p(home)
+    playbook = PluginSpecHelper.tmp_path("async-timeout-changed.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - ansible.builtin.command: sleep 10
+            async: 1
+            poll: 2
+            ignore_errors: true
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", local_inventory, playbook], output: output, error: output, env: {"HOME" => home})
+    text = output.to_s
+    text.must_include(%("msg": "Timeout exceeded"))
+    text.must_include(%("changed": false))
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
   it "reports the wrapper's Timeout exceeded record over ssh" do
     skip "no reachable test sshd (see task_timeout_ssh_loop_test.cr's header)" unless sshd_reachable?
 

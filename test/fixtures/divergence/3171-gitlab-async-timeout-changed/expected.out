@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Point the async dir at this run's home] **********************************
+ok: [localhost]
+
+TASK [Seed a timed-out job record] *********************************************
+ok: [localhost]
+
+TASK [Poll the timed-out job] **************************************************
+[ERROR]: Task failed: Module failed: Timeout exceeded
+Origin: <WORK>/playbook.yml:20:7
+
+18       changed_when: false
+19
+20     - name: Poll the timed-out job
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_job_id": "j3171.1", "changed": false, "child_pid": 1313, "finished": true, "msg": "Timeout exceeded", "results_file": "<WORK>/home/.ansible_async/j3171.1", "started": true, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
