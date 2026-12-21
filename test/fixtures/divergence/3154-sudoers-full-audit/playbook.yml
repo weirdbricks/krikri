@@ -1,0 +1,309 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    root: "{{ playbook_dir }}"
+    sp: "{{ playbook_dir }}/sudoers"
+  tasks:
+    - name: create rule
+      community.general.sudoers: {name: r1, user: alice, commands: /bin/ls, sudoers_path: "{{ sp }}", validation: absent}
+      register: r1
+    - name: read r1
+      ansible.builtin.slurp: {src: "{{ sp }}/r1"}
+      register: f1
+    - name: dump create
+      debug: {msg: "R1={{ r1 | to_json }} FILE={{ (f1.content | b64decode) | to_json }}"}
+
+    - name: create again
+      community.general.sudoers: {name: r1, user: alice, commands: /bin/ls, sudoers_path: "{{ sp }}", validation: absent}
+      register: r2
+    - name: dump idempotent
+      debug: {msg: "R2={{ r2 | to_json }}"}
+
+    - name: make r1 writable
+      ansible.builtin.file: {path: "{{ sp }}/r1", mode: "0644"}
+    - name: change rule
+      community.general.sudoers: {name: r1, user: alice, commands: [/bin/ls, "/bin/echo a,b"], sudoers_path: "{{ sp }}", validation: absent}
+      register: r3
+    - name: read r3
+      ansible.builtin.slurp: {src: "{{ sp }}/r1"}
+      register: f3
+    - name: dump change
+      debug: {msg: "R3={{ r3 | to_json }} FILE={{ (f3.content | b64decode) | to_json }}"}
+
+    - name: update 0440 file fails permission
+      community.general.sudoers: {name: r1, user: alice, commands: [/bin/ls, "/bin/echo a,b", /bin/true], sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: perm1
+    - name: dump permission failure
+      debug: {msg: "PERM={{ perm1 | to_json }}"}
+
+    - name: drift mode
+      ansible.builtin.file: {path: "{{ sp }}/r1", mode: "0644"}
+    - name: rerun after mode drift
+      community.general.sudoers: {name: r1, user: alice, commands: [/bin/ls, "/bin/echo a,b"], sudoers_path: "{{ sp }}", validation: absent}
+      register: r4
+    - name: stat r4
+      ansible.builtin.stat: {path: "{{ sp }}/r1"}
+      register: s4
+    - name: dump mode drift
+      debug: {msg: "R4={{ r4 | to_json }} MODE={{ s4.stat.mode }}"}
+
+    - name: group host runas flags defaults
+      community.general.sudoers:
+        name: r2
+        group: ops
+        host: web
+        runas: root
+        noexec: true
+        nopassword: false
+        setenv: true
+        commands: ALL
+        sudoers_path: "{{ sp }}"
+        validation: absent
+      register: r5
+    - name: read r2
+      ansible.builtin.slurp: {src: "{{ sp }}/r2"}
+      register: f5
+    - name: dump full
+      debug: {msg: "R5={{ r5 | to_json }} FILE={{ (f5.content | b64decode) | to_json }}"}
+
+    - name: absent existing
+      community.general.sudoers: {name: r2, state: absent, sudoers_path: "{{ sp }}"}
+      register: r6
+    - name: absent missing
+      community.general.sudoers: {name: r2, state: absent, sudoers_path: "{{ sp }}"}
+      register: r7
+    - name: dump absent
+      debug: {msg: "R6={{ r6 | to_json }} R7={{ r7 | to_json }}"}
+
+    - name: check mode create missing file no owner validation absent
+      community.general.sudoers: {name: chk1, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      check_mode: true
+      register: c1
+      ignore_errors: true
+    - name: dump check create
+      debug: {msg: "C1={{ c1 | to_json }}"}
+
+    - name: check mode create missing file validation detect
+      community.general.sudoers: {name: chk2, commands: ALL, sudoers_path: "{{ sp }}", validation: detect}
+      check_mode: true
+      register: c2
+      ignore_errors: true
+    - name: dump check detect
+      debug: {msg: "C2={{ c2 | to_json }}"}
+
+    - name: check mode create valid new
+      community.general.sudoers: {name: chk3, user: alice, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      check_mode: true
+      register: c3
+    - name: stat chk3
+      ansible.builtin.stat: {path: "{{ sp }}/chk3"}
+      register: sc3
+    - name: dump check new
+      debug: {msg: "C3={{ c3 | to_json }} EXISTS={{ sc3.stat.exists }}"}
+
+    - name: check mode update existing
+      community.general.sudoers: {name: r1, user: alice, commands: /bin/date, sudoers_path: "{{ sp }}", validation: absent}
+      check_mode: true
+      register: c4
+    - name: read r1 after check
+      ansible.builtin.slurp: {src: "{{ sp }}/r1"}
+      register: fc4
+    - name: dump check update
+      debug: {msg: "C4={{ c4 | to_json }} FILE={{ (fc4.content | b64decode) | to_json }}"}
+
+    - name: check mode same existing
+      community.general.sudoers: {name: r1, user: alice, commands: [/bin/ls, "/bin/echo a,b"], sudoers_path: "{{ sp }}", validation: absent}
+      check_mode: true
+      register: c5
+    - name: dump check same
+      debug: {msg: "C5={{ c5 | to_json }}"}
+
+    - name: missing name
+      community.general.sudoers: {user: alice, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e1
+    - name: missing commands
+      community.general.sudoers: {name: x, user: alice, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e2
+    - name: null commands
+      community.general.sudoers: {name: x, user: alice, commands: null, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e3
+    - name: bad state
+      community.general.sudoers: {name: x, user: alice, commands: ALL, state: bogus, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e4
+    - name: bad validation
+      community.general.sudoers: {name: x, user: alice, commands: ALL, validation: bogus, sudoers_path: "{{ sp }}"}
+      ignore_errors: true
+      register: e5
+    - name: bad noexec
+      community.general.sudoers: {name: x, user: alice, commands: ALL, noexec: bogus, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e6
+    - name: bad setenv int
+      community.general.sudoers: {name: x, user: alice, commands: ALL, setenv: 2, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e7
+    - name: null nopassword
+      community.general.sudoers: {name: x, user: alice, commands: ALL, nopassword: null, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e8
+    - name: unsupported bogus
+      community.general.sudoers: {name: x, user: alice, commands: ALL, bogus: 1, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e9
+    - name: unsupported defaults
+      community.general.sudoers: {name: x, user: alice, commands: ALL, defaults: ["!targetpw"], sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e10
+    - name: user and group
+      community.general.sudoers: {name: x, user: alice, group: ops, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e11
+    - name: no owner
+      community.general.sudoers: {name: x, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e12
+    - name: null user only
+      community.general.sudoers: {name: x, user: null, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e13
+    - name: commands dict
+      community.general.sudoers: {name: x, user: alice, commands: {a: b}, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e14
+    - name: commands int
+      community.general.sudoers: {name: x, user: alice, commands: 123, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e15
+    - name: commands bool
+      community.general.sudoers: {name: x, user: alice, commands: true, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e16
+    - name: commands json-looking string
+      community.general.sudoers: {name: x, user: alice, commands: '["a","b"]', sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: e17
+    - name: dump failures 1
+      debug: {msg: "E1={{ e1 | to_json }} E2={{ e2 | to_json }} E3={{ e3 | to_json }} E4={{ e4 | to_json }} E5={{ e5 | to_json }} E6={{ e6 | to_json }} E7={{ e7 | to_json }} E8={{ e8 | to_json }}"}
+    - name: dump failures 2
+      debug: {msg: "E9={{ e9 | to_json }} E10={{ e10 | to_json }} E11={{ e11 | to_json }} E12={{ e12 | to_json }} E13={{ e13 | to_json }}"}
+    - name: dump failures 3
+      debug: {msg: "E14={{ e14 | to_json }} E15={{ e15 | to_json }} E16={{ e16 | to_json }} E17={{ e17 | to_json }}"}
+
+    - name: missing sudoers_path
+      community.general.sudoers: {name: x, user: alice, commands: ALL, sudoers_path: "{{ sp }}/nope", validation: absent}
+      ignore_errors: true
+      register: f1
+    - name: name is existing directory
+      ansible.builtin.file: {path: "{{ sp }}/adir", state: directory}
+    - name: write onto directory
+      community.general.sudoers: {name: adir, user: alice, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: f2
+    - name: absolute name
+      community.general.sudoers: {name: "{{ root }}/absrule", user: alice, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: f3
+    - name: stat absrule
+      ansible.builtin.stat: {path: "{{ root }}/absrule"}
+      register: sf3
+    - name: dump path failures
+      debug: {msg: "F1={{ f1 | to_json }} F2={{ f2 | to_json }} F3={{ f3 | to_json }} ABSEXISTS={{ sf3.stat.exists }}"}
+
+    - name: fake visudo success
+      community.general.sudoers: {name: v1, user: alice, commands: ALL, sudoers_path: "{{ sp }}", validation: detect}
+      environment: {PATH: "{{ root }}/fakebin:/usr/bin:/bin"}
+      register: v1
+    - name: fake visudo failure
+      community.general.sudoers: {name: v2, user: forbidden, commands: ALL, sudoers_path: "{{ sp }}", validation: required}
+      environment: {PATH: "{{ root }}/fakebin:/usr/bin:/bin"}
+      ignore_errors: true
+      register: v2
+    - name: dump validation
+      debug: {msg: "V1={{ v1 | to_json }} V2={{ v2 | to_json }}"}
+
+    - name: invalid visudo real content
+      community.general.sudoers: {name: v3, user: "bad\nuser", commands: ALL, sudoers_path: "{{ sp }}", validation: detect}
+      ignore_errors: true
+      register: v3
+    - name: dump real invalid
+      debug: {msg: "V3={{ v3 | to_json }}"}
+
+    - name: empty name
+      community.general.sudoers: {name: "", user: alice, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: w1
+    - name: null name
+      community.general.sudoers: {name: null, user: alice, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: w2
+    - name: dump names
+      debug: {msg: "W1={{ w1 | to_json }} W2={{ w2 | to_json }}"}
+
+    - name: user empty string unbound
+      community.general.sudoers: {name: e1, user: "", commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: z1
+    - name: runas null omits runas
+      community.general.sudoers: {name: e2, user: alice, runas: null, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      register: z2
+    - slurp: {src: "{{ sp }}/e2"}
+      register: fz2
+    - name: runas empty renders parens
+      community.general.sudoers: {name: e3, user: alice, runas: "", commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      register: z3
+    - slurp: {src: "{{ sp }}/e3"}
+      register: fz3
+    - name: host null becomes empty
+      community.general.sudoers: {name: e4, user: alice, host: null, commands: ALL, sudoers_path: "{{ sp }}", validation: absent}
+      register: z4
+    - slurp: {src: "{{ sp }}/e4"}
+      register: fz4
+    - debug: {msg: "Z1={{ z1 | to_json }} Z2={{ z2 | to_json }} FZ2={{ (fz2.content | b64decode) | to_json }} Z3={{ z3 | to_json }} FZ3={{ (fz3.content | b64decode) | to_json }} Z4={{ z4 | to_json }} FZ4={{ (fz4.content | b64decode) | to_json }}"}
+
+    - name: commands mixed native members
+      community.general.sudoers: {name: e5, user: alice, commands: ["a", 1, true, null], sudoers_path: "{{ sp }}", validation: absent}
+      register: z5
+    - slurp: {src: "{{ sp }}/e5"}
+      register: fz5
+    - name: commands scalar int content
+      community.general.sudoers: {name: e6, user: alice, commands: 123, sudoers_path: "{{ sp }}", validation: absent}
+      register: z6
+    - slurp: {src: "{{ sp }}/e6"}
+      register: fz6
+    - name: commands scalar bool content
+      community.general.sudoers: {name: e7, user: alice, commands: true, sudoers_path: "{{ sp }}", validation: absent}
+      register: z7
+    - slurp: {src: "{{ sp }}/e7"}
+      register: fz7
+    - name: commands json-looking string content
+      community.general.sudoers: {name: e8, user: alice, commands: '["a","b"]', sudoers_path: "{{ sp }}", validation: absent}
+      register: z8
+    - slurp: {src: "{{ sp }}/e8"}
+      register: fz8
+    - name: commands templated list from var
+      community.general.sudoers: {name: e9, user: alice, commands: "{{ cmdlist }}", sudoers_path: "{{ sp }}", validation: absent}
+      vars:
+        cmdlist: ["x,y", "/bin/z"]
+      register: z9
+    - slurp: {src: "{{ sp }}/e9"}
+      register: fz9
+    - name: commands templated string from var
+      community.general.sudoers: {name: e10, user: alice, commands: "{{ cmdstr }}", sudoers_path: "{{ sp }}", validation: absent}
+      vars:
+        cmdstr: '["a","b"]'
+      register: z10
+    - slurp: {src: "{{ sp }}/e10"}
+      register: fz10
+    - debug: {msg: "Z5={{ z5 | to_json }} FZ5={{ (fz5.content | b64decode) | to_json }} Z6={{ z6 | to_json }} FZ6={{ (fz6.content | b64decode) | to_json }} Z7={{ z7 | to_json }} FZ7={{ (fz7.content | b64decode) | to_json }} Z8={{ z8 | to_json }} FZ8={{ (fz8.content | b64decode) | to_json }} Z9={{ z9 | to_json }} FZ9={{ (fz9.content | b64decode) | to_json }} Z10={{ z10 | to_json }} FZ10={{ (fz10.content | b64decode) | to_json }}"}
+
+    - name: read invalid utf8 file
+      community.general.sudoers: {name: badutf2, user: alice, commands: /bin/ls, sudoers_path: "{{ sp }}", validation: absent}
+      ignore_errors: true
+      register: z11
+    - debug: {msg: "Z11={{ z11 | to_json }}"}

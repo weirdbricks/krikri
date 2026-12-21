@@ -13499,6 +13499,20 @@ module Krikri
                   encoded[pair[0].to_s] = marked_list_member(pair[1])
                 end.to_json
               end
+          elsif (module_name == "community.general.sudoers" || module_name == "sudoers") && key.to_s == "commands" && value.as_a?
+            # `commands:` is type=list, elements=str - a list member may
+            # itself contain a comma, which the generic comma-join would
+            # split into extra commands. Keep the native list JSON so the
+            # plugin can split only scalar strings the way check_type_list
+            # does.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif (module_name == "community.general.sudoers" || module_name == "sudoers") && key.to_s == "commands" &&
+                (text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
+            # A scalar string commands value (even one that looks like a
+            # JSON array) is comma-split by check_type_list, not parsed as
+            # JSON; mark it as a string so the plugin can tell it apart
+            # from the JSON-encoded list wire above.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
           elsif (module_name == "community.general.ini_file" || module_name == "ini_file") && key.to_s == "values" && value.as_a?
             # `values:` (community.general.ini_file's list form of
             # `value:`, Ansible module's do_ini) has the same comma-joining

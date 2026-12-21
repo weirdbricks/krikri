@@ -1,0 +1,560 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create rule] *************************************************************
+changed: [localhost]
+
+TASK [read r1] *****************************************************************
+ok: [localhost]
+
+TASK [dump create] *************************************************************
+ok: [localhost] => {
+    "msg": "R1={\"changed\": true, \"failed\": false} FILE=\"alice ALL=NOPASSWD: /bin/ls\\n\""
+}
+
+TASK [create again] ************************************************************
+ok: [localhost]
+
+TASK [dump idempotent] *********************************************************
+ok: [localhost] => {
+    "msg": "R2={\"changed\": false, \"failed\": false}"
+}
+
+TASK [make r1 writable] ********************************************************
+changed: [localhost]
+
+TASK [change rule] *************************************************************
+changed: [localhost]
+
+TASK [read r3] *****************************************************************
+ok: [localhost]
+
+TASK [dump change] *************************************************************
+ok: [localhost] => {
+    "msg": "R3={\"changed\": true, \"failed\": false} FILE=\"alice ALL=NOPASSWD: /bin/ls, /bin/echo a,b\\n\""
+}
+
+TASK [update 0440 file fails permission] ***************************************
+[ERROR]: Task failed: Module failed: [Errno 13] Permission denied: '<WORK>/sudoers/r1'
+Origin: <WORK>/playbook.yml:34:7
+
+32       debug: {msg: "R3={{ r3 | to_json }} FILE={{ (f3.content | b64decode) | to_json }}"}
+33
+34     - name: update 0440 file fails permission
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 13] Permission denied: '<WORK>/sudoers/r1'"}
+...ignoring
+
+TASK [dump permission failure] *************************************************
+ok: [localhost] => {
+    "msg": "PERM={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 13] Permission denied: '<WORK>/sudoers/r1'\"}"
+}
+
+TASK [drift mode] **************************************************************
+changed: [localhost]
+
+TASK [rerun after mode drift] **************************************************
+changed: [localhost]
+
+TASK [stat r4] *****************************************************************
+ok: [localhost]
+
+TASK [dump mode drift] *********************************************************
+ok: [localhost] => {
+    "msg": "R4={\"changed\": true, \"failed\": false} MODE=0440"
+}
+
+TASK [group host runas flags defaults] *****************************************
+changed: [localhost]
+
+TASK [read r2] *****************************************************************
+ok: [localhost]
+
+TASK [dump full] ***************************************************************
+ok: [localhost] => {
+    "msg": "R5={\"changed\": true, \"failed\": false} FILE=\"%ops web=(root)NOEXEC:SETENV: ALL\\n\""
+}
+
+TASK [absent existing] *********************************************************
+changed: [localhost]
+
+TASK [absent missing] **********************************************************
+ok: [localhost]
+
+TASK [dump absent] *************************************************************
+ok: [localhost] => {
+    "msg": "R6={\"changed\": true, \"failed\": false} R7={\"changed\": false, \"failed\": false}"
+}
+
+TASK [check mode create missing file no owner validation absent] ***************
+changed: [localhost]
+
+TASK [dump check create] *******************************************************
+ok: [localhost] => {
+    "msg": "C1={\"changed\": true, \"failed\": false}"
+}
+
+TASK [check mode create missing file validation detect] ************************
+[ERROR]: Task failed: Module failed: cannot access local variable 'owner' where it is not associated with a value
+Origin: <WORK>/playbook.yml:88:7
+
+86       debug: {msg: "C1={{ c1 | to_json }}"}
+87
+88     - name: check mode create missing file validation detect
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "cannot access local variable 'owner' where it is not associated with a value"}
+...ignoring
+
+TASK [dump check detect] *******************************************************
+ok: [localhost] => {
+    "msg": "C2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"cannot access local variable 'owner' where it is not associated with a value\"}"
+}
+
+TASK [check mode create valid new] *********************************************
+changed: [localhost]
+
+TASK [stat chk3] ***************************************************************
+ok: [localhost]
+
+TASK [dump check new] **********************************************************
+ok: [localhost] => {
+    "msg": "C3={\"changed\": true, \"failed\": false} EXISTS=False"
+}
+
+TASK [check mode update existing] **********************************************
+changed: [localhost]
+
+TASK [read r1 after check] *****************************************************
+ok: [localhost]
+
+TASK [dump check update] *******************************************************
+ok: [localhost] => {
+    "msg": "C4={\"changed\": true, \"failed\": false} FILE=\"alice ALL=NOPASSWD: /bin/ls, /bin/echo a,b\\n\""
+}
+
+TASK [check mode same existing] ************************************************
+ok: [localhost]
+
+TASK [dump check same] *********************************************************
+ok: [localhost] => {
+    "msg": "C5={\"changed\": false, \"failed\": false}"
+}
+
+TASK [missing name] ************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name
+Origin: <WORK>/playbook.yml:123:7
+
+121       debug: {msg: "C5={{ c5 | to_json }}"}
+122
+123     - name: missing name
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name"}
+...ignoring
+
+TASK [missing commands] ********************************************************
+[ERROR]: Task failed: Module failed: state is present but all of the following are missing: commands
+Origin: <WORK>/playbook.yml:127:7
+
+125       ignore_errors: true
+126       register: e1
+127     - name: missing commands
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "state is present but all of the following are missing: commands"}
+...ignoring
+
+TASK [null commands] ***********************************************************
+[ERROR]: Task failed: Module failed: can only join an iterable
+Origin: <WORK>/playbook.yml:131:7
+
+129       ignore_errors: true
+130       register: e2
+131     - name: null commands
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "can only join an iterable"}
+...ignoring
+
+TASK [bad state] ***************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: present, absent, got: bogus
+Origin: <WORK>/playbook.yml:135:7
+
+133       ignore_errors: true
+134       register: e3
+135     - name: bad state
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: present, absent, got: bogus"}
+...ignoring
+
+TASK [bad validation] **********************************************************
+[ERROR]: Task failed: Module failed: value of validation must be one of: absent, detect, required, got: bogus
+Origin: <WORK>/playbook.yml:139:7
+
+137       ignore_errors: true
+138       register: e4
+139     - name: bad validation
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of validation must be one of: absent, detect, required, got: bogus"}
+...ignoring
+
+TASK [bad noexec] **************************************************************
+[ERROR]: Task failed: Module failed: argument 'noexec' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:143:7
+
+141       ignore_errors: true
+142       register: e5
+143     - name: bad noexec
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'noexec' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [bad setenv int] **********************************************************
+[ERROR]: Task failed: Module failed: argument 'setenv' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:147:7
+
+145       ignore_errors: true
+146       register: e6
+147     - name: bad setenv int
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'setenv' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [null nopassword] *********************************************************
+[ERROR]: Task failed: Module failed: argument 'nopassword' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:151:7
+
+149       ignore_errors: true
+150       register: e7
+151     - name: null nopassword
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'nopassword' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [unsupported bogus] *******************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.sudoers) module: bogus. Supported parameters include: commands, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation.
+Origin: <WORK>/playbook.yml:155:7
+
+153       ignore_errors: true
+154       register: e8
+155     - name: unsupported bogus
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.sudoers) module: bogus. Supported parameters include: commands, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation."}
+...ignoring
+
+TASK [unsupported defaults] ****************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.sudoers) module: defaults. Supported parameters include: commands, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation.
+Origin: <WORK>/playbook.yml:159:7
+
+157       ignore_errors: true
+158       register: e9
+159     - name: unsupported defaults
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.sudoers) module: defaults. Supported parameters include: commands, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation."}
+...ignoring
+
+TASK [user and group] **********************************************************
+[ERROR]: Task failed: Module failed: parameters are mutually exclusive: user|group
+Origin: <WORK>/playbook.yml:163:7
+
+161       ignore_errors: true
+162       register: e10
+163     - name: user and group
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "parameters are mutually exclusive: user|group"}
+...ignoring
+
+TASK [no owner] ****************************************************************
+[ERROR]: Task failed: Module failed: cannot access local variable 'owner' where it is not associated with a value
+Origin: <WORK>/playbook.yml:167:7
+
+165       ignore_errors: true
+166       register: e11
+167     - name: no owner
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "cannot access local variable 'owner' where it is not associated with a value"}
+...ignoring
+
+TASK [null user only] **********************************************************
+[ERROR]: Task failed: Module failed: cannot access local variable 'owner' where it is not associated with a value
+Origin: <WORK>/playbook.yml:171:7
+
+169       ignore_errors: true
+170       register: e12
+171     - name: null user only
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "cannot access local variable 'owner' where it is not associated with a value"}
+...ignoring
+
+TASK [commands dict] ***********************************************************
+[ERROR]: Task failed: Module failed: argument 'commands' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:175:7
+
+173       ignore_errors: true
+174       register: e13
+175     - name: commands dict
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'commands' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [commands int] ************************************************************
+changed: [localhost]
+
+TASK [commands bool] ***********************************************************
+[ERROR]: Task failed: Module failed: [Errno 13] Permission denied: '<WORK>/sudoers/x'
+Origin: <WORK>/playbook.yml:183:7
+
+181       ignore_errors: true
+182       register: e15
+183     - name: commands bool
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 13] Permission denied: '<WORK>/sudoers/x'"}
+...ignoring
+
+TASK [commands json-looking string] ********************************************
+[ERROR]: Task failed: Module failed: [Errno 13] Permission denied: '<WORK>/sudoers/x'
+Origin: <WORK>/playbook.yml:187:7
+
+185       ignore_errors: true
+186       register: e16
+187     - name: commands json-looking string
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 13] Permission denied: '<WORK>/sudoers/x'"}
+...ignoring
+
+TASK [dump failures 1] *********************************************************
+ok: [localhost] => {
+    "msg": "E1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: name\"} E2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"state is present but all of the following are missing: commands\"} E3={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"can only join an iterable\"} E4={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: present, absent, got: bogus\"} E5={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of validation must be one of: absent, detect, required, got: bogus\"} E6={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'noexec' is of type str and we were unable to convert to bool: The value 'bogus' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"} E7={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'setenv' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"} E8={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'nopassword' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
+}
+
+TASK [dump failures 2] *********************************************************
+ok: [localhost] => {
+    "msg": "E9={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (community.general.sudoers) module: bogus. Supported parameters include: commands, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation.\"} E10={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (community.general.sudoers) module: defaults. Supported parameters include: commands, group, host, name, noexec, nopassword, runas, setenv, state, sudoers_path, user, validation.\"} E11={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"parameters are mutually exclusive: user|group\"} E12={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"cannot access local variable 'owner' where it is not associated with a value\"} E13={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"cannot access local variable 'owner' where it is not associated with a value\"}"
+}
+
+TASK [dump failures 3] *********************************************************
+ok: [localhost] => {
+    "msg": "E14={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'commands' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list\"} E15={\"changed\": true, \"failed\": false} E16={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 13] Permission denied: '<WORK>/sudoers/x'\"} E17={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 13] Permission denied: '<WORK>/sudoers/x'\"}"
+}
+
+TASK [missing sudoers_path] ****************************************************
+[ERROR]: Task failed: Module failed: [Errno 2] No such file or directory: '<WORK>/sudoers/nope/x'
+Origin: <WORK>/playbook.yml:198:7
+
+196       debug: {msg: "E14={{ e14 | to_json }} E15={{ e15 | to_json }} E16={{ e16 | to_json }} E17={{ e17 | to_json ...
+197
+198     - name: missing sudoers_path
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 2] No such file or directory: '<WORK>/sudoers/nope/x'"}
+...ignoring
+
+TASK [name is existing directory] **********************************************
+changed: [localhost]
+
+TASK [write onto directory] ****************************************************
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/sudoers/adir'
+Origin: <WORK>/playbook.yml:204:7
+
+202     - name: name is existing directory
+203       ansible.builtin.file: {path: "{{ sp }}/adir", state: directory}
+204     - name: write onto directory
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 21] Is a directory: '<WORK>/sudoers/adir'"}
+...ignoring
+
+TASK [absolute name] ***********************************************************
+changed: [localhost]
+
+TASK [stat absrule] ************************************************************
+ok: [localhost]
+
+TASK [dump path failures] ******************************************************
+ok: [localhost] => {
+    "msg": "F1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 2] No such file or directory: '<WORK>/sudoers/nope/x'\"} F2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 21] Is a directory: '<WORK>/sudoers/adir'\"} F3={\"changed\": true, \"failed\": false} ABSEXISTS=True"
+}
+
+TASK [fake visudo success] *****************************************************
+changed: [localhost]
+
+TASK [fake visudo failure] *****************************************************
+[ERROR]: Task failed: Module failed: Failed to validate sudoers rule:
+FAKEVISUDO-OUT:forbidden ALL=NOPASSWD: ALL
+
+Origin: <WORK>/playbook.yml:222:7
+
+220       environment: {PATH: "{{ root }}/fakebin:/usr/bin:/bin"}
+221       register: v1
+222     - name: fake visudo failure
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to validate sudoers rule:\nFAKEVISUDO-OUT:forbidden ALL=NOPASSWD: ALL\n", "stderr": "FAKEVISUDO-ERR line\n", "stderr_lines": ["FAKEVISUDO-ERR line"], "stdout": "FAKEVISUDO-OUT:forbidden ALL=NOPASSWD: ALL\n", "stdout_lines": ["FAKEVISUDO-OUT:forbidden ALL=NOPASSWD: ALL"]}
+...ignoring
+
+TASK [dump validation] *********************************************************
+ok: [localhost] => {
+    "msg": "V1={\"changed\": true, \"failed\": false} V2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to validate sudoers rule:\\nFAKEVISUDO-OUT:forbidden ALL=NOPASSWD: ALL\\n\", \"stdout\": \"FAKEVISUDO-OUT:forbidden ALL=NOPASSWD: ALL\\n\", \"stderr\": \"FAKEVISUDO-ERR line\\n\", \"stdout_lines\": [\"FAKEVISUDO-OUT:forbidden ALL=NOPASSWD: ALL\"], \"stderr_lines\": [\"FAKEVISUDO-ERR line\"]}"
+}
+
+TASK [invalid visudo real content] *********************************************
+[ERROR]: Task failed: Module failed: Failed to validate sudoers rule:
+stdin:1:4: syntax error
+bad
+   ^
+
+Origin: <WORK>/playbook.yml:230:7
+
+228       debug: {msg: "V1={{ v1 | to_json }} V2={{ v2 | to_json }}"}
+229
+230     - name: invalid visudo real content
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to validate sudoers rule:\nstdin:1:4: syntax error\nbad\n   ^\n", "stderr": "stdin:1:4: syntax error\nbad\n   ^\n", "stderr_lines": ["stdin:1:4: syntax error", "bad", "   ^"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump real invalid] *******************************************************
+ok: [localhost] => {
+    "msg": "V3={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to validate sudoers rule:\\nstdin:1:4: syntax error\\nbad\\n   ^\\n\", \"stdout\": \"\", \"stderr\": \"stdin:1:4: syntax error\\nbad\\n   ^\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"stdin:1:4: syntax error\", \"bad\", \"   ^\"]}"
+}
+
+TASK [empty name] **************************************************************
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/sudoers/'
+Origin: <WORK>/playbook.yml:237:7
+
+235       debug: {msg: "V3={{ v3 | to_json }}"}
+236
+237     - name: empty name
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 21] Is a directory: '<WORK>/sudoers/'"}
+...ignoring
+
+TASK [null name] ***************************************************************
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/sudoers/'
+Origin: <WORK>/playbook.yml:241:7
+
+239       ignore_errors: true
+240       register: w1
+241     - name: null name
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 21] Is a directory: '<WORK>/sudoers/'"}
+...ignoring
+
+TASK [dump names] **************************************************************
+ok: [localhost] => {
+    "msg": "W1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 21] Is a directory: '<WORK>/sudoers/'\"} W2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 21] Is a directory: '<WORK>/sudoers/'\"}"
+}
+
+TASK [user empty string unbound] ***********************************************
+[ERROR]: Task failed: Module failed: cannot access local variable 'owner' where it is not associated with a value
+Origin: <WORK>/playbook.yml:248:7
+
+246       debug: {msg: "W1={{ w1 | to_json }} W2={{ w2 | to_json }}"}
+247
+248     - name: user empty string unbound
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "cannot access local variable 'owner' where it is not associated with a value"}
+...ignoring
+
+TASK [runas null omits runas] **************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [runas empty renders parens] **********************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [host null becomes empty] *************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Z1={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"cannot access local variable 'owner' where it is not associated with a value\"} Z2={\"changed\": true, \"failed\": false} FZ2=\"alice ALL=NOPASSWD: ALL\\n\" Z3={\"changed\": true, \"failed\": false} FZ3=\"alice ALL=()NOPASSWD: ALL\\n\" Z4={\"changed\": true, \"failed\": false} FZ4=\"alice =NOPASSWD: ALL\\n\""
+}
+
+TASK [commands mixed native members] *******************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [commands scalar int content] *********************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [commands scalar bool content] ********************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [commands json-looking string content] ************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [commands templated list from var] ****************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [commands templated string from var] **************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Z5={\"changed\": true, \"failed\": false} FZ5=\"alice ALL=NOPASSWD: a, 1, True, \\n\" Z6={\"changed\": true, \"failed\": false} FZ6=\"alice ALL=NOPASSWD: 123\\n\" Z7={\"changed\": true, \"failed\": false} FZ7=\"alice ALL=NOPASSWD: True\\n\" Z8={\"changed\": true, \"failed\": false} FZ8=\"alice ALL=NOPASSWD: [\\\"a\\\", \\\"b\\\"]\\n\" Z9={\"changed\": true, \"failed\": false} FZ9=\"alice ALL=NOPASSWD: x,y, /bin/z\\n\" Z10={\"changed\": true, \"failed\": false} FZ10=\"alice ALL=NOPASSWD: [\\\"a\\\", \\\"b\\\"]\\n\""
+}
+
+TASK [read invalid utf8 file] **************************************************
+[ERROR]: Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 6: invalid start byte
+Origin: <WORK>/playbook.yml:305:7
+
+303     - debug: {msg: "Z5={{ z5 | to_json }} FZ5={{ (fz5.content | b64decode) | to_json }} Z6={{ z6 | to_json }} FZ6...
+304
+305     - name: read invalid utf8 file
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "'utf-8' codec can't decode byte 0xff in position 6: invalid start byte"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Z11={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"'utf-8' codec can't decode byte 0xff in position 6: invalid start byte\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=90   changed=23   unreachable=0    failed=0    skipped=0    rescued=0    ignored=26  
+

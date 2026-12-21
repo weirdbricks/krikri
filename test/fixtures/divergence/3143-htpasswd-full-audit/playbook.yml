@@ -1,0 +1,420 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pw: "{{ playbook_dir }}/pw"
+  tasks:
+    - name: create default scheme
+      community.general.htpasswd: {path: "{{ pw }}/create", name: johndoe, password: supersecure}
+      register: a1
+    - name: read create
+      ansible.builtin.slurp: {src: "{{ pw }}/create"}
+      register: fa1
+    - debug: {msg: "A1={{ a1 | to_json }} KEYS={{ a1.keys() | list }} C={{ (fa1.content | b64decode).split(':')[0] }}:{{ (fa1.content | b64decode).split(':')[1][:5] }}"}
+
+    - name: create again
+      community.general.htpasswd: {path: "{{ pw }}/create", name: johndoe, password: supersecure}
+      register: a2
+    - debug: {msg: "A2={{ a2 | to_json }}"}
+
+    - name: create plaintext exact
+      community.general.htpasswd: {path: "{{ pw }}/plainnew", name: alice, password: secret, hash_scheme: plaintext}
+      register: b1
+    - slurp: {src: "{{ pw }}/plainnew"}
+      register: fb1
+    - debug: {msg: "B1={{ b1 | to_json }} FILE={{ (fb1.content | b64decode) | to_json }}"}
+
+    - name: plaintext idempotent
+      community.general.htpasswd: {path: "{{ pw }}/plainnew", name: alice, password: secret, hash_scheme: plaintext}
+      register: b2
+    - debug: {msg: "B2={{ b2 | to_json }}"}
+
+    - name: plaintext update
+      community.general.htpasswd: {path: "{{ pw }}/plainnew", name: alice, password: changed, hash_scheme: plaintext}
+      register: b3
+    - slurp: {src: "{{ pw }}/plainnew"}
+      register: fb3
+    - debug: {msg: "B3={{ b3 | to_json }} FILE={{ (fb3.content | b64decode) | to_json }}"}
+
+    - name: plaintext remove
+      community.general.htpasswd: {path: "{{ pw }}/plainnew", name: alice, state: absent}
+      register: b4
+    - slurp: {src: "{{ pw }}/plainnew"}
+      register: fb4
+    - debug: {msg: "B4={{ b4 | to_json }} FILE={{ (fb4.content | b64decode) | to_json }}"}
+
+    - name: absent missing path
+      community.general.htpasswd: {path: "{{ pw }}/nofile", name: ghost, state: absent}
+      register: b5
+    - debug: {msg: "B5={{ b5 | to_json }} KEYS={{ b5.keys() | list }}"}
+
+    - name: absent user not in existing file
+      community.general.htpasswd: {path: "{{ pw }}/known", name: ghost, state: absent}
+      register: b6
+    - debug: {msg: "B6={{ b6 | to_json }}"}
+
+    - name: absent existing user
+      community.general.htpasswd: {path: "{{ pw }}/known", name: alice, state: absent}
+      register: b7
+    - slurp: {src: "{{ pw }}/known"}
+      register: fb7
+    - debug: {msg: "B7={{ b7 | to_json }} FILE={{ (fb7.content | b64decode) | to_json }}"}
+
+    - name: check mode new file
+      community.general.htpasswd: {path: "{{ pw }}/sub/newfile", name: alice, password: pw2}
+      check_mode: true
+      register: c1
+    - stat: {path: "{{ pw }}/sub"}
+      register: sc1
+    - debug: {msg: "C1={{ c1 | to_json }} DIR={{ sc1.stat.exists }}"}
+
+    - name: create with missing parent
+      community.general.htpasswd: {path: "{{ pw }}/sub/deep/newfile", name: alice, password: pw2, hash_scheme: plaintext}
+      register: c2
+    - slurp: {src: "{{ pw }}/sub/deep/newfile"}
+      register: fc2
+    - debug: {msg: "C2={{ c2 | to_json }} FILE={{ (fc2.content | b64decode) | to_json }}"}
+
+    - name: bare relative path
+      community.general.htpasswd: {path: relfile, name: alice, password: pw2}
+      ignore_errors: true
+      register: c3
+    - debug: {msg: "C3={{ c3 | to_json }}"}
+
+    - name: create false missing
+      community.general.htpasswd: {path: "{{ pw }}/missing-create-false", name: alice, password: pw2, create: false}
+      ignore_errors: true
+      register: c4
+    - debug: {msg: "C4={{ c4 | to_json }}"}
+
+    - name: directory path present
+      community.general.htpasswd: {path: "{{ pw }}/dirpath", name: alice, password: pw2}
+      ignore_errors: true
+      register: c5
+    - name: directory path absent
+      community.general.htpasswd: {path: "{{ pw }}/dirpath", name: alice, state: absent}
+      ignore_errors: true
+      register: c6
+    - debug: {msg: "C5={{ c5 | to_json }} C6={{ c6 | to_json }}"}
+
+    - name: malformed line present
+      community.general.htpasswd: {path: "{{ pw }}/malformed1", name: alice, password: pw2}
+      ignore_errors: true
+      register: d1
+    - name: malformed line absent
+      community.general.htpasswd: {path: "{{ pw }}/malformed1", name: alice, state: absent}
+      ignore_errors: true
+      register: d2
+    - name: extra colon present
+      community.general.htpasswd: {path: "{{ pw }}/malformed2", name: alice, password: pw2}
+      ignore_errors: true
+      register: d3
+    - debug: {msg: "D1={{ d1 | to_json }} D2={{ d2 | to_json }} D3={{ d3 | to_json }}"}
+
+    - name: blank lines present idempotent
+      community.general.htpasswd: {path: "{{ pw }}/blank", name: bob, password: secret, hash_scheme: ldap_sha1}
+      register: e1
+    - slurp: {src: "{{ pw }}/blank"}
+      register: fe1
+    - debug: {msg: "E1={{ e1 | to_json }} FILE={{ (fe1.content | b64decode) | to_json }}"}
+
+    - name: blank lines check mode present
+      community.general.htpasswd: {path: "{{ pw }}/blank", name: bob, password: secret, hash_scheme: ldap_sha1}
+      check_mode: true
+      register: e2
+    - slurp: {src: "{{ pw }}/blank"}
+      register: fe2
+    - debug: {msg: "E2={{ e2 | to_json }} FILE={{ (fe2.content | b64decode) | to_json }}"}
+
+    - name: blank lines check mode absent
+      community.general.htpasswd: {path: "{{ pw }}/blank", name: bob, state: absent}
+      check_mode: true
+      register: e3
+    - debug: {msg: "E3={{ e3 | to_json }}"}
+
+    - name: comments add user
+      community.general.htpasswd: {path: "{{ pw }}/comments", name: carol, password: pw2, hash_scheme: plaintext}
+      register: f1
+    - slurp: {src: "{{ pw }}/comments"}
+      register: ff1
+    - debug: {msg: "F1={{ f1 | to_json }} FILE={{ (ff1.content | b64decode) | to_json }}"}
+
+    - name: comments update leading-space user not matched
+      community.general.htpasswd: {path: "{{ pw }}/comments", name: alice, password: new, hash_scheme: plaintext}
+      register: f2
+    - slurp: {src: "{{ pw }}/comments"}
+      register: ff2
+    - debug: {msg: "F2={{ f2 | to_json }} FILE={{ (ff2.content | b64decode) | to_json }}"}
+
+    - name: duplicate remove first
+      community.general.htpasswd: {path: "{{ pw }}/dup", name: alice, state: absent}
+      register: f3
+    - slurp: {src: "{{ pw }}/dup"}
+      register: ff3
+    - debug: {msg: "F3={{ f3 | to_json }} FILE={{ (ff3.content | b64decode) | to_json }}"}
+
+    - name: crlf update write normalizes
+      community.general.htpasswd: {path: "{{ pw }}/crlf", name: alice, password: new, hash_scheme: plaintext}
+      register: f4
+    - slurp: {src: "{{ pw }}/crlf"}
+      register: ff4
+    - debug: {msg: "F4={{ f4 | to_json }} FILE={{ (ff4.content | b64decode) | to_json }}"}
+
+    - name: plaintext fixed existing idempotent
+      community.general.htpasswd: {path: "{{ pw }}/plainidem", name: alice, password: secret, hash_scheme: plaintext}
+      register: g1
+    - debug: {msg: "G1={{ g1 | to_json }}"}
+
+    - name: ldap sha1 fixed existing idempotent
+      community.general.htpasswd: {path: "{{ pw }}/plainidem", name: bob, password: secret, hash_scheme: ldap_sha1}
+      register: g2
+    - debug: {msg: "G2={{ g2 | to_json }}"}
+
+    - name: apr fixed existing idempotent
+      community.general.htpasswd: {path: "{{ pw }}/apr", name: alice, password: secret}
+      register: g3
+    - name: md5 fixed existing idempotent
+      community.general.htpasswd: {path: "{{ pw }}/md5", name: alice, password: secret, hash_scheme: md5_crypt}
+      register: g4
+    - name: sha256 fixed existing idempotent
+      community.general.htpasswd: {path: "{{ pw }}/sha256", name: alice, password: secret, hash_scheme: sha256_crypt}
+      register: g5
+    - name: sha512 fixed existing idempotent
+      community.general.htpasswd: {path: "{{ pw }}/sha512", name: alice, password: secret, hash_scheme: sha512_crypt}
+      register: g6
+    - name: des fixed existing idempotent
+      community.general.htpasswd: {path: "{{ pw }}/des", name: alice, password: secret, hash_scheme: des_crypt}
+      register: g7
+    - debug: {msg: "G3={{ g3 | to_json }} G4={{ g4 | to_json }} G5={{ g5 | to_json }} G6={{ g6 | to_json }} G7={{ g7 | to_json }}"}
+
+    - name: malformed hash apr verify
+      community.general.htpasswd: {path: "{{ pw }}/badhash1", name: alice, password: secret}
+      ignore_errors: true
+      register: h1
+    - name: malformed hash bcrypt verify
+      community.general.htpasswd: {path: "{{ pw }}/badhash2", name: alice, password: secret}
+      ignore_errors: true
+      register: h2
+    - debug: {msg: "H1={{ h1 | to_json }} H2={{ h2 | to_json }}"}
+
+    - name: alias path dest warning
+      community.general.htpasswd: {path: "{{ pw }}/alias", dest: "{{ pw }}/alias-dest", name: alice, password: pw2, hash_scheme: plaintext}
+      register: i1
+    - stat: {path: "{{ pw }}/alias"}
+      register: si1
+    - slurp: {src: "{{ pw }}/alias-dest"}
+      register: fi1
+    - debug: {msg: "I1={{ i1 | to_json }} ALIAS={{ si1.stat.exists }} FILE={{ (fi1.content | b64decode) | to_json }}"}
+
+    - name: alias dest only
+      community.general.htpasswd: {dest: "{{ pw }}/destonly", username: alice, password: pw2, hash_scheme: plaintext}
+      register: i2
+    - slurp: {src: "{{ pw }}/destonly"}
+      register: fi2
+    - debug: {msg: "I2={{ i2 | to_json }} FILE={{ (fi2.content | b64decode) | to_json }}"}
+
+    - name: alias crypt scheme warning and alias wins
+      community.general.htpasswd: {destfile: "{{ pw }}/alias-scheme", name: alice, password: pw2, hash_scheme: plaintext, crypt_scheme: ldap_sha1}
+      register: i3
+    - slurp: {src: "{{ pw }}/alias-scheme"}
+      register: fi3
+    - debug: {msg: "I3={{ i3 | to_json }} FILE={{ (fi3.content | b64decode) | to_json }}"}
+
+    - name: unknown scheme present
+      community.general.htpasswd: {path: "{{ pw }}/unknown-scheme", name: alice, password: pw2, hash_scheme: nosuchscheme}
+      ignore_errors: true
+      register: j1
+    - name: unknown scheme absent
+      community.general.htpasswd: {path: "{{ pw }}/unknown-scheme", name: alice, state: absent, hash_scheme: nosuchscheme}
+      register: j2
+    - name: uppercase scheme
+      community.general.htpasswd: {path: "{{ pw }}/upper-scheme", name: alice, password: pw2, hash_scheme: APR_MD5_CRYPT}
+      ignore_errors: true
+      register: j3
+    - name: null scheme
+      community.general.htpasswd: {path: "{{ pw }}/null-scheme", name: alice, password: pw2, hash_scheme: null}
+      ignore_errors: true
+      register: j4
+    - debug: {msg: "J1={{ j1 | to_json }} J2={{ j2 | to_json }} J3={{ j3 | to_json }} J4={{ j4 | to_json }}"}
+
+    - name: unknown scheme missing create false order
+      community.general.htpasswd: {path: "{{ pw }}/no-such-2", name: alice, password: pw2, hash_scheme: nosuchscheme, create: false}
+      ignore_errors: true
+      register: k1
+    - name: check mode missing file no password
+      community.general.htpasswd: {path: "{{ pw }}/nopass-chk", name: alice}
+      check_mode: true
+      register: k2
+    - name: check mode existing missing user no password
+      community.general.htpasswd: {path: "{{ pw }}/plainidem", name: newuser}
+      check_mode: true
+      register: k3
+    - name: existing missing user no password non-check
+      community.general.htpasswd: {path: "{{ pw }}/plainidem", name: newuser}
+      ignore_errors: true
+      register: k4
+    - name: check mode existing user no password
+      community.general.htpasswd: {path: "{{ pw }}/plainidem", name: alice}
+      check_mode: true
+      ignore_errors: true
+      register: k5
+    - debug: {msg: "K1={{ k1 | to_json }} K2={{ k2 | to_json }} K3={{ k3 | to_json }} K4={{ k4 | to_json }} K5={{ k5 | to_json }}"}
+
+    - name: mode on create
+      community.general.htpasswd: {path: "{{ pw }}/modenew", name: alice, password: pw2, hash_scheme: plaintext, mode: "0600"}
+      register: l1
+    - stat: {path: "{{ pw }}/modenew"}
+      register: sl1
+    - debug: {msg: "L1={{ l1 | to_json }} MODE={{ sl1.stat.mode }}"}
+
+    - name: mode rerun same
+      community.general.htpasswd: {path: "{{ pw }}/modenew", name: alice, password: pw2, hash_scheme: plaintext, mode: "0600"}
+      register: l2
+    - debug: {msg: "L2={{ l2 | to_json }}"}
+
+    - name: mode rerun drift
+      community.general.htpasswd: {path: "{{ pw }}/modenew", name: alice, password: pw2, hash_scheme: plaintext, mode: "0640"}
+      register: l3
+    - stat: {path: "{{ pw }}/modenew"}
+      register: sl3
+    - debug: {msg: "L3={{ l3 | to_json }} MODE={{ sl3.stat.mode }}"}
+
+    - name: mode check mode drift
+      ansible.builtin.file: {path: "{{ pw }}/modenew", mode: "0644"}
+    - name: check mode drift mode 0600
+      community.general.htpasswd: {path: "{{ pw }}/modenew", name: alice, password: pw2, hash_scheme: plaintext, mode: "0600"}
+      check_mode: true
+      register: l4
+    - stat: {path: "{{ pw }}/modenew"}
+      register: sl4
+    - debug: {msg: "L4={{ l4 | to_json }} MODE={{ sl4.stat.mode }}"}
+
+    - name: check mode missing file with mode
+      community.general.htpasswd: {path: "{{ pw }}/chk-missing-mode", name: alice, password: pw2, hash_scheme: plaintext, mode: "0600"}
+      check_mode: true
+      register: l5
+    - debug: {msg: "L5={{ l5 | to_json }}"}
+
+    - name: invalid username colon
+      community.general.htpasswd: {path: "{{ pw }}/badname", name: "a:b", password: pw2, hash_scheme: plaintext}
+      ignore_errors: true
+      register: n1
+    - name: invalid username newline
+      community.general.htpasswd: {path: "{{ pw }}/badname2", name: "a\nb", password: pw2, hash_scheme: plaintext}
+      ignore_errors: true
+      register: n2
+    - debug: {msg: "N1={{ n1 | to_json }} N2={{ n2 | to_json }}"}
+
+    - name: missing required path name
+      community.general.htpasswd: {name: alice}
+      ignore_errors: true
+      register: o1
+    - name: unsupported param
+      community.general.htpasswd: {path: "{{ pw }}/x", name: alice, bogus: 1}
+      ignore_errors: true
+      register: o2
+    - name: bogus state
+      community.general.htpasswd: {path: "{{ pw }}/x", name: alice, state: bogus}
+      ignore_errors: true
+      register: o3
+    - name: bogus create bool
+      community.general.htpasswd: {path: "{{ pw }}/x", name: alice, create: bogus}
+      ignore_errors: true
+      register: o4
+    - debug: {msg: "O1={{ o1 | to_json }} O2={{ o2 | to_json }} O3={{ o3 | to_json }} O4={{ o4 | to_json }}"}
+
+    - name: path tilde and env expansion
+      community.general.htpasswd: {path: "~/tildeht", name: alice, password: pw2, hash_scheme: plaintext}
+      register: p1
+    - stat: {path: "~/tildeht"}
+      register: sp1
+    - debug: {msg: "P1={{ p1 | to_json }} EXISTS={{ sp1.stat.exists }} MSG={{ p1.msg }}"}
+
+    - name: fresh blank check present existing user
+      community.general.htpasswd: {path: "{{ pw }}/blankchk1", name: bob, password: secret, hash_scheme: ldap_sha1}
+      check_mode: true
+      register: q1
+    - slurp: {src: "{{ pw }}/blankchk1"}
+      register: fq1
+    - name: fresh blank check present new user
+      community.general.htpasswd: {path: "{{ pw }}/blankchk2", name: bob, password: secret, hash_scheme: plaintext}
+      check_mode: true
+      register: q2
+    - slurp: {src: "{{ pw }}/blankchk2"}
+      register: fq2
+    - name: fresh blank check absent existing user
+      community.general.htpasswd: {path: "{{ pw }}/blankchk3", name: bob, state: absent}
+      check_mode: true
+      register: q3
+    - slurp: {src: "{{ pw }}/blankchk3"}
+      register: fq3
+    - name: fresh blank absent strips and removes
+      community.general.htpasswd: {path: "{{ pw }}/blankabs", name: alice, state: absent}
+      register: q4
+    - slurp: {src: "{{ pw }}/blankabs"}
+      register: fq4
+    - debug: {msg: "Q1={{ q1 | to_json }} FQ1={{ (fq1.content | b64decode) | to_json }} Q2={{ q2 | to_json }} FQ2={{ (fq2.content | b64decode) | to_json }} Q3={{ q3 | to_json }} FQ3={{ (fq3.content | b64decode) | to_json }} Q4={{ q4 | to_json }} FQ4={{ (fq4.content | b64decode) | to_json }}"}
+
+    - name: invalid utf8 present
+      community.general.htpasswd: {path: "{{ pw }}/badutf", name: bob, password: secret}
+      ignore_errors: true
+      register: q5
+    - name: invalid utf8 absent
+      community.general.htpasswd: {path: "{{ pw }}/badutf", name: bob, state: absent}
+      ignore_errors: true
+      register: q6
+    - debug: {msg: "Q5={{ q5 | to_json }} Q6={{ q6 | to_json }}"}
+
+    - name: no_log masking on failure
+      community.general.htpasswd: {path: "{{ pw }}/secret-file", name: bob, password: secret, create: false}
+      ignore_errors: true
+      register: q7
+    - debug: {msg: "Q7={{ q7 | to_json }}"}
+
+    - name: bcrypt create
+      community.general.htpasswd: {path: "{{ pw }}/bcryptnew", name: bob, password: pw2, hash_scheme: bcrypt}
+      register: q8
+    - name: bcrypt rerun
+      community.general.htpasswd: {path: "{{ pw }}/bcryptnew", name: bob, password: pw2, hash_scheme: bcrypt}
+      register: q9
+    - debug: {msg: "Q8={{ q8 | to_json }} Q9={{ q9 | to_json }}"}
+
+    - name: null attrs skipped
+      community.general.htpasswd: {path: "{{ pw }}/nullattrs", name: bob, password: pw2, hash_scheme: plaintext, mode: null, owner: null, group: null}
+      register: q10
+    - debug: {msg: "Q10={{ q10 | to_json }}"}
+
+    - name: symbolic mode create
+      community.general.htpasswd: {path: "{{ pw }}/symmode", name: bob, password: pw2, hash_scheme: plaintext, mode: "u=rw,g=r"}
+      register: q11
+    - stat: {path: "{{ pw }}/symmode"}
+      register: sq11
+    - debug: {msg: "Q11={{ q11 | to_json }} MODE={{ sq11.stat.mode }}"}
+
+    - name: env expansion path
+      community.general.htpasswd: {path: "$PWDIR/envfile", name: bob, password: pw2, hash_scheme: plaintext}
+      environment: {PWDIR: "{{ pw }}"}
+      register: q12
+    - stat: {path: "{{ pw }}/envfile"}
+      register: sq12
+    - debug: {msg: "Q12={{ q12 | to_json }} EXISTS={{ sq12.stat.exists }}"}
+
+    - name: absent missing path with mode no attrs applied
+      community.general.htpasswd: {path: "{{ pw }}/never-there", name: bob, state: absent, mode: "0600"}
+      register: q13
+    - debug: {msg: "Q13={{ q13 | to_json }}"}
+
+    - name: check mode missing with attributes
+      community.general.htpasswd: {path: "{{ pw }}/chk-attr-missing", name: bob, password: pw2, hash_scheme: plaintext, attributes: "i"}
+      check_mode: true
+      register: q14
+    - debug: {msg: "Q14={{ q14 | to_json }}"}
+
+    - name: short password collision plaintext
+      community.general.htpasswd: {path: "{{ pw }}/shortpw", name: bob, password: pw, hash_scheme: plaintext}
+      register: q15
+    - name: short password collision rerun
+      community.general.htpasswd: {path: "{{ pw }}/shortpw", name: bob, password: pw, hash_scheme: plaintext}
+      ignore_errors: true
+      register: q16
+    - debug: {msg: "Q15={{ q15 | to_json }} Q16={{ q16 | to_json }}"}
