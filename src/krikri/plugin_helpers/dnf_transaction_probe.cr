@@ -260,6 +260,8 @@ module Krikri
                     for repo in base.repos.get_matching(repo_pattern):
                         repo.enable()
             base.configure_plugins()
+            if cfg.get('update_cache'):
+                base.update_cache()
             base.fill_sack(load_system_repo='auto')
 
             add_security_filters = getattr(base, 'add_security_filters', None)
@@ -406,13 +408,6 @@ module Krikri
       # which keeps the caller's historical results [] shape.
       def dnf_transaction_probe_results(names : Array(String)) : Array(String)
         return [] of String unless transaction_probe_dnf4?
-        # `update_cache`'s metadata refresh (dnf.py _setup_base's
-        # base.update_cache() before fill_sack) is the one request knob
-        # this replay does not model - resolving from a stale cache can
-        # name a different transaction than the module's own, so keep
-        # the historical results [] shape rather than answer with a
-        # guess (issue #1038's gate).
-        return [] of String if true?(@params["update_cache"]?)
         config = dnf_transaction_probe_config(names)
         run_dnf_transaction_probe(config) || [] of String
       end
@@ -479,10 +474,8 @@ module Krikri
       def dnf_removal_transaction(names : Array(String)) : Array(String)?
         return nil unless transaction_probe_dnf4?
         # --downloadonly/download_only resolves a download-only plan this
-        # replay does not model, and update_cache resolves from a stale
-        # cache here (same gate as #dnf_transaction_probe_results).
+        # replay does not model.
         return nil if true?(@params["download_only"]?)
-        return nil if true?(@params["update_cache"]?)
         config = dnf_transaction_probe_config(names)
         config["state"] = JSON::Any.new("absent")
         # An empty answer means the bindings loaded but the goal itself was

@@ -189,4 +189,20 @@ describe "yum/dnf absent keeps dependents ansible's solver keeps (issue 1794)" d
       calls.any? { |line| line.includes?(" remove ") }.must_equal(false)
     end
   end
+
+  it "replays the removal transaction when update_cache is set (issue 3161)" do
+    with_yum1794_shims("dailyjobs is needed by (installed) cronie-1.5.7-16.el9.x86_64",
+      {"results" => REPLACEMENT_PLAN}.to_json) do |env|
+      result = PluginSpecHelper.run("yum", {
+        "name"         => "cronie-anacron",
+        "state"        => "absent",
+        "update_cache" => "true",
+        "_environment" => env,
+      })
+
+      result["changed"].as_bool.must_equal(true)
+      result["results"].as_a.map(&.as_s).must_equal(REPLACEMENT_PLAN)
+      yum1794_log(env).includes?("python3").must_equal(true)
+    end
+  end
 end
