@@ -284,4 +284,33 @@ describe "Krikri::PluginHelpers::Pkey" do
       Krikri::PluginHelpers::Pkey.load_public("not a key").must_be_nil
     end
   end
+  describe "DSA generation and raw key reconstruction" do
+    it "generates a DSA key through the parameter-then-key route on OpenSSL 3" do
+      pkey = Krikri::PluginHelpers::Pkey.generate("DSA", 1024, 0)
+      pkey.wont_be_nil
+      info = Krikri::PluginHelpers::Pkey.info(pkey.not_nil!)
+      info.base_nid.must_equal(Krikri::PluginHelpers::Pkey::NID_DSA)
+      info.bits.must_equal(1024)
+      pem = String.new(Krikri::PluginHelpers::Pkey.serialize_pem(pkey.not_nil!, "DSA", "pkcs1", nil).not_nil!)
+      Krikri::PluginHelpers::Pkey.free_pkey(pkey.not_nil!)
+      pem.lines.first.must_equal("-----BEGIN " + "DSA PRIVATE KEY-----")
+    end
+
+    it "rebuilds a raw Ed25519 key and derives the same public DER" do
+      pkey = Krikri::PluginHelpers::Pkey.generate("Ed25519", 0, 0).not_nil!
+      der = Krikri::PluginHelpers::Pkey.pkcs8_der(pkey).not_nil!
+      public_der = Krikri::PluginHelpers::Pkey.public_der(pkey)
+      Krikri::PluginHelpers::Pkey.free_pkey(pkey)
+
+      raw = der[der.size - 32, 32]
+      reloaded = Krikri::PluginHelpers::Pkey.raw_private(raw, "Ed25519")
+      reloaded.wont_be_nil
+      Krikri::PluginHelpers::Pkey.public_der(reloaded.not_nil!).must_equal(public_der)
+      Krikri::PluginHelpers::Pkey.free_pkey(reloaded.not_nil!)
+    end
+
+    it "returns nil for raw bytes of an unsupported length" do
+      Krikri::PluginHelpers::Pkey.raw_private(Bytes.new(10), "Ed25519").must_be_nil
+    end
+  end
 end

@@ -1,0 +1,288 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Create directory-path fixture] *******************************************
+changed: [localhost]
+
+TASK [Decode fixed key material] ***********************************************
+changed: [localhost] => (item={'src': 'rsa_pkcs1.b64', 'dest': 'rsa.pkcs1.pem'})
+changed: [localhost] => (item={'src': 'dsa1024.b64', 'dest': 'dsa1024.pem'})
+changed: [localhost] => (item={'src': 'ec.b64', 'dest': 'ec.pem'})
+changed: [localhost] => (item={'src': 'ed25519.b64', 'dest': 'ed25519.pem'})
+changed: [localhost] => (item={'src': 'ed448.b64', 'dest': 'ed448.pem'})
+changed: [localhost] => (item={'src': 'x25519.b64', 'dest': 'x25519.pem'})
+changed: [localhost] => (item={'src': 'x448.b64', 'dest': 'x448.pem'})
+changed: [localhost] => (item={'src': 'rsa_enc.b64', 'dest': 'rsa.enc.pem'})
+changed: [localhost] => (item={'src': 'ed25519_raw.b64', 'dest': 'ed25519.raw'})
+
+TASK [RSA info with private data] **********************************************
+ok: [localhost]
+
+TASK [RSA info result] *********************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data', 'private_data'] JSON={\"changed\": false, \"failed\": false, \"can_load_key\": true, \"can_parse_key\": true, \"key_is_consistent\": null, \"public_key\": \"-----BEGIN PUBLIC KEY-----\\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv8lVUJ6Zwbz9OGga9ZZd\\nfa/u5x5QwChrlxTPwvobKqK9eL6sPkW2L3nFS2fhZXxsjw8kSTW8uYFECIDnLQXs\\nTjcKqKmK7AfU5RMcQLinoRRiLI6eNtPhQN4hk6NFjqw5r49o4cjZm5MRtUE+qJtD\\nkRPa+kAcmD+rT+Yebk5wEddBUSddHrL7ezQoVNeVl2f11rzrKVs7EuEGj8mGOW6u\\nnBlc/t6qxglQuqP0AGa8U8GTKL8A+fnu0zTZYklRtPgqcm9n0jmpxZUIbuB5InDb\\nOTpps8u5F/O1HDCJhMQQx2p/XXNZu4CZkGz6Mn+8IRngglajAaHPH5ErRHaLzF0N\\nOQIDAQAB\\n-----END PUBLIC KEY-----\\n\", \"public_key_fingerprints\": {\"sha384\": \"d8:c9:a7:de:66:cd:eb:69:06:89:27:df:8b:85:04:bc:39:de:11:83:f4:ae:1f:fa:3f:7f:c0:73:7a:fc:5f:ed:95:bc:13:3e:31:c7:10:37:c8:b4:47:0a:d8:83:e7:c1\", \"shake_128\": \"73:3f:78:8c:38:45:06:4d:0f:f4:c0:b1:27:d8:69:52:32:11:04:fb:64:09:46:bf:dc:4d:48:cd:4a:97:da:59\", \"sha256\": \"c8:12:2d:d9:86:f4:a4:27:16:1c:58:f7:0f:c2:88:14:68:3f:d8:b2:ea:68:18:e9:3c:b3:8c:27:e3:29:bd:d1\", \"sha224\": \"ba:e0:5a:e1:22:cf:f4:d6:86:54:06:e3:fb:ae:ec:78:c6:6a:f9:30:55:6b:9a:63:0a:2a:8d:cb\", \"sha3_224\": \"f0:9c:fc:a3:e8:ef:e1:d3:e7:39:92:58:11:9e:af:ac:2e:65:c3:5b:dd:be:bb:73:a2:b4:61:7f\", \"blake2s\": \"71:56:5c:c7:23:ad:77:61:b9:07:77:31:8f:0d:72:a7:ba:e6:2e:f9:36:a4:7a:ab:52:21:68:fe:fc:e3:d4:64\", \"md5\": \"e2:a6:36:c8:88:60:61:7e:9b:37:ed:52:4e:93:c3:f9\", \"sha3_256\": \"44:34:4e:7d:09:77:bc:ad:af:98:55:3d:85:b7:03:01:ad:51:85:3b:43:86:78:3a:66:10:0a:a1:e4:a7:0e:b1\", \"sha1\": \"c6:a6:6a:d1:4c:31:f3:04:b7:af:cd:3e:a2:7d:df:58:f6:a9:18:c7\", \"sha3_384\": \"af:16:81:13:65:4d:d4:89:d4:40:0e:04:3e:72:40:9b:19:3a:67:45:5e:9a:f7:4b:44:51:63:ae:9e:8c:af:03:44:bf:a1:45:d9:0e:56:7e:14:7f:6b:fa:a8:c2:d4:84\", \"blake2b\": \"5c:8b:09:8b:19:e4:45:74:44:02:97:53:00:bb:44:33:65:99:0d:e7:db:af:ba:21:fa:3b:09:bf:46:48:8c:8b:61:17:33:6e:06:a6:a5:30:ee:81:97:76:14:4a:39:c5:9c:ad:d9:aa:5a:4f:22:c7:d5:39:25:9e:f2:51:71:22\", \"shake_256\": \"b8:3d:fc:e1:2f:30:d6:bb:c6:1f:ed:e6:fd:6b:78:27:e9:83:38:b2:46:ec:f9:1b:97:bc:e8:95:50:09:a9:f0\", \"sha512\": \"92:1e:65:7f:b2:d6:bb:c6:f6:0e:96:f2:83:17:f9:8a:c6:00:9f:d5:b6:f8:47:af:80:cb:82:96:ff:ed:19:ea:68:63:ce:8c:48:4a:09:51:94:ec:83:20:0f:73:6e:79:a2:8e:99:99:27:3f:81:68:ef:1b:d4:8f:8e:0a:99:b5\", \"sha3_512\": \"2b:9e:0f:2a:21:dd:a3:ff:68:a9:8b:3b:b6:ee:82:df:58:bf:83:e3:50:1b:08:b9:2c:54:70:b4:7c:95:95:9f:df:1f:4d:bd:7d:a6:75:29:6f:ef:fc:7c:5f:e4:57:2f:02:15:65:d1:6d:6a:28:61:6b:10:6a:07:c1:f1:ed:17\"}, \"type\": \"RSA\", \"public_data\": {\"size\": 2048, \"modulus\": 24210797379975164301574731758750680262294282827498560200215292521328088755169904880476688453828714797477264199289130537672612262938237184423959222196874951324133138079858906778322577616470743554787308768216875022600462057217239821282080902153909785485634622574101263501713904524234948728826995382227788922852919617214140855724172358800012459207821146900005475364954189673141106904738088363698643933066718853723226293226836856011061523362230109978337880073485157221877043489232411545029571012014503913679033684829720554727039902911921165285152194521755442629567429441966895642396145456397946469716068084280702288071993, \"exponent\": 65537}, \"private_data\": {\"p\": 163393833298301392133211576218901132149405465792124518161396589337415866034870231280554959201417989651137728499833048549786263062370134974596938763297898624187498872116644031065500658827837882444351915185692606577756964258878009270302825872466244187971771447622759294498920743168585058834453962260907901842601, \"q\": 148174486706450595588980808019454132449175759811839525981541815953842457415478499498129053704898937443712794350339240143484096107575920513335481189666524519093861732178752528490863437059595699864434837388417583986232684745381544940672430567025408010470352072188799287207818347954363101485930712453726862450193, \"exponent\": 1580063273323867046300148382953850547276583219228295150775071074740763257655310426353187605521799010912308217318225162136548388316824201861991342115733231246200359311683728682335672288750590186105095869741666563636419141499844162390727684798282518138536170179856460726837787568674464883680732450740971232992904179335739076898450713612632067600411306837513535317576709691914525895497815331453267369173383876137607637164842629926440141189647419573100316670247070277033028062914631890683767797292216544716144581078227222467016896062450328337666341704611174064234353481122093565858998385645922565025466719610910883281873}}"
+}
+
+TASK [DSA info with private data] **********************************************
+ok: [localhost]
+
+TASK [DSA info result] *********************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data', 'private_data'] JSON={\"changed\": false, \"failed\": false, \"can_load_key\": true, \"can_parse_key\": true, \"key_is_consistent\": null, \"public_key\": \"-----BEGIN PUBLIC KEY-----\\nMIIBtzCCASsGByqGSM44BAEwggEeAoGBAPZm1g9XsDABefvWRMRqNGRX/p5dsaf4\\nrI9Asyb9Ot+4Gi5tRbqQQ4VngVo6bNnrxQ8hGy6MVyydrSiy0wonzNTFq2A9uOFj\\nL5qPgnZljUm/Zntp4zpsIXK9CZsHf548cPY03925zDsdrC7Pu/wS7gwXizxl8NKW\\ngLhs45ASLOZzAhUAvjM8mozWhEMZzzoxbWbG9KO4t38CgYBtb7Wq/aCoPhb1H1ew\\nZ6v/Gh6vtBOVV7K60ixcTq6Yzq+AH5epafVBJn17JG5N8w/hhdhUB6Y4LH+XAxrx\\nfBGnqr1sC+GpjqiC76Fnw99X6/G9JcB5NhtEVSDeGoFjysrTjdjXuLCwUcu/pVQ8\\nWC+Kq1lcPQk9RnoSLS51M1DqAgOBhQACgYEAn/XYnVbFbxRGKRQ8qB69Fs1jKXSK\\n20Rf2HpnMdu8+HtcFU2sIAxETnsmwB6tjgDAh28Hkkq4nX6B7nIHCQpjb1jVNugQ\\nHaYuFTg9I9+sgMah2WgiNubKgpI/YyrTZ7CNA7gzEVvU8E0XWlKXCDsyxFaTxL0g\\nCg2Qw4q3dO27Mjg=\\n-----END PUBLIC KEY-----\\n\", \"public_key_fingerprints\": {\"sha384\": \"a9:ec:86:d3:b2:58:b3:a1:0c:f3:b7:ba:49:0f:f0:84:8f:60:a8:e6:ce:39:9e:6b:8e:c3:79:3a:d8:2d:25:9c:6a:43:a0:cf:04:4e:1f:51:e7:8a:cc:52:be:3b:a1:de\", \"shake_128\": \"82:46:88:76:86:aa:f7:e5:64:9e:24:82:3c:e9:bb:d1:f2:5d:15:34:2c:cd:6d:96:23:05:73:40:ce:53:a4:e4\", \"sha256\": \"56:ce:d9:ce:8a:bb:0a:5b:db:a1:35:a4:ca:3d:1b:08:e3:b5:a0:d9:db:aa:13:3d:08:16:7a:e7:8e:c6:ec:59\", \"sha224\": \"19:21:b0:d9:d0:57:93:45:1f:9d:ad:45:93:da:ad:f7:2b:b7:4d:94:1f:2d:b4:01:be:b7:1a:1c\", \"sha3_224\": \"33:6d:3a:fd:9a:ae:81:05:6a:32:5b:35:a1:4f:a2:75:6b:07:63:ae:95:32:3e:dd:7a:c8:0f:2e\", \"blake2s\": \"8a:91:aa:e3:35:30:85:88:79:c3:34:04:20:f7:52:ff:9e:f6:b3:cc:03:cc:a1:be:9d:f2:50:99:e6:8b:66:cf\", \"md5\": \"c7:35:1d:ba:68:3e:a8:94:82:3a:4f:00:cf:e4:e3:5b\", \"sha3_256\": \"62:18:7d:8c:10:7e:15:f4:7e:58:b6:df:5a:72:79:36:d9:3a:81:b9:cd:84:3b:7b:a9:5a:c1:52:d9:40:41:c5\", \"sha1\": \"c5:b9:82:f2:58:30:5a:39:9d:75:49:3f:54:98:0f:1d:6e:5b:17:e7\", \"sha3_384\": \"34:71:d6:8e:7c:6d:ce:60:1f:76:fb:c8:54:c7:39:cb:2f:f6:d3:bc:ba:28:7b:c8:5b:eb:8b:44:58:d4:f8:9b:c8:28:c0:6a:6e:e1:33:e4:a7:2b:08:59:21:fb:2b:79\", \"blake2b\": \"f1:12:0a:8d:1a:14:b3:61:ea:76:57:cd:e6:f0:75:69:c7:f8:b4:55:11:9b:68:17:9c:37:b6:33:1f:ad:df:95:ca:1f:58:df:23:a0:e6:e4:71:b4:7d:d5:ec:1c:7b:3e:f7:76:e8:99:d3:eb:66:29:c6:94:af:79:2e:aa:ec:ed\", \"shake_256\": \"07:e6:5b:98:f9:89:14:0e:da:b9:70:c3:2c:cb:a2:c9:2a:d4:c0:07:42:41:c5:5d:99:1a:a1:5a:8c:75:3e:9b\", \"sha512\": \"ba:98:69:1f:84:f8:06:f0:38:bc:16:c0:d2:34:51:10:73:7b:93:ef:99:84:b0:72:cd:0c:0d:6b:de:ad:36:fa:e1:96:f0:12:ac:46:da:cd:5c:58:a2:89:2f:20:cd:3d:ea:99:37:14:53:01:67:43:25:b0:84:b1:62:5a:73:d2\", \"sha3_512\": \"31:3a:16:cb:d8:9c:d2:11:2e:c5:b5:7f:ec:78:c1:e4:38:f8:2a:0b:b1:71:10:1c:0b:35:85:7a:fa:62:01:fb:8d:06:bb:08:fd:7f:e9:b8:a6:ca:f1:49:02:f1:74:a5:3b:ea:f5:67:4f:67:34:c4:20:bf:df:ff:0c:29:b5:a3\"}, \"type\": \"DSA\", \"public_data\": {\"size\": 1024, \"p\": 173029160676277559727186154586321481946750289103349853305253269451560089769047977899134904114879650435206185013046820031602172300623373578076476581166111168412136865162758125487971308504149625644263808792034062074113475879572948315640587734584949328528918515805623740675244770237096107359781331821771596031603, \"q\": 1085850863789500736355794722701649688958294603647, \"g\": 76848829481161359980003773039856078520372564849397755141158617358366680731016152463954768959719657442418987100865636189205404668123386148251971598855296503918593371755264675264084378219719828727105910147240161295301963373855822115157688433627304693713438648029239045957427650154667001684940587917659767630338, \"y\": 112327968290656310667309354598115801427516407339339932898861371864512837569855519038574119736951345073666803854438542821267479903219562527165411992074988845718187412391258541761863171261853423059483148542453460402292659410431603826248076489335949053994782498748735216024021684557011340792284501570891202376248}, \"private_data\": {\"x\": 588087887307042603493419891712215309344165904084}}"
+}
+
+TASK [DSA info without private data] *******************************************
+ok: [localhost]
+
+TASK [DSA public info result] **************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] JSON={\"changed\": false, \"failed\": false, \"can_load_key\": true, \"can_parse_key\": true, \"key_is_consistent\": null, \"public_key\": \"-----BEGIN PUBLIC KEY-----\\nMIIBtzCCASsGByqGSM44BAEwggEeAoGBAPZm1g9XsDABefvWRMRqNGRX/p5dsaf4\\nrI9Asyb9Ot+4Gi5tRbqQQ4VngVo6bNnrxQ8hGy6MVyydrSiy0wonzNTFq2A9uOFj\\nL5qPgnZljUm/Zntp4zpsIXK9CZsHf548cPY03925zDsdrC7Pu/wS7gwXizxl8NKW\\ngLhs45ASLOZzAhUAvjM8mozWhEMZzzoxbWbG9KO4t38CgYBtb7Wq/aCoPhb1H1ew\\nZ6v/Gh6vtBOVV7K60ixcTq6Yzq+AH5epafVBJn17JG5N8w/hhdhUB6Y4LH+XAxrx\\nfBGnqr1sC+GpjqiC76Fnw99X6/G9JcB5NhtEVSDeGoFjysrTjdjXuLCwUcu/pVQ8\\nWC+Kq1lcPQk9RnoSLS51M1DqAgOBhQACgYEAn/XYnVbFbxRGKRQ8qB69Fs1jKXSK\\n20Rf2HpnMdu8+HtcFU2sIAxETnsmwB6tjgDAh28Hkkq4nX6B7nIHCQpjb1jVNugQ\\nHaYuFTg9I9+sgMah2WgiNubKgpI/YyrTZ7CNA7gzEVvU8E0XWlKXCDsyxFaTxL0g\\nCg2Qw4q3dO27Mjg=\\n-----END PUBLIC KEY-----\\n\", \"public_key_fingerprints\": {\"sha384\": \"a9:ec:86:d3:b2:58:b3:a1:0c:f3:b7:ba:49:0f:f0:84:8f:60:a8:e6:ce:39:9e:6b:8e:c3:79:3a:d8:2d:25:9c:6a:43:a0:cf:04:4e:1f:51:e7:8a:cc:52:be:3b:a1:de\", \"shake_128\": \"82:46:88:76:86:aa:f7:e5:64:9e:24:82:3c:e9:bb:d1:f2:5d:15:34:2c:cd:6d:96:23:05:73:40:ce:53:a4:e4\", \"sha256\": \"56:ce:d9:ce:8a:bb:0a:5b:db:a1:35:a4:ca:3d:1b:08:e3:b5:a0:d9:db:aa:13:3d:08:16:7a:e7:8e:c6:ec:59\", \"sha224\": \"19:21:b0:d9:d0:57:93:45:1f:9d:ad:45:93:da:ad:f7:2b:b7:4d:94:1f:2d:b4:01:be:b7:1a:1c\", \"sha3_224\": \"33:6d:3a:fd:9a:ae:81:05:6a:32:5b:35:a1:4f:a2:75:6b:07:63:ae:95:32:3e:dd:7a:c8:0f:2e\", \"blake2s\": \"8a:91:aa:e3:35:30:85:88:79:c3:34:04:20:f7:52:ff:9e:f6:b3:cc:03:cc:a1:be:9d:f2:50:99:e6:8b:66:cf\", \"md5\": \"c7:35:1d:ba:68:3e:a8:94:82:3a:4f:00:cf:e4:e3:5b\", \"sha3_256\": \"62:18:7d:8c:10:7e:15:f4:7e:58:b6:df:5a:72:79:36:d9:3a:81:b9:cd:84:3b:7b:a9:5a:c1:52:d9:40:41:c5\", \"sha1\": \"c5:b9:82:f2:58:30:5a:39:9d:75:49:3f:54:98:0f:1d:6e:5b:17:e7\", \"sha3_384\": \"34:71:d6:8e:7c:6d:ce:60:1f:76:fb:c8:54:c7:39:cb:2f:f6:d3:bc:ba:28:7b:c8:5b:eb:8b:44:58:d4:f8:9b:c8:28:c0:6a:6e:e1:33:e4:a7:2b:08:59:21:fb:2b:79\", \"blake2b\": \"f1:12:0a:8d:1a:14:b3:61:ea:76:57:cd:e6:f0:75:69:c7:f8:b4:55:11:9b:68:17:9c:37:b6:33:1f:ad:df:95:ca:1f:58:df:23:a0:e6:e4:71:b4:7d:d5:ec:1c:7b:3e:f7:76:e8:99:d3:eb:66:29:c6:94:af:79:2e:aa:ec:ed\", \"shake_256\": \"07:e6:5b:98:f9:89:14:0e:da:b9:70:c3:2c:cb:a2:c9:2a:d4:c0:07:42:41:c5:5d:99:1a:a1:5a:8c:75:3e:9b\", \"sha512\": \"ba:98:69:1f:84:f8:06:f0:38:bc:16:c0:d2:34:51:10:73:7b:93:ef:99:84:b0:72:cd:0c:0d:6b:de:ad:36:fa:e1:96:f0:12:ac:46:da:cd:5c:58:a2:89:2f:20:cd:3d:ea:99:37:14:53:01:67:43:25:b0:84:b1:62:5a:73:d2\", \"sha3_512\": \"31:3a:16:cb:d8:9c:d2:11:2e:c5:b5:7f:ec:78:c1:e4:38:f8:2a:0b:b1:71:10:1c:0b:35:85:7a:fa:62:01:fb:8d:06:bb:08:fd:7f:e9:b8:a6:ca:f1:49:02:f1:74:a5:3b:ea:f5:67:4f:67:34:c4:20:bf:df:ff:0c:29:b5:a3\"}, \"type\": \"DSA\", \"public_data\": {\"size\": 1024, \"p\": 173029160676277559727186154586321481946750289103349853305253269451560089769047977899134904114879650435206185013046820031602172300623373578076476581166111168412136865162758125487971308504149625644263808792034062074113475879572948315640587734584949328528918515805623740675244770237096107359781331821771596031603, \"q\": 1085850863789500736355794722701649688958294603647, \"g\": 76848829481161359980003773039856078520372564849397755141158617358366680731016152463954768959719657442418987100865636189205404668123386148251971598855296503918593371755264675264084378219719828727105910147240161295301963373855822115157688433627304693713438648029239045957427650154667001684940587917659767630338, \"y\": 112327968290656310667309354598115801427516407339339932898861371864512837569855519038574119736951345073666803854438542821267479903219562527165411992074988845718187412391258541761863171261853423059483148542453460402292659410431603826248076489335949053994782498748735216024021684557011340792284501570891202376248}}"
+}
+
+TASK [ECC info with private data] **********************************************
+ok: [localhost]
+
+TASK [ECC info result] *********************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data', 'private_data'] JSON={\"changed\": false, \"failed\": false, \"can_load_key\": true, \"can_parse_key\": true, \"key_is_consistent\": null, \"public_key\": \"-----BEGIN PUBLIC KEY-----\\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAq7eCodVQ4xOxHVL3jew1pzCeRFR\\n68ogacxfXrtu570iRVEuSjebzb1yyHKs26IYEEx12JQqFggV9S28KxFDQw==\\n-----END PUBLIC KEY-----\\n\", \"public_key_fingerprints\": {\"sha384\": \"39:6a:39:03:09:8d:fa:8e:1b:16:bc:33:99:22:07:8e:38:7c:5d:65:df:c6:06:32:62:0a:4d:9f:49:31:86:df:73:7f:99:26:ff:16:fe:e4:0c:54:11:5a:a9:b5:71:3f\", \"shake_128\": \"03:0a:d2:bf:36:2d:6d:0f:34:1d:0e:3e:8e:52:ac:81:e6:99:9d:7a:63:8b:40:a9:f0:f4:1b:b7:80:53:05:c7\", \"sha256\": \"b4:9f:44:0f:d2:fc:a2:f2:fc:c8:96:c2:a0:ad:ef:80:6a:89:22:31:a6:db:0b:8f:0d:2e:4c:d6:82:51:86:0e\", \"sha224\": \"bf:68:cc:f7:e1:68:35:e9:9e:7d:4b:f5:32:7f:94:82:5a:e5:95:54:9f:95:19:6d:3f:d6:4a:63\", \"sha3_224\": \"83:63:55:fc:3d:80:9f:93:79:b0:93:88:bc:6b:26:a3:11:b3:7f:4d:ad:6f:b3:85:50:82:f1:b1\", \"blake2s\": \"0b:d1:c0:7d:1a:98:ca:2a:99:b9:42:58:97:24:c7:a3:e0:9b:b1:f1:0d:c6:98:70:ea:b5:94:49:96:f4:86:28\", \"md5\": \"2a:c3:fe:37:83:14:18:6d:4e:2a:f7:3c:29:bf:34:e0\", \"sha3_256\": \"32:89:15:48:3a:62:f6:2a:78:9e:e9:08:3b:d8:47:a1:fe:9c:d0:14:35:c2:dd:13:ae:44:f0:f4:9e:c2:ed:d5\", \"sha1\": \"56:69:66:20:17:e5:40:3b:b9:68:35:97:30:2c:07:c5:c5:13:86:1d\", \"sha3_384\": \"b9:53:20:c8:1b:93:98:fe:47:d6:a1:24:82:0d:eb:45:0d:63:2c:75:bc:af:74:95:a1:42:69:86:0b:66:03:f0:07:cb:95:9d:36:ea:6e:aa:ca:3a:a1:a2:c6:5e:7c:4b\", \"blake2b\": \"ca:d7:3c:04:8f:29:42:00:0c:fa:a3:d8:5d:19:1c:eb:1c:36:bc:80:02:03:bf:ce:1a:4b:7c:24:71:62:53:92:fc:bb:ba:21:cb:41:6a:1d:a0:8a:25:c8:23:6d:48:4d:f4:b4:7f:cf:1f:fb:48:c5:2d:78:89:8d:12:08:29:fa\", \"shake_256\": \"76:62:74:77:00:8e:bd:9f:64:6b:1b:1e:ad:d0:cc:59:2b:36:21:37:72:84:ab:18:cc:31:3a:6b:bb:c1:c0:ab\", \"sha512\": \"17:56:d2:0a:84:56:5c:41:0f:88:0b:37:f7:1e:e5:d4:f1:3e:40:ed:a7:d7:89:4b:bf:13:b5:e4:d1:34:56:29:f8:fa:1f:85:a3:5a:7f:e2:cd:b4:40:dd:76:d4:3e:da:03:de:74:d6:3e:54:48:fb:fe:ed:a1:23:d1:ad:be:86\", \"sha3_512\": \"b7:81:3e:fd:13:b2:2a:d7:51:02:f2:9a:f7:2e:e8:61:93:25:a8:f2:36:ff:9d:6e:65:4d:95:53:fe:b6:04:84:74:f1:df:c1:6a:5f:b2:5b:82:45:81:9b:3e:e6:be:9d:e0:a5:e3:6e:85:4c:ca:8b:e7:e3:d9:9f:40:ca:95:d5\"}, \"type\": \"ECC\", \"public_data\": {\"curve\": \"secp256r1\", \"x\": 1213589557978660719434226078234252018267926145093558202678586139548217960381, \"y\": 15501109588728388086014856583201972806534826298389882842609013217199245050691, \"exponent_size\": 256}, \"private_data\": {\"multiplier\": 64001857606065867028798681095944646448571427057186053775913551477032130567407}}"
+}
+
+TASK [Ed25519 info with private data] ******************************************
+ok: [localhost]
+
+TASK [Ed25519 info result] *****************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data', 'private_data'] JSON={\"changed\": false, \"failed\": false, \"can_load_key\": true, \"can_parse_key\": true, \"key_is_consistent\": null, \"public_key\": \"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA3GrtMx57ruhPH25ITHq8BOnddekmBUvDMSg+J9xI0tY=\\n-----END PUBLIC KEY-----\\n\", \"public_key_fingerprints\": {\"sha384\": \"13:e6:21:c2:3c:1e:be:b0:57:51:f0:07:89:74:4e:bd:83:23:16:45:69:42:ce:cf:9b:64:fc:8a:68:7e:62:03:08:26:44:76:35:a2:9c:ed:78:0d:ae:58:ef:2d:3b:0a\", \"shake_128\": \"6d:0a:90:9a:67:d9:28:0a:d5:75:e0:7f:6e:af:eb:d2:38:b7:b9:1a:d0:2a:fe:89:5d:04:36:35:e1:e0:2f:1d\", \"sha256\": \"24:1c:2f:5e:97:6c:34:1e:e1:d8:0b:b2:fc:a0:a4:51:a7:a5:67:a0:5c:ef:0b:f9:c2:46:f7:74:83:d8:26:e0\", \"sha224\": \"ac:f5:68:2b:f6:91:4c:02:9f:de:67:3b:2a:49:ad:ed:72:ad:c0:ca:af:2c:e1:57:7a:25:30:2d\", \"sha3_224\": \"81:05:cb:bc:77:5d:af:28:08:e6:5d:e3:07:74:0d:db:c5:53:86:bc:34:28:12:fb:42:ef:c2:8f\", \"blake2s\": \"d1:57:47:2e:09:62:17:b6:b8:70:4d:9c:aa:2f:1b:aa:a1:a0:74:f5:85:6b:21:db:0a:8d:b1:5f:19:fa:e5:da\", \"md5\": \"3c:3d:67:ac:63:0d:55:6b:86:b3:da:50:4f:c6:b8:5f\", \"sha3_256\": \"b9:02:0d:68:46:4e:61:87:89:2d:7e:1f:47:40:91:2a:31:0e:f9:94:fc:ec:18:17:25:ce:07:54:e5:68:4f:cd\", \"sha1\": \"06:0d:0e:35:f3:bc:d8:77:b9:e4:cc:27:99:38:e0:1c:de:a2:1c:03\", \"sha3_384\": \"09:2a:10:e1:57:61:3f:25:ed:a6:f9:0d:3d:6a:5a:a5:c8:37:df:09:c1:3e:44:6b:26:b5:9e:5b:b8:b5:05:0b:64:9c:b7:00:78:d7:cd:d9:46:65:6b:19:b1:6e:67:e8\", \"blake2b\": \"0e:09:9b:95:b4:75:93:fd:2b:40:88:db:51:52:16:59:5f:5b:23:69:72:a9:ce:83:da:f4:dd:04:1c:ae:18:70:35:e1:45:36:1a:c5:9e:28:e4:e5:18:5e:67:bf:31:a4:d6:15:42:8d:73:fa:99:0e:9d:1e:a3:23:ca:e8:77:3f\", \"shake_256\": \"cb:c5:6c:52:8d:fd:8d:93:21:72:f0:a6:f7:6d:fb:dd:2e:82:a7:8f:70:50:ce:fc:d9:c4:f0:bc:04:30:57:1c\", \"sha512\": \"ec:89:16:8a:e2:ca:b3:27:5a:ab:3d:3a:03:7f:e1:59:30:1f:f6:05:5f:79:13:8f:67:d7:34:ad:37:f3:e7:71:9c:4c:e7:bb:6a:15:64:13:1f:1a:f1:8b:98:eb:96:bb:b3:f2:f3:de:95:d1:2b:64:bd:14:7e:72:01:85:cd:1b\", \"sha3_512\": \"88:78:ee:cc:41:99:b9:f2:ff:1d:73:aa:45:0f:10:27:88:08:2d:4e:d4:e7:fb:fe:5e:7c:38:c2:4c:1a:19:2a:f9:ac:20:2d:13:6e:a5:32:7e:c1:72:a1:72:24:0c:b4:5f:f0:40:d4:7d:5e:f6:18:25:a7:4d:bd:54:af:f0:07\"}, \"type\": \"Ed25519\", \"public_data\": {}, \"private_data\": {}}"
+}
+
+TASK [Consistency check DSA] ***************************************************
+ok: [localhost]
+
+TASK [DSA consistency result] **************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] consistent=True warnings=[] type=DSA pubkeys=['size', 'p', 'q', 'g', 'y']"
+}
+
+TASK [Consistency check ECC] ***************************************************
+ok: [localhost]
+
+TASK [ECC consistency result] **************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] consistent=True warnings=[] type=ECC pubkeys=['curve', 'x', 'y', 'exponent_size']"
+}
+
+TASK [Consistency check Ed25519] ***********************************************
+ok: [localhost]
+
+TASK [Ed25519 consistency result] **********************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] consistent=True warnings=[] type=Ed25519"
+}
+
+TASK [Consistency check Ed448] *************************************************
+ok: [localhost]
+
+TASK [Ed448 consistency result] ************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] consistent=True warnings=[] type=Ed448"
+}
+
+TASK [Consistency check X25519] ************************************************
+ok: [localhost]
+
+TASK [X25519 consistency result] ***********************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'warnings', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] consistent= warnings=[\"Cannot determine consistency for key of type <class 'cryptography.hazmat.bindings._rust.openssl.x25519.X25519PrivateKey'>\"] type=X25519"
+}
+
+TASK [Consistency check X448] **************************************************
+ok: [localhost]
+
+TASK [X448 consistency result] *************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'warnings', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] consistent= warnings=[\"Cannot determine consistency for key of type <class 'cryptography.hazmat.bindings._rust.openssl.x448.X448PrivateKey'>\"] type=X448"
+}
+
+TASK [Consistency check RSA] ***************************************************
+ok: [localhost]
+
+TASK [RSA consistency result] **************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'warnings', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] consistent= warnings=[\"Cannot determine consistency for key of type <class 'cryptography.hazmat.bindings._rust.openssl.rsa.RSAPrivateKey'>\"] type=RSA"
+}
+
+TASK [Encrypted key with passphrase] *******************************************
+ok: [localhost]
+
+TASK [Encrypted key result] ****************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] type=RSA size=2048 fp_sha256=c8:12:2d:d9:86:f4:a4:27:16:1c:58:f7:0f:c2:88:14:68:3f:d8:b2:ea:68:18:e9:3c:b3:8c:27:e3:29:bd:d1"
+}
+
+TASK [Content input in check mode] *********************************************
+ok: [localhost]
+
+TASK [Content check-mode result] ***********************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'public_key', 'public_key_fingerprints', 'type', 'public_data'] type=RSA size=2048 changed=False"
+}
+
+TASK [Missing private key file] ************************************************
+[ERROR]: Task failed: Module failed: Error while reading private key file from disk: [Errno 2] No such file or directory: '<WORK>/work/absent.pem'
+Origin: <WORK>/playbook.yml:157:7
+
+155         msg: "KEYS={{ r.keys()|list }} type={{ r.type }} size={{ r.public_data.size }} changed={{ r.changed }}"
+156
+157     - name: Missing private key file
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while reading private key file from disk: [Errno 2] No such file or directory: '<WORK>/work/absent.pem'"}
+...ignoring
+
+TASK [Missing file result] *****************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while reading private key file from disk: [Errno 2] No such file or directory: '<WORK>/work/absent.pem'\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Directory as private key path] *******************************************
+[ERROR]: Task failed: Module failed: Error while reading private key file from disk: [Errno 21] Is a directory: '<WORK>/work/adir'
+Origin: <WORK>/playbook.yml:166:7
+
+164         msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+165
+166     - name: Directory as private key path
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while reading private key file from disk: [Errno 21] Is a directory: '<WORK>/work/adir'"}
+...ignoring
+
+TASK [Directory result] ********************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while reading private key file from disk: [Errno 21] Is a directory: '<WORK>/work/adir'\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Empty passphrase on encrypted key] ***************************************
+[ERROR]: Task failed: Module failed: Wrong or empty passphrase provided for private key
+Origin: <WORK>/playbook.yml:175:7
+
+173         msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+174
+175     - name: Empty passphrase on encrypted key
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": true, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Wrong or empty passphrase provided for private key"}
+...ignoring
+
+TASK [Empty passphrase encrypted result] ***************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Wrong or empty passphrase provided for private key\", \"can_load_key\": true, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Empty passphrase on plain key] *******************************************
+[ERROR]: Task failed: Module failed: Wrong or empty passphrase provided for private key
+Origin: <WORK>/playbook.yml:185:7
+
+183         msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+184
+185     - name: Empty passphrase on plain key
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": true, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Wrong or empty passphrase provided for private key"}
+...ignoring
+
+TASK [Empty passphrase plain result] *******************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Wrong or empty passphrase provided for private key\", \"can_load_key\": true, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Null path] ***************************************************************
+[ERROR]: Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType
+Origin: <WORK>/playbook.yml:195:7
+
+193         msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+194
+195     - name: Null path
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType"}
+...ignoring
+
+TASK [Null path result] ********************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType\"}"
+}
+
+TASK [Null content] ************************************************************
+[ERROR]: Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType
+Origin: <WORK>/playbook.yml:204:7
+
+202         msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+203
+204     - name: Null content
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType"}
+...ignoring
+
+TASK [Null content result] *****************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType\"}"
+}
+
+TASK [Tilde path expansion] ****************************************************
+[ERROR]: Task failed: Module failed: Error while reading private key file from disk: [Errno 2] No such file or directory: '<WORK>/home/absent-tilde.key'
+Origin: <WORK>/playbook.yml:213:7
+
+211         msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+212
+213     - name: Tilde path expansion
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while reading private key file from disk: [Errno 2] No such file or directory: '<WORK>/home/absent-tilde.key'"}
+...ignoring
+
+TASK [Tilde result] ************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while reading private key file from disk: [Errno 2] No such file or directory: '<WORK>/home/absent-tilde.key'\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Both path and content] ***************************************************
+[ERROR]: Task failed: Module failed: parameters are mutually exclusive: path|content
+Origin: <WORK>/playbook.yml:222:7
+
+220         msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+221
+222     - name: Both path and content
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "parameters are mutually exclusive: path|content"}
+...ignoring
+
+TASK [Both result] *************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"parameters are mutually exclusive: path|content\"}"
+}
+
+TASK [Invalid bool option] *****************************************************
+[ERROR]: Task failed: Module failed: argument 'return_private_key_data' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:232:7
+
+230         msg: "KEYS={{ r.keys()|list }} JSON={{ r|to_json }}"
+231
+232     - name: Invalid bool option
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'return_private_key_data' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [Invalid bool result] *****************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'return_private_key_data' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=48   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=9   
+
+[WARNING]: Cannot determine consistency for key of type <class 'cryptography.hazmat.bindings._rust.openssl.x25519.X25519PrivateKey'>
+[WARNING]: Cannot determine consistency for key of type <class 'cryptography.hazmat.bindings._rust.openssl.x448.X448PrivateKey'>
+[WARNING]: Cannot determine consistency for key of type <class 'cryptography.hazmat.bindings._rust.openssl.rsa.RSAPrivateKey'>

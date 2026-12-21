@@ -26,6 +26,10 @@ module Krikri
       fun pem_write_bio_dsa_private_key = PEM_write_bio_DSAPrivateKey(LibCrypto::Bio*, Void*, Void*, UInt8*, Int32, Void*, Void*) : Int32
       fun pem_write_bio_ec_private_key = PEM_write_bio_ECPrivateKey(LibCrypto::Bio*, Void*, Void*, UInt8*, Int32, Void*, Void*) : Int32
       fun evp_pkey_ctx_new_id = EVP_PKEY_CTX_new_id(Int32, Void*) : Void*
+      fun evp_pkey_ctx_new = EVP_PKEY_CTX_new(Void*, Void*) : Void*
+      fun evp_pkey_paramgen_init = EVP_PKEY_paramgen_init(Void*) : Int32
+      fun evp_pkey_paramgen = EVP_PKEY_paramgen(Void*, Void**) : Int32
+      fun evp_pkey_new_raw_private_key = EVP_PKEY_new_raw_private_key(Int32, Void*, UInt8*, LibC::SizeT) : Void*
       fun evp_pkey_ctx_free = EVP_PKEY_CTX_free(Void*) : Void
       fun evp_pkey_keygen_init = EVP_PKEY_keygen_init(Void*) : Int32
       fun evp_pkey_keygen = EVP_PKEY_keygen(Void*, Void**) : Int32
@@ -103,9 +107,17 @@ module Krikri
       extend self
 
       # EVP_PKEY* the caller owns (free_pkey) or nil on any failure.
-      def generate(type : String, size : Int32, curve_nid : Int32) : Void*? # ameba:disable Metrics/CyclomaticComplexity
+      def generate(type : String, size : Int32, curve_nid : Int32) : Void*?
         nid = TYPE_NIDS[type]?
         return nil unless nid
+
+        # OpenSSL 3's EVP_DSA keygen refuses the direct keygen route after
+        # setting dsa_paramgen_bits (the translated ctrl is gone), so DSA
+        # parameters are generated first and the key is generated from
+        # them - the same two steps `openssl genpkey` takes internally.
+        if type == "DSA"
+          return generate_dsa(size)
+        end
 
         ctx = LibCryptoPkey.evp_pkey_ctx_new_id(nid, nil)
         return nil if ctx.null?
@@ -114,8 +126,6 @@ module Krikri
           case type
           when "RSA"
             return nil if LibCryptoPkey.evp_pkey_ctx_set_rsa_keygen_bits(ctx, size) != 1
-          when "DSA"
-            return nil if LibCryptoPkey.evp_pkey_ctx_set_dsa_paramgen_bits(ctx, size) != 1
           when "ECC"
             return nil if curve_nid == 0
             return nil if LibCryptoPkey.evp_pkey_ctx_set_ec_paramgen_curve_nid(ctx, curve_nid) != 1
@@ -126,6 +136,50 @@ module Krikri
         ensure
           LibCryptoPkey.evp_pkey_ctx_free(ctx) unless ctx.null?
         end
+      end
+
+      private def generate_dsa(size : Int32) : Void*?
+        param_ctx = LibCryptoPkey.evp_pkey_ctx_new_id(NID_DSA, nil)
+        return nil if param_ctx.null?
+        params = Pointer(Void).null
+        begin
+          return nil if LibCryptoPkey.evp_pkey_paramgen_init(param_ctx) != 1
+          return nil if LibCryptoPkey.evp_pkey_ctx_set_dsa_paramgen_bits(param_ctx, size) != 1
+          return nil if LibCryptoPkey.evp_pkey_paramgen(param_ctx, pointerof(params)) != 1
+        ensure
+          LibCryptoPkey.evp_pkey_ctx_free(param_ctx)
+        end
+        return nil if params.null?
+        key_ctx = LibCryptoPkey.evp_pkey_ctx_new(params, nil)
+        begin
+          return nil if key_ctx.null?
+          pkey = Pointer(Void).null
+          return nil if LibCryptoPkey.evp_pkey_keygen_init(key_ctx) != 1
+          return nil if LibCryptoPkey.evp_pkey_keygen(key_ctx, pointerof(pkey)) != 1
+          pkey
+        ensure
+          LibCryptoPkey.evp_pkey_ctx_free(key_ctx) unless key_ctx.null?
+          LibCryptoPkey.evp_pkey_free(params)
+        end
+      end
+
+      # Raw (bare) Edwards/Montgomery private bytes -> EVP_PKEY the caller
+      # owns. Length picks X448/Ed448; for 32-byte keys the configured type
+      # selects X25519 vs Ed25519, falling back to X25519 like community.crypto.
+      def raw_private(data : Bytes, type : String) : Void*?
+        chosen =
+          case data.size
+          when 56 then "X448"
+          when 57 then "Ed448"
+          when 32
+            type == "Ed25519" ? "Ed25519" : "X25519"
+          else
+            return nil
+          end
+        nid = TYPE_NIDS[chosen]?
+        return nil unless nid
+        pkey = LibCryptoPkey.evp_pkey_new_raw_private_key(nid, nil, data.to_unsafe, data.size.to_u64)
+        pkey.null? ? nil : pkey
       end
 
       def free_pkey(pkey : Void*) : Nil

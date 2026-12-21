@@ -39,33 +39,41 @@ module Krikri
 
       path = @params["path"]?.try { |value| expand_tilde(value) }
       content = @params["content"]?
+      # Explicit YAML null arrives as an empty wire string plus the null
+      # marker; Python sees None. The module body treats a None content as
+      # absent and, with a None path too, fails with its own wording (the
+      # argspec required_one_of/mutually_exclusive only looked at keys).
+      path = nil if explicit_null_param?("path")
+      content = nil if explicit_null_param?("content")
 
-      if path.nil? == content.nil?
-        return failure("parameters are mutually exclusive: path|content")
-      end
-
-      if path
-        raw = begin
-          File.read(path)
-        rescue File::NotFoundError
-          return read_failure(path, 2, "No such file or directory")
-        rescue File::AccessDeniedError
-          return read_failure(path, 13, "Permission denied")
-        rescue File::Error
-          return read_failure(path, nil, nil)
-        end
+      if content
+        raw = content
+      elsif path
+        raw_or_failure = read_csr_file(path)
+        return raw_or_failure if raw_or_failure.is_a?(PluginResult)
+        raw = raw_or_failure
       else
-        raw = content || ""
+        return failure("One of content and path must be provided")
       end
 
       csr_pem = extract_pem(raw)
-      if csr_pem.nil? && !raw.includes?("-----BEGIN CERTIFICATE REQUEST-----")
-        csr_pem = convert_der(raw.to_slice, path)
-      end
-      return failure("Unable to parse the certificate request") unless csr_pem
+      # The module always hands the bytes to cryptography's
+      # load_pem_x509_csr (PEM only - a DER file is MalformedFraming, not
+      # auto-detected), and reports its ValueError text on failure.
+      return failure(X509CertInfo.csr_load_error(raw)) unless csr_pem
 
-      info = X509CertInfo.csr_info_ordered(csr_pem)
-      return failure("Unable to parse the certificate request") unless info
+      name_encoding = @params["name_encoding"]? || "ignore"
+      info = X509CertInfo.csr_info_ordered(csr_pem, name_encoding)
+      return failure(X509CertInfo.csr_load_error(raw)) unless info
+
+      valid = info["signature_valid"]?.try(&.as_bool?)
+      if valid == false
+        res = PluginResult.new(changed: false, failed: true,
+          msg: "CSR signature is invalid!",
+          key_order: ["changed", "failed", "exception", "msg"] + X509CertInfo::CSR_INFO_KEY_ORDER)
+        info.each { |key, value| res.extra[key] = value }
+        return res
+      end
 
       # Real get_info() returns ONLY the info keys - no changed/msg on the
       # wire; the controller backfills failed: false and changed: false
@@ -78,18 +86,23 @@ module Krikri
       res
     end
 
-    # Real: `except (IOError, OSError) as e:
-    # module.fail_json(msg=f"Error while reading CSR file from disk: {e}")`
-    # - e is the Python OSError repr, e.g. "[Errno 2] No such file or
-    # directory: '/path/to/csr'".
-    private def read_failure(path : String, errno : Int32?, reason : String?) : PluginResult
-      detail =
-        if errno && reason
-          "[Errno #{errno}] #{reason}: '#{path}'"
+    # Python's open() raises the OSError itself (a directory included), and
+    # the module's fail_json reports str(e): "[Errno N] ...: '<path>'".
+    private def read_csr_file(path : String) : String | PluginResult
+      return read_failure(path, 21, "Is a directory") if File.directory?(path)
+      begin
+        File.read(path)
+      rescue ex : File::Error
+        if errno = ex.os_error
+          read_failure(path, errno.value.to_i32, errno.message)
         else
-          "[Errno 21] Is a directory: '#{path}'"
+          read_failure(path, 2, "No such file or directory")
         end
-      failure("Error while reading CSR file from disk: #{detail}")
+      end
+    end
+
+    private def read_failure(path : String, errno : Int32, reason : String) : PluginResult
+      failure("Error while reading CSR file from disk: [Errno #{errno}] #{reason}: '#{path}'")
     end
 
     # AnsibleModule validation order (ArgumentSpecValidator.validate):
@@ -133,24 +146,6 @@ module Krikri
       stop = raw.index("-----END CERTIFICATE REQUEST-----", start)
       return nil unless stop
       raw[start..stop + "-----END CERTIFICATE REQUEST-----".size - 1] + "\n"
-    end
-
-    # A DER request (the Ansible module auto-detects the encoding); openssl
-    # converts it to PEM for the text parser.
-    private def convert_der(raw : Bytes, path : String?) : String?
-      der_file = File.tempname("csrinfo-der")
-      pem_file = File.tempname("csrinfo-pem")
-      File.write(der_file, raw)
-      begin
-        stdout_io = IO::Memory.new
-        err = IO::Memory.new
-        status = Process.run("openssl", ["req", "-in", der_file, "-inform", "DER", "-out", pem_file], output: stdout_io, error: err)
-        return nil unless status.success?
-        File.read(pem_file)
-      ensure
-        File.delete(der_file) if File.exists?(der_file)
-        File.delete(pem_file) if File.exists?(pem_file)
-      end
     end
   end
 end
