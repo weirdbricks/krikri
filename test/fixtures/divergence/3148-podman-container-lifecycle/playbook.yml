@@ -1,0 +1,282 @@
+# containers.podman.podman_container state machine, idempotency, diff,
+# check mode and failure shapes (issue #3148), driven against a stateful
+# fake podman stub so no container daemon or real image is touched.
+- name: podman_container lifecycle
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: create running s1
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {A: "1"}
+      register: r1
+    - name: idempotent s1
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {A: "1"}
+      register: r2
+    - name: stop s1
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: stopped
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r3
+    - name: stopped s1 again
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: stopped
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r4
+    - name: start stopped s1 with matching config
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {A: "1"}
+      register: r5
+    - name: force restart s1
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {A: "1"}
+        force_restart: true
+      register: r6
+    - name: change env and recreate s1
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {A: "2"}
+      register: r7
+      diff: true
+    - name: recreate true s1
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {A: "2"}
+        recreate: true
+      register: r8
+    - name: started without image existing s1
+      containers.podman.podman_container:
+        name: s1
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r9
+    - name: started without image missing
+      containers.podman.podman_container:
+        name: nope
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r10
+      ignore_errors: true
+    - name: created c1
+      containers.podman.podman_container:
+        name: c1
+        image: alpine:3.20
+        state: created
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r11
+    - name: created c1 idempotent
+      containers.podman.podman_container:
+        name: c1
+        image: alpine:3.20
+        state: created
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r12
+    - name: change created c1 stopped
+      containers.podman.podman_container:
+        name: c1
+        image: alpine:3.20
+        state: created
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {X: "y"}
+      register: r13
+    - name: create running r1
+      containers.podman.podman_container:
+        name: r1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r14
+    - name: change created r1 running stale
+      containers.podman.podman_container:
+        name: r1
+        image: alpine:3.20
+        state: created
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {X: "y"}
+      register: r15
+    - name: present p1 new
+      containers.podman.podman_container:
+        name: p1
+        image: alpine:3.20
+        state: present
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r16
+    - name: stopped new creates
+      containers.podman.podman_container:
+        name: st1
+        image: alpine:3.20
+        state: stopped
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r17
+    - name: present without image
+      containers.podman.podman_container:
+        name: p2
+        state: present
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r18
+      ignore_errors: true
+    - name: check create new
+      containers.podman.podman_container:
+        name: cm3
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+        env: {A: b}
+      check_mode: true
+      register: r19
+    - name: check start stopped
+      containers.podman.podman_container:
+        name: c1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      check_mode: true
+      register: r20
+    - name: check stop running
+      containers.podman.podman_container:
+        name: s1
+        image: alpine:3.20
+        state: stopped
+        executable: "{{ playbook_dir }}/fake-podman"
+      check_mode: true
+      register: r21
+    - name: check absent existing
+      containers.podman.podman_container:
+        name: s1
+        state: absent
+        executable: "{{ playbook_dir }}/fake-podman"
+      check_mode: true
+      register: r22
+    - name: absent s1
+      containers.podman.podman_container:
+        name: s1
+        state: absent
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r23
+    - name: absent s1 again
+      containers.podman.podman_container:
+        name: s1
+        state: absent
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r24
+    - name: run failure
+      containers.podman.podman_container:
+        name: runfail1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r25
+      ignore_errors: true
+    - name: pull failure
+      containers.podman.podman_container:
+        name: pf1
+        image: pullfail:1
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r26
+      ignore_errors: true
+    - name: pull success
+      containers.podman.podman_container:
+        name: pull1
+        image: pullmissing:1
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+        tls_verify: false
+        authfile: /tmp/auth.json
+        arch: arm64
+        decryption_key: dkey
+        platform: linux/arm64
+        os: linux
+        variant: v8
+      register: r27
+    - name: pull never missing
+      containers.podman.podman_container:
+        name: pull2
+        image: pullmissing:2
+        state: started
+        pull: never
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r28
+    - name: rootfs missing
+      containers.podman.podman_container:
+        name: rfmiss
+        image: "{{ playbook_dir }}/no-rootfs"
+        rootfs: true
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r29
+      ignore_errors: true
+    - name: rootfs present
+      containers.podman.podman_container:
+        name: rfok
+        image: "{{ playbook_dir }}"
+        rootfs: true
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r30
+    - name: setup stopfail1
+      containers.podman.podman_container:
+        name: stopfail1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r31
+    - name: stop failure
+      containers.podman.podman_container:
+        name: stopfail1
+        image: alpine:3.20
+        state: stopped
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r32
+      ignore_errors: true
+    - name: setup rmfail1
+      containers.podman.podman_container:
+        name: rmfail1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r33
+    - name: delete failure
+      containers.podman.podman_container:
+        name: rmfail1
+        state: absent
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: r34
+      ignore_errors: true
+    - name: bad inspect json
+      containers.podman.podman_container:
+        name: badjson1
+        image: alpine:3.20
+        state: started
+        executable: "{{ playbook_dir }}/fake-podman-badjson"
+      register: r35
+      ignore_errors: true
+    - name: show
+      debug:
+        msg: "{{ [r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r13,r14,r15,r16,r17,r18,r19,r20,r21,r22,r23,r24,r25,r26,r27,r28,r29,r30,r31,r32,r33,r34,r35] | map('to_json') | list }}"

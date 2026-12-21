@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+# Deterministic podman stub for podman_container's argv builder, quadlet
+# writer and generate-systemd handling (issue #3148). All state/files live
+# inside the case's scratch tree; generate-systemd output is canned so the
+# recorded transcript is machine-independent.
+import sys, os, json, hashlib
+base_dir = os.path.dirname(os.path.abspath(__file__))
+state_dir = os.path.join(base_dir, "state")
+os.makedirs(state_dir, exist_ok=True)
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("podman version 4.9.4"); sys.exit(0)
+if len(args) >= 2 and args[0] == "image":
+    if args[1] == "exists": sys.exit(0)
+    if args[1] == "inspect":
+        img = args[2]
+        ident = "img-rootfs" if img.startswith("/") else "img-" + hashlib.sha256(img.encode()).hexdigest()[:12]
+        print(json.dumps([{"Id": ident, "Architecture": "amd64", "Labels": {}, "Digest": "sha256:abcd"}])); sys.exit(0)
+    sys.exit(0)
+if len(args) >= 2 and args[0] == "generate":
+    name = args[2] if len(args) > 2 else ""
+    if "sysdfail" in name:
+        print("genfailed", file=sys.stderr); sys.exit(1)
+    if "sysdnew" in name:
+        print(json.dumps({"newunit": "[Unit]\nDescription=new\nExecStart=podman run x\n"})); sys.exit(0)
+    if "sysdchange" in name:
+        print(json.dumps({"changeunit": "[Unit]\nDescription=changed\nExecStart=podman run x\n"})); sys.exit(0)
+    if "sysdpid" in name:
+        print(json.dumps({"pidunit": "[Unit]\nDescription=p\nPIDFile=/run/x.pid\nExecStart=podman run x\n"})); sys.exit(0)
+    if "sysdopts" in name:
+        print(json.dumps({"optunit": "ARGS=" + " ".join(args) + "\n"})); sys.exit(0)
+    print("{}"); sys.exit(0)
+if len(args) >= 3 and args[0] == "container" and args[1] == "inspect":
+    p = os.path.join(state_dir, "c_" + args[2] + ".json")
+    if os.path.exists(p):
+        print(json.dumps([json.load(open(p))])); sys.exit(0)
+    print("Error: no such container " + args[2], file=sys.stderr); sys.exit(125)
+if len(args) >= 2 and args[0] == "container":
+    sub = args[1]; name = args[args.index("--name") + 1] if "--name" in args else args[-1]
+    if sub in ("run", "create"):
+        image = args[-1]
+        ident = "img-rootfs" if image.startswith("/") else "img-" + hashlib.sha256(image.encode()).hexdigest()[:12]
+        json.dump({"Name": name, "State": {"Running": sub == "run"},
+                   "Image": ident, "Rootfs": "",
+                   "EffectiveCaps": ["CAP_CHOWN"],
+                   "HostConfig": {"AutoRemove": False, "ExtraHosts": []},
+                   "Config": {"Cmd": None, "Image": image, "Tty": False, "Labels": {},
+                              "Annotations": {}, "CreateCommand": ["podman"] + args}},
+                  open(os.path.join(state_dir, "c_" + name + ".json"), "w"))
+        print(name); sys.exit(0)
+    if sub == "rm":
+        p = os.path.join(state_dir, "c_" + name + ".json")
+        if os.path.exists(p): os.unlink(p)
+        print(name); sys.exit(0)
+    if sub in ("start", "stop", "restart"):
+        p = os.path.join(state_dir, "c_" + name + ".json")
+        if os.path.exists(p):
+            info = json.load(open(p))
+            info["State"]["Running"] = sub in ("start", "restart")
+            json.dump(info, open(p, "w"))
+        print(name); sys.exit(0)
+print("unhandled " + repr(args), file=sys.stderr); sys.exit(1)

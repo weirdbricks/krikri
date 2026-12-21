@@ -1720,18 +1720,14 @@ because anyone intends to fix them.
   round trip per client) so a failure message can quote the SDK's versioned URL; sending version
   prefixes on the requests themselves would now be a small change, and is only worth doing if a round
   shows a version-dependent divergence.
-- `containers.podman.podman_container` (issue #1156) - ported surface: the AnsibleModule argument
-  validation (1.17.0 spec), main()'s present/created-without-image check, and the
-  `get_bin_path(executable, required=True)` probe real runs before ANY state's work, check mode or
-  not - so a host without podman fatals the task with real's
-  `Failed to find required executable "podman" in paths: ...` (that failure was the whole observable
-  divergence; the graceful skip + engine-limit exit 4 it used to get is gone). Everything AFTER a
-  successful probe is deliberately unported: the container management behind every state and the
-  quadlet unit-file generation (real drives `podman`/writes `/etc/containers/systemd/*.container`).
-  The plugin answers a plain ok there, so on a host WITH podman krikri reports ok where real reports
-  the real work's changed/ok - revisit if a round lands on a podman-present host.
-- `community.general.zypper` (issue #1850) - probe-only port, the same shape as `podman_container`
-  above: the AnsibleModule argument validation and main()'s `get_bin_path("zypper", required=True)`
+- `containers.podman.podman_container` (issue #1156, full port issue #3148) - the full module is
+  ported from containers.podman 1.17.0: argument validation, main()'s present/created-without-image
+  check, the `get_bin_path(executable, required=True)` probe, image pull and the whole state machine
+  (absent/present/started/stopped/created/quadlet), the PodmanModuleParams argv builder,
+  PodmanContainerDiff idempotency/`--diff`, generate_systemd/delete_systemd and the ContainerQuadlet
+  writer - pinned byte-for-byte by the 3148 divergence-corpus cases through a fake podman stub.
+- `community.general.zypper` (issue #1850) - probe-only port (podman_container is no longer one):
+  the AnsibleModule argument validation and main()'s `get_bin_path("zypper", required=True)`
   probe, plus the branches that decide whether that probe runs. A host without zypper now fails the
   task with real's `Failed to find required executable "zypper" in paths: ...` instead of the
   graceful skip + engine-limit exit 4. Everything after a successful probe is unported (the package/

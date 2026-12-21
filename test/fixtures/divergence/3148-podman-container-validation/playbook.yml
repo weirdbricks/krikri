@@ -1,0 +1,291 @@
+- name: podman_container validation
+  hosts: localhost
+  gather_facts: false
+  tasks:
+  - name: no name
+    containers.podman.podman_container: {}
+    ignore_errors: true
+  - name: bad state
+    containers.podman.podman_container:
+      name: x
+      state: banana
+    ignore_errors: true
+  - name: state int
+    containers.podman.podman_container:
+      name: x
+      state: 42
+    ignore_errors: true
+  - name: unsupported
+    containers.podman.podman_container:
+      name: x
+      banana: 1
+    ignore_errors: true
+  - name: multi invalid
+    containers.podman.podman_container:
+      state: banana
+      banana_key: 1
+    ignore_errors: true
+  - name: unsupported only with name
+    containers.podman.podman_container:
+      name: x
+      banana_key: 1
+      other: 2
+    ignore_errors: true
+  - name: bool bad
+    containers.podman.podman_container:
+      name: x
+      privileged: banana
+    ignore_errors: true
+  - name: int bad
+    containers.podman.podman_container:
+      name: x
+      retry: banana
+    ignore_errors: true
+  - name: list dict
+    containers.podman.podman_container:
+      name: x
+      publish:
+        a: b
+    ignore_errors: true
+  - name: dict list
+    containers.podman.podman_container:
+      name: x
+      env:
+      - a
+      - b
+    ignore_errors: true
+  - name: bool list
+    containers.podman.podman_container:
+      name: x
+      privileged:
+      - a
+    ignore_errors: true
+  - name: int list
+    containers.podman.podman_container:
+      name: x
+      retry:
+      - a
+    ignore_errors: true
+  - name: mutex
+    containers.podman.podman_container:
+      name: x
+      no_hosts: true
+      etc_hosts:
+        a: b
+    ignore_errors: true
+  - name: attach bad
+    containers.podman.podman_container:
+      name: x
+      attach:
+      - stdout
+      - banana
+    ignore_errors: true
+  - name: logopt banana no name
+    containers.podman.podman_container:
+      log_opt: banana
+    ignore_errors: true
+  - name: logopt bogus
+    containers.podman.podman_container:
+      name: x
+      log_opt:
+        bogus: y
+    ignore_errors: true
+  - name: state null
+    containers.podman.podman_container:
+      name: x
+      state: null
+    ignore_errors: true
+  - name: detach null
+    containers.podman.podman_container:
+      name: x
+      detach: null
+    ignore_errors: true
+  - name: present no image
+    containers.podman.podman_container:
+      name: x
+      state: present
+    ignore_errors: true
+  - name: started no image
+    containers.podman.podman_container:
+      name: x
+      state: started
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t01 int underscore
+    containers.podman.podman_container:
+      name: x
+      retry: '1_000'
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t02 int float zero
+    containers.podman.podman_container:
+      name: x
+      retry: '1.0'
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t03 int frac
+    containers.podman.podman_container:
+      name: x
+      retry: '1.5'
+    ignore_errors: true
+  - name: t04 bool yes
+    containers.podman.podman_container:
+      name: x
+      privileged: 'yes'
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t05 bool int 0
+    containers.podman.podman_container:
+      name: x
+      privileged: 0
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t06 bool int 2
+    containers.podman.podman_container:
+      name: x
+      privileged: 2
+    ignore_errors: true
+  - name: t07 bool float 1
+    containers.podman.podman_container:
+      name: x
+      privileged: 1.0
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t08 bool float frac
+    containers.podman.podman_container:
+      name: x
+      privileged: 1.5
+    ignore_errors: true
+  - name: t09 state list
+    containers.podman.podman_container:
+      name: x
+      state:
+      - present
+    ignore_errors: true
+  - name: t10 state bool
+    containers.podman.podman_container:
+      name: x
+      state: true
+    ignore_errors: true
+  - name: t11 env bad json
+    containers.podman.podman_container:
+      name: x
+      env: '{bad'
+    ignore_errors: true
+  - name: t12 env keyval
+    containers.podman.podman_container:
+      name: x
+      env: a=b,c=d
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t13 env bare
+    containers.podman.podman_container:
+      name: x
+      env: a
+    ignore_errors: true
+  - name: t14 env keyval bad
+    containers.podman.podman_container:
+      name: x
+      env: a=b,c
+    ignore_errors: true
+  - name: t15 logopt str ok
+    containers.podman.podman_container:
+      name: x
+      log_opt: max_size=10m,path=/p
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t16 logopt str bad
+    containers.podman.podman_container:
+      name: x
+      log_opt: max_size=10m,bad
+    ignore_errors: true
+  - name: t17 logopt list dict
+    containers.podman.podman_container:
+      name: x
+      log_opt:
+      - max_size: 1m
+    ignore_errors: true
+  - name: t18 logopt list int
+    containers.podman.podman_container:
+      name: x
+      log_opt:
+      - 1
+    ignore_errors: true
+  - name: t19 attach empty
+    containers.podman.podman_container:
+      name: x
+      attach: ''
+    ignore_errors: true
+  - name: t20 attach scalar ok
+    containers.podman.podman_container:
+      name: x
+      attach: stdout
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t21 dns int
+    containers.podman.podman_container:
+      name: x
+      dns: 5
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t22 dns bool
+    containers.podman.podman_container:
+      name: x
+      dns: true
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t23 dns dict
+    containers.podman.podman_container:
+      name: x
+      dns:
+        a: b
+    ignore_errors: true
+  - name: t24 name null
+    containers.podman.podman_container:
+      name: null
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t25 hostname list
+    containers.podman.podman_container:
+      name: x
+      hostname:
+      - a
+      - b
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t26 hostname dict
+    containers.podman.podman_container:
+      name: x
+      hostname:
+        a: b
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: t27 command dict
+    containers.podman.podman_container:
+      name: x
+      command:
+        a: b
+      executable: no-such-podman-3148
+    ignore_errors: true
+  - name: alias conflict failure
+    containers.podman.podman_container:
+      name: x
+      ports:
+      - '1:1'
+      published:
+      - '2:2'
+      executable: no-such-podman-3148
+    register: areg0
+    ignore_errors: true
+  - name: alias canonical conflict failure
+    containers.podman.podman_container:
+      name: x
+      rm: true
+      auto_remove: true
+      restart: true
+      executable: no-such-podman-3148
+    register: areg1
+    ignore_errors: true
+  - name: show alias failures
+    ansible.builtin.debug:
+      msg: '{{ [areg0,areg1] | map(''to_json'') | list }}'
