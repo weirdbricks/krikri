@@ -429,8 +429,11 @@ module Krikri
     # msg - absent, null, empty, 0, False - gets
     # "Task failed: Module failed: Unknown error." appended after
     # changed in the registered shape; a truthy non-string msg rides
-    # native), and `changed` omitted from the wire when the file
-    # never carried it (the controller backfills false at register).
+    # native), and a successful `changed` omitted from the wire when
+    # the file never carried it (the controller backfills false at
+    # register). A FAILED result carries changed:false in the wire
+    # itself because UnifiedTaskResult exports it to the callback dump
+    # and the controller's failed-result backfill skips it.
     # The is_module chain rides as the plain detail marker: real's
     # action result is rebuilt is_module=True once it failed, so its
     # block reads Module failed (live-verified vs 2.21.6).
@@ -438,7 +441,7 @@ module Krikri
       file_msg = file["msg"]?
       msg_str = file_msg.try(&.as_s?)
       failed = converted[:failed]
-      omit_changed = !file.has_key?("changed")
+      omit_changed = !file.has_key?("changed") && !failed
       synthesized_msg = failed && !(file_msg && AsyncJobs.python_truthy?(file_msg))
       result = if file_msg && !file_msg.raw.nil? && !synthesized_msg
                  if msg_str

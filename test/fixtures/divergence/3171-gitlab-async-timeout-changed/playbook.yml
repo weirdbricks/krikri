@@ -1,0 +1,22 @@
+---
+# Issue #3171: HomeSecExplorer.gitlab's "Install GitLab" async package
+# install outlived its async budget and the timeout callback dump omitted
+# changed:false. async_wrapper's Timeout exceeded record carries no changed
+# key, so seed that exact record and poll it.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Point the async dir at this run's home
+      ansible.builtin.set_fact:
+        ansible_async_dir: "{{ lookup('env', 'HOME') }}/.ansible_async"
+
+    - name: Seed a timed-out job record
+      ansible.builtin.shell: |
+        mkdir -p "$HOME/.ansible_async"
+        printf '{"msg": "Timeout exceeded", "failed": true, "child_pid": 1313}' > "$HOME/.ansible_async/j3171.1"
+      changed_when: false
+
+    - name: Poll the timed-out job
+      ansible.builtin.async_status:
+        jid: j3171.1

@@ -186,6 +186,17 @@ describe "async_status plugin result shapes" do
     result["rc"].as_i.must_equal(0)
   end
 
+  it "carries changed:false on a failed job file that lacks it" do
+    # async_wrapper's Timeout exceeded record has no changed key, yet
+    # UnifiedTaskResult exports changed:false to callbacks and registers.
+    result = seeded_case({"msg" => "Timeout exceeded", "failed" => true, "child_pid" => 1234}.to_json)
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Timeout exceeded")
+    result["child_pid"].as_i64.must_equal(1234)
+  end
+
   # The controller converts the merged action result's fields
   # (live-verified vs 2.21.6): a non-bool finished reads by Python
   # truthiness AND warns the one-line conversion text in the result's
