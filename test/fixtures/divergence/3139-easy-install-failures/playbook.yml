@@ -1,0 +1,198 @@
+- name: 'Repro issue 3139: community.general.easy_install failure shapes'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: probe failure stderr
+      community.general.easy_install:
+        name: probe-fail
+      ignore_errors: true
+      register: f_probe
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_probe | to_json }}"
+
+    - name: probe failure empty stderr
+      community.general.easy_install:
+        name: probe-fail-empty
+      ignore_errors: true
+      register: f_probe_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_probe_empty | to_json }}"
+
+    - name: install failure stderr
+      community.general.easy_install:
+        name: install-fail
+      ignore_errors: true
+      register: f_install
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_install | to_json }}"
+
+    - name: install failure empty stderr
+      community.general.easy_install:
+        name: install-fail-empty
+      ignore_errors: true
+      register: f_install_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_install_empty | to_json }}"
+
+    - name: missing default easy_install
+      community.general.easy_install:
+        name: newpkg
+      ignore_errors: true
+      register: f_missing_default
+      environment:
+        PATH: "{{ playbook_dir }}/emptybin"
+    - debug: msg="{{ f_missing_default | to_json }}"
+
+    - name: missing custom executable
+      community.general.easy_install:
+        name: newpkg
+        executable: custom_easy_install
+      ignore_errors: true
+      register: f_missing_custom
+      environment:
+        PATH: "{{ playbook_dir }}/emptybin"
+    - debug: msg="{{ f_missing_custom | to_json }}"
+
+    - name: missing empty executable
+      community.general.easy_install:
+        name: newpkg
+        executable: ""
+      ignore_errors: true
+      register: f_missing_empty_exec
+      environment:
+        PATH: "{{ playbook_dir }}/emptybin"
+    - debug: msg="{{ f_missing_empty_exec | to_json }}"
+
+    - name: missing virtualenv command with existing activate
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/existing-venv"
+        virtualenv_command: no_such_virtualenv
+      ignore_errors: true
+      register: f_missing_venv_cmd
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_missing_venv_cmd | to_json }}"
+
+    - name: missing virtualenv command with missing activate
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-not-there"
+        virtualenv_command: no_such_virtualenv
+      ignore_errors: true
+      register: f_missing_venv_cmd2
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_missing_venv_cmd2 | to_json }}"
+
+    - name: empty virtualenv command with virtualenv
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/existing-venv"
+        virtualenv_command: ""
+      ignore_errors: true
+      register: f_empty_venv_cmd
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_empty_venv_cmd | to_json }}"
+
+    - name: missing easy_install with existing virtualenv opt dir
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/existing-venv"
+        virtualenv_command: "{{ playbook_dir }}/fakebin/virtualenv-fail"
+      ignore_errors: true
+      register: f_missing_with_optdir
+      environment:
+        PATH: "{{ playbook_dir }}/emptybin"
+    - debug: msg="{{ f_missing_with_optdir | to_json }}"
+
+    - name: absolute executable missing
+      community.general.easy_install:
+        name: newpkg
+        executable: "{{ playbook_dir }}/fakebin/does-not-exist"
+      ignore_errors: true
+      register: f_abs_missing
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_abs_missing | to_json }}"
+
+    - name: absolute executable not executable
+      community.general.easy_install:
+        name: newpkg
+        executable: "{{ playbook_dir }}/fakebin/notexec"
+      ignore_errors: true
+      register: f_abs_notexec
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_abs_notexec | to_json }}"
+
+    - name: virtualenv creation failure with install success
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-fail-a"
+        virtualenv_command: virtualenv-fail
+      ignore_errors: true
+      register: f_venv_ok_install
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_venv_ok_install | to_json }}"
+
+    - name: virtualenv creation failure with probe failure
+      community.general.easy_install:
+        name: probe-fail
+        virtualenv: "{{ playbook_dir }}/venv-fail-b"
+        virtualenv_command: virtualenv-fail
+      ignore_errors: true
+      register: f_venv_probe
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_venv_probe | to_json }}"
+
+    - name: virtualenv creation failure with install failure
+      community.general.easy_install:
+        name: install-fail
+        virtualenv: "{{ playbook_dir }}/venv-fail-c"
+        virtualenv_command: virtualenv-fail
+      ignore_errors: true
+      register: f_venv_install
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_venv_install | to_json }}"
+
+    - name: virtualenv creation failure already installed
+      community.general.easy_install:
+        name: installed-pkg
+        virtualenv: "{{ playbook_dir }}/venv-fail-d"
+        virtualenv_command: virtualenv-fail
+      ignore_errors: true
+      register: f_venv_installed
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_venv_installed | to_json }}"
+
+    - name: virtualenv creation failure empty stderr
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/venv-fail-e"
+        virtualenv_command: virtualenv-fail-empty
+      ignore_errors: true
+      register: f_venv_empty
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_venv_empty | to_json }}"
+
+    - name: missing absolute virtualenv command
+      community.general.easy_install:
+        name: newpkg
+        virtualenv: "{{ playbook_dir }}/existing-venv"
+        virtualenv_command: "{{ playbook_dir }}/fakebin/no-such-virtualenv"
+      ignore_errors: true
+      register: f_missing_abs_venv_cmd
+      environment:
+        PATH: "{{ playbook_dir }}/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    - debug: msg="{{ f_missing_abs_venv_cmd | to_json }}"

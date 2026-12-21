@@ -1,0 +1,23 @@
+#!/bin/sh
+venv="$1"
+mkdir -p "$venv/bin"
+printf '# fake activate\n' > "$venv/bin/activate"
+cat > "$venv/bin/easy_install" <<'EOS'
+#!/bin/sh
+is_probe=0
+for a in "$@"; do
+  [ "$a" = "--dry-run" ] && is_probe=1
+done
+pkg=$(for a in "$@"; do printf '%s\n' "$a"; done | tail -n 1)
+if [ "$is_probe" = 1 ]; then
+  case "$pkg" in
+    installed-pkg) echo "Best match: installed-pkg 1.0" ;;
+    *) echo "Downloading $pkg" ;;
+  esac
+  exit 0
+fi
+echo "Installed $pkg"
+exit 0
+EOS
+chmod +x "$venv/bin/easy_install"
+exit 0

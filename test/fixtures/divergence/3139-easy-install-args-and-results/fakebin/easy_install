@@ -1,0 +1,26 @@
+#!/bin/sh
+is_probe=0
+for a in "$@"; do
+  [ "$a" = "--dry-run" ] && is_probe=1
+done
+pkg=$(for a in "$@"; do printf '%s\n' "$a"; done | tail -n 1)
+if [ "$is_probe" = 1 ]; then
+  case "$pkg" in
+    installed-pkg) echo "Best match: installed-pkg 1.0" ;;
+    latest-pkg)
+      case " $* " in
+        *" --upgrade "*) echo "Downloading latest-pkg" ;;
+        *) echo "Best match: latest-pkg 1.0" ;;
+      esac ;;
+    *) echo "Downloading $pkg" ;;
+  esac
+  exit 0
+fi
+if [ "$pkg" = "latest-pkg" ]; then
+  case " $* " in
+    *" --upgrade "*) ;;
+    *) echo "missing upgrade" >&2; exit 8 ;;
+  esac
+fi
+echo "Installed $pkg"
+exit 0

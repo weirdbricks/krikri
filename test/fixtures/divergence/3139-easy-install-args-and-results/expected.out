@@ -1,0 +1,251 @@
+
+PLAY [Repro issue 3139: community.general.easy_install argument and result shapes] ***
+
+TASK [missing name] ************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: missing name
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: name\"}"
+}
+
+TASK [bad state] ***************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: present, latest, got: absent
+Origin: <WORK>/playbook.yml:13:7
+
+11     - debug: msg="{{ r_missing | to_json }}"
+12
+13     - name: bad state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: present, latest, got: absent"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: present, latest, got: absent\"}"
+}
+
+TASK [null state] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: present, latest, got: 
+Origin: <WORK>/playbook.yml:23:7
+
+21     - debug: msg="{{ r_state_absent | to_json }}"
+22
+23     - name: null state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: present, latest, got: "}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: present, latest, got: \"}"
+}
+
+TASK [unsupported parameter] ***************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.easy_install) module: bogus. Supported parameters include: executable, name, state, virtualenv, virtualenv_command, virtualenv_site_packages.
+Origin: <WORK>/playbook.yml:33:7
+
+31     - debug: msg="{{ r_state_null | to_json }}"
+32
+33     - name: unsupported parameter
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.easy_install) module: bogus. Supported parameters include: executable, name, state, virtualenv, virtualenv_command, virtualenv_site_packages."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (community.general.easy_install) module: bogus. Supported parameters include: executable, name, state, virtualenv, virtualenv_command, virtualenv_site_packages.\"}"
+}
+
+TASK [invalid bool] ************************************************************
+[ERROR]: Task failed: Module failed: argument 'virtualenv_site_packages' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:43:7
+
+41     - debug: msg="{{ r_unsupported | to_json }}"
+42
+43     - name: invalid bool
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'virtualenv_site_packages' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'virtualenv_site_packages' is of type str and we were unable to convert to bool: The value 'maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [present install] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"newpkg\", \"virtualenv\": null}"
+}
+
+TASK [present idempotent] ******************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [latest upgrade] **********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"latest-pkg\", \"virtualenv\": null}"
+}
+
+TASK [latest idempotent] *******************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [executable basename] *****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install-3.3\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [executable basename fallback] ********************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [executable absolute] *****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install-3.3\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [virtualenv create] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/venv-new/bin/easy_install\", \"name\": \"newpkg\", \"virtualenv\": \"<WORK>/venv-new\"}"
+}
+
+TASK [virtualenv existing with its own easy_install] ***************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/existing-venv2/bin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": \"<WORK>/existing-venv2\"}"
+}
+
+TASK [virtualenv existing falls back to PATH] **********************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": \"<WORK>/existing-venv\"}"
+}
+
+TASK [virtualenv with site packages] *******************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"newpkg\", \"virtualenv\": \"<WORK>/venv-site\"}"
+}
+
+TASK [virtualenv command absolute] *********************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/venv-abs/bin/easy_install\", \"name\": \"newpkg\", \"virtualenv\": \"<WORK>/venv-abs\"}"
+}
+
+TASK [empty virtualenv stays a string] *****************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": \"\"}"
+}
+
+TASK [null virtualenv is JSON null] ********************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [empty executable falls back] *********************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [null executable falls back] **********************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [null name becomes empty string] ******************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"\", \"virtualenv\": null}"
+}
+
+TASK [list name becomes python repr] *******************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"['a', 'b']\", \"virtualenv\": null}"
+}
+
+TASK [dict name becomes python repr] *******************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"{'a': 'b'}\", \"virtualenv\": null}"
+}
+
+TASK [int name becomes string] *************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"42\", \"virtualenv\": null}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=50   changed=9    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

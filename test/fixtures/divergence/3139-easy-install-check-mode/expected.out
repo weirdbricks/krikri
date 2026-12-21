@@ -1,0 +1,130 @@
+
+PLAY [Repro issue 3139: community.general.easy_install check mode] *************
+
+TASK [check new package] *******************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [check installed package] *************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": null}"
+}
+
+TASK [check virtualenv missing activate] ***************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [check virtualenv existing activate new package] **************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [check virtualenv existing activate installed package] ********************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/fakebin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": \"<WORK>/existing-venv\"}"
+}
+
+TASK [check virtualenv with own easy_install] **********************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"binary\": \"<WORK>/existing-venv2/bin/easy_install\", \"name\": \"installed-pkg\", \"virtualenv\": \"<WORK>/existing-venv2\"}"
+}
+
+TASK [check latest upgrade] ****************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+TASK [check missing virtualenv command with missing activate] ******************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no_such_virtualenv" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:66:7
+
+64     - debug: msg="{{ c_latest | to_json }}"
+65
+66     - name: check missing virtualenv command with missing activate
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no_such_virtualenv\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"no_such_virtualenv\\\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"}"
+}
+
+TASK [check missing virtualenv command with existing activate] *****************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no_such_virtualenv" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:77:7
+
+75     - debug: msg="{{ c_venv_cmd_missing | to_json }}"
+76
+77     - name: check missing virtualenv command with existing activate
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no_such_virtualenv\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"no_such_virtualenv\\\" in paths: <WORK>/fakebin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"}"
+}
+
+TASK [check probe failure] *****************************************************
+[ERROR]: Task failed: Module failed: probe boom
+
+Origin: <WORK>/playbook.yml:88:7
+
+86     - debug: msg="{{ c_venv_cmd_missing2 | to_json }}"
+87
+88     - name: check probe failure
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "probe boom\n"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"probe boom\\n\"}"
+}
+
+TASK [venv directory was not created in check mode] ****************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [check missing venv activate short circuits before easy_install] **********
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=24   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
