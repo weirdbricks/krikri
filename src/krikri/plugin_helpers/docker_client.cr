@@ -37,6 +37,10 @@ module KrikriDocker
         @io = socket
       end
     end
+
+    def api_version=(version : String) : String
+      @api_version = version
+    end
   end
 end
 
@@ -425,6 +429,23 @@ module Krikri
         if loose_version_lt?(version, 1, 25)
           raise DockerClientConfigError.new("Docker API version is #{version}. Minimum version required is 1.25.")
         end
+      end
+
+      # Real's AnsibleDockerClientBase builds its SDK client before the module
+      # body preprocesses any option: with api_version=auto that construction
+      # GETs /version (and enforces the 1.25 minimum), while a pinned version
+      # skips the round trip. Plugins call this right after build so an
+      # unreachable or incompatible daemon outranks option validation.
+      def self.connect(client : KrikriDocker::Client, params : Hash(String, String)) : String
+        version = resolved_api_version(params)
+        unless version.downcase == "auto"
+          client.api_version = version
+          return version
+        end
+        fetched = daemon_version(client, params)
+        require_daemon_api_version!(fetched)
+        client.api_version = fetched
+        fetched
       end
 
       # "Error connecting: ..." for a failure while building or using the

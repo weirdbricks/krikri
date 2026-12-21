@@ -106,20 +106,10 @@ module Krikri
 
       client, _ = PluginHelpers::DockerClient.build(@params)
       # docker_login.py's main constructs its AnsibleDockerClient BEFORE
-      # LoginManager.run() looks at state:, and that construction's first
-      # round trip is GET /version - so an unusable daemon fails a
-      # state=absent logout too, and the 1.25 minimum applies to the
-      # version the daemon actually reports. A PINNED api_version skips
-      # the fetch (the SDK reuses the given string), which is also the
-      # version its APIError URLs then quote.
-      pinned_version = PluginHelpers::DockerClient.resolved_api_version(@params)
-      api_version = if pinned_version.downcase == "auto"
-                      fetched = PluginHelpers::DockerClient.daemon_version(client, @params)
-                      PluginHelpers::DockerClient.require_daemon_api_version!(fetched)
-                      fetched
-                    else
-                      pinned_version
-                    end
+      # LoginManager.run() looks at state:, so an unusable daemon fails a
+      # state=absent logout too and a pinned api_version skips the fetch
+      # while still supplying the version its APIError URLs quote.
+      api_version = PluginHelpers::DockerClient.connect(client, @params)
 
       if state == "absent"
         return logout(registry_url, config_path, home)

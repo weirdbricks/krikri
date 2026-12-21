@@ -73,6 +73,7 @@ module Krikri
       name = @params["name"]?.to_s
 
       client, _ = PluginHelpers::DockerClient.build(@params)
+      PluginHelpers::DockerClient.connect(client, @params)
       api = KrikriDocker::API.new(client)
 
       matched = api.networks.list.find { |net| net.name == name || net.id.starts_with?(name) }

@@ -144,6 +144,7 @@ module Krikri
       healthy_max_wait = healthy_timeout.as(Float64?)
 
       client, _ = PluginHelpers::DockerClient.build(@params)
+      PluginHelpers::DockerClient.connect(client, @params)
       api = KrikriDocker::API.new(client)
 
       begin

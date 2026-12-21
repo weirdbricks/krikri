@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "../../src/krikri/base_plugin"
 require "../../src/krikri/plugin_helpers/docker_sdk_error"
 require "../../src/krikri/plugin_helpers/docker_client"
 
@@ -165,6 +166,14 @@ module Krikri
       it "ignores a malformed environment overlay instead of failing" do
         params = {"_environment" => "not json"} of String => String
         DockerClient.env_overlay(params).must_equal({} of String => String)
+      end
+    end
+
+    describe "DockerClient.connect" do
+      it "records a pinned api_version without a daemon round trip" do
+        client = KrikriDocker::Client.new("/nonexistent/krikri-no-such-#{Process.pid}.sock")
+        DockerClient.connect(client, {"api_version" => "1.41"}).must_equal("1.41")
+        client.api_version.must_equal("1.41")
       end
     end
 

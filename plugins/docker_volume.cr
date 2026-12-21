@@ -99,7 +99,8 @@ module Krikri
       end
 
       settings = volume_settings
-      client = connect_volume_client
+      client, _ = PluginHelpers::DockerClient.build(@params)
+      PluginHelpers::DockerClient.connect(client, @params)
       labels = sanitized_labels
       return labels if labels.is_a?(PluginResult)
 
@@ -129,16 +130,6 @@ module Krikri
         debug_mode: true?(@params["debug"]?),
         diff_mode: true?(@params["_ansible_diff"]?),
       )
-    end
-
-    # Real's AnsibleDockerClientBase.__init__ asks the daemon for its API
-    # version before DockerVolumeManager (and its get_existing_volume /
-    # sanitize_labels calls) run, so an unreachable daemon fails here with
-    # the connect wording, not with a label error.
-    private def connect_volume_client : KrikriDocker::Client
-      client, _ = PluginHelpers::DockerClient.build(@params)
-      client.api_version
-      client
     end
 
     # Real's argspec canonicalizes the `name` alias onto volume_name

@@ -40,6 +40,17 @@ describe "docker modules daemon-unreachable wording" do
                                   "('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))")
   end
 
+  it "docker_container reports the daemon connection failure before volume validation" do
+    skip("the docker SDK's python deps (requests) are not importable on this host's python") unless PluginSpecHelper.docker_sdk_importable?
+    result = dead_socket_unreachable("docker_container",
+      {"name" => "krikri-dead-socket-container", "image" => "docker.io/library/busybox:latest",
+       "state" => "started", "volumes" => "['/etc/home-assistant:/config', '/etc/localtime:/etc/localtime:ro'] + []"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Error connecting: Error while fetching server API version: " \
+                                  "('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))")
+  end
+
   it "docker_image reports the SDK's version-fetch failure" do
     skip("the docker SDK's python deps (requests) are not importable on this host's python") unless PluginSpecHelper.docker_sdk_importable?
     result = dead_socket_unreachable("docker_image",
@@ -53,6 +64,16 @@ describe "docker modules daemon-unreachable wording" do
   it "docker_network reports the SDK's version-fetch failure" do
     skip("the docker SDK's python deps (requests) are not importable on this host's python") unless PluginSpecHelper.docker_sdk_importable?
     result = dead_socket_unreachable("docker_network", {"name" => "krikri-dead-socket-network"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Error connecting: Error while fetching server API version: " \
+                                  "('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))")
+  end
+
+  it "docker_network reports the daemon connection failure before ipam CIDR validation" do
+    skip("the docker SDK's python deps (requests) are not importable on this host's python") unless PluginSpecHelper.docker_sdk_importable?
+    result = dead_socket_unreachable("docker_network",
+      {"name" => "krikri-dead-socket-network", "ipam_config" => %([{"subnet": "10.99.0.0/33"}])})
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Error connecting: Error while fetching server API version: " \
