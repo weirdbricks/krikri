@@ -3757,6 +3757,15 @@ module Krikri
       (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(PreparingVar.new(host_name, name, text, container))
     end
 
+    # Whether *name*'s own value is being prepared on this fiber right now
+    # (its probe or render in flight, see #push_preparing_var). Real's
+    # `vars` dict resolves a member lazily and so never re-enters a value's
+    # own templating; this is what tells the whole-scope materialization to
+    # leave such a key alone (see JinjaVarResolver#build_vars_dict).
+    def self.preparing_var_in_flight?(name : String) : Bool
+      @@preparing_vars[Fiber.current]?.try(&.any? { |preparing| preparing.name == name }) || false
+    end
+
     def self.pop_preparing_var : Nil
       fiber = Fiber.current
       return unless stack = @@preparing_vars[fiber]?

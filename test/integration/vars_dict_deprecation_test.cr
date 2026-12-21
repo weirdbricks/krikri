@@ -177,6 +177,34 @@ describe "internal vars dictionary deprecation" do
     stderr.wont_include(":6:9\n")
   end
 
+  it "completes a dict-valued vars read and prints one block at its declaration" do
+    # A vars-dict read whose member is a container (`vars.ansible_version`)
+    # used to spin the run to a standstill: the value's own `vars` read
+    # starts the whole-scope materialization mid-preparation, and that pass
+    # re-prepared the in-flight name - whose unresolvable probe then
+    # re-entered the pass (a container-valued verdict's strict re-render
+    # doubles it) forever. Real's lazy `vars` dict never re-enters a value's
+    # own templating; the pass now leaves in-flight keys at their raw value
+    # (live-verified vs 2.21.6: the dict renders and one block Origin's the
+    # declaration).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          d: "{{ vars.ansible_version }}"
+        tasks:
+          - name: dict-valued indirect read
+            debug:
+              msg: "{{ d }}"
+      PLAYBOOK
+
+    stdout.must_include("TASK [dict-valued indirect read]")
+    stdout.must_include(%("string": "2.21.6"))
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(VARS_DICT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.must_include(":5:8\n")
+  end
+
   it "replays a task vars: value's read at the consuming render" do
     # A task `vars:` value renders eagerly at vars-context build, before
     # any rendering site exists - ansible-core templates it lazily at the
