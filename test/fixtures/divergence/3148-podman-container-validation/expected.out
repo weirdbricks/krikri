@@ -1,0 +1,607 @@
+
+PLAY [podman_container validation] *********************************************
+
+TASK [no name] *****************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name
+Origin: <WORK>/playbook.yml:5:5
+
+3   gather_facts: false
+4   tasks:
+5   - name: no name
+      ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name"}
+...ignoring
+
+TASK [bad state] ***************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, stopped, started, created, quadlet, got: banana
+Origin: <WORK>/playbook.yml:8:5
+
+6     containers.podman.podman_container: {}
+7     ignore_errors: true
+8   - name: bad state
+      ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, stopped, started, created, quadlet, got: banana"}
+...ignoring
+
+TASK [state int] ***************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, stopped, started, created, quadlet, got: 42
+Origin: <WORK>/playbook.yml:13:5
+
+11       state: banana
+12     ignore_errors: true
+13   - name: state int
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, stopped, started, created, quadlet, got: 42"}
+...ignoring
+
+TASK [unsupported] *************************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (containers.podman.podman_container) module: banana. Supported parameters include: annotation, arch, attach, authfile, blkio_weight, blkio_weight_device, cap_add, cap_drop, cgroup_conf, cgroup_parent, cgroupns, cgroups, chrootdirs, cidfile, cmd_args, command, conmon_pidfile, cpu_period, cpu_quota, cpu_rt_period, cpu_rt_runtime, cpu_shares, cpus, cpuset_cpus, cpuset_mems, debug, decryption_key, delete_depend, delete_time, delete_volumes, detach, detach_keys, device, device_cgroup_rule, device_read_bps, device_read_iops, device_write_bps, device_write_iops, dns, dns_option, dns_search, entrypoint, env, env_file, env_host, env_merge, etc_hosts, executable, expose, force_delete, force_restart, generate_systemd, gidmap, gpus, group_add, group_entry, health_startup_cmd, health_startup_interval, health_startup_retries, health_startup_success, health_startup_timeout, healthcheck, healthcheck_failure_action, healthcheck_interval, healthcheck_retries, healthcheck_start_period, healthcheck_timeout, hooks_dir, hostname, hostuser, http_proxy, image, image_strict, image_volume, init, init_ctr, init_path, interactive, ip, ip6, ipc, kernel_memory, label, label_file, log_driver, log_level, log_opt, mac_address, memory, memory_reservation, memory_swap, memory_swappiness, mount, name, network, network_aliases, no_healthcheck, no_hosts, oom_kill_disable, oom_score_adj, os, passwd, passwd_entry, personality, pid, pid_file, pids_limit, platform, pod, pod_id_file, preserve_fd, preserve_fds, privileged, publish, publish_all, pull, quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, rdt_class, read_only, read_only_tmpfs, recreate, requires, restart_policy, restart_time, retry, retry_delay, rm, rmi, rootfs, sdnotify, seccomp_policy, secrets, security_opt, shm_size, shm_size_systemd, sig_proxy, state, stop_signal, stop_time, stop_timeout, subgidname, subuidname, sysctl, systemd, timeout, timezone, tls_verify, tmpfs, tty, uidmap, ulimit, umask, unsetenv, unsetenv_all, user, userns, uts, variant, volume, volumes_from, workdir (add_hosts, auto_remove, capabilities, dns_opts, dns_search_domains, dns_servers, env_files, exposed, exposed_ports, groups, health_cmd, health_interval, health_on_failure, health_retries, health_start_period, health_timeout, ipc_mode, labels, log_options, mounts, net, network_alias, network_mode, pid_mode, ports, published, published_ports, remove, restart, ulimits, userns_mode, volumes, working_dir).
+Origin: <WORK>/playbook.yml:18:5
+
+16       state: 42
+17     ignore_errors: true
+18   - name: unsupported
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (containers.podman.podman_container) module: banana. Supported parameters include: annotation, arch, attach, authfile, blkio_weight, blkio_weight_device, cap_add, cap_drop, cgroup_conf, cgroup_parent, cgroupns, cgroups, chrootdirs, cidfile, cmd_args, command, conmon_pidfile, cpu_period, cpu_quota, cpu_rt_period, cpu_rt_runtime, cpu_shares, cpus, cpuset_cpus, cpuset_mems, debug, decryption_key, delete_depend, delete_time, delete_volumes, detach, detach_keys, device, device_cgroup_rule, device_read_bps, device_read_iops, device_write_bps, device_write_iops, dns, dns_option, dns_search, entrypoint, env, env_file, env_host, env_merge, etc_hosts, executable, expose, force_delete, force_restart, generate_systemd, gidmap, gpus, group_add, group_entry, health_startup_cmd, health_startup_interval, health_startup_retries, health_startup_success, health_startup_timeout, healthcheck, healthcheck_failure_action, healthcheck_interval, healthcheck_retries, healthcheck_start_period, healthcheck_timeout, hooks_dir, hostname, hostuser, http_proxy, image, image_strict, image_volume, init, init_ctr, init_path, interactive, ip, ip6, ipc, kernel_memory, label, label_file, log_driver, log_level, log_opt, mac_address, memory, memory_reservation, memory_swap, memory_swappiness, mount, name, network, network_aliases, no_healthcheck, no_hosts, oom_kill_disable, oom_score_adj, os, passwd, passwd_entry, personality, pid, pid_file, pids_limit, platform, pod, pod_id_file, preserve_fd, preserve_fds, privileged, publish, publish_all, pull, quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, rdt_class, read_only, read_only_tmpfs, recreate, requires, restart_policy, restart_time, retry, retry_delay, rm, rmi, rootfs, sdnotify, seccomp_policy, secrets, security_opt, shm_size, shm_size_systemd, sig_proxy, state, stop_signal, stop_time, stop_timeout, subgidname, subuidname, sysctl, systemd, timeout, timezone, tls_verify, tmpfs, tty, uidmap, ulimit, umask, unsetenv, unsetenv_all, user, userns, uts, variant, volume, volumes_from, workdir (add_hosts, auto_remove, capabilities, dns_opts, dns_search_domains, dns_servers, env_files, exposed, exposed_ports, groups, health_cmd, health_interval, health_on_failure, health_retries, health_start_period, health_timeout, ipc_mode, labels, log_options, mounts, net, network_alias, network_mode, pid_mode, ports, published, published_ports, remove, restart, ulimits, userns_mode, volumes, working_dir)."}
+...ignoring
+
+TASK [multi invalid] ***********************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name
+Origin: <WORK>/playbook.yml:23:5
+
+21       banana: 1
+22     ignore_errors: true
+23   - name: multi invalid
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name"}
+...ignoring
+
+TASK [unsupported only with name] **********************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (containers.podman.podman_container) module: banana_key, other. Supported parameters include: annotation, arch, attach, authfile, blkio_weight, blkio_weight_device, cap_add, cap_drop, cgroup_conf, cgroup_parent, cgroupns, cgroups, chrootdirs, cidfile, cmd_args, command, conmon_pidfile, cpu_period, cpu_quota, cpu_rt_period, cpu_rt_runtime, cpu_shares, cpus, cpuset_cpus, cpuset_mems, debug, decryption_key, delete_depend, delete_time, delete_volumes, detach, detach_keys, device, device_cgroup_rule, device_read_bps, device_read_iops, device_write_bps, device_write_iops, dns, dns_option, dns_search, entrypoint, env, env_file, env_host, env_merge, etc_hosts, executable, expose, force_delete, force_restart, generate_systemd, gidmap, gpus, group_add, group_entry, health_startup_cmd, health_startup_interval, health_startup_retries, health_startup_success, health_startup_timeout, healthcheck, healthcheck_failure_action, healthcheck_interval, healthcheck_retries, healthcheck_start_period, healthcheck_timeout, hooks_dir, hostname, hostuser, http_proxy, image, image_strict, image_volume, init, init_ctr, init_path, interactive, ip, ip6, ipc, kernel_memory, label, label_file, log_driver, log_level, log_opt, mac_address, memory, memory_reservation, memory_swap, memory_swappiness, mount, name, network, network_aliases, no_healthcheck, no_hosts, oom_kill_disable, oom_score_adj, os, passwd, passwd_entry, personality, pid, pid_file, pids_limit, platform, pod, pod_id_file, preserve_fd, preserve_fds, privileged, publish, publish_all, pull, quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, rdt_class, read_only, read_only_tmpfs, recreate, requires, restart_policy, restart_time, retry, retry_delay, rm, rmi, rootfs, sdnotify, seccomp_policy, secrets, security_opt, shm_size, shm_size_systemd, sig_proxy, state, stop_signal, stop_time, stop_timeout, subgidname, subuidname, sysctl, systemd, timeout, timezone, tls_verify, tmpfs, tty, uidmap, ulimit, umask, unsetenv, unsetenv_all, user, userns, uts, variant, volume, volumes_from, workdir (add_hosts, auto_remove, capabilities, dns_opts, dns_search_domains, dns_servers, env_files, exposed, exposed_ports, groups, health_cmd, health_interval, health_on_failure, health_retries, health_start_period, health_timeout, ipc_mode, labels, log_options, mounts, net, network_alias, network_mode, pid_mode, ports, published, published_ports, remove, restart, ulimits, userns_mode, volumes, working_dir).
+Origin: <WORK>/playbook.yml:28:5
+
+26       banana_key: 1
+27     ignore_errors: true
+28   - name: unsupported only with name
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (containers.podman.podman_container) module: banana_key, other. Supported parameters include: annotation, arch, attach, authfile, blkio_weight, blkio_weight_device, cap_add, cap_drop, cgroup_conf, cgroup_parent, cgroupns, cgroups, chrootdirs, cidfile, cmd_args, command, conmon_pidfile, cpu_period, cpu_quota, cpu_rt_period, cpu_rt_runtime, cpu_shares, cpus, cpuset_cpus, cpuset_mems, debug, decryption_key, delete_depend, delete_time, delete_volumes, detach, detach_keys, device, device_cgroup_rule, device_read_bps, device_read_iops, device_write_bps, device_write_iops, dns, dns_option, dns_search, entrypoint, env, env_file, env_host, env_merge, etc_hosts, executable, expose, force_delete, force_restart, generate_systemd, gidmap, gpus, group_add, group_entry, health_startup_cmd, health_startup_interval, health_startup_retries, health_startup_success, health_startup_timeout, healthcheck, healthcheck_failure_action, healthcheck_interval, healthcheck_retries, healthcheck_start_period, healthcheck_timeout, hooks_dir, hostname, hostuser, http_proxy, image, image_strict, image_volume, init, init_ctr, init_path, interactive, ip, ip6, ipc, kernel_memory, label, label_file, log_driver, log_level, log_opt, mac_address, memory, memory_reservation, memory_swap, memory_swappiness, mount, name, network, network_aliases, no_healthcheck, no_hosts, oom_kill_disable, oom_score_adj, os, passwd, passwd_entry, personality, pid, pid_file, pids_limit, platform, pod, pod_id_file, preserve_fd, preserve_fds, privileged, publish, publish_all, pull, quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, rdt_class, read_only, read_only_tmpfs, recreate, requires, restart_policy, restart_time, retry, retry_delay, rm, rmi, rootfs, sdnotify, seccomp_policy, secrets, security_opt, shm_size, shm_size_systemd, sig_proxy, state, stop_signal, stop_time, stop_timeout, subgidname, subuidname, sysctl, systemd, timeout, timezone, tls_verify, tmpfs, tty, uidmap, ulimit, umask, unsetenv, unsetenv_all, user, userns, uts, variant, volume, volumes_from, workdir (add_hosts, auto_remove, capabilities, dns_opts, dns_search_domains, dns_servers, env_files, exposed, exposed_ports, groups, health_cmd, health_interval, health_on_failure, health_retries, health_start_period, health_timeout, ipc_mode, labels, log_options, mounts, net, network_alias, network_mode, pid_mode, ports, published, published_ports, remove, restart, ulimits, userns_mode, volumes, working_dir)."}
+...ignoring
+
+TASK [bool bad] ****************************************************************
+[ERROR]: Task failed: Module failed: argument 'privileged' is of type str and we were unable to convert to bool: The value 'banana' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:34:5
+
+32       other: 2
+33     ignore_errors: true
+34   - name: bool bad
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'privileged' is of type str and we were unable to convert to bool: The value 'banana' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [int bad] *****************************************************************
+[ERROR]: Task failed: Module failed: argument 'retry' is of type str and we were unable to convert to int: "'banana'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:39:5
+
+37       privileged: banana
+38     ignore_errors: true
+39   - name: int bad
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'retry' is of type str and we were unable to convert to int: \"'banana'\" cannot be converted to an int"}
+...ignoring
+
+TASK [list dict] ***************************************************************
+[ERROR]: Task failed: Module failed: argument 'publish' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:44:5
+
+42       retry: banana
+43     ignore_errors: true
+44   - name: list dict
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'publish' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [dict list] ***************************************************************
+[ERROR]: Task failed: Module failed: argument 'env' is of type list and we were unable to convert to dict: <class 'list'> cannot be converted to a dict
+Origin: <WORK>/playbook.yml:50:5
+
+48         a: b
+49     ignore_errors: true
+50   - name: dict list
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'env' is of type list and we were unable to convert to dict: <class 'list'> cannot be converted to a dict"}
+...ignoring
+
+TASK [bool list] ***************************************************************
+[ERROR]: Task failed: Module failed: argument 'privileged' is of type list and we were unable to convert to bool: <class 'list'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:57:5
+
+55       - b
+56     ignore_errors: true
+57   - name: bool list
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'privileged' is of type list and we were unable to convert to bool: <class 'list'> cannot be converted to a bool"}
+...ignoring
+
+TASK [int list] ****************************************************************
+[ERROR]: Task failed: Module failed: argument 'retry' is of type list and we were unable to convert to int: "['a']" cannot be converted to an int
+Origin: <WORK>/playbook.yml:63:5
+
+61       - a
+62     ignore_errors: true
+63   - name: int list
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'retry' is of type list and we were unable to convert to int: \"['a']\" cannot be converted to an int"}
+...ignoring
+
+TASK [mutex] *******************************************************************
+[ERROR]: Task failed: Module failed: parameters are mutually exclusive: no_hosts|etc_hosts
+Origin: <WORK>/playbook.yml:69:5
+
+67       - a
+68     ignore_errors: true
+69   - name: mutex
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "parameters are mutually exclusive: no_hosts|etc_hosts"}
+...ignoring
+
+TASK [attach bad] **************************************************************
+[ERROR]: Task failed: Module failed: value of attach must be one or more of: stdout, stderr, stdin. Got no match for: banana
+Origin: <WORK>/playbook.yml:76:5
+
+74         a: b
+75     ignore_errors: true
+76   - name: attach bad
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of attach must be one or more of: stdout, stderr, stdin. Got no match for: banana"}
+...ignoring
+
+TASK [logopt banana no name] ***************************************************
+[ERROR]: Task failed: Module failed: dictionary requested, could not parse JSON or key=value
+Origin: <WORK>/playbook.yml:83:5
+
+81       - banana
+82     ignore_errors: true
+83   - name: logopt banana no name
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "dictionary requested, could not parse JSON or key=value"}
+...ignoring
+
+TASK [logopt bogus] ************************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (containers.podman.podman_container) module: log_opt.bogus. Supported parameters include: max_size, path, tag.
+Origin: <WORK>/playbook.yml:87:5
+
+85       log_opt: banana
+86     ignore_errors: true
+87   - name: logopt bogus
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (containers.podman.podman_container) module: log_opt.bogus. Supported parameters include: max_size, path, tag."}
+...ignoring
+
+TASK [state null] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, stopped, started, created, quadlet, got: 
+Origin: <WORK>/playbook.yml:93:5
+
+91         bogus: y
+92     ignore_errors: true
+93   - name: state null
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, stopped, started, created, quadlet, got: "}
+...ignoring
+
+TASK [detach null] *************************************************************
+[ERROR]: Task failed: Module failed: argument 'detach' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:98:5
+
+96       state: null
+97     ignore_errors: true
+98   - name: detach null
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'detach' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [present no image] ********************************************************
+[ERROR]: Task failed: Module failed: State 'present' required image to be configured!
+Origin: <WORK>/playbook.yml:103:5
+
+101       detach: null
+102     ignore_errors: true
+103   - name: present no image
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "State 'present' required image to be configured!"}
+...ignoring
+
+TASK [started no image] ********************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:108:5
+
+106       state: present
+107     ignore_errors: true
+108   - name: started no image
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t01 int underscore] ******************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:114:5
+
+112       executable: no-such-podman-3148
+113     ignore_errors: true
+114   - name: t01 int underscore
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t02 int float zero] ******************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:120:5
+
+118       executable: no-such-podman-3148
+119     ignore_errors: true
+120   - name: t02 int float zero
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t03 int frac] ************************************************************
+[ERROR]: Task failed: Module failed: argument 'retry' is of type str and we were unable to convert to int: "'1.5'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:126:5
+
+124       executable: no-such-podman-3148
+125     ignore_errors: true
+126   - name: t03 int frac
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'retry' is of type str and we were unable to convert to int: \"'1.5'\" cannot be converted to an int"}
+...ignoring
+
+TASK [t04 bool yes] ************************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:131:5
+
+129       retry: '1.5'
+130     ignore_errors: true
+131   - name: t04 bool yes
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t05 bool int 0] **********************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:137:5
+
+135       executable: no-such-podman-3148
+136     ignore_errors: true
+137   - name: t05 bool int 0
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t06 bool int 2] **********************************************************
+[ERROR]: Task failed: Module failed: argument 'privileged' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:143:5
+
+141       executable: no-such-podman-3148
+142     ignore_errors: true
+143   - name: t06 bool int 2
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'privileged' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [t07 bool float 1] ********************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:148:5
+
+146       privileged: 2
+147     ignore_errors: true
+148   - name: t07 bool float 1
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t08 bool float frac] *****************************************************
+[ERROR]: Task failed: Module failed: argument 'privileged' is of type float and we were unable to convert to bool: The value '1.5' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:154:5
+
+152       executable: no-such-podman-3148
+153     ignore_errors: true
+154   - name: t08 bool float frac
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'privileged' is of type float and we were unable to convert to bool: The value '1.5' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [t09 state list] **********************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, stopped, started, created, quadlet, got: ['present']
+Origin: <WORK>/playbook.yml:159:5
+
+157       privileged: 1.5
+158     ignore_errors: true
+159   - name: t09 state list
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, stopped, started, created, quadlet, got: ['present']"}
+...ignoring
+
+TASK [t10 state bool] **********************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, stopped, started, created, quadlet, got: True
+Origin: <WORK>/playbook.yml:165:5
+
+163       - present
+164     ignore_errors: true
+165   - name: t10 state bool
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, stopped, started, created, quadlet, got: True"}
+...ignoring
+
+TASK [t11 env bad json] ********************************************************
+[ERROR]: Task failed: Module failed: argument 'env' is of type str and we were unable to convert to dict: unable to evaluate string as dictionary
+Origin: <WORK>/playbook.yml:170:5
+
+168       state: true
+169     ignore_errors: true
+170   - name: t11 env bad json
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'env' is of type str and we were unable to convert to dict: unable to evaluate string as dictionary"}
+...ignoring
+
+TASK [t12 env keyval] **********************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:175:5
+
+173       env: '{bad'
+174     ignore_errors: true
+175   - name: t12 env keyval
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t13 env bare] ************************************************************
+[ERROR]: Task failed: Module failed: argument 'env' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value
+Origin: <WORK>/playbook.yml:181:5
+
+179       executable: no-such-podman-3148
+180     ignore_errors: true
+181   - name: t13 env bare
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'env' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"}
+...ignoring
+
+TASK [t14 env keyval bad] ******************************************************
+[ERROR]: Task failed: Module failed: argument 'env' is of type str and we were unable to convert to dict: unable to evaluate string in the "key=value" format as dictionary
+Origin: <WORK>/playbook.yml:186:5
+
+184       env: a
+185     ignore_errors: true
+186   - name: t14 env keyval bad
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'env' is of type str and we were unable to convert to dict: unable to evaluate string in the \"key=value\" format as dictionary"}
+...ignoring
+
+TASK [t15 logopt str ok] *******************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:191:5
+
+189       env: a=b,c
+190     ignore_errors: true
+191   - name: t15 logopt str ok
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t16 logopt str bad] ******************************************************
+[ERROR]: Task failed: Module failed: unable to evaluate string in the "key=value" format as dictionary
+Origin: <WORK>/playbook.yml:197:5
+
+195       executable: no-such-podman-3148
+196     ignore_errors: true
+197   - name: t16 logopt str bad
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to evaluate string in the \"key=value\" format as dictionary"}
+...ignoring
+
+TASK [t17 logopt list dict] ****************************************************
+[ERROR]: Task failed: Module failed: argument 'log_opt' is of type list and we were unable to convert to dict: <class 'list'> cannot be converted to a dict
+Origin: <WORK>/playbook.yml:202:5
+
+200       log_opt: max_size=10m,bad
+201     ignore_errors: true
+202   - name: t17 logopt list dict
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'log_opt' is of type list and we were unable to convert to dict: <class 'list'> cannot be converted to a dict"}
+...ignoring
+
+TASK [t18 logopt list int] *****************************************************
+[ERROR]: Task failed: Module failed: argument of type 'int' is not iterable
+Origin: <WORK>/playbook.yml:208:5
+
+206       - max_size: 1m
+207     ignore_errors: true
+208   - name: t18 logopt list int
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: argument of type 'int' is not iterable"}
+...ignoring
+
+TASK [t19 attach empty] ********************************************************
+[ERROR]: Task failed: Module failed: value of attach must be one or more of: stdout, stderr, stdin. Got no match for: 
+Origin: <WORK>/playbook.yml:214:5
+
+212       - 1
+213     ignore_errors: true
+214   - name: t19 attach empty
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of attach must be one or more of: stdout, stderr, stdin. Got no match for: "}
+...ignoring
+
+TASK [t20 attach scalar ok] ****************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:219:5
+
+217       attach: ''
+218     ignore_errors: true
+219   - name: t20 attach scalar ok
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t21 dns int] *************************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:225:5
+
+223       executable: no-such-podman-3148
+224     ignore_errors: true
+225   - name: t21 dns int
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t22 dns bool] ************************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:231:5
+
+229       executable: no-such-podman-3148
+230     ignore_errors: true
+231   - name: t22 dns bool
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t23 dns dict] ************************************************************
+[ERROR]: Task failed: Module failed: argument 'dns' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:237:5
+
+235       executable: no-such-podman-3148
+236     ignore_errors: true
+237   - name: t23 dns dict
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'dns' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [t24 name null] ***********************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:243:5
+
+241         a: b
+242     ignore_errors: true
+243   - name: t24 name null
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t25 hostname list] *******************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:248:5
+
+246       executable: no-such-podman-3148
+247     ignore_errors: true
+248   - name: t25 hostname list
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t26 hostname dict] *******************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:256:5
+
+254       executable: no-such-podman-3148
+255     ignore_errors: true
+256   - name: t26 hostname dict
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [t27 command dict] ********************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:263:5
+
+261       executable: no-such-podman-3148
+262     ignore_errors: true
+263   - name: t27 command dict
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [alias conflict failure] **************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:270:5
+
+268       executable: no-such-podman-3148
+269     ignore_errors: true
+270   - name: alias conflict failure
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [alias canonical conflict failure] ****************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-podman-3148" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:280:5
+
+278     register: areg0
+279     ignore_errors: true
+280   - name: alias canonical conflict failure
+        ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-podman-3148\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [show alias failures] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option publish and its alias published are set.\"], \"deprecations\": [{\"msg\": \"Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"no-such-podman-3148\\\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"}",
+        "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option rm and its alias auto_remove are set.\"], \"deprecations\": [{\"msg\": \"Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"no-such-podman-3148\\\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"}"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=50   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=49  
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
+[WARNING]: Both option publish and its alias published are set.
+[WARNING]: Both option rm and its alias auto_remove are set.

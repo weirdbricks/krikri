@@ -306,10 +306,25 @@ module Krikri
       entry = table[module_name]?
       return [] of String unless entry
       options = entry["options"]?.try(&.as_h?) || return [] of String
-      alias_map(options).compact_map do |alias_name, canonical|
-        next unless params.has_key?(alias_name) && params.has_key?(canonical)
-        "Both option #{canonical} and its alias #{alias_name} are set."
+      warnings = [] of String
+      options.each do |canonical, spec|
+        aliases = spec["aliases"]?.try(&.as_a?) || next
+        # _handle_aliases walks the aliases in declaration order and adds
+        # the canonical key at the first alias it sees, so a task spelling
+        # two aliases of one option warns about the SECOND alias ("Both
+        # option publish and its alias published are set." for ports +
+        # published).
+        present = params.has_key?(canonical)
+        aliases.each do |alias_entry|
+          alias_name = alias_entry.as_s? || next
+          next unless params.has_key?(alias_name)
+          if present
+            warnings << "Both option #{canonical} and its alias #{alias_name} are set."
+          end
+          present = true
+        end
       end
+      warnings
     end
 
     # The action-plugin-level failures whose text is not a spec-check
@@ -2711,14 +2726,20 @@ module Krikri
         # whole-value container (NON_STRING_PARAM_PREFIX, caught in
         # non_string_natives) arrives here as its JSON text - repr it.
         if native_container = native
-          if native_container.raw.is_a?(Hash) || native_container.raw.is_a?(Array)
+          if (arr = native_container.as_a?) && spec["type"]?.try(&.as_s?) == "list"
+            members = arr
+          elsif native_container.raw.is_a?(Hash) || native_container.raw.is_a?(Array)
             val = python_repr(native_container.raw.is_a?(Hash) ? :dict : :list, native_container.to_json, strict_quoting: true)
             return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
           end
         end
         if native_list = non_string_lists[name]?
-          val = python_repr(:list, native_list.to_json, strict_quoting: true)
-          return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
+          if spec["type"]?.try(&.as_s?) == "list"
+            members = native_list.as_a? || members
+          else
+            val = python_repr(:list, native_list.to_json, strict_quoting: true)
+            return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
+          end
         elsif json.try(&.as_a?) && spec["type"]?.try(&.as_s?) != "list"
           val = python_repr(:list, raw, strict_quoting: true)
           return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)

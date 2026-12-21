@@ -254,3 +254,248 @@ describe "podman_container check-mode fatal shape (issue #1156)" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 end
+
+private def write_podman_container_stub(dir : String) : String
+  FileUtils.mkdir_p(dir)
+  path = File.join(dir, "fake-podman")
+  File.write(path, <<-PY)
+    #!/usr/bin/env python3
+    import sys, os, json
+    base = os.path.dirname(os.path.abspath(__file__))
+    state = os.path.join(base, "state")
+    os.makedirs(state, exist_ok=True)
+    args = sys.argv[1:]
+    if args == ["--version"]:
+        print("podman version 4.9.4"); sys.exit(0)
+    if args[:2] == ["image", "exists"]:
+        sys.exit(0)
+    if args[:2] == ["image", "inspect"]:
+        print(json.dumps([{"Id": "img-fixed", "Architecture": "amd64", "Labels": {}, "Digest": "sha256:abcd"}])); sys.exit(0)
+    if args and args[0] == "generate":
+        print("{}"); sys.exit(0)
+    if args[:2] == ["container", "inspect"]:
+        p = os.path.join(state, args[2] + ".json")
+        if os.path.exists(p):
+            print(json.dumps([json.load(open(p))])); sys.exit(0)
+        print("Error: no such container", file=sys.stderr); sys.exit(125)
+    if args[:1] == ["container"] and args[1] in ("run", "create"):
+        name = args[args.index("--name") + 1]; img = args[-1]
+        info = {"Name": name, "State": {"Running": args[1] == "run"}, "Image": "img-fixed",
+                "Rootfs": "", "EffectiveCaps": ["CAP_CHOWN"],
+                "HostConfig": {"AutoRemove": False, "ExtraHosts": []},
+                "Config": {"Cmd": None, "Image": img, "Tty": False, "Labels": {},
+                           "Annotations": {}, "CreateCommand": ["podman"] + args}}
+        json.dump(info, open(os.path.join(state, name + ".json"), "w"))
+        print(name); sys.exit(0)
+    if args[:1] == ["container"] and args[1] == "rm":
+        p = os.path.join(state, args[-1] + ".json")
+        if os.path.exists(p): os.unlink(p)
+        print(args[-1]); sys.exit(0)
+    if args[:1] == ["container"] and args[1] in ("start", "stop", "restart"):
+        name = args[-1]; p = os.path.join(state, name + ".json")
+        info = json.load(open(p)); info["State"]["Running"] = args[1] in ("start", "restart")
+        json.dump(info, open(p, "w")); print(name); sys.exit(0)
+    sys.exit(0)
+    PY
+  File.chmod(path, 0o755)
+  path
+end
+
+describe "podman_container result shapes and state machine" do
+  it "creates, is idempotent, and removes with the module's result keys" do
+    stub = write_podman_container_stub(PluginSpecHelper.tmp_path("pc-stub"))
+    params = {
+      "name"       => "pc1",
+      "image"      => "alpine:3.20",
+      "state"      => "started",
+      "executable" => stub,
+      "env"        => %({"A":"1"}),
+    }
+    created = PluginSpecHelper.run("podman_container", params)
+    created["changed"].as_bool.must_equal(true)
+    created["failed"].as_bool.must_equal(false)
+    created["actions"].as_a.map(&.as_s).must_equal(["started pc1"])
+    created["podman_actions"].as_a.map(&.as_s).must_equal(
+      ["#{stub} run --name pc1 --env A=1 --detach=True alpine:3.20"])
+    created["container"]["Name"].as_s.must_equal("pc1")
+    created["stdout"].as_s.must_equal("pc1\n")
+    created["stderr"].as_s.must_equal("")
+    created["podman_systemd"].as_h.must_equal({} of String => JSON::Any)
+    created["podman_quadlet"].as_s.must_equal(
+      "[Container]\nContainerName=pc1\nEnvironment=A=1\nImage=alpine:3.20\n")
+    key_order = created.as_h.keys
+    changed_at = key_order.index("changed") || -1
+    actions_at = key_order.index("actions") || -1
+    container_at = key_order.index("container") || -1
+    podman_actions_at = key_order.index("podman_actions") || -1
+    stdout_at = key_order.index("stdout") || -1
+    stderr_at = key_order.index("stderr") || -1
+    assert(changed_at >= 0)
+    assert(changed_at < actions_at)
+    assert actions_at < container_at
+    assert container_at < podman_actions_at
+    assert podman_actions_at < stdout_at
+    assert stdout_at < stderr_at
+
+    again = PluginSpecHelper.run("podman_container", params)
+    again["changed"].as_bool.must_equal(false)
+    again["actions"].as_a.must_equal([] of JSON::Any)
+    again["podman_actions"].as_a.must_equal([] of JSON::Any)
+
+    removed = PluginSpecHelper.run("podman_container", {
+      "name" => "pc1", "state" => "absent", "executable" => stub,
+    })
+    removed["changed"].as_bool.must_equal(true)
+    removed["actions"].as_a.map(&.as_s).must_equal(["deleted pc1"])
+    removed["container"].as_h.must_equal({} of String => JSON::Any)
+    removed["podman_actions"].as_a.map(&.as_s).must_equal(["#{stub} rm --force pc1"])
+    removed.as_h.has_key?("stdout").must_equal(false)
+    removed.as_h.has_key?("podman_quadlet").must_equal(false)
+  end
+
+  it "records the action in check mode without running podman" do
+    stub = write_podman_container_stub(PluginSpecHelper.tmp_path("pc-check"))
+    result = PluginSpecHelper.run("podman_container", {
+      "name"                => "cm1",
+      "image"               => "alpine:3.20",
+      "state"               => "started",
+      "executable"          => stub,
+      "env"                 => %({"A":"1"}),
+      "_ansible_check_mode" => "true",
+    })
+    result["changed"].as_bool.must_equal(true)
+    result["actions"].as_a.map(&.as_s).must_equal(["started cm1"])
+    result["container"].as_h.must_equal({} of String => JSON::Any)
+    result["podman_actions"].as_a.map(&.as_s).must_equal(
+      ["#{stub} run --name cm1 --env A=1 --detach=True alpine:3.20"])
+    result["stdout"].as_s.must_equal("")
+  end
+
+  it "reports the changed parameter in --diff mode and recreates the container" do
+    stub = write_podman_container_stub(PluginSpecHelper.tmp_path("pc-diff"))
+    PluginSpecHelper.run("podman_container", {
+      "name" => "pd1", "image" => "alpine:3.20", "state" => "started",
+      "executable" => stub, "env" => %({"A":"1"}),
+    })
+    result = PluginSpecHelper.run("podman_container", {
+      "name" => "pd1", "image" => "alpine:3.20", "state" => "started",
+      "executable" => stub, "env" => %({"A":"2"}), "_ansible_diff" => "true",
+    })
+    result["changed"].as_bool.must_equal(true)
+    result["diff"]["before"].as_s.must_include("env - a=1")
+    result["diff"]["after"].as_s.must_include("env - a=2")
+    result["actions"].as_a.map(&.as_s).must_equal(["recreated pd1"])
+    actions = result["podman_actions"].as_a.map(&.as_s)
+    actions[0].must_equal("#{stub} stop pd1")
+    actions[1].must_equal("#{stub} rm --force pd1")
+    actions[2].must_equal("#{stub} run --name pd1 --env A=2 --detach=True alpine:3.20")
+  end
+
+  it "returns the module's failure shape when podman run fails" do
+    dir = PluginSpecHelper.tmp_path("pc-fail")
+    FileUtils.mkdir_p(dir)
+    stub = File.join(dir, "fake-podman")
+    File.write(stub, "#!/bin/sh\n" \
+                     "case \"$1\" in --version) echo 'podman version 4.9.4';; " \
+                     "image) exit 0;; container) echo runout; echo runerr >&2; exit 125;; esac\nexit 0\n")
+    File.chmod(stub, 0o755)
+    result = PluginSpecHelper.run("podman_container", {
+      "name" => "pf1", "image" => "alpine:3.20", "state" => "started", "executable" => stub,
+    })
+    result["changed"].as_bool.must_equal(false)
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Container pf1 exited with code 125 when runed")
+    result["stdout"].as_s.must_equal("runout\n")
+    result["stderr"].as_s.must_equal("runerr\n")
+  end
+
+  it "masks secrets longest-first in podman_actions and podman_quadlet" do
+    stub = write_podman_container_stub(PluginSpecHelper.tmp_path("pc-secret"))
+    result = PluginSpecHelper.run("podman_container", {
+      "name"                => "ps1",
+      "image"               => "alpine:3.20",
+      "state"               => "started",
+      "executable"          => stub,
+      "secrets"             => "s3cr3t,s3cr3t-long",
+      "command"             => "echo s3cr3t-long",
+      "_ansible_check_mode" => "true",
+    })
+    result["podman_actions"].as_a.map(&.as_s).must_equal(
+      ["#{stub} run --name ps1 --secret ******** --secret ******** --detach=True alpine:3.20 echo ********"])
+    result["podman_quadlet"].as_s.must_include("Secret=********\nSecret=********\n")
+    result["podman_quadlet"].as_s.must_include("Exec=echo ********\n")
+  end
+
+  it "warns when both an option and its alias are set" do
+    stub = write_podman_container_stub(PluginSpecHelper.tmp_path("pc-alias"))
+    result = PluginSpecHelper.run("podman_container", {
+      "name"                => "pa1",
+      "image"               => "alpine:3.20",
+      "state"               => "started",
+      "executable"          => stub,
+      "ports"               => "1:1",
+      "published"           => "2:2",
+      "_ansible_check_mode" => "true",
+    })
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "Both option publish and its alias published are set.",
+    ])
+    result["podman_actions"].as_a.first.as_s.must_include("--publish 2:2")
+  end
+end
+
+describe "podman_container validation edge shapes" do
+  it "uses the list-choices wording for attach" do
+    result = PluginSpecHelper.run("podman_container", {
+      "name" => "p", "attach" => "stdout,banana",
+    })
+    result["msg"].as_s.must_equal(
+      "value of attach must be one or more of: stdout, stderr, stdin. Got no match for: banana")
+  end
+
+  it "rejects a log_opt suboption with the suboption supported list" do
+    result = PluginSpecHelper.run("podman_container", {
+      "name" => "p", "log_opt" => %({"bogus":1}),
+    })
+    result["msg"].as_s.must_equal(
+      "Unsupported parameters for (containers.podman.podman_container) module: log_opt.bogus. " \
+      "Supported parameters include: max_size, path, tag.")
+  end
+
+  it "reports the bare check_type_dict wording for a non-dict log_opt string" do
+    result = PluginSpecHelper.run("podman_container", {
+      "log_opt" => "banana",
+    })
+    result["msg"].as_s.must_equal("dictionary requested, could not parse JSON or key=value")
+  end
+
+  it "reports a list under a dict option and a dict under a list option" do
+    dict_in_list = PluginSpecHelper.run("podman_container", {
+      "name"    => "p",
+      "publish" => Krikri::NON_STRING_PARAM_PREFIX + %({"a":1}),
+    })
+    dict_in_list["msg"].as_s.must_equal(
+      "argument 'publish' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list")
+    list_in_dict = PluginSpecHelper.run("podman_container", {
+      "name" => "p",
+      "env"  => Krikri::NON_STRING_PARAM_PREFIX + %(["a","b"]),
+    })
+    list_in_dict["msg"].as_s.must_equal(
+      "argument 'env' is of type list and we were unable to convert to dict: <class 'list'> cannot be converted to a dict")
+  end
+
+  it "checks a null state choice and a null bool with a non-null default" do
+    state_null = PluginSpecHelper.run_raw("podman_container", {
+      "name"  => JSON::Any.new("p"),
+      "state" => JSON::Any.new(nil),
+    } of String => JSON::Any)
+    state_null["msg"].as_s.must_equal(
+      "value of state must be one of: absent, present, stopped, started, created, quadlet, got: ")
+    detach_null = PluginSpecHelper.run_raw("podman_container", {
+      "name"   => JSON::Any.new("p"),
+      "detach" => JSON::Any.new(nil),
+    } of String => JSON::Any)
+    detach_null["msg"].as_s.must_equal(
+      "argument 'detach' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool")
+  end
+end

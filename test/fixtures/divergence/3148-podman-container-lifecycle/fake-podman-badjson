@@ -1,0 +1,8 @@
+#!/bin/sh
+case "$1" in
+  --version) echo "podman version 4.9.4"; exit 0;;
+  container) echo "not json"; exit 0;;
+  image) exit 0;;
+  generate) echo "{}"; exit 0;;
+esac
+exit 0

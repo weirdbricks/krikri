@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+# Deterministic stand-in for the podman CLI: keeps container state in a
+# scratch state/ directory beside this script, so lifecycle tasks can run
+# create/start/stop/recreate/delete without a container daemon. The
+# containers.podman.podman_container module reports every action and the
+# inspected container facts, so this pins its call sequence, result keys,
+# idempotency and failure shapes (issue #3148).
+import sys, os, json, hashlib
+base_dir = os.path.dirname(os.path.abspath(__file__))
+state_dir = os.path.join(base_dir, "state")
+os.makedirs(state_dir, exist_ok=True)
+args = sys.argv[1:]
+DEFAULT_CAPS = ["CAP_CHOWN","CAP_DAC_OVERRIDE","CAP_FOWNER","CAP_FSETID","CAP_KILL","CAP_NET_BIND_SERVICE","CAP_SETFCAP","CAP_SETGID","CAP_SETPCAP","CAP_SETUID","CAP_SYS_CHROOT"]
+def img_id(image):
+    if image.startswith("/"):
+        return "img-rootfs"
+    return "img-" + hashlib.sha256(image.encode()).hexdigest()[:12]
+def load(name):
+    p = os.path.join(state_dir, "c_" + name + ".json")
+    return json.load(open(p)) if os.path.exists(p) else None
+def save(name, obj):
+    json.dump(obj, open(os.path.join(state_dir, "c_" + name + ".json"), "w"))
+if args == ["--version"]:
+    print("podman version 4.9.4"); sys.exit(0)
+if len(args) >= 2 and args[0] == "image":
+    if args[1] == "exists":
+        if "pullmissing" in args[2] or "pullfail" in args[2]:
+            sys.exit(1)
+        sys.exit(0)
+    if args[1] == "inspect":
+        print(json.dumps([{"Id": img_id(args[2]), "Architecture": "amd64", "Labels": {}, "Digest": "sha256:abcd"}])); sys.exit(0)
+    if args[1] == "pull":
+        if "pullfail" in args[2]:
+            print("pull out"); print("pull err", file=sys.stderr); sys.exit(125)
+        print(img_id(args[2])); sys.exit(0)
+if len(args) >= 2 and args[0] == "generate":
+    print("{}"); sys.exit(0)
+if len(args) >= 3 and args[0] == "container" and args[1] == "inspect":
+    info = load(args[2])
+    if info is None:
+        print("Error: no such container " + args[2], file=sys.stderr); sys.exit(125)
+    print(json.dumps([info])); sys.exit(0)
+def parse_bool(s):
+    return str(s).lower() not in ("false", "no", "0")
+if len(args) >= 2 and args[0] == "container":
+    sub = args[1]
+    if sub in ("run", "create"):
+        name = args[args.index("--name") + 1]
+        if "runfail" in name:
+            print("run stdout"); print("run boom", file=sys.stderr); sys.exit(125)
+        image = args[-1]
+        info = {
+            "Name": name,
+            "State": {"Running": sub == "run", "Status": "running" if sub == "run" else "created"},
+            "Image": img_id(image), "Rootfs": "",
+            "EffectiveCaps": list(DEFAULT_CAPS),
+            "HostConfig": {"AutoRemove": False, "ExtraHosts": []},
+            "Config": {"Cmd": None, "Image": image, "Tty": False, "Labels": {}, "Annotations": {}, "CreateCommand": ["podman"] + args},
+        }
+        i = 2; labels = {}; ann = {}; extra = []; caps = list(DEFAULT_CAPS); rm = False; tty = False
+        while i < len(args):
+            a = args[i]
+            if a == "--name": i += 2; continue
+            if a == "--label" and i + 1 < len(args):
+                k, _, v = args[i + 1].partition("="); labels[k] = v; i += 2; continue
+            if a == "--annotation" and i + 1 < len(args):
+                k, _, v = args[i + 1].partition("="); ann[k] = v; i += 2; continue
+            if a == "--add-host" and i + 1 < len(args):
+                extra.append(args[i + 1]); i += 2; continue
+            if a == "--cap-add" and i + 1 < len(args):
+                c = args[i + 1].upper(); c = c if c.startswith("CAP_") else "CAP_" + c
+                if c not in caps: caps.append(c)
+                i += 2; continue
+            if a == "--cap-drop" and i + 1 < len(args):
+                c = args[i + 1].upper(); c = c if c.startswith("CAP_") else "CAP_" + c
+                caps = [x for x in caps if x != c]; i += 2; continue
+            if a == "--rm": rm = True; i += 1; continue
+            if a.startswith("--tty="): tty = parse_bool(a.split("=", 1)[1]); i += 1; continue
+            i += 1
+        info["Config"]["Labels"] = labels; info["Config"]["Annotations"] = ann
+        info["HostConfig"]["ExtraHosts"] = extra; info["HostConfig"]["AutoRemove"] = rm; info["Config"]["Tty"] = tty
+        info["EffectiveCaps"] = caps
+        save(name, info); print(name); sys.exit(0)
+    if sub == "rm":
+        name = args[-1]
+        if "rmfail" in name:
+            print("rm err", file=sys.stderr); sys.exit(2)
+        p = os.path.join(state_dir, "c_" + name + ".json")
+        if os.path.exists(p): os.unlink(p)
+        print(name); sys.exit(0)
+    if sub in ("start", "stop", "restart"):
+        name = args[-1]; info = load(name)
+        if info is None:
+            print("Error: no such container", file=sys.stderr); sys.exit(125)
+        if sub == "stop" and "stopfail" in name:
+            print("stop boom", file=sys.stderr); sys.exit(125)
+        if sub in ("start", "restart"): info["State"]["Running"] = True
+        if sub == "stop": info["State"]["Running"] = False
+        save(name, info); print(name); sys.exit(0)
+print("unhandled " + repr(args), file=sys.stderr); sys.exit(1)

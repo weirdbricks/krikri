@@ -12993,6 +12993,23 @@ module Krikri
     # the generic comma-joined wire, because a comma inside one element
     # is meaningful there - see #parse_module_params.
     DOCKER_CONTAINER_LIST_PARAMS = {"community.docker.docker_container", "docker_container"}
+    # containers.podman.podman_container's list-typed options (plus the raw
+    # `command:`) keep their YAML list shape under the whole-value literal
+    # marker: the generic comma-joined wire would fuse an argv/volume/env
+    # member containing a comma into two entries (and a list `command:` into
+    # one string that PodmanModuleParams then whitespace-splits instead of
+    # passing as argv). PodmanContainerPlugin decodes the marker back.
+    PODMAN_CONTAINER_LIST_PARAMS = {"containers.podman.podman_container", "podman_container"}
+    PODMAN_CONTAINER_LIST_KEYS   = %w[
+      attach cap_add cap_drop capabilities cmd_args command device
+      device_read_bps device_read_iops device_write_bps device_write_iops
+      dns dns_search dns_search_domains dns_servers env_file env_files
+      expose exposed exposed_ports gidmap group_add groups hooks_dir mount
+      mounts net network network_alias network_aliases network_mode ports
+      preserve_fd publish published published_ports quadlet_options requires
+      secrets security_opt uidmap ulimit ulimits unsetenv volume volumes
+      volumes_from
+    ]
 
     # The docker_container list wire: a list whose members are all
     # scalars keeps the historical stringify-then-JSON form, while a
@@ -13566,6 +13583,9 @@ module Krikri
             # would be mistaken for the user's own GVariant text. Ride the
             # whole-value literal marker so DconfPlugin sees the native
             # container and python-reprs it.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif PODMAN_CONTAINER_LIST_PARAMS.includes?(module_name) &&
+                PODMAN_CONTAINER_LIST_KEYS.includes?(key.to_s) && value.as_a?
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif DOCKER_CONTAINER_LIST_PARAMS.includes?(module_name) &&
                 {"command", "entrypoint", "volumes", "ports", "published_ports", "env", "labels", "tmpfs", "exposed_ports", "expose", "exposed", "capabilities", "cap_drop", "devices", "dns_servers", "dns_opts", "dns_search_domains", "groups", "links", "security_opts", "ulimits", "volumes_from", "device_cgroup_rules", "env_file", "sysctls", "storage_opts", "etc_hosts", "log_options", "log_opt", "mounts", "networks", "device_read_bps", "device_write_bps", "device_read_iops", "device_write_iops", "device_requests"}.includes?(key.to_s) && value.as_a?
