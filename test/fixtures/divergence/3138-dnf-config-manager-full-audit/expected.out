@@ -1,0 +1,312 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [state bogus] *************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: enabled, disabled, got: bogus
+Origin: <WORK>/playbook.yml:12:7
+
+10     nlist: [baseos, crb]
+11   tasks:
+12     - name: state bogus
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: enabled, disabled, got: bogus"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: enabled, disabled, got: bogus\"}"
+}
+
+TASK [state boolean true] ******************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: enabled, disabled, got: True
+Origin: <WORK>/playbook.yml:20:7
+
+18     - debug: msg="{{ r_state_bogus | to_json }}"
+19
+20     - name: state boolean true
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: enabled, disabled, got: True"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: enabled, disabled, got: True\"}"
+}
+
+TASK [state null] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: enabled, disabled, got: 
+Origin: <WORK>/playbook.yml:28:7
+
+26     - debug: msg="{{ r_state_bool | to_json }}"
+27
+28     - name: state null
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: enabled, disabled, got: "}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: enabled, disabled, got: \"}"
+}
+
+TASK [state list] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: enabled, disabled, got: ['enabled']
+Origin: <WORK>/playbook.yml:36:7
+
+34     - debug: msg="{{ r_state_null | to_json }}"
+35
+36     - name: state list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: enabled, disabled, got: ['enabled']"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: enabled, disabled, got: ['enabled']\"}"
+}
+
+TASK [unsupported parameter] ***************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.dnf_config_manager) module: bogus. Supported parameters include: name, state.
+Origin: <WORK>/playbook.yml:44:7
+
+42     - debug: msg="{{ r_state_list | to_json }}"
+43
+44     - name: unsupported parameter
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.dnf_config_manager) module: bogus. Supported parameters include: name, state."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (community.general.dnf_config_manager) module: bogus. Supported parameters include: name, state.\"}"
+}
+
+TASK [name null] ***************************************************************
+[ERROR]: Task failed: Module failed: argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:52:7
+
+50     - debug: msg="{{ r_unsupported | to_json }}"
+51
+52     - name: name null
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list\"}"
+}
+
+TASK [name dict] ***************************************************************
+[ERROR]: Task failed: Module failed: argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:59:7
+
+57     - debug: msg="{{ r_name_null | to_json }}"
+58
+59     - name: name dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list\"}"
+}
+
+TASK [name dict beats a bad state choice] **************************************
+[ERROR]: Task failed: Module failed: argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:66:7
+
+64     - debug: msg="{{ r_name_dict | to_json }}"
+65
+66     - name: name dict beats a bad state choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list\"}"
+}
+
+TASK [name quoted JSON object string] ******************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:74:7
+
+72     - debug: msg="{{ r_name_dict_state_bogus | to_json }}"
+73
+74     - name: name quoted JSON object string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [name templated JSON object string] ***************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:81:7
+
+79     - debug: msg="{{ r_name_jsonstr | to_json }}"
+80
+81     - name: name templated JSON object string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [name quoted empty list string] *******************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:88:7
+
+86     - debug: msg="{{ r_name_tmpl_jsonstr | to_json }}"
+87
+88     - name: name quoted empty list string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [name native empty list] **************************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:95:7
+
+93     - debug: msg="{{ r_name_emptystr | to_json }}"
+94
+95     - name: name native empty list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [name list with comma member] *********************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:102:7
+
+100     - debug: msg="{{ r_name_emptylist | to_json }}"
+101
+102     - name: name list with comma member
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [name boolean true] *******************************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:109:7
+
+107     - debug: msg="{{ r_name_comma | to_json }}"
+108
+109     - name: name boolean true
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [name integer] ************************************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:116:7
+
+114     - debug: msg="{{ r_name_bool | to_json }}"
+115
+116     - name: name integer
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [name list with null member] **********************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:123:7
+
+121     - debug: msg="{{ r_name_int | to_json }}"
+122
+123     - name: name list with null member
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [name templated list] *****************************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:130:7
+
+128     - debug: msg="{{ r_name_lnull | to_json }}"
+129
+130     - name: name templated list
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+TASK [omitted name and state] **************************************************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:137:7
+
+135     - debug: msg="{{ r_name_tmpl_list | to_json }}"
+136
+137     - name: omitted name and state
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"/usr/bin/dnf was not found\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=36   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=18  
+

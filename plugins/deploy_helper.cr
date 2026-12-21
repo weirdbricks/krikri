@@ -98,30 +98,58 @@ module Krikri
       check_mode : Bool,
       facts : Hash(String, JSON::Any)
 
-    def execute : PluginResult
-      if failure = argument_failure
-        return failure
-      end
+    @alias_warnings = [] of String
 
-      context = build_context
-      case context.state
-      when "present"  then present_state(context)
-      when "finalize" then finalize_state(context)
-      when "clean"    then clean_state(context)
-      when "absent"   then absent_state(context)
-      else                 finish(context.state, 0, context.facts, true)
+    def execute : PluginResult
+      # AnsibleModule._handle_aliases runs before every argument check:
+      # the alias spelling overwrites the canonical option's value and
+      # warns when both were spelled.
+      if @params.has_key?("path") && @params.has_key?("dest")
+        @alias_warnings << "Both option path and its alias dest are set."
       end
+      if @params.has_key?("attributes") && @params.has_key?("attr")
+        @alias_warnings << "Both option attributes and its alias attr are set."
+      end
+      resolve_param_aliases!({"path" => ["dest"], "attributes" => ["attr"]})
+
+      result = if failure = argument_failure
+                 failure
+               else
+                 context = build_context
+                 case context.state
+                 when "present"  then present_state(context)
+                 when "finalize" then finalize_state(context)
+                 when "clean"    then clean_state(context)
+                 when "absent"   then absent_state(context)
+                 else                 finish(context.state, 0, context.facts, true)
+                 end
+               end
+      attach_alias_warnings(result)
+    end
+
+    # AnsibleModule.warn's alias-conflict list rides every fail_json/
+    # exit_json result, but a module crash rebuilds its result without it.
+    private def attach_alias_warnings(result : PluginResult) : PluginResult
+      return result if @alias_warnings.empty?
+      return result if ModuleCrashWording.crash_msg?(result.msg)
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      result.extra["warnings"] = JSON::Any.new(
+        @alias_warnings.map { |text| JSON::Any.new(text) } + existing.to_a)
+      result
     end
 
     private def build_context : Context
       state = @params["state"]?.presence || "present"
       # argument_failure already refused a task without path/dest.
-      path = expand_path_param(@params["path"]?.presence || @params["dest"]?.presence || "")
-      releases_path = py_join(path, @params["releases_path"]?.presence || "releases")
-      current_path = py_join(path, expand_path_param(@params["current_path"]?.presence || "current"))
+      path = expand_path_param(@params["path"]? || "")
+      # str-typed options keep an explicit null/empty string as "" (the
+      # default only applies when the key is absent); path-typed ones
+      # expand to "" and os.path.join then produces the trailing slash.
+      releases_path = py_join(path, raw_str_option("releases_path", "releases"))
+      current_path = py_join(path, expand_path_param(raw_str_option("current_path", "current")))
       shared = shared_path_for(path)
-      unfinished_filename = @params["unfinished_filename"]?.presence || "DEPLOY_UNFINISHED"
-      release = @params["release"]?.presence
+      unfinished_filename = raw_str_option("unfinished_filename", "DEPLOY_UNFINISHED")
+      release = release_param_value
 
       previous_release, previous_release_path = last_release(current_path)
       if release.nil? && (state == "query" || state == "present")
@@ -139,12 +167,28 @@ module Krikri
         new_release_path: new_release_path,
         unfinished_filename: unfinished_filename,
         keep_releases: keep_releases_param,
-        clean: true?(@params["clean"]?, true),
+        clean: bool_param_value("clean", true),
         check_mode: true?(@params["_ansible_check_mode"]?),
         facts: facts_hash(path, current_path, releases_path, shared,
           previous_release, previous_release_path, release, new_release_path,
           unfinished_filename)
       )
+    end
+
+    # A present key's value (explicit null already demoted to "") or the
+    # option's default when the key is absent.
+    private def raw_str_option(key : String, default : String) : String
+      @params.has_key?(key) ? (@params[key]? || "") : default
+    end
+
+    # Python truthiness: None and "" are both falsey (so finalize crashes
+    # in os.path.join(None, ...) for either, while present/query generate
+    # a timestamp).
+    private def release_param_value : String?
+      return nil unless @params.has_key?("release")
+      return nil if explicit_null_param?("release")
+      raw = @params["release"]? || ""
+      raw.empty? ? nil : raw
     end
 
     # real's argument validation, in the order ArgumentSpecValidator appends
@@ -159,19 +203,27 @@ module Krikri
       # `manala_deploy_dir: ~`, which diverged here as a spurious
       # "missing required arguments: path" (issue #2286, round
       # round29938549).
-      return missing_required_error(["path"]) unless @params.has_key?("path") || @params.has_key?("dest")
+      return missing_required_error(["path"]) unless @params.has_key?("path")
 
-      if value = invalid_int_param("keep_releases")
-        return int_type_error("keep_releases", value)
+      if failure = keep_releases_failure
+        return failure
       end
-      validate_bool_params!
+
+      begin
+        validate_bool_params!
+      rescue ex : BoolParamError
+        return PluginResult.new(changed: false, failed: true, msg: ex.message || "invalid boolean parameter")
+      end
 
       state = @params["state"]?.presence || "present"
-      if given = @params["state"]?
+      if @params.has_key?("state")
+        given = @params["state"]? || ""
         return choices_error("state", STATES, given) unless STATES.includes?(given)
       end
 
-      if state == "finalize" && @params["release"]?.presence.nil?
+      # required_if's count_terms tests key PRESENCE: an explicit null or
+      # empty release satisfies it, then crashes in the module body.
+      if state == "finalize" && !@params.has_key?("release")
         return PluginResult.new(changed: false, failed: true,
           msg: "state is finalize but all of the following are missing: release")
       end
@@ -221,9 +273,13 @@ module Krikri
       if context.keep_releases <= 0
         return PluginResult.new(changed: false, failed: true, msg: "'keep_releases' should be at least 1")
       end
-      # required_if guarantees a release with state=finalize.
+      # required_if only checks key presence, so release: null/"" reaches
+      # the module body with new_release_path None, and os.path.join raises
+      # this uncaught TypeError.
       release_path = context.new_release_path
-      return finish(context.state, 0, nil, false) unless release_path
+      if release_path.nil?
+        return PluginResult.module_crash("expected str, bytes or os.PathLike object, not NoneType", include_detail: false)
+      end
 
       changes = 0
       changed, failure = remove_unfinished_file(release_path, context.unfinished_filename, context.check_mode)
@@ -280,21 +336,109 @@ module Krikri
       {changed_any || changed, nil}
     end
 
-    # The raw param text when it is not a plain integer (`int_convertible?`
-    # is real's Decimal-based check, so "7.0"/"1_000" pass).
-    private def invalid_int_param(name : String) : String?
-      value = @params[name]?
-      return nil if value.nil?
-      int_convertible?(value) ? nil : value
+    # check_type_int over keep_releases' default-5 option:
+    #   * explicit None fails (the default is not None, so the type pass
+    #     runs on it);
+    #   * a native bool is an int subclass and passes untouched;
+    #   * an integral native float passes, a fractional one reports the
+    #     float's own type/repr;
+    #   * a container reports its own type/repr;
+    #   * a string goes through Decimal ("1.0"/"1_000" convert).
+    private def keep_releases_failure : PluginResult?
+      return nil unless @params.has_key?("keep_releases")
+      if explicit_null_param?("keep_releases")
+        return int_none_failure
+      end
+
+      if native = non_string_param("keep_releases")
+        return keep_releases_native_failure(native)
+      end
+      keep_releases_string_failure(@params["keep_releases"]? || "")
+    end
+
+    private def keep_releases_native_failure(native : JSON::Any) : PluginResult?
+      case raw = native.raw
+      when Nil
+        int_none_failure
+      when Bool, Int64, Int32
+        nil
+      when Float64
+        raw.finite? && raw == raw.trunc ? nil : int_type_failure("float", python_float_repr(raw))
+      when Array
+        int_type_failure("list", python_repr(native))
+      when Hash
+        int_type_failure("dict", python_repr(native))
+      when String
+        keep_releases_string_failure(raw)
+      end
+    end
+
+    private def keep_releases_string_failure(raw : String) : PluginResult?
+      return nil if int_convertible?(raw)
+      PluginResult.new(changed: false, failed: true,
+        msg: "argument 'keep_releases' is of type str and we were unable to convert to int: " \
+             "\"#{python_repr_string(raw)}\" cannot be converted to an int")
+    end
+
+    private def int_none_failure : PluginResult
+      PluginResult.new(changed: false, failed: true,
+        msg: "argument 'keep_releases' is of type NoneType and we were unable to convert to int: " \
+             "\"None\" cannot be converted to an int")
+    end
+
+    private def int_type_failure(type_name : String, repr : String) : PluginResult
+      PluginResult.new(changed: false, failed: true,
+        msg: "argument 'keep_releases' is of type #{type_name} and we were unable to convert to int: " \
+             "\"#{repr}\" cannot be converted to an int")
     end
 
     private def keep_releases_param : Int32
-      value = @params["keep_releases"]?
-      return 5 if value.nil? || value.strip.empty?
-      BigDecimal.new(value.strip).to_big_i.to_i32
+      return 5 unless @params.has_key?("keep_releases")
+      if native = non_string_param("keep_releases")
+        case raw = native.raw
+        when Bool
+          return raw ? 1 : 0
+        when Int64, Int32
+          return clamp_int32(raw.to_i64.to_big_i)
+        when Float64
+          return clamp_int32(BigDecimal.new(raw.to_s).to_big_i) if raw.finite? && raw == raw.trunc
+        when String
+          return clamp_int32(BigDecimal.new(raw.strip).to_big_i)
+        end
+      end
+      clamp_int32(BigDecimal.new((@params["keep_releases"]? || "5").strip).to_big_i)
     rescue
-      # Unreachable: argument_failure already rejected a non-integer.
       5
+    end
+
+    # Ansible compares/slices with unbounded Python ints; clamping to the
+    # Int32 range keeps the sign and the relation to any directory count.
+    private def clamp_int32(value : BigInt) : Int32
+      return Int32::MAX if value > Int32::MAX.to_big_i
+      return Int32::MIN if value < Int32::MIN.to_big_i
+      value.to_i32
+    end
+
+    # check_type_bool's converted value (validation already guaranteed the
+    # literal is legal): a native bool/int/float/string, or a plain wire
+    # string, with the option's default when the key is absent.
+    private def bool_param_value(key : String, default : Bool) : Bool
+      return default unless @params.has_key?(key)
+      return false if explicit_null_param?(key)
+      if native = non_string_param(key)
+        case raw = native.raw
+        when Bool
+          return raw
+        when Int64, Int32
+          return raw != 0
+        when Float64
+          return raw != 0.0
+        when String
+          return PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(raw.downcase.strip)
+        end
+      end
+      text = (@params[key]? || "").downcase.strip
+      PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(text)
     end
 
     # shared_path is a path-typed option whose default is "shared"; an
@@ -359,13 +503,43 @@ module Krikri
       File.symlink?(path) || File.exists?(path)
     end
 
-    # os.path.realpath does not require the path to exist (it resolves the
-    # components it can and leaves the rest alone), unlike Crystal's
-    # File.real_path.
+    # os.path.realpath(strict=False): resolves a symlink even when its
+    # target does not exist (Crystal's File.real_path raises ENOENT on a
+    # dangling link, which made a dangling `current` report its own name as
+    # previous_release instead of the missing target's).
     private def real_path(path : String) : String
-      lexists?(path) ? File.real_path(path) : File.expand_path(path)
-    rescue
-      File.expand_path(path)
+      return Dir.current if path.empty?
+      resolve_realpath(path, 0)
+    end
+
+    private def resolve_realpath(path : String, depth : Int32) : String
+      return path if depth > 40
+      absolute = path.starts_with?('/') ? path : File.join(Dir.current, path)
+      raw_parts = absolute.split('/').reject(&.empty?)
+      resolved = [] of String
+      index = 0
+      while index < raw_parts.size
+        part = raw_parts[index]
+        index += 1
+        next if part == "."
+        if part == ".."
+          resolved.pop? unless resolved.empty?
+          next
+        end
+        candidate = "/" + (resolved + [part]).join("/")
+        if File.symlink?(candidate)
+          target = File.readlink(candidate)
+          target_parts = target.split('/').reject(&.empty?)
+          remaining = target_parts + raw_parts[index..]
+          if target.starts_with?('/')
+            return resolve_realpath("/" + remaining.join("/"), depth + 1)
+          else
+            return resolve_realpath("/" + (resolved + remaining).join("/"), depth + 1)
+          end
+        end
+        resolved << part
+      end
+      "/" + resolved.join("/")
     end
 
     private def last_release(current_path : String) : {String?, String?}
@@ -400,9 +574,93 @@ module Krikri
       end
 
       # set_directory_attributes_if_different runs on a just-created path too.
-      attrs_changed, failure = apply_file_attrs(path, check_mode)
+      attrs_changed, failure = apply_directory_attrs(path, check_mode)
       return {created, failure} if failure
       {created || attrs_changed, nil}
+    end
+
+    # basic.py set_directory_attributes_if_different's order: secontext,
+    # owner, group, mode, attributes; each setter expands ~/$VARS on the
+    # path it stats. In check mode the setters still detect differences
+    # (and fail a bad owner lookup), but a missing path short-circuits them.
+    private def apply_directory_attrs(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      attrs_path = expand_path_param(path)
+      return {false, nil} unless File.exists?(attrs_path)
+
+      changed = false
+      se_changed, failure = apply_secontext(attrs_path, check_mode)
+      return {false, failure} if failure
+      changed = changed || se_changed
+
+      base_changed, failure = apply_file_attrs(attrs_path, check_mode, report_in_check_mode: true)
+      return {false, failure} if failure
+      changed = changed || base_changed
+
+      attr_changed, failure = apply_attributes(attrs_path, check_mode)
+      return {false, failure} if failure
+      changed = changed || attr_changed
+      {changed, nil}
+    end
+
+    private def apply_secontext(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless pending = pending_secontext_change(path)
+      current, desired = pending
+      return {true, nil} if check_mode
+      if err = set_selinux_context(path, desired)
+        return {false, selinux_context_failure(path, err, current, desired, secontext_input_was)}
+      end
+      {true, nil}
+    end
+
+    # attributes:/attr: (chattr flags) - fails with fail_json(path=...,
+    # msg='chattr failed', details='Error while setting attributes: ...')
+    # when chattr exits nonzero or writes stderr; a host without chattr
+    # leaves changed untouched, as basic.py's get_bin_path('chattr') does.
+    private def apply_attributes(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless @params.has_key?("attributes")
+      return {false, nil} if explicit_null_param?("attributes")
+      attributes = @params["attributes"]?
+      return {false, nil} if attributes.nil?
+
+      existing = current_attr_flags(path)
+      mod, flags = attribute_tokens(attributes)
+      return {false, nil} unless attributes_differ?(existing, flags, mod)
+
+      chattr = chattr_binary || return {false, nil}
+      return {true, nil} if check_mode
+
+      result = remote_exec("#{shell_single_quote(chattr)} #{shell_single_quote(mod.to_s + flags)} #{shell_single_quote(path)}")
+      if result[:exit_code] != 0 || !result[:stderr].empty?
+        failure = PluginResult.new(changed: false, failed: true, msg: "chattr failed", path: path)
+        failure.extra["details"] = JSON::Any.new(
+          "Error while setting attributes: #{result[:stdout]}#{result[:stderr]}")
+        add_path_info(failure, path)
+        return {false, failure}
+      end
+      {true, nil}
+    end
+
+    private def attribute_tokens(attributes : String) : {Char, String}
+      if attributes.starts_with?('-') || attributes.starts_with?('+')
+        {attributes[0], attributes[1..]}
+      else
+        {'=', attributes}
+      end
+    end
+
+    private def attributes_differ?(existing : String, flags : String, mod : Char) : Bool
+      !flags.empty? && (existing != flags || mod == '-')
+    end
+
+    # get_file_attributes(include_version=False): `lsattr -d <path>`'s first
+    # whitespace field with the dash padding stripped; an lsattr failure is
+    # empty flags, never an error.
+    private def current_attr_flags(path : String) : String
+      result = remote_exec("lsattr -d #{shell_single_quote(path)}")
+      return "" unless result[:exit_code] == 0
+      fields = result[:stdout].strip.split
+      return "" if fields.empty?
+      fields[0].delete('-').strip
     end
 
     # os.makedirs' OSError is uncaught inside real's module, so ansible-core
@@ -410,21 +668,107 @@ module Krikri
     # error>" rather than a fail_json msg - the shape a blank `path:` gets
     # once it has been coerced to '' (issue #2286).
     private def mkdir_failure(path : String, error : File::Error) : PluginResult
-      detail = os_error_text(path, error)
-      PluginResult.module_crash(detail, include_detail: false)
+      errno = error.os_error.try(&.value)
+      if (errno == 17 || errno == 20) && non_directory_parent?(path)
+        return PluginResult.module_crash("[Errno 20] Not a directory: '#{path}'", include_detail: false)
+      end
+      PluginResult.module_crash(python_os_error_text(path, error), include_detail: false)
     end
 
-    # Python's OSError.__str__ carries the errno's own wording and the path
-    # repr, which is what the crash chain above shows.
-    private def os_error_text(path : String, error : File::Error) : String
-      errno = error.os_error.try(&.value)
-      case errno
-      when  1 then "[Errno 1] Operation not permitted: '#{path}'"
-      when  2 then "[Errno 2] No such file or directory: '#{path}'"
-      when 13 then "[Errno 13] Permission denied: '#{path}'"
-      when 17 then "[Errno 17] File exists: '#{path}'"
-      when 20 then "[Errno 20] Not a directory: '#{path}'"
-      else         errno ? "[Errno #{errno}] #{error.message}" : (error.message || "")
+    # os.makedirs reports an existing non-directory parent as ENOTDIR on
+    # the target path; Crystal's Dir.mkdir_p surfaces EEXIST instead.
+    private def non_directory_parent?(path : String) : Bool
+      probe = path.rstrip('/')
+      return false if probe.empty?
+      current = File.dirname(probe)
+      loop do
+        break if current.empty? || current == "/" || current == "."
+        if File.exists?(current) || File.symlink?(current)
+          return !File.directory?(current)
+        end
+        parent = File.dirname(current)
+        break if parent == current
+        current = parent
+      end
+      false
+    end
+
+    # Python's OSError.__str__ for a str path: "[Errno N] <reason>: '<path>'".
+    private def python_os_error_text(path : String, error : Exception) : String
+      if error.is_a?(File::Error) && (errno = error.os_error)
+        "[Errno #{errno.value}] #{errno.message}: '#{path}'"
+      else
+        error.message || "OSError"
+      end
+    end
+
+    # os.symlink/os.rename OSError.__str__ carries both paths.
+    private def python_os_error_pair_text(from : String, to : String, error : Exception) : String
+      if error.is_a?(File::Error) && (errno = error.os_error)
+        "[Errno #{errno.value}] #{errno.message}: '#{from}' -> '#{to}'"
+      else
+        error.message || "OSError"
+      end
+    end
+
+    private def python_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Hash(String, JSON::Any)
+        "{#{raw.map { |key, item| "#{python_repr_string(key)}: #{python_repr(item)}" }.join(", ")}}"
+      when Array(JSON::Any)
+        "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
+      when Nil
+        "None"
+      when Bool
+        raw ? "True" : "False"
+      when Int64, Int32
+        raw.to_s
+      when Float64
+        python_float_repr(raw)
+      else
+        python_repr_string(raw.as(String))
+      end
+    end
+
+    private def python_repr_string(raw : String) : String
+      quote = raw.includes?('\'') && !raw.includes?('"') ? '"' : '\''
+      escaped = String.build do |io|
+        raw.each_char do |char|
+          case char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          when quote then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
+    end
+
+    private def python_float_repr(value : Float64) : String
+      return "nan" if value.nan?
+      return (value > 0 ? "inf" : "-inf") if value.infinite?
+      return "-0.0" if value.zero? && (1.0 / value) < 0
+      if value == value.trunc && value.abs < 1e16
+        "#{value.trunc.to_i64}.0"
+      else
+        text = value.to_s
+        if e_pos = text.index('e')
+          mantissa = text[0...e_pos].sub(/\.0\z/, "").sub(/\.\z/, "")
+          exponent = text[(e_pos + 1)..]
+          sign = exponent.starts_with?('-') ? "-" : "+"
+          digits = exponent.lstrip("+-").rjust(2, '0')
+          "#{mantissa}e#{sign}#{digits}"
+        else
+          text
+        end
       end
     end
 
@@ -432,6 +776,13 @@ module Krikri
       return {false, nil} unless lexists?(path)
       return {false, not_a_directory(path)} unless File.directory?(path)
       unless check_mode
+        # shutil.rmtree refuses a symbolic link with OSError("Cannot call
+        # rmtree on a symbolic link", filename=path), whose str() is the
+        # [Errno None] None: '<path>' text.
+        if File.symlink?(path)
+          return {false, PluginResult.new(changed: false, failed: true,
+            msg: "rmtree failed: [Errno None] None: '#{path}'")}
+        end
         begin
           FileUtils.rm_r(path)
         rescue ex : File::Error
@@ -447,7 +798,14 @@ module Krikri
     private def create_link(source : String, link_name : String, unfinished_filename : String,
                             check_mode : Bool) : {Bool, PluginResult?}
       unless File.symlink?(link_name)
-        File.symlink(source, link_name) unless check_mode
+        unless check_mode
+          begin
+            File.symlink(source, link_name)
+          rescue ex : File::Error
+            return {false, PluginResult.module_crash(
+              python_os_error_pair_text(source, link_name, ex), include_detail: false)}
+          end
+        end
         return {true, nil}
       end
 
@@ -459,9 +817,26 @@ module Krikri
       end
 
       tmp_link_name = "#{link_name}.#{unfinished_filename}"
-      File.delete(tmp_link_name) if File.symlink?(tmp_link_name)
-      File.symlink(source, tmp_link_name)
-      File.rename(tmp_link_name, link_name)
+      if File.symlink?(tmp_link_name)
+        begin
+          File.delete(tmp_link_name)
+        rescue ex : File::Error
+          return {false, PluginResult.module_crash(
+            python_os_error_text(tmp_link_name, ex), include_detail: false)}
+        end
+      end
+      begin
+        File.symlink(source, tmp_link_name)
+      rescue ex : File::Error
+        return {false, PluginResult.module_crash(
+          python_os_error_pair_text(source, tmp_link_name, ex), include_detail: false)}
+      end
+      begin
+        File.rename(tmp_link_name, link_name)
+      rescue ex : File::Error
+        return {false, PluginResult.module_crash(
+          python_os_error_pair_text(tmp_link_name, link_name, ex), include_detail: false)}
+      end
       {true, nil}
     end
 
@@ -469,15 +844,33 @@ module Krikri
                                        check_mode : Bool) : {Bool, PluginResult?}
       unfinished_file_path = py_join(new_release_path, unfinished_filename)
       return {false, nil} unless lexists?(unfinished_file_path)
-      File.delete(unfinished_file_path) unless check_mode
+      return {true, nil} if check_mode
+      begin
+        File.delete(unfinished_file_path)
+      rescue ex : File::Error
+        return {false, PluginResult.module_crash(
+          python_os_error_text(unfinished_file_path, ex), include_detail: false)}
+      end
       {true, nil}
+    end
+
+    # os.listdir is unguarded in real, so a missing or non-directory
+    # releases_path crashes with its OSError text even in check mode.
+    private def list_dir(releases_path : String) : {Array(String), PluginResult?}
+      begin
+        {Dir.children(releases_path), nil}
+      rescue ex : File::Error
+        {[] of String, PluginResult.module_crash(
+          python_os_error_text(releases_path, ex), include_detail: false)}
+      end
     end
 
     private def remove_unfinished_builds(releases_path : String, unfinished_filename : String,
                                          check_mode : Bool) : {Bool, PluginResult?}
-      return {false, nil} unless Dir.exists?(releases_path)
+      entries, failure = list_dir(releases_path)
+      return {false, failure} if failure
       changes = 0
-      Dir.children(releases_path).each do |release|
+      entries.each do |release|
         release_path = py_join(releases_path, release)
         next unless File.file?(py_join(release_path, unfinished_filename))
         if check_mode
@@ -498,7 +891,12 @@ module Krikri
       # real checks `not check_mode and os.path.exists(...)`, so check mode
       # never reports this one.
       return {false, nil} if check_mode || !File.exists?(tmp_link_name)
-      File.delete(tmp_link_name)
+      begin
+        File.delete(tmp_link_name)
+      rescue ex : File::Error
+        return {false, PluginResult.module_crash(
+          python_os_error_text(tmp_link_name, ex), include_detail: false)}
+      end
       {true, nil}
     end
 
@@ -506,10 +904,18 @@ module Krikri
                         check_mode : Bool) : {Bool, PluginResult?}
       return {false, nil} unless lexists?(releases_path)
 
-      releases = Dir.children(releases_path).select { |name| File.directory?(py_join(releases_path, name)) }
+      entries, failure = list_dir(releases_path)
+      return {false, failure} if failure
+      releases = entries.select { |name| File.directory?(py_join(releases_path, name)) }
       releases.delete(reserve_version) if reserve_version
-      keep = keep_releases < 0 ? 0 : keep_releases
-      return {releases.size > keep, nil} if check_mode
+
+      # Python's `releases[keep_releases:]`: a negative index counts from
+      # the end (so -1 deletes only the oldest entry), and check mode's
+      # `len(releases) > keep_releases` can even report a change for an
+      # empty directory when keep_releases is negative.
+      if check_mode
+        return {releases.size > keep_releases, nil}
+      end
 
       # getctime is st_ctime on Linux (a float in Python, so sub-second order
       # is real); ties keep os.listdir's own order, as Python's stable sort
@@ -517,9 +923,10 @@ module Krikri
       ordered = releases.map_with_index { |name, index| {ctime_f(py_join(releases_path, name)), index, name} }
       ordered.sort! { |a, b| a[0] == b[0] ? a[1] <=> b[1] : b[0] <=> a[0] }
 
+      start = keep_releases < 0 ? Math.max(releases.size.to_i64 + keep_releases.to_i64, 0_i64) : keep_releases.to_i64
       changes = 0
       ordered.each_with_index do |entry, index|
-        next if index < keep
+        next if index.to_i64 < start
         changed, failure = delete_path(py_join(releases_path, entry[2]), check_mode)
         return {false, failure} if failure
         changes += 1 if changed

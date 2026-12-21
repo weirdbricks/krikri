@@ -1,0 +1,518 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [present with empty releases_path/current_path/unfinished_filename] *******
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/empty-paths\", \"current_path\": \"<WORK>/empty-paths/\", \"releases_path\": \"<WORK>/empty-paths/\", \"shared_path\": \"<WORK>/empty-paths/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/empty-paths/r1\", \"unfinished_filename\": \"\"}}, \"state\": \"present\"}"
+}
+
+TASK [unfinished_filename null] ************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/unfin-null\", \"current_path\": \"<WORK>/unfin-null/current\", \"releases_path\": \"<WORK>/unfin-null/releases\", \"shared_path\": \"<WORK>/unfin-null/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/unfin-null/releases/r1\", \"unfinished_filename\": \"\"}}, \"state\": \"present\"}"
+}
+
+TASK [release null with finalize crashes in os.path.join] **********************
+[ERROR]: Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType
+Origin: <WORK>/playbook.yml:26:7
+
+24     - debug: msg="{{ r_unfin_null | to_json }}"
+25
+26     - name: release null with finalize crashes in os.path.join
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType\"}"
+}
+
+TASK [release empty with finalize crashes in os.path.join] *********************
+[ERROR]: Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType
+Origin: <WORK>/playbook.yml:35:7
+
+33     - debug: msg="{{ r_rel_null | to_json }}"
+34
+35     - name: release empty with finalize crashes in os.path.join
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType\"}"
+}
+
+TASK [clean with missing releases directory crashes in os.listdir] *************
+[ERROR]: Task failed: Module failed: [Errno 2] No such file or directory: '<WORK>/clean-missing/releases'
+Origin: <WORK>/playbook.yml:44:7
+
+42     - debug: msg="{{ r_rel_empty | to_json }}"
+43
+44     - name: clean with missing releases directory crashes in os.listdir
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 2] No such file or directory: '<WORK>/clean-missing/releases'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 2] No such file or directory: '<WORK>/clean-missing/releases'\"}"
+}
+
+TASK [prepare releases-as-file directory] **************************************
+changed: [localhost]
+
+TASK [prepare releases as a file] **********************************************
+changed: [localhost]
+
+TASK [clean with releases as a file crashes in os.listdir] *********************
+[ERROR]: Task failed: Module failed: [Errno 20] Not a directory: '<WORK>/relfile/releases'
+Origin: <WORK>/playbook.yml:62:7
+
+60         dest: "{{ playbook_dir }}/relfile/releases"
+61         mode: "0644"
+62     - name: clean with releases as a file crashes in os.listdir
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 20] Not a directory: '<WORK>/relfile/releases'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 20] Not a directory: '<WORK>/relfile/releases'\"}"
+}
+
+TASK [prepare release directory for empty unfinished_filename] *****************
+changed: [localhost]
+
+TASK [finalize with empty unfinished_filename crashes removing the directory] ***
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/unfin-empty/releases/r1/'
+Origin: <WORK>/playbook.yml:75:7
+
+73         state: directory
+74         mode: "0755"
+75     - name: finalize with empty unfinished_filename crashes removing the directory
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/unfin-empty/releases/r1/'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/unfin-empty/releases/r1/'\"}"
+}
+
+TASK [prepare regular current path] ********************************************
+changed: [localhost]
+
+TASK [prepare regular file at current] *****************************************
+changed: [localhost]
+
+TASK [finalize over a regular current path crashes in os.symlink] **************
+[ERROR]: Task failed: Module failed: [Errno 17] File exists: '<WORK>/link-file/releases/r2' -> '<WORK>/link-file/current'
+Origin: <WORK>/playbook.yml:96:7
+
+94         dest: "{{ playbook_dir }}/link-file/current"
+95         mode: "0644"
+96     - name: finalize over a regular current path crashes in os.symlink
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 17] File exists: '<WORK>/link-file/releases/r2' -> '<WORK>/link-file/current'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 17] File exists: '<WORK>/link-file/releases/r2' -> '<WORK>/link-file/current'\"}"
+}
+
+TASK [prepare drifted directory for check mode] ********************************
+changed: [localhost]
+
+TASK [check mode reports a drifted mode as changed] ****************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/mode-check\", \"current_path\": \"<WORK>/mode-check/current\", \"releases_path\": \"<WORK>/mode-check/releases\", \"shared_path\": \"<WORK>/mode-check/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/mode-check/releases/r1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"present\"}"
+}
+
+TASK [path and dest both set warns and dest wins] ******************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Both option path and its alias dest are set.\"], \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/alias-dest\", \"current_path\": \"<WORK>/alias-dest/current\", \"releases_path\": \"<WORK>/alias-dest/releases\", \"shared_path\": \"<WORK>/alias-dest/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/alias-dest/releases/r1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"present\"}"
+}
+
+TASK [attributes and attr both set warns] **************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Both option attributes and its alias attr are set.\"], \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/alias-attr\", \"current_path\": \"<WORK>/alias-attr/current\", \"releases_path\": \"<WORK>/alias-attr/releases\", \"shared_path\": \"<WORK>/alias-attr/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/alias-attr/releases/r1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"present\"}"
+}
+
+TASK [prepare existing tree for attributes check mode] *************************
+changed: [localhost]
+
+TASK [prepare shared for attributes check mode] ********************************
+changed: [localhost]
+
+TASK [check mode reports differing attributes as changed without running chattr] ***
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/attr-check\", \"current_path\": \"<WORK>/attr-check/current\", \"releases_path\": \"<WORK>/attr-check/releases\", \"shared_path\": \"<WORK>/attr-check/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/attr-check/releases/r1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"present\"}"
+}
+
+TASK [keep_releases null] ******************************************************
+[ERROR]: Task failed: Module failed: argument 'keep_releases' is of type NoneType and we were unable to convert to int: "None" cannot be converted to an int
+Origin: <WORK>/playbook.yml:156:7
+
+154     - debug: msg="{{ r_attr_check | to_json }}"
+155
+156     - name: keep_releases null
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'keep_releases' is of type NoneType and we were unable to convert to int: \"None\" cannot be converted to an int"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'keep_releases' is of type NoneType and we were unable to convert to int: \\\"None\\\" cannot be converted to an int\"}"
+}
+
+TASK [keep_releases empty list] ************************************************
+[ERROR]: Task failed: Module failed: argument 'keep_releases' is of type list and we were unable to convert to int: "[]" cannot be converted to an int
+Origin: <WORK>/playbook.yml:164:7
+
+162     - debug: msg="{{ r_kr_null | to_json }}"
+163
+164     - name: keep_releases empty list
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'keep_releases' is of type list and we were unable to convert to int: \"[]\" cannot be converted to an int"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'keep_releases' is of type list and we were unable to convert to int: \\\"[]\\\" cannot be converted to an int\"}"
+}
+
+TASK [keep_releases dict] ******************************************************
+[ERROR]: Task failed: Module failed: argument 'keep_releases' is of type dict and we were unable to convert to int: "{'a': 1}" cannot be converted to an int
+Origin: <WORK>/playbook.yml:173:7
+
+171     - debug: msg="{{ r_kr_list | to_json }}"
+172
+173     - name: keep_releases dict
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'keep_releases' is of type dict and we were unable to convert to int: \"{'a': 1}\" cannot be converted to an int"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'keep_releases' is of type dict and we were unable to convert to int: \\\"{'a': 1}\\\" cannot be converted to an int\"}"
+}
+
+TASK [keep_releases quoted JSON-looking string] ********************************
+[ERROR]: Task failed: Module failed: argument 'keep_releases' is of type str and we were unable to convert to int: "'{"a":1}'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:182:7
+
+180     - debug: msg="{{ r_kr_dict | to_json }}"
+181
+182     - name: keep_releases quoted JSON-looking string
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'keep_releases' is of type str and we were unable to convert to int: \"'{\"a\":1}'\" cannot be converted to an int"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'keep_releases' is of type str and we were unable to convert to int: \\\"'{\\\"a\\\":1}'\\\" cannot be converted to an int\"}"
+}
+
+TASK [keep_releases quoted true string] ****************************************
+[ERROR]: Task failed: Module failed: argument 'keep_releases' is of type str and we were unable to convert to int: "'true'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:191:7
+
+189     - debug: msg="{{ r_kr_jsonstr | to_json }}"
+190
+191     - name: keep_releases quoted true string
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'keep_releases' is of type str and we were unable to convert to int: \"'true'\" cannot be converted to an int"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'keep_releases' is of type str and we were unable to convert to int: \\\"'true'\\\" cannot be converted to an int\"}"
+}
+
+TASK [keep_releases boolean true reaches the clean body] ***********************
+[ERROR]: Task failed: Module failed: [Errno 2] No such file or directory: '<WORK>/kr-bool-true/releases'
+Origin: <WORK>/playbook.yml:200:7
+
+198     - debug: msg="{{ r_kr_truestr | to_json }}"
+199
+200     - name: keep_releases boolean true reaches the clean body
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 2] No such file or directory: '<WORK>/kr-bool-true/releases'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 2] No such file or directory: '<WORK>/kr-bool-true/releases'\"}"
+}
+
+TASK [keep_releases boolean false is accepted by query] ************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/kr-bool-false\", \"current_path\": \"<WORK>/kr-bool-false/current\", \"releases_path\": \"<WORK>/kr-bool-false/releases\", \"shared_path\": \"<WORK>/kr-bool-false/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/kr-bool-false/releases/r1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"query\"}"
+}
+
+TASK [prepare release old1 for negative keep cleanup] **************************
+changed: [localhost]
+
+TASK [space out release ctimes 1] **********************************************
+ok: [localhost]
+
+TASK [prepare release old2 for negative keep cleanup] **************************
+changed: [localhost]
+
+TASK [space out release ctimes 2] **********************************************
+ok: [localhost]
+
+TASK [prepare release old3 for negative keep cleanup] **************************
+changed: [localhost]
+
+TASK [clean check mode with negative keep_releases] ****************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"state\": \"clean\"}"
+}
+
+TASK [clean with negative keep_releases deletes from the end] ******************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"state\": \"clean\"}"
+}
+
+TASK [list remaining negative-keep releases] ***********************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        "old2",
+        "old3"
+    ]
+}
+
+TASK [prepare empty releases directory] ****************************************
+changed: [localhost]
+
+TASK [check mode with negative keep_releases reports changed on an empty directory] ***
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"state\": \"clean\"}"
+}
+
+TASK [prepare three releases for boolean false keep cleanup] *******************
+changed: [localhost] => (item=1)
+changed: [localhost] => (item=2)
+changed: [localhost] => (item=3)
+
+TASK [clean with boolean false keep_releases deletes everything] ***************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"state\": \"clean\"}"
+}
+
+TASK [list remaining boolean-false releases] ***********************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [prepare dangling symlink project] ****************************************
+changed: [localhost]
+
+TASK [create dangling current symlink] *****************************************
+changed: [localhost]
+
+TASK [query reports a dangling current symlink's target] ***********************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/dangling\", \"current_path\": \"<WORK>/dangling/current\", \"releases_path\": \"<WORK>/dangling/releases\", \"shared_path\": \"<WORK>/dangling/shared\", \"previous_release\": \"missing\", \"previous_release_path\": \"<WORK>/dangling/releases/missing\", \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/dangling/releases/r1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"query\"}"
+}
+
+TASK [present keeps a dangling current symlink and reports its target] *********
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/dangling\", \"current_path\": \"<WORK>/dangling/current\", \"releases_path\": \"<WORK>/dangling/releases\", \"shared_path\": \"<WORK>/dangling/shared\", \"previous_release\": \"missing\", \"previous_release_path\": \"<WORK>/dangling/releases/missing\", \"new_release\": \"r1\", \"new_release_path\": \"<WORK>/dangling/releases/r1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"present\"}"
+}
+
+TASK [query a missing project path gathers facts without creating it] **********
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/query-missing\", \"current_path\": \"<WORK>/query-missing/current\", \"releases_path\": \"<WORK>/query-missing/releases\", \"shared_path\": \"<WORK>/query-missing/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"q1\", \"new_release_path\": \"<WORK>/query-missing/releases/q1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"query\"}"
+}
+
+TASK [prepare project for absent] **********************************************
+changed: [localhost]
+
+TASK [absent removes the project and returns an empty deploy_helper fact] ******
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": []}, \"state\": \"absent\"}"
+}
+
+TASK [prepare blocking file for mkdir-not-a-directory crash] *******************
+changed: [localhost]
+
+TASK [present under a regular file crashes with ENOTDIR] ***********************
+[ERROR]: Task failed: Module failed: [Errno 20] Not a directory: '<WORK>/blocker/sub'
+Origin: <WORK>/playbook.yml:346:7
+
+344         dest: "{{ playbook_dir }}/blocker"
+345         mode: "0644"
+346     - name: present under a regular file crashes with ENOTDIR
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 20] Not a directory: '<WORK>/blocker/sub'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 20] Not a directory: '<WORK>/blocker/sub'\"}"
+}
+
+TASK [prepare directory symlink for absent] ************************************
+changed: [localhost]
+
+TASK [create directory symlink] ************************************************
+changed: [localhost]
+
+TASK [absent on a directory symlink fails as shutil.rmtree does] ***************
+[ERROR]: Task failed: Module failed: rmtree failed: [Errno None] None: '<WORK>/symlink-dir'
+Origin: <WORK>/playbook.yml:364:7
+
+362         dest: "{{ playbook_dir }}/symlink-dir"
+363         state: link
+364     - name: absent on a directory symlink fails as shutil.rmtree does
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "rmtree failed: [Errno None] None: '<WORK>/symlink-dir'"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"rmtree failed: [Errno None] None: '<WORK>/symlink-dir'\"}"
+}
+
+TASK [state null] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: present, absent, clean, finalize, query, got: 
+Origin: <WORK>/playbook.yml:372:7
+
+370     - debug: msg="{{ r_absent_symlink | to_json }}"
+371
+372     - name: state null
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: present, absent, clean, finalize, query, got: "}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: present, absent, clean, finalize, query, got: \"}"
+}
+
+TASK [state boolean true] ******************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: present, absent, clean, finalize, query, got: True
+Origin: <WORK>/playbook.yml:380:7
+
+378     - debug: msg="{{ r_state_null | to_json }}"
+379
+380     - name: state boolean true
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: present, absent, clean, finalize, query, got: True"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: present, absent, clean, finalize, query, got: True\"}"
+}
+
+TASK [clean null] **************************************************************
+[ERROR]: Task failed: Module failed: argument 'clean' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:388:7
+
+386     - debug: msg="{{ r_state_bool | to_json }}"
+387
+388     - name: clean null
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'clean' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'clean' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
+}
+
+TASK [release list converts with Python str] ***********************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"<WORK>/rel-list\", \"current_path\": \"<WORK>/rel-list/current\", \"releases_path\": \"<WORK>/rel-list/releases\", \"shared_path\": \"<WORK>/rel-list/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"['a', 'b']\", \"new_release_path\": \"<WORK>/rel-list/releases/['a', 'b']\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"query\"}"
+}
+
+TASK [path list converts with Python str] **************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"deploy_helper\": {\"project_path\": \"['a', 'b']\", \"current_path\": \"['a', 'b']/current\", \"releases_path\": \"['a', 'b']/releases\", \"shared_path\": \"['a', 'b']/shared\", \"previous_release\": null, \"previous_release_path\": null, \"new_release\": \"r1\", \"new_release_path\": \"['a', 'b']/releases/r1\", \"unfinished_filename\": \"DEPLOY_UNFINISHED\"}}, \"state\": \"query\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=93   changed=33   unreachable=0    failed=0    skipped=0    rescued=0    ignored=17  
+
+[WARNING]: Both option path and its alias dest are set.
+[WARNING]: Both option attributes and its alias attr are set.
+[WARNING]: Cannot set fs attributes on a non-existent symlink target. follow should be set to False to avoid this.

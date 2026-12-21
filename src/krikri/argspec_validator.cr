@@ -567,6 +567,11 @@ module Krikri
         native = Krikri.non_string_scalar(value) || Krikri.native_typed_scalar(value)
         if native
           non_string_natives[key] = native
+        else
+          # An alias with a plain string value overwrites the canonical
+          # option's native marker (issue #2553: name dict + scalar pkg);
+          # dropping the stale native keeps the resolved value's type.
+          non_string_natives.delete(key)
         end
       end
       non_string_natives
@@ -2148,7 +2153,7 @@ module Krikri
       end
 
       json = (JSON.parse(raw) rescue nil)
-      kind = value_kind(raw, json) # Observed behavior: str | :int | :bool | :list | :dict
+      kind = value_kind(raw, json, native) # Observed behavior: str | :int | :bool | :list | :dict
       # A native YAML int/float that arrived demoted to text ("5", "1.5")
       # still carries its Python type on the module wire: value_kind reads
       # the text as str, which made a dict-typed option report
@@ -2535,15 +2540,31 @@ module Krikri
       "<class 'str'> cannot be converted to a #{word}"
     end
 
-    private def value_kind(raw : String, json : JSON::Any?) : Symbol
+    private def value_kind(raw : String, json : JSON::Any?, native : JSON::Any? = nil) : Symbol
       # A BIGINT_SENTINEL_PREFIX-marked value is a Python int too wide for
       # Int64, not the wire string carrying it (issue #1980), so every
       # type checker sees the class real does.
       return :int if Krikri.bigint_digits(raw)
+      # A parser-marked value keeps its own Python type even when its
+      # demoted text looks like JSON: a quoted string '{"a":1}' is a str to
+      # Ansible's type checkers (issue #3137/#3138), while native containers
+      # carry Array/Hash here.
+      if native && (native_kind = native_value_kind(native))
+        return native_kind
+      end
       return :bool if raw == "true" || raw == "false"
       return :list if json && json.as_a?
       return :dict if json && json.as_h?
       :str
+    end
+
+    private def native_value_kind(native : JSON::Any) : Symbol?
+      case native.raw
+      when String then :str
+      when Bool   then :bool
+      when Array  then :list
+      when Hash   then :dict
+      end
     end
 
     # Python repr of a list/dict wire value, for the error messages that
@@ -2666,7 +2687,10 @@ module Krikri
         # type='list' param with choices"), not the single-value one -
         # `deb822_repository: types: <not deb|deb-src>` fails with "must
         # be one or more of: ... Got no match for: <value>".
-        json = JSON.parse(raw) rescue nil
+        native = non_string_natives[name]?
+        # A parser-marked plain string that happens to look like JSON is
+        # still a str to check_type_str/check_type_list (issue #3138).
+        json = native.try(&.raw).is_a?(String) ? nil : (JSON.parse(raw) rescue nil)
         members =
           if arr = json.try(&.as_a?)
             arr
@@ -2686,7 +2710,7 @@ module Krikri
         # reaches check_choices for the plain-string-list gap, so a marked
         # whole-value container (NON_STRING_PARAM_PREFIX, caught in
         # non_string_natives) arrives here as its JSON text - repr it.
-        if native_container = non_string_natives[name]?
+        if native_container = native
           if native_container.raw.is_a?(Hash) || native_container.raw.is_a?(Array)
             val = python_repr(native_container.raw.is_a?(Hash) ? :dict : :list, native_container.to_json, strict_quoting: true)
             return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
