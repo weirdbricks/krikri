@@ -168,13 +168,26 @@ if spawned_binaries_stale; then
   echo "test: bin/krikri-playbook is older than src//lib//plugins/ - building it first" >&2
 fi
 
+# Compiler threads for this script's own compiles (the single-file `crystal
+# run` just below and the suite `crystal build`): CRYSTAL_WORKERS stays 1
+# because more workers hit GC double-free aborts at RUNTIME, but the
+# compiler also reads CRYSTAL_WORKERS as its own default thread count (fork
+# compiler.cr), which serialized every suite compile (11.6s vs 6.7s cold).
+# CRYSTAL_BUILD_THREADS is read only by the compiler, never by the compiled
+# program. Capped at nproc/2 (minimum 2): build_spawned_and_suite can overlap
+# build.sh with the suite compile, and two compiles must not oversubscribe
+# the box.
+compile_threads=$(nproc 2>/dev/null || echo 4)
+compile_threads=$(( compile_threads / 2 ))
+[ "$compile_threads" -ge 2 ] || compile_threads=2
+
 # A single explicit test file is run directly; no globbing needed. It takes the
 # compile lock first (see acquire_compile_lock above).
 if [ $# -gt 0 ] && [ -f "${1:-}" ]; then
   acquire_compile_lock
   [ "$SPAWNED_STALE" -eq 1 ] && run_build_sh
   cd "$ROOT"
-  crystal run "$@"
+  CRYSTAL_BUILD_THREADS="${CRYSTAL_BUILD_THREADS:-$compile_threads}" crystal run "$@"
   exit 0
 fi
 
@@ -370,7 +383,7 @@ build_test_binary() {
   # hash, and every later run then reused stale code - one slot spent a round
   # failing a version-manifest test because of exactly that.
   rm -f "$HASHFILE"
-  if ! (cd "$ROOT" && crystal build --no-debug "$ENTRYPOINT" -o "$BINARY"); then
+  if ! (cd "$ROOT" && CRYSTAL_BUILD_THREADS="${CRYSTAL_BUILD_THREADS:-$compile_threads}" crystal build --no-debug "$ENTRYPOINT" -o "$BINARY"); then
     rm -f "$BINARY"
     return 1
   fi
