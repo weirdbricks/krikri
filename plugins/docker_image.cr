@@ -103,6 +103,7 @@ module Krikri
       full_ref = PluginHelpers::DockerRef.join(ref_name, ref_tag)
 
       client, _ = PluginHelpers::DockerClient.build(@params)
+      PluginHelpers::DockerClient.connect(client, @params)
       dispatch(client, state, source, check_mode, ref_name, ref_tag, full_ref)
     rescue ex : PluginHelpers::DockerSdkError::ImagePullError
       PluginResult.new(changed: false, failed: true, msg: ex.message || "")

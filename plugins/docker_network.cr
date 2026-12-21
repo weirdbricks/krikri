@@ -169,6 +169,7 @@ module Krikri
       ipam_driver_options = @params["ipam_driver_options"]?.try { |json| Hash(String, String).from_json(json) }
 
       client, _ = PluginHelpers::DockerClient.build(@params)
+      PluginHelpers::DockerClient.connect(client, @params)
       api = KrikriDocker::API.new(client)
 
       # Real validates the ipam_config subnets AFTER the daemon connection
