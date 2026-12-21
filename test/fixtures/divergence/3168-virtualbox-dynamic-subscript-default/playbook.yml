@@ -1,0 +1,18 @@
+---
+- hosts: local
+  gather_facts: false
+  vars:
+    virtualbox_version: "7.2"
+    _virtualbox_package:
+      default: VirtualBox-{{ virtualbox_version }}
+      Debian: virtualbox-{{ virtualbox_version }}
+    virtualbox_package: "{{ _virtualbox_package[ansible_facts['os_family']] | default(_virtualbox_package['default']) }}"
+  tasks:
+    - name: Seed os_family
+      ansible.builtin.set_fact:
+        ansible_facts:
+          os_family: Debian
+
+    - name: Install virtualbox
+      ansible.builtin.debug:
+        msg: "{{ virtualbox_package }}"

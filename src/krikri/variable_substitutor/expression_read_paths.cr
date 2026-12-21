@@ -854,14 +854,17 @@ module Krikri
         path = outer.try(&.reverse)
         if path
           return true if path.empty?
-          if existing = paths[name]?
-            existing << path unless existing.includes?(path)
+          # A whole-value read's nil marker must survive a later subscript of
+          # the same name: real materializes the whole container when a
+          # dynamic key prevents narrowing (issue #3168).
+          if paths.has_key?(name)
+            if existing = paths[name]?
+              existing << path unless existing.includes?(path)
+            end
             return true
           end
           paths[name] = [path] of Array(String)
         else
-          # A whole-value read wins over every subscript path of the same
-          # name: the container is materialized anyway.
           paths[name] = nil
         end
         true

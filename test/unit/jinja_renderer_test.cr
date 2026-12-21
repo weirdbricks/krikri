@@ -98,6 +98,22 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     File.exists?(side).must_equal(false)
   end
 
+  it "renders the member chosen by a dynamic subscript key under a default filter (issue #3168)" do
+    v = Hash(String, JSON::Any).new
+    v["version"] = JSON::Any.new("7.2")
+    v["ansible_facts"] = JSON.parse(%({"os_family": "Debian"}))
+    v["_virtualbox_package"] = JSON.parse(
+      %({"default": "VirtualBox-{{ version }}", "Debian": "virtualbox-{{ version }}"}))
+    v["virtualbox_package"] = JSON::Any.new(
+      "{{ _virtualbox_package[ansible_facts['os_family']] | default(_virtualbox_package['default']) }}")
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    reads = Krikri::VariableSubstitutor::ExpressionReadPaths.new(
+      "_virtualbox_package[ansible_facts['os_family']] | default(_virtualbox_package['default'])", v).read_accesses
+    reads["_virtualbox_package"]?.must_be_nil
+    renderer.render("{{ virtualbox_package }}").must_equal("virtualbox-7.2")
+  end
+
   it "repeats a string by an Int64 count, not just Int32 (the '| int' filter's own output type)" do
     # Real bug found benchmarking jtyr.motd's own MOTD-formatting
     # template: `{{ ' ' * (motd_initial_spaces | int) }}`. Crinja's `*`

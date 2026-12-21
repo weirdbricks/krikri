@@ -1,0 +1,14 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Seed os_family] **********************************************************
+ok: [localhost]
+
+TASK [Install virtualbox] ******************************************************
+ok: [localhost] => {
+    "msg": "virtualbox-7.2"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
