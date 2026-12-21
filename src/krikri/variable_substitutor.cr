@@ -2267,12 +2267,19 @@ module Krikri
   # names its HostVarsVars wrapper (issue #1595, live-verified vs 2.21.6).
   # Quoted spans are still skipped so a chain that only appears inside a
   # string literal is never mistaken for an operand.
+  # A chain directly followed by `(` is a METHOD call, not a dict-key read
+  # (`getent_on_group.values()`): the regex above stops before the parens,
+  # and feeding that truncated head to dict_attribute_miss_name reported a
+  # dict miss on the method name, overriding the engine's real failure on a
+  # later operand (`object of type 'bool' has no attribute 'values'`, issue
+  # #3162). Leave called chains to the engine's own wording.
   private def self.plain_chain_operands(expr : String) : Array(String)
     spans = quoted_literal_spans(expr)
     operands = [] of String
     expr.scan(QUOTED_KEY_CHAIN_SHAPE).each do |match|
       start = match.begin(0)
       next if spans.any? { |(from, to)| start >= from && start < to }
+      next if expr[(start + match[0].size)..].lstrip.starts_with?('(')
       operands << match[0]
     end
     operands

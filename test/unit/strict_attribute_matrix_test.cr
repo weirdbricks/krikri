@@ -600,4 +600,33 @@ describe "strict missing-attribute matrix (ansible-core 2.19 semantics)" do
     Krikri::VarSubstitutor.new(vars: vars).substitute(
       "{{ s.__class__ is defined }}", strict: true).must_equal("False")
   end
+
+  # Issue #3162: the plain-chain operand walk stops before call parens, so
+  # `getent_on_group.values()` matched as `getent_on_group.values` and was
+  # reported as a missing dict key, overriding the engine's real failure on
+  # the bool that `.values() | first` returned.
+  it "does not report a called method chain as a missing dict key" do
+    vars = matrix_vars_hash
+    vars["getent_on_group"] = JSON.parse(
+      %({"changed": false, "ansible_facts": {"getent_group": {"root": ["root"]}}}))
+    error = assert_raises(Krikri::UndefinedVariableError) do
+      Krikri::VarSubstitutor.new(vars: vars).substitute(
+        "{{ ((getent_on_group.values() | first).values() | first).keys() | first }}", strict: true)
+    end
+    error.message.must_equal("object of type 'bool' has no attribute 'values'")
+  end
+
+  # The operand walk is shared by the when: probe; a called method chain
+  # inside a condition must keep the engine's own failure there too.
+  it "does not report a called method chain as a missing dict key in a when: condition" do
+    vars = matrix_vars_hash
+    vars["getent_on_group"] = JSON.parse(
+      %({"changed": false, "ansible_facts": {"getent_group": {"root": ["root"]}}}))
+    error = assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
+      Krikri::ConditionalEvaluator.evaluate(
+        "((getent_on_group.values() | first).values() | first).keys() | first",
+        vars, raise_undefined: true)
+    end
+    error.message.must_equal("object of type 'bool' has no attribute 'values'")
+  end
 end

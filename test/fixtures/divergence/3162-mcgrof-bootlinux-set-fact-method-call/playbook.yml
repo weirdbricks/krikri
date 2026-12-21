@@ -1,0 +1,16 @@
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Set getent_on_group
+      set_fact:
+        getent_on_group:
+          changed: false
+          ansible_facts:
+            getent_group:
+              root: [root, x, 0]
+    - name: Override user and group with inferred settings if feature is enabled
+      set_fact:
+        user: "hplip"
+        data_user: "root"
+        data_group: "{{ ((getent_on_group.values() | first).values() | first).keys() | first }}"
