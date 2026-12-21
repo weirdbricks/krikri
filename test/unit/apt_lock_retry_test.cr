@@ -14,13 +14,15 @@ require "../../src/krikri/plugin_helpers/apt_lock_retry"
 
 # Canonical dpkg-lock-held stderr that apt-get itself emits when
 # unattended-upgr or another apt process is holding the lock.
-DPKG_LOCK_HELD_STDERR = "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1738 (unattended-upgr)\n"
-DPKG_LOCK_SUCCESS     = {exit_code: 0, stdout: "Setting up nginx.\n", stderr: ""}
-DPKG_LOCK_STILL_HELD  = {exit_code: 100, stdout: "", stderr: DPKG_LOCK_HELD_STDERR}
-DPKG_BROKEN_REPO      = {exit_code: 100, stdout: "", stderr: "E: The repository 'http://example.com/debian broken Release' does not have a Release file.\n"}
-APT_LOCATE_MISS       = {exit_code: 100, stdout: "", stderr: "E: Unable to locate package w3m\n"}
-APT_CORRUPT_LISTS     = {exit_code: 100, stdout: "", stderr: "E: LZ4F: /var/lib/apt/lists/deb.debian.org_debian_dists_bookworm_main_binary-amd64_Packages.lz4 Read error (18446744073709551603: ERROR_frameType_unknown)\nE: The package lists or status file could not be parsed or opened.\n"}
-APT_UPDATE_SUCCESS    = {exit_code: 0, stdout: "Hit:1 http://us.archive.ubuntu.com/ubuntu jammy InRelease\n", stderr: ""}
+DPKG_LOCK_HELD_STDERR        = "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1738 (unattended-upgr)\n"
+APT_LISTS_LOCK_HELD_STDERR   = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 4182 (apt-get)\nE: Unable to lock directory /var/lib/apt/lists/\n"
+APT_LISTS_LOCK_DENIED_STDERR = "E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)\nE: Unable to lock directory /var/lib/apt/lists/\n"
+DPKG_LOCK_SUCCESS            = {exit_code: 0, stdout: "Setting up nginx.\n", stderr: ""}
+DPKG_LOCK_STILL_HELD         = {exit_code: 100, stdout: "", stderr: DPKG_LOCK_HELD_STDERR}
+DPKG_BROKEN_REPO             = {exit_code: 100, stdout: "", stderr: "E: The repository 'http://example.com/debian broken Release' does not have a Release file.\n"}
+APT_LOCATE_MISS              = {exit_code: 100, stdout: "", stderr: "E: Unable to locate package w3m\n"}
+APT_CORRUPT_LISTS            = {exit_code: 100, stdout: "", stderr: "E: LZ4F: /var/lib/apt/lists/deb.debian.org_debian_dists_bookworm_main_binary-amd64_Packages.lz4 Read error (18446744073709551603: ERROR_frameType_unknown)\nE: The package lists or status file could not be parsed or opened.\n"}
+APT_UPDATE_SUCCESS           = {exit_code: 0, stdout: "Hit:1 http://us.archive.ubuntu.com/ubuntu jammy InRelease\n", stderr: ""}
 
 # Returns canned responses in order; if the list is exhausted, the
 # last response is returned repeatedly. Tracks how many times it was
@@ -57,6 +59,14 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
 
     it "returns true for any stderr mentioning /var/lib/dpkg/lock" do
       HostClass.new.apt_lock_held?("E: Unable to lock /var/lib/dpkg/lock - open (11: Resource temporarily unavailable)").must_equal(true)
+    end
+
+    it "returns true for the apt lists lock contention pattern" do
+      HostClass.new.apt_lock_held?(APT_LISTS_LOCK_HELD_STDERR).must_equal(true)
+    end
+
+    it "returns false for permission denied on the apt lists lock path" do
+      HostClass.new.apt_lock_held?(APT_LISTS_LOCK_DENIED_STDERR).must_equal(false)
     end
 
     it "returns false for non-lock failures (broken repo, signature mismatch)" do
@@ -154,6 +164,24 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       r = HostClass.new.apt_get_update_with_retry("apt-get update", 5, 1, ->(c : String) { stub.call(c) })
       r[:exit_code].must_equal(100)
       stub.exec_count.must_equal(1)
+    end
+
+    it "retries apt lists lock contention on update_cache and succeeds" do
+      held = {exit_code: 100, stdout: "", stderr: APT_LISTS_LOCK_HELD_STDERR}
+      stub = StubExec.new([held, APT_UPDATE_SUCCESS])
+      r = HostClass.new.apt_get_update_with_retry("apt-get update", 5, 1, ->(c : String) { stub.call(c) })
+      r[:exit_code].must_equal(0)
+      stub.exec_count.must_equal(2)
+    end
+  end
+
+  describe "apt lists lock contention in install retries" do
+    it "retries apt_with_lock_retry until the lists lock clears" do
+      held = {exit_code: 100, stdout: "", stderr: APT_LISTS_LOCK_HELD_STDERR}
+      stub = StubExec.new([held, DPKG_LOCK_SUCCESS])
+      r = HostClass.new.apt_with_lock_retry("DEBIAN_FRONTEND=noninteractive apt-get -y install nginx", 30, ->(c : String) { stub.call(c) })
+      r[:exit_code].must_equal(0)
+      stub.exec_count.must_equal(2)
     end
   end
 

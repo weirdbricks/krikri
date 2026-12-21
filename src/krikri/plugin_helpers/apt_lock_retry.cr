@@ -40,7 +40,20 @@ module Krikri
     def apt_lock_held?(stderr : String) : Bool
       stderr.includes?("Could not get lock /var/lib/dpkg/lock-frontend") ||
         stderr.includes?("Unable to acquire the dpkg frontend lock") ||
-        stderr.includes?("/var/lib/dpkg/lock")
+        stderr.includes?("/var/lib/dpkg/lock") ||
+        apt_lists_lock_held?(stderr)
+    end
+
+    # `apt-get update` takes the lists lock before fetching, so a collision
+    # with another apt process prints the lists-lock wording instead of the
+    # dpkg one. python-apt raises LockFailedException for it and apt.py's
+    # outer loop retries until lock_timeout (issue #3166). Matching "Could
+    # not get lock" keeps the permission-denied diagnostic ("Could not open
+    # lock file ...") out, since that names the same path but is not
+    # contention and must fail fast.
+    private def apt_lists_lock_held?(stderr : String) : Bool
+      stderr.includes?("Could not get lock") &&
+        stderr.includes?("/var/lib/apt/lists/lock")
     end
 
     # Matches Ansible's `apt` module's `lock_timeout` retry behavior
