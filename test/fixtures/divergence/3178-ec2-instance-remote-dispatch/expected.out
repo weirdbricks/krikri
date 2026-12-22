@@ -1,0 +1,22 @@
+
+PLAY [probe ec2_instance remote dispatch] **************************************
+
+TASK [Task to launch EC2 Instance] *********************************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (botocore and boto3) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: Task to launch EC2 Instance
+        ^ column 7
+
+failed: [testhost] (item=K8S_Master) => {"ansible_loop_var": "item", "changed": false, "item": "K8S_Master", "msg": "Failed to import the required Python library (botocore and boto3) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+failed: [testhost] (item=K8S_Worker1) => {"ansible_loop_var": "item", "changed": false, "item": "K8S_Worker1", "msg": "Failed to import the required Python library (botocore and boto3) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+failed: [testhost] (item=K8S_Worker2) => {"ansible_loop_var": "item", "changed": false, "item": "K8S_Worker2", "msg": "Failed to import the required Python library (botocore and boto3) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
+[DEPRECATION WARNING]: Importing 'to_text' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

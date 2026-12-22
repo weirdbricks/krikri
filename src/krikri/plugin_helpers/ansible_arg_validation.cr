@@ -2,6 +2,7 @@ require "big"
 require "json"
 require "../base_plugin"
 require "./bool_conversion"
+require "./internal_params"
 
 module Krikri
   module PluginHelpers
@@ -184,8 +185,7 @@ module Krikri
       def unsupported_param_keys(params : Hash(String, String), spec : Hash(String, Array(String)), sub_spec_keys : Hash(String, Array(String)) = {} of String => Array(String)) : Array(String)
         unsupported = params.keys.reject do |key|
           spec.has_key?(key) || spec.values.any?(&.includes?(key)) ||
-            sub_spec_keys.has_key?(key) || INTERNAL.includes?(key) ||
-            key.starts_with?("_ansible_")
+            sub_spec_keys.has_key?(key) || InternalParams.key?(key)
         end
         sub_spec_keys.each do |param, suboptions|
           raw = params[param]?
@@ -215,15 +215,6 @@ module Krikri
           [JSON::Any.new(value)]
         end
       end
-
-      # __raw_pty_merge/__raw_pty_term ride in with remote raw (which
-      # aliases to the shell plugin) and __script_pty_term with remote
-      # script (issue #862): without them here the plugin's own
-      # unsupported-param check would reject the executor's pty markers
-      # as user params. __krikri_remote_tty rides with every remote
-      # dispatch and only decides whether the spawn plugins manufacture a
-      # controlling terminal (issue #1728).
-      private INTERNAL = {"_ansible_check_mode", "_ansible_diff", "_module_name", "_verbosity", "_environment", "__raw_pty_merge", "__raw_pty_term", "__script_pty_term", "__krikri_remote_tty"}
 
       # community.crypto's _time.py get_relative_time_option: a timespec
       # is either sshd_config(5)-relative (a leading +/-, then

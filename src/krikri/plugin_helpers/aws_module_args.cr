@@ -1,6 +1,7 @@
 require "json"
 require "../base_plugin"
 require "./ansible_arg_validation"
+require "./internal_params"
 require "./python_lib_gate"
 
 module Krikri
@@ -154,7 +155,7 @@ module Krikri
       private def self.resolve_given(args : Hash(String, Arg), params : Hash(String, String)) : Hash(String, String)
         given = Hash(String, String).new
         params.each do |key, raw|
-          next if internal_key?(key)
+          next if InternalParams.key?(key)
           canonical = args.find { |name, arg| name == key || arg.aliases.includes?(key) }
           if canonical
             name, _arg = canonical
@@ -227,7 +228,7 @@ module Krikri
 
       private def self.check_unsupported(spec : Spec, params : Hash(String, String)) : Krikri::PluginResult?
         legal = spec.args.flat_map { |name, arg| arg.aliases + [name] }.to_set
-        unsupported = params.keys.reject { |key| legal.includes?(key) || internal_key?(key) }.sort!
+        unsupported = params.keys.reject { |key| legal.includes?(key) || InternalParams.key?(key) }.sort!
         return nil if unsupported.empty?
 
         names = spec.args.keys.sort!
@@ -243,11 +244,6 @@ module Krikri
       # issue #3118), never the resolved FQCN.
       def self.print_name(spec : Spec, params : Hash(String, String)) : String
         params["_module_name"]? || spec.module_name
-      end
-
-      private def self.internal_key?(key : String) : Bool
-        key.starts_with?("_ansible_") ||
-          {"_ansible_check_mode", "_ansible_diff", "_module_name", "_verbosity", "_environment"}.includes?(key)
       end
 
       # -- _list_no_log_values step ------------------------------------------

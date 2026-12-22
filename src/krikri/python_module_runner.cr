@@ -6,6 +6,7 @@ require "./collection_index"
 require "./bigint_json"
 require "./version"
 require "./plugin_helpers/python_lib_gate"
+require "./plugin_helpers/internal_params"
 
 # Runner for role-private custom modules - a role's own `library/*.py`,
 # outside the plugin set this engine ships as native binaries.
@@ -71,26 +72,11 @@ module Krikri
     # timesync_provider.sh - must resolve to the script, never the stub.
     MODULE_IGNORE_EXTS = %w[.pyc .pyo .swp .bak ~ .rpm .md .txt .rst .yaml .yml .ini]
 
-    # Engine-internal keys the executor attaches to a task's params
-    # (remote-dispatch tty, raw/script pty, copy/assemble cleanup, facts
-    # session markers) plus the plugin-config bookkeeping keys. Real
-    # ansible never hands these to a module; forwarding them made a
-    # role-private library module over a non-local connection fail
-    # basic.py's unsupported-parameter check on `__krikri_remote_tty`
-    # (issue #2976).
-    INTERNAL_PARAM_KEYS = {
-      "check_mode", "diff_mode", "_verbosity", "_environment",
-      "_module_name", "_first_gather", "_rendered_from_template",
-      "_content_checksum", "_template_surrogate_escape",
-      "__original_src_basename", "__original_src_path",
-      "__cleanup_after_copy", "__cleanup_after_copy_dir",
-      "__cleanup_after_unarchive", "__cleanup_after_script",
-      "__script_tmp_dir", "__script_ssh_addr", "__script_pty_term",
-      "__raw_pty_merge", "__raw_pty_term", "__krikri_remote_tty",
-      "__cleanup_after_assemble", "__assemble_staged_path",
-      "__cleanup_after_patch_src", "__precomputed_match",
-      "__precomputed_checksum", "_krikri_ssh_session", "_krikri_ssh_pty",
-    }
+    # The plugin-config keys older module-arg builders also stripped; the
+    # rest of the engine-internal namespace lives in InternalParams.
+    private def internal_param_key?(key : String) : Bool
+      key.in?("check_mode", "diff_mode") || PluginHelpers::InternalParams.engine_key?(key)
+    end
 
     # Between the role's own library/ and the playbook's sit the
     # library/ dirs of every role loaded so far: ansible adds a role's
@@ -940,7 +926,7 @@ module Krikri
       # "(basic.py)" where real named the module.
       args["_ansible_module_name"] = JSON::Any.new(module_name)
       params.each do |key, value|
-        next if INTERNAL_PARAM_KEYS.includes?(key)
+        next if internal_param_key?(key)
         # A parser-marked non-string YAML literal (NON_STRING_PARAM_PREFIX)
         # decodes straight to its native JSON value - exactly what
         # typed_value would re-infer from the demoted text, so a role
@@ -962,7 +948,7 @@ module Krikri
 
     # The old-style key=value argv line (one entry per param).
     def build_kv_argv(params : Hash(String, String)) : Array(String)
-      params.reject { |key, _| INTERNAL_PARAM_KEYS.includes?(key) }
+      params.reject { |key, _| internal_param_key?(key) }
         .map do |key, value|
           # A parser-marked non-string YAML literal serializes the way
           # Ansible's str() would (bools as True/False) - see

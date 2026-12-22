@@ -71,4 +71,31 @@ describe "aws boto3 gate at plugin level" do
   ensure
     FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
   end
+
+  it "reaches the boto3 gate on a remote dispatch carrying __krikri_remote_tty" do
+    # A remote dispatch marks the params with __krikri_remote_tty for the
+    # spawn plugins (issue #1728); real never hands it to ec2_instance, so
+    # the argument-spec validation must pass and the boto3 gate must be the
+    # failure the remote task reports (issue #3178).
+    dir = PluginSpecHelper.tmp_path("boto3-gate-remote-tty")
+    FileUtils.rm_rf(dir)
+    FileUtils.mkdir_p(dir)
+    wrapper = File.join(dir, "python-no-boto")
+    File.write(wrapper, "#!/bin/sh\nexec /usr/bin/python3 -S \"$@\"\n")
+    File.chmod(wrapper, 0o755)
+
+    expected = Krikri.missing_required_lib_message("botocore and boto3", Krikri.python_executable(wrapper))
+
+    result = PluginSpecHelper.run("ec2_instance", {
+      "name"                => "kpg-ec2-remote",
+      "state"               => "present",
+      "region"              => "us-east-1",
+      "__krikri_remote_tty" => "1",
+    }, vars: {"ansible_python_interpreter" => wrapper}, chdir: dir)
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(expected)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
 end

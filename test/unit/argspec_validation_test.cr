@@ -103,6 +103,14 @@ describe Krikri::ArgspecValidator do
     failure.must_be_nil
   end
 
+  it "ignores engine-internal markers on the remote-dispatch param wire" do
+    failure = Krikri::ArgspecValidator.validate(
+      "file", "ansible.builtin.file",
+      {"path" => "/tmp/x", "state" => "touch", "__krikri_remote_tty" => "1",
+       "__raw_pty_term" => "xterm", "_ansible_check_mode" => "false"}, vars)
+    failure.must_be_nil
+  end
+
   it "reports missing required arguments ahead of unsupported params (real priority)" do
     failure = Krikri::ArgspecValidator.validate(
       "file", "ansible.builtin.file", {"boguss" => "1"}, vars)

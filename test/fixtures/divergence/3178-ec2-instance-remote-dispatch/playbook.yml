@@ -1,0 +1,20 @@
+- name: probe ec2_instance remote dispatch
+  hosts: target
+  gather_facts: false
+  tasks:
+    - name: Task to launch EC2 Instance
+      ec2_instance:
+        region: us-east-1
+        image_id: ami-0123456789abcdef0
+        instance_type: t3.micro
+        vpc_subnet_id: subnet-0123456789abcdef0
+        security_group: sg-0123456789abcdef0
+        key_name: kpg-key
+        name: "{{ item }}"
+        state: present
+        aws_access_key: dummy-access-key
+        aws_secret_key: dummy-secret-key
+      loop:
+        - K8S_Master
+        - K8S_Worker1
+        - K8S_Worker2
