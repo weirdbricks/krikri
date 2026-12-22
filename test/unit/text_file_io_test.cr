@@ -48,4 +48,64 @@ describe Krikri::PluginHelpers::TextFileIO do
     error.must_be_nil
     text.must_equal("café")
   end
+
+  it "reports CPython's ASCII decode and encode errors" do
+    _, decode_error = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0x63, 0x61, 0x66, 0xe9], "ascii")
+    decode_error.must_equal("'ascii' codec can't decode byte 0xe9 in position 3: ordinal not in range(128)")
+
+    _, encode_error = Krikri::PluginHelpers::TextFileIO.encode("aé", "ascii")
+    encode_error.must_equal("'ascii' codec can't encode character '\\xe9' in position 1: ordinal not in range(128)")
+  end
+
+  it "strips a leading BOM for utf-8-sig and writes one on encode" do
+    text, error = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0xef, 0xbb, 0xbf, 0x66, 0x6f, 0x6f], "utf-8-sig")
+    error.must_be_nil
+    text.must_equal("foo")
+
+    bytes, encode_error = Krikri::PluginHelpers::TextFileIO.encode("foo", "utf-8-sig")
+    encode_error.must_be_nil
+    bytes.must_equal(Bytes[0xef, 0xbb, 0xbf, 0x66, 0x6f, 0x6f])
+  end
+
+  it "reports CPython's truncated-data wording for UTF-16 and UTF-32" do
+    _, utf16_error = Krikri::PluginHelpers::TextFileIO.decode("oddbytes\n".to_slice, "utf-16")
+    utf16_error.must_equal("'utf-16-le' codec can't decode byte 0x0a in position 8: truncated data")
+
+    _, utf16be_error = Krikri::PluginHelpers::TextFileIO.decode("abc".to_slice, "utf-16-be")
+    utf16be_error.must_equal("'utf-16-be' codec can't decode byte 0x63 in position 2: truncated data")
+
+    _, utf32_error = Krikri::PluginHelpers::TextFileIO.decode("abc".to_slice, "utf-32")
+    utf32_error.must_equal("'utf-32-le' codec can't decode bytes in position 0-2: truncated data")
+  end
+
+  it "normalizes codec names like Python (padding and punctuation collapse)" do
+    Krikri::PythonCodecs.known?(" latin-1 ").must_equal(true)
+    Krikri::PythonCodecs.iconv_name(" latin-1 ").must_equal("iso8859-1")
+    Krikri::PythonCodecs.known?("Latin 1").must_equal(true)
+  end
+
+  it "reports charmap codecs with CPython's charmap wording" do
+    _, decode_error = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0x63, 0x61, 0x66, 0xe9, 0x81], "cp1252")
+    decode_error.must_equal("'charmap' codec can't decode byte 0x81 in position 4: character maps to <undefined>")
+
+    _, encode_error = Krikri::PluginHelpers::TextFileIO.encode("Ā", "cp1252")
+    encode_error.must_equal("'charmap' codec can't encode character '\\u0100' in position 0: character maps to <undefined>")
+  end
+
+  it "reports CPython's UTF-16 surrogate and UTF-32 code point errors" do
+    _, utf16_error = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0xff, 0xfe, 0x00, 0xd8], "utf-16")
+    utf16_error.must_equal("'utf-16-le' codec can't decode bytes in position 2-3: unexpected end of data")
+
+    _, utf16_surrogate = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0x00, 0xd8, 0x41, 0x00], "utf-16")
+    utf16_surrogate.must_equal("'utf-16-le' codec can't decode bytes in position 0-1: illegal UTF-16 surrogate")
+
+    _, utf16_low = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0x00, 0xdc], "utf-16")
+    utf16_low.must_equal("'utf-16-le' codec can't decode bytes in position 0-1: illegal encoding")
+
+    _, utf32_range = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0xff, 0xff, 0xff, 0xff], "utf-32-le")
+    utf32_range.must_equal("'utf-32-le' codec can't decode bytes in position 0-3: code point not in range(0x110000)")
+
+    _, utf32_surrogate = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0x00, 0xd8, 0x00, 0x00], "utf-32-le")
+    utf32_surrogate.must_equal("'utf-32-le' codec can't decode bytes in position 0-3: code point in surrogate code point range(0xd800, 0xe000)")
+  end
 end

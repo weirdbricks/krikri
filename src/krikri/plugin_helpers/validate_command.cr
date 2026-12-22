@@ -64,7 +64,12 @@ module Krikri
       # ansible puts on the module process: it decides PATH lookups, HOME
       # and `$VAR` expansion, and it is what the validator runs with.
       def run(validate_cmd : String, path : String, environment : Hash(String, String)? = nil) : Outcome
-        argv = Shell.shlex_split(substitute_path(validate_cmd, path)).map do |word|
+        formatted, format_error = format_template(validate_cmd, path)
+        if format_error
+          failure = Krikri::PluginResult.module_crash(format_error)
+          return {ok: false, rc: 1, stdout: "", stderr: "", exec_failure: failure}
+        end
+        argv = Shell.shlex_split(formatted).map do |word|
           expand_user_and_vars(word, environment)
         end
         exe = argv.first?
@@ -148,15 +153,121 @@ module Krikri
       end
 
       # Ansible's own substitution is a bare `validate % tempfile` in every
-      # module that has the parameter, so the staged path is spliced in RAW
-      # and any quoting is the playbook command's own. Shell-quoting it here
-      # made those quotes part of the filename - `validate: 'visudo -cf
-      # "%s"'` reached visudo as `"'/etc/sudoers.tmp'"`, which it reported as
-      # missing, failing a task real Ansible changed (issue #2215,
-      # devoinc.sudo).
-      private def substitute_path(validate_cmd : String, path : String) : String
-        validate_cmd.gsub(/%[s%]/) do |spec|
-          spec == "%%" ? "%" : path
+      # module that has the parameter: Python's %-formatting of one string
+      # argument. The staged path is spliced in RAW and any quoting is the
+      # playbook command's own. Shell-quoting it here made those quotes part
+      # of the filename - `validate: 'visudo -cf "%s"'` reached visudo as
+      # `"'/etc/sudoers.tmp'"`, which it reported as missing, failing a task
+      # real Ansible changed (issue #2215, devoinc.sudo). Format errors
+      # (more than one conversion, %%s, incomplete %, %d with a str) raise
+      # out of replace.py/copy.py/etc as a module crash, so they come back
+      # as the crash text.
+      private def format_template(template : String, arg : String) : {String, String?} # ameba:disable Metrics/CyclomaticComplexity
+        chars = template.chars
+        output = String::Builder.new
+        i = 0
+        used_arg = false
+        while i < chars.size
+          char = chars[i]
+          if char != '%'
+            output << char
+            i += 1
+            next
+          end
+
+          i += 1
+          return {output.to_s, "incomplete format"} if i >= chars.size
+          if chars[i] == '%'
+            output << '%'
+            i += 1
+            next
+          end
+          return {output.to_s, "format requires a mapping"} if chars[i] == '('
+
+          flags = String::Builder.new
+          while i < chars.size && "#0- +".includes?(chars[i])
+            flags << chars[i]
+            i += 1
+          end
+
+          width_value : Int32? = nil
+          if i < chars.size && chars[i] == '*'
+            return {output.to_s, "* wants int"}
+          else
+            width_start = i
+            while i < chars.size && chars[i].ascii_number?
+              i += 1
+            end
+            unless width_start == i
+              width_value = chars[width_start...i].join.to_i?
+            end
+          end
+
+          precision_value : Int32? = nil
+          if i < chars.size && chars[i] == '.'
+            i += 1
+            if i < chars.size && chars[i] == '*'
+              return {output.to_s, "* wants int"}
+            else
+              precision_start = i
+              while i < chars.size && chars[i].ascii_number?
+                i += 1
+              end
+              precision_value = chars[precision_start...i].join.to_i?
+            end
+          end
+
+          i += 1 if i < chars.size && "hlL".includes?(chars[i])
+          return {output.to_s, "incomplete format"} if i >= chars.size
+
+          conversion = chars[i]
+          return {output.to_s, "not enough arguments for format string"} if used_arg
+          case conversion
+          when 's', 'r', 'a'
+            used_arg = true
+            value = case conversion
+                    when 'r' then "'#{escape_single_quoted(arg)}'"
+                    when 'a' then "'#{escape_single_quoted(arg)}'"
+                    else          arg
+                    end
+            if (precision = precision_value) && value.size > precision
+              value = value[0, precision]
+            end
+            if (width = width_value) && value.size < width
+              padding = (flags.to_s.includes?('-') ? "" : " " * (width - value.size))
+              value = flags.to_s.includes?('-') ? value + (" " * (width - value.size)) : padding + value
+            end
+            output << value
+          when 'd', 'i', 'u'
+            return {output.to_s, "%#{conversion} format: a real number is required, not str"}
+          when 'o', 'x', 'X'
+            return {output.to_s, "%#{conversion} format: an integer is required, not str"}
+          when 'e', 'E', 'f', 'F', 'g', 'G'
+            return {output.to_s, "must be real number, not str"}
+          when 'c'
+            return {output.to_s, "%c requires int or char"} unless arg.size == 1
+            used_arg = true
+            output << arg
+          else
+            return {output.to_s, "unsupported format character '#{conversion}' (0x#{conversion.ord.to_s(16)}) at index #{i}"}
+          end
+          i += 1
+        end
+        unless used_arg
+          return {output.to_s, "not all arguments converted during string formatting"}
+        end
+        {output.to_s, nil}
+      end
+
+      private def escape_single_quoted(text : String) : String
+        String.build do |builder|
+          text.each_char do |char|
+            case char
+            when '\\' then builder << "\\\\"
+            when '\'' then builder << "\\'"
+            else           builder << char
+            end
+          end
         end
       end
 
@@ -166,15 +277,15 @@ module Krikri
       end
 
       # os.path.expandvars: `$NAME` and `${NAME}` come from the environment,
-      # and an unset name expands to NOTHING (Python's os.environ lookup, not
-      # a shell's "leave it alone"); `$$FOO` is the literal `$` followed by
-      # the expansion of `$FOO`, and a `$` that starts no name is verbatim.
+      # and a name that is not set is left VERBATIM (Python's lookup, not a
+      # shell's empty expansion); `$$FOO` is the literal `$` followed by the
+      # expansion of `$FOO`, and a `$` that starts no name is verbatim.
       private def expand_env_vars(word : String, environment : Hash(String, String)?) : String
         return word unless word.includes?('$')
 
         word.gsub(/\$(\w+|\{[^}]*\})/) do |spec|
           name = spec.starts_with?("${") ? spec[2...-1] : spec[1..]
-          env_value(name, environment) || ""
+          env_value(name, environment) || spec
         end
       end
 

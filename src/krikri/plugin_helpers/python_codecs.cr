@@ -133,7 +133,7 @@ module Krikri
 
     # Whether Python's codecs.lookup() has a codec under this name.
     def known?(name : String) : Bool
-      key = normalize(name)
+      key = normalized(name)
       ICONV_NAMES.has_key?(key) || EXTRA_ICONV_NAMES.has_key?(key) || UNTRANSLATABLE.includes?(key)
     end
 
@@ -142,19 +142,55 @@ module Krikri
     # writing the file's bytes verbatim in that case (the substitution
     # itself is byte-preserving, so the round trip still holds).
     def iconv_name(name : String) : String?
-      key = normalize(name)
+      key = normalized(name)
       ICONV_NAMES[key]? || EXTRA_ICONV_NAMES[key]?
     end
 
-    # codecs.lookup()'s own normalization (encodings.normalize_encoding):
-    # lowercase, then every character that is not an ASCII letter or
-    # digit becomes "_".
-    private def normalize(name : String) : String
-      String.build do |buffer|
-        name.downcase.each_char do |char|
-          buffer << (char.ascii_alphanumeric? ? char : '_')
+    def normalized(name : String) : String
+      chars = [] of Char
+      punct = false
+      name.downcase.each_char do |char|
+        if char.ascii_alphanumeric? || char == '.'
+          chars << '_' if punct && !chars.empty?
+          chars << char
+          punct = false
+        else
+          punct = true
         end
       end
+      chars.join
+    end
+
+    def utf8_sig?(name : String) : Bool
+      normalized(name) == "utf_8_sig"
+    end
+
+    # The single-byte mapping codecs CPython implements through
+    # encodings.charmap: their UnicodeDecodeError/UnicodeEncodeError names
+    # the 'charmap' codec and says "character maps to <undefined>".
+    def charmap?(name : String) : Bool # ameba:disable Metrics/CyclomaticComplexity
+      iconv = iconv_name(name) || return false
+      key = iconv.downcase
+      return false if key.in?("utf-8", "ascii", "iso8859-1", "latin1", "l1")
+      return false if key.starts_with?("utf") || key.starts_with?("iso2022") || key.starts_with?("euc")
+      return false if key.in?("cp932", "cp936", "cp949", "cp950", "cp1361", "gbk", "gb2312",
+                        "gb18030", "big5", "big5hkscs", "shift-jis", "shift_jis", "johab", "uhc", "eucjp", "euckr", "euccn")
+      key.starts_with?("cp") || key.starts_with?("iso8859-") || key.starts_with?("koi8") ||
+        key.starts_with?("mac") || key.starts_with?("hp-roman8") || key.starts_with?("pt154") ||
+        key.starts_with?("rk1048") || key.starts_with?("tis-") || key.starts_with?("iso8859")
+    end
+
+    # The codec name CPython's UnicodeDecodeError/UnicodeEncodeError
+    # states for this parameter spelling (an alias like us-ascii reports
+    # 'ascii', latin1 reports 'latin-1' for encoding).
+    def error_codec_name(name : String) : String
+      iconv = iconv_name(name)
+      return "ascii" if iconv == "ascii"
+      return "utf-8" if iconv == "utf-8" || utf8_sig?(name)
+      if iconv.in?("iso8859-1", "latin1", "l1") || normalized(name).in?("latin_1", "latin1", "iso8859_1", "iso_8859_1", "l1")
+        return "latin-1"
+      end
+      name
     end
   end
 end

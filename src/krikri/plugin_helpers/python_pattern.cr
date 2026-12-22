@@ -44,6 +44,14 @@ module Krikri
       # callers compiling with Python's re.MULTILINE need it (replace's
       # regexp:) - see emit_multiline_line_start.
       property? multiline_anchors : Bool
+      property group_count : Int32
+      getter named_groups : Hash(String, Int32)
+      property? at_start : Bool
+      property? global_ascii : Bool
+      property? global_unicode : Bool
+      property? global_locale : Bool
+      getter paren_captures : Array(Int32?)
+      getter open_groups : Set(Int32)
 
       def initialize(pattern : String, multiline_anchors : Bool)
         @chars = pattern.chars
@@ -57,6 +65,14 @@ module Krikri
         @in_class = false
         @error = nil
         @index = 0
+        @group_count = 0
+        @named_groups = Hash(String, Int32).new
+        @at_start = true
+        @global_ascii = false
+        @global_unicode = false
+        @global_locale = false
+        @paren_captures = [] of Int32?
+        @open_groups = Set(Int32).new
       end
 
       def append(char : Char)
@@ -77,6 +93,12 @@ module Krikri
       if error = ctx.error
         return Scan.new(pattern, error, nil, nil, nil)
       end
+      if error = validate_class_ranges(ctx.chars)
+        return Scan.new(pattern, error, nil, nil, nil)
+      end
+      if error = validate_lookbehinds(ctx.chars)
+        return Scan.new(pattern, error, nil, nil, nil)
+      end
       rewrites = ctx.rewrites
       Scan.new(ctx.builder.to_s, nil, ctx.paren_stack.last?,
         ctx.in_class? ? ctx.class_start : nil, rewrites.empty? ? nil : rewrites)
@@ -86,11 +108,12 @@ module Krikri
     # escapes check (and may rewrite) exactly as outside, ']' closes
     # the class, anything else copies raw.
     private def self.scan_class_char(ctx : Context)
+      ctx.at_start = false
       chars = ctx.chars
       i = ctx.index
       case chars[i]
       when '\\'
-        consumed, err, replacement = check_escape(chars, i, true)
+        consumed, err, replacement = check_escape(ctx, chars, i, true)
         if err
           ctx.error = err
           return
@@ -99,6 +122,13 @@ module Krikri
       when ']'
         ctx.in_class = false
         ctx.append(']')
+        ctx.index += 1
+      when '['
+        # Python has no POSIX character classes inside a class: the inner
+        # '[' is a literal member. Escape it so PCRE2 does not read the
+        # following [:name:]/[.x.]/[=x=] as POSIX syntax.
+        ctx.append('\\')
+        ctx.append('[')
         ctx.index += 1
       else
         ctx.append(chars[i])
@@ -113,21 +143,28 @@ module Krikri
       i = ctx.index
       case chars[i]
       when '\\'
-        consumed, err, replacement = check_escape(chars, i, false)
+        ctx.at_start = false
+        consumed, err, replacement = check_escape(ctx, chars, i, false)
         if err
           ctx.error = err
           return
         end
         emit_escape(ctx, consumed, replacement, i)
       when '['
+        ctx.at_start = false
         open_class(ctx)
       when '('
         scan_group(ctx)
       when ')'
+        ctx.at_start = false
         ctx.paren_stack.pop?
+        if capture = ctx.paren_captures.pop?
+          ctx.open_groups.delete(capture)
+        end
         ctx.append(')')
         ctx.index += 1
       when '^'
+        ctx.at_start = false
         if ctx.multiline_anchors?
           emit_multiline_line_start(ctx)
         else
@@ -135,6 +172,7 @@ module Krikri
           ctx.index += 1
         end
       else
+        ctx.at_start = false
         ctx.append(chars[i])
         ctx.index += 1
       end
@@ -173,7 +211,7 @@ module Krikri
     # shared tail of the in-class and outside-class escape branches.
     private def self.emit_escape(ctx : Context, consumed : Int32, replacement : String?, source : Int32)
       if rep = replacement
-        ctx.rewrites << {ctx.builder_chars, rep.size, source}
+        ctx.rewrites << {ctx.builder_chars, rep.size, source} if rep.size != consumed
         ctx.builder << rep
         ctx.builder_chars += rep.size
       else
@@ -247,27 +285,202 @@ module Krikri
       nil
     end
 
-    private def self.scan_group(ctx : Context)
+    private def self.scan_group(ctx : Context) # ameba:disable Metrics/CyclomaticComplexity
       chars = ctx.chars
       i = ctx.index
       size = ctx.size
-      ctx.paren_stack << i
       if i + 1 < size && chars[i + 1] == '?'
+        if i + 2 >= size
+          ctx.error = "unexpected end of pattern at position #{size}"
+          return
+        end
+        marker = chars[i + 2]
+        if marker.in?('i', 'L', 'm', 's', 'x', 'a', 'u', '-')
+          scan_inline_flags(ctx, i)
+          return
+        end
         if err = check_extension(chars, i, size)
           ctx.error = err
           return
         end
-        marker = chars[i + 2]
         if marker == '#'
+          ctx.paren_stack << i
+          ctx.paren_captures << nil
+          ctx.at_start = false
           scan_comment_group(ctx)
           return
-        elsif marker.in?('i', 'L', 'm', 's', 'x', 'a', 'u', '-')
-          ctx.error = check_flags(chars, i + 2, size)
+        end
+        if marker == '('
+          ctx.at_start = false
+          ctx.paren_stack << i
+          ctx.paren_captures << nil
+          j = i + 3
+          while j < size && chars[j] != ')'
+            j += 1
+          end
+          stop = j < size ? j + 1 : size
+          while i < stop
+            ctx.append(chars[i])
+            i += 1
+          end
+          ctx.index = stop
+          return
+        end
+        ctx.at_start = false
+        ctx.paren_stack << i
+        if marker == 'P' && i + 3 < size && chars[i + 3] == '<'
+          parse_named_group(ctx, i)
           return if ctx.error
+          ordinal = ctx.group_count
+          ctx.paren_captures << ordinal
+          ctx.open_groups << ordinal
+        elsif marker == 'P' && i + 3 < size && chars[i + 3] == '='
+          validate_named_backref(ctx, i)
+          return if ctx.error
+          ctx.paren_captures << nil
+        else
+          ctx.paren_captures << nil
+        end
+        ctx.append('(')
+        ctx.index += 1
+      else
+        ctx.at_start = false
+        ctx.paren_stack << i
+        ctx.group_count += 1
+        ctx.paren_captures << ctx.group_count
+        ctx.open_groups << ctx.group_count
+        ctx.append('(')
+        ctx.index += 1
+      end
+    end
+
+    # Python's (?flags) / (?flags:...) inline flag section, including the
+    # a/u/L rules for a str pattern, global-flag placement, and the
+    # translation away of `u` (Python str patterns are unicode by default,
+    # while PCRE2 has no (?u) flag - a global (?u) is dropped, a scoped
+    # (?u:...) becomes (?:...)).
+    private def self.scan_inline_flags(ctx : Context, i : Int32) : Nil # ameba:disable Metrics/CyclomaticComplexity
+      chars = ctx.chars
+      size = ctx.size
+      j = i + 2
+      add = String::Builder.new
+      del = String::Builder.new
+      add_ascii = false
+      add_unicode = false
+      add_locale = false
+      if j < size && chars[j] != '-'
+        loop do
+          if j >= size
+            ctx.error = "missing -, : or ) at position #{size}"
+            return
+          end
+          ch = chars[j]
+          break if ch == ')' || ch == ':' || ch == '-'
+          unless "aiLmsux".includes?(ch)
+            ctx.error = ch.ascii_letter? ? "unknown flag at position #{j}" : "missing -, : or ) at position #{j}"
+            return
+          end
+          if ch == 'L'
+            ctx.error = "bad inline flags: cannot use 'L' flag with a str pattern at position #{j + 1}"
+            return
+          end
+          if ch == 'a'
+            if add_unicode || add_locale
+              ctx.error = "bad inline flags: flags 'a', 'u' and 'L' are incompatible at position #{j + 1}"
+              return
+            end
+            add_ascii = true
+          elsif ch == 'u'
+            if add_ascii || add_locale
+              ctx.error = "bad inline flags: flags 'a', 'u' and 'L' are incompatible at position #{j + 1}"
+              return
+            end
+            add_unicode = true
+          end
+          add << ch
+          j += 1
         end
       end
+
+      term = j < size ? chars[j] : nil
+      if term == ')'
+        unless ctx.at_start?
+          ctx.error = "global flags not at the start of the expression at position #{i}"
+          return
+        end
+        if (add_ascii && ctx.global_unicode?) || (add_unicode && ctx.global_ascii?)
+          ctx.error = "ASCII and UNICODE flags are incompatible"
+          return
+        end
+        translated = add.to_s.delete('u')
+        ctx.global_ascii = true if add_ascii
+        ctx.global_unicode = true if add_unicode
+        ctx.global_locale = true if add_locale
+        unless translated.empty?
+          ctx.builder << "(?#{translated})"
+          ctx.builder_chars += translated.size + 3
+        end
+        ctx.index = j + 1
+        return
+      end
+
+      if term == '-'
+        j += 1
+        if j >= size
+          ctx.error = "missing flag at position #{j}"
+          return
+        end
+        unless "aiLmsux".includes?(chars[j])
+          ctx.error = chars[j].ascii_letter? ? "unknown flag at position #{j}" : "missing flag at position #{j}"
+          return
+        end
+        loop do
+          if j >= size
+            ctx.error = "missing : at position #{j}"
+            return
+          end
+          ch = chars[j]
+          break if ch == ':'
+          unless "aiLmsux".includes?(ch)
+            ctx.error = ch.ascii_letter? ? "unknown flag at position #{j}" : "missing : at position #{j}"
+            return
+          end
+          if "auL".includes?(ch)
+            ctx.error = "bad inline flags: cannot turn off flags 'a', 'u' and 'L' at position #{j + 1}"
+            return
+          end
+          del << ch
+          j += 1
+        end
+      elsif term != ':'
+        ctx.error = "missing -, : or ) at position #{j}"
+        return
+      end
+
+      if j >= size || chars[j] != ':'
+        ctx.error = "missing : at position #{j}"
+        return
+      end
+
+      add_str = add.to_s
+      del_str = del.to_s
+      if add_str.each_char.any? { |char| del_str.includes?(char) }
+        ctx.error = "bad inline flags: flag turned on and off at position #{j}"
+        return
+      end
+      translated_add = add_str.delete('u')
       ctx.append('(')
-      ctx.index += 1
+      ctx.append('?')
+      translated_add.each_char { |char| ctx.append(char) }
+      unless del_str.empty?
+        ctx.append('-')
+        del_str.each_char { |char| ctx.append(char) }
+      end
+      ctx.append(':')
+      ctx.paren_stack << i
+      ctx.paren_captures << nil
+      ctx.at_start = false
+      ctx.index = j + 1
     end
 
     # A (?#...) comment: Python skips raw to its own ')' - which also
@@ -285,6 +498,7 @@ module Krikri
         return
       end
       ctx.paren_stack.pop
+      ctx.paren_captures.pop?
       while i <= j
         ctx.append(chars[i])
         i += 1
@@ -292,11 +506,67 @@ module Krikri
       ctx.index = i
     end
 
+    private def self.parse_named_group(ctx : Context, i : Int32) : Nil
+      chars = ctx.chars
+      size = ctx.size
+      name_start = i + 4
+      j = name_start
+      while j < size && chars[j] != '>'
+        j += 1
+      end
+      if j >= size
+        ctx.error = "missing >, unterminated name at position #{name_start}"
+        return
+      end
+      name = chars[name_start...j].join
+      if name.empty?
+        ctx.error = "missing group name at position #{name_start}"
+        return
+      end
+      unless identifier_name?(name)
+        ctx.error = "bad character in group name '#{name}' at position #{name_start}"
+        return
+      end
+      ctx.group_count += 1
+      ordinal = ctx.group_count
+      if previous = ctx.named_groups[name]?
+        ctx.error = "redefinition of group name '#{name}' as group #{ordinal}; was group #{previous} at position #{name_start}"
+        return
+      end
+      ctx.named_groups[name] = ordinal
+    end
+
+    private def self.validate_named_backref(ctx : Context, i : Int32) : Nil
+      chars = ctx.chars
+      size = ctx.size
+      name_start = i + 4
+      j = name_start
+      while j < size && chars[j] != ')'
+        j += 1
+      end
+      name = chars[name_start...j].join
+      if ordinal = ctx.named_groups[name]?
+        if ctx.open_groups.includes?(ordinal)
+          ctx.error = "cannot refer to an open group at position #{name_start}"
+        end
+      else
+        ctx.error = "unknown group name '#{name}' at position #{name_start}"
+      end
+    end
+
+    private def self.identifier_name?(name : String) : Bool
+      return false if name.empty?
+      name.each_char.with_index do |char, index|
+        letter = char.ascii_letter? || !char.ascii?
+        digit = char.ascii_number?
+        return false unless letter || digit || char == '_'
+        return false if index.zero? && digit
+      end
+      true
+    end
+
     # After '(': Python's extension dispatch, exactly as
-    # re._parser._parse orders it. The accepted set is Python 3.13's
-    # own: P/:/#/=/!/< (only with =/!)/(/(>/atomic and the inline
-    # flags; everything else is an re.error whose position is the
-    # index of the '?'.
+    # re._parser._parse orders it.
     private def self.check_extension(chars : Array(Char), i : Int32, size : Int32) : String?
       if i + 2 >= size
         return "unexpected end of pattern at position #{size}"
@@ -320,57 +590,68 @@ module Krikri
         end
       when ':', '#', '=', '!', '(', '>'
         nil
-      when 'i', 'L', 'm', 's', 'x', 'a', 'u', '-'
-        check_flags(chars, i + 2, size)
       else
         "unknown extension ?#{chars[i + 2]} at position #{i + 1}"
       end
     end
 
-    # The inline-flag section between "(?" and its ':' or ')'
-    # terminator: flag chars i/L/m/s/x/a/u with optional '-' groups -
-    # Python's "missing flag" fires when a '-' (or the section) meets
-    # a non-flag, and "missing -, : or )" when the section never
-    # terminates. (The semantic checks Python then applies - L with a
-    # str pattern, a/u negation - stay unchecked.)
-    private def self.check_flags(chars : Array(Char), start : Int32, size : Int32) : String?
-      j = start
-      after_minus = false
-      while j < size
-        cj = chars[j]
-        if cj == '-'
-          return "missing flag at position #{j}" if after_minus
-          after_minus = true
-        elsif "iLmsxua".includes?(cj)
-          after_minus = false
-        elsif cj == ':' || cj == ')'
-          return "missing flag at position #{j}" if after_minus
-          return nil
-        else
-          return "missing flag at position #{j}" if after_minus
-          return "missing -, : or ) at position #{j}"
-        end
-        j += 1
-      end
-      "missing -, : or ) at position #{size}"
-    end
-
     # The escape at chars[i] == '\\'. Returns {source chars consumed,
-    # error?, replacement?} - a replacement only for the two forms
-    # Python accepts and PCRE2 does not (\uXXXX, \Uhhhhhhhh), spelled
-    # as PCRE2's \x{...}. Positions are the index of the backslash,
-    # as re._parser reports them.
-    private def self.check_escape(chars : Array(Char), i : Int32, in_class : Bool) : {Int32, String?, String?}
+    # error?, replacement?}.
+    private def self.check_escape(ctx : Context, chars : Array(Char), i : Int32, in_class : Bool) : {Int32, String?, String?}
       if i + 1 >= chars.size
         return {1, "bad escape (end of pattern) at position #{i}", nil}
       end
       c = chars[i + 1]
-      # \0-\7 are octal escapes/group references in both engines; \8
-      # and \9 differ semantically (Python counts groups, PCRE2
-      # errors) and stay with PCRE2.
-      return {2, nil, nil} if c.ascii_number?
+      if c == 'g'
+        return {2, "bad escape \\g at position #{i}", nil}
+      end
+      if c.ascii_number?
+        return check_numeric_escape(ctx, chars, i, c, in_class)
+      end
       return {2, nil, nil} unless c.ascii_letter?
       check_letter_escape(chars, i, c, in_class)
+    end
+
+    private def self.check_numeric_escape(ctx : Context, chars : Array(Char), i : Int32, c : Char, in_class : Bool) : {Int32, String?, String?} # ameba:disable Metrics/CyclomaticComplexity
+      size = chars.size
+      if c == '0' || in_class
+        unless "01234567".includes?(c)
+          return {2, "bad escape \\#{c} at position #{i}", nil}
+        end
+        digits = c.to_s
+        j = i + 2
+        while digits.size < 3 && j < size && "01234567".includes?(chars[j])
+          digits += chars[j].to_s
+          j += 1
+        end
+        value = digits.to_i(8)
+        if value > 0o377
+          return {j - i, "octal escape value \\#{digits} outside of range 0-0o377 at position #{i}", nil}
+        end
+        return {j - i, nil, "\\x{#{value.to_s(16)}}"}
+      end
+      j = i + 2
+      digits = c.to_s
+      if j < size && chars[j].ascii_number?
+        second = chars[j]
+        if "01234567".includes?(c) && "01234567".includes?(second) && j + 1 < size && "01234567".includes?(chars[j + 1])
+          three = "#{c}#{second}#{chars[j + 1]}"
+          value = three.to_i(8)
+          if value > 0o377
+            return {4, "octal escape value \\#{three} outside of range 0-0o377 at position #{i}", nil}
+          end
+          return {4, nil, "\\x{#{value.to_s(16)}}"}
+        end
+        digits += second.to_s
+      end
+      group = digits.to_i
+      if group > ctx.group_count
+        return {digits.size + 1, "invalid group reference #{group} at position #{i + 1}", nil}
+      end
+      if ctx.open_groups.includes?(group)
+        return {digits.size + 1, "cannot refer to an open group at position #{i}", nil}
+      end
+      {digits.size + 1, nil, nil}
     end
 
     private def self.check_letter_escape(chars : Array(Char), i : Int32, c : Char, in_class : Bool) : {Int32, String?, String?}
@@ -385,10 +666,10 @@ module Krikri
         check_hex_escape(chars, i, 8, 'U')
       when 'N'
         check_name_escape(chars, i)
-      when 'g'
-        check_group_escape(chars, i, in_class)
-      when 'A', 'B', 'Z'
+      when 'A', 'B'
         check_anchor_escape(i, c, in_class)
+      when 'Z'
+        in_class ? {2, "bad escape \\Z at position #{i}", nil} : {2, nil, "\\z"}
       else
         {2, "bad escape \\#{c} at position #{i}", nil}
       end
@@ -397,8 +678,6 @@ module Krikri
     private def self.check_hex_escape(chars : Array(Char), i : Int32, width : Int32, letter : Char) : {Int32, String?, String?}
       hex = hex_run(chars, i + 2, width)
       if hex.size == width
-        # \uXXXX/\Uhhhhhhhh are the one escape form Python accepts and
-        # PCRE2 does not - spelled as PCRE2's \x{...}.
         replacement = width == 2 ? nil : "\\x{#{hex}}"
         {width + 2, nil, replacement}
       else
@@ -411,14 +690,6 @@ module Krikri
         {2, nil, nil}
       else
         {2, "missing { at position #{i + 2}", nil}
-      end
-    end
-
-    private def self.check_group_escape(chars : Array(Char), i : Int32, in_class : Bool) : {Int32, String?, String?}
-      if !in_class && i + 2 < chars.size && (chars[i + 2] == '<' || chars[i + 2] == '\'')
-        {2, nil, nil}
-      else
-        {2, "bad escape \\g at position #{i}", nil}
       end
     end
 
@@ -438,6 +709,399 @@ module Krikri
         j += 1
       end
       result.to_s
+    end
+
+    # Python requires a fixed-width body in a look-behind assertion
+    # ("look-behind requires fixed-width pattern"), while PCRE2 10.43+
+    # accepts bounded variable look-behinds and alternations of differing
+    # widths. Compute each look-behind body's min/max width over the
+    # original pattern and reject non-fixed ones with Python's message.
+    private def self.validate_lookbehinds(chars : Array(Char)) : String? # ameba:disable Metrics/CyclomaticComplexity
+      size = chars.size
+      i = 0
+      while i < size
+        c = chars[i]
+        if c == '\\'
+          i += 2
+          next
+        elsif c == '['
+          i = skip_class(chars, i)
+          next
+        elsif c == '(' && i + 2 < size && chars[i + 1] == '?' && chars[i + 2] == '#'
+          j = i + 3
+          while j < size && chars[j] != ')'
+            j += 1
+          end
+          i = j < size ? j + 1 : size
+          next
+        elsif c == '(' && i + 3 < size && chars[i + 1] == '?' && chars[i + 2] == '<' &&
+              (chars[i + 3] == '=' || chars[i + 3] == '!')
+          close = matching_paren(chars, i)
+          if close
+            body = chars[i + 4...close]
+            min_w, max_w = regex_width(body)
+            if max = max_w
+              return "look-behind requires fixed-width pattern" if min_w != max
+            else
+              return "look-behind requires fixed-width pattern"
+            end
+            if inner = validate_lookbehinds(body)
+              return inner
+            end
+          end
+        end
+        i += 1
+      end
+      nil
+    end
+
+    private def self.skip_class(chars : Array(Char), open : Int32) : Int32
+      size = chars.size
+      i = open + 1
+      i += 1 if i < size && chars[i] == '^'
+      i += 1 if i < size && chars[i] == ']'
+      while i < size
+        if chars[i] == '\\'
+          i += 2
+        elsif chars[i] == ']'
+          return i + 1
+        else
+          i += 1
+        end
+      end
+      size
+    end
+
+    private def self.matching_paren(chars : Array(Char), open : Int32) : Int32? # ameba:disable Metrics/CyclomaticComplexity
+      size = chars.size
+      depth = 0
+      i = open
+      while i < size
+        c = chars[i]
+        if c == '\\'
+          i += 2
+          next
+        elsif c == '['
+          i = skip_class(chars, i)
+          next
+        elsif c == '('
+          if i + 2 < size && chars[i + 1] == '?' && chars[i + 2] == '#'
+            j = i + 3
+            while j < size && chars[j] != ')'
+              j += 1
+            end
+            i = j < size ? j + 1 : size
+            next
+          end
+          depth += 1
+        elsif c == ')'
+          depth -= 1
+          return i if depth == 0
+        end
+        i += 1
+      end
+      nil
+    end
+
+    private def self.regex_width(chars : Array(Char)) : {Int32, Int32?}
+      branches = split_alternation(chars)
+      return regex_width_sequence(chars) if branches.size <= 1
+      min_w = Int32::MAX
+      max_w : Int32? = 0
+      branches.each do |branch|
+        bmin, bmax = regex_width_sequence(branch)
+        min_w = bmin if bmin < min_w
+        if bmax.nil?
+          max_w = nil
+        elsif max_w
+          max_w = bmax if bmax > max_w
+        end
+      end
+      {min_w, max_w}
+    end
+
+    private def self.split_alternation(chars : Array(Char)) : Array(Array(Char))
+      parts = [] of Array(Char)
+      start = 0
+      depth = 0
+      i = 0
+      size = chars.size
+      while i < size
+        c = chars[i]
+        if c == '\\'
+          i += 2
+          next
+        elsif c == '['
+          i = skip_class(chars, i)
+          next
+        elsif c == '('
+          depth += 1
+        elsif c == ')'
+          depth -= 1
+        elsif c == '|' && depth == 0
+          parts << chars[start...i]
+          start = i + 1
+        end
+        i += 1
+      end
+      parts << chars[start...size]
+      parts
+    end
+
+    private def self.regex_width_sequence(chars : Array(Char)) : {Int32, Int32?}
+      size = chars.size
+      min_sum = 0
+      max_sum : Int32? = 0
+      i = 0
+      while i < size
+        atom_min, atom_max, i = regex_atom_width(chars, i)
+        if i < size
+          qmin, qmax, new_i = regex_quantifier_width(chars, i, atom_min, atom_max)
+          if new_i != i
+            atom_min = qmin
+            atom_max = qmax
+            i = new_i
+            i += 1 if i < size && (chars[i] == '?' || chars[i] == '+')
+          end
+        end
+        min_sum += atom_min
+        if max_sum && atom_max
+          max_sum = max_sum + atom_max
+        else
+          max_sum = nil
+        end
+      end
+      {min_sum, max_sum}
+    end
+
+    private def self.regex_atom_width(chars : Array(Char), i : Int32) : {Int32, Int32?, Int32} # ameba:disable Metrics/CyclomaticComplexity
+      size = chars.size
+      c = chars[i]
+      case c
+      when '('
+        close = matching_paren(chars, i)
+        return {0, 0, i + 1} unless close
+        if i + 1 < size && chars[i + 1] == '?'
+          return {0, 0, close + 1} if i + 2 >= size
+          case chars[i + 2]
+          when ':', 'P', 'i', 'L', 'm', 's', 'x', 'a', 'u', '-'
+            if chars[i + 2] == 'P'
+              if chars[i + 3]? == '<'
+                gt = i + 4
+                while gt < close && chars[gt] != '>'
+                  gt += 1
+                end
+                body = gt < close ? chars[(gt + 1)...close] : [] of Char
+                mn, mx = regex_width(body)
+                return {mn, mx, close + 1}
+              else
+                return {0, 0, close + 1}
+              end
+            elsif chars[i + 2].in?('i', 'L', 'm', 's', 'x', 'a', 'u', '-')
+              j = i + 2
+              while j < close && chars[j] != ':' && chars[j] != ')'
+                j += 1
+              end
+              if j < close && chars[j] == ':'
+                mn, mx = regex_width(chars[(j + 1)...close])
+                return {mn, mx, close + 1}
+              end
+              return {0, 0, close + 1}
+            else
+              mn, mx = regex_width(chars[(i + 3)...close])
+              return {mn, mx, close + 1}
+            end
+          when '=', '!', '<', '#'
+            return {0, 0, close + 1}
+          else
+            return {0, nil, close + 1}
+          end
+        end
+        mn, mx = regex_width(chars[(i + 1)...close])
+        {mn, mx, close + 1}
+      when '['
+        {1, 1, skip_class(chars, i)}
+      when '\\'
+        return {1, 1, i + 1} if i + 1 >= size
+        esc = chars[i + 1]
+        if "bBAZ".includes?(esc)
+          return {0, 0, i + 2}
+        end
+        consumed = case esc
+                   when 'x' then 2 + hex_run(chars, i + 2, 2).size
+                   when 'u' then 2 + hex_run(chars, i + 2, 4).size
+                   when 'U' then 2 + hex_run(chars, i + 2, 8).size
+                   when 'N'
+                     if i + 2 < size && chars[i + 2] == '{'
+                       j = i + 3
+                       while j < size && chars[j] != '}'
+                         j += 1
+                       end
+                       (j < size ? j + 1 : size) - i
+                     else
+                       2
+                     end
+                   else 2
+                   end
+        {1, 1, i + consumed}
+      when '^', '$'
+        {0, 0, i + 1}
+      else
+        {1, 1, i + 1}
+      end
+    end
+
+    private def self.regex_quantifier_width(chars : Array(Char), i : Int32, atom_min : Int32, atom_max : Int32?) : {Int32, Int32?, Int32} # ameba:disable Metrics/CyclomaticComplexity
+      size = chars.size
+      c = chars[i]
+      case c
+      when '*'
+        {0, nil, i + 1}
+      when '+'
+        if atom_max == 0
+          {0, 0, i + 1}
+        else
+          {atom_min, nil, i + 1}
+        end
+      when '?'
+        {0, atom_max, i + 1}
+      when '{'
+        j = i + 1
+        while j < size && chars[j].ascii_number?
+          j += 1
+        end
+        return {atom_min, atom_max, i} if j == i + 1
+        min_repeat = chars[(i + 1)...j].join.to_i
+        max_repeat : Int32? = min_repeat
+        if j < size && chars[j] == ','
+          j += 1
+          max_start = j
+          while j < size && chars[j].ascii_number?
+            j += 1
+          end
+          max_repeat = max_start == j ? nil : chars[max_start...j].join.to_i
+        end
+        return {atom_min, atom_max, i} unless j < size && chars[j] == '}'
+        new_min = atom_min * min_repeat
+        new_max = if atom_max && max_repeat
+                    atom_max * max_repeat
+                  end
+        {new_min, new_max, j + 1}
+      else
+        {atom_min, atom_max, i}
+      end
+    end
+
+    private record ClassRangeItem, start : Int32, kind : Symbol, value : Int32, display : String, after : Int32
+
+    # Python rejects a character-class range whose endpoint is a category
+    # escape (\d, \w, ...) or whose literal endpoints are reversed
+    # ("bad character range a-\\d at position 1"). PCRE2 accepts some of
+    # these or reports its own wording, so validate the class ranges over
+    # the ORIGINAL pattern text before compiling.
+    private def self.validate_class_ranges(chars : Array(Char)) : String? # ameba:disable Metrics/CyclomaticComplexity
+      size = chars.size
+      i = 0
+      in_class = false
+      first_member = false
+      negation_allowed = false
+      prev : ClassRangeItem? = nil
+      while i < size
+        c = chars[i]
+        unless in_class
+          if c == '\\'
+            i += 2
+          elsif c == '['
+            in_class = true
+            first_member = true
+            negation_allowed = true
+            prev = nil
+            i += 1
+          else
+            i += 1
+          end
+          next
+        end
+        if c == '^' && negation_allowed
+          negation_allowed = false
+          i += 1
+        elsif c == ']' && !first_member
+          in_class = false
+          prev = nil
+          i += 1
+        elsif c == '-' && !first_member && i + 1 < size && chars[i + 1] != ']'
+          if previous = prev
+            following = parse_class_item(chars, i + 1)
+            if following.nil?
+              i += 1
+            else
+              if previous.kind == :category || following.kind == :category || previous.value > following.value
+                return "bad character range #{previous.display}-#{following.display} at position #{previous.start}"
+              end
+              prev = nil
+              i = following.after
+            end
+          else
+            i += 1
+          end
+          negation_allowed = false
+        else
+          item = parse_class_item(chars, i)
+          if item
+            prev = item
+            i = item.after
+          else
+            i += 1
+          end
+          first_member = false
+          negation_allowed = false
+        end
+      end
+      nil
+    end
+
+    private def self.parse_class_item(chars : Array(Char), i : Int32) : ClassRangeItem? # ameba:disable Metrics/CyclomaticComplexity
+      size = chars.size
+      if i >= size
+        return nil
+      end
+      c = chars[i]
+      if c != '\\'
+        return ClassRangeItem.new(i, :literal, c.ord, c.to_s, i + 1)
+      end
+      return nil if i + 1 >= size
+      esc = chars[i + 1]
+      if "dDsSwW".includes?(esc)
+        return ClassRangeItem.new(i, :category, 0, "\\#{esc}", i + 2)
+      end
+      case esc
+      when 'n' then return ClassRangeItem.new(i, :literal, 10, "\\n", i + 2)
+      when 't' then return ClassRangeItem.new(i, :literal, 9, "\\t", i + 2)
+      when 'r' then return ClassRangeItem.new(i, :literal, 13, "\\r", i + 2)
+      when 'f' then return ClassRangeItem.new(i, :literal, 12, "\\f", i + 2)
+      when 'v' then return ClassRangeItem.new(i, :literal, 11, "\\v", i + 2)
+      when 'a' then return ClassRangeItem.new(i, :literal, 7, "\\a", i + 2)
+      when 'b' then return ClassRangeItem.new(i, :literal, 8, "\\b", i + 2)
+      when 'x'
+        hex = hex_run(chars, i + 2, 2)
+        return ClassRangeItem.new(i, :literal, hex.to_i?(16) || 0, "\\x#{hex}", i + 2 + hex.size)
+      when 'u'
+        hex = hex_run(chars, i + 2, 4)
+        return ClassRangeItem.new(i, :literal, hex.to_i?(16) || 0, "\\u#{hex}", i + 2 + hex.size)
+      when 'U'
+        hex = hex_run(chars, i + 2, 8)
+        return ClassRangeItem.new(i, :literal, hex.to_i?(16) || 0, "\\U#{hex}", i + 2 + hex.size)
+      when '0', '1', '2', '3', '4', '5', '6', '7'
+        digits = esc.to_s
+        j = i + 2
+        while digits.size < 3 && j < size && "01234567".includes?(chars[j])
+          digits += chars[j].to_s
+          j += 1
+        end
+        return ClassRangeItem.new(i, :literal, digits.to_i(8), "\\#{digits}", j)
+      end
+      display = (i + 2 <= size) ? chars[i, 2].join : c.to_s
+      ClassRangeItem.new(i, :literal, esc.ord, display, i + 2)
     end
 
     # Translated-pattern char index -> original-pattern char index,
@@ -515,7 +1179,9 @@ module Krikri
       when "unrecognized character follows \\"            then bad_escape_error(scan, char_offset)
       when "\\ at end of pattern"                         then end_of_pattern_escape_error(scan, char_offset)
       when "numbers out of order in {} quantifier"        then min_repeat_error(scan, char_offset)
-      else                                                     pcre_message
+      when "length of lookbehind assertion is not limited",
+           "lookbehind assertion is not fixed length" then "look-behind requires fixed-width pattern"
+      else pcre_message
       end
     end
 

@@ -196,6 +196,7 @@ module Krikri
     # renders from, exactly as a fail_json(exception=...) does.
     def self.module_crash(detail : String, changed : Bool = false, key_order : Array(String)? = nil,
                           crash_context : Bool = false, include_detail : Bool = true) : PluginResult
+      detail = detail.rstrip
       result = PluginResult.new(
         changed: changed,
         failed: true,
@@ -2591,77 +2592,117 @@ module Krikri
     # task with "mode must be in octal or symbolic form" on any
     # violation. This mirrors that check exactly, so modes chmod(1)
     # and Ansible both accept (copy syntax) keep working while
-    # anything else is rejected rather than silently no-op'd by the
-    # narrower compute regex in apply_symbolic_clause.
+    # anything else is rejected rather than silently no-op'd.
     protected def validate_symbolic_mode(mode : String) : Nil
-      mode.split(',').each do |raw_clause|
-        clause = raw_clause.strip
+      mode.split(',').each do |clause|
         next if clause.empty?
-        parts = clause.split(/[+=-]/, remove_empty: true)
-        users = parts.shift
-        users = "ugo" if users.empty? || users == "a"
-        next if parts.empty?
-        unless users.matches?(/\A[ugo]+\z/) && parts.all? { |perms| perms.matches?(/\A[rwxXstugo]*\z/) }
+        raw_users, permlist, _opers = symbolic_clause_parts(clause)
+        users = raw_users.empty? || raw_users == "a" ? "ugo" : raw_users
+        unless users.matches?(/\A[ugo]+\z/)
+          raise InvalidModeError.new("mode must be in octal or symbolic form")
+        end
+        unless permlist.all? { |perms| perms.matches?(/\A[rwxXstugo]*\z/) }
           raise InvalidModeError.new("mode must be in octal or symbolic form")
         end
       end
     end
 
+    private def symbolic_clause_parts(clause : String) : {String, Array(String), Array(Char)}
+      chars = clause.chars
+      raw_users = String::Builder.new
+      permlist = [] of String
+      opers = [] of Char
+      i = 0
+      while i < chars.size && !chars[i].in?('+', '-', '=')
+        raw_users << chars[i]
+        i += 1
+      end
+      while i < chars.size
+        opers << chars[i]
+        i += 1
+        perms = String::Builder.new
+        while i < chars.size && !chars[i].in?('+', '-', '=')
+          perms << chars[i]
+          i += 1
+        end
+        permlist << perms.to_s
+      end
+      {raw_users.to_s, permlist, opers}
+    end
+
     protected def resolve_symbolic_mode(current : Int32, symbolic : String) : Int32
       validate_symbolic_mode(symbolic)
-      symbolic.split(',').reduce(current) do |mode, raw_clause|
-        clause = raw_clause.strip
-        clause.empty? ? mode : apply_symbolic_clause(mode, clause)
+      new_mode = current
+      umask = creation_umask
+      rev_umask = umask ^ 0o7777
+      symbolic.split(',').each do |clause|
+        raw_users, permlist, opers = symbolic_clause_parts(clause)
+        use_umask = raw_users.empty?
+        users = raw_users.empty? || raw_users == "a" ? "ugo" : raw_users
+        permlist.each_with_index do |perms, index|
+          op = opers[index]? || '='
+          users.each_char do |user|
+            mode_to_apply = symbolic_perms_to_bits(new_mode, user, perms, use_umask, rev_umask)
+            new_mode = apply_symbolic_operation(user, op, mode_to_apply, new_mode)
+          end
+        end
       end
+      new_mode
     end
 
-    protected def apply_symbolic_clause(mode : Int32, clause : String) : Int32
-      match = clause.match(/\A([ugoa]*)([+\-=])([rwxXst]*)\z/)
-      return mode unless match
-
-      scopes = match[1].empty? ? "ugo" : match[1].gsub("a", "ugo")
-      op = match[2][0]
-      perms = match[3]
-      rwx = symbolic_rwx_bits(mode, perms)
-
-      scopes.each_char do |scope|
-        shift = scope == 'u' ? 6 : scope == 'g' ? 3 : 0
-        mode = apply_symbolic_bits(mode, 0o7 << shift, rwx << shift, op)
+    private def symbolic_perms_to_bits(mode : Int32, user : Char, perms : String, use_umask : Bool, rev_umask : Int32) : Int32 # ameba:disable Metrics/CyclomaticComplexity
+      apply_x = (mode & 0o111) != 0
+      bits = 0
+      base_read = case user
+                  when 'u' then 0o400
+                  when 'g' then 0o040
+                  else          0o004
+                  end
+      base_write = base_read >> 1
+      base_exec = base_read >> 2
+      copy_bits = case user
+                  when 'u' then {'u' => mode & 0o700, 'g' => (mode & 0o070) << 3, 'o' => (mode & 0o007) << 6}
+                  when 'g' then {'u' => (mode & 0o700) >> 3, 'g' => mode & 0o070, 'o' => (mode & 0o007) << 3}
+                  else          {'u' => (mode & 0o700) >> 6, 'g' => (mode & 0o070) >> 3, 'o' => mode & 0o007}
+                  end
+      perms.each_char do |perm|
+        case perm
+        when 'r'
+          bits |= use_umask ? (rev_umask & base_read) : base_read
+        when 'w'
+          bits |= use_umask ? (rev_umask & base_write) : base_write
+        when 'x'
+          bits |= use_umask ? (rev_umask & base_exec) : base_exec
+        when 'X'
+          if apply_x
+            bits |= use_umask ? (rev_umask & base_exec) : base_exec
+          end
+        when 's'
+          bits |= 0o4000 if user == 'u'
+          bits |= 0o2000 if user == 'g'
+        when 't'
+          bits |= 0o1000 if user == 'o'
+        when 'u', 'g', 'o'
+          bits |= copy_bits[perm]
+        end
       end
-      mode = clear_assigned_special_bits(mode, scopes) if op == '='
-
-      mode = apply_symbolic_bits(mode, 0o4000, 0o4000, op) if perms.includes?('s') && scopes.includes?('u')
-      mode = apply_symbolic_bits(mode, 0o2000, 0o2000, op) if perms.includes?('s') && scopes.includes?('g')
-      mode = apply_symbolic_bits(mode, 0o1000, 0o1000, op) if perms.includes?('t')
-      mode
+      bits
     end
 
-    # Ansible's '=' assignment also clears the setuid/setgid/sticky bit of each
-    # class it names (u= drops setuid, g= drops setgid, o= drops sticky); '+' and
-    # '-' never touch those bits. The explicit s/t handling that follows re-sets
-    # any bit the clause asks for.
-    protected def clear_assigned_special_bits(mode : Int32, scopes : String) : Int32
-      scopes.each_char do |scope|
-        special = scope == 'u' ? 0o4000 : scope == 'g' ? 0o2000 : 0o1000
-        mode &= ~special
-      end
-      mode
-    end
-
-    protected def symbolic_rwx_bits(mode : Int32, perms : String) : Int32
-      rwx = 0
-      rwx |= 4 if perms.includes?('r')
-      rwx |= 2 if perms.includes?('w')
-      executable_somewhere = (mode & 0o111) != 0 || (mode & LibC::S_IFMT) == LibC::S_IFDIR
-      rwx |= 1 if perms.includes?('x') || (perms.includes?('X') && executable_somewhere)
-      rwx
-    end
-
-    protected def apply_symbolic_bits(mode : Int32, mask : Int32, bits : Int32, op : Char) : Int32
+    private def apply_symbolic_operation(user : Char, op : Char, mode_to_apply : Int32, current_mode : Int32) : Int32
       case op
-      when '+' then mode | bits
-      when '-' then mode & ~bits
-      else          (mode & ~mask) | bits
+      when '='
+        mask = case user
+               when 'u' then 0o4700
+               when 'g' then 0o2070
+               else          0o1007
+               end
+        inverse = mask ^ 0o7777
+        (current_mode & inverse) | mode_to_apply
+      when '+'
+        current_mode | mode_to_apply
+      else
+        current_mode & ~mode_to_apply
       end
     end
 
