@@ -2323,7 +2323,7 @@ module Krikri
         end
 
         emit_action_plugin_import_deprecations(nested_task)
-        Krikri::OutputBanner.banner("#{task_banner_kind} [#{task_role_prefix(nested_task)}#{render_task_name_for_display(nested_task, host)}]")
+        Krikri::OutputBanner.banner("#{task_banner_kind} [#{render_task_display_label(nested_task, host)}]")
         # A block's false inherited condition still reaches each child's
         # TASK banner through the default callback, which prints the
         # `task path:` line for every banner at -vv and above.

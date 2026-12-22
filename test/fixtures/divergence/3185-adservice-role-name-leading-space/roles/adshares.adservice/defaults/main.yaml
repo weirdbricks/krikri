@@ -1,0 +1,25 @@
+---
+service_name: null
+service_user: adshares
+
+setup: false
+deploy: false
+migrate: false
+
+server_domain: localhost
+server_name: "Adshares AdServer"
+
+adserver_prefix: app
+adpanel_prefix: panel
+aduser_prefix: au
+
+use_certbot: true
+
+tech_email: "tech@{{ server_domain }}"
+support_email: "support@{{ server_domain }}"
+
+vendor_dir: /opt/adshares
+log_dir: /var/log/adshares
+
+repo_version: master
+clean_after_days: 7

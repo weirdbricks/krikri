@@ -1,0 +1,38 @@
+
+PLAY [local] *******************************************************************
+
+TASK [adshares.adservice :  | Config service] **********************************
+included: <WORK>/roles/adshares.adservice/tasks/config.yaml for localhost
+
+TASK [adshares.adservice :  | config | Reset config] ***************************
+ok: [localhost]
+
+TASK [adshares.adservice :  | config | Load config] ****************************
+skipping: [localhost]
+
+TASK [adshares.adservice :  | config | Check CPU (min 4 cores)] ****************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'ansible_processor_cores' is undefined
+
+Task failed.
+Origin: <WORK>/roles/adshares.adservice/tasks/config.yaml:13:3
+
+11       skip: true
+12
+13 - name: "{{ service_name }} | config | Check CPU (min {{ min_cores }} cores)"
+     ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'ansible_processor_cores' is undefined
+Origin: <WORK>/roles/adshares.adservice/tasks/config.yaml:16:9
+
+14   ansible.builtin.fail:
+15     msg: "The minimum required number of CPU cores is {{ min_cores }}."
+16   when: ansible_processor_cores < min_cores
+           ^ column 9
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'ansible_processor_cores' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+
