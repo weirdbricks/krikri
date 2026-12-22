@@ -6,7 +6,7 @@ shards:
 
   bz2:
     git: https://github.com/weirdbricks/bz2.cr.git
-    version: 0.1.0
+    version: 0.2.0
 
   crystar:
     git: https://github.com/naqvis/crystar.git
