@@ -1,0 +1,15 @@
+# Issue #3187: community.general.make must replace an unavailable locale
+# before its recipe shells start. Real community.general.make is an
+# AnsibleModule whose __init__ runs _check_locale, so gmake's /bin/bash
+# recipe shells inherit a valid locale; krikri's make plugin did not, and
+# bash printed its setlocale warning into the task stderr.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: make install all dotfiles for users
+      community.general.make:
+        chdir: "{{ playbook_dir }}/proj"
+        target: all
+      environment:
+        LC_ALL: xx_YY.UTF-8
