@@ -90,7 +90,7 @@ module Krikri
     # `ssh -tt` pty on fd 0 (AnsibleModule.run_command passes stdin=None when
     # the task sets no `stdin:`), so BasePlugin#remote_exec hands the
     # manufactured pty slave here for every plugin that spawns through it.
-    def self.exec(command : String, force_shell : Bool = false, env : Hash(String, String)? = nil, raise_spawn_errors : Bool = false, stdin : IO? = nil) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+    def self.exec(command : String, force_shell : Bool = false, env : Hash(String, String)? = nil, raise_spawn_errors : Bool = false, stdin : IO? = nil, chdir : String? = nil, argv : Array(String)? = nil) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       # Passing argv directly (no shell: true) skips the extra sh -> bash
       # hop a shell-escaped string would need, and needs no quote-escaping
       # since the command travels as a single argv element, not a string
@@ -143,24 +143,37 @@ module Krikri
       begin
         child_stdin = stdin || Process::Redirect::Inherit
         process =
-          if force_shell || env || needs_shell?(command)
+          if argv
+            resolved = resolve_argv_executable(argv, env)
+            Process.new(
+              resolved[0],
+              resolved[1..],
+              env: env,
+              input: child_stdin,
+              output: stdout_child_end,
+              error: stderr_child_end,
+              chdir: chdir
+            )
+          elsif force_shell || env || needs_shell?(command)
             Process.new(
               "/bin/bash",
               ["-c", command],
               env: env,
               input: child_stdin,
               output: stdout_child_end,
-              error: stderr_child_end
+              error: stderr_child_end,
+              chdir: chdir
             )
           else
-            argv = Process.parse_arguments(command)
+            parsed = Process.parse_arguments(command)
             Process.new(
-              argv[0],
-              argv[1..],
+              parsed[0],
+              parsed[1..],
               env: env,
               input: child_stdin,
               output: stdout_child_end,
-              error: stderr_child_end
+              error: stderr_child_end,
+              chdir: chdir
             )
           end
         spawned = true
@@ -231,6 +244,20 @@ module Krikri
         stdout:    "",
         stderr:    "Local execution failed: #{ex.message}",
       }
+    end
+
+    # An explicitly supplied argv is AnsibleModule.run_command's Popen(argv,
+    # cwd=...) shape: a direct exec with no shell in between, so a bash
+    # startup file cannot inject exports or stderr into the child (issue
+    # #3193). Only a bare executable name needs Python's env-PATH lookup,
+    # which Crystal's execvpe does not perform against the child env.
+    private def self.resolve_argv_executable(argv : Array(String), env : Hash(String, String)?) : Array(String)
+      return argv if argv.empty?
+      path = env.try(&.["PATH"]?)
+      return argv unless path && !argv[0].empty? && !argv[0].includes?('/')
+      resolved = Process.find_executable(argv[0], path)
+      raise File::NotFoundError.new("Error executing process", file: argv[0]) unless resolved
+      [resolved] + argv[1..]
     end
 
     # Process::Status#exit_code raises RuntimeError for a signal-killed

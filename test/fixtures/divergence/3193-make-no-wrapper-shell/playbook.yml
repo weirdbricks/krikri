@@ -1,0 +1,14 @@
+# Issue #3193: community.general.make's Popen(argv, cwd=...) runs gmake
+# directly, never through a wrapper bash. On an Ubuntu sshd session a bash
+# wrapper sources ~/.bashrc and leaks its exports/stderr into gmake and its
+# recipes; BASH_ENV is the portable startup-file trigger for localhost replay.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: run make
+      community.general.make:
+        chdir: "{{ playbook_dir }}/proj"
+        target: all
+      environment:
+        BASH_ENV: "{{ playbook_dir }}/bashrc"

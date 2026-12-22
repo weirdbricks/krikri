@@ -1293,7 +1293,7 @@ module Krikri
     # plugins use it, and those run on the target with a local connection,
     # so the SSH path's `export NAME=value` restriction (a POSIX
     # identifier) never applies to these generated names.
-    protected def remote_exec(command : String, timeout : Int32? = nil, force_shell : Bool = false, extra_env : Hash(String, String)? = nil) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+    protected def remote_exec(command : String, timeout : Int32? = nil, force_shell : Bool = false, extra_env : Hash(String, String)? = nil, chdir : String? = nil, argv : Array(String)? = nil) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       env = task_environment
       if extra_env && !extra_env.empty?
         env = (env || {} of String => String).merge(extra_env)
@@ -1302,8 +1302,9 @@ module Krikri
         # Execute locally. raise_spawn_errors: #704 - a spawn failure must
         # reach #run_and_capture_result as a raised error, not as a fake
         # exit code a plugin's own branching can misread as a real answer.
-        LocalExecutor.exec(command, force_shell: force_shell, env: env, raise_spawn_errors: true, stdin: remote_child_stdin)
+        LocalExecutor.exec(command, force_shell: force_shell, env: env, raise_spawn_errors: true, stdin: remote_child_stdin, chdir: chdir, argv: argv)
       else
+        remote_command = argv ? argv_to_shell_string(argv, chdir) : command
         # Execute via SSH - use ansible_host if set
         conn = effective_connection
         if env
@@ -1320,7 +1321,7 @@ module Krikri
           SSHManager.exec_script(
             get_connection_host,
             conn.user,
-            with_environment_prefix(env, command),
+            with_environment_prefix(env, remote_command),
             conn.port,
             timeout: timeout || SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS,
             identity_file: get_identity_file,
@@ -1333,7 +1334,7 @@ module Krikri
           SSHManager.exec(
             get_connection_host,
             conn.user,
-            command,
+            remote_command,
             conn.port,
             timeout: timeout || SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS,
             identity_file: get_identity_file,
@@ -1344,6 +1345,13 @@ module Krikri
           )
         end
       end
+    end
+
+    # The SSH branch has no direct-exec transport, so an argv/chdir request
+    # is rebuilt as a shell command just like the old string callers sent.
+    private def argv_to_shell_string(argv : Array(String), chdir : String?) : String
+      command = argv.map { |part| shell_single_quote(part) }.join(' ')
+      chdir ? "cd #{shell_single_quote(chdir)} && #{command}" : command
     end
 
     # The stdin every child of a remotely dispatched module inherits. Real

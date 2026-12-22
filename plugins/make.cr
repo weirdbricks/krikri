@@ -131,17 +131,19 @@ module Krikri
 
       # Real run_command(cwd=chdir) normalizes the directory with
       # abspath(expanduser(cwd)) BEFORE its isdir check (ignore_invalid_cwd
-      # True default: only a real directory reaches the subprocess) - the
-      # command then runs in the current directory instead of failing like
-      # this plugin's old `cd <chdir> && ...` shell wrapper did. The
+      # True default: only a real directory reaches the subprocess). The
       # expanduser half matters: a `~`-led chdir (`~/awx-operator`) checked
       # as the literal string never exists, so make ran in the engine's own
       # cwd and failed with "No rule to make target '<target>'" where real
       # ansible reached the repo's Makefile (issue #789,
-      # jesperberth.awx_k8s_install's "Make deploy").
-      chdir_part = Dir.exists?(chdir) ? "cd #{shell_quote(chdir)} && " : ""
+      # jesperberth.awx_k8s_install's "Make deploy"). Running argv directly
+      # with cwd, not `cd ... &&` through a wrapper bash, matches Popen's
+      # clean gmake environment - bash sources ~/.bashrc for sshd sessions
+      # and leaks its exports/stderr into gmake and every recipe child
+      # (issue #3193).
+      run_chdir = Dir.exists?(chdir) ? chdir : nil
 
-      query_result = remote_exec("#{chdir_part}#{full_command} -q")
+      query_result = remote_exec("#{full_command} -q", argv: command + ["-q"], chdir: run_chdir)
       needs_rebuild = query_result[:exit_code] != 0
 
       # Ansible reports NO msg anywhere - just stdout/stderr (sanitized
@@ -163,7 +165,7 @@ module Krikri
         failed_flag: true, target: target, targets: targets, params: params_val, chdir: chdir, file: file, jobs: jobs_val,
         key_order: %w[changed failed stdout stderr target targets params chdir file jobs command]) unless needs_rebuild
 
-      result = remote_exec("#{chdir_part}#{full_command}")
+      result = remote_exec(full_command, argv: command, chdir: run_chdir)
       unless result[:exit_code] == 0
         # Real run_command(check_rc=True) fails with fail_json(cmd=<the
         # shlex-quoted failing command>, rc, stdout, stderr, msg=<stderr
@@ -292,10 +294,6 @@ module Krikri
       return "''" if value.empty?
       return value if value.matches?(/\A[\w@%+=:,.\-\/]+\z/)
 
-      Shell.single_quote(value)
-    end
-
-    private def shell_quote(value : String) : String
       Shell.single_quote(value)
     end
   end

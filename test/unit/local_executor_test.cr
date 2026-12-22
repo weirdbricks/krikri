@@ -190,6 +190,41 @@ describe Krikri::LocalExecutor do
         result[:stdout].must_equal("from-file\n")
       end
     end
+
+    # Issue #3193: an explicit argv is Popen(argv, cwd=...) - a direct exec
+    # with no shell in between, so a bash startup file cannot source itself
+    # into the child or leak its exports into it.
+    it "executes an explicit argv directly in chdir without a shell" do
+      dir = PluginSpecHelper.tmp_path("local-executor-argv-#{Random::Secure.hex(4)}")
+      FileUtils.mkdir_p(dir)
+      bashrc = File.join(dir, "bashrc")
+      File.write(bashrc, "echo FROM_BASHRC >&2\n")
+
+      result = Krikri::LocalExecutor.exec("ignored",
+        argv: ["/bin/pwd"],
+        chdir: dir,
+        env: {"BASH_ENV" => bashrc})
+
+      result[:exit_code].must_equal(0)
+      result[:stdout].strip.must_equal(dir)
+      result[:stderr].must_equal("")
+    end
+
+    it "resolves an explicit argv executable against the child env PATH" do
+      dir = PluginSpecHelper.tmp_path("local-executor-argv-path-#{Random::Secure.hex(4)}")
+      bin = File.join(dir, "bin")
+      FileUtils.mkdir_p(bin)
+      tool = File.join(bin, "krikri-env-path-tool")
+      File.write(tool, "#!/bin/sh\nprintf 'via-env-path\\n'\n")
+      File.chmod(tool, 0o755)
+
+      result = Krikri::LocalExecutor.exec("ignored",
+        argv: ["krikri-env-path-tool"],
+        env: {"PATH" => bin})
+
+      result[:exit_code].must_equal(0)
+      result[:stdout].must_equal("via-env-path\n")
+    end
   end
 
   describe ".dir_exists?" do
