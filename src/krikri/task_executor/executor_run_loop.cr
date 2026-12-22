@@ -847,7 +847,7 @@ module Krikri
         if active_hosts.empty?
           unless pending_unreachable.empty?
             unless @adhoc || (task.include_role? && task.is_static_import?)
-              Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{render_task_name_for_display(task, hosts.first)}]")
+              Krikri::OutputBanner.banner("TASK [#{render_task_display_label(task, hosts.first)}]")
               print_task_path(task)
             end
             flush_pending_probe_output(pending_probe_output)
@@ -886,7 +886,7 @@ module Krikri
         # tasks do (see is_static_import's own comment).
         unless @adhoc || (task.include_role? && task.is_static_import?)
           display_host = active_hosts.first? || hosts.first
-          task_display_name = render_task_name_for_display(task, display_host)
+          task_display_name, task_display_label = render_task_display_names(task, display_host)
           emit_action_plugin_import_deprecations(task)
           # Under free/host_pinned ansible's default callback prints the
           # task banner LAZILY, on the task's first result line, and a
@@ -896,7 +896,7 @@ module Krikri
           # banner and task path for the skipped shape.
           deferred_meta_banner = free_strategy? && task.meta?
           unless deferred_meta_banner
-            Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{task_display_name}]")
+            Krikri::OutputBanner.banner("TASK [#{task_display_label}]")
           end
           # The profile_tasks aggregate callback's per-task timestamp line
           # fires here too - banner or no banner (under the oneline stdout
@@ -2408,7 +2408,7 @@ module Krikri
           seen_banner = (@meta_banner_hosts[task] ||= Set(String).new)
           if seen_banner.empty?
             seen_banner << host.name
-            Krikri::OutputBanner.banner("#{task_banner_kind} [#{task_role_prefix(task)}#{render_task_name_for_display(task, host)}]")
+            Krikri::OutputBanner.banner("#{task_banner_kind} [#{render_task_display_label(task, host)}]")
             print_task_path(task)
           end
         end
@@ -7800,7 +7800,7 @@ module Krikri
         # path free runs every task through, so the same meta: deferral
         # run_task_batch's banner site documents applies here (issue #1500).
         unless free_strategy? && nested_task.meta?
-          Krikri::OutputBanner.banner("#{task_banner_kind} [#{task_role_prefix(nested_task)}#{render_task_name_for_display(nested_task, host)}]")
+          Krikri::OutputBanner.banner("#{task_banner_kind} [#{render_task_display_label(nested_task, host)}]")
           print_task_path(nested_task)
         end
         # The same queue-time conversion run_task_batch performs: this

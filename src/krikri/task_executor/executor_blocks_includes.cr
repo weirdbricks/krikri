@@ -261,8 +261,8 @@ module Krikri
     end
 
     private def execute_include_tasks_multi_impl(task : Task, hosts : Array(Host)) : Nil
-      include_display_name = render_task_name_for_display(task, hosts.first)
-      Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{include_display_name}]")
+      include_display_name, include_label = render_task_display_names(task, hosts.first)
+      Krikri::OutputBanner.banner("TASK [#{include_label}]")
       Krikri::ProfileTasks.record_task_start(task, include_display_name)
       print_task_path(task)
 
@@ -3683,8 +3683,8 @@ module Krikri
     end
 
     private def execute_include_tasks_looped_multi_impl(task : Task, hosts : Array(Host)) : Nil
-      include_display_name = render_task_name_for_display(task, hosts.first)
-      Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{include_display_name}]")
+      include_display_name, include_label = render_task_display_names(task, hosts.first)
+      Krikri::OutputBanner.banner("TASK [#{include_label}]")
       Krikri::ProfileTasks.record_task_start(task, include_display_name)
       print_task_path(task)
 

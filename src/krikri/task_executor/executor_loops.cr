@@ -4731,7 +4731,7 @@ module Krikri
         # remaining count (3, 2, 1) - live-verified against both releases.
         # get_name() prefixes the role name, so this line carries the same
         # "<role> : " prefix the TASK banner does (issue #959).
-        retry_line = "FAILED - RETRYING: [#{retry_host_label}]: #{task_role_prefix(task)}#{render_task_name_for_display(task, host)} (#{total_runs - attempt - 1} retries left)."
+        retry_line = "FAILED - RETRYING: [#{retry_host_label}]: #{render_task_display_label(task, host)} (#{total_runs - attempt - 1} retries left)."
         if defer_loop_stats
           retry_lines << retry_line
         elsif free_strategy?

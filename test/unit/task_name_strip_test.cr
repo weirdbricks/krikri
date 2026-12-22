@@ -88,4 +88,33 @@ describe "TASK banner name whitespace stripping (issue #87)" do
     stdout.must_include("TASK [lead tmpl]")
     stdout.wont_include("TASK [ lead tmpl]")
   end
+
+  it "keeps a role task name's leading space alongside the role prefix (issue #3185)" do
+    src_dir = File.tempname("name-strip-role")
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "tasks"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "defaults"))
+    File.write(File.join(src_dir, "roles", "myrole", "defaults", "main.yml"), "---\nservice_name: null\n")
+    File.write(File.join(src_dir, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: "{{ service_name }} | Config service"
+        ansible.builtin.debug:
+          msg: hi
+      YAML
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - myrole
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: src_dir)
+
+    status.success?.must_equal(true, "output:\n#{output}")
+    output.to_s.must_include("TASK [myrole :  | Config service]")
+    output.to_s.wont_include("TASK [myrole : | Config service]")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
 end

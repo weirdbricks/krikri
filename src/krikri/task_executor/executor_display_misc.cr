@@ -218,13 +218,26 @@ module Krikri
     end
 
     private def render_task_name_for_display(task : Task, host : Host) : String
-      # Real ansible-playbook strips the displayed name at both ends
-      # (2.19.11, live-verified: `name: "configure daemon "` prints
-      # `TASK [configure daemon]`, and a template rendering to an empty
-      # tail like "Install thing {{ v }}" with v="" prints `TASK [Install
-      # thing]`) - krikri used to print the raw whitespace verbatim.
+      render_task_display_names(task, host)[0]
+    end
+
+    private def render_task_display_label(task : Task, host : Host) : String
+      render_task_display_names(task, host)[1]
+    end
+
+    # Real ansible-playbook's default callback strips `task.get_name()`,
+    # the COMPOSED "role : name" label, at both ends (2.19.11,
+    # live-verified: `name: "configure daemon "` prints `TASK [configure
+    # daemon]`, and a template rendering to an empty tail like "Install
+    # thing {{ v }}" with v="" prints `TASK [Install thing]`). A role
+    # task whose name starts with a space therefore keeps that space next
+    # to the prefix's own trailing space (`TASK [role :  | task]`);
+    # stripping the bare name before prepending the prefix collapsed the
+    # two into one (issue #3185).
+    private def render_task_display_names(task : Task, host : Host) : {String, String}
       with_task_inherited_loop_item_fact(task) do
-        untrimmed_task_name_for_display(task, host).strip
+        raw = untrimmed_task_name_for_display(task, host)
+        {raw.strip, "#{task_role_prefix(task)}#{raw}".strip}
       end
     end
 
@@ -2134,7 +2147,7 @@ module Krikri
         return
       end
       return unless seen.add?(host.name)
-      Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{render_task_name_for_display(task, host)}]")
+      Krikri::OutputBanner.banner("TASK [#{render_task_display_label(task, host)}]")
       print_task_path(task)
     end
 

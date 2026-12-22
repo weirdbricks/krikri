@@ -1,0 +1,8 @@
+# adshares.adservice tasks/main.yaml's failing role tasks, verbatim
+# (service_name defaults to null, so the task name templates to
+# " | Config service" and its leading space must survive alongside the
+# role prefix's trailing space).
+- hosts: local
+  gather_facts: false
+  roles:
+    - adshares.adservice
