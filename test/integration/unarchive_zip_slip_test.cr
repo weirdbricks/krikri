@@ -179,14 +179,16 @@ describe "unarchive plugin: hostile-archive (zip-slip class) containment" do
     dest = fresh_dest("tar-abs")
     result = PluginSpecHelper.run("unarchive", {"src" => File.join(SLIP_DIR, "abs.tar"), "dest" => dest, "mode" => "0644"})
 
-    # member "/spec/tmp/unarchive-zip-slip/slip-canary" -> dest/<same path
-    # minus leading '/'>, NOT the canary itself
+    # member "/<canary dir>/slip-canary" -> dest/<same path minus leading
+    # '/'>, NOT the canary itself
     result["changed"].as_bool.must_equal(true)
-    # real's top_folders attribute pass chmods dest/tmp to the requested
-    # 0644 (not searchable); restore the search bit to inspect the member.
-    tmp_dir = File.join(dest, "tmp")
-    (File.info(tmp_dir).permissions.value & 0o777).must_equal(0o644)
-    File.chmod(tmp_dir, 0o755)
+    # real's top_folders attribute pass chmods the extraction's first path
+    # component to the requested 0644 (not searchable); restore the search
+    # bit to inspect the member. That component is the canary's own first
+    # component, since the member is the canary's absolute path.
+    top_dir = File.join(dest, CANARY.lstrip('/').split('/').first)
+    (File.info(top_dir).permissions.value & 0o777).must_equal(0o644)
+    File.chmod(top_dir, 0o755)
     File.exists?(File.join(dest, CANARY.lstrip('/'))).must_equal(true)
     File.info(CANARY).permissions.value.must_equal(0o600)
     File.read(CANARY).must_equal("CANARY-SECRET")
