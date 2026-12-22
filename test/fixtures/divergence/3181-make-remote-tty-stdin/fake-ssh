@@ -1,0 +1,69 @@
+#!/usr/bin/python3
+"""Stub ssh transport for this case: run the "remote" command locally.
+
+The divergence only exists on a non-local connection (see inventory.ini),
+and the corpus cannot provision a second machine. Parsing an ssh argv -
+options, then user@host, then the command - and executing the remainder
+here is enough to give both engines the same remote dispatch. OpenSSH's
+`-tt` allocates a remote pty, so when it is present the remote command's
+stdin is that pty, exactly what a module child inherits from real ansible's
+ssh session; without it the command keeps the pipe.
+"""
+import os
+import pty
+import subprocess
+import sys
+
+args = sys.argv[1:]
+
+i = 0
+subsystem = False
+use_tty = False
+while i < len(args):
+    arg = args[i]
+    if arg == "-O":
+        # ControlMaster op (-O exit/check): nothing to run.
+        sys.exit(0)
+    if arg == "-s":
+        subsystem = True
+        i += 1
+        continue
+    if arg == "--":
+        i += 2
+        break
+    if arg.startswith("-"):
+        if arg in ("-t", "-tt"):
+            use_tty = True
+        if len(arg) == 2 and arg in ("-o", "-i", "-p", "-l", "-L", "-R", "-D", "-w", "-b", "-c", "-E", "-e", "-F", "-I", "-J", "-m", "-P", "-Q", "-S", "-W", "-B"):
+            i += 2
+        else:
+            i += 1
+        continue
+    # First bare word: user@host (or just host).
+    i += 1
+    break
+
+if subsystem:
+    sys.exit(255)
+
+command = args[i:]
+
+if not command:
+    sys.exit(0)
+
+if use_tty:
+    master, slave = pty.openpty()
+    if len(command) == 1:
+        child = ["/bin/sh", "-c", command[0]]
+    else:
+        child = command
+    process = subprocess.Popen(child, stdin=slave)
+    os.close(slave)
+    rc = process.wait()
+    os.close(master)
+    sys.exit(rc)
+
+if len(command) == 1:
+    os.execv("/bin/sh", ["/bin/sh", "-c", command[0]])
+
+os.execvp(command[0], command)

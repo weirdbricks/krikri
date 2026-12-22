@@ -84,7 +84,13 @@ module Krikri
     # override must govern the lookup (the shell the child became resolves
     # with its own, overridden PATH - the same semantics the export prefix
     # had).
-    def self.exec(command : String, force_shell : Bool = false, env : Hash(String, String)? = nil, raise_spawn_errors : Bool = false) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+    #
+    # *stdin* is the child's fd 0 when the caller has one, nil leaving the
+    # default inherit. A remotely dispatched module child inherits real's
+    # `ssh -tt` pty on fd 0 (AnsibleModule.run_command passes stdin=None when
+    # the task sets no `stdin:`), so BasePlugin#remote_exec hands the
+    # manufactured pty slave here for every plugin that spawns through it.
+    def self.exec(command : String, force_shell : Bool = false, env : Hash(String, String)? = nil, raise_spawn_errors : Bool = false, stdin : IO? = nil) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       # Passing argv directly (no shell: true) skips the extra sh -> bash
       # hop a shell-escaped string would need, and needs no quote-escaping
       # since the command travels as a single argv element, not a string
@@ -135,12 +141,14 @@ module Krikri
       spawned = false # ameba:disable Lint/UselessAssign
 
       begin
+        child_stdin = stdin || Process::Redirect::Inherit
         process =
           if force_shell || env || needs_shell?(command)
             Process.new(
               "/bin/bash",
               ["-c", command],
               env: env,
+              input: child_stdin,
               output: stdout_child_end,
               error: stderr_child_end
             )
@@ -150,6 +158,7 @@ module Krikri
               argv[0],
               argv[1..],
               env: env,
+              input: child_stdin,
               output: stdout_child_end,
               error: stderr_child_end
             )

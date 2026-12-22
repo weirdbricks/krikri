@@ -560,7 +560,7 @@ module Krikri
         # were (Ansible's own module keeps them separate too - only its
         # ssh-level channel is merged by -tt); stdin is the pty's slave,
         # discussed below.
-        ControllingTty.ensure if @params["__krikri_remote_tty"]?
+        remote_tty = remote_child_stdin
 
         # Without stdin: Ansible's child always has a valid fd 0 (inherited
         # from the module). A CLOSED fd 0 makes the child's first open()
@@ -579,7 +579,6 @@ module Krikri
         # ansible (VerneMQ's EULA, issue #2490) rather than failing
         # immediately. A task's own `stdin:` keeps its pipe - real's
         # run_command switches to subprocess.PIPE for `data:` too.
-        remote_tty = @params["__krikri_remote_tty"]? ? ControllingTty.slave_io : nil
         if stdin_data
           process = Process.new(command_name, args, env: task_environment, chdir: chdir,
             output: stdout, error: stderr, input: Process::Redirect::Pipe)

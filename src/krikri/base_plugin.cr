@@ -1300,7 +1300,7 @@ module Krikri
         # Execute locally. raise_spawn_errors: #704 - a spawn failure must
         # reach #run_and_capture_result as a raised error, not as a fake
         # exit code a plugin's own branching can misread as a real answer.
-        LocalExecutor.exec(command, force_shell: force_shell, env: env, raise_spawn_errors: true)
+        LocalExecutor.exec(command, force_shell: force_shell, env: env, raise_spawn_errors: true, stdin: remote_child_stdin)
       else
         # Execute via SSH - use ansible_host if set
         conn = effective_connection
@@ -1342,6 +1342,18 @@ module Krikri
           )
         end
       end
+    end
+
+    # The stdin every child of a remotely dispatched module inherits. Real
+    # runs the module under `ssh -tt`, so its process (and any subprocess
+    # AnsibleModule.run_command spawns with stdin=None) holds the session's
+    # pty on fd 0. The executor marks remote dispatches with
+    # `__krikri_remote_tty`; local dispatches keep nil, because real's local
+    # connection never asks ssh for a pty (issue #1728). Returns the
+    # manufactured pty's slave end, or nil when none could be made.
+    protected def remote_child_stdin : IO::FileDescriptor?
+      return nil unless @params["__krikri_remote_tty"]?
+      ControllingTty.slave_io
     end
 
     # The task's `environment:` (Ansible's per-task env-var keyword,

@@ -1,0 +1,17 @@
+
+PLAY [target] ******************************************************************
+
+TASK [make install all dotfiles for users] *************************************
+[ERROR]: Task failed: Module failed: gmake: *** [Makefile:2: all] Error 1
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: make install all dotfiles for users
+        ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "cmd": "/usr/bin/gmake all", "msg": "gmake: *** [Makefile:2: all] Error 1", "rc": 2, "stderr": "gmake: *** [Makefile:2: all] Error 1\n", "stderr_lines": ["gmake: *** [Makefile:2: all] Error 1"], "stdout": "fd0 is a tty\n", "stdout_lines": ["fd0 is a tty"]}
+
+PLAY RECAP *********************************************************************
+target                     : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
