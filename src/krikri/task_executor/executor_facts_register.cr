@@ -1147,7 +1147,7 @@ module Krikri
       # result itself, exactly as real nests it under a failed module
       # result; only the fact-store write and the done flag wait for a
       # clean result.
-      persist = !facts_discarded?(result)
+      persist = !facts_discarded?(result) && !async_wrapped
       stamp = next_interpreter_discovery_stamp(task, host, exec_host, vars_context, stamp_fact, persist)
       return result unless stamp
       facts_result, warnings, display_warnings = stamp

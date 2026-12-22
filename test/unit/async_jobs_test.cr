@@ -183,6 +183,19 @@ describe Krikri::AsyncJobs do
     end
   end
 
+  it "expands a ~user async dir through the passwd entry and leaves unknown users literal" do
+    ENV["ANSIBLE_ASYNC_DIR"] = "~root"
+    begin
+      Krikri::AsyncJobs.dir.must_equal("/root")
+      ENV["ANSIBLE_ASYNC_DIR"] = "~root/sub"
+      Krikri::AsyncJobs.dir.must_equal("/root/sub")
+      ENV["ANSIBLE_ASYNC_DIR"] = "~no-such-user-krikri/async"
+      Krikri::AsyncJobs.dir.must_equal("~no-such-user-krikri/async")
+    ensure
+      ENV.delete("ANSIBLE_ASYNC_DIR")
+    end
+  end
+
   it "falls back to the HOME default when ANSIBLE_ASYNC_DIR is set but empty" do
     original = ENV["ANSIBLE_ASYNC_DIR"]?
     original_home = ENV["HOME"]?

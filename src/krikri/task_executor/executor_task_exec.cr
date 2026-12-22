@@ -5515,7 +5515,8 @@ module Krikri
       # therefore reports the async refusal for those and the spec error
       # for debug (live-verified vs 2.21.6, issue #2790). debug is covered
       # once its spec passes, by ActionPluginManager.execute_action.
-      if action_level_only && ActionPluginManager.has_action_plugin?(task.module_name) &&
+      if action_level_only && (ActionPluginManager.has_action_plugin?(task.module_name) ||
+         task.module_name.split(".").last == "async_status") &&
          !debug_module?(task) && !ActionPluginManager.supports_async?(task.module_name)
         if (seconds = task.async_seconds) && seconds != 0
           return action_failure_result("This action (#{action_name}) does not support async.")
