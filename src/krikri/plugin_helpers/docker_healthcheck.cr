@@ -27,8 +27,24 @@ module Krikri
       # string (not a JSON array) becomes a CMD-SHELL invocation of that
       # string, matching real Docker CLI/Ansible convention.
       def self.normalize_test(test : JSON::Any) : Array(String)
-        return test.as_a.map(&.as_s) if test.raw.is_a?(Array)
-        ["CMD-SHELL", test.as_s]
+        if test.raw.is_a?(Array)
+          return test.as_a.map do |item|
+            raw = item.raw
+            case raw
+            when String then raw
+            when Bool   then raw ? "True" : "False"
+            when Nil    then "None"
+            else             raw.to_s
+            end
+          end
+        end
+        value = case raw = test.raw
+                when String then raw
+                when Bool   then raw ? "True" : "False"
+                when Nil    then "None"
+                else             raw.to_s
+                end
+        ["CMD-SHELL", value]
       end
 
       # Returns nil if `healthcheck:` was given but has no `test:` (or an

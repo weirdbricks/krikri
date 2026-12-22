@@ -608,9 +608,10 @@ describe "docker result shape: docker_container check-mode recreate" do
         "state" => "stopped", "docker_host" => DOCKER_RESULT_SHAPE_SOCKET,
       })
       actions = docker_shape_recreate(name, %({"DRIFTED":"1"}))
-      actions.size.must_equal(2)
+      actions.size.must_equal(3)
       actions[0].as_h.keys.to_a.must_equal(["removed", "volume_state", "link", "force"])
       actions[1]["created"].as_s.must_equal("Created container")
+      actions[2].as_h.keys.to_a.must_equal(["started"])
     ensure
       remove_krikri_kp_dk_container(name)
     end

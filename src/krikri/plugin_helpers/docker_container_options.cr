@@ -93,7 +93,8 @@ module Krikri
         "userns_mode"         => FieldSpec.new("value", "strict", false),
         "uts"                 => FieldSpec.new("value", "strict", false),
         "volume_driver"       => FieldSpec.new("value", "strict", false),
-        "volumes"             => FieldSpec.new("set(dict)", "allow_more_present", false),
+        "volumes"             => FieldSpec.new("set", "allow_more_present", false),
+        "volume_binds"        => FieldSpec.new("set", "allow_more_present", false),
         "volumes_from"        => FieldSpec.new("set", "allow_more_present", false),
         "working_dir"         => FieldSpec.new("value", "strict", false),
       }
@@ -107,7 +108,112 @@ module Krikri
         "oom_kill_disable" => "oom_killer",
       }
 
+      # Real OPTIONS group order (community.docker 5.2.1
+      # _module_container/base.py): create payload keys, comparison
+      # order and update_parameters keys all follow this order, not
+      # alphabetical option names.
+      OPTIONS_ORDER = %w[
+        auto_remove blkio_weight capabilities cap_drop cgroupns_mode
+        cgroup_parent command cpu_period cpu_quota cpuset_cpus cpuset_mems
+        cpu_shares entrypoint cpus detach interactive devices
+        device_read_bps device_write_bps device_read_iops device_write_iops
+        device_requests device_cgroup_rules dns_servers dns_opts
+        dns_search_domains domainname env etc_hosts groups healthcheck
+        hostname image init ipc_mode kernel_memory labels links log_driver
+        log_options mac_address memory memory_reservation memory_swap
+        memory_swappiness stop_timeout network_mode networks oom_killer
+        oom_score_adj pid_mode pids_limit platform privileged read_only
+        restart_policy restart_retries runtime security_opts shm_size
+        stop_signal storage_opts sysctls tmpfs tty ulimits user userns_mode
+        uts volume_driver volumes_from working_dir mounts volumes
+        volume_binds exposed_ports publish_all_ports published_ports
+      ]
+
+      # Python's str() of a JSON value, with its spellings for booleans
+      # (True/False) and None.
+      def self.python_str(value : JSON::Any) : String
+        raw = value.raw
+        case raw
+        when String
+          raw
+        when Bool
+          raw ? "True" : "False"
+        when Int64
+          raw.to_s
+        when Float64
+          raw.to_s
+        when Nil
+          "None"
+        when Array
+          "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
+        when Hash
+          "{" + raw.map { |key, val| "#{python_repr(JSON::Any.new(key))}: #{python_repr(val)}" }.join(", ") + "}"
+        else
+          raw.to_s
+        end
+      end
+
+      # Python repr() for the scalar shapes these options can carry.
+      def self.python_repr(value : JSON::Any) : String
+        raw = value.raw
+        case raw
+        when String
+          if raw.includes?('\'') && !raw.includes?('"')
+            "\"#{raw.gsub("\\", "\\\\").gsub("\"", "\\\"")}\""
+          else
+            "'#{raw.gsub("\\", "\\\\").gsub("'", "\\'").gsub("\n", "\\n")}'"
+          end
+        when Bool, Int64, Float64
+          python_str(value)
+        when Nil
+          "None"
+        else
+          python_str(value)
+        end
+      end
+
+      def self.raw_dict_param(raw : String?) : Hash(String, JSON::Any)?
+        return nil unless raw
+        if raw.starts_with?('[')
+          parsed = JSON.parse(raw) rescue nil
+          arr = parsed.try(&.as_a?)
+          return nil unless arr
+          result = {} of String => JSON::Any
+          arr.each do |item|
+            if text = item.as_s?
+              key, sep, value = text.partition('=')
+              result[key] = JSON::Any.new(sep.empty? ? nil : value)
+            elsif h = item.as_h?
+              h.each { |key, value| result[key] = value }
+            end
+          end
+          return result
+        end
+        parsed = JSON.parse(raw) rescue nil
+        if h = parsed.try(&.as_h?)
+          return h
+        end
+        return nil unless raw.includes?("=")
+        result = {} of String => JSON::Any
+        raw.split(',').each do |pair|
+          key, _, value = pair.partition('=')
+          result[key.strip] = JSON::Any.new(value)
+        end
+        result
+      end
+
       class Fail < Exception
+      end
+
+      # An uncaught exception inside real's module body (an option
+      # preprocess ValueError, filesystem error, ...), which Ansible's
+      # module wrapper turns into ModuleCrashWording.
+      class Crash < Exception
+      end
+
+      # An error that real raises as DockerException, caught by
+      # DockerAPIEngineDriver.run and reported with its prefix.
+      class DockerError < Exception
       end
 
       def self.fail!(msg : String) : Nil
@@ -182,7 +288,17 @@ module Krikri
         begin
           lines = File.read(path).lines
         rescue ex : File::Error
-          raise Fail.new(ex.message || ex.to_s)
+          errno = ex.os_error.as?(Errno)
+          detail = case errno
+                   when .try(&.enoent?) then "No such file or directory"
+                   when .try(&.eacces?) then "Permission denied"
+                   when .try(&.eisdir?) then "Is a directory"
+                   else                      ex.message || ex.to_s
+                   end
+          if errno
+            raise Crash.new("[Errno #{errno.value}] #{detail}: '#{path}'")
+          end
+          raise Crash.new(ex.message || ex.to_s)
         end
         lines.each do |raw_line|
           next if raw_line.starts_with?('#')
@@ -190,7 +306,7 @@ module Krikri
           next if line.empty?
           key, sep, value = line.partition('=')
           if sep.empty?
-            raise Fail.new("Invalid line in environment file #{path}:\n#{line}")
+            raise DockerError.new("Invalid line in environment file #{path}:\n#{line}")
           end
           result[key] = value
         end
@@ -209,7 +325,15 @@ module Krikri
           end
         end
         if env_raw
-          dict_param(env_raw).try &.each { |key_entry, value_entry| merged[key_entry] = value_entry }
+          raw = raw_dict_param(env_raw)
+          if raw
+            raw.each do |key_entry, value_entry|
+              unless value_entry.raw.is_a?(String)
+                raise Fail.new("Non-string value found for env option. Ambiguous env options must be wrapped in quotes to avoid them being interpreted when directly specified in YAML, or explicitly converted to strings when the option is templated. Key: #{key_entry}")
+              end
+              merged[key_entry] = value_entry.as_s
+            end
+          end
         end
         merged.map { |key_entry, value_entry| "#{key_entry}=#{value_entry}" }
       end
@@ -235,24 +359,32 @@ module Krikri
         end
       end
 
+      def self.python_int(text : String) : Int64
+        stripped = text.strip
+        if stripped.matches?(/\A[+-]?\d+\z/)
+          return stripped.to_i64
+        end
+        raise Crash.new("invalid literal for int() with base 10: #{python_repr(JSON::Any.new(text))}")
+      end
+
       def self.preprocess_rate(items : Array(JSON::Any), field : String) : Array(JSON::Any)
         items.map do |item|
           h = item.as_h
-          rate = h["rate"].raw
           rate_json = if field.ends_with?("_bps")
-                        JSON::Any.new(bytes(rate.to_s, field.sub("device_", "")))
+                        begin
+                          JSON::Any.new(DockerResources.human_to_bytes(python_str(h["rate"])))
+                        rescue ex : Exception
+                          raise Crash.new(ex.message.to_s)
+                        end
                       else
-                        JSON::Any.new(rate.is_a?(Number) ? rate.to_i64 : rate.to_s.to_i64)
+                        value = h["rate"]
+                        JSON::Any.new(value.raw.is_a?(Number) ? value.as_i64 : python_int(value.as_s? || python_str(value)))
                       end
           entry = {} of String => JSON::Any
           entry["Path"] = JSON::Any.new(h["path"].as_s)
           entry["Rate"] = rate_json
           JSON::Any.new(entry)
         end
-      rescue ex : Fail
-        raise ex
-      rescue ex : Exception
-        raise Fail.new(ex.message.to_s)
       end
 
       def self.preprocess_device_requests(items : Array(JSON::Any)) : Array(JSON::Any)
@@ -297,11 +429,12 @@ module Krikri
           json = {} of String => JSON::Any
           if pieces.size >= 2
             json["Name"] = JSON::Any.new(pieces[0])
-            json["Soft"] = JSON::Any.new(pieces[1].to_i64)
-            json["Hard"] = JSON::Any.new(pieces[1].to_i64)
+            soft = python_int(pieces[1])
+            json["Soft"] = JSON::Any.new(soft)
+            json["Hard"] = JSON::Any.new(soft)
           end
           if pieces.size == 3
-            json["Hard"] = JSON::Any.new(pieces[2].to_i64)
+            json["Hard"] = JSON::Any.new(python_int(pieces[2]))
           end
           JSON::Any.new(json)
         end
@@ -313,7 +446,16 @@ module Krikri
       # resolve against the daemon's bridge option.
       DEFAULT_IP_SENTINEL = "[[DEFAULT_IP:iewahhaeB4Sae6Aen8IeShairoh4zeph7xaekoh8Geingunaesaeweiy3ooleiwi]]"
 
-      record PortResult, exposed : Array(String), bindings : Hash(String, Array(JSON::Any))
+      record PortResult, exposed : Array(String), bindings : Hash(String, Array(JSON::Any)) do
+        # real's create payload iterates values["ports"], a sorted list of
+        # (int port, proto) tuples, so numeric port order wins there.
+        def exposed_for_payload : Array(String)
+          exposed.sort_by do |entry|
+            port_part, proto = entry.split('/', 2)
+            {port_part.to_i64, proto}
+          end
+        end
+      end
 
       def self.split_colon_ipv6(text : String) : Array(String)
         return text.split(':') unless text.includes?('[')
@@ -427,21 +569,22 @@ module Krikri
           if port_str.includes?('-')
             range = port_str.split('-', 2)
             begin
-              start_port = range[0].to_i64
-              end_port = range[1].to_i64
-              raise Fail.new("Cannot parse port range #{port_str.inspect}: start port must be smaller or equal to end port.") if end_port < start_port
-            rescue ex : Fail
-              raise ex
-            rescue
-              raise Fail.new("Cannot parse port range #{port_str.inspect}: invalid literal for int()")
+              start_port = python_int(range[0])
+              end_port = python_int(range[1])
+            rescue ex : Crash
+              raise Fail.new("Cannot parse port range #{python_repr(JSON::Any.new(port_str))}: #{ex.message}")
+            end
+            if start_port > end_port
+              raise Fail.new("Cannot parse port range #{python_repr(JSON::Any.new(port_str))}: start port must be smaller or equal to end port.")
             end
             (start_port..end_port).each { |port_entry| exposed << "#{port_entry}/#{protocol}" }
           else
             begin
-              exposed << "#{port_str.to_i64}/#{protocol}"
-            rescue
-              raise Fail.new("Cannot parse port #{port_str.inspect}: invalid literal for int()")
+              port_no = python_int(port_str)
+            rescue ex : Crash
+              raise Fail.new("Cannot parse port #{python_repr(JSON::Any.new(port_str))}: #{ex.message}")
             end
+            exposed << "#{port_no}/#{protocol}"
           end
         end
         binds.each_key do |key|
@@ -510,98 +653,159 @@ module Krikri
             "volume_driver"             => %w[volume],
             "volume_options"            => %w[volume],
           }.each do |opt, types|
-            if h[opt]? && !h[opt].raw.nil? && !types.includes?(mount_type)
-              raise Fail.new(%("#{opt} cannot be specified for mount "#{target}" of type "#{mount_type}" (needs type#{types.size == 1 ? "" : "s"} "#{types.join("")}")"))
+            v = h[opt]?
+            if v && !v.raw.nil? && !types.includes?(mount_type)
+              type_plural = types.size == 1 ? "" : "s"
+              type_list = types.join("\", \"")
+              raise Fail.new("#{opt} cannot be specified for mount \"#{target}\" of type \"#{mount_type}\" (needs type#{type_plural} \"#{type_list}\")")
             end
           end
 
-          exp = {} of String => JSON::Any
-          exp["target"] = JSON::Any.new(target)
-          exp["type"] = JSON::Any.new(mount_type)
-          exp["source"] = JSON::Any.new(source) if source
-          %w[read_only consistency propagation no_copy labels volume_driver volume_options tmpfs_size tmpfs_mode non_recursive create_mountpoint read_only_non_recursive read_only_force_recursive subpath tmpfs_options].each do |key|
-            v = h[key]?
-            exp[key] = v if v && !v.raw.nil?
-          end
-          if exp["tmpfs_size"]?
+          # Streamline options the way real's _preprocess_mounts does.
+          tmpfs_size_val : JSON::Any? = nil
+          if (v = h["tmpfs_size"]?) && !v.raw.nil?
             begin
-              exp["tmpfs_size"] = JSON::Any.new(bytes(exp["tmpfs_size"].as_s, "tmpfs_size"))
-            rescue ex : Fail
-              raise Fail.new(%(Failed to convert tmpfs_size of mount "#{target}" to bytes: #{ex.message.to_s.sub("Failed to convert tmpfs_size to bytes: ", "")}))
+              tmpfs_size_val = JSON::Any.new(DockerResources.human_to_bytes(python_str(v)))
+            rescue ex : Exception
+              raise Fail.new(%(Failed to convert tmpfs_size of mount "#{target}" to bytes: #{ex.message}))
             end
           end
-          if exp["tmpfs_mode"]?
+          tmpfs_mode_val : JSON::Any? = nil
+          if (v = h["tmpfs_mode"]?) && !v.raw.nil?
             begin
-              exp["tmpfs_mode"] = JSON::Any.new(exp["tmpfs_mode"].as_s.to_i64(8))
+              tmpfs_mode_val = JSON::Any.new(python_str(v).to_i64(8))
             rescue
               raise Fail.new(%(tmp_fs mode of mount "#{target}" is not an octal string!))
             end
           end
-          if exp["tmpfs_options"]?
+          tmpfs_options_val : JSON::Any? = nil
+          if (v = h["tmpfs_options"]?) && !v.raw.nil?
             opts = [] of JSON::Any
-            exp["tmpfs_options"].as_a.each_with_index do |opt, idx|
+            v.as_a.each_with_index do |opt, idx|
               oh = opt.as_h
               if oh.size != 1
-                raise Fail.new(%(tmpfs_options[#{idx}] of mount "#{target}" must be a one-element dictionary!))
+                raise Fail.new(%(tmpfs_options[#{idx + 1}] of mount "#{target}" must be a one-element dictionary!))
               end
-              k, v = oh.first
+              k, oval = oh.first
               unless k.is_a?(String)
-                raise Fail.new(%(tmpfs_options[#{idx}] of mount "#{target}" must be a string!))
+                raise Fail.new(%(key #{python_repr(JSON::Any.new(k))} in tmpfs_options[#{idx + 1}] of mount "#{target}" must be a string!))
               end
-              if !v.raw.nil? && !v.as_s?
-                raise Fail.new(%(tmpfs_options[#{idx}] of mount "#{target}" must be a string or null/none!))
+              if !oval.raw.nil? && !oval.as_s?
+                raise Fail.new(%(value #{python_repr(oval)} in tmpfs_options[#{idx + 1}] of mount "#{target}" must be a string or null/none!))
               end
-              opts << JSON::Any.new(v.raw.nil? ? [JSON::Any.new(k)] : [JSON::Any.new(k), JSON::Any.new(v.as_s)])
+              opts << JSON::Any.new(oval.raw.nil? ? [JSON::Any.new(k)] : [JSON::Any.new(k), JSON::Any.new(oval.as_s)])
             end
-            exp["tmpfs_options"] = JSON::Any.new(opts)
+            tmpfs_options_val = JSON::Any.new(opts)
           end
-          if labels = exp["labels"]?
-            exp["labels"] = stringify_dict(labels)
+          volume_options_val : JSON::Any? = nil
+          if (v = h["volume_options"]?) && !v.raw.nil?
+            vd = h["volume_driver"]?.try(&.as_s?)
+            if vd && !v.raw.nil? && !(v.as_h?.try(&.empty?))
+              volume_options_val = stringify_dict(v)
+            end
           end
-          if vopts = exp["volume_options"]?
-            exp["volume_options"] = stringify_dict(vopts)
+          labels_val : JSON::Any? = nil
+          if (v = h["labels"]?) && !v.raw.nil?
+            labels_val = stringify_dict(v)
           end
+
+          exp = {} of String => JSON::Any
+          h.each_key do |key|
+            value = h[key]?
+            next unless value && !value.raw.nil?
+            case key
+            when "target"
+              exp["target"] = value
+            when "source"
+              exp["source"] = value
+            when "type"
+              exp["type"] = value
+            when "tmpfs_size"
+              exp["tmpfs_size"] = tmpfs_size_val if tmpfs_size_val
+            when "tmpfs_mode"
+              exp["tmpfs_mode"] = tmpfs_mode_val if tmpfs_mode_val
+            when "tmpfs_options"
+              exp["tmpfs_options"] = tmpfs_options_val if tmpfs_options_val
+            when "labels"
+              exp["labels"] = labels_val if labels_val
+            when "volume_options"
+              exp["volume_options"] = volume_options_val if volume_options_val
+            when "read_only", "consistency", "propagation", "no_copy", "volume_driver",
+                 "non_recursive", "create_mountpoint", "read_only_non_recursive",
+                 "read_only_force_recursive", "subpath"
+              exp[key] = value
+            end
+          end
+          exp["target"] = JSON::Any.new(target) unless exp.has_key?("target")
+          exp["type"] = JSON::Any.new(mount_type) unless exp.has_key?("type")
           expected << JSON::Any.new(exp)
 
           # Create fragment (real's _set_values_mounts).
           res = {} of String => JSON::Any
-          res["Type"] = JSON::Any.new(mount_type)
           res["Target"] = JSON::Any.new(target)
-          res["Source"] = JSON::Any.new(source) if source
-          res["ReadOnly"] = JSON::Any.new(h["read_only"].as_bool) if h["read_only"]?
-          res["Consistency"] = JSON::Any.new(h["consistency"].as_s) if h["consistency"]?
+          res["Source"] = (v = h["source"]?) && !v.raw.nil? ? v : JSON::Any.new(nil)
+          res["Type"] = JSON::Any.new(mount_type)
+          ro = h["read_only"]?
+          res["ReadOnly"] = ro && !ro.raw.nil? ? ro : JSON::Any.new(nil)
+          if (v = h["consistency"]?) && !v.raw.nil?
+            res["Consistency"] = v
+          end
           if mount_type == "bind"
             bopts = {} of String => JSON::Any
-            bopts["Propagation"] = JSON::Any.new(h["propagation"].as_s) if h["propagation"]?
-            bopts["NonRecursive"] = JSON::Any.new(h["non_recursive"].as_bool) if h["non_recursive"]?
-            bopts["CreateMountpoint"] = JSON::Any.new(h["create_mountpoint"].as_bool) if h["create_mountpoint"]?
-            bopts["ReadOnlyNonRecursive"] = JSON::Any.new(h["read_only_non_recursive"].as_bool) if h["read_only_non_recursive"]?
-            bopts["ReadOnlyForceRecursive"] = JSON::Any.new(h["read_only_force_recursive"].as_bool) if h["read_only_force_recursive"]?
+            if (v = h["propagation"]?) && !v.raw.nil?
+              bopts["Propagation"] = v
+            end
+            if (v = h["non_recursive"]?) && !v.raw.nil?
+              bopts["NonRecursive"] = v
+            end
+            if (v = h["create_mountpoint"]?) && !v.raw.nil?
+              bopts["CreateMountpoint"] = v
+            end
+            if (v = h["read_only_non_recursive"]?) && !v.raw.nil?
+              bopts["ReadOnlyNonRecursive"] = v
+            end
+            if (v = h["read_only_force_recursive"]?) && !v.raw.nil?
+              bopts["ReadOnlyForceRecursive"] = v
+            end
             res["BindOptions"] = JSON::Any.new(bopts) unless bopts.empty?
           end
           if mount_type == "volume"
             vopts = {} of String => JSON::Any
-            vopts["NoCopy"] = JSON::Any.new(true) if h["no_copy"]?.try(&.as_bool?) == true
-            vopts["Labels"] = stringify_dict(h["labels"]) if h["labels"]?
-            if (vd = h["volume_driver"]?.try(&.as_s?)) || h["volume_options"]?
+            if h["no_copy"]?.try(&.as_bool?) == true
+              vopts["NoCopy"] = JSON::Any.new(true)
+            end
+            if labels_val
+              vopts["Labels"] = labels_val
+            end
+            if (vd = h["volume_driver"]?) && !vd.raw.nil? && !vd.as_s?.try(&.empty?)
               dc = {} of String => JSON::Any
-              dc["Name"] = JSON::Any.new(vd) if vd
-              dc["Options"] = stringify_dict(h["volume_options"]) if h["volume_options"]?
+              dc["Name"] = JSON::Any.new(vd.as_s)
+              dc["Options"] = volume_options_val if volume_options_val
               vopts["DriverConfig"] = JSON::Any.new(dc)
             end
-            vopts["Subpath"] = JSON::Any.new(h["subpath"].as_s) if h["subpath"]?
+            if (v = h["subpath"]?) && !v.raw.nil?
+              vopts["Subpath"] = v
+            end
             res["VolumeOptions"] = JSON::Any.new(vopts) unless vopts.empty?
           end
           if mount_type == "tmpfs"
             topts = {} of String => JSON::Any
-            topts["Mode"] = exp["tmpfs_mode"] if exp["tmpfs_mode"]?
-            topts["SizeBytes"] = exp["tmpfs_size"] if exp["tmpfs_size"]?
-            topts["Options"] = exp["tmpfs_options"] if exp["tmpfs_options"]?
+            if tmpfs_mode_val && tmpfs_mode_val.as_i64 != 0
+              topts["Mode"] = tmpfs_mode_val
+            end
+            if tmpfs_size_val && tmpfs_size_val.as_i64 != 0
+              topts["SizeBytes"] = tmpfs_size_val
+            end
+            if tmpfs_options_val
+              topts["Options"] = tmpfs_options_val
+            end
             res["TmpfsOptions"] = JSON::Any.new(topts) unless topts.empty?
           end
           if mount_type == "image"
             iopts = {} of String => JSON::Any
-            iopts["Subpath"] = JSON::Any.new(h["subpath"].as_s) if h["subpath"]?
+            if (v = h["subpath"]?) && !v.raw.nil?
+              iopts["Subpath"] = v
+            end
             res["ImageOptions"] = JSON::Any.new(iopts) unless iopts.empty?
           end
           mounts << JSON::Any.new(res)
@@ -652,17 +856,10 @@ module Krikri
           end
           binds << "#{host}:#{container_path}:#{mode}" if host
           unless host
-            if vol.includes?(':') && vol.split(':').size == 3
-              # handled above (host set)
-            else
-              # anonymous-volume Config.Volumes entries mirror real:
-              # only entries without a host source land there.
-              volumes_map[vol] = JSON.parse("{}") unless vol.includes?(':') && vol.split(':').size == 2 && !valid_volume_permissions?(vol.split(':')[1])
-            end
+            next if vol.includes?(':') && vol.split(':').size == 3
+            volumes_map[vol] = JSON.parse("{}") unless vol.includes?(':') && vol.split(':').size == 2 && !valid_volume_permissions?(vol.split(':')[1])
           end
         end
-        # Real's create Volumes map holds only the anonymous entries:
-        # rebuild it directly from new_vols the same way.
         volumes_map = Hash(String, JSON::Any).new
         new_vols.each do |vol|
           parts = vol.split(':')
@@ -687,8 +884,8 @@ module Krikri
           raw = value_entry.raw
           result[key_entry] = case raw
                               when Bool then JSON::Any.new(raw ? "true" : "false")
-                              when Nil  then JSON::Any.new(nil)
-                              else           JSON::Any.new(value_entry.as_s? || raw.to_s)
+                              when Nil  then JSON::Any.new("None")
+                              else           JSON::Any.new(value_entry.as_s? || python_str(value_entry))
                               end
         end
         JSON::Any.new(result)
@@ -701,24 +898,33 @@ module Krikri
         h = parsed.as_h? || return nil
         test = h["test"]?
         cli = h["test_cli_compatible"]?.try(&.as_bool?) == true
-        unless test || cli
+        test_truthy = case raw = test.try(&.raw)
+                      when String then !raw.empty?
+                      when Array  then !raw.empty?
+                      when Bool   then raw
+                      when Nil    then false
+                      else             true
+                      end
+        unless test_truthy || cli
           return {"Test" => JSON::Any.new([JSON::Any.new("NONE")])}
         end
         result = {} of String => JSON::Any
-        if test
+        if test_truthy && test
           normalized = begin
             DockerHealthcheck.normalize_test(test)
           rescue ex : Exception
-            raise Fail.new(ex.message.to_s)
+            raise Crash.new(ex.message.to_s)
           end
           result["Test"] = JSON::Any.new(normalized.map { |test_entry| JSON::Any.new(test_entry) })
         end
         %w[interval timeout start_period start_interval].each do |key|
           if (v = h[key]?) && !v.raw.nil?
+            text = python_str(v)
+            next if text.empty?
             begin
-              ns = DockerHealthcheck.duration_to_ns(v.as_s)
+              ns = DockerHealthcheck.duration_to_ns(text)
             rescue ex : Exception
-              raise Fail.new(ex.message.to_s)
+              raise Crash.new(ex.message.to_s)
             end
             cap = key == "interval" ? "Interval" : key == "timeout" ? "Timeout" : key == "start_period" ? "StartPeriod" : "StartInterval"
             result[cap] = JSON::Any.new(ns)
@@ -726,9 +932,9 @@ module Krikri
         end
         if (v = h["retries"]?) && !v.raw.nil?
           begin
-            result["Retries"] = JSON::Any.new(v.as_i64)
+            result["Retries"] = JSON::Any.new(v.raw.is_a?(Number) ? v.as_i64 : python_int(python_str(v)))
           rescue
-            raise Fail.new(%(Cannot parse number of retries for healthcheck. Expected an integer, got "#{v.raw}".))
+            raise Crash.new(%(Cannot parse number of retries for healthcheck. Expected an integer, got "#{python_str(v)}".))
           end
         end
         result
@@ -785,8 +991,16 @@ module Krikri
           return json_equal?(a, b) if mode == "strict"
           dict_subset_json?(a.as_h, b.as_h)
         when "set"
-          sa = a.as_a.map { |entry_value| entry_value.raw }.to_set
-          sb = b.as_a.map { |entry_value| entry_value.raw }.to_set
+          # Python's set(dict) iterates the dictionary's keys.
+          set_items = ->(v : JSON::Any) do
+            if h = v.as_h?
+              h.keys.map { |k| JSON::Any.new(k) }
+            else
+              v.as_a
+            end
+          end
+          sa = set_items.call(a).map { |entry_value| entry_value.raw }.to_set
+          sb = set_items.call(b).map { |entry_value| entry_value.raw }.to_set
           mode == "strict" ? sa == sb : sa.subset_of?(sb)
         when "set(dict)"
           a.as_a.all? { |expected_item| b.as_a.any? { |actual_item| dict_subset_json?(expected_item.as_h, actual_item.as_h) } } &&
