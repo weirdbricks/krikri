@@ -28,7 +28,7 @@ dependencies:
     version: 0.1.6
   bz2:
     github: weirdbricks/bz2.cr
-    version: 0.1.0
+    version: 0.2.0
   krikri-aws-signer:
     github: weirdbricks/krikri-aws-signer
     tag: v1.0.0
