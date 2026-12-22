@@ -85,11 +85,26 @@ module Krikri
     # with its own, overridden PATH - the same semantics the export prefix
     # had).
     #
+    @@eof_stdin : IO::FileDescriptor?
+
+    private def self.eof_stdin : IO::FileDescriptor
+      @@eof_stdin ||= begin
+        read_end, write_end = IO.pipe
+        write_end.close
+        read_end
+      end
+    end
+
     # *stdin* is the child's fd 0 when the caller has one, nil leaving the
-    # default inherit. A remotely dispatched module child inherits real's
+    # default EOF pipe. A remotely dispatched module child inherits real's
     # `ssh -tt` pty on fd 0 (AnsibleModule.run_command passes stdin=None when
     # the task sets no `stdin:`), so BasePlugin#remote_exec hands the
     # manufactured pty slave here for every plugin that spawns through it.
+    # Without *stdin* a plugin living in the persistent local daemon would
+    # otherwise hand its own protocol pipe to the child, so a make recipe
+    # reading stdin blocked on the daemon's next frame instead of seeing
+    # EOF like real ansible's local connection (a module child inherits the
+    # local connection's closed pipe).
     def self.exec(command : String, force_shell : Bool = false, env : Hash(String, String)? = nil, raise_spawn_errors : Bool = false, stdin : IO? = nil, chdir : String? = nil, argv : Array(String)? = nil) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       # Passing argv directly (no shell: true) skips the extra sh -> bash
       # hop a shell-escaped string would need, and needs no quote-escaping
@@ -141,7 +156,7 @@ module Krikri
       spawned = false # ameba:disable Lint/UselessAssign
 
       begin
-        child_stdin = stdin || Process::Redirect::Inherit
+        child_stdin = stdin || eof_stdin
         process =
           if argv
             resolved = resolve_argv_executable(argv, env)
