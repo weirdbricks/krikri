@@ -1,0 +1,9 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [gzm55.local_openssh_client_permission : $HOME should be owned by the invoking user (sudo -H to the other user)] ***
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

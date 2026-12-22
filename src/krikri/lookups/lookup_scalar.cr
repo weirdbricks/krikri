@@ -166,7 +166,6 @@ module Krikri
         # InventoryPatterns, shared with the krikri-jinja engine's
         # own lookup/query (the route legacy `with_inventory_hostnames:`
         # loop sources take - see that arm for why).
-        wantlist = kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") }
         terms = parts[1..].compact_map do |part|
           evaluate(part.strip).presence
         end
@@ -176,18 +175,7 @@ module Krikri
         return "undefined" unless groups
         named = InventoryPatterns.groups_from_vars(groups)
         hosts = InventoryPatterns.pattern_hosts(terms, named)
-        # Real lookup(): a list-shaped result is comma-joined ONLY into a
-        # scalar when the caller asked for a scalar AND got something -
-        # an EMPTY result stays a real empty list ([]), both for lookup()
-        # and query() (verified: lookup('inventory_hostnames',
-        # 'nosuchgroup') renders [] in ansible-core 2.19.4's msg,
-        # not an empty string). query() is Ansible's list-forcing
-        # sibling: it returns the real list even without wantlist=True
-        # (with_items/query loops must iterate hosts, not one joined
-        # string) - the same convention lookup_url already follows for
-        # its wantlist=True form.
-        list_form = wantlist || query_mode || hosts.empty?
-        list_form ? hosts.to_json : hosts.join(",")
+        lookup_scalar_result(hosts.map { |host| JSON::Any.new(host) }, kwargs, query_mode)
       end
 
       private def lookup_url(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
