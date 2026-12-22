@@ -1,0 +1,17 @@
+- name: "3188: vandycknick.dotfiles clone ssh failure"
+  hosts: localhost
+  gather_facts: false
+  vars:
+    dotfiles_repo: "git@github.com:vandycknick/dotfiles.git"
+    dotfiles_repo_version: main
+    dotfiles_repo_accept_hostkey: false
+    dotfiles_repo_local_destination: "{{ playbook_dir }}/out/dotfiles"
+  tasks:
+    - name: Clone dotfiles repo locally.
+      git:
+        repo: "{{ dotfiles_repo }}"
+        dest: "{{ dotfiles_repo_local_destination }}"
+        version: "{{ dotfiles_repo_version }}"
+        accept_hostkey: "{{ dotfiles_repo_accept_hostkey }}"
+      environment:
+        PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"

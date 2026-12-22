@@ -134,7 +134,7 @@ interpreter (the discovery warning is unmatchable by design), and
 - `verify_commit:` with a `gpg_allowlist:` mismatch needs a GPG key, and a key
   generated per capture has a fresh fingerprint in the text; its field shape
   is pinned in-process by `test/integration/git_test.cr` instead.
-- The ssh command real builds from `$GIT_SSH`/`$GIT_SSH_COMMAND`/
-  `$GIT_SSH_OPTS` (krikri hardcodes `ssh` and only builds the export when an
-  ssh option is given) is only observable over an ssh:// remote - see
-  `test/fixtures/divergence/live/cases.txt`.
+- The real ssh:// clone/fetch transcript is only observable over an ssh
+  remote (the `$GIT_SSH`/`$GIT_SSH_COMMAND`/`$GIT_SSH_OPTS` construction itself
+  is pinned in-process by `test/integration/git_test.cr` and
+  `3188-git-ssh-batchmode`) - see `test/fixtures/divergence/live/cases.txt`.

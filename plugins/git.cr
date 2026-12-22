@@ -630,28 +630,39 @@ module Krikri
         prefix = "umask #{sq(u.strip)}; "
       end
 
-      ssh_opts = @params["ssh_opts"]?
       accept_hostkey = true?(@params["accept_hostkey"]?)
       accept_newhostkey = true?(@params["accept_newhostkey"]?)
       key_file = @params["key_file"]?.try { |k| path_param(k) }
-      return prefix unless ssh_opts || accept_hostkey || accept_newhostkey || key_file
 
-      opts = ssh_opts || ""
-      if accept_hostkey && !opts.includes?("StrictHostKeyChecking=no") &&
-         !opts.includes?("StrictHostKeyChecking=accept-new")
-        opts = opts.empty? ? "-o StrictHostKeyChecking=no" : "#{opts} -o StrictHostKeyChecking=no"
+      opts = @params["ssh_opts"]?
+      if accept_hostkey && !opts.try(&.includes?("StrictHostKeyChecking=no")) &&
+         !opts.try(&.includes?("StrictHostKeyChecking=accept-new"))
+        opts = opts ? "#{opts} -o StrictHostKeyChecking=no" : "-o StrictHostKeyChecking=no"
       end
       if accept_newhostkey && @ssh_acceptnew
-        if !opts.includes?("StrictHostKeyChecking=no") && !opts.includes?("StrictHostKeyChecking=accept-new")
-          opts = opts.empty? ? "-o StrictHostKeyChecking=accept-new" : "#{opts} -o StrictHostKeyChecking=accept-new"
+        if !opts.try(&.includes?("StrictHostKeyChecking=no")) &&
+           !opts.try(&.includes?("StrictHostKeyChecking=accept-new"))
+          opts = opts ? "#{opts} -o StrictHostKeyChecking=accept-new" : "-o StrictHostKeyChecking=accept-new"
         end
       end
-      opts += " -o BatchMode=yes" unless opts.includes?("BatchMode=yes")
+      # git.py's set_git_ssh_env starts from $GIT_SSH_OPTS + the task's
+      # ssh_opts and always sets GIT_SSH_COMMAND, even with no ssh options:
+      # BatchMode=yes is what keeps ssh from trying ssh-askpass on a
+      # host-key/passphrase prompt and adding an extra stderr line.
+      env_opts = ENV["GIT_SSH_OPTS"]?
+      merged = if opts && env_opts
+                 "#{env_opts} #{opts}"
+               else
+                 opts || env_opts || ""
+               end
+      merged += " -o BatchMode=yes" unless merged.includes?("BatchMode=yes")
       if key_file
-        opts += " -i #{key_file}"
-        opts += " -o IdentitiesOnly=yes" unless opts.includes?("IdentitiesOnly=yes")
+        merged += " -i #{key_file}"
+        merged += " -o IdentitiesOnly=yes" unless merged.includes?("IdentitiesOnly=yes")
       end
-      "#{prefix}export GIT_SSH_COMMAND=#{sq("ssh #{opts}".strip)}; "
+      full_cmd = ENV["GIT_SSH"]? || ENV["GIT_SSH_COMMAND"]? || "ssh"
+      full_cmd += " #{merged}" unless merged.empty?
+      "#{prefix}export GIT_SSH_COMMAND=#{sq(full_cmd)}; "
     end
 
     # Ansible proves `ssh -o StrictHostKeyChecking=accept-new -V` before

@@ -1,0 +1,10 @@
+#!/bin/sh
+# A stand-in for an OpenSSH client with no askpass helper and a failing
+# host-key lookup: without BatchMode=yes it tries askpass before reporting
+# the failure, which is the extra stderr line ansible's BatchMode avoids.
+case " $* " in
+  *" BatchMode=yes "*) ;;
+  *) echo "ssh_askpass: exec(/usr/bin/ssh-askpass): No such file or directory" >&2 ;;
+esac
+echo "Host key verification failed." >&2
+exit 255

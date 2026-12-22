@@ -1,0 +1,21 @@
+
+PLAY [3188: vandycknick.dotfiles clone ssh failure] ****************************
+
+TASK [Clone dotfiles repo locally.] ********************************************
+[ERROR]: Task failed: Module failed: Host key verification failed.
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     dotfiles_repo_local_destination: "{{ playbook_dir }}/out/dotfiles"
+ 9   tasks:
+10     - name: Clone dotfiles repo locally.
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/git ls-remote git@github.com:vandycknick/dotfiles.git -h refs/heads/main", "msg": "Host key verification failed.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.", "rc": 128, "stderr": "Host key verification failed.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n", "stderr_lines": ["Host key verification failed.", "fatal: Could not read from remote repository.", "", "Please make sure you have the correct access rights", "and the repository exists."], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
