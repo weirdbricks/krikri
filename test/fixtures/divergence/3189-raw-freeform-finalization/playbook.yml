@@ -1,0 +1,22 @@
+# gzm55.ssh_pubkey_login tasks/ssh-copy-id.yml: the failing raw task
+# verbatim (its block vars reduced to the two it reads), run in --check.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ssh_options:
+      some_key: value
+    ssh_prepend_args: -o PreferredAuthentications=publickey
+  tasks:
+    - name: Try login in batch mode via public key authentication
+      delegate_to: localhost
+      register: check_login_pubkey
+      ansible.builtin.raw: >-
+           {{ ansible_ssh_executable | d("ssh") | quote }}
+           -o BatchMode=yes
+           {{ ssh_prepend_args }}
+           {{ ssh_options.stdout_lines | map('quote') | join(' ') }} 2>&1
+      failed_when:
+      - check_login_pubkey is failed
+      - check_login_pubkey.stdout | d('') is not search('Permission denied .*publickey')
+      changed_when: False

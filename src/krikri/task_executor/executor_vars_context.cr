@@ -5930,7 +5930,7 @@ module Krikri
       lines = File.read_lines(path)
       mod_idx, _col = module_key_position(lines, task)
       return "" unless mod_idx.is_a?(Int32)
-      _, column = free_form_value_position(lines, mod_idx, task.module_name)
+      _, column = free_form_value_position(lines, mod_idx, task.action_name || task.module_name)
       line_num = mod_idx
       line = lines[mod_idx]
       rest = line[(line.index(':') || 0)..].to_s.lstrip
@@ -6283,6 +6283,20 @@ module Krikri
       nil
     end
 
+    # raw: is internally aliased onto shell for argspec/dispatch, but Ansible
+    # reports the task's own resolved FQCN 'ansible.builtin.raw' in arg
+    # finalization errors and its free-form value as `_raw_params`.
+    private def raw_action_task?(task : Task) : Bool
+      PlaybookParser::RAW_ACTION_MODULES.includes?(task.action_name || task.module_name)
+    end
+
+    # The short module spelling AS WRITTEN in the source, which is what a
+    # free-form module key looks like (`raw:` even when module_name is the
+    # internally aliased ansible.builtin.shell).
+    private def free_form_source_name(task : Task) : String
+      (task.action_name || task.module_name).split(".").last
+    end
+
     # command/shell/script/raw written free-form (`command: echo {{ x }}`, also
     # folded/literal blocks) name their argument `_raw_params` in Ansible's error
     # text, krikri's parser calls it `cmd`.
@@ -6305,7 +6319,7 @@ module Krikri
     # `module: >`), i.e. the argument arrives as `_raw_params` rather than a
     # `key: value` mapping.
     private def free_form_call?(task : Task) : Bool
-      free_form_value_in_source?(task, task.module_name.split(".").last)
+      free_form_value_in_source?(task, free_form_source_name(task))
     end
 
     # A legacy free-form `action:`/`local_action: <module> <args>` directive
@@ -6316,7 +6330,7 @@ module Krikri
     # string under `_raw_params` exactly like a plain free-form call, so the
     # undefined-variable wording must rename `cmd` the same way.
     private def free_form_directive_call?(task : Task) : Bool
-      short = task.module_name.split(".").last
+      short = free_form_source_name(task)
       path = task.source_file
       return false unless path && task.source_line > 0 && File.file?(path)
       lines = File.read_lines(path)
@@ -6383,6 +6397,7 @@ module Krikri
          CollectionIndex.library_module?(raw, task.role_path, File.expand_path(@playbook_dir))
         return raw
       end
+      return "ansible.builtin.raw" if raw_action_task?(task)
       name = PlaybookParser.resolve_module_name(task.module_name) ||
              fallback_finalization_module_name(task.module_name)
       # Ansible names a redirected module by its redirect target in this
@@ -6658,7 +6673,7 @@ module Krikri
                       locate_module_key_line(lines, name_idx, task.module_name) ||
                       locate_module_key_line(lines, name_idx, finalization_module_name(task)) ||
                       directive_mapping_module_position(lines, name_idx) ||
-                      (free_form_directive ? directive_free_form_module_position(lines, name_idx, task.module_name.split(".").last) : nil)
+                      (free_form_directive ? directive_free_form_module_position(lines, name_idx, free_form_source_name(task)) : nil)
         return unless module_line
         module_idx, module_col = module_line
         two_level = false
@@ -6678,7 +6693,7 @@ module Krikri
         # module token - not the collapsed single-segment shape a `- git:`
         # key gets (live-verified vs 2.21.6, issue #1792).
         if free_form_directive
-          short = task.module_name.split(".").last
+          short = free_form_source_name(task)
           pos = directive_module_token_position(lines[module_idx], module_idx, short) ||
                 directive_free_form_module_position(lines, module_idx, short)
           if pos
@@ -6729,7 +6744,7 @@ module Krikri
       # split the module name off, so the failure's span starts at the
       # value's first character - the module token itself, the same
       # position the middle stanza already carries.
-      param_idx, param_col = raw_params_failure ? (free_form_directive ? {module_idx, module_col} : free_form_value_position(lines, module_idx, task.module_name)) : (locate_param_value_line(lines, module_idx, msg) || (include_tasks ? ((msg.starts_with?("Error while resolving value for '_raw_params':") ? locate_param_key_position(lines, module_idx, "file") : nil) || free_form_value_position(lines, module_idx, finalization_module_name(task))) : {module_idx, module_col}))
+      param_idx, param_col = raw_params_failure ? (free_form_directive ? {module_idx, module_col} : free_form_value_position(lines, module_idx, task.action_name || task.module_name)) : (locate_param_value_line(lines, module_idx, msg) || (include_tasks ? ((msg.starts_with?("Error while resolving value for '_raw_params':") ? locate_param_key_position(lines, module_idx, "file") : nil) || free_form_value_position(lines, module_idx, finalization_module_name(task))) : {module_idx, module_col}))
 
       # When the fourth chained stanza is emitted, the third level's text
       # shortens to the prefix alone - the inner message moves entirely
