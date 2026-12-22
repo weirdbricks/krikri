@@ -54,6 +54,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# The Crimson Knight fork defaults to its Mica regex engine, where lookaround
+# patterns (krikri-jinja's bigmath) do not compile; the project's engine is
+# PCRE2, so a fork run pins what build.sh pins. CRYSTAL_OPTS is what the
+# compiler reads on every `crystal run`/`crystal build` this script makes.
+if crystal build --help 2>/dev/null | grep -- --incremental >/dev/null; then
+    export CRYSTAL_OPTS="${CRYSTAL_OPTS:--Duse_pcre2 -Duse_libyaml -Duse_iconv}"
+fi
+
 # Scratch from the suite goes under one TMPDIR per run (Dir.tempdir and File.tempname follow it),
 # removed when the run ends. It lives on disk under the user's cache, not /tmp: /tmp is a RAM-backed
 # tmpfs on the dev box, and the suite used to leave hundreds of krikri-* dirs there. It stays outside

@@ -415,6 +415,14 @@ if [ -n "$TLS_BACKEND_FLAG" ]; then
     BUILD_FLAGS="$BUILD_FLAGS $TLS_BACKEND_FLAG"
     echo -e "${BLUE}🔒 TLS backend: $TLS_BACKEND_FLAG${NC}"
 fi
+# The Crimson Knight fork defaults to its own Mica regex engine, where any
+# pattern with a lookaround (krikri-jinja's bigmath) does not compile at all.
+# The project's engine is PCRE2, so a fork build pins the same flags the
+# krikri-role-tester harness exports, unless the caller sets the variable
+# itself; stock Crystal already defaults to PCRE2 and is left alone.
+if crystal build --help 2>/dev/null | grep -- --incremental >/dev/null; then
+    CRYSTAL_EXTRA_FLAGS="${CRYSTAL_EXTRA_FLAGS:--Duse_pcre2 -Duse_libyaml -Duse_iconv}"
+fi
 if [ -n "${CRYSTAL_EXTRA_FLAGS:-}" ]; then
     BUILD_FLAGS="$BUILD_FLAGS $CRYSTAL_EXTRA_FLAGS"
     echo -e "${BLUE}⚙️  Extra Crystal flags: $CRYSTAL_EXTRA_FLAGS${NC}"

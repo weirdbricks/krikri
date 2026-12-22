@@ -176,8 +176,11 @@ prefix the commands below with `./bin/`).
 
 HTTP TLS uses OpenSSL by default on stock Crystal 1.22. The Crimson Knight
 Crystal fork (`v1.22.3-incremental-11`) upstream defaults to its Beryl TLS
-backend, while an OpenSSL-built fork defaults to OpenSSL. Build a fork with
-`CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv" ./build.sh`; pass
+backend, while an OpenSSL-built fork defaults to OpenSSL. The same fork
+defaults to its own Mica regex engine, where a lookaround pattern does not
+compile, so `./build.sh` and `scripts/minitest.sh` detect the fork and pin the
+project's engine themselves (`-Duse_pcre2 -Duse_libyaml -Duse_iconv`); set
+`CRYSTAL_EXTRA_FLAGS` (or `CRYSTAL_OPTS` for the suite) to override them. Pass
 `./build.sh --openssl` to force OpenSSL, or `./build.sh --beryl` to force Beryl
 (which fails clearly without a Beryl-enabled fork).
 
