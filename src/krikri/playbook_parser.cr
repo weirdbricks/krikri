@@ -13719,6 +13719,18 @@ module Krikri
             # for the plugin's own decoders while still rendering template
             # leaves first (same wire the mysql_query cases use).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
+          elsif module_name.split('.').last == "apt" && key.to_s.in?({"name", "package", "pkg"}) &&
+                (value.as_a? || ((text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")))
+            # apt's `name:` is type=list, elements=str: a YAML list stays a
+            # native container (including the empty list), while a quoted
+            # string is a Python str that check_type_list comma-splits -
+            # even one that looks like JSON ("[]" is one package name, not an
+            # empty list). Keep both distinguishable for the plugin.
+            params[param_key] = if value.as_a?
+                                  Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+                                else
+                                  Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(value.as_s).to_json
+                                end
           elsif value.as_a?.try(&.empty?)
             # A literal empty-list param value (any module, any key -
             # Ansible keeps a literal YAML `[]` a natively-typed

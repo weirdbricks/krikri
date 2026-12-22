@@ -70,47 +70,15 @@ module Krikri
     # read the package's own name+version out of the .deb's control
     # metadata via `dpkg-deb -f`, and skip the install if that exact
     # name/version is already installed.
-    private def handle_deb(deb_source : String, messages : Array(String), changed : Bool, lock_timeout : Int32) : PluginResult
+    private def handle_deb(deb_source : String, messages : Array(String), _changed : Bool, lock_timeout : Int32) : PluginResult
       path = deb_source
       downloaded_tmp : String? = nil
 
       if deb_source.starts_with?("http://") || deb_source.starts_with?("https://") || deb_source.starts_with?("file://")
-        # Ansible's main() runs `if '://' in p['deb']: p['deb'] =
-        # fetch_file(module, p['deb'])` with no check_mode guard, because
-        # install_deb decides what to do - skip as already installed, or
-        # run `dpkg --simulate -i` - from the DOWNLOADED file's control
-        # metadata. Skipping the fetch under --check left the raw URL
-        # where a local path belongs, so every check-mode deb: URL failed
-        # "Unable to install package: E:Could not open file <url> - open
-        # (2: No such file or directory)" while Ansible reported ok or
-        # changed (issue #1434, mahdi22.puppet_agent's "Install Repo for
-        # Puppet 6" task).
-        # file:// URLs go through fetch_file's urllib FileHandler too, so
-        # they download (copy the local file) rather than being handed to
-        # python-apt as a literal path; passing "file:///tmp/semaphore.deb"
-        # through produced "E:Could not open file file:///..." where real
-        # ansible installed the package (thulium_drake.ansible_semaphore,
-        # issue #3050).
-        # File.tempfile (unguessable name + O_EXCL + 0600), not the
-        # URL's own basename: /tmp/<basename> was fully predictable,
-        # and curl -o follows a symlink planted there, clobbering an
-        # arbitrary file as root.
-        # The suffix is not cosmetic: command-line apt-get/dpkg refuse
-        # non-.deb files with "E: Unsupported file ... given on
-        # commandline" (Ansible's apt module uses python-apt, which
-        # never sees the filename, so this only bit us).
-        tmp = File.tempfile(".krikri-playbook-deb-", ".deb")
+        tmp = File.tempfile(*fetch_tempfile_parts(deb_source))
         path = tmp.path
         downloaded_tmp = tmp.path
         tmp.close
-        # Ansible's apt module fetches the URL through fetch_url and
-        # fetch_file interpolates fetch_url's info['msg'] verbatim into
-        # "Failure downloading <url>, <msg>" - so the fetch goes through
-        # the same HTTPDownload helper get_url/unarchive use (its
-        # FetchError kinds carry exactly that info['msg'] text), not
-        # through curl, whose own error wording ("curl: (22) The
-        # requested URL returned error: 404") used to surface here
-        # instead (issue #205, prince_13.5 ubuntu22.04 404).
         begin
           PluginHelpers::HTTPDownload.download(deb_source, path, download_options)
         rescue ex
@@ -123,18 +91,51 @@ module Krikri
         end
       end
 
-      # Ansible's fetch_file registers the downloaded temp with
-      # module.add_cleanup_file, so it lives for the whole module run
-      # (the very next thing apt.py does with it is `dpkg-deb -f`) and is
-      # removed only at module exit. An ensure-scoped delete around just
-      # the download removed the file before that first metadata read,
-      # failing every URL deb: with "No such file or directory"
-      # (round900223, j91321.sysmon's packages-microsoft-prod.deb task).
       begin
-        install_deb_file(path, lock_timeout, messages, changed)
+        install_deb_files(path, lock_timeout, messages)
       ensure
         File.delete(downloaded_tmp) if downloaded_tmp
       end
+    end
+
+    # ansible.module_utils.urls.fetch_file names its temp file with
+    # _split_multiext(basename(urlparse(url).path), count=2)'s prefix and
+    # suffix plus tempfile's random characters; the basename appears in
+    # dpkg's "Preparing to unpack .../<name> ..." output.
+    private def fetch_tempfile_parts(source : String) : {String, String}
+      uri_path = source
+      begin
+        uri_path = URI.parse(source).path
+      rescue
+      end
+      basename = File.basename(uri_path)
+      split_multiext(basename, 2)
+    end
+
+    private def split_multiext(name : String, count : Int32) : {String, String}
+      return {name, ""} if name.ends_with?('.')
+      stripped = name.lstrip('.')
+      parts = stripped.split('.')
+      suffixes = parts.size > 1 ? parts[1..].map { |part| ".#{part}" } : [] of String
+      extension = ""
+      suffixes.reverse.each_with_index do |sfx, i|
+        break if i >= count
+        if sfx.size >= 3 && sfx.size <= 4
+          extension = "#{sfx}#{extension}"
+          name = rstrip_chars(name, sfx)
+        else
+          break
+        end
+      end
+      {name, extension}
+    end
+
+    private def rstrip_chars(value : String, chars : String) : String
+      idx = value.size
+      while idx > 0 && chars.includes?(value[idx - 1])
+        idx -= 1
+      end
+      value[0...idx]
     end
 
     # The same fetch_file-shaped download unarchive uses: ansible's own
@@ -169,181 +170,311 @@ module Krikri
       ex.message || ex.class.name
     end
 
-    # The metadata-read + idempotency + install half of #handle_deb,
-    # shared by the URL (downloaded temp path) and local-file cases so a
-    # local deb: path never gains URL-only behavior.
-    private def install_deb_file(path : String, lock_timeout : Int32, messages : Array(String), changed : Bool) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
-      # python-apt's DebPackage construction is the FIRST thing real
-      # install_deb does, and its SystemError text IS the registered
-      # failure msg ("Unable to install package: <e>" - round-99500x
-      # captures apt_fail_deb_missing/_corrupt/_dir):
-      #   - a missing file:  E:Could not open file <path> - open (2: No such file or directory)
-      #   - a directory:     E:Read error - read (21: Is a directory)
-      #   - a non-archive:   E:Invalid archive signature (the 8-byte ar
-      #     magic "!<arch>\n" is the first thing apt_pkg validates)
+    # install_deb()'s per-deb loop: every deb in the comma-separated
+    # list is validated/checked first, all missing deps and recommends
+    # are collected into one apt install() call, and then one dpkg -i
+    # runs over the remaining debs.
+    private def install_deb_files(debs : String, lock_timeout : Int32, messages : Array(String)) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      changed = false
+      deps_to_install = [] of String
+      pkgs_to_install = [] of String
+
+      debs.split(',').each do |deb_file|
+        metadata = read_deb_metadata(deb_file)
+        return metadata if metadata.is_a?(PluginResult)
+        fields = metadata
+
+        pkg_name = fields["Package"]?
+        pkg_version = fields["Version"]?
+        unless pkg_name
+          return unable_to_install("'Package'")
+        end
+
+        statuses = dpkg_installed_status([pkg_name])
+        status = statuses[pkg_name]?
+        installed_deb_ver = (status && status[0]) ? status[1] : nil
+
+        if pkg_version && (installed_ver = installed_deb_ver) &&
+           dpkg_version_compares([{pkg_version, "=", installed_ver}])[0]
+          next
+        end
+
+        arch = fields["Architecture"]?
+        unless arch
+          return PluginResult.new(changed: false, failed: true,
+            msg: "No Architecture field in the package")
+        end
+        native_arch, foreign_archs = deb_architectures
+        if arch != "all" && arch != native_arch && !foreign_archs.includes?(arch)
+          return PluginResult.new(changed: false, failed: true,
+            msg: "Wrong architecture '#{arch}' -- Run dpkg --add-architecture to add it and update afterwards")
+        end
+
+        check_short_circuit = false
+        if (installed_ver = installed_deb_ver) && (deb_ver = pkg_version) &&
+           installed_ver != deb_ver &&
+           dpkg_version_compares([{installed_ver, ">", deb_ver}])[0]
+          if true?(@params["force"]?) || true?(@params["allow_downgrade"]?)
+            check_short_circuit = true
+          else
+            return PluginResult.new(changed: false, failed: true,
+              msg: "A later version is already installed")
+          end
+        end
+
+        unless check_short_circuit
+          conflict_failure = deb_conflicts_failure(fields)
+          if conflict_failure
+            unless true?(@params["force"]?)
+              return PluginResult.new(changed: false, failed: true, msg: conflict_failure)
+            end
+          end
+
+          picks, dep_failure = resolve_deb_dependencies(fields)
+          if dep_failure
+            unless true?(@params["force"]?)
+              return PluginResult.new(changed: false, failed: true, msg: dep_failure)
+            end
+          end
+          deps_to_install.concat(picks)
+        end
+
+        if true?(@params["install_recommends"]?) && (recommends = fields["Recommends"]?)
+          deps_to_install.concat(install_recommended_packages(recommends))
+        end
+
+        pkgs_to_install << deb_file
+      end
+
+      deps_stdout = ""
+      deps_stderr = ""
+      deps_diff_prepared : String? = nil
+      deps_had_retvals = false
+      deps_diff_value : JSON::Any? = nil
+      unless deps_to_install.empty?
+        deps_result = handle_install(deps_to_install, messages, changed, lock_timeout, deb_deps: true)
+        if deps_result.failed?
+          return deb_deps_failure(deps_result)
+        end
+        changed = deps_result.changed?
+        if deps_result.extra.has_key?("stdout")
+          deps_stdout = deps_result.extra["stdout"].as_s
+          deps_stderr = deps_result.extra["stderr"].as_s
+          deps_had_retvals = true
+          deps_diff_value = deps_result.diff
+          deps_diff_prepared = deps_result.diff.try(&.as_h?).try(&.["prepared"]?).try(&.as_s)
+        end
+        if mark_failure = apt_mark_packages_failure(deps_to_install, manual: false, skip_check_mode: false)
+          return mark_failure
+        end
+      end
+
+      if pkgs_to_install.empty?
+        unless deps_had_retvals
+          return PluginResult.new(changed: changed, failed: false,
+            stdout: "", stderr: "", diff: JSON::Any.new(""),
+            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"])
+        end
+        return PluginResult.new(changed: changed, failed: false,
+          stdout: deps_stdout,
+          stderr: deps_stderr,
+          diff: deps_diff_value || JSON.parse("{}"),
+          key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"])
+      end
+
+      dpkg_options_raw = @params["dpkg_options"]? || "force-confdef,force-confold"
+      dpkg_flags = dpkg_options_raw.split(',').map { |opt| "--#{opt}" }.join(" ")
+      dpkg_flags += " --simulate" if @check_mode
+      dpkg_flags += " --force-all" if true?(@params["force"]?)
+      dpkg_cmd = "dpkg #{dpkg_flags} -i #{pkgs_to_install.join(" ")}"
+
+      exec_cmd = "#{apt_environment_prefix} dpkg #{dpkg_flags} -i #{pkgs_to_install.map { |pkg| shell_single_quote(pkg) }.join(" ")}"
+      deb_result = with_policy_rc_d { remote_exec(exec_cmd) }
+      if deb_result[:exit_code] == 0
+        if deps_had_retvals
+          merged_diff = if prepared = deps_diff_prepared
+                          JSON.parse({"prepared" => "#{prepared}\n\n#{deb_result[:stdout]}"}.to_json)
+                        else
+                          JSON.parse("{}")
+                        end
+          return PluginResult.new(changed: true, failed: false,
+            stdout: deps_stdout + deb_result[:stdout],
+            stderr: deps_stderr + deb_result[:stderr],
+            diff: merged_diff,
+            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"])
+        end
+        return PluginResult.new(changed: true, failed: false,
+          stdout: deb_result[:stdout],
+          stderr: deb_result[:stderr],
+          diff: apt_install_diff(deb_result[:stdout]),
+          key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"])
+      end
+
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "#{dpkg_cmd} failed",
+        stdout: deps_stdout + deb_result[:stdout],
+        stderr: deps_stderr + deb_result[:stderr],
+        stdout_lines: PluginHelpers::AnsibleSplitlines.split(deps_stdout + deb_result[:stdout]),
+        stderr_lines: PluginHelpers::AnsibleSplitlines.split(deps_stderr + deb_result[:stderr]),
+        key_order: ["stdout", "stderr", "failed", "msg", "stdout_lines", "stderr_lines"]
+      )
+    end
+
+    # python-apt's DebPackage(deb_file) construction: apt_inst.DebFile
+    # opens the ar archive and extracts control.tar; its SystemError text is
+    # wrapped by install_deb as "Unable to install package: <text>". Then
+    # the control fields install_deb reads.
+    private def read_deb_metadata(path : String) : Hash(String, String) | PluginResult
       unless File.exists?(path)
         return unable_to_install("E:Could not open file #{path} - open (2: No such file or directory)")
       end
       if File.directory?(path)
         return unable_to_install("E:Read error - read (21: Is a directory)")
       end
-      magic = Bytes.new(8)
-      begin
-        File.open(path, "r") { |io| io.read_fully(magic) }
-      rescue File::Error
-        # an unreadable file lets the metadata read below produce the
-        # failure, as before
-        magic = "!<arch>\n".to_slice
-      end
-      unless magic == "!<arch>\n".to_slice
-        return unable_to_install("E:Invalid archive signature")
+      if archive_error = deb_archive_error(path)
+        return unable_to_install(archive_error)
       end
 
-      # Read the .deb's own control metadata: the name/version identity
-      # Ansible's apt module checks against dpkg's installed-package
-      # database for idempotency, plus the dependency fields real
-      # install_deb resolves BEFORE any dpkg run (DebPackage.depends
-      # folds Depends AND Pre-Depends; Recommends joins in only when
-      # install_recommends is explicitly true) - one dpkg-deb -f call
-      # for all of them.
-      info_result = remote_exec("dpkg-deb -f #{shell_single_quote(path)} Package Version Pre-Depends Depends Recommends")
+      info_result = remote_exec("dpkg-deb -f #{shell_single_quote(path)} Package Version Pre-Depends Depends Recommends Architecture Conflicts Replaces")
       if info_result[:exit_code] != 0
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Failed to read package metadata from #{path}: #{info_result[:stderr]}"
-        )
+        return unable_to_install(info_result[:stderr].strip)
       end
+      parse_deb_control_fields(info_result[:stdout])
+    end
 
-      fields = parse_deb_control_fields(info_result[:stdout])
-      pkg_name = fields["Package"]?
-      pkg_version = fields["Version"]?
+    private def deb_archive_error(path : String) : String?
+      size = File.size(path)
+      if size < 8
+        return "E:read, still have #{8 - size} to read but none left"
+      end
+      magic = Bytes.new(8)
+      File.open(path, "r") { |io| io.read_fully(magic) }
+      return "E:Invalid archive signature" unless magic == "!<arch>\n".to_slice
 
-      installed_deb_ver : String? = nil
-      if pkg_name && pkg_version
-        # Upstream asks python-apt (`apt.Cache()[pkg_key].installed.version`)
-        # and skips the install when it equals the .deb's own version -
-        # "installed" there is dpkg's STATE, independent of the desired
-        # action, so the same probe #dpkg_installed_status runs for the
-        # dependency resolution answers it here too (a `hold`-pinned
-        # package is "hi", not "ii").
-        installed_deb_ver = dpkg_installed_status([pkg_name])[pkg_name]?.try(&.[1])
-        if installed_deb_ver == pkg_version
-          # Real install_deb's already-installed exit: the deps install
-          # produced no retvals, so exit_json(changed=False,
-          # stdout='', stderr='', diff='') - diff is the EMPTY STRING,
-          # not a dict (round-99500x apt_real_deb_again capture), and
-          # there is no msg key.
-          return PluginResult.new(changed: false, failed: false,
-            stdout: "", stderr: "", diff: JSON::Any.new(""),
-            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"])
+      offset = 8_i64
+      control_found = false
+      while offset < size
+        if size - offset < 60
+          return "E:Invalid archive member header"
+        end
+        header = Bytes.new(60)
+        File.open(path, "r") do |io|
+          io.seek(offset)
+          io.read_fully(header)
+        end
+        unless header[58] == '`'.ord && header[59] == '\n'.ord
+          return "E:Invalid archive member header"
+        end
+        member_size = String.new(header[48, 10]).strip.to_i64?
+        return "E:Invalid archive member header" unless member_size && member_size >= 0
+        member_name = String.new(header[0, 16]).strip.chomp('/')
+        control_found = true if member_name.starts_with?("control.tar")
+        next_offset = offset + 60 + member_size
+        if next_offset > size
+          return "E:read, still have #{next_offset - size} to read but none left"
+        end
+        offset = next_offset
+      end
+      return "E:Internal error, could not locate member control.tar.{zstlz4gzxzbz2lzma}" unless control_found
+      nil
+    end
+
+    private def deb_architectures : {String, Array(String)}
+      native = remote_exec("dpkg --print-architecture")[:stdout].strip
+      foreign = remote_exec("dpkg --print-foreign-architectures")[:stdout].lines.map(&.strip).reject(&.empty?)
+      {native, foreign}
+    end
+
+    private def deb_conflicts_failure(fields : Hash(String, String)) : String? # ameba:disable Metrics/CyclomaticComplexity
+      conflicts = fields["Conflicts"]?
+      return nil unless conflicts && !conflicts.empty?
+      groups = parse_dep_string(conflicts)
+      return nil if groups.empty?
+      names = groups.flat_map { |alts| alts.map(&.name) }
+      names.uniq!
+      statuses = dpkg_installed_status(names)
+      replaces = parse_dep_string(fields["Replaces"]?)
+      failure = String.build do |io|
+        groups.each do |alternatives|
+          alternatives.each do |alt|
+            base_name = alt.name.split(':').first
+            status = statuses[alt.name]? || statuses[base_name]?
+            next unless status && status[0] && (installed_ver = status[1])
+            matches = if (oper = alt.oper) && (version = alt.version)
+                        dpkg_version_compares([{installed_ver, oper, version}])[0]
+                      else
+                        true
+                      end
+            next unless matches
+            next if deb_replaces_package?(replaces, alt.name, installed_ver)
+            io << "Conflicts with the installed package '#{base_name}'"
+          end
         end
       end
+      failure.empty? ? nil : failure
+    end
 
-      # Real install_deb, past the same-version skip, runs pkg.check()
-      # before anything is installed. Its version gate fires first: a deb
-      # OLDER than the installed version fails with "A later version is
-      # already installed" (a plain fail_json(msg=...), the round-1100002
-      # apt_fail_deb capture's [failed, msg, changed, exception] shape)
-      # unless force: or allow_downgrade: releases it - allow_downgrade
-      # by explicitly passing on that one failure string. The comparison
-      # goes through dpkg's own Debian-version ordering (not a
-      # reimplemented comparator) and only when the name is installed at
-      # a DIFFERENT version than the deb carries.
-      if (deb_installed_ver = installed_deb_ver) && (deb_pkg_ver = pkg_version) &&
-         deb_installed_ver != deb_pkg_ver &&
-         !true?(@params["force"]?) && !true?(@params["allow_downgrade"]?) &&
-         dpkg_version_compares([{deb_installed_ver, ">", deb_pkg_ver}])[0]
-        return PluginResult.new(changed: false, failed: true,
-          msg: "A later version is already installed")
+    private def deb_replaces_package?(replaces : Array(Array(DebDepAlternative)), name : String, version : String) : Bool
+      replaces.any? do |alternatives|
+        alternatives.any? do |alt|
+          next false unless alt.name == name
+          if (oper = alt.oper) && (target = alt.version)
+            dpkg_version_compares([{version, oper, target}])[0]
+          else
+            true
+          end
+        end
       end
+    end
 
-      # DebPackage.check()'s dependency half, CLI-mirrored: the .deb's
-      # own Depends/Pre-Depends are resolved BEFORE the dpkg run - missing
-      # dependencies go through the normal install() machinery first,
-      # because `dpkg -i` itself cannot resolve dependencies and dies on
-      # "dependency problems prevent configuration" (round-1200xxx:
-      # appsilon.r_language, JonasPammer/kso512.checkmk_server,
-      # Oefenweb.rstudio_server all failed exactly there while real
-      # ansible-playbook pre-installed the missing deps and succeeded).
-      # The or-group rules mirror python-apt: a group is satisfied when
-      # any alternative is installed at a constraint-satisfying version
-      # (unversioned deps are satisfied by the bare installed name);
-      # otherwise the first alternative apt can actually install wins -
-      # unknown names and purely virtual ones ("Candidate: (none)") are
-      # skipped the way _satisfy_or_group skips them, and a group with no
-      # selectable alternative fails check() with "Dependency is not
-      # satisfiable: <or-group>". (python-apt additionally resolves a
-      # virtual dep through a lone provider and honors Provides:-based
-      # satisfaction for unversioned deps - neither is reachable without
-      # an in-process apt cache here; those fall through to apt-get's own
-      # handling, which errors where python-apt would have auto-picked.)
-      deps_to_install = [] of String
+    # DebPackage.check()'s dependency half as a helper returning the deps
+    # to install or the "Dependency is not satisfiable" failure text.
+    private def resolve_deb_dependencies(fields : Hash(String, String)) : {Array(String), String?} # ameba:disable Metrics/CyclomaticComplexity
+      deps = [] of String
       dep_groups = parse_dep_string(fields["Depends"]?) + parse_dep_string(fields["Pre-Depends"]?)
-      unless dep_groups.empty?
-        dep_alt_names = Set(String).new
-        dep_groups.each do |alternatives|
-          alternatives.each { |alternative| dep_alt_names << alternative.name }
-        end
-        statuses = dpkg_installed_status(dep_alt_names.to_a.map(&.split(":").first))
-        # Every version constraint an INSTALLED alternative can answer,
-        # in one batched dpkg --compare-versions round trip.
-        compare_pairs = [] of {String, String, String}
-        sat_pair_group = [] of Int32
-        dep_groups.each_with_index do |alternatives, group_idx|
-          alternatives.each do |alternative|
-            next unless (alt_oper = alternative.oper) && (alt_version = alternative.version)
-            st = statuses[alternative.name.split(":").first]?
-            next unless st && st[0] && (st_version = st[1])
-            compare_pairs << {st_version, alt_oper, alt_version}
-            sat_pair_group << group_idx
-          end
-        end
-        sat_answers = dpkg_version_compares(compare_pairs)
+      return {deps, nil} if dep_groups.empty?
 
-        group_satisfied = Array(Bool).new(dep_groups.size, false)
-        sat_answers.each_with_index do |satisfied, i|
-          group_satisfied[sat_pair_group[i]] = true if satisfied
+      dep_alt_names = Set(String).new
+      dep_groups.each do |alternatives|
+        alternatives.each { |alternative| dep_alt_names << alternative.name }
+      end
+      statuses = dpkg_installed_status(dep_alt_names.to_a.map(&.split(":").first))
+      compare_pairs = [] of {String, String, String}
+      sat_pair_group = [] of Int32
+      dep_groups.each_with_index do |alternatives, group_idx|
+        alternatives.each do |alternative|
+          next unless (alt_oper = alternative.oper) && (alt_version = alternative.version)
+          st = statuses[alternative.name.split(":").first]?
+          next unless st && st[0] && (st_version = st[1])
+          compare_pairs << {st_version, alt_oper, alt_version}
+          sat_pair_group << group_idx
         end
-        unsatisfied = [] of Array(DebDepAlternative)
-        dep_groups.each_with_index do |alternatives, group_idx|
-          next if group_satisfied[group_idx]
-          # an installed alternative with NO version constraint satisfies
-          # its group outright (python-apt's unversioned installed check)
-          group_satisfied[group_idx] = alternatives.any? do |alternative|
-            next false if alternative.oper || alternative.version
-            st = statuses[alternative.name.split(":").first]?
-            st && st[0]
-          end
-          unsatisfied << alternatives unless group_satisfied[group_idx]
+      end
+      sat_answers = dpkg_version_compares(compare_pairs)
+      group_satisfied = Array(Bool).new(dep_groups.size, false)
+      sat_answers.each_with_index do |satisfied, i|
+        group_satisfied[sat_pair_group[i]] = true if satisfied
+      end
+      unsatisfied = [] of Array(DebDepAlternative)
+      dep_groups.each_with_index do |alternatives, group_idx|
+        next if group_satisfied[group_idx]
+        group_satisfied[group_idx] = alternatives.any? do |alternative|
+          next false if alternative.oper || alternative.version
+          st = statuses[alternative.name.split(":").first]?
+          st && st[0]
         end
+        unsatisfied << alternatives unless group_satisfied[group_idx]
+      end
 
-        # One apt-cache policy round trip per batch for every alternative
-        # of the unsatisfied groups (see #apt_candidates_batch).
+      unless unsatisfied.empty?
         unsatisfied_alt_names = Set(String).new
         unsatisfied.each do |alternatives|
           alternatives.each { |alternative| unsatisfied_alt_names << alternative.name }
         end
         candidates = apt_candidates_batch(unsatisfied_alt_names.to_a)
 
-        # python-apt's provider paths for a name the apt cache knows only
-        # as virtual (Provides:), e.g. jammy's check-mk-raw Depends:
-        # "libffi8ubuntu1" where the archive only has libffi8 (=
-        # 3.4.2-4), Provides: libffi8ubuntu1 - round-1300024/1300039
-        # checkmk_server failed "Dependency is not satisfiable:
-        # libffi8ubuntu1" here while real ansible's DebPackage satisfied
-        # the group through the installed provider. showpkg's Reverse
-        # Provides section is the only CLI window onto apt_pkg's provider
-        # table, so the provider walks batch there. Upstream semantics
-        # mirrored: _is_or_group_satisfied treats an INSTALLED provider
-        # as satisfying the group outright (ignoring the version
-        # constraint - upstream's virtual check never consults it), both
-        # for a purely-virtual name and for an unversioned name that is
-        # real-but-uninstalled; _satisfy_or_group installs a purely
-        # virtual name's EXACTLY ONE provider (constraint checked
-        # against that provider's candidate like any other alternative),
-        # and skips names with more than one provider (upstream's
-        # len(providers) != 1 guard).
         provider_probe_names = Set(String).new
         unsatisfied.each do |alternatives|
           alternatives.each do |alternative|
@@ -355,9 +486,7 @@ module Krikri
         providers_map = apt_reverse_provides_batch(provider_probe_names.to_a)
         provider_names = Set(String).new
         providers_map.each_value do |providers|
-          providers.each do |provider|
-            provider_names << provider.split(":").first
-          end
+          providers.each { |provider| provider_names << provider.split(":").first }
         end
         provider_statuses = provider_names.empty? ? Hash(String, {Bool, String?, String}).new : dpkg_installed_status(provider_names.to_a)
         provider_candidates = provider_names.empty? ? Hash(String, {Bool, String?}).new : apt_candidates_batch(provider_names.to_a)
@@ -392,9 +521,6 @@ module Krikri
         res_answers = dpkg_version_compares(res_pairs)
 
         unsatisfied.each_with_index do |alternatives, group_idx|
-          # _is_or_group_satisfied runs before _satisfy_or_group for the
-          # WHOLE group, so an installed provider on ANY alternative
-          # preempts the install-a-provider walk of an earlier one.
           provider_satisfied = alternatives.any? do |alternative|
             res = candidates[alternative.name]?
             next false unless res && res[0]
@@ -416,7 +542,6 @@ module Krikri
                 pick = alternative.name
               end
             else
-              # purely virtual: only a single provider can be picked
               providers = providers_map[alternative.name]?
               next unless providers && providers.size == 1
               provider = providers[0].split(":").first
@@ -432,156 +557,96 @@ module Krikri
             end
             break if pick
           end
-          unless pick
-            # DebPackage._satisfy_or_group's own failure: the ONLY
-            # fail_json check() produces before install() ever runs -
-            # the plain [failed, msg, changed, exception] shape, with the
-            # msg carrying the trailing "\n" of the gettext string.
-            return PluginResult.new(changed: false, failed: true,
-              msg: "Dependency is not satisfiable: #{dep_or_str(alternatives)}\n")
+          if pick
+            deps << pick
+          else
+            return {deps, "Dependency is not satisfiable: #{dep_or_str(alternatives)}\n"}
           end
-          deps_to_install << pick
         end
       end
+      {deps, nil}
+    end
 
-      # Real install_deb's Recommends handling, verbatim INCLUDING its
-      # wart: with install_recommends explicitly true the raw Recommends
-      # field is split on WHITESPACE and every token joins the deps list
-      # ("a, b (>= 1)" becomes the specs "a," "b" "(>=" "1)") - upstream
-      # hands those to install() unfiltered, where a junk token fails
-      # "No package matching '(>=' is available" like any other unknown
-      # name. An unset install_recommends (None) is falsy upstream and
-      # skips the field entirely.
-      if true?(@params["install_recommends"]?) && (rec = fields["Recommends"]?)
-        deps_to_install.concat(rec.split)
-      end
-
-      # The deps install through install()'s own machinery, then - only
-      # once it succeeded - the dpkg run, exactly install_deb's sequence.
-      # Its failure retvals (msg/stdout/stderr/rc, NO cache keys -
-      # install_deb exits before main()'s cache-key append) are re-failed
-      # as-is: fail_json(**retvals) captures msg as its named parameter
-      # and re-adds it AFTER kwargs, so the registered order is
-      # [stdout, stderr, rc, failed, msg, *_lines] - the same kwargs rule
-      # that puts msg after failed in the round-99500x
-      # apt_fail_install_dpkgopt capture (where main()'s cache keys sit
-      # between rc and failed).
-      deps_stdout = ""
-      deps_stderr = ""
-      deps_diff_prepared : String? = nil
-      deps_had_retvals = false
-      unless deps_to_install.empty?
-        deps_result = handle_install(deps_to_install, messages, changed, lock_timeout, deb_deps: true)
-        if deps_result.failed?
-          # basic.py's _return_formatted derives the <key>_lines companions
-          # for every fail_json carrying stdout/stderr, so real ansible's
-          # fatal dump for a failed deps install shows them too
-          # (dimMaryanto93.opensearch, issue #861: the fatal line lacked
-          # both keys entirely). The engine's register augmentation
-          # backfills them for the registered var only - the fatal dump
-          # renders the plugin's raw result, so failure results must
-          # carry them themselves (same reason RunCommandFailure does).
-          deps_stdout = deps_result.extra["stdout"]?.try(&.as_s) || ""
-          deps_stderr = deps_result.extra["stderr"]?.try(&.as_s) || ""
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: deps_result.msg,
-            stdout: deps_stdout,
-            stderr: deps_stderr,
-            rc: deps_result.extra["rc"]?.try(&.as_i) || 1,
-            stdout_lines: PluginHelpers::AnsibleSplitlines.split(deps_stdout),
-            stderr_lines: PluginHelpers::AnsibleSplitlines.split(deps_stderr),
-            key_order: ["stdout", "stderr", "rc", "failed", "msg", "stdout_lines", "stderr_lines"]
-          )
-        end
-        if deps_result.extra.has_key?("stdout")
-          # install() ran apt-get: retvals = {changed, stdout, stderr,
-          # diff}. The all-deps-already-installed case produces the bare
-          # {changed: False} retvals with no stdout at all, which merges
-          # below exactly like an empty retvals dict.
-          deps_stdout = deps_result.extra["stdout"].as_s
-          deps_stderr = deps_result.extra["stderr"].as_s
-          deps_had_retvals = true
-          deps_diff_prepared = deps_result.diff.try(&.as_h?).try(&.["prepared"]?).try(&.as_s)
+    # apt.py install_recommended_packages(): resolve a deb's Recommends
+    # field through the apt cache into package names for install().
+    private def install_recommended_packages(recommended_packages : String) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
+      groups = parse_dep_string(recommended_packages)
+      return [] of String if groups.empty?
+      names = Set(String).new
+      groups.each { |alts| alts.each { |alt| names << alt.name } }
+      name_list = names.to_a
+      statuses = dpkg_installed_status(name_list.map(&.split(":").first))
+      candidates = apt_candidates_batch(name_list)
+      result = [] of String
+      groups.each do |alternatives|
+        alternatives.each do |alt|
+          base_name = alt.name.split(":").first
+          cached, candidate = candidates[alt.name]? || {false, nil}
+          next unless cached
+          status = statuses[base_name]?
+          if status && status[0] && (installed_ver = status[1]) &&
+             (oper = alt.oper) && (ver = alt.version) &&
+             dpkg_version_compares([{installed_ver, oper, ver}])[0]
+            break
+          end
+          next unless candidate
+          if (oper = alt.oper) && (ver = alt.version)
+            next unless dpkg_version_compares([{candidate, oper, ver}])[0]
+          end
+          result << alt.name
+          break
         end
       end
+      result
+    end
 
-      # Real install_deb's dpkg invocation: `dpkg <options> -i <debs>`
-      # with options = the raw dpkg_options: list as --flags, plus
-      # --simulate in check mode and --force-all under force:. The exact
-      # string is the registered failure msg ("<cmd> failed" - no err
-      # text, no quotes, no rc key; round-99500x apt_fail_deb_preinst
-      # capture), so it is built verbatim.
-      dpkg_flags = (@params["dpkg_options"]? || "force-confdef,force-confold").split(",").map(&.strip).reject(&.empty?)
-        .map { |opt| "--#{opt}" }.join(" ")
-      dpkg_flags += " --simulate" if @check_mode
-      dpkg_flags += " --force-all" if true?(@params["force"]?)
-      dpkg_cmd = "dpkg #{dpkg_flags} -i #{path}"
-
-      # Check mode: Ansible still RUNS the command - with --simulate - and
-      # registers its output (round-99500x apt_check_deb capture:
-      # changed=True, the simulate output as stdout, parse_diff ALWAYS
-      # applied here - install_deb has no m._diff guard, unlike
-      # install()/remove()).
-      deb_result = with_policy_rc_d { apt_with_lock_retry("DEBIAN_FRONTEND=noninteractive dpkg #{dpkg_flags} -i #{shell_single_quote(path)}", lock_timeout, ->remote_exec(String)) }
-      if deb_result[:exit_code] == 0 || @check_mode
-        unless deb_result[:exit_code] == 0
-          # a --simulate run failing is Ansible's same "<cmd> failed" shape
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "#{dpkg_cmd} failed",
-            stdout: deps_stdout + deb_result[:stdout],
-            stderr: deps_stderr + deb_result[:stderr],
-            stdout_lines: PluginHelpers::AnsibleSplitlines.split(deps_stdout + deb_result[:stdout]),
-            stderr_lines: PluginHelpers::AnsibleSplitlines.split(deps_stderr + deb_result[:stderr]),
-            key_order: ["stdout", "stderr", "failed", "msg", "stdout_lines", "stderr_lines"]
-          )
-        end
-        # Real install_deb's success exit: exit_json(changed=True,
-        # stdout=stdout, stderr=stderr, diff=diff) with the deps install's
-        # retvals merged in - stdout/stderr CONCATENATED (deps output
-        # first), and diff following install_deb's own merge rule: when
-        # retvals carried a diff (deps reached apt-get), its `prepared`
-        # grows by the dpkg output in diff mode and the diff stays the
-        # bare {} retvals carried in non-diff mode; with no deps retvals
-        # at all, diff is parse_diff(dpkg out) with NO diff-mode guard.
-        if deps_had_retvals
-          merged_diff = if prepared = deps_diff_prepared
-                          JSON.parse({"prepared" => "#{prepared}\n\n#{deb_result[:stdout]}"}.to_json)
-                        else
-                          JSON.parse("{}")
-                        end
-          return PluginResult.new(changed: true, failed: false,
-            stdout: deps_stdout + deb_result[:stdout],
-            stderr: deps_stderr + deb_result[:stderr],
-            diff: merged_diff,
-            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"])
-        end
-        return PluginResult.new(changed: true, failed: false,
-          stdout: deb_result[:stdout],
-          stderr: deb_result[:stderr],
-          diff: apt_install_diff(deb_result[:stdout]),
-          key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"])
+    # fail_json(**retvals) for a deps install() failure: only the keys
+    # install()'s own retvals carried travel, without main()'s cache keys.
+    private def deb_deps_failure(deps_result : PluginResult) : PluginResult
+      has_streams = deps_result.extra.has_key?("stdout")
+      unless has_streams
+        return PluginResult.new(changed: false, failed: true, msg: deps_result.msg)
       end
-
-      # dpkg failed after the deps install succeeded (or with no deps at
-      # all, e.g. a failing preinst script): Ansible's "<cmd> failed"
-      # shape over the same merged stdout/stderr - with the _lines
-      # companions basic.py's _return_formatted derives for every
-      # fail_json carrying stdout/stderr (dimMaryanto93.opensearch,
-      # issue #861: the fatal dump renders the plugin's raw result, so
-      # they must ride the result itself, not the register augmentation).
+      stdout = deps_result.extra["stdout"].as_s
+      stderr = deps_result.extra["stderr"]?.try(&.as_s) || ""
+      rc = deps_result.extra["rc"]?.try(&.as_i) || 1
       PluginResult.new(
         changed: false,
         failed: true,
-        msg: "#{dpkg_cmd} failed",
-        stdout: deps_stdout + deb_result[:stdout],
-        stderr: deps_stderr + deb_result[:stderr],
-        stdout_lines: PluginHelpers::AnsibleSplitlines.split(deps_stdout + deb_result[:stdout]),
-        stderr_lines: PluginHelpers::AnsibleSplitlines.split(deps_stderr + deb_result[:stderr]),
-        key_order: ["stdout", "stderr", "failed", "msg", "stdout_lines", "stderr_lines"]
+        msg: deps_result.msg,
+        stdout: stdout,
+        stderr: stderr,
+        rc: rc,
+        stdout_lines: PluginHelpers::AnsibleSplitlines.split(stdout),
+        stderr_lines: PluginHelpers::AnsibleSplitlines.split(stderr),
+        key_order: ["stdout", "stderr", "rc", "failed", "msg", "stdout_lines", "stderr_lines"]
+      )
+    end
+
+    # mark_installed(): optionally skip in check mode (apt.py's install()
+    # gates its manual mark on `not m.check_mode`, while install_deb's
+    # auto re-mark is unconditional).
+    private def apt_mark_packages_failure(packages : Array(String), manual : Bool, skip_check_mode : Bool) : PluginResult?
+      return nil if skip_check_mode && @check_mode
+      names = packages.map { |pkg| split_name_version(pkg)[0] }.reject(&.empty?)
+      return nil if names.empty?
+      mark_bin = apt_mark_bin
+      return nil if mark_bin.empty?
+      op = manual ? "manual" : "auto"
+      cmd = "#{mark_bin} #{op} #{names.map { |name| shell_single_quote(name) }.join(" ")}"
+      mark_result = remote_exec(cmd)
+      return nil if mark_result[:exit_code] == 0
+      @omit_cache_updated = true
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Command '#{mark_bin} #{op} #{names.join(" ")}' failed.",
+        stdout: mark_result[:stdout],
+        stderr: mark_result[:stderr],
+        rc: mark_result[:exit_code],
+        stdout_lines: PluginHelpers::AnsibleSplitlines.split(mark_result[:stdout]),
+        stderr_lines: PluginHelpers::AnsibleSplitlines.split(mark_result[:stderr]),
+        key_order: ["stdout", "stderr", "rc", "failed", "msg", "stdout_lines", "stderr_lines"]
       )
     end
 
@@ -788,49 +853,66 @@ module Krikri
     # The policy-rc.d guard around dpkg/apt runs (prevents service
     # restarts mid-install): param-driven so both including plugins get
     # it - apt.cr's own instance-variable form is equivalent.
+    @policy_rc_d_lifecycle_error : String? = nil
+
+    def policy_rc_d_lifecycle_error : String?
+      @policy_rc_d_lifecycle_error
+    end
+
     private def with_policy_rc_d(& : -> NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       return yield if (desired_rc = @params["policy_rc_d"]?.try(&.to_i?)).nil?
 
       path = @params["_policy_rc_d_path"]? || "/usr/sbin/policy-rc.d"
-      backup_path = "#{path}.krikri-backup.#{Random.rand(1_000_000)}"
       had_existing = remote_exec("test -e #{shell_single_quote(path)}")[:exit_code] == 0
+      backup_dir : String? = nil
 
       if had_existing
-        move = remote_exec("mv #{shell_single_quote(path)} #{shell_single_quote(backup_path)}")
+        backup = make_policy_backup_dir
+        backup_dir = backup
+        move = remote_exec("mv #{shell_single_quote(path)} #{shell_single_quote(backup)}")
         if move[:exit_code] != 0
-          return {exit_code: 1, stdout: "", stderr: "Fail to move #{path} to #{backup_path}: #{move[:stderr]}"}
+          @policy_rc_d_lifecycle_error = "Fail to move #{path} to #{backup_dir}"
+          return {exit_code: 1, stdout: "", stderr: ""}
         end
       end
 
-      write = remote_exec("printf '#!/bin/sh\\nexit #{desired_rc}\\n' > #{shell_single_quote(path)} && chmod 0755 #{shell_single_quote(path)}")
+      write = remote_exec("printf '#!/bin/sh\nexit #{desired_rc}\n' > #{shell_single_quote(path)} && chmod 0755 #{shell_single_quote(path)}")
       if write[:exit_code] != 0
-        restore_policy_rc_d(had_existing, backup_path)
-        return {exit_code: 1, stdout: "", stderr: "Failed to create or chmod #{path}: #{write[:stderr]}"}
+        @policy_rc_d_lifecycle_error = "Failed to create or chmod #{path}"
+        return {exit_code: 1, stdout: "", stderr: ""}
       end
 
-      @policy_rc_d_restore_failed = false
-      inner = begin
-        yield
-      ensure
-        @policy_rc_d_restore_failed = !restore_policy_rc_d(had_existing, backup_path)
-      end
+      inner = yield
 
-      # Restore failure fails the task even when the operation itself
-      # succeeded - Ansible's __exit__ fail_json's the same way.
-      # When the operation already failed its own error surfaces
-      # instead (the task fails either way).
-      if @policy_rc_d_restore_failed && inner[:exit_code] == 0
-        inner = {exit_code: 1, stdout: inner[:stdout], stderr: "Fail to move back #{backup_path} to #{path} (or remove the temporary policy-rc.d)"}
+      if backup = backup_dir
+        backup_file = "#{backup}/#{File.basename(path)}"
+        restore = remote_exec("mv #{shell_single_quote(backup_file)} #{shell_single_quote(path)} && rmdir #{shell_single_quote(backup)}")
+        if restore[:exit_code] != 0
+          @policy_rc_d_lifecycle_error = "Fail to move back #{backup_file} to #{path}"
+          return {exit_code: 1, stdout: "", stderr: ""}
+        end
+      else
+        rm = remote_exec("rm #{shell_single_quote(path)}")
+        if rm[:exit_code] != 0
+          @policy_rc_d_lifecycle_error = "Fail to remove #{path} (after package manipulation)"
+          return {exit_code: 1, stdout: "", stderr: ""}
+        end
       end
 
       inner
     end
 
-    private def restore_policy_rc_d(had_existing : Bool, backup_path : String) : Bool
-      if had_existing
-        remote_exec("mv #{shell_single_quote(backup_path)} #{shell_single_quote(@params["_policy_rc_d_path"]? || "/usr/sbin/policy-rc.d")}")[:exit_code] == 0
-      else
-        remote_exec("rm -f #{shell_single_quote(@params["_policy_rc_d_path"]? || "/usr/sbin/policy-rc.d")}")[:exit_code] == 0
+    private def make_policy_backup_dir : String
+      chars = "abcdefghijklmnopqrstuvwxyz0123456789_"
+      loop do
+        suffix = String.build(8) { |builder| 8.times { builder << chars[Random.rand(chars.size)] } }
+        candidate = File.join(Dir.tempdir, "ansible#{suffix}")
+        begin
+          Dir.mkdir(candidate, 0o700)
+          return candidate
+        rescue File::Error
+          next
+        end
       end
     end
 
