@@ -114,8 +114,8 @@ module Krikri
       # APIError rendering of the SDK's own versioned pull URL - which is
       # exactly what the shard's Images#pull constructs (query in the SDK's
       # "tag=" then "fromImage=" order, form-encoded).
-      def self.pull_image!(client : KrikriDocker::Client, params : Hash(String, String), repository : String, tag : String, display_ref : String) : Nil
-        KrikriDocker::API.new(client).images.pull(repository, tag)
+      def self.pull_image!(client : KrikriDocker::Client, params : Hash(String, String), repository : String, tag : String, display_ref : String, platform : String? = nil) : Nil
+        KrikriDocker::API.new(client).images.pull(repository, tag, platform: platform)
       rescue ex : KrikriDocker::Errors::DockerAPIError
         raise ImagePullError.new("Error pulling image #{display_ref} - #{api_error_text(client, params, ex)}")
       rescue ex : KrikriDocker::Errors::ImagePullError
