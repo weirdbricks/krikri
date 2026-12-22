@@ -5160,19 +5160,35 @@ module Krikri
       return if lines.size < 3
 
       lines[2..].each do |line|
-        text = line.chomp
-        colored = case text[0]?
+        body, terminator = split_diff_line_terminator(line)
+        colored = case body[0]?
                   when '-'
-                    text.colorize(:red)
+                    body.colorize(:red)
                   when '+'
-                    text.colorize(:green)
+                    body.colorize(:green)
                   when '@'
-                    text.colorize(:cyan).bold
+                    body.colorize(:cyan).bold
                   else
-                    text
+                    body
                   end
-        puts colored
+        if terminator == "\n"
+          puts colored
+        else
+          print colored
+          print terminator
+        end
       end
+    end
+
+    private def self.split_diff_line_terminator(line : String) : {String, String}
+      if line.ends_with?("\r\n")
+        return {line.byte_slice(0, line.bytesize - 2), "\n"}
+      end
+      if (last = line.chars.last?) && Difflib::LINE_BREAKS.includes?(last)
+        terminator = last.to_s
+        return {line.byte_slice(0, line.bytesize - terminator.bytesize), terminator}
+      end
+      {line, ""}
     end
 
     # Update stats based on task result. A failure with ignore_errors: yes

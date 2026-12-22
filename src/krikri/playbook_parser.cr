@@ -13738,6 +13738,12 @@ module Krikri
                                 else
                                   Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(value.as_s).to_json
                                 end
+          elsif (module_name.split('.').last == "yum_repository") &&
+                key.to_s.in?({"baseurl", "gpgkey", "exclude", "includepkgs"}) && value.as_a?
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif (module_name.split('.').last == "yum_repository") &&
+                key.to_s.in?({"password", "proxy_password"}) && (value.as_a? || value.as_h?)
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif value.as_a?.try(&.empty?)
             # A literal empty-list param value (any module, any key -
             # Ansible keeps a literal YAML `[]` a natively-typed
