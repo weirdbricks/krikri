@@ -1,0 +1,22 @@
+---
+# appsilon.rstudio_connect's "Install | install deb" task (issue #3219):
+# the role installs a real .deb whose ar member data sizes are odd, so each
+# member header is followed by a pad byte. apt's archive reader skips the pad
+# byte; krikri's deb_archive_error did not, desynchronizing the next header
+# read and failing a valid package with "E:Invalid archive member header".
+# The deb is built in the scratch tree and bin/dpkg doubles the install so the
+# case never mutates the host.
+- hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+  tasks:
+    - name: Build a .deb with an odd-sized ar member in the scratch tree
+      ansible.builtin.shell: "python3 {{ playbook_dir }}/build_odd_deb.py {{ playbook_dir }}/krikri-spec-deb.deb"
+      args:
+        creates: "{{ playbook_dir }}/krikri-spec-deb.deb"
+
+    - name: Install | install deb
+      ansible.builtin.apt:
+        deb: "{{ playbook_dir }}/krikri-spec-deb.deb"
+        state: present

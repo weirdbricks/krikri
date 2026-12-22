@@ -1,0 +1,10 @@
+#!/bin/sh
+if [ "$1" = "--field" ]; then
+  exec /usr/bin/dpkg "$@"
+fi
+echo "Selecting previously unselected package krikri-spec-deb."
+echo "(Reading database ... 1 files and directories currently installed.)"
+echo "Preparing to unpack .../krikri-spec-deb_1.0_all.deb ..."
+echo "Unpacking krikri-spec-deb (1.0) ..."
+echo "Setting up krikri-spec-deb (1.0) ..."
+exit 0
