@@ -1,0 +1,21 @@
+---
+collections:
+  - ansible.windows
+
+galaxy_info:
+  role_name: mondoo
+  author: Mondoo, Inc
+  description: Install and configures Mondoo Client
+  company: Mondoo, Inc
+  license: Apache-2.0
+  min_ansible_version: 1.2
+  platforms:
+    - name: Ubuntu
+      versions:
+        - all
+    - name: Debian
+      versions:
+        - all
+  galaxy_tags: [vulnerability, management, security]
+
+dependencies: []

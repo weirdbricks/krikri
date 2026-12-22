@@ -102,6 +102,41 @@ describe "apt_repository deprecation warning" do
     stderr.scan("Origin: <unknown>").size.must_equal(1)
   end
 
+  it "prints a position-less Origin under a non-builtin collections scope" do
+    _stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        collections:
+          - ansible.windows
+        tasks:
+          - name: scoped repo
+            apt_repository:
+              state: present
+            when: false
+      PLAYBOOK
+
+    stderr.must_include("[DEPRECATION WARNING]: apt_repository has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.\nOrigin: <unknown>\n\napt_repository\n\n")
+    stderr.wont_include("apt_repository:\n")
+  end
+
+  it "echoes ansible.builtin.apt_repository under an ansible.builtin collections scope" do
+    _stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        collections:
+          - ansible.builtin
+        tasks:
+          - name: scoped repo
+            apt_repository:
+              state: present
+            when: false
+      PLAYBOOK
+
+    stderr.must_include("[DEPRECATION WARNING]: ansible.builtin.apt_repository has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.\nOrigin: <unknown>\n\nansible.builtin.apt_repository\n\n")
+  end
+
   it "defers old-style action and local_action module deprecations until execution" do
     stdout, stderr = run(<<-PLAYBOOK)
       - hosts: localhost

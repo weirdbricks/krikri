@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mondoolabs.mondoo : install mondoo apt-key] ******************************
+skipping: [localhost]
+
+TASK [mondoolabs.mondoo : configure mondoo deb repository] *********************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <unknown>
+
+apt_key
+
+[DEPRECATION WARNING]: apt_repository has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <unknown>
+
+apt_repository
+

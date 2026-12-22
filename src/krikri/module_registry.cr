@@ -932,21 +932,17 @@ module Krikri
       # ansible-core's own builtin-runtime deprecations for apt_repository
       # and apt_key (ansible_builtin_runtime.yml, removal_version "2.25",
       # warning_text "Use deb822_repository instead." - the console tail
-      # names ansible-core, not a collection). Live-verified vs 2.19.11:
+      # names ansible-core, not a collection). Live-verified vs 2.21.6:
       # apt_repository's FQCN spelling echoes "ansible.builtin.apt_repository"
-      # and its bare and ansible.legacy spellings echo the bare
-      # "apt_repository" (the loader matches the builtin-runtime's bare key
-      # for those), so the table carries explicit FQCN and bare entries and
-      # the legacy spelling falls back to the bare key below. apt_key's
-      # entries came from issue #917 and are unchanged here; note that a
-      # 2.21.6 recheck of `ansible.legacy.apt_key:` prints the BARE
-      # "apt_key" with a position-less Origin instead of that entry's
-      # qualified echo, a divergence still open on its own issue.
+      # and its bare and ansible.legacy spellings echo the bare name (the
+      # loader strips the ansible.legacy prefix and matches the
+      # builtin-runtime's bare key for those), so the table carries explicit
+      # FQCN and bare entries and every legacy spelling falls back to the
+      # bare key below.
       "ansible.builtin.apt_repository" => {warning_text: "Use deb822_repository instead.", collection: "ansible.builtin", version: "2.25"},
       "apt_repository"                 => {warning_text: "Use deb822_repository instead.", collection: "ansible.builtin", version: "2.25"},
       "apt_key"                        => {warning_text: "Use deb822_repository instead.", collection: "ansible.builtin", version: "2.25"},
       "ansible.builtin.apt_key"        => {warning_text: "Use deb822_repository instead.", collection: "ansible.builtin", version: "2.25"},
-      "ansible.legacy.apt_key"         => {warning_text: "Use deb822_repository instead.", collection: "ansible.builtin", version: "2.25"},
     }
 
     # The table entry for a module name, together with the FQCN the
@@ -1076,12 +1072,14 @@ module Krikri
     end
 
     # Whether a module's load-time deprecation warning carries an Origin
-    # block: only the two builtin-core deprecations do (issues #917/#918 -
-    # their console warning prints once per task occurrence, positioned at
-    # the module key for the bare and FQCN spellings and position-less
-    # `<unknown>` for ansible.legacy.); every collection-redirect entry
-    # above is Origin-less and dedups per run. Matched on the bare trailing
-    # segment because the table is keyed by bare and FQCN spellings alike.
+    # block: only the two builtin-core deprecations do (issues #917/#918,
+    # #3221 - their console warning prints once per task occurrence,
+    # positioned at the module key for a bare name outside a collections
+    # scope and for an as-written FQCN, and position-less `<unknown>` for
+    # ansible.legacy or a bare name under a collections scope); every
+    # collection-redirect entry above is Origin-less and dedups per run.
+    # Matched on the bare trailing segment because the table is keyed by
+    # bare and FQCN spellings alike.
     def self.origin_carrying_builtin_deprecation?(name : String) : Bool
       case name.split(".").last?
       when "apt_key", "apt_repository" then true

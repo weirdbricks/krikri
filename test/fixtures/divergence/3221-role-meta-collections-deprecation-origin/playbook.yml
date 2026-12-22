@@ -1,0 +1,13 @@
+---
+# mondoolabs.mondoo, round round29966353 (issue #3221): the play ran
+# `roles: [mondoolabs.mondoo]` on Ubuntu. The role's own meta/main.yml
+# declares `collections: [ansible.windows]`, so its bare apt_key and
+# apt_repository tasks resolve through an untagged collections-scope
+# candidate and real prints position-less `<unknown>` Origins. `--check`
+# keeps the role's `when: not ansible_check_mode` tasks from touching the
+# host while both engines still emit the load-time warnings.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - mondoolabs.mondoo

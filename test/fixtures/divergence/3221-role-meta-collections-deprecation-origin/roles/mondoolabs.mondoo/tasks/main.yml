@@ -1,0 +1,16 @@
+---
+- name: install mondoo apt-key
+  apt_key:
+    id: "{{ mondoo_gpg_keyid }}"
+    url: "{{ mondoo_deb_gpgkey }}"
+    state: present
+  become: true
+  when: not ansible_check_mode
+
+- name: configure mondoo deb repository
+  apt_repository:
+    repo: "{{ mondoo_deb_repo }}"
+    state: "present"
+    update_cache: yes
+  become: true
+  when: not ansible_check_mode

@@ -216,6 +216,12 @@ module Krikri
     # for the executor's run-time emission.
     property directive_deprecation_spelling : String?
     property directive_deprecation_origin : String?
+    # The name ansible's loader echoes in the load-time deprecation warning
+    # and the result's `deprecations` entry for this task's module: the
+    # as-written spelling for a tagged FQCN, but the bare name when an
+    # ansible.legacy or collections-scope resolution rebuilt the name from
+    # an untagged candidate. nil when the task has no load-time deprecation.
+    property module_deprecation_spelling : String?
     property params : Hash(String, String)
     # The YAML-typed counterpart of #params, for the external-plugin
     # protocol's typed `args` copy (issue #1758). `params` is a
@@ -6814,6 +6820,37 @@ module Krikri
       RESERVED_PARAM_FREEFORM_ACTIONS.includes?(written) || RESERVED_PARAM_FREEFORM_ACTIONS.includes?(resolved)
     end
 
+    # The module name ansible's record_deprecation echoes for a builtin
+    # apt_key/apt_repository deprecation, plus its position-less Origin
+    # excerpt when the resolution path rebuilt the name from an untagged
+    # candidate (nil keeps the positioned Origin at the module key).
+    private def self.builtin_deprecation_details(module_name : String, task_collections : Array(String)) : {String, String?}
+      bare_name = module_name.split(".").last || module_name
+      if module_name.includes?(".")
+        if module_name.starts_with?("ansible.legacy.")
+          # The ansible.legacy. spelling resolves through the
+          # builtin-runtime's bare key after stripping the prefix, and that
+          # untagged path loses the task position and the qualification
+          # (live-verified vs ansible-core 2.21.6).
+          {bare_name, bare_name}
+        else
+          {module_name, nil}
+        end
+      elsif task_collections.empty?
+        {bare_name, nil}
+      else
+        # A collections scope makes the loader try joined candidates such
+        # as ansible.windows.apt_key; the ansible.legacy fallback (or an
+        # ansible.builtin candidate when the scope names it first) is an
+        # untagged string rebuilt from parts (live-verified vs 2.21.6).
+        first_builtin = task_collections.find do |scope_collection|
+          scope_collection == "ansible.builtin" || scope_collection == "ansible.legacy"
+        end
+        spelling = first_builtin == "ansible.builtin" ? "ansible.builtin.#{bare_name}" : bare_name
+        {spelling, spelling}
+      end
+    end
+
     # Parse a single task
     private def self.parse_task(yaml : YAML::Any, index : Int32, play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", handler : Bool = false) : Task
       unless yaml.as_h?
@@ -7399,8 +7436,39 @@ module Krikri
       # mysql_db [DEPRECATION WARNING] before that task's [ERROR] while a
       # list-end hook lost every warning that preceded the aborting task
       # (issue #863).
+      # A role's collection scope is its own meta/main.yml declaration
+      # alone (roles never inherit the play's), a play task uses the play's
+      # list, and a task's own `collections:` keyword replaces either with
+      # the play's default collection prepended on a non-role task. The
+      # scope is recorded on the Task (the executor's action-plugin scope
+      # uses it), feeds bare-name resolution for an external module plugin
+      # (issue #1757), feeds the mapping-form check, and lets a templated
+      # `action:` name resolve through the play's default collection
+      # (issue #2826). Computed before resolution and the deprecation
+      # emission because both consume it.
+      task_collections = task_hash["collections"]?.try do |collections_yaml|
+        if list = collections_yaml.as_a?
+          list.compact_map(&.as_s?)
+        else
+          (s = collections_yaml.as_s?) ? [s] : nil
+        end
+      end
+      if task_collections && role_path.nil?
+        if (collection = play.default_collection) && !task_collections.includes?(collection)
+          task_collections.unshift(collection)
+        end
+      end
+      task_collections = if task_collections
+                           task_collections
+                         elsif role_path
+                           CollectionIndex.role_meta_collections(role_path)
+                         else
+                           play.collections
+                         end
+
       directive_deprecation_spelling : String? = nil
       directive_deprecation_origin : String? = nil
+      module_deprecation_spelling : String? = nil
       if module_name
         # Every load-time deprecation carries an Origin block: real renders
         # it from the YAML tag on the module-name string, so a spelling
@@ -7414,19 +7482,12 @@ module Krikri
         deprecated = false
         if origin_carrying_builtin_deprecation?(module_name)
           deprecated = true
-          if module_name == "ansible.legacy.apt_repository"
-            # The ansible.legacy. spelling resolves the name through the
-            # builtin-runtime's bare key, and that path loses the task
-            # position along with the qualification: real prints the
-            # position-less `Origin: <unknown>` block with the bare module
-            # key as its whole excerpt and no caret line (live-verified vs
-            # ansible-core 2.21.6, beside the bare and FQCN spellings'
-            # positioned blocks). apt_key's legacy entry predates this and
-            # is left as issue #917 set it.
-            positionless_excerpt = module_name.split(".").last
-          end
+          spelling, excerpt = builtin_deprecation_details(module_name, task_collections)
+          module_deprecation_spelling = spelling
+          positionless_excerpt = excerpt
         elsif deprecation_fqcn = redirect_deprecation_fqcn(module_name)
           deprecated = true
+          module_deprecation_spelling = deprecation_fqcn
           if deprecation_fqcn != module_name
             # A collection redirect resolved from a bare or ansible.legacy
             # spelling joins the collection onto the name, losing the tag -
@@ -7438,6 +7499,7 @@ module Krikri
             positionless_excerpt = deprecation_fqcn
           end
         end
+        module_deprecation_spelling = nil unless deprecated
         # A bare name a role's or the playbook's own `library/` serves
         # resolves to that file before any collection lookup (see
         # bare_name_with_library_source?), so the redirect the table above
@@ -7487,10 +7549,10 @@ module Krikri
           # when:-skipped task prints nothing and a reached one prints the
           # warning under its own TASK banner with an Origin at the
           # directive's module-name token (issue #3195).
-          directive_deprecation_spelling = module_name
+          directive_deprecation_spelling = module_deprecation_spelling
           directive_deprecation_origin = deprecation_origin
         elsif deprecated
-          ResultDisplay.emit_module_redirect_deprecation(module_name, deprecation_origin)
+          ResultDisplay.emit_module_redirect_deprecation(module_deprecation_spelling, deprecation_origin)
         end
       end
 
@@ -7533,42 +7595,6 @@ module Krikri
       # the source spelling, not `ansible.builtin.debug`.
       as_written_module_name = module_name
       directive_module_unresolvable = false
-      # The task's own collection scope: its `collections:` keyword,
-      # else the play's list plus the role's own meta/main.yml
-      # declaration (both folded into bare-name resolution by real).
-      # The scope is recorded on the Task (the executor's action-plugin
-      # scope uses it), feeds bare-name resolution for an external module
-      # plugin (issue #1757: real's loader searches this scope for
-      # `hello:` before the legacy module path, so `collections:
-      # [acme.tools]` must find the external `acme.tools.hello`), and
-      # feeds the mapping-form check below. It is computed BEFORE
-      # resolution runs because resolution is what consumes it. A templated
-      # `action:`/`local_action:` name is only resolved at run time, and
-      # this recorded scope is then the only thing that lets that
-      # resolution reach the play's default collection - real's loader
-      # consults task.collections for the rendered name too, so a
-      # collection playbook's `action: "{{ x }}"` must find a module only
-      # the adjacent tree ships (issue #2826).
-      task_collections = task_hash["collections"]?.try do |collections_yaml|
-        if list = collections_yaml.as_a?
-          list.compact_map(&.as_s?)
-        else
-          (s = collections_yaml.as_s?) ? [s] : nil
-        end
-      end
-      # A task that writes its own list still gets the play's loaded
-      # default collection inserted in front of it (task.py's
-      # preprocess_data runs the same _ensure_default_collection insert),
-      # so `collections: [ansible.builtin]` inside a collection playbook
-      # does NOT move the collection out of the way (live-verified against
-      # 2.21.6). Role tasks are exempt there (`and not self._role`): their
-      # scope is the role's own, which the role loader already set.
-      if task_collections && role_path.nil?
-        if (collection = play.default_collection) && !task_collections.includes?(collection)
-          task_collections.unshift(collection)
-        end
-      end
-      task_collections ||= play.collections + CollectionIndex.role_meta_collections(role_path)
       if templated_action_string
         # Never unavailable/skipped - resolved (or failed) at run time.
         resolved_module_name = nil
@@ -7847,6 +7873,7 @@ module Krikri
       task.action_name = as_written_module_name
       task.directive_deprecation_spelling = directive_deprecation_spelling
       task.directive_deprecation_origin = directive_deprecation_origin
+      task.module_deprecation_spelling = module_deprecation_spelling
       task.collection_scope = task_collections
       task.has_explicit_name = !name.nil?
       if templated_action_string
@@ -13363,7 +13390,7 @@ module Krikri
             # (issue #2673) - the native sub-key types ride the suffix.
             params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value)) + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
           elsif (module_name.in?({"package", "ansible.builtin.package", "ansible.legacy.package"}) ||
-                 module_name.split('.').last == "zypper") &&
+                module_name.split('.').last == "zypper") &&
                 key.to_s.in?({"name", "pkg"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # package's name:/pkg: are forwarded verbatim to the backend
             # module, where dnf's type:list keeps a native YAML list and
