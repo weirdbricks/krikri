@@ -1046,11 +1046,12 @@ module Krikri
         return execute_remote_async(task, exec_host, config_json, vars, substitutor, substituted_become_user)
       end
 
+      config_json = AsyncJobs.mark_sidecar_config(config_json)
       no_log = resolve_task_no_log(task, vars)
       jid = AsyncJobs.generate_jid
       AsyncJobs.write_status(jid, JSON.parse({
-        "started"        => 1,
-        "finished"       => 0,
+        "started"        => true,
+        "finished"       => false,
         "ansible_job_id" => jid,
       }.to_json))
       # The config carries full module params (potentially secrets) - the
@@ -1079,7 +1080,7 @@ module Krikri
       # AnsibleConfig.poll_interval for why the tick time has to be that
       # value and not a local constant.
       poll = task.poll_seconds || AnsibleConfig.poll_interval
-      if poll <= 0
+      if poll <= 0 || (task.async_seconds || 0) < 0
         # ansible-core 2.19.11's fire-and-forget registered shape
         # (live-verified by dumping the registered var keys AND values):
         # failed, started, finished, ansible_job_id, results_file,
@@ -1106,7 +1107,9 @@ module Krikri
         if status = AsyncJobs.read_status(jid)
           if AsyncJobs.finished?(status)
             print_async_outcome(exec_host.name, jid, async_job_failed?(status), no_log)
-            return async_status_wrapped_result(jid, status)
+            wrapped = async_status_wrapped_result(jid, status)
+            AsyncJobs.cleanup(jid)
+            return wrapped
           end
         end
         # ansible-playbook's async_status poll loop prints a POLL line for
@@ -1271,6 +1274,7 @@ module Krikri
         end
       end
 
+      config_json = AsyncJobs.mark_sidecar_config(config_json)
       no_log = resolve_task_no_log(task, vars)
       # Same transport-failure conversion execute_remote_plugin applies:
       # a host that dropped off the network before its async: task gets

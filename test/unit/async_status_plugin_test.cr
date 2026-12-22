@@ -168,6 +168,37 @@ describe "async_status plugin result shapes" do
     end
   end
 
+  it "cleans only krikri-marked job sidecars in cleanup mode, leaving seeded files alone" do
+    home = File.join(Dir.tempdir, "krikri-async-status-spec-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(async_dir(home))
+    begin
+      jid = "jseed.1"
+      File.write(status_path(home, jid), "{}")
+      File.write(config_path(home, jid), "cfg")
+      File.write(File.join(async_dir(home), "#{jid}.err"), "err")
+      File.write(File.join(async_dir(home), "#{jid}.run"), "run")
+      File.write(File.join(async_dir(home), "#{jid}.tmp"), "tmp")
+
+      PluginSpecHelper.run("async_status", {"jid" => jid, "mode" => "cleanup"}, env: {"HOME" => home})
+      File.exists?(status_path(home, jid)).must_equal(false)
+      File.exists?(config_path(home, jid)).must_equal(true)
+      File.exists?(File.join(async_dir(home), "#{jid}.err")).must_equal(true)
+
+      marked = "jseed.2"
+      File.write(status_path(home, marked), "{}")
+      File.write(config_path(home, marked), %({"__krikri_async_sidecar":true}))
+      File.write(File.join(async_dir(home), "#{marked}.err"), "err")
+      File.write(File.join(async_dir(home), "#{marked}.run"), "run")
+      PluginSpecHelper.run("async_status", {"jid" => marked, "mode" => "cleanup"}, env: {"HOME" => home})
+      File.exists?(status_path(home, marked)).must_equal(false)
+      File.exists?(config_path(home, marked)).must_equal(false)
+      File.exists?(File.join(async_dir(home), "#{marked}.err")).must_equal(false)
+      File.exists?(File.join(async_dir(home), "#{marked}.run")).must_equal(false)
+    ensure
+      FileUtils.rm_r(home)
+    end
+  end
+
   it "answers an empty jid with the still-running shape at the dir path" do
     result = PluginSpecHelper.run("async_status", {"jid" => ""})
 
@@ -286,7 +317,7 @@ describe "async_status plugin result shapes" do
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal(
       "Module result deserialization failed: No start of json char found")
-    result["module_stdout"].as_s.must_equal("\n[\"started\",\"finished\"]\n")
+    result["module_stdout"].as_s.must_equal("\n[\"started\", \"finished\"]\n")
     result["rc"].as_i.must_equal(0)
   end
 
@@ -354,5 +385,74 @@ describe "async_status plugin result shapes" do
     raw_item["failed"]?.must_be_nil
     raw_item["warnings"].as_a[0].as_s.must_match(/invalid item/)
     raw_item["warnings"].as_a[1].as_i.must_equal(123)
+  end
+
+  it "leaves a null rc unwarned and absent" do
+    result = seeded_case({"started" => true, "finished" => true, "rc" => nil}.to_json)
+    result["rc"]?.must_be_nil
+    result["warnings"]?.must_be_nil
+  end
+
+  it "parses rc strings with Python's int literal grammar and keeps wide ints" do
+    {"_1", "1__2", "1_", "1.0", "true"}.each do |bad|
+      result = seeded_case({"started" => true, "finished" => true, "rc" => bad}.to_json)
+      result["rc"]?.must_be_nil
+      result["warnings"].as_a[0].as_s.must_equal(
+        "Value for result key 'rc' of type str was replaced with None.")
+    end
+
+    ok = seeded_case({"started" => true, "finished" => true, "rc" => " 1_2 "}.to_json)
+    ok["rc"].as_i64.must_equal(12)
+    ok["warnings"].as_a[0].as_s.must_equal(
+      "Value for result key 'rc' of type str was converted to int.")
+
+    wide = seeded_case({"started" => true, "finished" => true, "rc" => "999999999999999999999999999999"}.to_json)
+    wide["failed"].as_bool.must_equal(true)
+    wide["warnings"].as_a[0].as_s.must_equal(
+      "Value for result key 'rc' of type str was converted to int.")
+    (Krikri.bigint_digits(wide["rc"]?) == "999999999999999999999999999999").must_equal(true)
+  end
+
+  it "parses Python json nonfinite values and wide integer literals" do
+    nan = seeded_case(%({"started": true, "finished": true, "rc": NaN}))
+    nan["finished"].as_bool.must_equal(true)
+    nan["rc"]?.must_be_nil
+    nan["failed"]?.must_be_nil
+    nan["warnings"].as_a.map(&.as_s).must_include(
+      "Value for result key 'rc' of type float was replaced with None.")
+
+    inf = seeded_case(%({"started": true, "finished": true, "x": Infinity}))
+    inf["finished"].as_bool.must_equal(true)
+    inf["x"].as_f.infinite?.must_equal(1)
+
+    wide = seeded_case(%({"started": true, "finished": true, "rc": 999999999999999999999999999999}))
+    wide["finished"].as_bool.must_equal(true)
+    wide["failed"].as_bool.must_equal(true)
+    wide["warnings"]?.must_be_nil
+    (Krikri.bigint_digits(wide["rc"]?) == "999999999999999999999999999999").must_equal(true)
+  end
+
+  it "keeps invalid deprecation raw items before the stringified tail and marks them raw" do
+    result = seeded_case({"deprecations" => [123, "str"]}.to_json)
+    warnings = result["warnings"].as_a
+    warnings[0].as_s.must_match(/invalid item: 'int' object has no attribute 'pop'/)
+    warnings[1].as_i64.must_equal(123)
+    warnings[2].as_s.must_match(/invalid item: 'str' object has no attribute 'pop'/)
+    warnings[3].as_s.must_equal("str")
+    warnings[4].as_s.must_equal("123")
+    warnings[5].as_s.must_equal("str")
+    result["_ansible_warning_raw_indices"].as_a.map(&.as_i64).must_equal([1_i64, 3_i64])
+  end
+
+  it "mirrors the in-place deprecation mutation in the replaced warning obj" do
+    result = seeded_case({"deprecations" => [{"msg" => "m", "collection_name" => "c1"}]}.to_json)
+    obj = result["_ansible_conversion_obj"].as_h
+    text = "Value for result key 'deprecations' of type list was replaced with None."
+    obj[text].to_json.must_equal(%([{"msg":"m"}]))
+
+    badmsg = seeded_case({"deprecations" => [{"msg" => 123, "collection_name" => "ansible.builtin"}]}.to_json)
+    obj2 = badmsg["_ansible_conversion_obj"].as_h
+    obj2[text].to_json.must_equal(
+      %([{"deprecator":{"__krikri_plugin_info__":{"resolved_name":"ansible.builtin","type":null}}}]))
   end
 end

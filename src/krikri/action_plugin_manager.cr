@@ -64,6 +64,7 @@ module Krikri
     # action plugin here is never refused: it runs real's normal action,
     # which supports async.
     def self.supports_async?(module_name : String) : Bool
+      return false if module_name.split(".").last == "async_status"
       plugin_class = ACTION_PLUGINS[module_name]?
       plugin_class.nil? || plugin_class.supports_async?
     end

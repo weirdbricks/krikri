@@ -1,4 +1,5 @@
 require "json"
+require "system/user"
 require "./ansible_config"
 require "./plugin_helpers/ansible_splitlines"
 # AsyncJobs#python_repr_string delegates the escaping to ResultDisplay, so
@@ -72,16 +73,29 @@ module Krikri
 
     # os.path.expanduser on the controller: "~" and "~/..." expand
     # against HOME (left literal when HOME is unset, as expanduser does
-    # with no pw_dir fallback in a bare environment), any other "~..."
-    # form stays literal - the remote expand_user the action plugin
-    # runs would resolve "~user" against the target's passwd entry, a
-    # lookup this engine cannot honestly mirror for a local path.
+    # with no pw_dir fallback in a bare environment); "~user" resolves
+    # through the passwd entry like the shell expand the action plugin
+    # runs on the target, staying literal when the user does not exist.
     def self.expand_home(path : String) : String
+      if expanded = expand_tilde_user(path)
+        return expanded
+      end
       home = ENV["HOME"]?
       return path if home.nil? || home.empty?
       return home if path == "~"
       return File.join(home, path.lchop("~/")) if path.starts_with?("~/")
       path
+    end
+
+    private def self.expand_tilde_user(path : String) : String?
+      return nil unless path.starts_with?('~') && path.size > 1 && path[1] != '/'
+      slash = path.index('/')
+      username = slash ? path[1...slash] : path[1..]
+      return nil if username.empty?
+      user = System::User.find_by?(name: username) rescue nil
+      return nil unless user
+      rest = slash ? path[(slash + 1)..] : ""
+      rest.empty? ? user.home_directory : File.join(user.home_directory, rest)
     end
 
     # Python's os.path.join(async_dir, jid): an absolute jid replaces
@@ -164,6 +178,30 @@ module Krikri
         io.write(data.to_json.to_slice)
       end
       File.rename(tmp, path)
+    end
+
+    SIDECAR_MARKER_KEY = "__krikri_async_sidecar"
+
+    # Marks the job config file written for a krikri-launched async job so
+    # async_status mode: cleanup can remove krikri's own sidecar files
+    # (config/err/run/tmp) while leaving any unrelated files a playbook
+    # seeded beside the status file, as real ansible's cleanup does.
+    def self.mark_sidecar_config(config_json : String) : String
+      return config_json if config_json.includes?(SIDECAR_MARKER_KEY)
+      trimmed = config_json.rstrip
+      return config_json unless trimmed.ends_with?('}')
+      body = trimmed[0...-1]
+      comma = body.strip == "{" ? "" : ","
+      "#{body}#{comma}\"#{SIDECAR_MARKER_KEY}\":true}"
+    end
+
+    # Whether *config_path* is one of krikri's marked async job configs.
+    def self.sidecar_config?(config_path : String) : Bool
+      return false unless File.file?(config_path)
+      parsed = JSON.parse(File.read(config_path))
+      parsed.as_h?.try(&.has_key?(SIDECAR_MARKER_KEY)) == true
+    rescue
+      false
     end
 
     # Config counterpart to write_status: the full module params the
@@ -250,11 +288,26 @@ module Krikri
       when Float64 then raw.to_s
       when String  then python_repr_string(raw)
       when Hash(String, JSON::Any)
+        if rendered = plugin_info_marker_repr(raw)
+          return rendered
+        end
         "{" + raw.map { |key, entry| "#{python_repr_string(key)}: #{python_repr(entry)}" }.join(", ") + "}"
       when Array(JSON::Any)
         "[" + raw.map { |entry| python_repr(entry) }.join(", ") + "]"
       else "None"
       end
+    end
+
+    private def self.plugin_info_marker_repr(raw : Hash(String, JSON::Any)) : String?
+      return nil unless raw.size == 1 && (marker = raw["__krikri_plugin_info__"]?)
+      info = marker.as_h? || return nil
+      resolved = info["resolved_name"]?
+      type_repr = if (type = info["type"]?) && !type.raw.nil?
+                    "PluginType.#{type.as_s? || type.to_s}"
+                  else
+                    "None"
+                  end
+      "PluginInfo(resolved_name=#{resolved ? python_repr(resolved) : "None"}, type=#{type_repr})"
     end
 
     # Python escapes control characters in repr, so a raw newline in a
@@ -461,10 +514,11 @@ module Krikri
     def self.cleanup(jid : String, base : String? = nil) : Bool
       removed = false
       status = lookup_path(jid, base)
+      sidecar_dir = base || dir
       sidecars = {} of String => Nil
       if valid_jid?(jid)
-        sidecars[File.join(dir, "#{jid}.config.json")] = nil
-        sidecars[File.join(dir, "#{jid}.err")] = nil
+        sidecars[File.join(sidecar_dir, "#{jid}.config.json")] = nil
+        sidecars[File.join(sidecar_dir, "#{jid}.err")] = nil
         sidecars["#{status}.run"] = nil
         sidecars["#{status}.tmp"] = nil
       end

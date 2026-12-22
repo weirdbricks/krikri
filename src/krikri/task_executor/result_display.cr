@@ -496,7 +496,7 @@ module Krikri
     # against 2.21.6, issue #2526: the remote_tmp fallback warning a
     # check-mode-skipped `command:` emitted under a become_user with no
     # creatable home still reached the console, and only then the skip).
-    def self.emit_result_warnings(result : JSON::Any, module_name : String? = nil) : Nil
+    def self.emit_result_warnings(result : JSON::Any, module_name : String? = nil) : Bool
       # The facts gatherer puts its interpreter-discovery note in the
       # result's `warnings` list bare, while the controller-side line for
       # the same note - printed from the sibling marker - carries the
@@ -504,6 +504,12 @@ module Krikri
       # (Display dedups the two per message), so the bare copy is skipped
       # here and the marker's fuller line is the one that prints.
       discovery_notes = result["_ansible_discovery_warning"]?.try(&.as_a?).try(&.compact_map(&.as_s?)) || [] of String
+      raw_indices = result["_ansible_warning_raw_indices"]?.try(&.as_a?)
+      # The marker indexes the MODULE's own warnings list, while the
+      # controller may have prepended its interpreter-discovery note to
+      # that list, so the position the marker names is counted over the
+      # entries that are not discovery notes (the ones skipped below).
+      visible_index = -1
       result["warnings"]?.try(&.as_a?).try &.each do |warning|
         # ansible-core 2.20's warnings wire form is a WarningSummary event
         # tree ({"event": {"msg": "hello"}, "__ansible_type": "WarningSummary"}),
@@ -516,6 +522,7 @@ module Krikri
           end
         end
         next if discovery_notes.any? { |note| note.starts_with?(text) }
+        visible_index += 1
         # A field-conversion warning (the async_status job-file
         # conversions) prints its full block: the one-line text, the
         # Origin line, the raw value and the help text, as ONE
@@ -541,12 +548,14 @@ module Krikri
         # whole warnings walk, so the stringified tail item after it
         # never prints (live-verified vs 2.21.6: the dispatch failure
         # warning is the last line, no [WARNING]: 123 follows).
-        unless warning.as_s? || warning.as_h?
-          emit_display_warning(callback_dispatch_failure_text(module_name, warning))
-          break
+        raw_captured = raw_indices.try(&.any? { |raw_index| raw_index.as_i64? == visible_index.to_i64 }) == true
+        unless !raw_captured && (warning.as_s? || warning.as_h?)
+          emit_display_warning(callback_dispatch_failure_text(module_name, warning, Krikri.result_failed_flag(result)))
+          return false
         end
         emit_display_warning(text)
       end
+      true
     end
 
     # The full display block for one field-conversion warning: the
@@ -555,37 +564,35 @@ module Krikri
     # multi-line message (one [WARNING] header, blank lines inside).
     private def self.conversion_block_text(line : String, obj : JSON::Any) : String
       key = line[/result key '([^']+)'/, 1]? || ""
-      type_name = line[/of type (.+?) was/, 1]? || ""
-      help = if line.includes?("was converted to bool.")
-               "bool"
-             elsif line.includes?("was converted to int.")
-               "int"
-             elsif line.includes?("was converted to list.")
-               "list"
+      help = case key
+             when "rc"                            then "int"
+             when "warnings", "deprecations"      then "list"
+             when "changed", "failed", "finished" then "bool"
              else
-               type_name
+               line[/was converted to ([^.]+)\./, 1]? || (line[/of type (.+?) was/, 1]? || "")
              end
       "#{line}\nOrigin: <unknown>\n\n#{conversion_obj_dump(obj)}\n\nValues for result key '#{key}' must be of type #{help}."
     end
 
     private def self.conversion_obj_dump(value : JSON::Any) : String
-      case raw = value.raw
-      when Int64, Float64                            then raw.to_s
-      when String                                    then raw
-      when Hash(String, JSON::Any), Array(JSON::Any) then python_repr(value)
-      when Bool                                      then raw ? "True" : "False"
-      else                                                "None"
-      end
+      text = case raw = value.raw
+             when Nil                                       then "None"
+             when String                                    then raw
+             when Hash(String, JSON::Any), Array(JSON::Any) then python_repr(value)
+             when Bool                                      then raw ? "True" : "False"
+             when Int64                                     then raw.to_s
+             when Float64                                   then Krikri::PyDump.py_float_str(raw)
+             else                                                value.to_s
+             end
+      shorten_event_source(text)
     end
 
     # The callback dispatch failure real prints when a warnings item
     # is not a WarningSummary (its .event read raises): the module
     # name is the task's, carried on the result by the display call.
-    private def self.callback_dispatch_failure_text(module_name : String?, item : JSON::Any) : String
-      # The callback name follows the verdict (on_ok vs on_failed) and
-      # the module is the task's own action name - hardcoding either
-      # here would misname every other module's leftover item.
-      "Callback dispatch 'v2_runner_on_ok' failed for plugin 'default': '#{AsyncJobs.type_name(item)}' object has no attribute 'event'"
+    private def self.callback_dispatch_failure_text(module_name : String?, item : JSON::Any, failed : Bool = false) : String
+      callback = failed ? "v2_runner_on_failed" : "v2_runner_on_ok"
+      "Callback dispatch '#{callback}' failed for plugin 'default': '#{AsyncJobs.type_name(item)}' object has no attribute 'event'"
     end
 
     # A loop_control.label that cannot template: ansible-core 2.21's
@@ -1722,7 +1729,9 @@ module Krikri
           emit_display_warning(warning.as_s? || warning.to_s)
         end
       end
-      emit_result_warnings(result, module_name)
+      unless emit_result_warnings(result, module_name)
+        return
+      end
       if (top = result.as_h?) && top.has_key?("_ansible_discovery_warning")
         result = JSON::Any.new(top.reject("_ansible_discovery_warning"))
       end
@@ -2702,6 +2711,9 @@ module Krikri
           # non-following placeholder link stops the collapse from folding
           # the wrapper and its cause into one "... failed: <cause>" line.
           leaf = ErrorBlock::Node.new(cause_text)
+          if (cause_help = result["_ansible_error_cause_help"]?.try(&.as_s?)) && !cause_help.empty?
+            leaf.help_text = cause_help
+          end
           # A cause raised with the offending VALUE as its obj carries that
           # value's Origin block (a bound method's repr under a position-less
           # `Origin: <unknown>`, issue #2806); the block prints it under the
@@ -2767,6 +2779,18 @@ module Krikri
                   end
                 end
         ErrorBlock.emit(root.with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
+        return
+      end
+      # A non-string stdout/stderr with no *_lines companion dies in the
+      # controller's own splitlines derivation (UnifiedTaskResult.
+      # as_result_dict's txt.splitlines()) - an action-level exception whose
+      # block is the single collapsed "Task failed: '<type>' object has no
+      # attribute 'splitlines'" segment at the task's Origin.
+      if msg =~ /\A(?:Task failed: )?'[^']+' object has no attribute 'splitlines'\z/
+        inner = msg.sub(/\ATask failed: /, "")
+        ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
+          .with_chain(ErrorBlock::DIRECT_CAUSE, true,
+            ErrorBlock::Node.new(inner)))
         return
       end
       # An uncaught exception from a raw-run Python module (py_module's crash
@@ -5272,6 +5296,9 @@ module Krikri
     def self.python_repr(value : JSON::Any) : String
       case raw = value.raw
       when Hash(String, JSON::Any)
+        if rendered = plugin_info_marker_repr(raw)
+          return rendered
+        end
         # A marked key is a Python scalar the string-keyed model had to
         # encode - repr prints it bare (1, True, None), not quoted
         # (issues #2770, #2801).
@@ -5295,6 +5322,18 @@ module Krikri
       else
         python_repr_string(raw.as(String))
       end
+    end
+
+    private def self.plugin_info_marker_repr(raw : Hash(String, JSON::Any)) : String?
+      return nil unless raw.size == 1 && (marker = raw["__krikri_plugin_info__"]?)
+      info = marker.as_h? || return nil
+      resolved = info["resolved_name"]?
+      type_repr = if (type = info["type"]?) && !type.raw.nil?
+                    "PluginType.#{type.as_s? || type.to_s}"
+                  else
+                    "None"
+                  end
+      "PluginInfo(resolved_name=#{resolved ? python_repr(resolved) : "None"}, type=#{type_repr})"
     end
 
     # textwrap.shorten(value, width=120): Ansible's truncation for every

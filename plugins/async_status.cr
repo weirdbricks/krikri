@@ -3,6 +3,8 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/async_jobs"
+require "../src/krikri/bigint_json"
+require "../src/krikri/py_dump"
 
 module Krikri
   # async_status plugin - checks on a background job started by a task
@@ -82,7 +84,7 @@ module Krikri
       # async_status.py unlinks the joined path with no error handling,
       # so a directory jid dies with the OS error verbatim (real:
       # "[Errno 21] Is a directory: '<path>'") over the seeded base.
-      if File.directory?(path)
+      if File.directory?(path) && !File.symlink?(path)
         return module_crash("[Errno 21] Is a directory: '#{path}'", jid, path, true)
       end
       # The same unguarded os.unlink runs AFTER the module's
@@ -103,7 +105,11 @@ module Krikri
       rescue File::AccessDeniedError
         return module_crash("[Errno 13] Permission denied: '#{path}'", jid, path, true)
       end
-      AsyncJobs.cleanup(jid, base)
+      if AsyncJobs.valid_jid?(jid) &&
+         (AsyncJobs.sidecar_config?(AsyncJobs.config_path(jid)) ||
+         AsyncJobs.sidecar_config?(File.join(File.dirname(path), "#{jid}.config.json")))
+        AsyncJobs.cleanup(jid, base)
+      end
       result = PluginResult.new(changed: false, failed: false)
       base_dict(jid, path, true).each { |key, value| result.extra[key] = value }
       result.key_order = base_order(true) + %w[failed changed]
@@ -135,7 +141,7 @@ module Krikri
       # started true / finished false, the controller backfilling
       # failed/changed false (live-verified vs 2.21.6).
       data = begin
-        JSON.parse(raw_text)
+        Krikri::BigJson.parse(raw_text)
       rescue
         nil
       end
@@ -151,10 +157,11 @@ module Krikri
       # rest dies at deserialization, whose result carries the printed
       # text as module_stdout (below). A dict is the normal path.
       unless data.as_h?
-        unless AsyncJobs.module_stdout_unparsable?(raw_text)
+        printed = Krikri::PyDump.json(data)
+        unless AsyncJobs.module_stdout_unparsable?(printed)
           return module_crash(AsyncJobs.crash_detail(data), jid, path, false)
         end
-        return deserialization_result(jid, path, raw_text)
+        return deserialization_result(jid, path, printed)
       end
 
       file = data.as_h
@@ -204,7 +211,29 @@ module Krikri
 
       converted = convert_fields(file, merged)
       result = build_result(file, merged, converted)
+      result.extra.transform_values! { |value| encode_nonfinite_json(value) }
       result
+    end
+
+    private def encode_nonfinite_json(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when Float64
+        if raw.nan?
+          JSON::Any.new("#{Krikri::NONFINITE_FLOAT_PREFIX}NaN")
+        elsif raw.infinite? == 1
+          JSON::Any.new("#{Krikri::NONFINITE_FLOAT_PREFIX}Infinity")
+        elsif raw.infinite? == -1
+          JSON::Any.new("#{Krikri::NONFINITE_FLOAT_PREFIX}-Infinity")
+        else
+          value
+        end
+      when Array(JSON::Any)
+        JSON::Any.new(raw.map { |item| encode_nonfinite_json(item) })
+      when Hash(String, JSON::Any)
+        JSON::Any.new(raw.transform_values { |item| encode_nonfinite_json(item) })
+      else
+        value
+      end
     end
 
     # The controller's field conversion over the merged dict
@@ -218,10 +247,12 @@ module Krikri
     # warnings list while its full block prints to stderr via the
     # converted entries the executor emits. Returns the converted
     # verdicts the wire result must carry.
-    private def convert_fields(file : Hash(String, JSON::Any), merged : Hash(String, JSON::Any)) : NamedTuple(changed: Bool, failed: Bool, rc_native: JSON::Any?, warnings: Array(JSON::Any), deprecations: Array(JSON::Any), conversion_obj: Hash(String, JSON::Any)) # ameba:disable Metrics/CyclomaticComplexity
+    private def convert_fields(file : Hash(String, JSON::Any), merged : Hash(String, JSON::Any)) : NamedTuple(changed: Bool, failed: Bool, rc_native: JSON::Any?, warnings: Array(JSON::Any), deprecations: Array(JSON::Any), conversion_obj: Hash(String, JSON::Any), raw_warning_indices: Array(Int32)) # ameba:disable Metrics/CyclomaticComplexity
       warnings = [] of JSON::Any
       deprecations = [] of JSON::Any
       conversion_obj = Hash(String, JSON::Any).new
+      raw_warning_indices = [] of Int32
+      tail_strings = [] of String
 
       merged.each do |key, value|
         case key
@@ -251,7 +282,9 @@ module Krikri
             merged[key] = JSON::Any.new(AsyncJobs.python_truthy?(value))
           end
         when "rc"
-          if (converted_rc = convert_rc(value))
+          if value.raw.nil?
+            merged[key] = JSON::Any.new(nil)
+          elsif (converted_rc = convert_rc(value))
             warnings << JSON::Any.new(converted_rc[0])
             conversion_obj[converted_rc[0]] = value
             merged[key] = converted_rc[1]
@@ -259,9 +292,11 @@ module Krikri
         when "warnings"
           convert_warnings_field(value, warnings, conversion_obj)
         when "deprecations"
-          convert_deprecations_field(value, warnings, deprecations, conversion_obj)
+          convert_deprecations_field(value, warnings, deprecations, conversion_obj, raw_warning_indices, tail_strings)
         end
       end
+
+      tail_strings.each { |text| warnings << JSON::Any.new(text) }
 
       # The verdicts the registered result exports: changed/failed are
       # the converted bools (a null failed is NO verdict, so rc --
@@ -278,7 +313,8 @@ module Krikri
 
       rc_native = merged["rc"]? if file.has_key?("rc")
       {changed: changed_bool, failed: failed_bool, rc_native: rc_native,
-       warnings: warnings, deprecations: deprecations, conversion_obj: conversion_obj}
+       warnings: warnings, deprecations: deprecations, conversion_obj: conversion_obj,
+       raw_warning_indices: raw_warning_indices}
     end
 
     # int(value) the way convert_field runs it: a bool rides verbatim
@@ -291,10 +327,16 @@ module Krikri
       when Bool, Int64
         nil
       when Float64
-        {conversion_warning("rc", value, "int"), JSON::Any.new(raw.to_i64)}
+        if raw.nan? || raw.infinite?
+          {conversion_warning_replaced("rc", value), JSON::Any.new(nil)}
+        else
+          {conversion_warning("rc", value, "int"), JSON::Any.new(raw.to_i64)}
+        end
       when String
-        if (parsed = python_int_literal(raw))
-          {conversion_warning("rc", value, "int"), JSON::Any.new(parsed)}
+        if Krikri.bigint_digits(raw)
+          nil
+        elsif (parsed = python_int_literal(raw))
+          {conversion_warning("rc", value, "int"), parsed}
         else
           {conversion_warning_replaced("rc", value), JSON::Any.new(nil)}
         end
@@ -304,13 +346,27 @@ module Krikri
     end
 
     # Python int(str): optional surrounding whitespace, sign, digits
-    # (underscores between digits allowed), nothing else.
-    private def python_int_literal(text : String) : Int64?
+    # with underscores allowed only between digits, nothing else.
+    private def python_int_literal(text : String) : JSON::Any?
       stripped = text.strip
       return nil if stripped.empty?
-      body = stripped.gsub("_", "")
-      return nil unless body =~ /\A[+-]?\d+\z/
-      body.to_i64?
+      body = stripped
+      sign = ""
+      if body.starts_with?('+') || body.starts_with?('-')
+        sign = body[0] == '-' ? "-" : ""
+        body = body[1..]
+      end
+      return nil unless body =~ /\A[0-9](?:_?[0-9])*\z/
+      digits = body.gsub("_", "")
+      digits = digits.sub(/\A0+/, "")
+      digits = "0" if digits.empty?
+      return JSON::Any.new(0_i64) if digits == "0"
+      signed = sign == "-" ? "-#{digits}" : digits
+      if parsed = signed.to_i64?
+        JSON::Any.new(parsed)
+      else
+        JSON::Any.new(Krikri.bigint_sentinel(signed))
+      end
     end
 
     # Whether a converted rc fails the task: the property compares
@@ -349,30 +405,102 @@ module Krikri
     # _convert_deprecations + convert_field: valid items become the
     # deprecation shape and print as deprecation blocks; a non-dict
     # item warns ('<type>' object has no attribute 'pop') and its raw
-    # value is captured into the warnings list (stringified too, the
-    # callback's rendering of the leftover); a dict item that fails
+    # value is captured into the warnings list; a dict item that fails
     # conversion warns, then dies hashing in the capture - the whole
     # field is replaced with None (warning) while the valid siblings
     # captured before it still export. The walk stops at the replaced
     # item, exactly where the capture raised.
-    private def convert_deprecations_field(value : JSON::Any, warnings : Array(JSON::Any), deprecations : Array(JSON::Any), conversion_obj : Hash(String, JSON::Any)) : Nil
+    private def convert_deprecations_field(value : JSON::Any, warnings : Array(JSON::Any), deprecations : Array(JSON::Any), conversion_obj : Hash(String, JSON::Any), raw_warning_indices : Array(Int32), tail_strings : Array(String)) : Nil # ameba:disable Metrics/CyclomaticComplexity
       if (list = value.as_a?)
-        list.each do |item|
-          entry, warning, raw_item = deprecation_entry(item)
-          warnings << JSON::Any.new(warning) if warning
-          if raw_item
-            warnings << item
-            warnings << JSON::Any.new(AsyncJobs.python_str(item))
+        mutated_items = list.map { |item| clone_json(item) }
+        seen_captured = Set(String).new
+        list.each_with_index do |item, idx|
+          work_any = mutated_items[idx]
+          work_hash = work_any.as_h?
+          unless work_hash
+            warnings << JSON::Any.new("Task result `deprecations` contained an invalid item: '#{AsyncJobs.type_name(item)}' object has no attribute 'pop'")
+            if item.raw.is_a?(Array(JSON::Any))
+              replaced = conversion_warning_replaced("deprecations", JSON::Any.new(mutated_items))
+              warnings << JSON::Any.new(replaced)
+              conversion_obj[replaced] = JSON::Any.new(mutated_items)
+              return
+            end
+            key = "#{AsyncJobs.type_name(item)}:#{AsyncJobs.python_repr(item)}"
+            if seen_captured.add?(key)
+              raw_warning_indices << warnings.size
+              warnings << item
+              tail_strings << AsyncJobs.python_str(item)
+            end
+            next
           end
-          case entry
-          when JSON::Any
-            deprecations << entry
-          when :unhashable
-            text = conversion_warning_replaced("deprecations", value)
-            warnings << JSON::Any.new(text)
-            conversion_obj[text] = value
-            break
+
+          collection_present = work_hash.has_key?("collection_name")
+          collection_val : JSON::Any? = nil
+          if collection_present
+            collection_val = work_hash.delete("collection_name")
           end
+          detail : String? = nil
+          entry_collection = JSON::Any.new(nil)
+          entry_deprecator = JSON::Any.new(nil)
+          if collection_present && (cv = collection_val)
+            if !AsyncJobs.python_truthy?(cv)
+              work_hash["deprecator"] = JSON::Any.new(nil)
+            elsif !cv.raw.is_a?(String)
+              detail = "collection_name must be <class 'str'> instead of <class '#{AsyncJobs.type_name(cv)}'>"
+            elsif (cs = cv.as_s)
+              unless cs.split('.').size == 2 && cs.split('.').all? { |part| part =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/ }
+                detail = "collection_name must consist of two non-keyword identifiers separated by '.'"
+              else
+                entry_collection = JSON::Any.new(cs)
+                entry_deprecator = JSON.parse({"resolved_name" => cs, "type" => nil}.to_json)
+                work_hash["deprecator"] = JSON::Any.new({PLUGIN_INFO_MARKER => entry_deprecator})
+              end
+            end
+          end
+
+          if detail.nil?
+            if work_hash.has_key?("msg")
+              msg_val = work_hash["msg"]
+              work_hash.delete("msg")
+              if !msg_val.raw.is_a?(String)
+                detail = "Event.msg must be <class 'str'> instead of <class '#{AsyncJobs.type_name(msg_val)}'>"
+              elsif (version = work_hash["version"]?) && !version.raw.nil? && !version.raw.is_a?(String)
+                detail = "DeprecationSummary.version must be <class 'str'> or <class 'NoneType'> instead of <class '#{AsyncJobs.type_name(version)}'>"
+              elsif (date = work_hash["date"]?) && !date.raw.nil? && !date.raw.is_a?(String)
+                detail = "DeprecationSummary.date must be <class 'str'> or <class 'NoneType'> instead of <class '#{AsyncJobs.type_name(date)}'>"
+              elsif (deprecator = work_hash["deprecator"]?) && !deprecator.raw.nil? && !plugin_info_marker?(deprecator) && !deprecator_from_collection?(deprecator)
+                detail = "DeprecationSummary.deprecator must be <class 'NoneType'> or <class 'ansible.module_utils._internal._messages.PluginInfo'> instead of <class '#{AsyncJobs.type_name(deprecator)}'>"
+              elsif !(extra = work_hash.keys - %w[date version deprecator]).empty?
+                detail = "DeprecationSummary.__init__() got an unexpected keyword argument '#{extra.first}'"
+              end
+            else
+              detail = "'msg'"
+            end
+          end
+
+          if detail
+            warnings << JSON::Any.new("Task result `deprecations` contained an invalid item: #{detail}")
+            replaced = conversion_warning_replaced("deprecations", JSON::Any.new(mutated_items))
+            warnings << JSON::Any.new(replaced)
+            conversion_obj[replaced] = JSON::Any.new(mutated_items)
+            return
+          end
+
+          msg_val = item.as_h["msg"]
+          entry = Hash(String, JSON::Any).new
+          entry["msg"] = msg_val
+          entry["collection_name"] = entry_collection
+          if (d = work_hash["date"]?) && !d.raw.nil?
+            entry["date"] = d
+          else
+            entry["version"] = work_hash["version"]? || JSON::Any.new(nil)
+          end
+          if collection_present
+            entry["deprecator"] = entry_deprecator
+          else
+            entry["deprecator"] = work_hash["deprecator"]? || JSON::Any.new(nil)
+          end
+          deprecations << JSON::Any.new(entry)
         end
       elsif !value.raw.nil?
         if AsyncJobs.python_truthy?(value)
@@ -383,6 +511,29 @@ module Krikri
         conversion_obj[text] = value
       end
       nil
+    end
+
+    # The Python repr marker a mutated deprecation dict carries in place
+    # of the PluginInfo object _convert_deprecations's collection_name
+    # update inserts (renders in the conversion warning's obj dump).
+    PLUGIN_INFO_MARKER = "__krikri_plugin_info__"
+
+    private def plugin_info_marker?(value : JSON::Any) : Bool
+      return false unless (hash = value.as_h?)
+      hash.size == 1 && hash.has_key?(PLUGIN_INFO_MARKER)
+    end
+
+    private def clone_json(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when Array(JSON::Any)
+        JSON::Any.new(raw.map { |item| clone_json(item) })
+      when Hash(String, JSON::Any)
+        cloned = Hash(String, JSON::Any).new
+        raw.each { |key, item| cloned[key] = clone_json(item) }
+        JSON::Any.new(cloned)
+      else
+        value
+      end
     end
 
     # The one-line conversion warning text (the registered form).
@@ -416,8 +567,9 @@ module Krikri
       result.extra["module_stderr"] = JSON::Any.new("")
       result.extra["rc"] = JSON::Any.new(0)
       result.extra["_ansible_action_level"] = JSON::Any.new(true)
-      result.extra["_ansible_error_detail"] = JSON::Any.new("Action failed: Module result deserialization failed: No start of json char found")
-      result.extra["_ansible_error_cause"] = JSON::Any.new("Module result deserialization failed: No start of json char found See stdout/stderr for the returned output.")
+      result.extra["_ansible_error_detail"] = JSON::Any.new("Action failed.")
+      result.extra["_ansible_error_cause"] = JSON::Any.new("Module result deserialization failed: No start of json char found")
+      result.extra["_ansible_error_cause_help"] = JSON::Any.new("See stdout/stderr for the returned output.")
       result.key_order = base_order(false) + %w[failed msg module_stdout module_stderr rc changed]
       result
     end
@@ -428,8 +580,9 @@ module Krikri
     # task-result rebuild does it (a failed result with no truthy
     # msg - absent, null, empty, 0, False - gets
     # "Task failed: Module failed: Unknown error." appended after
-    # changed in the registered shape; a truthy non-string msg rides
-    # native), and a successful `changed` omitted from the wire when
+    # changed in the registered shape; a truthy non-string msg gets
+    # Python's str() of it in the error block while riding native in the
+    # result), and a successful `changed` omitted from the wire when
     # the file never carried it (the controller backfills false at
     # register). A FAILED result carries changed:false in the wire
     # itself because UnifiedTaskResult exports it to the callback dump
@@ -437,7 +590,7 @@ module Krikri
     # The is_module chain rides as the plain detail marker: real's
     # action result is rebuilt is_module=True once it failed, so its
     # block reads Module failed (live-verified vs 2.21.6).
-    private def build_result(file : Hash(String, JSON::Any), merged : Hash(String, JSON::Any), converted : NamedTuple(changed: Bool, failed: Bool, rc_native: JSON::Any?, warnings: Array(JSON::Any), deprecations: Array(JSON::Any), conversion_obj: Hash(String, JSON::Any))) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+    private def build_result(file : Hash(String, JSON::Any), merged : Hash(String, JSON::Any), converted : NamedTuple(changed: Bool, failed: Bool, rc_native: JSON::Any?, warnings: Array(JSON::Any), deprecations: Array(JSON::Any), conversion_obj: Hash(String, JSON::Any), raw_warning_indices: Array(Int32))) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       file_msg = file["msg"]?
       msg_str = file_msg.try(&.as_s?)
       failed = converted[:failed]
@@ -479,6 +632,10 @@ module Krikri
       end
       unless converted[:warnings].empty?
         result.extra["warnings"] = JSON::Any.new(converted[:warnings])
+        unless converted[:raw_warning_indices].empty?
+          result.extra["_ansible_warning_raw_indices"] =
+            JSON::Any.new(converted[:raw_warning_indices].map { |index| JSON::Any.new(index.to_i64) })
+        end
       end
       unless converted[:conversion_obj].empty?
         result.extra["_ansible_conversion_obj"] = JSON::Any.new(converted[:conversion_obj])
@@ -503,113 +660,70 @@ module Krikri
       end
       result.key_order = order
       if failed
-        result.extra["_ansible_error_detail_plain"] =
-          JSON::Any.new(msg_str && !msg_str.empty? ? msg_str : "Unknown error.")
+        detail_plain = if file_msg && AsyncJobs.python_truthy?(file_msg)
+                         msg_str || AsyncJobs.python_str(file_msg)
+                       else
+                         "Unknown error."
+                       end
+        result.extra["_ansible_error_detail_plain"] = JSON::Any.new(detail_plain)
       end
       result
     end
 
     # The callback's one-line rendering of a converted deprecation
-    # entry: "<msg>. This feature will be removed ..." with the
-    # version/date/collection fragments real's format adds (the
-    # deprecator-derived ones only - a bare version/date with no
-    # collection still reads "in the future").
-    private def deprecation_display_text(entry : JSON::Any) : String
+    # entry: get_deprecation_message_with_plugin_info + join_sentences.
+    private def deprecation_display_text(entry : JSON::Any) : String # ameba:disable Metrics/CyclomaticComplexity
       msg = entry["msg"]?.try(&.as_s?) || ""
-      collection = entry["collection_name"]?.try(&.as_s?)
+      collection_name = entry["collection_name"]?.try(&.as_s?)
       version = entry["version"]?.try(&.as_s?)
       date = entry["date"]?.try(&.as_s?)
-      base = msg.sub(/\.+\z/, "")
-      removal = if collection == "ansible.builtin"
-                  if date
-                    "This feature will be removed from the ansible-core API in a release after #{date}."
-                  elsif version
-                    "This feature will be removed from the ansible-core API version #{version}."
-                  else
-                    "This feature will be removed from the ansible-core API in a future release."
-                  end
-                elsif collection
-                  if date
-                    "This feature will be removed from collection '#{collection}' in a release after #{date}."
-                  elsif version
-                    "This feature will be removed from collection '#{collection}' version #{version}."
-                  else
-                    "This feature will be removed from collection '#{collection}' in a future release."
-                  end
-                else
-                  "This feature will be removed in the future."
-                end
-      "#{base}. #{removal}"
+      resolved : String? = collection_name
+      plugin_fragment = ""
+      collection : String? = nil
+      if (deprecator = entry["deprecator"]?) && (dh = deprecator.as_h?)
+        resolved = dh["resolved_name"]?.try(&.as_s?) || resolved
+        deprecator_type = dh["type"]?
+        if deprecator_type && !deprecator_type.raw.nil? && (res = resolved)
+          type_raw = deprecator_type.as_s? || deprecator_type.to_s
+          plugin_type_name = type_raw.downcase == "module" ? "module" : "#{type_raw.downcase} plugin"
+          parts = res.split('.')
+          plugin_name = parts.last
+          plugin_fragment = res == "ansible.builtin" ? "the #{plugin_type_name} API" : "#{plugin_type_name} #{AsyncJobs.python_repr_string(plugin_name)}"
+          collection = res == "ansible.builtin" ? "ansible.builtin" : (parts.size > 2 ? parts[0, 2].join('.') : nil)
+        else
+          collection = resolved
+        end
+      end
+      plugin_fragment += " in" if collection && !plugin_fragment.empty?
+      collection_fragment = if collection == "ansible.builtin"
+                              "ansible-core"
+                            elsif collection
+                              "collection '#{collection}'"
+                            else
+                              ""
+                            end
+      when_fragment = if collection.nil?
+                        "in the future"
+                      elsif date
+                        "in a release after #{date}"
+                      elsif version
+                        "version #{version}"
+                      else
+                        "in a future release"
+                      end
+      from_fragment = (plugin_fragment.empty? && collection_fragment.empty?) ? "" : "from"
+      deprecation_msg = ["This feature will be removed", from_fragment, plugin_fragment, collection_fragment, when_fragment].reject(&.empty?).join(" ") + "."
+      join_sentences(msg, deprecation_msg)
     end
 
-    # One deprecations item converted the way real's
-    # _convert_deprecations rebuilds it: the item's collection_name
-    # is popped and re-derived as a PluginInfo deprecator, msg is
-    # popped into the Event, and the remaining keys must be valid
-    # DeprecationSummary fields (date/version, both str-or-null) or
-    # the constructor rejects the item. Returns the converted entry
-    # (or :unhashable when the capture would die hashing the raw
-    # dict), the exact invalid-item warning text, and whether the
-    # raw item also rides the warnings list (the non-dict leftover).
-    private def deprecation_entry(item : JSON::Any) : {JSON::Any | Symbol | Nil, String?, Bool} # ameba:disable Metrics/CyclomaticComplexity
-      hash = item.as_h?
-      unless hash
-        return {nil, "Task result `deprecations` contained an invalid item: '#{AsyncJobs.type_name(item)}' object has no attribute 'pop'", true}
-      end
-      work = hash.dup
-      collection_val = work.delete("collection_name")
-      if collection_val
-        unless collection_val.raw.is_a?(String) || collection_val.raw.nil?
-          return {:unhashable, "Task result `deprecations` contained an invalid item: collection_name must be <class 'str'> instead of <class '#{AsyncJobs.type_name(collection_val)}'>", false}
-        end
-        if (cs = collection_val.as_s?)
-          unless cs.split('.').size == 2 && cs.split('.').all? { |part| part =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/ }
-            return {:unhashable, "Task result `deprecations` contained an invalid item: collection_name must consist of two non-keyword identifiers separated by '.'", false}
-          end
-        end
-        work["deprecator"] = deprecator_from_collection(collection_val)
-      end
-      msg_val = work.delete("msg")
-      unless msg_val
-        return {:unhashable, "Task result `deprecations` contained an invalid item: 'msg'", false}
-      end
-      unless msg_val.raw.is_a?(String)
-        return {:unhashable, "Task result `deprecations` contained an invalid item: Event.msg must be <class 'str'> instead of <class '#{AsyncJobs.type_name(msg_val)}'>", false}
-      end
-      if (version = work["version"]?) && !version.raw.nil? && !version.raw.is_a?(String)
-        return {:unhashable, "Task result `deprecations` contained an invalid item: DeprecationSummary.version must be <class 'str'> or <class 'NoneType'> instead of <class '#{AsyncJobs.type_name(version)}'>", false}
-      end
-      if (date = work["date"]?) && !date.raw.nil? && !date.raw.is_a?(String)
-        return {:unhashable, "Task result `deprecations` contained an invalid item: DeprecationSummary.date must be <class 'str'> or <class 'NoneType'> instead of <class '#{AsyncJobs.type_name(date)}'>", false}
-      end
-      if (deprecator = work["deprecator"]?) && !deprecator.raw.nil? && !deprecator_from_collection?(deprecator)
-        return {:unhashable, "Task result `deprecations` contained an invalid item: DeprecationSummary.deprecator must be <class 'NoneType'> or <class 'ansible.module_utils._internal._messages.PluginInfo'> instead of <class '#{AsyncJobs.type_name(deprecator)}'>", false}
-      end
-      extra = work.keys - %w[date version deprecator]
-      unless extra.empty?
-        return {:unhashable, "Task result `deprecations` contained an invalid item: DeprecationSummary.__init__() got an unexpected keyword argument '#{extra.first}'", false}
-      end
-      entry = Hash(String, JSON::Any).new
-      entry["msg"] = msg_val
-      entry["collection_name"] = collection_val || JSON::Any.new(nil)
-      if work.has_key?("date") && !work["date"].raw.nil?
-        entry["date"] = work["date"]
-      else
-        entry["version"] = work["version"]? || JSON::Any.new(nil)
-      end
-      entry["deprecator"] = work["deprecator"]? || JSON::Any.new(nil)
-      {JSON::Any.new(entry), nil, false}
-    end
-
-    # deprecator_from_collection_name: a string collection becomes
-    # the PluginInfo {resolved_name, type: null}; anything else is
-    # left for the constructor's own type check to reject.
-    private def deprecator_from_collection(collection : JSON::Any) : JSON::Any
-      if (cs = collection.as_s?)
-        JSON.parse({"resolved_name" => cs, "type" => nil}.to_json)
-      else
-        collection
-      end
+    private def join_sentences(first : String, second : String) : String
+      a = first.strip
+      b = second.strip
+      a += "." if !a.empty? && !{'!', '?', '.'}.includes?(a[-1])
+      b += "." if !b.empty? && !{'!', '?', '.'}.includes?(b[-1])
+      return a if a.empty?
+      return b if b.empty?
+      "#{a} #{b}"
     end
 
     private def deprecator_from_collection?(value : JSON::Any) : Bool
