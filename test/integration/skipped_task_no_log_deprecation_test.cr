@@ -62,4 +62,34 @@ describe "when:-skipped task still templates no_log (deprecation side effect)" d
     output.must_include("[DEPRECATION WARNING]: The `bool` filter coerced invalid value '' (str) to False.")
     output.must_include("skipping: [localhost]")
   end
+
+  it "does not emit a None deprecation when a skipped task's no_log reads a defined bool var" do
+    # issue #3220: ivansible.srv_dante's skipped ufw task carries a no_log
+    # reading the role default hide_secrets (true). The skip callback-export
+    # probe re-rendered that template against the minimal fallback vars, where
+    # hide_secrets was absent, and evaluated bool(None) with a deprecation.
+    status, output = run_playbook(<<-YAML)
+      - name: repro
+        hosts: localhost
+        gather_facts: false
+        vars:
+          hide_secrets: true
+        tasks:
+          - name: skipped task with defined bool no_log var
+            ansible.builtin.debug:
+              msg: "hello"
+            no_log: "{{ hide_secrets |bool }}"
+            when: false
+          - block:
+              - name: block child with defined bool no_log var
+                ansible.builtin.debug:
+                  msg: "hello"
+                no_log: "{{ hide_secrets |bool }}"
+            when: false
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("skipping: [localhost]")
+    output.includes?("bool` filter coerced").must_equal(false)
+  end
 end

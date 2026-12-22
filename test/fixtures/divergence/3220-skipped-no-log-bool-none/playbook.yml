@@ -1,0 +1,25 @@
+# Issue #3220: ivansible.srv_dante's skipped ufw task carries
+# no_log: "{{ hide_secrets |bool }}" with hide_secrets true. Real ansible
+# templates it with the host's real vars (bool(True), no warning); krikri's
+# skip callback-export probe re-rendered it against the minimal fallback vars
+# and emitted the bool filter's invalid-value deprecation for None (NoneType).
+- name: repro
+  hosts: localhost
+  gather_facts: false
+  vars:
+    hide_secrets: true
+    dante_port: 1080
+    dante_direct: true
+    lin_firewall: ferm
+  tasks:
+    - name: open/block dante port in ufw
+      ansible.builtin.ufw:
+        port: "{{ dante_port |string }}"
+        rule: "{{ dante_direct |bool |ternary('allow','deny') }}"
+      no_log: "{{ hide_secrets |bool }}"
+      when: lin_firewall == 'ufw'
+
+    - name: open/block dante port in ferm
+      ansible.builtin.fail:
+        msg: "Config file '/etc/ferm/ports.ext' does not exist!"
+      when: lin_firewall == 'ferm'
