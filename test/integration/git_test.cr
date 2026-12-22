@@ -630,6 +630,49 @@ describe "git plugin param coverage" do
     logged.must_include("-o IdentitiesOnly=yes")
   end
 
+  it "passes BatchMode=yes to ssh even when no ssh option is given" do
+    dest = tmp_path("git-ssh-default-dest")
+    `rm -rf #{dest}`
+    shim_dir = tmp_path("ssh-shim-default-dir")
+    Dir.mkdir_p(shim_dir)
+    log = tmp_path("ssh-shim-default.log")
+    File.delete(log) if File.exists?(log)
+    write_exec_shim(File.join(shim_dir, "ssh"), log)
+    env = %({"PATH": "#{shim_dir}:#{ENV["PATH"]}"})
+
+    result = PluginSpecHelper.run("git", {
+      "repo"         => "ssh://git@example.com/example/example.git",
+      "dest"         => dest,
+      "_environment" => env,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    File.read(log).must_include("-o BatchMode=yes")
+  end
+
+  it "builds the default GIT_SSH_COMMAND from GIT_SSH_COMMAND and GIT_SSH_OPTS" do
+    dest = tmp_path("git-ssh-env-dest")
+    `rm -rf #{dest}`
+    shim_dir = tmp_path("ssh-shim-env-dir")
+    Dir.mkdir_p(shim_dir)
+    log = tmp_path("ssh-shim-env.log")
+    File.delete(log) if File.exists?(log)
+    write_exec_shim(File.join(shim_dir, "ssh"), log)
+    env = %({"PATH": "#{shim_dir}:#{ENV["PATH"]}", "GIT_SSH_COMMAND": "ssh -o Port=2022", "GIT_SSH_OPTS": "-o User=git"})
+
+    result = PluginSpecHelper.run("git", {
+      "repo"         => "ssh://git@example.com/example/example.git",
+      "dest"         => dest,
+      "_environment" => env,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    logged = File.read(log)
+    logged.must_include("-o Port=2022")
+    logged.must_include("-o User=git")
+    logged.must_include("-o BatchMode=yes")
+  end
+
   it "adds StrictHostKeyChecking=accept-new for accept_newhostkey:" do
     repo = tmp_path("git-fixture-ssh-newkey")
     build_fixture_repo(repo)
