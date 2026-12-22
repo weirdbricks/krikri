@@ -1711,16 +1711,19 @@ module Krikri
         display_diff(result["diff"])
       end
 
-      emit_result_warnings(result, module_name)
       # The facts gatherer's interpreter-DISCOVERY warnings (controller-side
       # Display warnings in real, never result keys) ride an internal
-      # marker on an explicit `setup:` task's result - emit and strip here,
-      # the same way the implicit gather's own path does (see
-      # gather_facts_for_host_measured).
+      # marker on an explicit `setup:` task's result. Real emits the
+      # discovery warning before the module's own result warnings, so
+      # print it first and keep the marker in place while emit_result_warnings
+      # skips the bare duplicate in result["warnings"], then strip it.
       if (top = result.as_h?) && top.has_key?("_ansible_discovery_warning")
         top["_ansible_discovery_warning"]?.try(&.as_a?).try &.each do |warning|
           emit_display_warning(warning.as_s? || warning.to_s)
         end
+      end
+      emit_result_warnings(result, module_name)
+      if (top = result.as_h?) && top.has_key?("_ansible_discovery_warning")
         result = JSON::Any.new(top.reject("_ansible_discovery_warning"))
       end
       emit_debug_template_error_warning(source_task, result, loop_item)

@@ -1535,3 +1535,528 @@ describe "git plugin 2595 result shapes" do
     result["msg"].as_s.must_include("Failed to find required executable")
   end
 end
+
+private def env_json_with_path(extra_path : String?, extra : Hash(String, String) = {} of String => String) : String
+  env = {} of String => String
+  extra.each { |k, v| env[k] = v }
+  env["PATH"] = extra_path ? "#{extra_path}:#{ENV["PATH"]?}" : (ENV["PATH"]? || "/usr/bin:/bin")
+  env.to_json
+end
+
+private def write_ssh_probe_shim(dir : String, log : String, accept_new_probe : Bool = true) : Nil
+  Dir.mkdir_p(dir)
+  shim = File.join(dir, "ssh")
+  probe = accept_new_probe ? %(if [ "$3" = "-V" ]; then exit 0; fi\n) : %(if [ "$3" = "-V" ]; then exit 1; fi\n)
+  File.write(shim, "#!/bin/sh\n#{probe}printf '%s' \"$GIT_SSH_COMMAND\" > \"#{log}\"\nexit 1\n")
+  File.chmod(shim, 0o755)
+end
+
+describe "git plugin full byte parity" do
+  it "sanitizes ssh URLs in check_rc failure cmd and msg but not stderr" do
+    repo = tmp_path("parity-heuristic-repo")
+    build_fixture_repo(repo)
+    dest = tmp_path("parity-heuristic-dest")
+    shim_dir = tmp_path("parity-heuristic-bin")
+    Dir.mkdir_p(shim_dir)
+    File.write(File.join(shim_dir, "ssh"), "#!/bin/sh\necho 'connect ssh://git@example.invalid/x.git failed' >&2\nexit 1\n")
+    File.chmod(File.join(shim_dir, "ssh"), 0o755)
+
+    result = PluginSpecHelper.run("git", {
+      "repo"         => "ssh://git@example.invalid/x.git",
+      "dest"         => dest,
+      "_environment" => env_json_with_path(shim_dir),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["cmd"].as_s.includes?("ls-remote 'ssh:********@example.invalid/x.git'").must_equal(true)
+    result["msg"].as_s.includes?("ssh:********@example.invalid/x.git").must_equal(true)
+    result["msg"].as_s.includes?("ssh://git@").must_equal(false)
+    result["stderr"].as_s.includes?("ssh://git@example.invalid/x.git").must_equal(true)
+    result.as_h.keys.must_equal(["msg", "rc", "cmd", "stdout", "stderr", "stdout_lines", "stderr_lines", "changed", "exception", "failed"])
+  end
+
+  it "orders switch_version checkout failure output like UnifiedTaskResult" do
+    repo = tmp_path("parity-order-repo")
+    build_fixture_repo(repo)
+    dest = tmp_path("parity-order-dest")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "no-such-ref"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Failed to checkout no-such-ref")
+    result.as_h.keys.must_equal(["msg", "rc", "stdout", "stderr", "cmd", "stdout_lines", "stderr_lines", "changed", "exception", "failed"])
+    result["cmd"].as_a.map(&.as_s).last(3).must_equal(["checkout", "--force", "no-such-ref"])
+  end
+
+  it "accepts Python int base-8 umask forms and treats a null umask as unset" do
+    repo = tmp_path("parity-umask-repo")
+    build_fixture_repo(repo)
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => tmp_path("parity-umask-0o77"), "umask" => "0o77"})
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    (File.info(File.join(tmp_path("parity-umask-0o77"), "file.txt")).permissions.value & 0o077).must_equal(0)
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => tmp_path("parity-umask-under"), "umask" => "0o_7_7"})
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => tmp_path("parity-umask-1_0"), "umask" => "1_0"})
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+
+    bad = PluginSpecHelper.run("git", {"repo" => repo, "dest" => tmp_path("parity-umask-888"), "umask" => "888"})
+    bad["failed"].as_bool.must_equal(true)
+    bad["msg"].as_s.must_equal("umask must be an octal integer")
+    bad["details"].as_s.must_equal("invalid literal for int() with base 8: '888'")
+
+    null = PluginSpecHelper.run_raw("git", {
+      "repo"  => JSON::Any.new(repo),
+      "dest"  => JSON::Any.new(tmp_path("parity-umask-null")),
+      "umask" => JSON::Any.new(nil),
+    })
+    falsey?(null["failed"]?.try(&.as_bool)).must_equal(true)
+    null["changed"].as_bool.must_equal(true)
+  end
+
+  it "masks high and negative umask values to the low permission bits" do
+    repo = tmp_path("parity-umask-mask-repo")
+    build_fixture_repo(repo)
+
+    high = PluginSpecHelper.run("git", {"repo" => repo, "dest" => tmp_path("parity-umask-high"), "umask" => "0o1000"})
+    falsey?(high["failed"]?.try(&.as_bool)).must_equal(true)
+    high["changed"].as_bool.must_equal(true)
+
+    unless PluginSpecHelper.running_as_root?
+      neg = PluginSpecHelper.run("git", {"repo" => repo, "dest" => tmp_path("parity-umask-neg"), "umask" => "-1"})
+      neg["failed"].as_bool.must_equal(true)
+      neg["msg"].as_s.must_include("Permission denied")
+    end
+  end
+
+  it "lets archive override changed and keeps relocation keys on update=no" do
+    repo = tmp_path("parity-archive-override-repo")
+    build_fixture_repo(repo)
+    tarball = tmp_path("parity-archive-override.tar")
+    first_dest = tmp_path("parity-archive-override-first")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => first_dest, "archive" => tarball})
+
+    same_clone = tmp_path("parity-archive-override-second")
+    cloned = PluginSpecHelper.run("git", {"repo" => repo, "dest" => same_clone, "archive" => tarball})
+    cloned["changed"].as_bool.must_equal(false)
+
+    dest = tmp_path("parity-archive-relocate-dest")
+    sep = tmp_path("parity-archive-relocate-gitdir")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+    relocated = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "archive" => tarball,
+      "separate_git_dir" => sep, "update" => "no",
+    })
+    relocated["changed"].as_bool.must_equal(false)
+    relocated["git_dir_before"].as_s.must_equal("#{dest}/.git")
+    relocated["git_dir_now"].as_s.must_equal(sep)
+  end
+
+  it "runs verify_commit inside clone for bare repos and non-default branches" do
+    repo = tmp_path("parity-verify-clone-repo")
+    build_fixture_repo(repo)
+
+    bare = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => tmp_path("parity-verify-bare-dest"),
+      "bare" => "yes", "verify_commit" => "yes",
+    })
+    bare["failed"].as_bool.must_equal(true)
+    bare["msg"].as_s.must_equal(%(Failed to verify GPG signature of commit/tag "HEAD"))
+
+    feature = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => tmp_path("parity-verify-feature-dest"),
+      "version" => "feature", "verify_commit" => "yes",
+    })
+    feature["failed"].as_bool.must_equal(true)
+    feature["msg"].as_s.must_equal(%(Failed to verify GPG signature of commit/tag "feature"))
+    feature["stderr"].as_s.must_include("commit 'feature' not found")
+  end
+
+  it "resolves separate_git_dir through realpath when relocating" do
+    repo = tmp_path("parity-sep-realpath-repo")
+    build_fixture_repo(repo)
+    real_dir = tmp_path("parity-sep-real")
+    Dir.mkdir_p(real_dir)
+    link_dir = tmp_path("parity-sep-link")
+    File.symlink(real_dir, link_dir)
+    dest = tmp_path("parity-sep-realpath-dest")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "separate_git_dir" => "#{link_dir}/gitdir",
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    expected = "#{real_dir}/gitdir"
+    result["git_dir_now"].as_s.must_equal(expected)
+    File.read(File.join(dest, ".git")).must_equal("gitdir: #{expected}")
+  end
+
+  it "compares remote URLs with unfrackgitpath normalization" do
+    repo = tmp_path("parity-url-repo")
+    build_fixture_repo(repo)
+    dest = tmp_path("parity-url-dest")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+    run!("git -C #{dest} remote set-url origin 'file://#{repo}/./'")
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+
+    result["changed"].as_bool.must_equal(false)
+    result["remote_url_changed"].as_bool.must_equal(false)
+    `git -C #{dest} config --get remote.origin.url`.strip.must_equal("file://#{repo}/./")
+  end
+
+  it "treats empty-string optional parameters as absent" do
+    repo = tmp_path("parity-empty-repo")
+    build_fixture_repo(repo)
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => tmp_path("parity-empty-dest"),
+      "key_file" => "", "reference" => "", "refspec" => "", "separate_git_dir" => "",
+      "archive" => "", "executable" => "",
+    })
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    Dir.exists?(File.join(tmp_path("parity-empty-dest"), ".git")).must_equal(true)
+    File.file?(File.join(tmp_path("parity-empty-dest"), ".git")).must_equal(false)
+  end
+
+  it "turns explicit null version and remote into empty strings" do
+    repo = tmp_path("parity-null-repo")
+    build_fixture_repo(repo)
+
+    version = PluginSpecHelper.run_raw("git", {
+      "repo"    => JSON::Any.new(repo),
+      "dest"    => JSON::Any.new(tmp_path("parity-null-version")),
+      "version" => JSON::Any.new(nil),
+    })
+    version["failed"].as_bool.must_equal(true)
+    version["msg"].as_s.must_equal("Failed to checkout ")
+
+    remote = PluginSpecHelper.run_raw("git", {
+      "repo"   => JSON::Any.new(repo),
+      "dest"   => JSON::Any.new(tmp_path("parity-null-remote")),
+      "remote" => JSON::Any.new(nil),
+    })
+    remote["failed"].as_bool.must_equal(true)
+    remote["msg"].as_s.must_include("not a valid remote name")
+    remote["cmd"].as_s.must_include("--origin ''")
+  end
+
+  it "builds exact GIT_SSH_COMMAND strings like set_git_ssh_env" do
+    cases = [
+      {params: {} of String => String, expected: "ssh  -o BatchMode=yes"},
+      {params: {"ssh_opts" => "-o Port=2222"}, expected: "ssh  -o Port=2222 -o BatchMode=yes"},
+      {params: {"accept_hostkey" => "yes"}, expected: "ssh  -o StrictHostKeyChecking=no -o BatchMode=yes"},
+      {
+        params:   {"accept_hostkey" => "yes", "ssh_opts" => "-o StrictHostKeyChecking=accept-new"},
+        expected: "ssh  -o StrictHostKeyChecking=accept-new -o StrictHostKeyChecking=no -o BatchMode=yes",
+      },
+      {params: {"key_file" => "/tmp/id_test"}, expected: "ssh  -o BatchMode=yes  -i /tmp/id_test -o IdentitiesOnly=yes"},
+      {
+        params:   {"key_file" => "/tmp/id_test", "ssh_opts" => "-i /tmp/id_test"},
+        expected: "ssh  -i /tmp/id_test -o BatchMode=yes -o IdentitiesOnly=yes",
+      },
+      {params: {"accept_newhostkey" => "yes"}, expected: "ssh  -o StrictHostKeyChecking=accept-new -o BatchMode=yes"},
+    ]
+
+    cases.each_with_index do |entry, index|
+      shim_dir = tmp_path("parity-ssh-bin-#{index}")
+      log = tmp_path("parity-ssh-cmd-#{index}")
+      write_ssh_probe_shim(shim_dir, log)
+      params = entry[:params].merge({
+        "repo"         => "ssh://git@example.invalid/x.git",
+        "dest"         => tmp_path("parity-ssh-dest-#{index}"),
+        "_environment" => env_json_with_path(shim_dir),
+      })
+      result = PluginSpecHelper.run("git", params)
+      result["failed"].as_bool.must_equal(true)
+      File.read(log).must_equal(entry[:expected])
+    end
+
+    shim_dir = tmp_path("parity-ssh-bin-env")
+    log = tmp_path("parity-ssh-cmd-env")
+    write_ssh_probe_shim(shim_dir, log)
+    result = PluginSpecHelper.run("git", {
+      "repo"         => "ssh://git@example.invalid/x.git",
+      "dest"         => tmp_path("parity-ssh-dest-env"),
+      "ssh_opts"     => "-o User=git",
+      "_environment" => env_json_with_path(shim_dir, {
+        "GIT_SSH_COMMAND" => "ssh -o Port=2022",
+        "GIT_SSH_OPTS"    => "-o User2=git",
+      }),
+    })
+    result["failed"].as_bool.must_equal(true)
+    File.read(log).must_equal("ssh -o Port=2022 -o User2=git -o User=git -o BatchMode=yes")
+
+    shim_dir = tmp_path("parity-ssh-bin-old")
+    log = tmp_path("parity-ssh-cmd-old")
+    write_ssh_probe_shim(shim_dir, log, accept_new_probe: false)
+    result = PluginSpecHelper.run("git", {
+      "repo"              => "ssh://git@example.invalid/x.git",
+      "dest"              => tmp_path("parity-ssh-dest-old"),
+      "accept_newhostkey" => "yes",
+      "_environment"      => env_json_with_path(shim_dir),
+    })
+    result["failed"].as_bool.must_equal(true)
+    File.read(log).must_equal("ssh  -o BatchMode=yes")
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "Your ssh client does not support accept_newhostkey option, therefore it cannot be used.",
+    ])
+  end
+
+  it "matches old git version warnings and behavior" do
+    repo = tmp_path("parity-oldgit-repo")
+    build_fixture_repo(repo)
+    shim = tmp_path("parity-oldgit-shim")
+    File.write(shim, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'git version 1.8.0'; exit 0; fi\nexec git \"$@\"\n")
+    File.chmod(shim, 0o755)
+
+    dest = tmp_path("parity-oldgit-depth-dest")
+    depth = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "depth" => "1", "executable" => shim,
+    })
+    falsey?(depth["failed"]?.try(&.as_bool)).must_equal(true)
+    depth["warnings"].as_a.map(&.as_s).must_equal([
+      "git version is too old to fully support the depth argument. Falling back to full checkouts.",
+    ])
+    `git -C #{dest} rev-list --count HEAD`.strip.must_equal(`git -C #{repo} rev-list --count main`.strip)
+
+    old_single_shim = tmp_path("parity-oldgit-single-shim")
+    File.write(old_single_shim, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'git version 1.7.0'; exit 0; fi\nexec git \"$@\"\n")
+    File.chmod(old_single_shim, 0o755)
+    single_dest = tmp_path("parity-oldgit-single-dest")
+    single = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => single_dest, "version" => "feature",
+      "single_branch" => "yes", "executable" => old_single_shim,
+    })
+    falsey?(single["failed"]?.try(&.as_bool)).must_equal(true)
+    single["warnings"].as_a.map(&.as_s).must_equal([
+      "git version '1.7.0' is too old to use 'single-branch'. Ignoring.",
+    ])
+    branches = `git -C #{single_dest} branch --no-color`.lines.map(&.strip)
+    branches.includes?("main").must_equal(true)
+    branches.includes?("* feature").must_equal(true)
+  end
+
+  it "does not fail single_branch on the update path for a non-git executable" do
+    repo = tmp_path("parity-notgit-repo")
+    build_fixture_repo(repo)
+    shim = tmp_path("parity-notgit-shim")
+    File.write(shim, "#!/bin/sh\nexit 0\n")
+    File.chmod(shim, 0o755)
+    dest = tmp_path("parity-notgit-dest")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "executable" => shim, "single_branch" => "yes",
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    result["remote_url_changed"].as_bool.must_equal(true)
+    result["before"].as_s.must_equal("")
+    result["after"].as_s.must_equal("")
+  end
+
+  it "rejects a HEAD branch spelling that starts with a dash" do
+    repo = tmp_path("parity-dashhead-repo")
+    build_fixture_repo(repo)
+    dest = tmp_path("parity-dashhead-dest")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+    File.write(File.join(dest, ".git", "HEAD"), "ref: refs/heads/-x\n")
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest,
+      "force" => "yes", "_ansible_check_mode" => "true",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Invalid branch name (-x) from #{dest}/.git/HEAD in origin")
+  end
+
+  it "keeps a branch whose name merely contains detached as a normal HEAD branch" do
+    repo = tmp_path("parity-detachedname-repo")
+    build_fixture_repo(repo)
+    run!("cd #{repo} && git checkout -q -b my-detached-feature main && echo d > det.txt && git add det.txt && git commit -q -m det && git checkout -q main")
+    target = `git -C #{repo} rev-parse my-detached-feature`.strip
+    dest = tmp_path("parity-detachedname-dest")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "my-detached-feature"})
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+
+    result["changed"].as_bool.must_equal(false)
+    result["after"].as_s.must_equal(target)
+  end
+
+  it "reports get_branches failure with ansible's data-failure shape" do
+    repo = tmp_path("parity-branchfail-repo")
+    build_fixture_repo(repo)
+    shim = tmp_path("parity-branchfail-shim")
+    File.write(shim, "#!/bin/sh\nif [ \"$1\" = \"branch\" ]; then echo BRANCHERR >&2; exit 1; fi\nexec git \"$@\"\n")
+    File.chmod(shim, 0o755)
+    dest = tmp_path("parity-branchfail-dest")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "executable" => shim, "version" => "HEAD",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Could not determine branch data - received ")
+    result["stdout"].as_s.must_equal("")
+    result["stderr"].as_s.must_equal("BRANCHERR\n")
+    result.as_h.keys.must_equal(["msg", "stdout", "stderr", "stdout_lines", "stderr_lines", "changed", "exception", "failed"])
+  end
+
+  it "reports get_annotated_tags failure with ansible's data-failure shape" do
+    repo = tmp_path("parity-tagfail-repo")
+    build_fixture_repo(repo)
+    shim = tmp_path("parity-tagfail-shim")
+    File.write(shim, "#!/bin/sh\nif [ \"$1\" = \"for-each-ref\" ]; then echo TAGERR >&2; exit 3; fi\nexec git \"$@\"\n")
+    File.chmod(shim, 0o755)
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => tmp_path("parity-tagfail-dest"),
+      "executable" => shim, "verify_commit" => "yes",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Could not determine tag data - received ")
+    result["stdout"].as_s.must_equal("")
+    result["stderr"].as_s.must_equal("TAGERR\n")
+    result.as_h.keys.must_equal(["msg", "stdout", "stderr", "stdout_lines", "stderr_lines", "changed", "exception", "failed"])
+  end
+
+  it "passes executable arguments without an injected -C and its cwd instead" do
+    repo = tmp_path("parity-argvcwd-repo")
+    build_fixture_repo(repo)
+    shim = tmp_path("parity-argvcwd-shim")
+    log = tmp_path("parity-argvcwd-log")
+    File.write(shim, "#!/bin/sh\necho \"$@\" >> \"#{log}\"\nexec git \"$@\"\n")
+    File.chmod(shim, 0o755)
+    dest = tmp_path("parity-argvcwd-dest")
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "executable" => shim})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    File.read(log).includes?("-C ").must_equal(false)
+    File.read(log).must_include("clone --origin origin file://#{repo} #{dest}")
+  end
+
+  it "rewrites the remote URL during a check-mode --diff fetch like real fetch()" do
+    origin = tmp_path("parity-diff-origin")
+    other = tmp_path("parity-diff-other")
+    build_fixture_repo(origin)
+    run!("git clone -q #{origin} #{other}")
+    run!("git -C #{other} config user.email test@example.com && git -C #{other} config user.name Test && git -C #{other} config commit.gpgsign false && cd #{other} && echo advanced > adv.txt && git add adv.txt && env GIT_AUTHOR_DATE='2020-01-01T00:00:00Z' GIT_COMMITTER_DATE='2020-01-01T00:00:00Z' git commit -q -m advanced")
+    dest = tmp_path("parity-diff-dest")
+    run!("git clone -q #{other} #{dest} && git -C #{dest} checkout -q v1")
+
+    result = PluginSpecHelper.run("git", {
+      "repo"                => origin,
+      "dest"                => dest,
+      "_ansible_check_mode" => "true",
+      "_ansible_diff"       => "true",
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    result["remote_url_changed"].as_bool.must_equal(true)
+    result["diff"].as_h["prepared"].as_s.must_include("+advanced")
+    `git -C #{dest} config --get remote.origin.url`.strip.must_equal("file://#{origin}")
+  end
+
+  it "moves a fresh archive into an existing archive directory" do
+    repo = tmp_path("parity-archivedir-repo")
+    build_fixture_repo(repo)
+    archive = tmp_path("parity-archivedir.tar")
+    Dir.mkdir_p(archive)
+    dest = tmp_path("parity-archivedir-dest")
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "archive" => archive})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    Dir.children(archive).size.must_equal(1)
+  end
+
+  it "emits the changed-string conversion warning for an empty remote URL in check mode" do
+    repo = tmp_path("parity-emptyurl-repo")
+    build_fixture_repo(repo)
+    dest = tmp_path("parity-emptyurl-dest")
+    run!("git clone -q #{repo} #{dest}")
+    shim = tmp_path("parity-emptyurl-shim")
+    File.write(shim, "#!/bin/sh\nif [ \"$1\" = \"ls-remote\" ] && [ \"$2\" = \"--get-url\" ]; then exit 0; fi\nexec git \"$@\"\n")
+    File.chmod(shim, 0o755)
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "executable" => shim,
+      "_ansible_check_mode" => "true",
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["remote_url_changed"].raw.must_equal("")
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "Value for result key 'changed' of type str was converted to bool.",
+    ])
+    result["_ansible_conversion_obj"].as_h.has_key?("Value for result key 'changed' of type str was converted to bool.").must_equal(true)
+  end
+
+  it "orders the interpreter discovery warning before a module warning" do
+    repo = tmp_path("parity-warnorder-repo")
+    shas = build_fixture_repo(repo)
+    dest = tmp_path("parity-warnorder-dest")
+    playbook = tmp_path("parity-warnorder-pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - name: clone
+            ansible.builtin.git:
+              repo: #{repo}
+              dest: #{dest}
+              version: #{shas["first_sha"]}
+              depth: 1
+            register: r
+          - debug:
+              msg: "{{ r.warnings | to_json }}"
+      YAML
+    binary = File.expand_path("../../bin/krikri-playbook", __DIR__)
+    out_io = IO::Memory.new
+    err_io = IO::Memory.new
+    status = Process.run(binary, ["-i", "localhost,", "-c", "local", playbook], output: out_io, error: err_io)
+    status.success?.must_equal(true, err_io.to_s)
+    out = out_io.to_s
+    host_idx = out.index("Host 'localhost' is using the discovered Python interpreter")
+    depth_idx = out.index("Ignoring depth argument.")
+    host_idx.wont_be_nil
+    depth_idx.wont_be_nil
+    (host_idx.not_nil! < depth_idx.not_nil!).must_equal(true)
+  end
+
+  it "creates missing relocation parents like shutil.move" do
+    repo = tmp_path("parity-relparent-repo")
+    build_fixture_repo(repo)
+    dest = tmp_path("parity-relparent-dest")
+    sep = tmp_path("parity-relparent-missing/nested/gitdir")
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "separate_git_dir" => sep,
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    result["git_dir_now"].as_s.must_equal(sep)
+    Dir.exists?(sep).must_equal(true)
+    File.read(File.join(dest, ".git")).must_equal("gitdir: #{sep}")
+  end
+end
