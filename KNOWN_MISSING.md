@@ -1229,15 +1229,17 @@ wording/position where the mapping is exact.
 
 Covered with real-verified messages: the PCRE group-name spellings `(?<name>...)`/`(?'name'...)`
 and every other extension char Python rejects (`(?R)`, `(?&`, `(?|`, `(?1`, ...), the inline-flag
-section rules, PCRE-only escapes (`\e`, `\z`, `\K`, `\h`, `\G`, `\C`, `\c`, `\o`, `\p`, `\Q`,
-`\x{...}`) with the class-context rules for `\A`/`\B`/`\Z`/`\g`, and `\uXXXX`/`\Uhhhhhhhh` (Python
-accepts, PCRE2 does not - rewritten to `\x{...}`).
+section rules (including the str-pattern `L`/`a`/`u` checks, negation and global-flag placement),
+PCRE-only escapes (`\e`, `\z`, `\K`, `\h`, `\G`, `\C`, `\c`, `\o`, `\p`, `\Q`, `\x{...}`)
+with the class-context rules for `\A`/`\B`/`\Z`/`\g`, `\uXXXX`/`\Uhhhhhhhh` (Python accepts,
+PCRE2 does not - rewritten to `\x{...}`), Python's `\Z` absolute-end anchor, duplicate and
+malformed group names, `(?P=name)` resolution, numeric group references and octal escapes
+(`\8`/`\9` included), POSIX-class-like `[` inside classes, character-class ranges over escapes
+and reversed ranges, and Python's fixed-width look-behind rule.
 
-Deliberately left unchecked (they surface with PCRE2's wording inside the same crash wrapper, or
-accept where Ansible rejects): `\N{...}` character names; `\8`/`\9` group-reference semantics; `(?P=name)`
-resolution and `(?P<>`-shape name errors; Python's semantic inline-flag checks (`(?iLmsxua)`'s
-"cannot use 'L' flag with a str pattern", `a`/`u` negation, global-flags placement);
-character-class ranges over escapes (`[\d-e]`).
+Deliberately left unchecked: `\N{...}` character names (Python resolves Unicode names; PCRE2
+rejects the escape) and backreferences to a group defined inside the same look-behind subpattern
+(Python's `cannot refer to group defined in the same lookbehind subpattern` wording).
 
 The surrogateescape twin for undecodable bytes under `encoding:` is the private-use codepoint
 U+F780+(byte-0x80) rather than Python's U+DC80+(byte-0x80), because PCRE2 aborts a match whose

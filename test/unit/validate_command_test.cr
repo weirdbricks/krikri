@@ -77,13 +77,13 @@ describe "PluginHelpers::ValidateCommand" do
     outcome[:stdout].must_equal("100% /tmp/staged\n")
   end
 
-  it "expands $VAR and a leading ~ per word, with an unset name expanding to nothing" do
+  it "expands $VAR and a leading ~ per word, with an unset name left verbatim" do
     outcome = Krikri::PluginHelpers::ValidateCommand.run(
-      "/bin/echo $KRIKRI_VALIDATE_SET/${KRIKRI_VALIDATE_UNSET}x ~/staged",
-      "",
+      "/bin/echo $KRIKRI_VALIDATE_SET/${KRIKRI_VALIDATE_UNSET}x ~/staged %s",
+      "/tmp/staged",
       {"KRIKRI_VALIDATE_SET" => "expanded"})
 
-    outcome[:stdout].must_equal("expanded/x #{ENV["HOME"]?}/staged\n")
+    outcome[:stdout].must_equal("expanded/${KRIKRI_VALIDATE_UNSET}x #{ENV["HOME"]?}/staged /tmp/staged\n")
   end
 
   it "words a validator that ran and failed as the copy modules do, checksum included" do
@@ -123,5 +123,34 @@ describe "PluginHelpers::ValidateCommand" do
     failure.extra.has_key?("stdout").must_equal(false)
   ensure
     File.delete(script) if script && File.exists?(script)
+  end
+
+  it "formats %r and rejects Python format errors with the module-crash text" do
+    repr = Krikri::PluginHelpers::ValidateCommand.run("/bin/echo %r", "/tmp/staged")
+    repr[:ok].must_equal(true)
+    repr[:stdout].must_equal("/tmp/staged\n")
+
+    spaced = Krikri::PluginHelpers::ValidateCommand.run("/usr/bin/printf '%%s|' %r", "/tmp/a b")
+    spaced[:ok].must_equal(true)
+    spaced[:stdout].must_equal("/tmp/a b|")
+
+    {"true %s %s" => "not enough arguments for format string",
+     "true %%s"   => "not all arguments converted during string formatting",
+     "true %s %"  => "incomplete format",
+     "true %d"    => "%d format: a real number is required, not str",
+     "true %(x)s" => "format requires a mapping",
+     "true %c"    => "%c requires int or char",
+     "true %z"    => "unsupported format character 'z' (0x7a) at index 6",
+     "true %s %d" => "not enough arguments for format string",
+     "true %*s"   => "* wants int"}.each do |template, expected|
+      outcome = Krikri::PluginHelpers::ValidateCommand.run(template, "/tmp/staged")
+      outcome[:ok].must_equal(false)
+      failure = outcome[:exec_failure]
+      if failure.nil?
+        flunk("expected a module-crash failure for #{template.inspect}")
+      else
+        failure.msg.must_equal("Task failed: Module failed: #{expected}")
+      end
+    end
   end
 end

@@ -78,7 +78,7 @@ module Krikri
         return PluginResult.new(
           changed: false,
           failed: true,
-          msg: "Unsupported parameters for (ansible.builtin.replace) module: #{unsupported.sort.join(", ")}. " \
+          msg: "Unsupported parameters for (#{invoked_module_name}) module: #{unsupported.sort.join(", ")}. " \
                "Supported parameters include: after, attributes, backup, before, encoding, group, mode, owner, " \
                "path, regexp, replace, selevel, serole, setype, seuser, unsafe_writes, validate " \
                "(attr, dest, destfile, name)."
@@ -93,7 +93,7 @@ module Krikri
       # `dest:` - "Missing required parameter: path" even though the
       # task supplied a perfectly valid (if not the newest-spelling)
       # target file parameter.
-      path = @params["path"]? || @params["dest"]? || @params["name"]?
+      path = @params["path"]? || @params["dest"]? || @params["destfile"]? || @params["name"]?
       unless path
         return PluginResult.new(
           changed: false,
@@ -101,7 +101,7 @@ module Krikri
           msg: "Missing required parameter: path"
         )
       end
-      path = expand_tilde(path)
+      path = expand_tilde(expand_dollar_vars(path))
 
       pattern = @params["regexp"]?
       unless pattern
@@ -139,7 +139,7 @@ module Krikri
         )
       end
 
-      encoding = @params["encoding"]?.presence || "utf-8"
+      encoding = @params["encoding"]? || "utf-8"
 
       # real replace.py hands this name to open(), so a name CPython has
       # no codec for dies with a LookupError there - which its own `except
@@ -202,7 +202,7 @@ module Krikri
       end
 
       surrogate = false
-      content = if iconv_encoding.nil?
+      content = if iconv_encoding.nil? && !PythonCodecs.utf8_sig?(encoding)
                   surrogate = true
                   SurrogateText.decode(String.new(raw_content))
                 else
@@ -210,6 +210,7 @@ module Krikri
                   return PluginResult.module_crash(failure) if failure
                   text
                 end
+      content = translate_universal_newlines(content)
 
       # before/after sectioning - replace.py builds a DOTALL wrapper regex
       # around a (?P<subsection>...) capture and runs the substitution on
@@ -220,8 +221,10 @@ module Krikri
       # identical, so the same patterns are used verbatim here (DOTALL,
       # not MULTILINE_ONLY: `.` must cross newlines in these wrappers,
       # exactly as replace.py's re.DOTALL does).
-      after_pattern = @params["after"]?.presence
-      before_pattern = @params["before"]?.presence
+      after_pattern = @params["after"]?
+      after_pattern = nil if after_pattern && after_pattern.empty?
+      before_pattern = @params["before"]?
+      before_pattern = nil if before_pattern && before_pattern.empty?
 
       section = content
       section_start = 0
@@ -268,8 +271,9 @@ module Krikri
           )
         end
 
-        section_start = match.begin(1).not_nil!
-        section_end = match.end(1).not_nil!
+        subsection_index = section_regex.name_table.find { |_, name| name == "subsection" }.try(&.[0]) || 1
+        section_start = match.byte_begin(subsection_index)
+        section_end = match.byte_end(subsection_index)
         section = content.byte_slice(section_start, section_end - section_start)
       end
 
@@ -319,7 +323,7 @@ module Krikri
       # as a REAL tab byte; Round900159 juju4.harden_apache's
       # apache-security.yml failed real `apache2ctl -t` on this engine
       # with `Invalid command '\tOptions'` for exactly that reason.
-      replace = begin
+      replace_parts = begin
         ReplacementTemplate.parse(@params["replace"]? || "", regex.capture_count, ReplacementTemplate.named_groups(pattern))
       rescue ex : ReplacementTemplate::RegexError
         # re.error, which replace.py DOES catch and re-raise as a
@@ -340,9 +344,16 @@ module Krikri
       # Real counts replacements with re.subn and requires BOTH a
       # non-zero count and an actually-changed section before calling
       # it changed (replace.py: `if result[1] > 0 and section !=
-      # result[0]`).
-      match_count = section.scan(regex).size
-      new_section = section.gsub(regex, replace)
+      # result[0]`). The match loop follows Python's empty-match rule
+      # (after an empty match at a position, retry a non-empty match
+      # there before advancing a character), which Crystal's scan/gsub
+      # loop does not.
+      retry_regex = begin
+        Regex.new("(*NOTEMPTY_ATSTART)(?:#{pattern_scan.translated})", Regex::CompileOptions::MULTILINE_ONLY)
+      rescue
+        nil
+      end
+      new_section, match_count = python_subn(section, regex, retry_regex, replace_parts)
       changed = match_count > 0 && new_section != section
 
       # Ansible's diff shows the WHOLE file (replace.py stitches the
@@ -441,6 +452,79 @@ module Krikri
     # registered order becomes rc, diff, backup_file, msg, changed.
     private DIFF_SUCCESS_KEY_ORDER = %w[rc diff backup_file msg changed failed]
 
+    private def python_subn(subject : String, regex : Regex, retry_regex : Regex?,
+                            parts : Array(ReplacementTemplate::TemplatePart)) : {String, Int32}
+      out = String::Builder.new
+      count = 0
+      last_byte = 0
+      search_char = 0
+      total_chars = subject.size
+      pending : Regex::MatchData? = nil
+      loop do
+        match = pending || regex.match(subject, search_char)
+        pending = nil
+        break unless match
+        start_char = match.begin(0)
+        end_char = match.end(0)
+        start_byte = match.byte_begin(0)
+        end_byte = match.byte_end(0)
+        if start_byte > last_byte
+          out.write(subject.to_slice[last_byte, start_byte - last_byte])
+        end
+        out << expand_template(parts, match)
+        count += 1
+        last_byte = end_byte
+        if end_char > start_char
+          search_char = end_char
+        else
+          retried = false
+          if retry_regex
+            if retry_match = retry_regex.match(subject, start_char, Regex::MatchOptions::ANCHORED)
+              if retry_match.begin(0) == start_char && retry_match.end(0) > start_char
+                pending = retry_match
+                retried = true
+              end
+            end
+          end
+          unless retried
+            search_char = start_char + 1
+            break if search_char > total_chars
+          end
+        end
+      end
+      if last_byte < subject.bytesize
+        out.write(subject.to_slice[last_byte, subject.bytesize - last_byte])
+      end
+      {out.to_s, count}
+    end
+
+    private def expand_template(parts : Array(ReplacementTemplate::TemplatePart), match : Regex::MatchData) : String
+      String.build do |io|
+        parts.each do |part|
+          case part.kind
+          when :literal
+            io << part.text
+          when :group
+            io << (match[part.number]? || "")
+          when :named
+            io << (match[part.text]? || "")
+          end
+        end
+      end
+    end
+
+    private def invoked_module_name : String
+      @params["_ansible_action_name"]? || @params["_module_name"]? || "ansible.builtin.replace"
+    end
+
+    # Python's text-mode universal-newline translation on read: CRLF and
+    # lone CR become LF before any regex sees the content (and the diff's
+    # before body); writing on POSIX emits LF.
+    private def translate_universal_newlines(text : String) : String
+      return text unless text.includes?('\r')
+      text.gsub("\r\n", "\n").gsub("\r", "\n")
+    end
+
     # The module-crash wrapper: Ansible's executor renders an exception that
     # escapes the module (a bad re.compile of regexp:/after:/before:, an
     # unknown codec, an IndexError from the replacement template) as
@@ -523,14 +607,25 @@ module Krikri
         'r' => '\r', 't' => '\t', 'v' => '\v', '\\' => '\\',
       }
 
+      struct TemplatePart
+        getter kind : Symbol
+        getter text : String
+        getter number : Int32
+
+        def initialize(@kind : Symbol, @text : String, @number : Int32 = 0)
+        end
+      end
+
       @chars : Array(Char)
       @index : Int32
+      @parts : Array(TemplatePart)
+      @literal : String::Builder
 
       # The token the tokenizer looks at: a single character, or a
       # backslash plus the character it escapes. nil at end of input.
       getter token : String?
 
-      def self.parse(source : String, groups : Int32, named_groups : Set(String)) : String
+      def self.parse(source : String, groups : Int32, named_groups : Set(String)) : Array(TemplatePart)
         new(source).parse(groups, named_groups)
       end
 
@@ -580,35 +675,43 @@ module Krikri
       private def initialize(source : String)
         @chars = source.chars
         @index = 0
+        @parts = [] of TemplatePart
+        @literal = String::Builder.new
         advance
       end
 
-      def parse(groups : Int32, named_groups : Set(String)) : String
-        String.build do |text|
-          loop do
-            current = take
-            break unless current
-            if current[0] != '\\'
-              text << current
-              next
-            end
+      def parse(groups : Int32, named_groups : Set(String)) : Array(TemplatePart)
+        loop do
+          current = take
+          break unless current
+          if current[0] != '\\'
+            @literal << current
+            next
+          end
 
-            case char = current[1]
-            when 'g' then parse_named_reference(text, groups, named_groups)
-            when '0' then parse_zero_escape(text)
+          case char = current[1]
+          when 'g' then parse_named_reference(groups, named_groups)
+          when '0' then parse_zero_escape
+          else
+            if DIGITS.includes?(char)
+              parse_numbered_reference(groups, char)
+            elsif (escaped = ESCAPES[char]?)
+              @literal << escaped
+            elsif ASCII_LETTERS.includes?(char)
+              raise re_error("bad escape \\#{char}", current.size)
             else
-              if DIGITS.includes?(char)
-                parse_numbered_reference(text, groups, char)
-              elsif (escaped = ESCAPES[char]?)
-                text << escaped
-              elsif ASCII_LETTERS.includes?(char)
-                raise re_error("bad escape \\#{char}", current.size)
-              else
-                text << current
-              end
+              @literal << current
             end
           end
         end
+        flush_literal
+        @parts
+      end
+
+      private def flush_literal : Nil
+        return if @literal.bytesize == 0
+        @parts << TemplatePart.new(:literal, @literal.to_s)
+        @literal = String::Builder.new
       end
 
       private def advance : Nil
@@ -674,16 +777,16 @@ module Krikri
 
       # \0, \01, \012 - up to three octal digits in total, masked to a
       # byte exactly as Ansible's `chr(int(this[1:], 8) & 0xff)` is.
-      private def parse_zero_escape(text : String::Builder) : Nil
+      private def parse_zero_escape : Nil
         digits = ['0']
         digits << take.not_nil![0] if digit?(OCT_DIGITS)
         digits << take.not_nil![0] if digit?(OCT_DIGITS)
-        text << (digits.join.to_i(8) & 0xff).chr
+        @literal << (digits.join.to_i(8) & 0xff).chr
       end
 
       # \1 .. \99 - a group reference, unless the digits spell an octal
       # escape (three octal digits).
-      private def parse_numbered_reference(text : String::Builder, groups : Int32, first : Char) : Nil
+      private def parse_numbered_reference(groups : Int32, first : Char) : Nil
         digits = String.build { |buffer| buffer << first }
         if digit?(DIGITS)
           digits = "#{digits}#{take}"
@@ -693,22 +796,19 @@ module Krikri
             if value > 0o377
               raise re_error("octal escape value \\#{digits} outside of range 0-0o377", digits.size + 1)
             end
-            text << value.chr
+            @literal << value.chr
             return
           end
         end
-        # Emitted unchanged: Crystal's own gsub replacement parser
-        # expands \0-\9, and reads a digit right after one as literal
-        # text - exactly as Python does once the template is parsed.
-        text << '\\' << digits
         index = digits.to_i
         raise re_error("invalid group reference #{index}", digits.size) if index > groups
+        flush_literal
+        @parts << TemplatePart.new(:group, "", index)
       end
 
       # \g<1> / \g<name> - Python's unambiguous spelling of the same
-      # reference, validated the same way and then rewritten into the
-      # form Crystal's gsub expands (\N, \k<name>).
-      private def parse_named_reference(text : String::Builder, groups : Int32, named_groups : Set(String)) : Nil
+      # reference, validated the same way.
+      private def parse_named_reference(groups : Int32, named_groups : Set(String)) : Nil
         raise re_error("missing <") unless match('<')
         name = getuntil('>', "group name")
 
@@ -725,7 +825,8 @@ module Krikri
                   end
           raise re_error("invalid group reference #{significant}", name.size + 1) if value >= MAX_GROUPS
           raise re_error("invalid group reference #{value}", name.size + 1) if value > groups
-          text << '\\' << value
+          flush_literal
+          @parts << TemplatePart.new(:group, "", value.to_i32)
           return
         end
 
@@ -735,7 +836,8 @@ module Krikri
         unless named_groups.includes?(name)
           raise CrashError.new("unknown group name '#{name}'")
         end
-        text << "\\k<" << name << '>'
+        flush_literal
+        @parts << TemplatePart.new(:named, name)
       end
 
       # Whether the pending token is this one-character class's member.
@@ -971,9 +1073,17 @@ module Krikri
       current = lstat_mode_bits(path) || (info.permissions.value.to_i & 0o7777)
       target = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(current, mode)
       return false if current == target
+      return true if check_mode
 
-      (File.chmod(path, target) rescue nil) unless check_mode
-      true
+      if File.symlink?(path)
+        # basic.py chmods the symlink target and restores it when it changed,
+        # then judges by lstat(): the link's own mode never moves, so it
+        # reports unchanged.
+        return false
+      end
+      File.chmod(path, target) rescue nil
+      new_mode = lstat_mode_bits(path) || current
+      new_mode != current
     end
 
     # Applies the attributes:/attr: param via the real chattr binary and
@@ -993,8 +1103,12 @@ module Krikri
 
       unless check_mode
         result = remote_exec("#{shell_single_quote(chattr)} #{mod}#{flags} #{shell_single_quote(path)}")
-        if result[:exit_code] != 0 || !result[:stderr].strip.empty?
-          return {false, PluginResult.new(changed: false, failed: true, msg: "chattr failed - Error while setting attributes: #{result[:stdout]}#{result[:stderr]}")}
+        if result[:exit_code] != 0 || !result[:stderr].empty?
+          failure = PluginResult.new(changed: false, failed: true, msg: "chattr failed", path: path)
+          failure.extra["details"] = JSON::Any.new(
+            "Error while setting attributes: #{result[:stdout]}#{result[:stderr]}")
+          add_path_info(failure, path)
+          return {false, failure}
         end
       end
 
@@ -1061,15 +1175,28 @@ module Krikri
     # (an out-of-range octal spelling such as "888").
     private def bad_mode_clause(mode_str : String) : String
       return mode_str if mode_str =~ /\A0?[0-7]{1,4}\z/
-      mode_str.split(',').each do |raw|
-        clause = raw.strip
+      mode_str.split(',').each do |clause|
         next if clause.empty?
-        parts = clause.split(/[+=-]/, remove_empty: true)
-        users = parts.shift? || ""
-        users = "ugo" if users.empty? || users == "a"
-        unless users.matches?(/\A[ugo]+\z/) && parts.all? { |perm| perm.matches?(/\A[rwxXstugo]*\z/) }
-          return clause
+        chars = clause.chars
+        raw_users = String::Builder.new
+        i = 0
+        while i < chars.size && !chars[i].in?('+', '-', '=')
+          raw_users << chars[i]
+          i += 1
         end
+        users = raw_users.to_s
+        users = "ugo" if users.empty? || users == "a"
+        valid = users.matches?(/\A[ugo]+\z/)
+        while i < chars.size
+          i += 1
+          perms = String::Builder.new
+          while i < chars.size && !chars[i].in?('+', '-', '=')
+            perms << chars[i]
+            i += 1
+          end
+          valid = false unless perms.to_s.matches?(/\A[rwxXstugo]*\z/)
+        end
+        return clause unless valid
       end
       mode_str
     end
@@ -1102,91 +1229,155 @@ module Krikri
     # Returns nil on success, or a failed PluginResult.
     private def write_with_optional_validate(path : String, new_section : String, section_start : Int32, section_end : Int32, original_content : String, encoding : String, surrogate : Bool) : PluginResult?
       validate_cmd = @params["validate"]?
+      validate_cmd = nil if validate_cmd && validate_cmd.empty?
       if validate_cmd && !validate_cmd.includes?("%s")
         return PluginResult.new(changed: false, failed: true, msg: "validate must contain %s: #{validate_cmd}")
       end
 
       new_content = original_content.byte_slice(0, section_start) + new_section +
                     original_content.byte_slice(section_end, original_content.bytesize - section_end)
+      bytes = if surrogate
+                SurrogateText.encode(new_content)
+              else
+                encoded, encode_failure = PluginHelpers::TextFileIO.encode(new_content, encoding)
+                return PluginResult.module_crash(encode_failure) if encode_failure
+                encoded
+              end
 
-      dest = File.symlink?(path) ? File.realpath(path) : path
-      temp_file = File.join(File.dirname(dest), ".krikri-playbook-replace-#{Random::Secure.hex(8)}.tmp")
-      staging_mode = staging_temp_mode(dest, 0o644, apply_task_mode: false)
+      dest = File.realpath(path)
+      run_dir = ansible_tmp_run_dir
+      temp_file = File.join(run_dir, "tmp#{ansible_tmp_random(8)}")
       begin
-        # SECURITY: the new content lands at 0600 and the final mode (the
-        # existing path's own mode - replace only ever rewrites an
-        # existing file) is applied right after - see
-        # BasePlugin#write_staging_temp. The mode cannot be pre-settled: a
-        # read-only path (0440) could not be opened for writing by its own
-        # non-root owner.
-        # apply_task_mode: false - the task's numeric mode: must NOT be
-        # settled onto the temp, or apply_file_attrs below
-        # sees no drift after the rename and the result msg loses real
-        # replace.py's "and ownership, perms or SE linux context changed"
-        # suffix (Ansible's atomic_move preserves the DEST's mode, and
-        # check_file_attrs runs after the write and detects the drift
-        # itself - same reasoning as lineinfile's own apply_task_mode:
-        # false, see staging_temp_mode's block comment).
-        # surrogate: only a codec iconv cannot convert takes this path,
-        # where the content holds private-use twins for the file's
-        # undecodable bytes and SurrogateText.encode restores the exact
-        # original bytes. Every other codec writes through TextFileIO's
-        # iconv round trip, the same layer lineinfile uses.
-        bytes = if surrogate
-                  SurrogateText.encode(new_content)
-                else
-                  encoded, encode_failure = PluginHelpers::TextFileIO.encode(new_content, encoding)
-                  # The temp file is written through the codec in text
-                  # mode in real too: a character the codec cannot
-                  # represent raises UnicodeEncodeError out of f.write()
-                  # and crashes the module.
-                  return PluginResult.module_crash(encode_failure) if encode_failure
-                  encoded
-                end
+        FileUtils.mkdir_p(run_dir)
+        File.chmod(run_dir, 0o700)
         File.write(temp_file, bytes, perm: 0o600)
-        File.chmod(temp_file, staging_mode)
       rescue ex
         return PluginResult.new(changed: false, failed: true, msg: "Failed to write temporary file: #{ex.message}")
       end
 
-      if validate_cmd
-        validation = PluginHelpers::ValidateCommand.run(validate_cmd, temp_file, task_environment)
-        unless validation[:ok]
-          File.delete(temp_file) if File.exists?(temp_file)
-          return PluginHelpers::ValidateCommand.edit_failure(validation)
+      begin
+        if validate_cmd
+          validation = PluginHelpers::ValidateCommand.run(validate_cmd, temp_file, task_environment)
+          unless validation[:ok]
+            return PluginHelpers::ValidateCommand.edit_failure(validation)
+          end
         end
-      end
 
-      # Preserve the existing dest's ownership (the mode is already
-      # settled on the empty temp above; a rename would otherwise reset
-      # ownership to the temp file's). Best-effort chown, same as
-      # lineinfile.cr.
-      if (info = File.info?(dest, follow_symlinks: false))
+        staging_mode = staging_temp_mode(dest, 0o644, apply_task_mode: false)
+        File.chmod(temp_file, staging_mode)
+        if (info = File.info?(dest, follow_symlinks: false))
+          begin
+            File.chown(temp_file, uid: info.owner_id.to_i, gid: info.group_id.to_i)
+          rescue File::Error
+            nil
+          end
+        end
+
+        secontext = prewrite_selinux_context(dest)
         begin
-          File.chown(temp_file, uid: info.owner_id.to_i, gid: info.group_id.to_i)
-        rescue File::Error
+          File.rename(temp_file, dest)
+        rescue ex : File::Error
+          if failure = atomic_move_workaround(temp_file, dest, bytes, secontext, ex)
+            return failure
+          end
+        end
+
+        if failure = relabel_written_file(dest, secontext)
+          return failure
+        end
+        nil
+      ensure
+        File.delete(temp_file) if File.exists?(temp_file)
+        begin
+          FileUtils.rm_rf(run_dir)
+        rescue
           nil
         end
       end
+    end
 
-      # atomic_move's context capture, read BEFORE the rename (issue
-      # #3170): the staged inode replaces dest's, so dest has to be
-      # relabelled to the context the write was meant to land on (an
-      # existing dest's own, a new one's policy default).
-      secontext = prewrite_selinux_context(dest)
+    private ATOMIC_MOVE_WORKAROUND_ERRNOS = [1, 13, 16, 18, 26]
+
+    private def atomic_move_workaround(temp_file : String, dest : String, content_bytes : Bytes, secontext : Array(String?)?, ex : File::Error) : PluginResult?
+      source = temp_file
+      errno = ex.os_error.try(&.value)
+      unless errno && ATOMIC_MOVE_WORKAROUND_ERRNOS.includes?(errno)
+        return atomic_move_crash(
+          "Could not replace '#{dest}' with '#{source}'.",
+          python_os_error_text(ex, source, dest))
+      end
+
+      stage_path = File.join(File.dirname(dest), ".ansible_tmp#{ansible_tmp_random(8)}#{File.basename(dest)}")
+      begin
+        stage = File.new(stage_path, "w", perm: 0o600)
+        stage.close
+      rescue ex : File::Error
+        if true?(@params["unsafe_writes"]?)
+          return unsafe_write_fallback(dest, content_bytes, secontext)
+        end
+        return atomic_move_crash(
+          "The destination directory '#{File.dirname(dest)}' is not writable by the current user.",
+          python_os_error_text(ex, stage_path))
+      end
 
       begin
-        File.rename(temp_file, dest)
-      rescue ex
-        File.delete(temp_file) if File.exists?(temp_file)
-        return PluginResult.new(changed: false, failed: true, msg: "Failed to move file to destination: #{ex.message}")
+        FileUtils.mv(temp_file, stage_path)
+      rescue ex : File::Error
+        File.delete(stage_path) if File.exists?(stage_path)
+        if true?(@params["unsafe_writes"]?)
+          return unsafe_write_fallback(dest, content_bytes, secontext)
+        end
+        return atomic_move_crash(
+          "Failed to replace '#{dest}' with '#{source}'.",
+          python_os_error_text(ex, source, stage_path))
       end
 
-      if failure = relabel_written_file(dest, secontext)
-        return failure
+      begin
+        File.rename(stage_path, dest)
+      rescue ex : File::Error
+        File.delete(stage_path) if File.exists?(stage_path)
+        if true?(@params["unsafe_writes"]?) && ex.os_error.try(&.value) == 16
+          return unsafe_write_fallback(dest, content_bytes, secontext)
+        end
+        return atomic_move_crash(
+          "Unable to make '#{source}' into to '#{dest}', failed final rename from '#{stage_path}'.",
+          python_os_error_text(ex, stage_path, dest))
       end
-
       nil
+    end
+
+    private def unsafe_write_fallback(dest : String, content_bytes : Bytes, secontext : Array(String?)?) : PluginResult?
+      begin
+        File.write(dest, content_bytes, perm: 0o600)
+      rescue ex
+        return PluginResult.new(changed: false, failed: true, msg: "Failed to write file (unsafe_writes fallback): #{ex.message}")
+      end
+      nil
+    end
+
+    private def atomic_move_crash(detail : String, cause_text : String?) : PluginResult
+      joined = detail.empty? ? cause_text.to_s : "#{detail.rstrip(". ")}: #{cause_text}"
+      PluginResult.module_crash(joined)
+    end
+
+    private def ansible_tmp_run_dir : String
+      random = Random.rand(100_000_000_000_000..999_999_999_999_999)
+      expand_tilde("~/.ansible/tmp/ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{random}")
+    end
+
+    private ATOMIC_TMP_RANDOM_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_"
+
+    private def ansible_tmp_random(count : Int) : String
+      String.build(count) do |io|
+        count.times { io << ATOMIC_TMP_RANDOM_CHARS[Random::Secure.rand(ATOMIC_TMP_RANDOM_CHARS.size)] }
+      end
+    end
+
+    private def python_os_error_text(ex : File::Error, from_path : String, to_path : String? = nil) : String
+      errno = ex.os_error
+      base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
+      return "#{base}: b'#{from_path}' -> b'#{to_path}'" if to_path
+      "#{base}: b'#{from_path}'"
     end
   end
 end

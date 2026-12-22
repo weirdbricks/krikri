@@ -995,4 +995,234 @@ describe "replace plugin" do
       "[Errno 13] Permission denied: '#{path}'"
     )
   end
+
+  it "accepts Python's destfile alias for path" do
+    path = fresh_file("destfile-alias.txt", "foo\n")
+    result = PluginSpecHelper.run("replace", {"destfile" => path, "regexp" => "foo", "replace" => "bar"})
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("bar\n")
+  end
+
+  it "expands $VAR in path before the tilde/exists check" do
+    dir = replace_dir
+    path = File.join(dir, "env-path.txt")
+    File.write(path, "abc\n")
+    result = PluginSpecHelper.run(
+      "replace",
+      {"path" => "$REPLACE_AUDIT_DIR/env-path.txt", "regexp" => "abc", "replace" => "xyz"},
+      env: {"REPLACE_AUDIT_DIR" => dir},
+    )
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("xyz\n")
+  end
+
+  it "treats an empty validate value as absent" do
+    path = fresh_file("empty-validate.txt", "old\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "old", "replace" => "new", "validate" => ""})
+    result["failed"]?.must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("new\n")
+  end
+
+  it "treats a whitespace-only after/before as a real anchor" do
+    after_path = fresh_file("space-after.txt", "Ax Bx Cx\n")
+    PluginSpecHelper.run("replace", {"path" => after_path, "after" => " ", "regexp" => "x", "replace" => "Y"})
+    File.read(after_path).must_equal("Ax BY CY\n")
+
+    before_path = fresh_file("space-before.txt", "Ax Bx Cx\n")
+    PluginSpecHelper.run("replace", {"path" => before_path, "before" => " ", "regexp" => "x", "replace" => "Y"})
+    File.read(before_path).must_equal("AY BY Cx\n")
+  end
+
+  it "selects the subsection by group name when after/before define capturing groups" do
+    path = fresh_file("after-capture.txt", "BEGIN\nx1\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "after" => "(BEGIN)", "regexp" => "x", "replace" => "Y"})
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("BEGIN\nY1\n")
+  end
+
+  it "uses byte offsets when the after/before section sits past non-ASCII text" do
+    path = fresh_file("unicode-section.txt", "café § x1\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "after" => "§", "regexp" => "x", "replace" => "Y"})
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("café § Y1\n")
+  end
+
+  it "normalizes CRLF and lone CR via Python text-mode universal newlines" do
+    path = File.join(replace_dir, "crlf.txt")
+    File.write(path, "a\r\nb\rc\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a", "replace" => "X"})
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("X\nb\nc\n")
+  end
+
+  it "matches Python's empty-match substitution loop for an empty alternation" do
+    path = fresh_file("empty-alt.txt", "a\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "(|a)", "replace" => "X"})
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("4 replacements made")
+    File.read(path).must_equal("XXX\nX")
+  end
+
+  it "fails empty and whitespace encoding with the trimmed unknown-encoding crash text" do
+    path = fresh_file("encoding-empty.txt", "a\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a", "replace" => "b", "encoding" => ""})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: unknown encoding:")
+
+    spaced = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a", "replace" => "b", "encoding" => " "})
+    spaced["msg"].as_s.must_equal("Task failed: Module failed: unknown encoding:")
+  end
+
+  it "accepts a codec name padded with spaces like CPython's lookup" do
+    path = File.join(replace_dir, "padded-codec.txt")
+    File.write(path, "caf".to_slice + Bytes[0xe9] + "=1".to_slice)
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "=1", "replace" => "=2", "encoding" => " latin-1 "})
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).to_slice[3].must_equal(0xe9)
+  end
+
+  it "reports CPython's ASCII decode and encode errors" do
+    undecodable = File.join(replace_dir, "ascii-decode.txt")
+    File.write(undecodable, "caf".to_slice + Bytes[0xe9] + " a\n".to_slice)
+    decode_result = PluginSpecHelper.run("replace", {"path" => undecodable, "regexp" => "a", "replace" => "b", "encoding" => "ascii"})
+    decode_result["failed"].as_bool.must_equal(true)
+    decode_result["msg"].as_s.must_equal(
+      "Task failed: Module failed: 'ascii' codec can't decode byte 0xe9 in position 3: ordinal not in range(128)")
+
+    encodable = fresh_file("ascii-encode.txt", "a\n")
+    encode_result = PluginSpecHelper.run("replace", {"path" => encodable, "regexp" => "a", "replace" => "é", "encoding" => "ascii"})
+    encode_result["failed"].as_bool.must_equal(true)
+    encode_result["msg"].as_s.must_equal(
+      "Task failed: Module failed: 'ascii' codec can't encode character '\\xe9' in position 0: ordinal not in range(128)")
+    File.read(encodable).must_equal("a\n")
+  end
+
+  it "strips a UTF-8 BOM on read and writes one on UTF-8-SIG output" do
+    no_bom = fresh_file("sig-write.txt", "foo\n")
+    result = PluginSpecHelper.run("replace", {"path" => no_bom, "regexp" => "foo", "replace" => "bar", "encoding" => "utf-8-sig"})
+    result["changed"].as_bool.must_equal(true)
+    File.read(no_bom).to_slice.hexstring.must_equal("efbbbf6261720a")
+
+    with_bom = File.join(replace_dir, "sig-read.txt")
+    File.write(with_bom, Bytes[0xef, 0xbb, 0xbf, 0x66, 0x6f, 0x6f, 0x0a])
+    read_result = PluginSpecHelper.run("replace", {"path" => with_bom, "regexp" => "\\ufefffoo", "replace" => "bar", "encoding" => "utf-8-sig"})
+    read_result["changed"].as_bool.must_equal(false)
+    File.read(with_bom).to_slice.hexstring.must_equal("efbbbf666f6f0a")
+  end
+
+  it "rejects an invalid numeric symbolic mode with basic.py's failure shape" do
+    path = fresh_file("bad-mode.txt", "abc\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "nomatch", "replace" => "x", "mode" => "888"})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("mode must be in octal or symbolic form")
+    result["details"].as_s.must_equal("bad symbolic permission for mode: 888")
+    result["path"].as_s.must_equal(path)
+  end
+
+  it "applies compound, copy and umask-aware symbolic modes like basic.py" do
+    compound = fresh_file("mode-compound.txt", "abc\n")
+    File.chmod(compound, 0o600)
+    PluginSpecHelper.run("replace", {"path" => compound, "regexp" => "nomatch", "replace" => "x", "mode" => "u=rw-x+X,g=r-x+X,o=r-x+X"})
+    (File.info(compound).permissions.value & 0o777).must_equal(0o644)
+
+    copied = fresh_file("mode-copy.txt", "abc\n")
+    File.chmod(copied, 0o640)
+    PluginSpecHelper.run("replace", {"path" => copied, "regexp" => "nomatch", "replace" => "x", "mode" => "g=u,o=g"})
+    (File.info(copied).permissions.value & 0o777).must_equal(0o666)
+
+    umasked = fresh_file("mode-umask.txt", "abc\n")
+    File.chmod(umasked, 0o600)
+    result = PluginSpecHelper.run("replace", {"path" => umasked, "regexp" => "nomatch", "replace" => "x", "mode" => "+w"}, umask: 0o022)
+    result["changed"].as_bool.must_equal(false)
+    (File.info(umasked).permissions.value & 0o777).must_equal(0o600)
+  end
+
+  it "reports a symlink mode against lstat so it stays unchanged when the link mode never moves" do
+    dir = replace_dir
+    real = File.join(dir, "symlink-mode-real.txt")
+    link = File.join(dir, "symlink-mode-link.txt")
+    File.write(real, "abc\n")
+    File.chmod(real, 0o644)
+    File.symlink("symlink-mode-real.txt", link)
+    result = PluginSpecHelper.run("replace", {"path" => link, "regexp" => "nomatch", "replace" => "x", "mode" => "0600"})
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("")
+    (File.info(real).permissions.value & 0o777).must_equal(0o644)
+  end
+
+  it "reports chattr failures with msg, details and the path stat block" do
+    dir = replace_dir
+    shim = File.join(dir, "shim-chattr")
+    Dir.mkdir_p(shim)
+    chattr = File.join(shim, "chattr")
+    File.write(chattr, "#!/bin/sh\necho 'Operation not permitted' >&2\nexit 1\n")
+    File.chmod(chattr, 0o755)
+    path = fresh_file("chattr-fail.txt", "abc\n")
+    result = PluginSpecHelper.run(
+      "replace",
+      {"path" => path, "regexp" => "abc", "replace" => "xyz", "attributes" => "+i"},
+      env: {"PATH" => "#{shim}:#{ENV["PATH"]? || "/usr/bin:/bin"}"},
+    )
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chattr failed")
+    result["details"].as_s.must_include("Error while setting attributes: ")
+    result["path"].as_s.must_equal(path)
+    result["size"].as_i64.must_equal(4)
+    result["state"].as_s.must_equal("file")
+  end
+
+  it "reports an unwritable destination directory and honors unsafe_writes" do
+    skip "root bypasses directory permission checks" if LibC.getuid == 0
+    dir = replace_dir
+    sub = File.join(dir, "readonly-dir")
+    Dir.mkdir_p(sub)
+    path = File.join(sub, "target.txt")
+    File.write(path, "abc\n")
+    File.chmod(path, 0o644)
+    File.chmod(sub, 0o555)
+    begin
+      result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "abc", "replace" => "xyz"})
+      result["failed"].as_bool.must_equal(true)
+      msg = result["msg"].as_s
+      msg.starts_with?("Task failed: Module failed: The destination directory '#{sub}' is not writable by the current user: [Errno 13] Permission denied: b'#{sub}/.ansible_tmp").must_equal(true)
+      msg.ends_with?("target.txt'").must_equal(true)
+      File.read(path).must_equal("abc\n")
+
+      unsafe = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "abc", "replace" => "xyz", "unsafe_writes" => "true"})
+      unsafe["failed"]?.must_be_nil
+      unsafe["changed"].as_bool.must_equal(true)
+      File.read(path).must_equal("xyz\n")
+      (File.info(path).permissions.value & 0o777).must_equal(0o644)
+    ensure
+      File.chmod(sub, 0o755)
+    end
+  end
+
+  it "applies Python %-formatting to validate and crashes on format errors" do
+    path = fresh_file("validate-format.txt", "abc\n")
+    two = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "abc", "replace" => "xyz", "validate" => "true %s %s"})
+    two["failed"].as_bool.must_equal(true)
+    two["msg"].as_s.must_equal("Task failed: Module failed: not enough arguments for format string")
+
+    escaped = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "abc", "replace" => "xyz", "validate" => "true %%s"})
+    escaped["msg"].as_s.must_equal("Task failed: Module failed: not all arguments converted during string formatting")
+
+    incomplete = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "abc", "replace" => "xyz", "validate" => "true %s %"})
+    incomplete["msg"].as_s.must_equal("Task failed: Module failed: incomplete format")
+
+    repr = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "abc", "replace" => "xyz", "validate" => "sh -c 'test -f \"$1\"' -- %r # %%s"})
+    repr["failed"]?.must_be_nil
+    repr["changed"].as_bool.must_equal(true)
+  end
+
+  it "names the invoked module spelling in unsupported-parameter errors" do
+    path = fresh_file("unsupported-spelling.txt", "x\n")
+    result = PluginSpecHelper.run("replace", {
+      "path" => path, "regexp" => "x", "replace" => "y", "ignorecase" => "true",
+      "_ansible_action_name" => "replace",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.starts_with?("Unsupported parameters for (replace) module: ignorecase.").must_equal(true)
+  end
 end
