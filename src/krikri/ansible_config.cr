@@ -353,10 +353,9 @@ module Krikri
     end
 
     # [ssh_connection] ssh_args / ANSIBLE_SSH_ARGS. A string, split
-    # shell-style by the ssh invocation site. ansible's own default
-    # (`-C -o ControlMaster=auto -o ControlPersist=60s`) is not modelled:
-    # krikri builds its ssh options itself, and this only ADDS args when
-    # the project configured some.
+    # shell-style by the ssh invocation site. nil means unset; SSHManager
+    # then emits ansible's default `-C -o ControlMaster=auto -o
+    # ControlPersist=60s` (a configured value replaces that default).
     def self.ssh_args : String?
       if from_env = ENV["ANSIBLE_SSH_ARGS"]?.presence
         return from_env

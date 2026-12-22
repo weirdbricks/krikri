@@ -30,7 +30,8 @@ private BINARY_1158       = File.join(PROJECT_ROOT_1158, "bin", "krikri-playbook
 private STUB_SSH = <<-BASH
   #!/bin/bash
   # krikri test stub: BE the remote side - strip ssh's own argv up to
-  # the user@host target and run the remote command locally.
+  # the target (ansible's ssh argv carries the bare host, with -o User=
+  # as a separate option) and run the remote command locally.
   target_seen=0
   remote=()
   for a in "$@"; do
@@ -38,7 +39,7 @@ private STUB_SSH = <<-BASH
       remote+=("$a")
       continue
     fi
-    if [[ "$a" =~ ^[A-Za-z0-9_.:-]+@[A-Za-z0-9_.-]+$ ]]; then
+    if [[ "$a" =~ ^([A-Za-z0-9_.:-]+@)?stubhost$ ]]; then
       target_seen=1
     fi
   done

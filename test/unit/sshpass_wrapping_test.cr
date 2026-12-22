@@ -16,8 +16,9 @@ describe "SSHManager sshpass wrapping (sshpass_wrapping_test.cr)" do
       argv = Krikri::SSHManager.ssh_argv("/tmp/.krikri-playbook-ssh/cp", nil, 22, "root", "192.0.2.1", ["/bin/bash -c 'true'"])
       argv.first.must_equal("ssh")
       argv.includes?("sshpass").must_equal(false)
-      argv.includes?("root@192.0.2.1").must_equal(true)
-      argv.includes?("-p").must_equal(true)
+      argv.includes?("192.0.2.1").must_equal(true)
+      argv.includes?("root@192.0.2.1").must_equal(false)
+      argv.includes?("Port=22").must_equal(true)
       argv.last.must_equal("/bin/bash -c 'true'")
     end
 
@@ -29,7 +30,7 @@ describe "SSHManager sshpass wrapping (sshpass_wrapping_test.cr)" do
         argv[0].must_equal("sshpass")
         argv[1].must_equal("-e")
         argv[2].must_equal("ssh")
-        argv.includes?("-p").must_equal(false) # nil port still omits -p
+        argv.any? { |arg| arg.starts_with?("Port=") }.must_equal(false) # nil port still omits Port=
         argv.any? { |arg| arg.includes?(password) }.must_equal(false)
       ensure
         Krikri::SSHManager.sshpass_available_for_spec = nil
@@ -109,13 +110,13 @@ describe "SSHManager sshpass wrapping (sshpass_wrapping_test.cr)" do
   describe ".rsync_ssh_command" do
     it "wraps the -e ssh command in sshpass -e when a password is set" do
       plain = Krikri::SSHManager.rsync_ssh_command("/tmp/cp", nil, nil)
-      plain.starts_with?("ssh -o ControlMaster=auto").must_equal(true)
+      plain.starts_with?("ssh -C -o ControlMaster=auto").must_equal(true)
       plain.includes?("sshpass").must_equal(false)
 
       Krikri::SSHManager.sshpass_available_for_spec = true
       begin
         wrapped = Krikri::SSHManager.rsync_ssh_command("/tmp/cp", nil, nil, "pw123")
-        wrapped.starts_with?("sshpass -e ssh -o ControlMaster=auto").must_equal(true)
+        wrapped.starts_with?("sshpass -e ssh -C -o ControlMaster=auto").must_equal(true)
         wrapped.includes?("pw123").must_equal(false)
       ensure
         Krikri::SSHManager.sshpass_available_for_spec = nil
@@ -126,7 +127,7 @@ describe "SSHManager sshpass wrapping (sshpass_wrapping_test.cr)" do
       Krikri::SSHManager.sshpass_available_for_spec = false
       begin
         wrapped = Krikri::SSHManager.rsync_ssh_command("/tmp/cp", nil, nil, "pw123")
-        wrapped.starts_with?("ssh -o ControlMaster=auto").must_equal(true)
+        wrapped.starts_with?("ssh -C -o ControlMaster=auto").must_equal(true)
         wrapped.includes?("NumberOfPasswordPrompts=1").must_equal(true)
         wrapped.includes?("sshpass").must_equal(false)
         wrapped.includes?("pw123").must_equal(false)

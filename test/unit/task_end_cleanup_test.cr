@@ -120,7 +120,7 @@ describe "Krikri::PluginManager task_end_cleanup_failure_result (task_end_cleanu
       control_paths.each do |path|
         # `ControlPath=none` is OpenSSH's own spelling for "dial a brand
         # new connection" - the exact argv that broke #1086.
-        path.to_s.starts_with?("ControlPath=#{Krikri::SSHManager.control_path_dir}/").must_equal(true)
+        path.to_s.starts_with?(%(ControlPath="#{Krikri::SSHManager.control_path_dir}/)).must_equal(true)
       end
       # ... and the same pooled socket both times, so a second cleanup (or
       # the next task) never re-authenticates either.

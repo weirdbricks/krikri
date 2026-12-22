@@ -5453,10 +5453,11 @@ module Krikri
                    conn.conn_host, conn.user, command, conn.port,
                    timeout: seconds,
                    identity_file: conn.identity_file,
-                   extra_args: ["-tt"] + conn.ssh_extra_options,
+                   extra_args: conn.ssh_extra_options,
                    ssh_executable: conn.ssh_executable,
                    connection: conn,
-                   wrap_command: false
+                   wrap_command: false,
+                   caller_args: ["-tt"]
                  )
                end
 

@@ -67,6 +67,19 @@ describe Krikri::ConnectionSettings do
     conn.user.wont_equal("root") unless Krikri::ConnectionSettings.default_connection_user == "root"
   end
 
+  it "separates the local-user fallback from an explicit remote_user option" do
+    with_config_env("", "") do
+      fallback = Krikri::ConnectionSettings.resolve(conn_host("web1"), nil)
+      fallback.user_is_explicit?.must_equal(false)
+      fallback.explicit_user.must_be_nil
+
+      explicit = Krikri::ConnectionSettings.resolve(
+        conn_host("web1"), {"ansible_user" => jv("root")} of String => JSON::Any)
+      explicit.user_is_explicit?.must_equal(true)
+      explicit.explicit_user.must_equal("root")
+    end
+  end
+
   it "resolves the default connection user from the process's own uid" do
     with_config_env("", "") do
       expected = System::User.find_by?(id: LibC.getuid.to_s).try(&.username) ||

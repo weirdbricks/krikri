@@ -1,0 +1,10 @@
+No config file found; using defaults
+
+PLAY [target] ******************************************************************
+
+TASK [raw] *********************************************************************
+ok: [testhost] => {"changed": false, "changed_when_result": false, "rc": 0, "stderr": "", "stderr_lines": [], "stdout": "-C\n-o\nControlMaster=auto\n-o\nControlPersist=60s\n-o\nPort=2222\n-o\nIdentityFile=\"./fakekey\"\n-o\nKbdInteractiveAuthentication=no\n-o\nPreferredAuthentications=gssapi-with-mic,gssapi-keyex,hostbased,publickey\n-o\nPasswordAuthentication=no\n-o\nUser=\"root\"\n-o\nConnectTimeout=10\n-o\nStrictHostKeyChecking=no\n-o\nUserKnownHostsFile=/dev/null\n-o\nControlPath=\"<WORK>/home/.ansible/cp/499fffdc5e\"\n-o\nNumberOfPasswordPrompts=1\n-tt\n127.0.0.1\nexit\n", "stdout_lines": ["-C", "-o", "ControlMaster=auto", "-o", "ControlPersist=60s", "-o", "Port=2222", "-o", "IdentityFile=\"./fakekey\"", "-o", "KbdInteractiveAuthentication=no", "-o", "PreferredAuthentications=gssapi-with-mic,gssapi-keyex,hostbased,publickey", "-o", "PasswordAuthentication=no", "-o", "User=\"root\"", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ControlPath=\"<WORK>/home/.ansible/cp/499fffdc5e\"", "-o", "NumberOfPasswordPrompts=1", "-tt", "127.0.0.1", "exit"]}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

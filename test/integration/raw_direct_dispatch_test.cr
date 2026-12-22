@@ -76,7 +76,8 @@ describe "raw: direct dispatch" do
     output.to_s.must_include("changed: [raw.example]")
     argv = File.read(File.join(dir, "fake-ssh-argv.txt")).lines
     argv.must_include("-tt")
-    argv.any? { |arg| arg.ends_with?("@raw.example") }.must_equal(true)
+    argv.includes?("raw.example").must_equal(true)
+    argv.includes?(%(User="root")).must_equal(false)
     argv.last.must_equal("echo hi")
   end
 
