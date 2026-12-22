@@ -223,20 +223,29 @@ module Krikri
         end
 
         unless check_short_circuit
-          conflict_failure = deb_conflicts_failure(fields)
-          if conflict_failure
-            unless true?(@params["force"]?)
-              return PluginResult.new(changed: false, failed: true, msg: conflict_failure)
+          # DebPackage.check() stops at its first failing stage - the
+          # deb's own Conflicts, then the existing-package breaks guard,
+          # then dependency resolution - and install_deb()'s force: pass
+          # over a failed check leaves missing_deps empty: the deb goes
+          # straight to dpkg -i with no apt dependency pre-install.
+          check_failure = deb_conflicts_failure(fields)
+          check_failure ||= deb_breaks_failure(fields, pkg_name, pkg_version, arch, native_arch, foreign_archs, deb_file)
+          picks = [] of String
+          if check_failure.nil?
+            resolved_picks, dep_failure = resolve_deb_dependencies(fields)
+            if dep_failure
+              check_failure = dep_failure
+            else
+              picks = resolved_picks
             end
           end
-
-          picks, dep_failure = resolve_deb_dependencies(fields)
-          if dep_failure
+          if check_failure
             unless true?(@params["force"]?)
-              return PluginResult.new(changed: false, failed: true, msg: dep_failure)
+              return PluginResult.new(changed: false, failed: true, msg: check_failure)
             end
+          else
+            deps_to_install.concat(picks)
           end
-          deps_to_install.concat(picks)
         end
 
         if true?(@params["install_recommends"]?) && (recommends = fields["Recommends"]?)
@@ -337,7 +346,7 @@ module Krikri
         return unable_to_install(archive_error)
       end
 
-      info_result = remote_exec("dpkg-deb -f #{shell_single_quote(path)} Package Version Pre-Depends Depends Recommends Architecture Conflicts Replaces")
+      info_result = remote_exec("dpkg-deb -f #{shell_single_quote(path)} Package Version Pre-Depends Depends Recommends Architecture Conflicts Replaces Provides")
       if info_result[:exit_code] != 0
         return unable_to_install(info_result[:stderr].strip)
       end
@@ -414,6 +423,106 @@ module Krikri
         end
       end
       failure.empty? ? nil : failure
+    end
+
+    # DebPackage.check_breaks_existing_packages(): the guard install_deb()
+    # runs after the deb's own Conflicts check and before dependency
+    # resolution - a deb whose version leaves an installed package's
+    # versioned Depends on the deb's own name unsatisfied, an installed
+    # package whose Conflicts targets the deb, or an installed package
+    # whose Conflicts names a virtual the deb Provides:, fails the task
+    # before dpkg -i runs. Wording verified against Debian 13's python3-apt
+    # driven over a synthetic dpkg status database: relations print apt's
+    # normalized single-character spellings (a status file's "<<" becomes
+    # "<"), an unversioned Conflicts entry prints a bare "( )", and the
+    # deb's own Breaks: field is deliberately NOT consulted (python-apt
+    # never reads it; dpkg itself enforces it at -i time, so that
+    # failure surfaces as the "dpkg ... failed" shape instead).
+    #
+    # One dpkg-query round trip over the whole status database mirrors
+    # python-apt's whole-cache walk: dpkg-query sorts its output by name
+    # (verified against an unsorted status database), matching the cache's
+    # alphabetical iteration, and the first installed package that trips
+    # any of the three checks decides, each package checked depends-first
+    # (Pre-Depends before Depends, like get_dependencies("PreDepends",
+    # "Depends")), then its Conflicts against the deb's name, then against
+    # the deb's Provides names. The Conflicts-against-the-deb direction
+    # additionally requires the deb to be built for the native architecture
+    # AND the conflict target to be a plain name: python-apt matches the
+    # conflict target's per-arch cache instance, which for a plain name is
+    # the native arch, so an Architecture: all deb can never trip it, and
+    # an arch-qualified target never trips either (live-verified:
+    # Conflicts: name:amd64 with a native-arch deb stays ok).
+    #
+    # check()'s multiarch rewrite is mirrored too: python-apt qualifies
+    # pkgname with the deb's arch when it is a registered foreign
+    # architecture ("name:i386"), and the dependency direction compares
+    # against that spelling - a plain "name" Depends never matches a
+    # foreign-arch deb, an arch-qualified one only matches that arch
+    # (live-verified: Depends: name (<< 2.0) with a name_3.0_i386.deb stays
+    # ok, Depends: name:i386 (<< 2.0) breaks with the qualified name in
+    # the message).
+    private def deb_breaks_failure(fields : Hash(String, String), pkg_name : String, deb_version : String?, deb_arch : String, native_arch : String, foreign_archs : Array(String), deb_path : String) : String? # ameba:disable Metrics/CyclomaticComplexity
+      return nil if deb_version.nil?
+      match_name = pkg_name
+      if deb_arch != "all" && deb_arch != native_arch && foreign_archs.includes?(deb_arch)
+        match_name = "#{pkg_name}:#{deb_arch}"
+      end
+      provides = parse_dep_string(fields["Provides"]?).flat_map(&.map(&.name)).uniq!
+      probe = remote_exec("dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Pre-Depends}\t${Depends}\t${Conflicts}\n' 2>/dev/null")
+      return nil unless probe[:exit_code] == 0
+      probe[:stdout].each_line do |line|
+        parts = line.split('\t')
+        next unless parts.size == 5
+        abbrev = parts[0].rstrip
+        next unless abbrev.size >= 2 && abbrev[1] == 'i'
+        name = parts[1].strip
+        next if name.empty?
+        {parts[2], parts[3]}.each do |dep_field|
+          parse_dep_string(dep_field).each do |alternatives|
+            alternatives.each do |alt|
+              next unless alt.name == match_name
+              oper = alt.oper
+              version = alt.version
+              next if oper.nil? || version.nil?
+              unless dpkg_version_compares([{deb_version, oper, version}])[0]
+                return "Breaks existing package '#{name}' dependency #{alt.name} (#{breaks_relation(oper)} #{version})"
+              end
+            end
+          end
+        end
+        parse_dep_string(parts[4]).each do |alternatives|
+          alternatives.each do |alt|
+            oper = alt.oper
+            version = alt.version
+            if alt.name == match_name && !alt.name.includes?(':') && deb_arch == native_arch
+              satisfied = true
+              if oper && version
+                satisfied = dpkg_version_compares([{deb_version, oper, version}])[0]
+              end
+              if satisfied
+                comptype = oper ? breaks_relation(oper) : ""
+                targetver = version || ""
+                return "Breaks existing package '#{name}' conflict: #{alt.name} (#{comptype} #{targetver})"
+              end
+            end
+            if provides.includes?(alt.name) && name != match_name
+              return "Breaks existing package '#{name}' that conflict: '#{alt.name}'. But the '#{deb_path}' provides it via: '#{provides.join(",")}'"
+            end
+          end
+        end
+      end
+      nil
+    end
+
+    # apt's internal relation spellings, which the Breaks messages print:
+    # a status file's "<<" / ">>" normalize to "<" / ">".
+    private def breaks_relation(oper : String) : String
+      case oper
+      when "<<" then "<"
+      when ">>" then ">"
+      else           oper
+      end
     end
 
     private def deb_replaces_package?(replaces : Array(Array(DebDepAlternative)), name : String, version : String) : Bool
