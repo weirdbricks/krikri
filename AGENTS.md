@@ -97,6 +97,9 @@ python3 scripts/gen_builtin_runtime_data.py --check
                                      # baked ansible-core name/redirect tables vs the
                                      #   installed package; regenerate after a target bump
 python3 scripts/gen_collection_runtime_data.py --check
+python3 scripts/gen_unicode_names_data.py --check
+                                     # baked \N{NAME} table vs this Python's unicodedata/
+                                     #   NameAliases data (replace/lineinfile pattern parity)
                                      # baked collection routing/version/action-plugin/
                                      #   deprecation tables vs the capture environment
 ameba                               # lint
