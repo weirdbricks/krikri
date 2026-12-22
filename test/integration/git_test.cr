@@ -74,6 +74,53 @@ private def build_submodule_fixture(main_path : String, sub_path : String) : Nil
   run!("cd #{main_path} && git commit -q -m 'add submodule'")
 end
 
+private def gpg_available? : Bool
+  Process.run("gpg", ["--version"],
+    output: Process::Redirect::Close, error: Process::Redirect::Close).success?
+rescue File::NotFoundError
+  false
+end
+
+# A throwaway keyring per fixture: the host's own keyring is neither
+# hermetic nor present on every machine that runs the suite.
+private def gpg_fixture_home(name : String) : String
+  home = tmp_path(name)
+  Dir.mkdir_p(home)
+  File.chmod(home, 0o700)
+  home
+end
+
+private def gpg_generate_key(home : String, uid : String) : String?
+  ok = Process.run("gpg", ["--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+                           "--quick-generate-key", uid, "ed25519", "sign", "never"],
+    output: Process::Redirect::Close, error: Process::Redirect::Close,
+    env: {"GNUPGHOME" => home}).success?
+  return nil unless ok
+  listing = IO::Memory.new
+  Process.run("gpg", ["--list-keys", "--with-colons", uid], output: listing,
+    error: Process::Redirect::Close, env: {"GNUPGHOME" => home})
+  listing.to_s.each_line do |line|
+    fields = line.chomp.split(':')
+    return fields[9] if fields.size > 9 && fields[0] == "fpr"
+  end
+  nil
+end
+
+# A repo whose tag and first commit are signed by `home`'s key and whose
+# tip commit is unsigned, so verify_commit: covers both directions.
+private def build_signed_fixture_repo(path : String, home : String, fingerprint : String) : Nil
+  `rm -rf #{path}`
+  Dir.mkdir_p(path)
+  run!("cd #{path} && git init -q -b main")
+  run!("cd #{path} && git config user.email test@example.com && git config user.name Test " \
+       "&& git config commit.gpgsign false && git config tag.gpgsign false " \
+       "&& git config user.signingkey #{fingerprint}")
+  run!("cd #{path} && echo signed > signed.txt && git add signed.txt && " \
+       "GNUPGHOME=#{home} git commit -q -S -m 'signed commit'")
+  run!("cd #{path} && GNUPGHOME=#{home} git tag -s -a signed-tag -m 'signed tag'")
+  run!("cd #{path} && echo two > unsigned.txt && git add unsigned.txt && git commit -q -m 'unsigned commit'")
+end
+
 describe "git plugin" do
   it "reports git's own failure when dest sits under an unreadable directory" do
     repo = tmp_path("git-fixture-unreadable")
@@ -2058,5 +2105,210 @@ describe "git plugin full byte parity" do
     result["git_dir_now"].as_s.must_equal(sep)
     Dir.exists?(sep).must_equal(true)
     File.read(File.join(dest, ".git")).must_equal("gitdir: #{sep}")
+  end
+
+  # --- gpg_allowlist with real signatures -------------------------------
+  #
+  # Every expectation below was read off ansible-core 2.21.6's own git.py
+  # (verify_commit_sign/get_gpg_fingerprint) and confirmed against a live
+  # 2.21.6 run on the same fixtures.
+
+  it "verifies an allowlisted gpg-signed commit" do
+    skip "gpg is not available here" unless gpg_available?
+    home = gpg_fixture_home("git-gpg-home-ok")
+    fingerprint = gpg_generate_key(home, "Krikri Test <test@example.com>")
+    skip "gpg cannot generate a key here" unless fingerprint
+    fpr = fingerprint.not_nil!
+    repo = tmp_path("git-gpg-ok-repo")
+    build_signed_fixture_repo(repo, home, fpr)
+    signed = `git -C #{repo} rev-parse signed-tag^{commit}`.strip
+    dest = tmp_path("git-gpg-ok-dest")
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "version" => signed,
+      "verify_commit" => "yes", "gpg_allowlist" => [fpr].to_json,
+    }, env: {"GNUPGHOME" => home})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+  end
+
+  it "rejects a signer outside gpg_allowlist with ansible's message and fields" do
+    skip "gpg is not available here" unless gpg_available?
+    home = gpg_fixture_home("git-gpg-home-reject")
+    signer = gpg_generate_key(home, "Krikri Test <test@example.com>")
+    skip "gpg cannot generate a key here" unless signer
+    other = gpg_generate_key(home, "Other Signer <other@example.com>")
+    skip "gpg cannot generate a second key here" unless other
+    repo = tmp_path("git-gpg-reject-repo")
+    build_signed_fixture_repo(repo, home, signer.not_nil!)
+    signed = `git -C #{repo} rev-parse signed-tag^{commit}`.strip
+    dest = tmp_path("git-gpg-reject-dest")
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "version" => signed,
+      "verify_commit" => "yes", "gpg_allowlist" => [other.not_nil!].to_json,
+    }, env: {"GNUPGHOME" => home})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "The gpg_allowlist does not include the public key \"#{signer}\" for this commit")
+    result["rc"].as_i.must_equal(0)
+    result["stderr"].as_s.must_include("VALIDSIG #{signer}")
+    result.as_h.keys.must_equal(["msg", "rc", "stdout", "stderr", "stdout_lines",
+                                 "stderr_lines", "changed", "exception", "failed"])
+  end
+
+  it "verifies an allowlisted signed annotated tag through verify-tag" do
+    skip "gpg is not available here" unless gpg_available?
+    home = gpg_fixture_home("git-gpg-home-tag")
+    fingerprint = gpg_generate_key(home, "Krikri Test <test@example.com>")
+    skip "gpg cannot generate a key here" unless fingerprint
+    fpr = fingerprint.not_nil!
+    repo = tmp_path("git-gpg-tag-repo")
+    build_signed_fixture_repo(repo, home, fpr)
+    dest = tmp_path("git-gpg-tag-dest")
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "version" => "signed-tag",
+      "verify_commit" => "yes", "gpg_allowlist" => [fpr].to_json,
+    }, env: {"GNUPGHOME" => home})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+  end
+
+  it "fails gpg_allowlist on an unsigned commit with verify_commit's message" do
+    skip "gpg is not available here" unless gpg_available?
+    home = gpg_fixture_home("git-gpg-home-unsigned")
+    fingerprint = gpg_generate_key(home, "Krikri Test <test@example.com>")
+    skip "gpg cannot generate a key here" unless fingerprint
+    repo = tmp_path("git-gpg-unsigned-repo")
+    build_signed_fixture_repo(repo, home, fingerprint.not_nil!)
+    unsigned = `git -C #{repo} rev-parse HEAD`.strip
+    dest = tmp_path("git-gpg-unsigned-dest")
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "version" => unsigned,
+      "verify_commit" => "yes", "gpg_allowlist" => [fingerprint.not_nil!].to_json,
+    }, env: {"GNUPGHOME" => home})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Failed to verify GPG signature of commit/tag \"#{unsigned}\"")
+    result["rc"].as_i.must_equal(1)
+    result["stderr"].as_s.must_equal("")
+  end
+
+  it "reports a missing fingerprint as None like git.py's %s formatting" do
+    repo = tmp_path("git-gpg-none-repo")
+    build_fixture_repo(repo)
+    shim = tmp_path("git-gpg-none-shim")
+    File.write(shim, "#!/bin/sh\n" \
+                     "if [ \"$1\" = \"verify-commit\" ] || [ \"$1\" = \"verify-tag\" ]; then exit 0; fi\n" \
+                     "exec git \"$@\"\n")
+    File.chmod(shim, 0o755)
+    dest = tmp_path("git-gpg-none-dest")
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => repo, "dest" => dest, "executable" => shim, "version" => "HEAD",
+      "verify_commit" => "yes", "gpg_allowlist" => ["some-fingerprint"].to_json,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "The gpg_allowlist does not include the public key \"None\" for this commit")
+    result["rc"].as_i.must_equal(0)
+    result["stderr"].as_s.must_equal("")
+  end
+
+  it "treats an unmerged submodule index as local modifications" do
+    main = tmp_path("git-unmerged-sub")
+    sub = tmp_path("git-unmerged-sub-repo")
+    build_submodule_fixture(main, sub)
+    dest = tmp_path("git-unmerged-dest")
+    run!("git clone -q #{main} #{dest} && cd #{dest} && " \
+         "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always " \
+         "git submodule update -q --init")
+    pinned = `git -C #{dest} rev-parse HEAD:sub`.strip
+    entries = tmp_path("git-unmerged-index")
+    File.write(entries, "160000 #{pinned} 1\tsub\n160000 #{pinned} 2\tsub\n160000 #{pinned} 3\tsub\n")
+    run!("cd #{dest} && git update-index --index-info < #{entries}")
+    head = `git -C #{dest} rev-parse HEAD`.strip
+
+    result = PluginSpecHelper.run("git", {"repo" => main, "dest" => dest, "version" => "HEAD"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Local modifications exist in the destination: #{dest} (force=no).")
+    result["before"].as_s.must_equal(head)
+
+    forced = PluginSpecHelper.run("git", {
+      "repo" => main, "dest" => dest, "version" => "HEAD", "force" => "yes",
+      "_environment" => FILE_PROTOCOL_ENV,
+    })
+
+    falsey?(forced["failed"]?.try(&.as_bool)).must_equal(true)
+    forced["changed"].as_bool.must_equal(true)
+    forced["msg"].as_s.must_equal("Local modifications exist in the destination: #{dest}")
+    forced["before"].as_s.must_equal(forced["after"].as_s)
+    `git -C #{dest} submodule status`.starts_with?("U").must_equal(false)
+  end
+
+  it "updates a moved submodule the superproject no longer matches" do
+    main = tmp_path("git-movedsub")
+    sub = tmp_path("git-movedsub-repo")
+    build_submodule_fixture(main, sub)
+    run!("cd #{sub} && echo two > sub.txt && git commit -qam 'sub commit 2'")
+    newer = `git -C #{sub} rev-parse HEAD`.strip
+    dest = tmp_path("git-movedsub-dest")
+    run!("git clone -q #{main} #{dest} && cd #{dest} && " \
+         "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always " \
+         "git submodule update -q --init")
+    # A submodule left at a commit the superproject does not pin is a local
+    # modification, which hides the probe's status line; diff.ignoreSubmodules
+    # is a repo setting a role can carry and makes the tree read clean while
+    # `git submodule status` still prefixes '+'.
+    run!("git -C #{dest}/sub -c protocol.file.allow=always fetch -q && git -C #{dest}/sub checkout -q #{newer} && " \
+         "git -C #{dest} config diff.ignoreSubmodules all")
+    `git -C #{dest} status --porcelain`.strip.must_equal("")
+    `git -C #{dest} submodule status`.starts_with?("+").must_equal(true)
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => main, "dest" => dest, "version" => "HEAD",
+      "_environment" => FILE_PROTOCOL_ENV,
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    result["submodules_changed"].as_bool.must_equal(true)
+    File.read(File.join(dest, "sub", "sub.txt")).strip.must_equal("one")
+  end
+
+  it "omits submodule update --remote when git's own usage line lacks it" do
+    main = tmp_path("git-noremote-sub")
+    sub = tmp_path("git-noremote-sub-repo")
+    build_submodule_fixture(main, sub)
+    run!("cd #{sub} && echo two > sub.txt && git commit -qam 'sub commit 2'")
+    shim = tmp_path("git-noremote-shim")
+    log = tmp_path("git-noremote-log")
+    File.write(shim, "#!/bin/sh\n" \
+                     "if [ \"$1\" = \"submodule\" ] && [ \"$2\" = \"update\" ] && [ \"$3\" = \"--help\" ]; then\n" \
+                     "  echo '   or: git submodule [--quiet] update [--init] [--recursive] [--] [<path>...]' >&2\n" \
+                     "  exit 1\n" \
+                     "fi\n" \
+                     "echo \"$@\" >> \"#{log}\"\n" \
+                     "exec git \"$@\"\n")
+    File.chmod(shim, 0o755)
+    dest = tmp_path("git-noremote-dest")
+
+    result = PluginSpecHelper.run("git", {
+      "repo" => main, "dest" => dest, "executable" => shim,
+      "track_submodules" => "yes", "_environment" => FILE_PROTOCOL_ENV,
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    update_line = File.read(log).lines.find { |entry| entry.starts_with?("submodule update") }
+    update_line.wont_be_nil
+    update_line.not_nil!.includes?("--remote").must_equal(false)
+    File.read(File.join(dest, "sub", "sub.txt")).strip.must_equal("one")
   end
 end
