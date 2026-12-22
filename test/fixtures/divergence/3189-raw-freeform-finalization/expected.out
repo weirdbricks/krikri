@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Try login in batch mode via public key authentication] *******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.raw' failed: Error while resolving value for '_raw_params': object of type 'dict' has no attribute 'stdout_lines'
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     ssh_prepend_args: -o PreferredAuthentications=publickey
+10   tasks:
+11     - name: Try login in batch mode via public key authentication
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.raw' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       delegate_to: localhost
+13       register: check_login_pubkey
+14       ansible.builtin.raw: >-
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for '_raw_params': object of type 'dict' has no attribute 'stdout_lines'
+Origin: <WORK>/playbook.yml:14:28
+
+12       delegate_to: localhost
+13       register: check_login_pubkey
+14       ansible.builtin.raw: >-
+                              ^ column 28
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.raw' failed: Error while resolving value for '_raw_params': object of type 'dict' has no attribute 'stdout_lines'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

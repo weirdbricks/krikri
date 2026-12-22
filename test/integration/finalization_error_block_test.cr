@@ -313,3 +313,60 @@ describe "task-arg finalization error block (non-resolving module key spellings,
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 end
+
+describe "task-arg finalization error block (raw free-form args, issue #3189)" do
+  it "names ansible.builtin.raw and _raw_params for a folded ansible.builtin.raw task" do
+    playbook = File.tempname("finalization-block-raw-fqcn", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          ssh_options:
+            some_key: value
+        tasks:
+          - name: Try login in batch mode via public key authentication
+            ansible.builtin.raw: >-
+              echo
+              {{ ssh_options.stdout_lines | map('quote') | join(' ') }} 2>&1
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: output, error: output)
+    text = output.to_s
+
+    status.exit_code.must_equal(2)
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.raw' failed: Error while resolving value for '_raw_params': object of type 'dict' has no attribute 'stdout_lines'")
+    text.must_include("\nTask failed.\nOrigin: #{playbook}:7:7")
+    text.must_include("\nFinalization of task args for 'ansible.builtin.raw' failed.\nOrigin: #{playbook}:8:7")
+    text.must_include("Error while resolving value for '_raw_params': object of type 'dict' has no attribute 'stdout_lines'\nOrigin: #{playbook}:8:28")
+    text.must_include("8       ansible.builtin.raw: >-\n" + " " * 29 + "^ column 28\n")
+    text.wont_include("ansible.builtin.shell")
+    text.wont_include("for 'cmd'")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "names ansible.builtin.raw for a bare free-form raw task" do
+    playbook = File.tempname("finalization-block-raw-bare", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          d:
+            some_key: value
+        tasks:
+          - name: Bare raw
+            raw: echo {{ d.missing }}
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: output, error: output)
+    text = output.to_s
+
+    status.exit_code.must_equal(2)
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.raw' failed: Error while resolving value for '_raw_params': object of type 'dict' has no attribute 'missing'")
+    text.must_include("\nFinalization of task args for 'ansible.builtin.raw' failed.\nOrigin: #{playbook}:8:7")
+    text.must_include("Error while resolving value for '_raw_params': object of type 'dict' has no attribute 'missing'\nOrigin: #{playbook}:8:12")
+    text.wont_include("ansible.builtin.shell")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+end
