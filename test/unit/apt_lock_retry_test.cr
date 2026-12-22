@@ -78,6 +78,36 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
     end
   end
 
+  describe "#apt_lock_failed_detail" do
+    it "formats python-apt's LockFailedException text with the apt warning after a retry" do
+      detail = HostClass.new.apt_lock_failed_detail(APT_LISTS_LOCK_HELD_STDERR, 60)
+      detail.must_equal("Failed to lock directory /var/lib/apt/lists/: W:Be aware that removing the lock file is not a solution and may break your system., E:Could not get lock /var/lib/apt/lists/lock. It is held by process 4182 (apt-get)")
+    end
+
+    it "omits the retry warning when lock_timeout is zero" do
+      detail = HostClass.new.apt_lock_failed_detail(APT_LISTS_LOCK_HELD_STDERR, 0)
+      detail.must_equal("Failed to lock directory /var/lib/apt/lists/: E:Could not get lock /var/lib/apt/lists/lock. It is held by process 4182 (apt-get)")
+    end
+  end
+
+  describe "#apt_get_update_with_lock_timeout" do
+    it "retries lists-lock contention until the lock clears" do
+      held = {exit_code: 100, stdout: "", stderr: APT_LISTS_LOCK_HELD_STDERR}
+      stub = StubExec.new([held, APT_UPDATE_SUCCESS])
+      r = HostClass.new.apt_get_update_with_lock_timeout("apt-get update", 30, ->(c : String) { stub.call(c) }, ->(_s : Time::Span) { })
+      r[:exit_code].must_equal(0)
+      stub.exec_count.must_equal(2)
+    end
+
+    it "returns immediately when lock_timeout is zero" do
+      held = {exit_code: 100, stdout: "", stderr: APT_LISTS_LOCK_HELD_STDERR}
+      stub = StubExec.new([held] * 5)
+      r = HostClass.new.apt_get_update_with_lock_timeout("apt-get update", 0, ->(c : String) { stub.call(c) }, ->(_s : Time::Span) { })
+      r[:exit_code].must_equal(100)
+      stub.exec_count.must_equal(1)
+    end
+  end
+
   describe "#apt_with_lock_retry" do
     it "returns immediately on success" do
       stub = StubExec.new([DPKG_LOCK_SUCCESS])

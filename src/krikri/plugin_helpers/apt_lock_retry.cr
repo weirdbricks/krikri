@@ -89,6 +89,44 @@ module Krikri
       end
     end
 
+    # apt.py's outer-loop lock wait for cache.update(): LockFailedException
+    # is caught by the `while True` loop, which retries until
+    # start + lock_timeout, then fails with "Failed to lock apt for
+    # exclusive operation". apt-get update itself does not honor a lock
+    # timeout for the lists lock, so retry here until the budget is spent.
+    def apt_get_update_with_lock_timeout(cmd : String, lock_timeout : Int32,
+                                         exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
+                                         sleeper : Proc(Time::Span, Nil)? = nil)
+      start = Time.instant
+      loop do
+        result = exec_remote.call(cmd)
+        return result if result[:exit_code] == 0 || !apt_lock_held?(result[:stderr])
+        elapsed = (Time.instant - start).total_seconds
+        return result if elapsed >= lock_timeout
+        sleep_for = Math.min(1.0, lock_timeout - elapsed)
+        if sl = sleeper
+          sl.call(sleep_for.seconds)
+        else
+          retry_sleep(sleep_for)
+        end
+      end
+    end
+
+    # python-apt's LockFailedException text for a lists-lock acquisition
+    # failure: "Failed to lock directory /var/lib/apt/lists/: <apt_pkg.Error>".
+    # apt_pkg.Error carries the CLI's "E: Could not get lock ..." line with
+    # the space after "E:" stripped; from the second attempt in one process
+    # it also carries apt's "W:Be aware that removing the lock file..."
+    # prefix (verified against apt 2.8.4). lock_timeout > 0 always affords a
+    # retry in-process (each attempt is immediate), so the warning is present
+    # exactly then.
+    def apt_lock_failed_detail(stderr : String, lock_timeout : Int32) : String
+      error_line = stderr.each_line.map(&.strip).find { |line| line.starts_with?("E: Could not get lock /var/lib/apt/lists/lock") }
+      apt_error = error_line ? error_line.sub(/\AE: /, "E:") : stderr.strip
+      apt_error = "W:Be aware that removing the lock file is not a solution and may break your system., #{apt_error}" if lock_timeout > 0
+      "Failed to lock directory /var/lib/apt/lists/: #{apt_error}"
+    end
+
     # Matches Ansible's `apt` module's `update_cache_retries` +
     # `update_cache_retry_max_delay` on `apt-get update`. Exponential
     # backoff starting at 1s, doubled each attempt, capped at
@@ -848,7 +886,7 @@ module Krikri
     # double-quoted -o values included, since that text is quoted verbatim
     # wherever the command is reported).
     private def apt_dpkg_options_bundle(dpkg_options : String, lock_timeout : Int32) : String
-      opts = dpkg_options.split(",").map(&.strip).reject(&.empty?)
+      opts = dpkg_options.split(',')
         .map { |opt| "-o \"Dpkg::Options::=--#{opt}\"" }.join(" ")
       "#{opts} -o DPkg::Lock::Timeout=#{lock_timeout}"
     end

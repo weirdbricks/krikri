@@ -27,8 +27,8 @@ private def with_apt_glob_expansion_shims(dpkg_installed : String = "", &)
   File.write(File.join(dir, "apt-cache"), <<-SHIM)
     #!/bin/sh
     if [ "$1" = pkgnames ]; then
-      echo "krikri-glob-one"
       echo "krikri-glob-two"
+      echo "krikri-glob-one"
       echo "krikri-glob-two:i386"
       echo "krikri-glob-virtual"
       echo "krikri-unrelated"
@@ -93,6 +93,23 @@ describe "apt wildcard name expansion (issue 1971)" do
       calls.must_include("krikri-glob-one=1.0")
       calls.must_include("krikri-glob-two=1.0")
       calls.includes?("krikri-glob-two:i386").must_equal(false)
+    end
+  end
+
+  it "expands wildcard matches in python-apt cache order (sorted by name)" do
+    with_apt_glob_expansion_shims do |env, log|
+      result = PluginSpecHelper.run("apt", {
+        "name"         => "krikri-glob-*",
+        "state"        => "present",
+        "_environment" => env,
+      })
+
+      result["failed"]?.nil?.must_equal(true)
+      calls = File.read(log)
+      one = calls.index("krikri-glob-one=1.0")
+      two = calls.index("krikri-glob-two=1.0")
+      flunk("expected both glob matches on the install line") unless one && two
+      (one < two).must_equal(true)
     end
   end
 

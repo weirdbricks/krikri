@@ -48,7 +48,9 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
                                    depends : String? = nil, recommends : String? = nil,
                                    dpkg_query_lines : String? = nil, apt_candidate_names : String? = nil,
                                    apt_virtual_names : String? = nil, apt_provides : String? = nil,
-                                   apt_get_exit : Int32 = 0, apt_get_stdout : String = "", apt_get_stderr : String = "", &)
+                                   apt_get_exit : Int32 = 0, apt_get_stdout : String = "", apt_get_stderr : String = "",
+                                   architecture : String = "all", conflicts : String? = nil,
+                                   replaces : String? = nil, &)
   dir = File.join(Dir.tempdir, "krikri-apt-deb-#{Random.rand(1_000_000)}")
   shims = File.join(dir, "shims")
   FileUtils.mkdir_p(File.join(dir, "pkg", "DEBIAN"))
@@ -57,10 +59,12 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
   dpkg_log = File.join(dir, "dpkg.log")
   apt_log = File.join(dir, "apt.log")
 
-  control = "Package: krikri-spec-deb\nVersion: 1.0\nArchitecture: all\n" \
+  control = "Package: krikri-spec-deb\nVersion: 1.0\nArchitecture: #{architecture}\n" \
             "Maintainer: spec <spec@local>\nDescription: krikri apt deb spec fixture\n"
   control += "Depends: #{depends}\n" if depends
   control += "Recommends: #{recommends}\n" if recommends
+  control += "Conflicts: #{conflicts}\n" if conflicts
+  control += "Replaces: #{replaces}\n" if replaces
   File.write(File.join(dir, "pkg", "DEBIAN", "control"), control)
   build = Process.run("dpkg-deb", ["--build", "--root-owner-group", File.join(dir, "pkg"), fixture],
     output: Process::Redirect::Pipe, error: Process::Redirect::Pipe)
@@ -69,9 +73,11 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
   File.write(File.join(shims, "dpkg"), <<-SHIM)
     #!/bin/sh
     echo "$@" >> "$KRIKRI_DPKG_CALLS"
-    if [ "$1" = "--compare-versions" ]; then
-      exec /usr/bin/dpkg "$@"
-    fi
+    case "$1" in
+      --compare-versions|--print-architecture|--print-foreign-architectures)
+        exec /usr/bin/dpkg "$@"
+        ;;
+    esac
     echo "Selecting previously unselected package krikri-spec-deb."
     echo "(Reading database ... 1 files and directories currently installed.)"
     echo "Preparing to unpack .../krikri-spec-deb_1.0_all.deb ..."
@@ -134,10 +140,16 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
     fi
     exit "$KRIKRI_APT_GET_EXIT"
     SHIM
+  File.write(File.join(shims, "apt-mark"), <<-SHIM)
+    #!/bin/sh
+    echo "$@" >> "#{dir}/apt-mark.log"
+    exit 0
+    SHIM
   File.chmod(File.join(shims, "dpkg"), 0o755)
   File.chmod(File.join(shims, "dpkg-query"), 0o755)
   File.chmod(File.join(shims, "apt-cache"), 0o755)
   File.chmod(File.join(shims, "apt-get"), 0o755)
+  File.chmod(File.join(shims, "apt-mark"), 0o755)
 
   env = {
     "PATH"                       => "#{shims}:/usr/bin:/bin",
@@ -237,7 +249,7 @@ describe "apt plugin deb: URL download-then-install" do
         install_line.must_include("--force-confdef --force-confold")
         install_line.wont_include(url)
         temp_path = install_line.split(" ").last
-        temp_path.starts_with?(File.join(Dir.tempdir, ".krikri-playbook-deb-")).must_equal(true)
+        temp_path.starts_with?(File.join(Dir.tempdir, "krikri-spec-deb_1.0_all")).must_equal(true)
         # Command-line apt-get/dpkg refuse non-.deb files with "Unsupported
         # file ... given on commandline" (python-apt, which Ansible
         # uses, never sees the filename, so only our own path was broken).
@@ -813,6 +825,153 @@ describe "apt plugin deb: dependency pre-install" do
       flunk("expected deps output before dpkg output") unless deps_idx && deb_idx && deps_idx < deb_idx
       # install_deb's own separator between the two prepared chunks.
       prepared.must_include("not upgraded.\n\nSelecting previously unselected package")
+    end
+  end
+end
+
+# Issue #3202: byte-for-byte parity audit of apt.py's install_deb().
+describe "apt plugin deb: byte-parity fixes (issue 3202)" do
+  it "splits a comma-separated deb list and runs one dpkg -i over every deb" do
+    with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => "#{fixture},#{fixture}",
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      install_calls = dpkg_calls.select(&.includes?(" -i "))
+      install_calls.size.must_equal(1)
+      install_calls.first.scan(fixture).size.must_equal(2)
+      File.exists?(apt_log).must_equal(false)
+    end
+  end
+
+  it "resolves Recommends through the apt cache instead of whitespace-splitting the field" do
+    with_deb_fixture_shims(recommends: "rec-a (>= 1.0), rec-b",
+      dpkg_query_lines: "", apt_candidate_names: "rec-a rec-b",
+      apt_get_stdout: "Setting up rec-a (1.0) ...") do |env, fixture, _, apt_log|
+      result = PluginSpecHelper.run("apt", {
+        "deb"                => fixture,
+        "state"              => "present",
+        "install_recommends" => "true",
+        "_environment"       => env,
+        "_policy_rc_d_path"  => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      apt_calls = File.exists?(apt_log) ? File.read_lines(apt_log) : [] of String
+      apt_calls.size.must_equal(1)
+      apt_calls.first.must_include("rec-a=1.0")
+      apt_calls.first.must_include("rec-b=1.0")
+      apt_calls.first.wont_include("rec-a,")
+
+      mark_log = File.join(File.dirname(fixture), "apt-mark.log")
+      marks = File.exists?(mark_log) ? File.read_lines(mark_log) : [] of String
+      marks.any? { |line| line.starts_with?("manual ") }.must_equal(true)
+      marks.any? { |line| line.starts_with?("auto ") }.must_equal(true)
+    end
+  end
+
+  it "reports python-apt's archive-construction wording for an archive without a control member" do
+    with_deb_fixture_shims do |env, fixture, _, _|
+      bad = File.join(File.dirname(fixture), "magic-only.deb")
+      File.write(bad, "!<arch>\n")
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => bad,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unable to install package: E:Internal error, could not locate member control.tar.{zstlz4gzxzbz2lzma}")
+    end
+  end
+
+  it "reports python-apt's read-too-short wording for an empty deb file" do
+    with_deb_fixture_shims do |env, fixture, _, _|
+      empty = File.join(File.dirname(fixture), "empty.deb")
+      File.write(empty, "")
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => empty,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unable to install package: E:read, still have 8 to read but none left")
+    end
+  end
+
+  it "rejects a foreign-architecture deb with DebPackage.check()'s wording" do
+    with_deb_fixture_shims(architecture: "mips64el") do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Wrong architecture 'mips64el' -- Run dpkg --add-architecture to add it and update afterwards")
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+    end
+  end
+
+  it "fails a deb that conflicts with an installed package with DebPackage's wording" do
+    with_deb_fixture_shims(conflicts: "hello", dpkg_query_lines: "ii 1.0 hello") do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Conflicts with the installed package 'hello'")
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+    end
+  end
+
+  it "allows a conflict the deb replaces" do
+    with_deb_fixture_shims(conflicts: "hello", replaces: "hello", dpkg_query_lines: "ii 1.0 hello") do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+    end
+  end
+end
+
+describe "apt plugin deb: ordering against cleanup (issue 3202)" do
+  it "installs the deb before autoclean can exit the task" do
+    with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "autoclean"         => "true",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.exists?(apt_log).must_equal(false)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
     end
   end
 end

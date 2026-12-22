@@ -63,6 +63,7 @@ module Krikri
         next if !pattern.includes?(':') && name.includes?(':')
         names << name if name.matches?(regex)
       end
+      names.sort!
       apt_cache_packages_only(names)
     end
 

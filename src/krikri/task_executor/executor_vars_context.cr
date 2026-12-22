@@ -4553,7 +4553,7 @@ module Krikri
         # '{"a":1}') is still a Python str; mark it so the argspec
         # validator's JSON-shape heuristics do not reclassify it as a
         # container (issue #3137/#3138).
-        return nil unless plain_string_marker_module?(module_name)
+        return nil unless plain_string_marker_module?(module_name) || apt_name_string_option?(module_name, key)
         return Krikri::NON_STRING_PARAM_PREFIX + payload
       end
       return nil if native.raw.nil?
@@ -4587,7 +4587,7 @@ module Krikri
                                             keep_marker : Bool) : String
       payload = wire[Krikri::NATIVE_TYPED_PREFIX.size..]
       if native.raw.is_a?(String)
-        return plain_string_marker_module?(module_name) ? Krikri::NON_STRING_PARAM_PREFIX + payload : native.as_s
+        return (plain_string_marker_module?(module_name) || apt_name_string_option?(module_name, key)) ? Krikri::NON_STRING_PARAM_PREFIX + payload : native.as_s
       end
       return wire if keep_marker
       return Krikri::NONE_SENTINEL if native.raw.nil?
@@ -4598,6 +4598,15 @@ module Krikri
         return Krikri::ResultDisplay.python_repr(native)
       end
       Krikri::NON_STRING_PARAM_PREFIX + payload
+    end
+
+    # apt's name/package/pkg is type=list, elements=str: a whole-span
+    # template rendering to a JSON-looking STRING (e.g. "[]" or '["bash"]')
+    # is still a Python str that check_type_list comma-splits, while a list
+    # result is a native container.
+    private def apt_name_string_option?(module_name : String?, key : String) : Bool
+      return false unless module_name
+      module_name.split('.').last == "apt" && key.in?({"name", "package", "pkg"})
     end
 
     # deploy_helper/dnf_config_manager's str/list checks must tell a

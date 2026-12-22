@@ -178,7 +178,6 @@ module Krikri
     @allow_change_held_packages = false
     @default_release : String? = nil
     @install_recommends : Bool? = nil
-    @policy_rc_d_restore_failed = false
 
     # Real apt.py's module-wide run_command_environ_update (see the
     # AptLocale helper): probed once per invocation like Ansible's
@@ -193,7 +192,12 @@ module Krikri
     @policy_rc_d_path = "/usr/sbin/policy-rc.d"
 
     def execute : PluginResult
+      @policy_rc_d_lifecycle_error = nil
       result = execute_inner
+      if lifecycle_error = @policy_rc_d_lifecycle_error
+        @omit_cache_updated = true
+        return PluginResult.new(changed: false, failed: true, msg: lifecycle_error)
+      end
       # an unhandled module exception (python-apt's SystemError) never reaches
       # exit_json, so its failure carries no cache_updated key
       result.extra["cache_updated"] = JSON.parse(@cache_updated.to_json) unless result.extra.has_key?("_ansible_error_detail") || @omit_cache_updated || result.msg.to_s.starts_with?("No package matching") || result.msg.to_s.starts_with?("No package(s) matching")
@@ -501,10 +505,6 @@ module Krikri
 
       # Get state (default: present)
       state = @params["state"]? || "present"
-      if @params["deb"]? && state != "present"
-        @omit_cache_updated = true
-        return PluginResult.new(changed: false, failed: true, msg: "deb only supports state=present")
-      end
       update_cache = true?(@params["update_cache"]?)
       cache_valid_time = @params["cache_valid_time"]?.try(&.to_i) || 0
       # Ansible treats a bare `cache_valid_time: N` with NO name/
@@ -516,7 +516,7 @@ module Krikri
       # the name-less form failed outright with "Missing required
       # parameter: name". cache_valid_time=0 is Python-falsy = absent,
       # matching apt.py exactly.
-      has_cache_valid_time = cache_valid_time > 0
+      has_cache_valid_time = cache_valid_time != 0
       # Ansible's apt module exposes `lock_timeout` (default 60s) for
       # install/remove/upgrade operations and `update_cache_retries`
       # (default 5) + `update_cache_retry_max_delay` (default 12s) for
@@ -591,7 +591,7 @@ module Krikri
       # "Install extra package.", round 84000: Ansible folded the
       # cache refresh's own changed: in here; this engine saw a present
       # name: param and never did, losing the changed: entirely).
-      no_effective_packages = (raw_name = name_or_pkg_param?).nil? || parse_package_name_list(raw_name).empty?
+      no_effective_packages = (raw_name = name_or_pkg_param?).nil? || parse_apt_name_list(raw_name).empty?
       # upgrade: "no" is the argspec default spelled out - apt.py maps it to
       # None (`if p['upgrade'] == 'no': p['upgrade'] = None`), i.e. no upgrade
       upgrade_requested = (raw_upgrade = @params["upgrade"]?) && raw_upgrade != "no"
@@ -628,8 +628,9 @@ module Krikri
         # that exits 0 with stderr still fails with the stderr-suffixed
         # msg (live-verified vs 2.21.6 - the ordering is what real's
         # `if clean_rc:` branch before its `if clean_err:` branch gives).
-        clean_result = with_policy_rc_d { apt_with_lock_retry("apt-get clean", lock_timeout, ->remote_exec(String)) }
+        clean_result = remote_exec("#{apt_environment_prefix} apt-get clean")
         if clean_result[:exit_code] != 0
+          @omit_cache_updated = true
           return PluginResult.new(
             changed: false,
             failed: true,
@@ -640,6 +641,7 @@ module Krikri
           )
         end
         unless clean_result[:stderr].empty?
+          @omit_cache_updated = true
           return PluginResult.new(
             changed: false,
             failed: true,
@@ -761,8 +763,8 @@ module Krikri
             # effects, but keep changed=false for the sole-operation case
             # regardless of mtime movement.
             pre_update_mtime = cache_mtime
-            update_result = apt_get_update_with_retry("apt-get update", update_cache_retries, update_cache_retry_max_delay, ->remote_exec(String))
-            if failure = settle_update_cache_failure(update_result, update_cache_retries, update_cache_retry_max_delay)
+            update_result = apt_get_update_with_lock_timeout("apt-get update", lock_timeout, ->remote_exec(String))
+            if failure = settle_update_cache_failure(update_result, update_cache_retries, update_cache_retry_max_delay, lock_timeout)
               return failure
             end
             messages << "APT cache updated"
@@ -795,8 +797,8 @@ module Krikri
             # freshly-imaged host (image already had a current cache from
             # build): py reported `ok`, cr `changed`.
             pre_update_mtime = cache_mtime
-            update_result = apt_get_update_with_retry("apt-get update", update_cache_retries, update_cache_retry_max_delay, ->remote_exec(String))
-            if failure = settle_update_cache_failure(update_result, update_cache_retries, update_cache_retry_max_delay)
+            update_result = apt_get_update_with_lock_timeout("apt-get update", lock_timeout, ->remote_exec(String))
+            if failure = settle_update_cache_failure(update_result, update_cache_retries, update_cache_retry_max_delay, lock_timeout)
               return failure
             end
             messages << "APT cache updated"
@@ -841,109 +843,6 @@ module Krikri
       # (`clean` is NOT part of this guard: aptclean() runs before that
       # dispatch with or without packages and with or without upgrade:,
       # and is handled above, before the cache pass.)
-      if (autoremove || autoclean) && !upgrade
-        # Ansible's cleanup() builds `apt-get -y <dpkg_options>
-        # <purge> <force_yes> <operation> <check_arg>` - the purge/force
-        # flags and the dpkg options apply to autoremove/autoclean too
-        # (`purge: true` + `autoremove: true` is its own documented
-        # idiom: "Remove dependencies that are no longer required and
-        # purge their configuration files").
-        # Ansible's main() builds its `dpkg_options` ONCE - the
-        # expanded list PLUS the lock-timeout override - and passes that
-        # same value to cleanup(), install(), remove() and upgrade()
-        # alike, so the lock timeout rides along on the cleanup command
-        # too (live-verified against ansible-core 2.19.11: `apt-get -y
-        # -o Dpkg::Options::=--force-confdef -o
-        # Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=60
-        # --purge --force-yes autoremove`).
-        cleanup_flags = [real_dpkg_options(lock_timeout), (@purge ? "--purge" : nil), (@force ? "--force-yes" : nil)].compact.join(" ")
-
-        # The cleanup operations are EARLY EXITS, not a cleanup pass.
-        # main()'s order is aptclean (clean:) -> the update_cache pass ->
-        # `if not packages: if autoclean: cleanup(autoclean); if
-        # autoremove: cleanup(autoremove)` - and cleanup() calls
-        # exit_json() ITSELF the moment its single apt-get op finishes,
-        # so at most ONE of the two ever runs per task: with
-        # `autoclean: true` AND `autoremove: true` (buluma.os_updates'
-        # "Debian | APT autoremove", rounds 952518 + 5460307) real
-        # Ansible runs ONLY the autoclean op - packages that have merely
-        # become autoremovable stay installed and the task reports
-        # autoclean's own 'Del ' marker - while this engine previously
-        # ran autoremove too (first, no less) and reported its "The
-        # following packages will be REMOVED" marker as the task's
-        # changed:. The update_cache pass's own no-packages exit
-        # (`cache_update_is_sole_operation`) also sits before the
-        # cleanup tail in main(), so a cache-refresh-only run never
-        # reaches autoclean/autoremove at all (the no-name tail below
-        # returns that exit).
-        cache_pass_exits = (update_cache || has_cache_valid_time) && cache_update_is_sole_operation
-        if autoclean && no_effective_packages && !cache_pass_exits
-          cmd = "#{apt_get_bin} -y#{cleanup_flags.empty? ? "" : " " + cleanup_flags} autoclean"
-          # check mode still runs the op - with --simulate, exactly like
-          # cleanup()'s check_arg - and marker-checks the simulate
-          # output like the real run (a no-op simulate output reports
-          # changed: false, not a blanket true).
-          cmd += " --simulate" if @check_mode
-
-          # `autoremove`/`autoclean` are apt-get operations that contend
-          # for the dpkg lock - wrap with lock_timeout retry, matching
-          # Ansible's `apt` module behavior (see execute's param
-          # parsing comment for the full trace). Ansible wraps its
-          # cleanup() command in its PolicyRcD context manager like every
-          # other package operation - mirrored below.
-          result = with_policy_rc_d { apt_with_lock_retry(cmd, lock_timeout, ->remote_exec(String)) }
-          if result[:exit_code] != 0
-            return PluginResult.new(changed: false, failed: true, msg: "#{cmd} failed: #{result[:stderr]}")
-          end
-
-          # Ansible's apt module checks for a specific marker
-          # string in apt-get's own stdout, per operation
-          # (CLEAN_OP_CHANGED_STR in apt.py) - NOT empty-vs-non-empty
-          # output. `autoclean`/`autoremove` (and plain `apt-get
-          # update`) print informational "Reading package lists..."
-          # boilerplate to stdout unconditionally, whether or not
-          # anything was actually removed, so the previous "non-empty
-          # stdout means changed" heuristic always reported changed:
-          # true for autoclean specifically. cleanup()'s exit_json is
-          # (changed, stdout, stderr, diff) plus the
-          # controller-appended stdout_lines/stderr_lines pair and
-          # failed: false - NO msg key and NO cache keys at all.
-          @omit_cache_updated = true
-          return PluginResult.new(
-            changed: result[:stdout].includes?("Del "),
-            failed: false,
-            stdout: result[:stdout],
-            stderr: result[:stderr],
-            diff: @diff_mode ? apt_install_diff(result[:stdout]) : JSON.parse("{}"),
-            stdout_lines: PluginHelpers::AnsibleSplitlines.split(result[:stdout]),
-            stderr_lines: PluginHelpers::AnsibleSplitlines.split(result[:stderr]),
-            failed_flag: true,
-            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines", "failed"],
-          )
-        end
-
-        if autoremove && no_effective_packages && !cache_pass_exits
-          cmd = "#{apt_get_bin} -y#{cleanup_flags.empty? ? "" : " " + cleanup_flags} autoremove"
-          cmd += " --simulate" if @check_mode
-          result = with_policy_rc_d { apt_with_lock_retry(cmd, lock_timeout, ->remote_exec(String)) }
-          if result[:exit_code] != 0
-            return PluginResult.new(changed: false, failed: true, msg: "#{cmd} failed: #{result[:stderr]}")
-          end
-          @omit_cache_updated = true
-          return PluginResult.new(
-            changed: result[:stdout].includes?("The following packages will be REMOVED"),
-            failed: false,
-            stdout: result[:stdout],
-            stderr: result[:stderr],
-            diff: @diff_mode ? apt_install_diff(result[:stdout]) : JSON.parse("{}"),
-            stdout_lines: PluginHelpers::AnsibleSplitlines.split(result[:stdout]),
-            stderr_lines: PluginHelpers::AnsibleSplitlines.split(result[:stderr]),
-            failed_flag: true,
-            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines", "failed"],
-          )
-        end
-      end
-
       # `upgrade: safe|yes|dist|full` with no `name:` - dispatched through
       # run_upgrade_backend, which mirrors apt.py's upgrade(): aptitude is
       # preferred for safe/yes/full whenever it is installed, dist always
@@ -957,6 +856,7 @@ module Krikri
       upgrade_zero_effect = false
       upgrade_warnings = [] of String
       if upgrade
+        @omit_cache_updated = true
         # Real upgrade()'s EXACT command format lives in
         # run_upgrade_backend - the empty flag fields KEEP their
         # separators, and upgrade_command itself carries a trailing space
@@ -1013,6 +913,10 @@ module Krikri
       # though a real install target (`deb:`) was given.
       deb_param = @params["deb"]?
       if deb_param
+        if state != "present"
+          @omit_cache_updated = true
+          return PluginResult.new(changed: false, failed: true, msg: "deb only supports state=present")
+        end
         # install_deb exits through its own fail_json/exit_json calls
         # before main() ever assigns cache_updated/cache_update_time, so
         # a deb: result carries neither key on ANY exit (the round-
@@ -1022,6 +926,151 @@ module Krikri
         # changed). Suppress the backfill for the whole deb path.
         @omit_cache_updated = true
         return handle_deb(deb_param, messages, changed, lock_timeout)
+      end
+
+      raw_packages = name_param ? parse_apt_name_list(name_param) : [] of String
+      cleanup_packages = raw_packages.reject { |pkg| pkg.strip == "*" }
+      cleanup_packages_empty = cleanup_packages.empty?
+      latest_all_installed = state == "latest" && raw_packages.any? { |pkg| pkg.strip == "*" }
+
+      if latest_all_installed && !cleanup_packages_empty
+        @omit_cache_updated = true
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "unable to install additional packages when upgrading all installed packages"
+        )
+      end
+
+      cleanup_packages.each do |pkg|
+        if pkg.count('=') > 1
+          @omit_cache_updated = true
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "invalid package spec: #{pkg}"
+          )
+        end
+      end
+
+      if (autoremove || autoclean) && !upgrade && cleanup_packages_empty && !latest_all_installed && !((update_cache || has_cache_valid_time) && cache_update_is_sole_operation)
+        # Ansible's cleanup() builds `apt-get -y <dpkg_options>
+        # <purge> <force_yes> <operation> <check_arg>` - the purge/force
+        # flags and the dpkg options apply to autoremove/autoclean too
+        # (`purge: true` + `autoremove: true` is its own documented
+        # idiom: "Remove dependencies that are no longer required and
+        # purge their configuration files").
+        # Ansible's main() builds its `dpkg_options` ONCE - the
+        # expanded list PLUS the lock-timeout override - and passes that
+        # same value to cleanup(), install(), remove() and upgrade()
+        # alike, so the lock timeout rides along on the cleanup command
+        # too (live-verified against ansible-core 2.19.11: `apt-get -y
+        # -o Dpkg::Options::=--force-confdef -o
+        # Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=60
+        # --purge --force-yes autoremove`).
+        cleanup_flags = [real_dpkg_options(lock_timeout), (@purge ? "--purge" : nil), (@force ? "--force-yes" : nil)].compact.join(" ")
+
+        # The cleanup operations are EARLY EXITS, not a cleanup pass.
+        # main()'s order is aptclean (clean:) -> the update_cache pass ->
+        # `if not packages: if autoclean: cleanup(autoclean); if
+        # autoremove: cleanup(autoremove)` - and cleanup() calls
+        # exit_json() ITSELF the moment its single apt-get op finishes,
+        # so at most ONE of the two ever runs per task: with
+        # `autoclean: true` AND `autoremove: true` (buluma.os_updates'
+        # "Debian | APT autoremove", rounds 952518 + 5460307) real
+        # Ansible runs ONLY the autoclean op - packages that have merely
+        # become autoremovable stay installed and the task reports
+        # autoclean's own 'Del ' marker - while this engine previously
+        # ran autoremove too (first, no less) and reported its "The
+        # following packages will be REMOVED" marker as the task's
+        # changed:. The update_cache pass's own no-packages exit
+        # (`cache_update_is_sole_operation`) also sits before the
+        # cleanup tail in main(), so a cache-refresh-only run never
+        # reaches autoclean/autoremove at all (the no-name tail below
+        # returns that exit).
+        if autoclean
+          cmd = "#{apt_get_bin} -y#{cleanup_flags.empty? ? "" : " " + cleanup_flags} autoclean"
+          # check mode still runs the op - with --simulate, exactly like
+          # cleanup()'s check_arg - and marker-checks the simulate
+          # output like the real run (a no-op simulate output reports
+          # changed: false, not a blanket true).
+          cmd += " --simulate" if @check_mode
+
+          # `autoremove`/`autoclean` are apt-get operations that contend
+          # for the dpkg lock - wrap with lock_timeout retry, matching
+          # Ansible's `apt` module behavior (see execute's param
+          # parsing comment for the full trace). Ansible wraps its
+          # cleanup() command in its PolicyRcD context manager like every
+          # other package operation - mirrored below.
+          result = with_policy_rc_d { apt_with_lock_retry(cmd, lock_timeout, ->remote_exec(String)) }
+          if result[:exit_code] != 0
+            @omit_cache_updated = true
+            return PluginResult.new(
+              changed: false,
+              failed: true,
+              msg: "'apt-get autoclean' failed: #{result[:stderr]}",
+              stdout: result[:stdout],
+              stderr: result[:stderr],
+              rc: result[:exit_code],
+              key_order: ["stdout", "stderr", "rc", "failed", "msg", "stdout_lines", "stderr_lines"]
+            )
+          end
+
+          # Ansible's apt module checks for a specific marker
+          # string in apt-get's own stdout, per operation
+          # (CLEAN_OP_CHANGED_STR in apt.py) - NOT empty-vs-non-empty
+          # output. `autoclean`/`autoremove` (and plain `apt-get
+          # update`) print informational "Reading package lists..."
+          # boilerplate to stdout unconditionally, whether or not
+          # anything was actually removed, so the previous "non-empty
+          # stdout means changed" heuristic always reported changed:
+          # true for autoclean specifically. cleanup()'s exit_json is
+          # (changed, stdout, stderr, diff) plus the
+          # controller-appended stdout_lines/stderr_lines pair and
+          # failed: false - NO msg key and NO cache keys at all.
+          @omit_cache_updated = true
+          return PluginResult.new(
+            changed: result[:stdout].includes?("Del "),
+            failed: false,
+            stdout: result[:stdout],
+            stderr: result[:stderr],
+            diff: @diff_mode ? apt_install_diff(result[:stdout]) : JSON.parse("{}"),
+            stdout_lines: PluginHelpers::AnsibleSplitlines.split(result[:stdout]),
+            stderr_lines: PluginHelpers::AnsibleSplitlines.split(result[:stderr]),
+            failed_flag: true,
+            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines", "failed"],
+          )
+        end
+
+        if autoremove
+          cmd = "#{apt_get_bin} -y#{cleanup_flags.empty? ? "" : " " + cleanup_flags} autoremove"
+          cmd += " --simulate" if @check_mode
+          result = with_policy_rc_d { apt_with_lock_retry(cmd, lock_timeout, ->remote_exec(String)) }
+          if result[:exit_code] != 0
+            @omit_cache_updated = true
+            return PluginResult.new(
+              changed: false,
+              failed: true,
+              msg: "'apt-get autoremove' failed: #{result[:stderr]}",
+              stdout: result[:stdout],
+              stderr: result[:stderr],
+              rc: result[:exit_code],
+              key_order: ["stdout", "stderr", "rc", "failed", "msg", "stdout_lines", "stderr_lines"]
+            )
+          end
+          @omit_cache_updated = true
+          return PluginResult.new(
+            changed: result[:stdout].includes?("The following packages will be REMOVED"),
+            failed: false,
+            stdout: result[:stdout],
+            stderr: result[:stderr],
+            diff: @diff_mode ? apt_install_diff(result[:stdout]) : JSON.parse("{}"),
+            stdout_lines: PluginHelpers::AnsibleSplitlines.split(result[:stdout]),
+            stderr_lines: PluginHelpers::AnsibleSplitlines.split(result[:stderr]),
+            failed_flag: true,
+            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines", "failed"],
+          )
+        end
       end
 
       # If no package name provided, just return cache update result
@@ -1053,10 +1102,11 @@ module Krikri
             upgraded_result = PluginResult.new(
               changed: changed,
               failed: false,
-              msg: msg,
+              msg: upgrade_stdout,
+              include_empty_msg: true,
               stdout: upgrade_stdout,
               stderr: upgrade_stderr,
-              diff: upgrade_zero_effect ? nil : apt_install_diff(upgrade_stdout),
+              diff: upgrade_zero_effect ? nil : (@diff_mode ? apt_install_diff(upgrade_stdout) : JSON.parse("{}")),
               key_order: exit_keys
             )
             attach_upgrade_warnings(upgraded_result, upgrade_warnings)
@@ -1104,7 +1154,7 @@ module Krikri
       end
 
       # Parse package names - handle both single string and comma-separated list
-      packages = parse_package_name_list(name_param)
+      packages = parse_apt_name_list(name_param)
 
       # A `name:` KEY present but templating down to nothing - `name:
       # '{{ php_packages_extra }}'` with the var defaulting to `[]`
@@ -1142,10 +1192,11 @@ module Krikri
             upgraded_result = PluginResult.new(
               changed: changed,
               failed: false,
-              msg: msg,
+              msg: upgrade_stdout,
+              include_empty_msg: true,
               stdout: upgrade_stdout,
               stderr: upgrade_stderr,
-              diff: upgrade_zero_effect ? nil : apt_install_diff(upgrade_stdout),
+              diff: upgrade_zero_effect ? nil : (@diff_mode ? apt_install_diff(upgrade_stdout) : JSON.parse("{}")),
               key_order: exit_keys
             )
             attach_upgrade_warnings(upgraded_result, upgrade_warnings)
@@ -1213,6 +1264,7 @@ module Krikri
             # apt.py's own fail_json message verbatim - Ansible
             # refuses to mix "*" with real package names rather than
             # guessing which one the caller meant.
+            @omit_cache_updated = true
             PluginResult.new(
               changed: false,
               failed: true,
@@ -1233,6 +1285,38 @@ module Krikri
         # real apt.py's choice list at module-setup above.
         choices_error("state", APT_STATES, state)
       end
+    end
+
+    # Ansible's list-typed `name:` receives a real Python list for a YAML
+    # list or a whole-span template evaluating to one; a plain string (even
+    # '["bash"]') goes through check_type_list's comma split and is never
+    # JSON-decoded. The parser/executor mark literal strings and native
+    # containers through BasePlugin#non_string_param; only a string marker
+    # suppresses the legacy JSON-bracket decode.
+    private def name_param_native_array? : JSON::Any?
+      ["package", "name", "pkg"].each do |key|
+        if native = non_string_param(key)
+          return native if native.as_a?
+        end
+      end
+      nil
+    end
+
+    private def name_param_literal_string? : Bool
+      ["package", "name", "pkg"].any? do |key|
+        if native = non_string_param(key)
+          !native.as_s?.nil?
+        else
+          false
+        end
+      end
+    end
+
+    private def parse_apt_name_list(raw : String) : Array(String)
+      if native = name_param_native_array?
+        return native.as_a.map { |item| Krikri.python_str_scalar(item) }.map(&.strip)
+      end
+      parse_package_name_list(raw, decode_json: !name_param_literal_string?).map(&.strip)
     end
 
     # `package:`/`pkg:` are documented aliases of `name:` for
@@ -1748,9 +1832,7 @@ module Krikri
           # actually installed (see the virtual-package comment above);
           # check mode matches Ansible's unconditional changed=True for a
           # reached-apt-get install.
-          if @check_mode || !apt_summary_had_no_effect?(install_result[:stdout])
-            changed = true
-          end
+          changed = build_dep ? !install_result[:stdout].includes?("\n0 upgraded, 0 newly installed, 0 to remove") : true
         else
           # Real install() failure: data = dict(msg="'%s' failed: %s" %
           # (cmd, err), stdout=out, stderr=err, rc=rc), then main()
@@ -1788,7 +1870,7 @@ module Krikri
       # after (mark_installed(manual=False)), and this engine does not
       # implement the second half, so marking them manual here alone
       # would leave a .deb's dependencies manual where apt had them auto.
-      unless build_dep || deb_deps
+      unless build_dep
         if mark_failure = apt_mark_manual_failure(packages)
           return mark_failure
         end
@@ -1861,29 +1943,7 @@ module Krikri
     # install result. Skipped in check mode for the same reason apt.py
     # gates it on `not m.check_mode`: it mutates dpkg's extended_states.
     private def apt_mark_manual_failure(packages : Array(String)) : PluginResult?
-      return nil if @check_mode
-      names = packages.map { |pkg| split_name_version(pkg)[0] }.reject(&.empty?)
-      return nil if names.empty?
-      mark_bin = apt_mark_bin
-      return nil if mark_bin.empty?
-      cmd = "#{mark_bin} manual #{names.map { |name| shell_single_quote(name) }.join(" ")}"
-      mark_result = remote_exec(cmd)
-      return nil if mark_result[:exit_code] == 0
-      # mark_installed() fails out of its own fail_json before main()
-      # appends cache_updated/cache_update_time - real's registered result
-      # carries neither.
-      @omit_cache_updated = true
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Command '#{mark_bin} manual #{names.join(" ")}' failed.",
-        stdout: mark_result[:stdout],
-        stderr: mark_result[:stderr],
-        rc: mark_result[:exit_code],
-        stdout_lines: PluginHelpers::AnsibleSplitlines.split(mark_result[:stdout]),
-        stderr_lines: PluginHelpers::AnsibleSplitlines.split(mark_result[:stderr]),
-        key_order: ["stdout", "stderr", "rc", "failed", "msg", "stdout_lines", "stderr_lines"]
-      )
+      apt_mark_packages_failure(packages, manual: true, skip_check_mode: true)
     end
 
     # apt.py's get_bin_path("apt-mark") - empty when the host has no
@@ -1898,6 +1958,7 @@ module Krikri
 
     # Handle removing packages
     private def handle_remove(packages : Array(String), lock_timeout : Int32) : PluginResult
+      @omit_cache_updated = true
       # Real main() drops a bare `*` from the name list for every state
       # but latest's own upgrade-all path - `state: absent` with
       # `name: "*"` is a no-package no-op there (live-verified vs
@@ -2024,6 +2085,7 @@ module Krikri
       # dispatch run_upgrade_backend implements, aptitude included.
       run = run_upgrade_backend("yes", autoremove, lock_timeout)
       if run[:exit_code] != 0
+        @omit_cache_updated = true
         failure = PluginResult.new(
           changed: false,
           failed: true,
@@ -2041,13 +2103,15 @@ module Krikri
       # Real apt.py's upgrade(): exit_json(changed=True, msg=out,
       # stdout=out, stderr=err, diff=diff) or its no-effect exit without
       # diff (round-99500x captures).
+      @omit_cache_updated = true
       wildcard_result = PluginResult.new(
         changed: !zero_effect,
         failed: false,
-        msg: messages.join(", "),
+        msg: run[:stdout],
+        include_empty_msg: true,
         stdout: run[:stdout],
         stderr: run[:stderr],
-        diff: zero_effect ? nil : apt_install_diff(run[:stdout]),
+        diff: zero_effect ? nil : (@diff_mode ? apt_install_diff(run[:stdout]) : JSON.parse("{}")),
         key_order: zero_effect ? ["changed", "msg", "stdout", "stderr", "stdout_lines", "stderr_lines"] : ["changed", "msg", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"]
       )
       attach_upgrade_warnings(wildcard_result, run[:warnings])
@@ -2365,7 +2429,7 @@ module Krikri
         # newly installed" summary line of simulate output, so check
         # mode never converged to ok. `^Inst` only matches an actual
         # install/upgrade action line.
-        changed = true if check_result[:stdout].lines.any?(&.starts_with?("Inst"))
+        changed = true
         run_stdout = check_result[:stdout]
         run_stderr = check_result[:stderr]
       else
@@ -2420,9 +2484,7 @@ module Krikri
         # the "not installed and only upgrades are requested" case
         # entirely (a different message, so the check wrongly concluded
         # something HAD changed).
-        summary = upgrade_result[:stdout][/(\d+) upgraded, (\d+) newly installed/]?
-        was_upgraded = summary ? summary.scan(/\d+/).sum(&.[0].to_i) > 0 : upgrade_result[:exit_code] == 0
-        changed = true if was_upgraded
+        changed = true
         run_stdout = upgrade_result[:stdout]
         run_stderr = upgrade_result[:stderr]
       end
@@ -2712,7 +2774,7 @@ module Krikri
     # shape. Returns nil when the update succeeded or was recovered by a
     # retry attempt - the caller then proceeds to its normal post-update
     # mtime bookkeeping.
-    private def settle_update_cache_failure(update_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), update_cache_retries : Int32, update_cache_retry_max_delay : Int32) : PluginResult?
+    private def settle_update_cache_failure(update_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), update_cache_retries : Int32, update_cache_retry_max_delay : Int32, lock_timeout : Int32) : PluginResult?
       # An unreadable source list is the apt_pkg.Error apt.py's get_cache()
       # catches as a SystemError and answers with fail_json(msg=to_native(e))
       # - bare, with no retry warnings and no "Failed to update apt cache"
@@ -2746,6 +2808,14 @@ module Krikri
         return result
       end
       if update_result[:exit_code] != 0
+        if apt_lists_lock_held?(update_result[:stderr])
+          @omit_cache_updated = true
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "Failed to lock apt for exclusive operation: #{apt_lock_failed_detail(update_result[:stderr], lock_timeout)}"
+          )
+        end
         return PluginResult.new(
           changed: false,
           failed: true,
