@@ -141,7 +141,7 @@ describe "template: with validate:" do
             ansible.builtin.template:
               src: #{src}
               dest: #{dest}
-              validate: 'sh -c ''printf "%s" "$0" > #{capture}'' %s'
+              validate: 'sh -c ''printf "%%s" "$0" > #{capture}'' %s'
       YAML
 
     output = IO::Memory.new

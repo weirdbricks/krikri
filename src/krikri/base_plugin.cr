@@ -2634,7 +2634,11 @@ module Krikri
 
     protected def resolve_symbolic_mode(current : Int32, symbolic : String) : Int32
       validate_symbolic_mode(symbolic)
-      new_mode = current
+      # Python's _symbolic_mode_to_octal works on stat.S_IMODE(st.st_mode),
+      # so a caller holding a raw st_mode (file.cr's mode_param_changed?
+      # passes info.st_mode) must not lose the comparison to the file-type
+      # bits an '=' clause's mask deliberately drops.
+      new_mode = current & 0o7777
       umask = creation_umask
       rev_umask = umask ^ 0o7777
       symbolic.split(',').each do |clause|
@@ -2649,7 +2653,7 @@ module Krikri
           end
         end
       end
-      new_mode
+      new_mode & 0o7777
     end
 
     private def symbolic_perms_to_bits(mode : Int32, user : Char, perms : String, use_umask : Bool, rev_umask : Int32) : Int32 # ameba:disable Metrics/CyclomaticComplexity

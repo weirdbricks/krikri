@@ -2229,7 +2229,7 @@ module Krikri
         current_mode = PluginHelpers::StatFields.perm_octal(current_mode_bits)
         current_mode.lstrip('0') != target_mode.lstrip('0')
       else
-        resolve_symbolic_mode(current_mode_bits, mode) != current_mode_bits
+        resolve_symbolic_mode(current_mode_bits, mode) != (current_mode_bits & 0o7777)
       end
     end
 
