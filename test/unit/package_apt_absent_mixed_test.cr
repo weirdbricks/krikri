@@ -62,7 +62,9 @@ describe "package:/apt absent mixed-list removal (installed subset only)" do
 
       result["changed"].as_bool.must_equal(true)
       result.as_h.has_key?("failed").must_equal(false)
-      result["msg"].as_s.must_equal("Package #{INSTALLED_ABSENT_NAME} #{MISSING_ABSENT_NAME} removed")
+      result.as_h.has_key?("msg").must_equal(false)
+      result["stdout"].as_s.must_equal("")
+      result["diff"].as_h.must_equal({} of String => JSON::Any)
 
       command_line = File.read(record)
       command_line.includes?(INSTALLED_ABSENT_NAME).must_equal(true)
@@ -153,5 +155,53 @@ describe "package:/apt absent purge (config-files-only names and --purge)" do
       result.as_h.has_key?("failed").must_equal(false)
       File.exists?(record).must_equal(false)
     end
+  end
+end
+
+describe "package:/apt absent remove command and failure shape" do
+  exclusive!
+
+  it "runs apt.py's remove command in check mode and reports its rc/stderr failure shape" do
+    dir = PluginSpecHelper.tmp_path("apt-remove-failure")
+    record = File.join(dir, "apt-get-args")
+    name = "krikri-remove-3203"
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "dpkg-query"), <<-SH)
+      #!/bin/sh
+      for a in "$@"; do
+        [ "$a" = "#{name}" ] && printf 'ii  1.0-1 %s\\n' "$a"
+      done
+      exit 0
+      SH
+    File.write(File.join(dir, "apt-get"), <<-SH)
+      #!/bin/sh
+      printf '%s\\n' "$*" >> '#{record}'
+      echo simout
+      echo simerr >&2
+      exit 100
+      SH
+    ["dpkg-query", "apt-get"].each { |bin| File.chmod(File.join(dir, bin), 0o755) }
+    result = PluginSpecHelper.run("package", {
+      "name"                => name,
+      "state"               => "absent",
+      "use"                 => "apt",
+      "_ansible_check_mode" => "true",
+      "_environment"        => {"PATH" => "#{dir}:/usr/bin:/bin"}.to_json,
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("'apt-get remove '#{name}'' failed: simerr\n")
+    result["rc"].as_i.must_equal(100)
+    result["stdout"].as_s.must_equal("simout\n")
+    result["stderr"].as_s.must_equal("simerr\n")
+    result.as_h.has_key?("cache_updated").must_equal(false)
+    result.as_h.has_key?("cache_update_time").must_equal(false)
+    args = File.read(record)
+    args.includes?("-q -y").must_equal(true)
+    args.includes?("--simulate").must_equal(true)
+    args.includes?("remove #{name}").must_equal(true)
+    args.matches?(/--simulate.*remove/).must_equal(true)
+  ensure
+    FileUtils.rm_r(dir) if dir
   end
 end

@@ -10,6 +10,7 @@ require "../src/krikri/plugin_helpers/apt_package_name"
 require "../src/krikri/plugin_helpers/dnf_install_failures"
 require "../src/krikri/plugin_helpers/dnf_transaction_probe"
 require "../src/krikri/plugin_helpers/fill_sack_probe"
+require "../src/krikri/plugin_helpers/get_bin_path"
 require "../src/krikri/plugin_helpers/python_dnf_probe"
 require "../src/krikri/plugin_helpers/repo_cache_refresh"
 require "../src/krikri/plugin_helpers/remote_rpm_staging"
@@ -113,7 +114,7 @@ module Krikri
     # equivalent of that library, so a `use: zypper` on an engine
     # without a zypper module fails exactly the same way Ansible
     # fails `use: homebrew`.
-    PACKAGE_BACKEND_MODULES = ["apt", "dnf", "yum"]
+    PACKAGE_BACKEND_MODULES = ["apt", "dnf", "yum", "zypper"]
 
     # The dnf4 module's registered response-dict key order - msg, changed,
     # results, rc, with the controller-appended `failed` last (the same
@@ -159,6 +160,18 @@ module Krikri
         )
       end
 
+      if requested_package_manager == "zypper"
+        found, searched = PluginHelpers::GetBinPath.find(->(cmd : String) { remote_exec(cmd) }, "zypper")
+        unless found
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: PluginHelpers::GetBinPath.missing_executable_error("zypper", searched)
+          )
+        end
+        return PluginResult.new(changed: false, failed: true, msg: "package manager 'zypper' is not supported by this engine")
+      end
+
       # Backend-argspec bool validation (see the bool_params comment above).
       validate_bool_params!
 
@@ -174,6 +187,29 @@ module Krikri
       package_backend = requested_package_manager || detect_package_manager()
       if package_backend.in?("dnf", "yum") && (gate = python_dnf_bindings_gate)
         return gate
+      end
+
+      if (list_value = @params["list"]?) && !list_value.strip.empty? &&
+         package_backend.in?("dnf", "yum") && !@params.has_key?("name") && !@params.has_key?("pkg")
+        if rejection = package_rpm_mutual_exclusion_rejection
+          return rejection
+        end
+        if rejection = package_rpm_null_list_rejection
+          return rejection
+        end
+        if rejection = package_rpm_lock_timeout_rejection
+          return rejection
+        end
+        if rejection = package_rpm_state_rejection
+          return rejection
+        end
+        if rejection = package_rpm_unsupported_rejection
+          return rejection
+        end
+        if rejection = dnf_config_precheck_failure
+          return rejection
+        end
+        return package_dnf_list_result(list_value.strip)
       end
 
       # Validate required parameters. `name:` isn't required when
@@ -332,7 +368,11 @@ module Krikri
       # the one consult; a marked value rides `name:` or its `pkg:` alias,
       # whichever provided the name above.
       native_name = @params.has_key?("name") ? non_string_param("name") : non_string_param("pkg")
-      marked_bracket_string = (native = native_name) && native.as_s? == "[]"
+      native_name_list = if native_name
+                           native_name.raw.is_a?(Array)
+                         else
+                           trimmed.starts_with?('[') && trimmed.ends_with?(']') && trimmed != "[]"
+                         end
       # `names` is built directly (never re-derived by re-splitting the
       # space-joined `name` display string below) - a group spec element
       # containing a literal space (dnf's own `@Development tools`)
@@ -346,7 +386,7 @@ module Krikri
       # otherwise closes. The split itself is shared with apt.cr so a
       # bracket branch that fails JSON parsing (issue #2979) cannot
       # drift between the two plugins.
-      names = parse_package_name_list(trimmed, decode_json: !marked_bracket_string)
+      names = parse_package_name_list(trimmed, decode_json: native_name_list)
       name = names.join(" ") if names != [trimmed]
 
       # An empty LIST (`name: '{{ ntp_packages_removed }}'` with the var
@@ -403,6 +443,32 @@ module Krikri
           )
         end
       else
+        if package_manager.in?("dnf", "yum")
+          if rejection = package_rpm_mutual_exclusion_rejection
+            return rejection
+          end
+          if rejection = package_rpm_null_list_rejection
+            return rejection
+          end
+          if rejection = package_rpm_lock_timeout_rejection
+            return rejection
+          end
+          if rejection = package_rpm_name_dict_rejection
+            return rejection
+          end
+          if rejection = package_rpm_state_rejection
+            return rejection
+          end
+          if rejection = package_rpm_unsupported_rejection
+            return rejection
+          end
+          if rejection = package_rpm_space_separated_rejection(names)
+            return rejection
+          end
+          if rejection = package_rpm_autoremove_rejection
+            return rejection
+          end
+        end
         state = "present" if state == "installed"
         state = "absent" if state == "removed"
       end
@@ -616,6 +682,12 @@ module Krikri
         )
       end
 
+      if rpm_family_backend?(package_manager)
+        if failure = dnf_config_precheck_failure
+          return failure
+        end
+      end
+
       command = case package_manager
                 when "dnf", "yum" then repo_cache_refresh_command(package_manager)
                 else                   "apt-get update"
@@ -713,6 +785,9 @@ module Krikri
         if metadata_msg = repo_metadata_failure_msg(result[:stdout] + "\n" + result[:stderr])
           return repo_metadata_failure_result(metadata_msg)
         end
+        if lock_failure = malformed_lock_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code])
+          return lock_failure
+        end
         return PluginResult.new(changed: false, failed: true, msg: "Failed to update package cache: #{result[:stderr]}")
       end
 
@@ -742,7 +817,19 @@ module Krikri
         changed = apt_cache_refresh_changed?(pre_update_mtime, apt_cache_mtime(->remote_exec(String)), ->remote_exec(String), @vars)
         return apt_cache_only_result(changed)
       end
-      PluginResult.new(changed: false, failed: false, msg: "Package cache updated")
+      dnf_cache_updated_result
+    end
+
+    private def dnf_cache_updated_result : PluginResult
+      PluginResult.new(
+        changed: false,
+        failed: false,
+        msg: "Cache updated",
+        include_empty_msg: true,
+        results: [] of String,
+        rc: 0,
+        key_order: DNF_RESPONSE_ORDER
+      )
     end
 
     # apt.py's cache-refresh-only exit, the one place in main() that
@@ -823,14 +910,13 @@ module Krikri
 
       manager = requested_package_manager || detect_package_manager()
       if rpm_family_backend?(manager)
+        if failure = dnf_config_precheck_failure
+          return failure
+        end
         if failure = dnf_fill_sack_metadata_failure
           return failure
         end
-        return PluginResult.new(
-          changed: false,
-          failed: false,
-          msg: "Nothing to do"
-        )
+        return dnf_real_transaction_result(false, [] of String)
       end
       return apt_no_request_result if manager == "apt"
 
@@ -954,6 +1040,75 @@ module Krikri
       true?(@params["allowerasing"]?) ? " --allowerasing" : ""
     end
 
+    private def package_dnf_exec(cmd : String) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+      result = remote_exec(cmd)
+      if result[:exit_code] != 0 && (m = result[:stderr].match(/Unknown repo: '([^']+)'/))
+        stripped_cmd = cmd.gsub("--enablerepo=#{m[1]}", "").gsub(/  +/, " ")
+        return package_dnf_exec(stripped_cmd) if stripped_cmd != cmd
+      end
+      result
+    end
+
+    private def package_dnf_list_param(key : String) : Array(String)
+      raw = @params[key]?
+      return [] of String if raw.nil? || raw.strip.empty?
+      begin
+        if parsed = JSON.parse(raw).as_a?
+          return parsed.compact_map(&.as_s?).map(&.strip).reject(&.empty?)
+        end
+      rescue
+      end
+      raw.split(",").map(&.strip).reject(&.empty?)
+    end
+
+    private def dnf_cli_options(goal_filters : Bool = true, include_exclude : Bool = true) : String
+      opts = [] of String
+      package_dnf_list_param("enablerepo").each { |repo| opts << "--enablerepo=#{repo}" }
+      package_dnf_list_param("disablerepo").each { |repo| opts << "--disablerepo=#{repo}" }
+      opts << "--security" if goal_filters && true?(@params["security"]?)
+      opts << "--bugfix" if goal_filters && true?(@params["bugfix"]?)
+      opts << "--setopt=install_weak_deps=False" if false?(@params["install_weak_deps"]?)
+      opts << "--skip-broken" if true?(@params["skip_broken"]?)
+      if nobest = @params["nobest"]?
+        unless nobest.strip.empty?
+          opts << (true?(nobest) ? "--nobest" : "--best")
+        end
+      elsif best = @params["best"]?
+        unless best.strip.empty?
+          opts << (true?(best) ? "--best" : "--nobest")
+        end
+      end
+      opts << "--cacheonly" if true?(@params["cacheonly"]?)
+      if conf = @params["conf_file"]?
+        opts << "--config=#{shell_single_quote(conf)}" unless conf.strip.empty?
+      end
+      if disable_excludes = @params["disable_excludes"]?
+        opts << "--disableexcludes=#{disable_excludes}" unless disable_excludes.strip.empty?
+      end
+      package_dnf_list_param("enable_plugin").each { |plugin| opts << "--enableplugin=#{plugin}" }
+      package_dnf_list_param("disable_plugin").each { |plugin| opts << "--disableplugin=#{plugin}" }
+      if include_exclude
+        package_dnf_list_param("exclude").each { |pkg| opts << "--exclude=#{shell_single_quote(pkg)}" }
+      end
+      if root = @params["installroot"]?
+        opts << "--installroot=#{shell_single_quote(root)}" unless root.strip.empty? || root == "/"
+      end
+      if releasever = @params["releasever"]?
+        opts << "--releasever=#{shell_single_quote(releasever)}" unless releasever.strip.empty?
+      elsif (installroot = @params["installroot"]?) && !installroot.empty? && installroot != "/"
+        rv = host_releasever
+        opts << "--releasever=#{shell_single_quote(rv)}" unless rv.empty?
+      end
+      opts << "--setopt=sslverify=False" if false?(@params["sslverify"]?)
+      if true?(@params["download_only"]?)
+        opts << "--downloadonly"
+        if dir = @params["download_dir"]?
+          opts << "--downloaddir=#{shell_single_quote(dir)}" unless dir.strip.empty?
+        end
+      end
+      opts.empty? ? "" : " " + opts.join(" ")
+    end
+
     # Issue #1019 (aaditya2801.k8s_master): a request whose specs are ALL
     # already installed is not an early ok. Ansible's dnf module builds
     # its dnf Base and fill_sack()s every enabled repo before it resolves
@@ -979,13 +1134,206 @@ module Krikri
     # ordinary install path's own, so every failure shape - metadata,
     # depsolve, missing spec - reports exactly like the install this
     # request never needed.
+    private def package_rpm_mutual_exclusion_rejection : PluginResult?
+      groups = [["name", "list"], ["best", "nobest"]]
+      collisions = groups.select do |group|
+        group.count { |key| @params.has_key?(key) || (key == "name" && @params.has_key?("pkg")) } > 1
+      end
+      return nil if collisions.empty?
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "parameters are mutually exclusive: #{collisions.map { |group| group.join("|") }.join(", ")}"
+      )
+    end
+
+    private def package_dnf_list_result(query : String) : PluginResult
+      unless probe = dnf_list_probe_answer(query)
+        return PluginResult.new(changed: false, failed: true, msg: "Could not list packages")
+      end
+      if probe["failed"]?.try(&.as_bool?) == true
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: probe["msg"]?.try(&.as_s?) || "",
+          results: [] of String,
+          rc: 1,
+          key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER
+        )
+      end
+      results = probe["results"]?.try(&.as_a?) || [] of JSON::Any
+      result = PluginResult.new(
+        changed: false,
+        failed: false,
+        msg: "",
+        include_empty_msg: true,
+        results: results,
+        key_order: %w[msg results]
+      )
+      if warnings = probe["warnings"]?.try(&.as_a?)
+        unless warnings.empty?
+          result.extra["warnings"] = JSON::Any.new(warnings.map { |warning| JSON::Any.new(warning.as_s? || warning.to_s) })
+        end
+      end
+      result
+    end
+
+    private def package_rpm_null_list_rejection : PluginResult?
+      %w[disable_plugin disablerepo enable_plugin enablerepo exclude].each do |key|
+        next unless explicit_null_param?(key)
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "argument '#{key}' is of type NoneType and we were unable to convert to list: " \
+               "<class 'NoneType'> cannot be converted to a list"
+        )
+      end
+      nil
+    end
+
+    private def package_rpm_name_dict_rejection : PluginResult?
+      key = @params.has_key?("name") ? "name" : "pkg"
+      return nil unless @params.has_key?(key)
+      native = non_string_param(key)
+      return nil unless native && native.raw.is_a?(Hash)
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "argument 'name' is of type dict and we were unable to convert to list: " \
+             "<class 'dict'> cannot be converted to a list"
+      )
+    end
+
+    private def package_rpm_lock_timeout_rejection : PluginResult?
+      return nil unless @params.has_key?("lock_timeout")
+      if explicit_null_param?("lock_timeout")
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "argument 'lock_timeout' is of type NoneType and we were unable to convert to int: " \
+               "\"None\" cannot be converted to an int"
+        )
+      end
+      return nil unless raw = @config["params"]?.try(&.as_h?).try(&.["lock_timeout"]?)
+      native = if marked = non_string_param("lock_timeout")
+                 marked
+               elsif !raw.as_s?
+                 raw
+               end
+      if native
+        case v = native.raw
+        when Bool, Int64, Int32
+          return nil
+        when Float64
+          return nil if v.finite? && v == v.trunc
+          return package_lock_timeout_error("float", v.to_s)
+        when Nil
+          return package_lock_timeout_error("NoneType", "None")
+        when Array(JSON::Any)
+          return package_lock_timeout_error("list", package_python_repr(native))
+        when Hash(String, JSON::Any)
+          return package_lock_timeout_error("dict", package_python_repr(native))
+        else
+          return nil
+        end
+      end
+      text = raw.as_s?
+      return nil if text.nil? || text.strip.matches?(/\A[+-]?\d+\z/)
+      package_lock_timeout_error("str", "'#{text}'")
+    end
+
+    private def package_lock_timeout_error(type_name : String, shown : String) : PluginResult
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "argument 'lock_timeout' is of type #{type_name} and we were unable to convert to int: " \
+             "\"#{shown}\" cannot be converted to an int"
+      )
+    end
+
+    private def package_python_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil                     then "None"
+      when Bool                    then raw ? "True" : "False"
+      when String                  then "'#{raw}'"
+      when Array(JSON::Any)        then "[#{raw.map { |item| package_python_repr(item) }.join(", ")}]"
+      when Hash(String, JSON::Any) then "{#{raw.map { |k, v| "'#{k}': #{package_python_repr(v)}" }.join(", ")}}"
+      else                              raw.to_s
+      end
+    end
+
+    private def package_rpm_state_rejection : PluginResult?
+      return nil unless @params.has_key?("state")
+      got = if explicit_null_param?("state")
+              "None"
+            else
+              @params["state"]? || ""
+            end
+      return nil if %w[absent installed latest present removed].includes?(got)
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "value of state must be one of: absent, installed, latest, present, removed, got: #{got}"
+      )
+    end
+
+    private def package_rpm_unsupported_rejection : PluginResult?
+      dnf_supported = {"allow_downgrade", "allowerasing", "autoremove", "bugfix",
+                       "cacheonly", "conf_file", "disable_excludes", "disable_gpg_check",
+                       "disable_plugin", "disablerepo", "download_dir", "download_only",
+                       "enable_plugin", "enablerepo", "exclude",
+                       "install_weak_deps", "installroot", "list", "lock_timeout",
+                       "name", "best", "nobest", "releasever", "security", "skip_broken",
+                       "sslverify", "state", "update_cache", "update_only",
+                       "validate_certs", "use_backend", "expire-cache", "pkg"}
+      internal = {"_ansible_check_mode", "_ansible_diff", "_module_name", "_verbosity", "_environment"}
+      unsupported = @params.keys.reject { |k| dnf_supported.includes?(k) || internal.includes?(k) || k.starts_with?("_") || k == "use" }
+      return nil if unsupported.empty?
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Unsupported parameters for (ansible.legacy.dnf) module: #{unsupported.sort.join(", ")}. " \
+             "Supported parameters include: " \
+             "allow_downgrade, allowerasing, autoremove, best, bugfix, cacheonly, conf_file, disable_excludes, " \
+             "disable_gpg_check, disable_plugin, disablerepo, download_dir, download_only, enable_plugin, " \
+             "enablerepo, exclude, install_weak_deps, installroot, list, lock_timeout, " \
+             "name, nobest, releasever, security, skip_broken, sslverify, state, update_cache, update_only, " \
+             "use_backend, validate_certs (expire-cache, pkg)."
+      )
+    end
+
+    private def package_rpm_space_separated_rejection(names : Array(String)) : PluginResult?
+      return nil unless names.any? { |name| name.includes?(' ') && !name.includes?('@') && !name.includes?('>') && !name.includes?('<') && !name.includes?('=') }
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "It appears that a space separated string of packages was passed in as an argument. To operate on several packages, pass a comma separated string of packages or a list of packages."
+      )
+    end
+
+    private def package_rpm_autoremove_rejection : PluginResult?
+      return nil unless true?(@params["autoremove"]?)
+      state = @params["state"]?
+      return nil if state.nil? || state == "absent"
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Autoremove should be used alone or with state=absent",
+        results: [] of String,
+        key_order: ["results", "failed", "msg", "changed"]
+      )
+    end
+
     private def dnf_present_noop_probe_failure(name : String, shell_pkg : String, names : Array(String)) : PluginResult?
       gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
-      probe = remote_exec(
-        "dnf install -y #{gpg_opt}#{dnf_allowerasing_option} --nobest --setopt=tsflags=test #{shell_pkg} || " \
-        "yum install -y #{gpg_opt}#{dnf_allowerasing_option} --nobest --setopt=tsflags=test #{shell_pkg}"
+      probe = package_dnf_exec(
+        "dnf install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options(goal_filters: false)} --nobest --setopt=tsflags=test #{shell_pkg} || " \
+        "yum install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options(goal_filters: false)} --nobest --setopt=tsflags=test #{shell_pkg}"
       )
       return nil if probe[:exit_code] == 0
+      if (probe[:stdout] + "\n" + probe[:stderr]).includes?("There are no enabled repositories")
+        return nil
+      end
       dnf_install_failure_result(name, probe, names)
     end
 
@@ -1008,7 +1356,7 @@ module Krikri
     # the abort and any output none of them claims is a resolvable goal,
     # never an invented failure.
     private def dnf_check_mode_resolve_probe(name : String, probe_cmd : String, names : Array(String), gpg_opt : String) : NamedTuple(pending: Bool, failure: PluginResult?)
-      probe = remote_exec(probe_cmd)
+      probe = package_dnf_exec(probe_cmd)
       # --assumeno never prompts when the goal resolves to dnf's empty
       # transaction, so exit 0 is real's "Nothing to do" no-op - e.g. a
       # repo-named spec an installed package already Provides:
@@ -1051,6 +1399,18 @@ module Krikri
       # rc=), and the resulting key order is alphabetical (issue #980,
       # adipriyantobpn.repo-epel). The EL9 CLI never names the failing
       # nevra outright, only via the transaction table's @commandline row.
+      if (install_result[:stdout] + "\n" + install_result[:stderr]).includes?("There are no enabled repositories")
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG,
+          include_empty_msg: true,
+          failures: names.map { |pkg| "No package #{pkg} available." },
+          results: [] of String,
+          rc: install_result[:exit_code],
+          key_order: PluginHelpers::DnfInstallFailures::DNF_INSTALL_FAILURE_ORDER
+        )
+      end
       if gpg_msg = gpg_validation_failure_msg(install_result[:stdout] + "\n" + install_result[:stderr], names)
         return PluginResult.new(
           changed: false,
@@ -1199,9 +1559,9 @@ module Krikri
       remaining = specs_without_missing(names, failures)
       return nil if remaining.empty? || remaining.size == names.size
       retry_pkg = remaining.map { |pkg| shell_single_quote(pkg) }.join(" ")
-      retry_result = remote_exec(
-        "dnf install -y #{gpg_opt}#{dnf_allowerasing_option} --assumeno #{retry_pkg} || " \
-        "yum install -y #{gpg_opt}#{dnf_allowerasing_option} --assumeno #{retry_pkg}"
+      retry_result = package_dnf_exec(
+        "dnf install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{retry_pkg} || " \
+        "yum install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{retry_pkg}"
       )
       depsolve_msg = depsolve_failure_msg(retry_result[:stdout] + "\n" + retry_result[:stderr]) || return nil
       PluginResult.new(
@@ -1630,7 +1990,7 @@ module Krikri
         msg: PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG,
         include_empty_msg: true,
         failures: names.select(&.empty?).map { " No match for argument" },
-        results: [] of String,
+        results: dnf_transaction_probe_results(names),
         rc: 1,
         key_order: PluginHelpers::DnfInstallFailures::DNF_INSTALL_FAILURE_ORDER
       )
@@ -1661,6 +2021,9 @@ module Krikri
     end
 
     private def handle_dnf_staged(name : String, state : String, names : Array(String), pkg_tokens : String) : PluginResult
+      if failure = dnf_config_precheck_failure
+        return failure
+      end
       # Check if package is installed - each name checked individually
       # (not `rpm -q #{name}` as one combined call) so a multi-package
       # `name:` (this module's own space-joined list, from a templated
@@ -1698,6 +2061,27 @@ module Krikri
         status == DnfSpecResolution::Installed || status == DnfSpecResolution::Virtual
       end
       shell_pkg = pkg_tokens
+
+      if true?(@params["update_only"]?) && (state == "present" || state == "latest")
+        if pr = dnf_transaction_probe_results_optional(names, state)
+          changed = pr.any? { |entry| entry.starts_with?("Installed: ") || entry.starts_with?("Removed: ") || entry.starts_with?("Downloaded: ") }
+          if @check_mode
+            return dnf_check_mode_transaction_result(changed, pr)
+          end
+          if changed
+            upgrade_names = names.select { |pkg| installed_status[pkg]?.in?(DnfSpecResolution::Installed, DnfSpecResolution::Virtual) }
+            unless upgrade_names.empty?
+              gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
+              tokens = upgrade_names.map { |pkg| shell_single_quote(pkg) }.join(" ")
+              up = package_dnf_exec("dnf upgrade -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} #{tokens} || yum upgrade -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} #{tokens}")
+              if up[:exit_code] != 0
+                return dnf_install_failure_result(name, up, names)
+              end
+            end
+          end
+          return dnf_real_transaction_result(changed, pr)
+        end
+      end
 
       case state
       when "present"
@@ -1759,8 +2143,8 @@ module Krikri
           unless results.empty?
             gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
             probe = dnf_check_mode_resolve_probe(name,
-              "dnf install -y #{gpg_opt}#{dnf_allowerasing_option} --assumeno #{shell_pkg} || " \
-              "yum install -y #{gpg_opt}#{dnf_allowerasing_option} --assumeno #{shell_pkg}",
+              "dnf install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{shell_pkg} || " \
+              "yum install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{shell_pkg}",
               names, gpg_opt)
             failure = probe[:failure]
             return failure if failure
@@ -1783,6 +2167,10 @@ module Krikri
               return failure
             end
             return dnf_missing_spec_failure(missing, names)
+          end
+          if pr = dnf_transaction_probe_results_optional(names)
+            changed = !results.empty? || pr.any? { |entry| entry.starts_with?("Installed: ") || entry.starts_with?("Removed: ") || entry.starts_with?("Downloaded: ") }
+            return dnf_check_mode_transaction_result(changed, pr.empty? ? plan[:file_entries] + results : pr)
           end
           return dnf_check_mode_transaction_result(!results.empty?, plan[:file_entries] + results)
         end
@@ -1816,9 +2204,20 @@ module Krikri
           # `package:` with a URL/path `name:` shells straight to
           # dnf/yum with no gpgcheck override at all.
           gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
-          install_result = remote_exec(
-            "dnf install -y #{gpg_opt}#{dnf_allowerasing_option} #{shell_pkg} || " \
-            "yum install -y #{gpg_opt}#{dnf_allowerasing_option} #{shell_pkg}"
+          outcome = async_mode? ? nil : dnf_transaction_probe_outcome_optional(names)
+          probe_results = if async_mode?
+                            nil
+                          elsif outcome
+                            outcome[:results]
+                          else
+                            dnf_transaction_probe_results_optional(names)
+                          end
+          if outcome && !outcome[:changed] && !outcome[:failed_any]
+            return dnf_real_transaction_result(false, outcome[:results])
+          end
+          install_result = package_dnf_exec(
+            "dnf install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} #{shell_pkg} || " \
+            "yum install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} #{shell_pkg}"
           )
           if install_result[:exit_code] == 0
             # dnf prints a literal "Nothing to do." when the whole goal
@@ -1836,7 +2235,11 @@ module Krikri
             # changed on every warm rerun. dnf.cr's shared
             # run_install_batch reaches the same verdict from this text.
             if install_result[:stdout].includes?("Nothing to do")
-              return dnf_real_transaction_result(false, [] of String)
+              results = probe_results || [] of String
+              return dnf_real_transaction_result(false, results)
+            end
+            if pr = probe_results
+              return dnf_real_transaction_result(true, pr) unless pr.empty?
             end
             plan = dnf_check_mode_file_plan(names)
             install_entries = plan[:pending_specs].select { |pkg| installed_status[pkg]? == DnfSpecResolution::Available }
@@ -1862,6 +2265,18 @@ module Krikri
         if failure = dnf_fill_sack_metadata_failure
           return failure
         end
+        absent_outcome = dnf_transaction_probe_outcome_optional(names, "absent")
+        absent_probe = absent_outcome ? absent_outcome[:results] : dnf_transaction_probe_results_optional(names, "absent")
+        if (outcome = absent_outcome) && (depsolve_error = outcome[:depsolve_error])
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: depsolve_error,
+            results: outcome[:results],
+            rc: 1,
+            key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER
+          )
+        end
         # What this request removes and how real reports it - see
         # dnf_absent_removal_plan, which is also where a glob spec's every
         # installed match ("Removed:" once per RPM) comes from. Real's
@@ -1884,11 +2299,20 @@ module Krikri
           # misses lead the transaction's removals in the `results` list,
           # and the msg is the ordinary "Nothing to do" no-op when
           # nothing was owned.
+          if pr = absent_probe
+            changed = pr.any? { |entry| entry.starts_with?("Removed: ") || entry.starts_with?("Installed: ") }
+            return dnf_check_mode_transaction_result(changed, pr.empty? ? no_match + plan[:removed] : pr)
+          end
           return dnf_check_mode_transaction_result(!plan[:removed].empty?, no_match + plan[:removed])
         end
         remove_pkg = plan[:targets].map { |pkg| shell_single_quote(pkg) }.join(" ")
         if plan[:targets].empty?
-          dnf_real_transaction_result(false, no_match)
+          results = if pr = absent_probe
+                      pr.empty? ? no_match : pr
+                    else
+                      no_match
+                    end
+          dnf_real_transaction_result(false, results)
         else
           # Ansible's dnf module sets `conf.clean_requirements_on_remove =
           # autoremove` - False for every plain `state: absent` - so removing
@@ -1898,9 +2322,16 @@ module Krikri
           # rhel9_stig's next task (`package: name=gssproxy state=absent`)
           # report ok where ansible removed the package (issue #2323).
           setopt = true?(@params["autoremove"]?) ? "" : "--setopt=clean_requirements_on_remove=False "
-          remove_result = remote_exec("dnf remove -y #{setopt}#{remove_pkg} || yum remove -y #{setopt}#{remove_pkg}")
+          remove_result = package_dnf_exec("dnf remove -y #{setopt}#{dnf_cli_options} #{remove_pkg} || yum remove -y #{setopt}#{dnf_cli_options} #{remove_pkg}")
           if remove_result[:exit_code] == 0
-            dnf_real_transaction_result(true, no_match + plan[:removed])
+            results = if pr = absent_probe
+                        pr.empty? ? no_match + plan[:removed] : pr
+                      else
+                        no_match + plan[:removed]
+                      end
+            dnf_real_transaction_result(true, results)
+          elsif lock_failure = malformed_lock_failure_result(remove_result[:stdout] + "\n" + remove_result[:stderr], remove_result[:exit_code])
+            lock_failure
           else
             PluginResult.new(
               changed: false,
@@ -1935,7 +2366,7 @@ module Krikri
           # "already at latest". Capture dnf's rc explicitly and only
           # fall through to yum when dnf itself failed (e.g. not
           # installed); yum's own 100 then propagates as the exit code.
-          check_update = remote_exec(
+          check_update = package_dnf_exec(
             "dnf check-update#{check_arg}; rc=$?; " \
             "if [ $rc -eq 100 ]; then exit 100; fi; " \
             "if [ $rc -ne 0 ]; then yum check-update#{check_arg} || exit $?; fi"
@@ -1986,13 +2417,17 @@ module Krikri
           # #299).
           unless results.empty? || wildcard_latest
             probe = dnf_check_mode_resolve_probe(name,
-              "dnf install -y#{dnf_allowerasing_option} --assumeno #{shell_pkg} || " \
-              "yum install -y#{dnf_allowerasing_option} --assumeno #{shell_pkg}",
+              "dnf install -y#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{shell_pkg} || " \
+              "yum install -y#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{shell_pkg}",
               names, "")
             failure = probe[:failure]
             return failure if failure
           end
           return dnf_missing_spec_failure(missing, names) unless missing.empty?
+          if pr = dnf_transaction_probe_results_optional(names, "latest")
+            changed = !results.empty? || pr.any? { |entry| entry.starts_with?("Installed: ") || entry.starts_with?("Removed: ") || entry.starts_with?("Downloaded: ") }
+            return dnf_check_mode_transaction_result(changed, pr.empty? ? plan[:file_entries] + results : pr)
+          end
           return dnf_check_mode_transaction_result(!results.empty?, plan[:file_entries] + results)
         end
 
@@ -2010,16 +2445,27 @@ module Krikri
         # dnf.py makes for this module (`conf.localpkg_gpgcheck = not
         # disable_gpg_check` - the "present" branch above has the
         # URL-package rationale).
+        latest_outcome = async_mode? ? nil : dnf_transaction_probe_outcome_optional(names, "latest")
+        latest_probe = if async_mode?
+                         nil
+                       elsif latest_outcome
+                         latest_outcome[:results]
+                       else
+                         dnf_transaction_probe_results_optional(names, "latest")
+                       end
+        if latest_outcome && !latest_outcome[:changed] && !latest_outcome[:failed_any]
+          return dnf_real_transaction_result(false, latest_outcome[:results])
+        end
         update_result = if wildcard_latest
                           gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
-                          remote_exec(
-                            "dnf upgrade -y #{gpg_opt}#{dnf_allowerasing_option} --nobest || " \
-                            "yum upgrade -y #{gpg_opt}#{dnf_allowerasing_option} --nobest"
+                          package_dnf_exec(
+                            "dnf upgrade -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --nobest || " \
+                            "yum upgrade -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --nobest"
                           )
                         else
-                          remote_exec(
-                            "dnf install -y#{dnf_allowerasing_option} #{shell_pkg} || " \
-                            "yum install -y#{dnf_allowerasing_option} #{shell_pkg}"
+                          package_dnf_exec(
+                            "dnf install -y#{dnf_allowerasing_option}#{dnf_cli_options} #{shell_pkg} || " \
+                            "yum install -y#{dnf_allowerasing_option}#{dnf_cli_options} #{shell_pkg}"
                           )
                         end
         # Real ansible fails `state: latest` for unresolvable specs exactly
@@ -2028,6 +2474,11 @@ module Krikri
         # rc 1) - a nonzero dnf/yum exit is a failed task, never
         # changed: true.
         return dnf_install_failure_result(name, update_result, names) if update_result[:exit_code] != 0
+
+        if pr = latest_probe
+          changed = pr.any? { |entry| entry.starts_with?("Installed: ") || entry.starts_with?("Removed: ") || entry.starts_with?("Downloaded: ") }
+          return dnf_real_transaction_result(changed, pr)
+        end
 
         # Check if actually updated
         was_updated = !update_result[:stdout].includes?("Nothing to do")
@@ -3003,14 +3454,13 @@ module Krikri
         # `file: state=absent` loop reported them changed where real
         # ansible found them already gone.
         purge = true?(@params["purge"]?)
-        purge_flag = purge ? "--purge " : ""
         to_remove = apt_names.select do |pkg|
           base_name, cmp, pinned_version = split_name_version(pkg)
           installed, installed_ver, abbrev = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
           pin_matches = installed && (pinned_version.nil? || ((iv = installed_ver) && pin_satisfied?(cmp, pinned_version, iv)))
           pin_matches || (purge && (installed || abbrev.includes?('c')))
         end
-        remove_pkg = to_remove.map { |pkg| shell_single_quote(pkg) }.join(" ")
+        pkg_list = to_remove.map { |pkg| naive_single_quote(pkg) }.join(" ")
         if to_remove.empty?
           # Ansible 2.19.11 (live-verified via package: state=absent on a
           # not-installed name): a bare exit_json(changed=False) - no msg,
@@ -3021,42 +3471,35 @@ module Krikri
             key_order: %w[changed]
           )
         else
-          if @check_mode
-            # Real apt's check-mode remove runs --simulate too and
-            # registers the same simulate shape as the install side
-            # (live-verified); an apt-get refusal (e.g. essential-package
-            # protection) surfaces as run_command's failure shape.
-            # --simulate before the operation, for the reason on the
-            # install branch above (issue #1238).
-            sim = remote_exec("apt-get #{purge_flag}--simulate remove #{remove_pkg} 2>&1")
-            if sim[:exit_code] == 0
-              return simulate_result(sim[:stdout], sim[:stderr])
-            end
-            stderr = sim[:stderr].empty? ? sim[:stdout] : sim[:stderr]
+          flags = [
+            real_dpkg_options(lock_timeout),
+            purge ? "--purge" : "",
+            true?(@params["force"]?) ? "--force-yes" : "",
+            true?(@params["autoremove"]?) ? "--auto-remove" : "",
+            @check_mode ? "--simulate" : "",
+            true?(@params["allow_change_held_packages"]?) ? "--allow-change-held-packages" : "",
+          ]
+          remove_cmd = "#{apt_get_bin} -q -y #{flags.join(" ")} remove #{pkg_list}"
+          remove_result = with_policy_rc_d { apt_with_lock_retry("#{apt_environment_prefix} #{remove_cmd}", lock_timeout, ->remote_exec(String)) }
+          if remove_result[:exit_code] != 0
             return PluginResult.new(
               changed: false,
               failed: true,
-              msg: "'apt-get remove #{shell_single_quote(remove_pkg)}' failed: #{stderr}",
-              rc: sim[:exit_code],
-              stdout: sim[:stdout],
-              stderr: stderr
+              msg: "'apt-get remove #{pkg_list}' failed: #{remove_result[:stderr]}",
+              stdout: remove_result[:stdout],
+              stderr: remove_result[:stderr],
+              rc: remove_result[:exit_code],
+              key_order: ["stdout", "stderr", "rc", "failed", "msg", "stdout_lines", "stderr_lines"]
             )
           end
-
-          remove_result = apt_with_lock_retry("#{apt_environment_prefix} apt-get #{purge_flag}remove -y #{dpkg_opts} #{remove_pkg}".squeeze(' '), lock_timeout, ->remote_exec(String))
-          if remove_result[:exit_code] == 0
-            PluginResult.new(
-              changed: true,
-              failed: false,
-              msg: "Package #{name} removed"
-            )
-          else
-            PluginResult.new(
-              changed: false,
-              failed: true,
-              msg: "Failed to remove #{name}: #{remove_result[:stderr]}"
-            )
-          end
+          PluginResult.new(
+            changed: true,
+            failed: false,
+            stdout: remove_result[:stdout],
+            stderr: remove_result[:stderr],
+            diff: @diff_mode ? apt_install_diff(remove_result[:stdout]) : JSON.parse("{}"),
+            key_order: ["changed", "stdout", "stderr", "diff", "stdout_lines", "stderr_lines"]
+          )
         end
       when "latest"
         # `name: "*"` + `state: latest` - Ansible's apt.py (the backend

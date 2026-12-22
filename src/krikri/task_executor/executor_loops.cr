@@ -4101,7 +4101,7 @@ module Krikri
           # module payload (ResultShape's comment carries the live-verified
           # shape table). The aggregate here bypasses register_result, so
           # the same normalization runs at this write.
-          ResultShape.normalize_registered!(aggregate)
+          ResultShape.normalize_registered!(aggregate, loop_results: true)
           store_registered_var(host, register_name, JSON::Any.new(aggregate))
           # Each per-item result echoes the loop item back under the loop
           # variable's name, and ansible's deprecate tag rides that object -

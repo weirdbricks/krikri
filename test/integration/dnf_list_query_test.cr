@@ -68,14 +68,16 @@ describe "dnf/yum list: query mode" do
       # Ansible's _package_dict reports epoch as a STRING always ("0" when
       # unset) and spells nevra/envra WITHOUT it.
       first["epoch"].as_s.must_equal("0")
-      first["nevra"].as_s.must_equal("kernel-5.14.0-427.13.1.el9_4.x86_64")
+      first["envra"].as_s.must_equal("0:kernel-5.14.0-427.13.1.el9_4.x86_64")
+      first["nevra"].as_s.must_equal("0:kernel-5.14.0-427.13.1.el9_4.x86_64")
 
       with_epoch = results[2].as_h
       with_epoch["name"].as_s.must_equal("openssl-libs")
       with_epoch["epoch"].as_s.must_equal("1")
       with_epoch["version"].as_s.must_equal("1.1.1k")
       with_epoch["release"].as_s.must_equal("9.el8_7")
-      with_epoch["nevra"].as_s.must_equal("openssl-libs-1.1.1k-9.el8_7.x86_64")
+      with_epoch["envra"].as_s.must_equal("1:openssl-libs-1.1.1k-9.el8_7.x86_64")
+      with_epoch["nevra"].as_s.must_equal("1:openssl-libs-1.1.1k-9.el8_7.x86_64")
     end
   end
 
@@ -127,7 +129,8 @@ describe "dnf/yum list: query mode" do
       tight["version"].as_s.must_equal("20200406")
       tight["release"].as_s.must_equal("26.el9_2")
       tight["repo"].as_s.must_equal("appstream")
-      tight["nevra"].as_s.must_equal("texlive-collection-fontsrecommended-20200406-26.el9_2.noarch")
+      tight["envra"].as_s.must_equal("9:texlive-collection-fontsrecommended-20200406-26.el9_2.noarch")
+      tight["nevra"].as_s.must_equal("9:texlive-collection-fontsrecommended-20200406-26.el9_2.noarch")
     end
   end
 

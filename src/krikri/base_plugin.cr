@@ -417,6 +417,7 @@ module Krikri
     property vars : Hash(String, JSON::Any)
     property config : JSON::Any
     property? diff_mode : Bool
+    property? async_mode : Bool = false
 
     # Params the module call carried as an explicit null/None - see
     # NONE_SENTINEL for why this needs bookkeeping at all.
@@ -702,6 +703,7 @@ module Krikri
 
       # Check for diff mode
       @diff_mode = true?(@params["_ansible_diff"]?)
+      @async_mode = @config["_ansible_async"]?.try(&.as_bool?) || false
     end
 
     # Real Ansible hands a task's `environment:` dict to the MODULE

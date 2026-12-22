@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "../../src/krikri/param_sentinels"
 
 # trombik.redhat_repo's "Install extra packages" task (round 601447,
 # batch 601000-601999): `name: "{{ redhat_repo_extra_packages }}"` with
@@ -11,7 +12,7 @@ require "../minitest_helper"
 # bug class (round 84000, see apt_cache_updated_spec.cr).
 describe "yum: empty name: list (name: key present, resolves to [])" do
   it "is a no-op, not a missing-parameter failure" do
-    result = PluginSpecHelper.run("yum", {"name" => "[]"}, vars: {"ansible_pkg_mgr" => "dnf"})
+    result = PluginSpecHelper.run("yum", {"name" => Krikri::NON_STRING_PARAM_PREFIX + "[]"}, vars: {"ansible_pkg_mgr" => "dnf"})
 
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     result["changed"].as_bool.must_equal(false)

@@ -95,29 +95,36 @@ module Krikri
           parse_line(line.strip, add)
         end
 
-        return nil if parsed.empty?
+        requested_empty = requested.try(&.any?(&.empty?)) || false
+        return nil if parsed.empty? && !requested_empty
 
-        # dnf's summary line names a modular-filtered spec too, so parsing
-        # yields both wordings for that one spec. libdnf's MarkingError for
-        # it is the modular-filtering text, which ansible forwards verbatim
-        # (it never carries "No match for argument:"), so the modular
-        # verdict is that spec's only failures entry - issue #2116
-        # (robertdebock.nextcloud on Rocky 9) reported php-redis under both
-        # wordings where real ansible reported one.
-        modular_specs = parsed.compact_map { |entry| modular_filtering_spec(entry) }
-        unless modular_specs.empty?
+        # dnf's summary line names a filtered spec too, so parsing yields
+        # both wordings for that one spec. libdnf's MarkingError for it is
+        # the filtering text, which ansible forwards verbatim (it never
+        # carries "No match for argument:"), so that verdict is the spec's
+        # only failures entry - issue #2116 (robertdebock.nextcloud on
+        # Rocky 9) reported php-redis under both wordings where real
+        # ansible reported one. The same holds for an exclude-filtered
+        # spec.
+        filtered_specs = parsed.compact_map { |entry| filtering_spec(entry) }
+        unless filtered_specs.empty?
           parsed = parsed.reject do |entry|
             spec = missing_package_spec(entry)
-            spec ? modular_specs.includes?(spec) : false
+            spec ? filtered_specs.includes?(spec) : false
           end
         end
 
         if req = requested
           # Ansible's failures array is one entry per requested spec, in
           # request order, duplicates kept - not one entry per dnf output
-          # line, which dnf emits deduped.
+          # line, which dnf emits deduped. An empty spec (name: ",") has
+          # its own mark-time verdict with no CLI line to parse.
           failures = [] of String
           req.each do |spec|
+            if spec.empty?
+              failures << " No match for argument"
+              next
+            end
             entry = spec_failure_entry(parsed, spec)
             failures << entry if entry
           end
@@ -131,21 +138,23 @@ module Krikri
       end
 
       # The single verdict ansible's dnf module holds for a requested spec:
-      # its per-spec install attempt is what raises, so the
-      # modular-filtering text wins over the summary line's
-      # missing-package reading when dnf printed both.
+      # its per-spec install attempt is what raises, so a filtering text
+      # wins over the summary line's missing-package reading when dnf
+      # printed both.
       private def spec_failure_entry(parsed : Array(String), spec : String) : String?
         modular = "#{spec} All matches were filtered out by modular filtering for argument: #{spec}"
         return modular if parsed.includes?(modular)
+        exclude = "#{spec} All matches were filtered out by exclude filtering for argument: #{spec}"
+        return exclude if parsed.includes?(exclude)
         missing = "No package #{spec} available."
         parsed.includes?(missing) ? missing : nil
       end
 
-      # "<spec> All matches were filtered out by modular filtering for
-      # argument: <spec>" - the spec ansible prefixes, repeated as dnf's
-      # own argument.
-      private def modular_filtering_spec(entry : String) : String?
-        m = entry.match(/\A(.+) All matches were filtered out by modular filtering for argument: (.+)\z/)
+      # "<spec> All matches were filtered out by (modular|exclude)
+      # filtering for argument: <spec>" - the spec ansible prefixes,
+      # repeated as dnf's own argument.
+      private def filtering_spec(entry : String) : String?
+        m = entry.match(/\A(.+) All matches were filtered out by (?:modular|exclude) filtering for argument: (.+)\z/)
         return nil unless m && m[1] == m[2]
         m[1]
       end
@@ -547,7 +556,38 @@ module Krikri
         dnf5_gpg_signature_failure_result(output, rc) ||
           download_failure_result(output, rc, results) ||
           commandline_key_failure_result(output, rc) ||
+          malformed_lock_failure_result(output, rc) ||
           blanket_error_failure_result(output, rc)
+      end
+
+      # dnf.lock.ProcessLock raises LockError with this two-line text when
+      # the metadata lock file holds non-integer bytes; the CLI prints the
+      # same two lines and exits 200, while the embedded script's blanket
+      # handler forwards str(e) as msg with results [] and rc 1 (no
+      # failures key).
+      def malformed_lock_failure_msg(output : String) : String?
+        lines = output.lines.map(&.rstrip)
+        idx = lines.index { |line| line.strip.starts_with?("Malformed lock file found: ") }
+        return nil unless idx
+        block = [lines[idx].strip.lchop("Error: ").strip]
+        lines[(idx + 1)..].each do |line|
+          stripped = line.strip
+          break if stripped.empty? || stripped.starts_with?("Malformed lock file found: ")
+          block << stripped
+        end
+        block.join("\n")
+      end
+
+      def malformed_lock_failure_result(output : String, rc : Int32) : PluginResult?
+        msg = malformed_lock_failure_msg(output) || return nil
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: msg,
+          results: [] of String,
+          rc: 1,
+          key_order: DNF_METADATA_FAILURE_ORDER
+        )
       end
 
       # The registered result for a transaction the resolved goal turned
@@ -893,7 +933,7 @@ module Krikri
 
       private def parse_line(stripped : String, add : Proc(String, Nil)) : Nil
         return if stripped.empty?
-        if m = stripped.match(/All matches were filtered out by modular filtering for argument: (.+)\z/)
+        if m = stripped.match(/All matches were filtered out by (?:modular|exclude) filtering for argument: (.+)\z/)
           add.call("#{m[1]} #{stripped}")
         elsif m = stripped.match(/No match for argument: (.+)\z/)
           add.call("No package #{m[1]} available.")

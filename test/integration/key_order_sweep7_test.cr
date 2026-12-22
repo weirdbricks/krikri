@@ -187,9 +187,9 @@ describe "package plugin result key order (sweep7)" do
   # The remove target must be a package that is PRESENT on every host
   # running the suite (CI's job image and dev boxes alike), or apt's
   # --simulate has nothing to remove and the bare no-op shape registers
-  # instead of the simulate one. `bash` is installed on both and is not
-  # apt-essential, so `apt-get -s remove bash` yields the real REMOVED
-  # plan. Check mode is read-only, so this touches no real package state.
+  # instead of the simulate one. `curl` is installed on both and is not
+  # apt-essential, so the simulate yields the real REMOVED plan. Check
+  # mode is read-only, so this touches no real package state.
   it "registers a check-mode remove as the --simulate shape too" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
@@ -199,7 +199,7 @@ describe "package plugin result key order (sweep7)" do
         tasks:
           - name: check remove
             ansible.builtin.package:
-              name: bash
+              name: curl
               state: absent
             check_mode: true
             register: r
@@ -210,10 +210,10 @@ describe "package plugin result key order (sweep7)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    # 2.21's registered export leads with its declared fields, so the
-    # module's own `diff` precedes the result_data keys (live-verified vs
-    # 2.21.6 on an apt check-mode install).
-    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "diff", "stdout", "stderr", "cache_updated", "cache_update_time", "stdout_lines", "stderr_lines"])
+    # apt.py's remove() exits directly with changed/stdout/stderr/diff and
+    # never gains the cache keys main() adds on the install path
+    # (live-verified vs 2.21.6 on this Debian host).
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "diff", "stdout", "stderr", "stdout_lines", "stderr_lines"])
   end
 end
 

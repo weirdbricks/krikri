@@ -104,12 +104,18 @@ module Krikri
     # A looped register's aggregate: the top-level dict normalizes
     # solo-style (results stays in the tail), and each results[] entry is
     # a loop ITEM - the wrapper keys move ahead of the module payload.
-    def normalize_registered!(hash : Hash(String, JSON::Any)) : Nil
-      if results = hash["results"]?.try(&.as_a?)
-        results.each do |entry|
-          if item = entry.as_h?
-            backfill_bools!(item)
-            normalize!(item, loop_item: true)
+    # Only a real loop aggregate's `results` entries are item results: a
+    # module can return its own `results` list of dicts (dnf list's package
+    # rows), and those payload dicts must not be backfilled or reordered
+    # as if they were loop items.
+    def normalize_registered!(hash : Hash(String, JSON::Any), loop_results : Bool = false) : Nil
+      if loop_results
+        if results = hash["results"]?.try(&.as_a?)
+          results.each do |entry|
+            if item = entry.as_h?
+              backfill_bools!(item)
+              normalize!(item, loop_item: true)
+            end
           end
         end
       end

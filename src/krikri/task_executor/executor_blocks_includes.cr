@@ -882,6 +882,7 @@ module Krikri
         aggregate["msg"] = JSON::Any.new(all_skipped ? "All items skipped" : "All items completed")
         aggregate["changed"] = JSON::Any.new(false)
       end
+      ResultShape.normalize_registered!(aggregate, loop_results: true)
       register_result(host, register_name, JSON::Any.new(aggregate))
     end
 
@@ -1630,7 +1631,7 @@ module Krikri
               executed ? "All items completed" : "All items skipped"
             end)
             aggregate["results"] = JSON::Any.new(item_results)
-            ResultShape.normalize_registered!(aggregate)
+            ResultShape.normalize_registered!(aggregate, loop_results: true)
             store_registered_var(host, register_name, JSON::Any.new(aggregate))
             @hv_generation += 1
           end

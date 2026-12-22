@@ -1613,12 +1613,35 @@ module Krikri
             if target_entry = table[target]?
               return {"ansible.legacy.#{short}", merge_consumed_keys(entry, target_entry), target}
             end
+            # A package: use: naming a backend with no captured spec
+            # (zypper redirects to community.general.zypper) must not
+            # validate against the empty generic package entry; defer to
+            # the plugin, which reproduces that backend's surface.
+            return {"ansible.legacy.#{short}", nil, module_name}
           end
         end
         return {"ansible.legacy.#{generic_name}", entry, module_name}
       end
 
       fact = fact_delegate["fact"].as_s
+      if fact == "ansible_pkg_mgr"
+        explicit = vars_context["ansible_pkg_mgr"]?.try(&.as_s?)
+        facts = vars_context["ansible_facts"]?.try(&.as_h?)
+        has_fact = (!explicit.nil? && !explicit.empty?) || (facts && facts.has_key?("pkg_mgr"))
+        unless has_fact
+          # The action runs setup on the TARGET to discover pkg_mgr; the
+          # only host whose manager this `delegating_fact` fallback can
+          # know is a local connection's controller. On a remote
+          # fact-less host guessing from the controller's /usr/bin/apt-get
+          # validated a Rocky dnf package task against apt's spec.
+          connection = vars_context["ansible_connection"]?.try(&.as_s?)
+          inventory_host = vars_context["inventory_hostname"]?.try(&.as_s?)
+          has_remote_context = vars_context.has_key?("ansible_host") ||
+                               (connection && connection != "local") ||
+                               (inventory_host && inventory_host != "localhost")
+          return {action_name, nil, module_name} if has_remote_context
+        end
+      end
       fact_value = delegating_fact(fact, vars_context)
       target = fact_delegate["map"].as_h[fact_value]?.try(&.as_s)
       if target && (target_entry = table[target]?)

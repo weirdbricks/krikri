@@ -1036,7 +1036,19 @@ module Krikri
     # INTO inherits the new role's prefix): verified live, a NAMED
     # `include_role:` task inside "myrole" showed just its own name,
     # no "myrole :" prefix at all.
+    private def async_config_with_marker(config_json : String) : String
+      parsed = JSON.parse(config_json)
+      if hash = parsed.as_h?
+        hash["_ansible_async"] = JSON::Any.new(true)
+        return parsed.to_json
+      end
+      config_json
+    rescue JSON::ParseException
+      config_json
+    end
+
     private def execute_async(task : Task, exec_host : Host, config_json : String, vars : Hash(String, JSON::Any), substitutor : VarSubstitutor? = nil, substituted_become_user : String? = nil, context_first : Bool = false) : JSON::Any
+      config_json = async_config_with_marker(config_json)
       # Same decision execute_plugin makes (issue #677: the host NAME is
       # never a local-connection vote - an inventory-defined localhost is
       # a plain ssh target), so async dispatch cannot disagree with the
