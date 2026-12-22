@@ -1,3 +1,5 @@
+require "../py_set"
+
 module Krikri
   module PluginHelpers
     # ansible-core's check_type_bool + boolean() + parameters.py failure
@@ -29,6 +31,16 @@ module Krikri
       # membership is stable.
       BOOLEANS_REPR = %w['off' 1 'true' 'y' 0 'false' 'on' 'no' '1' 'yes' '0' 'n' 'f' 't']
 
+      # The same enumeration in CPython's frozenset order under the zeroed
+      # string-hash secret PYTHONHASHSEED=0 pins (the seed the benchmark
+      # harness and divergence cases export); any other seed randomizes the
+      # order per process, where BOOLEANS_REPR stays the fixed fallback.
+      SEED0_BOOLEANS_REPR = ["0", "'y'", "'true'", "1", "'f'", "'n'", "'off'", "'t'", "'0'", "'no'", "'false'", "'1'", "'on'", "'yes'"]
+
+      def self.booleans_repr : Array(String)
+        Krikri::PyHash.fixed_seed? ? SEED0_BOOLEANS_REPR : BOOLEANS_REPR
+      end
+
       def self.convertible?(text : String) : Bool
         normalized = text.downcase.strip
         TRUE_STRINGS.includes?(normalized) || FALSE_STRINGS.includes?(normalized)
@@ -37,7 +49,7 @@ module Krikri
       # check_type_bool's TypeError detail for a value Ansible saw as a
       # string: boolean() rejected the text.
       def self.detail(value : String) : String
-        "The value '#{value}' is not a valid boolean. Valid booleans include: #{BOOLEANS_REPR.join(", ")}"
+        "The value '#{value}' is not a valid boolean. Valid booleans include: #{booleans_repr.join(", ")}"
       end
 
       # parameters.py's wrapper, whose type slot is native_type_name(value)

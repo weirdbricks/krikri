@@ -970,8 +970,32 @@ module Krikri
 
     # Whether unarchive's own dest-is-a-directory check (below its
     # arg-shape checks) settles the task instead of the module.
-    private def defers_to_unarchive_action?(module_name : String, params : Hash(String, String)) : Bool
+    private def defers_to_unarchive_action?(module_name : String, params : Hash(String, String)) : Bool # ameba:disable Metrics/CyclomaticComplexity
       return false unless module_name == "ansible.builtin.unarchive"
+      if creates = params["creates"]?
+        if creates != Krikri::NONE_SENTINEL && !creates.empty?
+          expanded = creates
+          if creates.starts_with?("~/")
+            home = ENV["HOME"]?
+            expanded = "#{home}#{creates[1..]}" if home
+          end
+          exists = begin
+            File.exists?(expanded) || Dir.exists?(expanded)
+          rescue
+            false
+          end
+          return true if exists
+        end
+      end
+      src = params["src"]?
+      if src && src != Krikri::NONE_SENTINEL && src.includes?("://")
+        effective_remote_src = if params.has_key?("copy")
+                                 !Krikri.lenient_boolean_true?(params["copy"]?)
+                               else
+                                 Krikri.lenient_boolean_true?(params["remote_src"]?)
+                               end
+        return true unless effective_remote_src
+      end
       dest = params["dest"]?
       return false if dest.nil?
       # A controller-side stand-in for real's `_execute_remote_stat(dest)`

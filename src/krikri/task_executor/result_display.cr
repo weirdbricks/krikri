@@ -4388,8 +4388,14 @@ module Krikri
            msg.starts_with?("failed to unpack ") ||
            msg.starts_with?("Unexpected error when accessing exploded file") ||
            PluginHelpers::FileAttrs.syscall_failure?(msg) ||
-           (msg.starts_with?("Source '") && msg.ends_with?("' does not exist")) ||
-           (msg.starts_with?("Destination '") && msg.ends_with?("' is not a directory"))
+           (msg.starts_with?("Source '") && (msg.ends_with?("' does not exist") || msg.ends_with?("' not readable") ||
+           msg.includes?("' not readable, "))) ||
+           (msg.starts_with?("Destination '") && msg.ends_with?("' is not a directory")) ||
+           (msg.starts_with?("Invalid archive '") && msg.ends_with?("', the file is 0 bytes")) ||
+           msg == "mode must be in octal or symbolic form" ||
+           msg.starts_with?("bad symbolic permission for mode: ") ||
+           msg.starts_with?("Cannot change ownership of ") ||
+           msg.starts_with?("Cannot change group ownership of ")
           # pick_handler's and fetch_file's failures are raised by the MODULE
           # itself (AnsibleModule.fail_json in unarchive.py), not the
           # controller-side action plugin - real renders the generic

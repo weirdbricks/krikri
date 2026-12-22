@@ -635,8 +635,9 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
 - `unarchive`'s "Failed to find handler for ..." message joins the per-handler failure reasons
   (`Command ... could not handle archive`, `Unable to find required ... binary`) from a Python set
   of strings, so **string-hash randomization** reorders them per process (every sample differs,
-  even cold vs warm of one round) - unmatchable by design; krikri emits a fixed order
-  (issue #255, earlier #112).
+  even cold vs warm of one round) - unmatchable by design under a random seed; under
+  `PYTHONHASHSEED=0` (the seed benchmark rounds export) krikri reproduces CPython's order via
+  `PySet`, and otherwise emits a fixed order (issue #255, earlier #112).
 - A `uri:` result carries the server's HTTP `Date` response header as `date` (uri.py merges every
   response header into the result, `-` to `_` lowercased): the value is the server's per-request
   wall-clock stamp. Two real Ansible runs of one playbook print different values, and even a single

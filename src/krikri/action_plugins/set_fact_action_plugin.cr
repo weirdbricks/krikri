@@ -208,7 +208,7 @@ module Krikri
     end
 
     private def value_error(native : JSON::Any) : String
-      "The value '#{python_value_text(native)}' is not a valid boolean. Valid booleans include: #{ArgspecValidator::BOOLEANS_REPR.join(", ")}"
+      "The value '#{python_value_text(native)}' is not a valid boolean. Valid booleans include: #{PluginHelpers::BoolConversion.booleans_repr.join(", ")}"
     end
 
     # to_text(value) for the error message: scalars match Ansible's str()

@@ -8,6 +8,7 @@ require "../src/krikri/plugin_helpers/http_download"
 require "../src/krikri/plugin_helpers/url_mask"
 require "../src/krikri/plugin_helpers/multiext_split"
 require "../src/krikri/plugin_helpers/script_remote_staging"
+require "../src/krikri/py_set"
 
 module Krikri
   # Unarchive plugin - extracts an archive into a directory. Compatible
@@ -147,16 +148,13 @@ module Krikri
     MAX_REDIRECTS = 10
 
     def execute : PluginResult
+      @zip_effective_excludes = nil
       src_param = @params["src"]?
       dest_param = @params["dest"]?
       unless src_param && dest_param
         return PluginResult.new(changed: false, failed: true, msg: "missing required argument: src and dest are both required")
       end
       dest = expand_tilde(dest_param)
-
-      if @params["include"]? && @params["exclude"]?
-        return PluginResult.new(changed: false, failed: true, msg: "parameters are mutually exclusive: include|exclude")
-      end
 
       if result = creates_skip_result
         return result
@@ -202,6 +200,15 @@ module Krikri
           key_order: ["failed", "exception", "msg", "changed"])
       end
 
+      # AnsibleModule validates its argument spec (types, mutually
+      # exclusive include/exclude, unsupported params) at module setup,
+      # after the action plugin's gates and before main() touches src.
+      validate_bool_params!
+
+      if @params["include"]? && @params["exclude"]?
+        return PluginResult.new(changed: false, failed: true, msg: "parameters are mutually exclusive: include|exclude")
+      end
+
       # The module's own src is a type: path arg, so AnsibleModule
       # re-expands it with check_type_path (os.path.expanduser of
       # os.path.expandvars) before main() looks at it - a `~/x` src with
@@ -225,16 +232,11 @@ module Krikri
         return with_relative_dest_warning(result, dest)
       end
 
-      # AnsibleModule validates bool-typed params at module setup -
-      # but live-verified against ansible-core 2.19.11, unarchive's own
-      # dest-existence check ("dest '...' must be an existing dir") and
-      # the controller's src lookup both still fire BEFORE it, and an
-      # existing creates: path does NOT save an invalid `remote_src:
-      # blah` from failing. This engine therefore validates after
-      # resolve_src/validate_src (mirroring the src/dest gates)
-      # but before the creates: short-circuit below - which now sits
-      # after validation exactly like Ansible's module main() does.
-      validate_bool_params!
+      src = command_dest(src)
+      if size_error = validate_src_size(src)
+        result = PluginResult.new(changed: false, failed: true, msg: size_error)
+        return with_relative_dest_warning(result, dest)
+      end
 
       original_src = src
       src = stage_controller_src(src)
@@ -271,6 +273,7 @@ module Krikri
     end
 
     private def with_relative_dest_warning(res : PluginResult, dest : String) : PluginResult
+      return res if res.failed? && Krikri::ModuleCrashWording.crash_msg?(res.msg)
       if warning = relative_dest_warning(dest)
         res.extra["warnings"] = JSON.parse([warning].to_json)
       end
@@ -308,7 +311,7 @@ module Krikri
       # mysqld_exporter, round 195 re-verification: crystal ok=14/17
       # skipped=2/15 where Ansible ok=13/16 skipped=3/16 - same
       # skip, different counter).
-      PluginResult.new(changed: false, failed: false, msg: "Skipped: #{creates} already exists", skipped: true)
+      PluginResult.new(changed: false, failed: false, msg: "skipped, since #{expanded_creates} exists", skipped: true)
     end
 
     # The action plugin refuses a URI src when remote_src is falsy
@@ -406,6 +409,7 @@ module Krikri
         connect_timeout: 15.seconds,
         read_timeout: 30.seconds,
         headers: HTTP::Headers{"User-Agent" => "ansible-httpget"},
+        verify_tls: true?(@params["validate_certs"]?, default: true),
         follows_308_redirect: PluginHelpers::UrllibRedirect.follows_308_for(@vars),
       )
     end
@@ -468,8 +472,19 @@ module Krikri
     # wording itself lives in Krikri.unarchive_source_failure_message, the
     # one place this module's missing-source outcome is described.
     private def validate_src(src : String) : String?
-      return nil if remote_file_exists?(src)
-      Krikri.unarchive_source_failure_message(src, remote_src_param?)
+      unless remote_file_exists?(src)
+        return Krikri.unarchive_source_failure_message(src, remote_src_param?)
+      end
+      readable = remote_exec("test -r #{shell_single_quote(src)}")
+      return "Source '#{src}' not readable" unless readable[:exit_code] == 0
+      nil
+    end
+
+    # unarchive.py main()'s zero-size guard, run on the abspath()ed src.
+    private def validate_src_size(src : String) : String?
+      File.size(src) == 0 ? "Invalid archive '#{src}', the file is 0 bytes" : nil
+    rescue ex
+      "Source '#{src}' not readable, #{ex.message}"
     end
 
     # remote_src as the MODULE sees it, i.e. after Ansible's unarchive action
@@ -530,18 +545,95 @@ module Krikri
     # zipinfo support (unarchive.py: ZipZArchive#can_handle_archive).
     # The check-mode gtar skip fires only when NEITHER handler claims
     # the archive.
-    private def zip_handlers_can_handle?(src : String) : Bool
-      unzip = remote_exec("command -v unzip 2> /dev/null")
-      return false unless unzip[:exit_code] == 0 && !unzip[:stdout].strip.empty?
-      return false unless remote_exec("unzip -l #{shell_single_quote(src)} > /dev/null 2>&1")[:exit_code] == 0
-      zipinfo = remote_exec("command -v zipinfo 2> /dev/null")
-      return true if zipinfo[:exit_code] == 0 && !zipinfo[:stdout].strip.empty?
-      remote_exec("unzip -Zl")[:stdout].downcase.includes?("zipinfo")
+    @zip_handler_class_cache = {} of String => String
+    @tar_handler_class_cache = {} of String => String
+    @tar_gnu_cache : {Bool, String?}? = nil
+
+    private def find_bin_path(name : String) : String?
+      out = remote_exec("command -v #{shell_single_quote(name)} 2> /dev/null")
+      path = out[:stdout].strip
+      out[:exit_code] == 0 && !path.empty? ? path : nil
     end
 
-    private def detect_handler(src : String) : Symbol?
-      return :tar if remote_exec("tar tf #{shell_single_quote(src)} > /dev/null 2>&1")[:exit_code] == 0
-      return :zip if remote_exec("unzip -l #{shell_single_quote(src)} > /dev/null 2>&1")[:exit_code] == 0
+    # The class name real's pick_handler would land on for a zip, or nil
+    # when neither ZipArchive nor ZipZArchive can handle the archive.
+    private def zip_handler_available(src : String) : String?
+      unzip = find_bin_path("unzip") || return nil
+      listing_ok = remote_exec("#{shell_single_quote(unzip)} -l #{shell_single_quote(src)}")[:exit_code] == 0
+      if listing_ok && find_bin_path("zipinfo")
+        return "ZipArchive"
+      end
+      return nil unless listing_ok
+      zl = remote_exec("#{shell_single_quote(unzip)} -Zl")
+      zl[:stdout].downcase.includes?("zipinfo") ? "ZipZArchive" : nil
+    end
+
+    private def zip_handlers_can_handle?(src : String) : Bool
+      !zip_handler_available(src).nil?
+    end
+
+    private def gnu_tar_check(tar : String) : {Bool, String?}
+      if cached = @tar_gnu_cache
+        return cached
+      end
+      out = remote_exec("#{shell_single_quote(tar)} --version")
+      text = out[:stdout]
+      tar_type = if text.starts_with?("bsdtar")
+                   "bsd"
+                 elsif text.starts_with?("tar") && text.includes?("GNU")
+                   "gnu"
+                 end
+      @tar_gnu_cache = if tar_type == "gnu"
+                         {true, nil}
+                       else
+                         {false, %(Command "#{tar}" detected as tar type #{tar_type || "None"}. GNU tar required.)}
+                       end
+    end
+
+    private record TarListProbe, exit_code : Int32, stderr : String, members : Array(String)
+
+    private def tar_list_probe(tar : String, flag : String, src : String, dest : String,
+                               extra_opts : Array(String), excludes : Array(String), include_files : Array(String)) : TarListProbe
+      argv = [tar, "--list", "-C", command_dest(dest)]
+      argv << flag unless flag.empty?
+      unless extra_opts.empty?
+        argv << "--show-transformed-names"
+        argv.concat(extra_opts)
+      end
+      excludes.each { |pattern| argv << "--exclude=#{pattern.rstrip('/')}" }
+      argv << "-f" << src
+      argv.concat(include_files)
+      result = remote_exec(tar_shell(argv))
+      members = [] of String
+      result[:stdout].each_line do |line|
+        next if line.empty?
+        name = line
+        name = name.size > 1 ? name[1..] : "" if name.starts_with?('/')
+        next if excludes.any? { |pattern| member_matches_any_pattern?([pattern.rstrip('/')], name, false) }
+        members << name
+      end
+      TarListProbe.new(exit_code: result[:exit_code], stderr: result[:stderr], members: members)
+    end
+
+    private def detect_handler(src : String, dest : String) : Symbol?
+      if zip_class = zip_handler_available(src)
+        @zip_handler_class_cache[src] = zip_class
+        return :zip
+      end
+      tar = tar_bin || return nil
+      gnu, _ = gnu_tar_check(tar)
+      return nil unless gnu
+      extra_opts = parse_list_param(@params["extra_opts"]?)
+      excludes = parse_list_param(@params["exclude"]?)
+      include_files = parse_list_param(@params["include"]?)
+      {"-z" => "TgzArchive", "" => "TarArchive", "-j" => "TarBzipArchive",
+       "-J" => "TarXzArchive", "--use-compress-program=zstd" => "TarZstdArchive"}.each do |flag, class_name|
+        probe = tar_list_probe(tar, flag, src, dest, extra_opts, excludes, include_files)
+        next unless probe.exit_code == 0 && !probe.members.empty?
+        @tar_handler_class_cache[src] = class_name
+        @tar_zipflag_cache[src] = flag.empty? ? nil : flag
+        return :tar
+      end
       nil
     end
 
@@ -557,8 +649,10 @@ module Krikri
     # "TgzArchive" for every tar made a printed or registered result
     # differ from real's on a plain .tar (issue #2650).
     private def handler_class_name(src : String, handler : Symbol) : String
-      return zip_handler_class if handler == :zip
-      tar_zipflag(src) ? "TgzArchive" : "TarArchive"
+      if handler == :zip
+        return @zip_handler_class_cache[src]? || zip_handler_class
+      end
+      @tar_handler_class_cache[src]? || (tar_zipflag(src) ? "TgzArchive" : "TarArchive")
     end
 
     # ZipArchive needs BOTH the unzip and the zipinfo binaries; ZipZArchive
@@ -589,59 +683,59 @@ module Krikri
     #   each handler's own `tar --list <flag>` probe, prefixed with
     #   'Unable to list files in the archive: '). Identical reasons
     #   dedup, as in real.
-    private def handler_failure_reasons(src : String) : Array(String)
-      found = {} of String => String?
-      %w[unzip zipinfo gtar tar].each do |name|
-        out = remote_exec("command -v #{shell_single_quote(name)} 2> /dev/null")
-        path = out[:stdout].strip
-        found[name] = out[:exit_code] == 0 && !path.empty? ? path : nil
-      end
-
+    private def handler_failure_reasons(src : String, dest : String) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
       reasons = [] of String
+      unzip = find_bin_path("unzip")
+      zipinfo = find_bin_path("zipinfo")
 
-      unzip = found["unzip"]?
-      # ZipArchive needs unzip AND zipinfo; ZipZArchive needs unzip
-      # twice (its own message spells the duplicate out), so when unzip
-      # exists both handlers probe the same `unzip -l` and their
-      # could-not-handle reasons are identical - ZipZ's copy dedups.
-      zip_missing = %w[unzip zipinfo].select { |name| found[name].nil? }
-      if unzip && (zip_reason = could_not_handle_reason("unzip -l", unzip, src))
-        reasons << zip_reason
+      if unzip && zipinfo
+        if reason = could_not_handle_reason("#{shell_single_quote(unzip)} -l", unzip, src)
+          reasons << reason
+        end
+      else
+        missing = [] of String
+        missing << "unzip" unless unzip
+        missing << "zipinfo" unless zipinfo
+        reasons << "Unable to find required '#{missing.join("' or '")}' binary in the path."
       end
 
-      # The tar family: gtar preferred, plain tar as the fallback binary
-      # (Ansible's TgzArchive/TarArchive cmd/zipinfo pair). gtar does not
-      # exist on most distros, so a missing-binary report only fires when
-      # BOTH are gone.
-      tar_path = found["gtar"]? || found["tar"]?
+      if unzip
+        listing = remote_exec("#{shell_single_quote(unzip)} -l #{shell_single_quote(src)}")
+        if listing[:exit_code] != 0
+          reasons << %(Command "#{unzip}" could not handle archive: #{listing[:stderr]})
+        else
+          zl = remote_exec("#{shell_single_quote(unzip)} -Zl")
+          unless zl[:stdout].downcase.includes?("zipinfo")
+            reasons << %(Command "unzip -Z" could not handle archive: #{zl[:stderr]})
+          end
+        end
+      else
+        reasons << "Unable to find required 'unzip' or 'unzip' binary in the path."
+      end
+
+      extra_opts = parse_list_param(@params["extra_opts"]?)
+      excludes = parse_list_param(@params["exclude"]?)
+      include_files = parse_list_param(@params["include"]?)
+      tar_path = find_bin_path("gtar") || find_bin_path("tar")
       if tar_path
-        # Each tar-family handler lists with its own flag (TgzArchive -z,
-        # TarArchive none, TarBzip -j, TarXz -J, TarZstd the zstd
-        # program), so each reports its own tool's stderr behind
-        # 'Unable to list files in the archive: '. The raw stderr keeps
-        # its trailing newline (real does not strip it).
-        ["-z", "", "-j", "-J", "--use-compress-program=zstd"].each do |flag|
-          out = remote_exec("#{shell_single_quote(tar_path)} --list #{flag} -f #{shell_single_quote(src)}")
-          next if out[:exit_code] == 0
-          reasons << %(Command "#{tar_path}" could not handle archive: Unable to list files in the archive: #{out[:stderr]})
+        gnu, detected_reason = gnu_tar_check(tar_path)
+        if gnu
+          ["-z", "", "-j", "-J", "--use-compress-program=zstd"].each do |flag|
+            probe = tar_list_probe(tar_path, flag, src, dest, extra_opts, excludes, include_files)
+            if probe.exit_code != 0
+              reasons << %(Command "#{tar_path}" could not handle archive: Unable to list files in the archive: #{probe.stderr})
+            elsif probe.members.empty?
+              reasons << %(Command "#{tar_path}" found no files in archive. Empty archive files are not supported.)
+            end
+          end
+        elsif reason = detected_reason
+          reasons << reason
         end
       else
         reasons << "Unable to find required 'gtar' or 'tar' binary in the path"
       end
-
-      # Real collects these reasons into a Python set, so the order of the
-      # missing-binary lines shuffles run to run (issue #112: three runs
-      # on 2.19.11 gave three different orders); any fixed order is as
-      # good as another.
-      unless unzip
-        reasons << "Unable to find required 'unzip' or 'unzip' binary in the path."
-      end
-
-      unless zip_missing.empty?
-        reasons << "Unable to find required '#{zip_missing.join("' or '")}' binary in the path."
-      end
-
-      reasons.uniq
+      reasons = Krikri::PyHash.fixed_seed? ? Krikri::PySet(String).from(reasons).to_a : reasons.uniq
+      reasons
     end
 
     # Ansible's unarchive action plugin copies a controller-side src: into
@@ -735,8 +829,8 @@ module Krikri
       if skip = check_mode_skip_result(src)
         return skip
       end
-      handler = detect_handler(src)
-      return handler_missing_result(src) unless handler
+      handler = detect_handler(src, dest)
+      return handler_missing_result(src, dest) unless handler
       extract_and_report(src, dest, handler)
     end
 
@@ -756,7 +850,7 @@ module Krikri
         msg: "remote module (ansible.legacy.unarchive) does not support check mode when using gtar")
     end
 
-    private def extract_and_report(src : String, dest : String, handler : Symbol) : PluginResult
+    private def extract_and_report(src : String, dest : String, handler : Symbol) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       exclude = parse_list_param(@params["exclude"]?)
       include_files = parse_list_param(@params["include"]?)
       keep_newer = true?(@params["keep_newer"]?, default: false)
@@ -778,6 +872,7 @@ module Krikri
       end
       changed = outcome[:changed]
       extract_results = outcome[:extract_results]
+      diff = outcome[:diff]
 
       # The owner/group/mode pass is gated `and not module.check_mode` in
       # real's main() - under --check it neither touches the extracted
@@ -843,14 +938,15 @@ module Krikri
         owner: stat_fields[:owner],
         group: stat_fields[:group],
         mode: stat_fields[:mode],
-        key_order: %w[handler dest src extract_results changed files uid gid owner group mode state secontext size]
+        key_order: %w[handler dest src extract_results changed diff files uid gid owner group mode state secontext size]
       )
+      plugin_result.extra["diff"] = JSON.parse({"prepared" => diff}.to_json) if diff && !diff.empty?
       plugin_result.extra["files"] = JSON.parse(files.to_json) if files
       plugin_result.extra["extract_results"] = extract_results if extract_results
       plugin_result
     end
 
-    private def handler_missing_result(src : String) : PluginResult
+    private def handler_missing_result(src : String, dest : String) : PluginResult
       # Real unarchive's pick_handler composes its failure as
       # 'Failed to find handler for "<src>". Make sure the required
       # command to extract the file is installed.\n<reasons>' - the
@@ -864,22 +960,35 @@ module Krikri
       # *src* is already the staged copy for a controller-side src: (see
       # stage_controller_src), which is the path real's module reports.
       head = %(Failed to find handler for "#{src}". Make sure the required command to extract the file is installed.)
-      reasons = handler_failure_reasons(src)
+      reasons = handler_failure_reasons(src, dest)
       msg = reasons.empty? ? head : "#{head}\n#{reasons.join("\n")}"
       PluginResult.new(changed: false, failed: true, msg: msg)
     end
 
-    private def extract_if_changed(src : String, dest : String, handler : Symbol, exclude : Array(String), include_files : Array(String), keep_newer : Bool, extra_opts : Array(String)) : NamedTuple(changed: Bool, extract_results: JSON::Any?, failure: PluginResult?)
-      changed = handler == :tar ? tar_changed?(src, dest, exclude, include_files, keep_newer, extra_opts) : zip_changed?(src, dest, exclude, include_files, keep_newer)
-      return {changed: changed, extract_results: nil, failure: nil} unless changed
+    private def extract_if_changed(src : String, dest : String, handler : Symbol, exclude : Array(String), include_files : Array(String), keep_newer : Bool, extra_opts : Array(String)) : NamedTuple(changed: Bool, extract_results: JSON::Any?, failure: PluginResult?, diff: String?)
+      diff = nil
+      effective_exclude = exclude
+      if handler == :tar
+        changed = tar_changed?(src, dest, exclude, include_files, keep_newer, extra_opts)
+      else
+        inspection = inspect_zip(src, dest, exclude, include_files, keep_newer)
+        if failure = inspection.failure
+          return {changed: true, extract_results: nil, failure: failure, diff: nil}
+        end
+        changed = inspection.changed
+        diff = inspection.diff
+        effective_exclude = inspection.excludes
+        @zip_effective_excludes = effective_exclude
+      end
+      return {changed: changed, extract_results: nil, failure: nil, diff: diff} unless changed
       # Check mode reports the verdict only: real's main() sets
       # `res_args['changed'] = not check_results['unarchived']` and never
       # calls handler.unarchive(), so the would-be extraction command and
       # its extract_results are absent from the result entirely (only the
       # non-check changed path adds them).
-      return {changed: changed, extract_results: nil, failure: nil} if check_mode?
+      return {changed: changed, extract_results: nil, failure: nil, diff: diff} if check_mode?
 
-      extraction = handler == :tar ? extract_tar(src, dest, exclude, include_files, keep_newer, extra_opts) : extract_zip(src, dest, exclude, include_files, keep_newer, extra_opts)
+      extraction = handler == :tar ? extract_tar(src, dest, exclude, include_files, keep_newer, extra_opts) : extract_zip(src, dest, effective_exclude, include_files, keep_newer, extra_opts)
       # Real unarchive.py collects the handler's {cmd, rc, out, err}
       # return into res_args BEFORE deciding how to report it, so the
       # same dict rides both the success result and the failure
@@ -898,9 +1007,9 @@ module Krikri
         # displayed fatal JSON (the stdout callback key-sorts and
         # strips failed/exception) then reads changed, dest,
         # extract_results, handler, msg, src.
-        return {changed: true, extract_results: extract_results, failure: extraction_failure_result(src, dest, handler, extract_results)}
+        return {changed: true, extract_results: extract_results, failure: extraction_failure_result(src, dest, handler, extract_results), diff: nil}
       end
-      {changed: true, extract_results: extract_results, failure: nil}
+      {changed: true, extract_results: extract_results, failure: nil, diff: diff}
     end
 
     private def extraction_failure_result(src : String, dest : String, handler : Symbol, extract_results : JSON::Any) : PluginResult
@@ -931,7 +1040,7 @@ module Krikri
         owner: stat_fields[:owner],
         group: stat_fields[:group],
         mode: stat_fields[:mode],
-        key_order: %w[changed dest extract_results gid group handler mode msg owner size src state uid]
+        key_order: %w[handler dest src extract_results failed msg exception changed uid gid owner group mode state size]
       )
     end
 
@@ -970,7 +1079,8 @@ module Krikri
 
     private def tar_zipflag(src : String) : String?
       return @tar_zipflag_cache[src] if @tar_zipflag_cache.has_key?(src)
-      flag = remote_exec("tar tzf #{shell_single_quote(src)} > /dev/null 2>&1")[:exit_code] == 0 ? "-z" : nil
+      tar = tar_bin || "tar"
+      flag = remote_exec("#{shell_single_quote(tar)} tzf #{shell_single_quote(src)} > /dev/null 2>&1")[:exit_code] == 0 ? "-z" : nil
       @tar_zipflag_cache[src] = flag
       flag
     end
@@ -1024,7 +1134,7 @@ module Krikri
         argv << "--group=#{group}"
       end
       argv << "--keep-newer-files" if keep_newer
-      exclude.each { |pattern| argv << "--exclude=#{pattern}" }
+      exclude.each { |pattern| argv << "--exclude=#{pattern.rstrip('/')}" }
       argv << "-f" << src
       argv.concat(include_files)
       argv
@@ -1052,6 +1162,7 @@ module Krikri
     MODE_DIFF_PATTERN               = /: Mode differs$/
     ALWAYS_MEANINGFUL_DIFF_PATTERNS = [
       /: Mod time differs$/, /: Invalid owner/, /: Invalid group/, /: Symlink differs$/,
+      /: Contents differ$/, /: Size differs$/,
     ]
     EMPTY_FILE_WARNING   = /: : Warning: Cannot stat: No such file or directory$/
     MISSING_FILE_WARNING = /: Warning: Cannot stat: No such file or directory$/
@@ -1122,172 +1233,249 @@ module Krikri
       {cmd: argv, exit_code: result[:exit_code], stdout: result[:stdout], stderr: result[:stderr]}
     end
 
-    # What Ansible's ZipArchive#is_unarchived reads from one parsed
-    # `zipinfo -T -s` line: field 0's permission string, field 3's
-    # uncompressed size and field 6's timestamp.
-    private record ZipMemberRecord, perms : String, size : Int64, timestamp : Int64
+    @zip_effective_excludes : Array(String)? = nil
+    @zipinfo_prefix : {String, String}? = nil
 
-    # Ansible's ZipArchive#is_unarchived, which is wider than a content
-    # comparison: real flags a member as changed when its zipinfo
-    # timestamp, size, mode or ownership differs from what is already at
-    # dest/member, and re-extracts. Comparing content alone (this
-    # method's earlier shape) reported ok where real reported changed -
-    # e.g. softasap.sa_loki_promtail's `unarchive: mode: u+rw,g-wx,o-rwx`
-    # over the binary its own later task already chmod'd to 0755: real's
-    # mode clause recomputes 0740 against that and every check run
-    # re-extracts (issue #1367) while this engine called it unchanged.
-    # Directory members are still skipped (an approximation carried over
-    # from before; real type-checks those too).
-    private def zip_changed?(src : String, dest : String, exclude : Array(String), include_files : Array(String), keep_newer : Bool = false) : Bool
-      records = zip_member_records(src)
-      # An unreadable listing is a change outright: real starts from
-      # `unarchived = rc == 0` and never gets past it.
-      return true if records.nil?
+    private record ZipInspection, changed : Bool, diff : String, excludes : Array(String), failure : PluginResult?
+    private alias ZipStat = NamedTuple(size: Int64, uid: Int64, gid: Int64, mode: Int32, mtime: Int64, kind: Char)
+
+    private def zip_effective_excludes : Array(String)
+      @zip_effective_excludes || parse_list_param(@params["exclude"]?)
+    end
+
+    private def zipinfo_prefix : {String, String}
+      if cached = @zipinfo_prefix
+        return cached
+      end
+      out = remote_exec("command -v zipinfo 2>/dev/null")
+      path = out[:stdout].strip
+      @zipinfo_prefix = if out[:exit_code] == 0 && !path.empty?
+                          {path, ""}
+                        else
+                          {unzip_bin, "-Zl"}
+                        end
+    end
+
+    # unarchive.py's ZipArchive#is_unarchived, including its itemized
+    # "--diff"-style `diff` string and its keep_newer excludes mutation.
+    private def inspect_zip(src : String, dest : String, exclude : Array(String), include_files : Array(String), keep_newer : Bool) : ZipInspection # ameba:disable Metrics/CyclomaticComplexity
+      excludes = exclude.dup
+      bin, flag = zipinfo_prefix
+      argv = [bin]
+      argv << flag unless flag.empty?
+      argv << "-T" << "-s" << src
+      unless exclude.empty?
+        argv << "-x"
+        argv.concat(exclude)
+      end
+      argv.concat(include_files) unless include_files.empty?
+      listing = remote_exec(argv.map { |part| shell_single_quote(part) }.join(" "))
+      changed = listing[:exit_code] != 0
+      diff = String::Builder.new
+      run_uid = LibC.getuid.to_i64
+      run_gid = LibC.getgid.to_i64
+      run_owner = zip_username_for_uid(run_uid)
+      run_group = zip_groupname_for_gid(run_gid)
       desired_uid, desired_gid = zip_desired_ownership
-
-      zip_members_to_compare(src, exclude, include_files).any? do |member|
-        zip_member_changed?(src, dest, member, records, desired_uid, desired_gid, keep_newer)
+      desired_owner = zip_username_for_uid(desired_uid)
+      desired_group = zip_groupname_for_gid(desired_gid)
+      groups = zip_run_groups
+      listing[:stdout].each_line do |line|
+        pcs = line.lstrip.split(/\s+/, 8)
+        next unless pcs.size == 8
+        perms = pcs[0]
+        next unless perms.size.in?(7, 8, 10)
+        next unless "dl-?".includes?(perms[0]) && perms[1..].chars.all? { |perm_char| "rwxstah-".includes?(perm_char) }
+        next unless pcs[6].size == 15
+        ztype = perms[0]
+        path = pcs[7]
+        size = pcs[3].to_i64
+        timestamp = ansible_zip_epoch(pcs[6])
+        next if excludes.includes?(path)
+        ftype = if path.ends_with?('/')
+                  'd'
+                elsif ztype == 'l'
+                  'L'
+                elsif ztype == '-' || ztype == '?'
+                  'f'
+                else
+                  next
+                end
+        dest_path = contained_member_path(dest, path)
+        next if dest_path.nil?
+        stat = zip_member_lstat(dest_path)
+        unless stat
+          changed = true
+          diff << ">#{ftype}++++++.?? #{path}\n"
+          next
+        end
+        if ftype == 'd' && stat[:kind] != 'd'
+          changed = true
+          diff << "c#{ftype}++++++.?? #{path}\n"
+          next
+        end
+        if ftype == 'f' && stat[:kind] != 'f'
+          changed = true
+          diff << "c#{ftype}++++++.?? #{path}\n"
+          next
+        end
+        if ftype == 'L' && stat[:kind] != 'l'
+          changed = true
+          diff << "c#{ftype}++++++.?? #{path}\n"
+          next
+        end
+        itemized = ".#{ftype}.......??".chars
+        change = false
+        if stat[:kind] == 'f'
+          if keep_newer
+            if timestamp > stat[:mtime]
+              change = true
+              itemized[4] = 't'
+            elsif timestamp < stat[:mtime]
+              excludes << path
+              next
+            end
+          elsif timestamp != stat[:mtime]
+            change = true
+            itemized[4] = 't'
+          end
+          if size != stat[:size]
+            change = true
+            itemized[3] = 's'
+          end
+          if zip_content_changed?(src, dest_path, path)
+            change = true
+            itemized[2] = 'c'
+          end
+        end
+        if ftype != 'L'
+          target_mode = zip_inspect_target_mode(perms, ztype, path, stat[:mode])
+          if target_mode.is_a?(PluginResult)
+            return ZipInspection.new(changed: true, diff: "", excludes: excludes, failure: target_mode)
+          end
+          if target_mode != stat[:mode]
+            change = true
+            itemized[5] = 'p'
+          end
+        end
+        if run_uid != 0 && (desired_owner != run_owner || desired_uid != run_uid)
+          return ZipInspection.new(changed: true, diff: "", excludes: excludes,
+            failure: PluginResult.module_crash("Cannot change ownership of #{path} to #{desired_owner}, as user #{run_owner}"))
+        end
+        if stat[:uid] != desired_uid
+          change = true
+          itemized[6] = 'o'
+        end
+        if run_uid != 0 && (desired_group != run_group || desired_gid != run_gid) && !groups.includes?(desired_gid)
+          return ZipInspection.new(changed: true, diff: "", excludes: excludes,
+            failure: PluginResult.module_crash("Cannot change group ownership of #{path} to #{desired_group}, as user #{run_owner}"))
+        end
+        if stat[:gid] != desired_gid
+          change = true
+          itemized[6] = 'g'
+        end
+        if change
+          changed = true
+          diff << itemized.join << ' ' << path << '\n'
+        end
       end
+      ZipInspection.new(changed: changed, diff: diff.to_s, excludes: excludes, failure: nil)
     end
 
-    # The member list real's is_unarchived walks: the archive listing
-    # after include:/exclude:, without directory entries.
-    private def zip_members_to_compare(src : String, exclude : Array(String), include_files : Array(String)) : Array(String)
-      wanted = members(:zip, src).reject(&.ends_with?("/"))
-      wanted = wanted.select { |member| include_files.empty? || include_files.includes?(member) }
-      wanted.reject { |member| exclude.includes?(member) }
-    end
-
-    # One member's full is_unarchived verdict, in real's own clause order:
-    # type, timestamp (with keep_newer's exclusion), size, mode,
-    # ownership, then the content check this engine has always used.
-    private def zip_member_changed?(src : String, dest : String, member : String, records : Hash(String, ZipMemberRecord), desired_uid : Int64, desired_gid : Int64, keep_newer : Bool) : Bool
-      # A member escaping dest never exists on disk at any path we're
-      # allowed to look at: tar refuses it at extraction and unzip
-      # strips it to somewhere inside dest, so there is no meaningful
-      # on-disk counterpart - and the literal joined path would point
-      # OUTSIDE dest, making the idempotency comparison read/hash an
-      # arbitrary attacker-chosen file. Skip it (reporting "unchanged"
-      # for that member; Ansible's own zipinfo comparison lstats
-      # the literal joined path instead, i.e. it reads the escaping
-      # file - a divergence documented in favor of containment).
-      dest_path = contained_member_path(dest, member)
-      return false if dest_path.nil?
-
-      # Real never looks at a member whose zipinfo line it could not
-      # parse, so there is nothing to compare it against.
-      record = records[member]?
-      return false unless record
-
-      if symlink_target = zip_symlink_target(dest_path)
-        return zip_symlink_changed?(src, dest_path, member, symlink_target, desired_uid, desired_gid)
+    private def zip_inspect_target_mode(perms : String, ztype : Char, path : String, current : Int32) : Int32 | PluginResult
+      if mode = @params["mode"]?.presence
+        return mode.to_i(8) if mode.matches?(/\A0?[0-7]{1,4}\z/)
+        begin
+          return resolve_symbolic_mode(current, mode)
+        rescue
+          clause = invalid_symbolic_clause(mode) || mode
+          failure = PluginResult.new(changed: false, failed: true, msg: "bad symbolic permission for mode: #{clause}", path: path)
+          failure.key_order = ["changed", "failed", "exception", "msg", "path"]
+          return failure
+        end
       end
-
-      stat = member_stat_fields(dest_path)
-      return true unless stat
-
-      # Ansible's ZipArchive#is_unarchived compares the zipinfo -T
-      # timestamp against the existing file's mtime and reports changed
-      # (itemize `.f..t....??`) when they differ, re-extracting even
-      # though the CONTENT matches - krikri previously compared content
-      # only, so a second run over an already-extracted dest reported
-      # ok where real ansible reported changed. unzip's own written
-      # mtime and zipinfo -T's printed one can also legitimately
-      # differ (see #ansible_zip_epoch: they only do when the archive's
-      # wall clock was recorded in a zone other than the host's);
-      # ansible deliberately treats that as a change - its own
-      # comment: "this timestamp calculation has a rounding error
-      # somewhere... unzip and this timestamp can be one second off.
-      # When that happens, we report a change and re-unzip the file."
-      # stat's %Y (whole seconds) is equivalent to ansible's float
-      # compare against lstat mtime: unzip always writes whole-second
-      # mtimes.
-      #
-      # keep_newer: an OLDER dest file is replaced (changed), a NEWER
-      # one is excluded from every further comparison - including
-      # size/mode/ownership and the content check below - instead of
-      # being flagged.
-      if keep_newer
-        return true if record.timestamp > stat[:mtime]
-        return false if record.timestamp < stat[:mtime]
-      elsif record.timestamp != stat[:mtime]
-        return true
+      permstr = perms[1..]
+      umask = 0
+      if permstr.size == 6
+        permstr = (path.ends_with?('/') || permstr == "rwx---") ? "rwxrwxrwx" : "rw-rw-rw-"
+        umask = system_umask
+      elsif permstr.size == 7
+        permstr = permstr == "rwxa---" ? "rwxrwxrwx" : "rw-rw-rw-"
+        umask = system_umask
       end
-
-      # The remaining ZipArchive#is_unarchived clauses: size, then the
-      # mode the task (or the archive itself) asks for, then owner and
-      # group against the user the module runs as.
-      return true if record.size != stat[:size]
-      return true if zip_member_target_mode(record.perms, stat[:mode]) != stat[:mode]
-      return true if zip_ownership_changed?(stat, desired_uid, desired_gid)
-
-      zip_content_changed?(src, dest_path, member)
+      ztype == '?' ? permstr_bits(permstr, 0) : permstr_bits(permstr, umask)
     end
 
-    # A symlink zip member (common for a shared LICENSE/README linked
-    # into multiple sub-crate dirs, e.g. square/sudo_pair's own release
-    # archive) stores its TARGET STRING as the member's own content -
-    # `unzip -p` on it correctly returns that short string. `md5sum <
-    # dest_path` on the extracted symlink follows it (shell redirection
-    # always dereferences), comparing the short target string against the
-    # potentially much larger DEREFERENCED target file's content -
-    # permanently mismatched even though extraction itself was
-    # byte-correct, making any such archive permanently non-idempotent
-    # (re-extracted on every single run). Found benchmarking
-    # robertdebock.sudo_pair. `readlink` (not dereferenced) is the
-    # correct comparison.
-    #
-    # Real skips only the MODE clause for a link member
-    # (set_mode_if_different never chmods through a link, so its net
-    # effect on the target is nil); the owner/group clauses still run
-    # against the link's own lstat.
-    private def zip_symlink_changed?(src : String, dest_path : String, member : String, symlink_target : String, desired_uid : Int64, desired_gid : Int64) : Bool
-      archive_checksum = remote_exec("unzip -p #{shell_single_quote(src)} #{shell_single_quote(member)} 2>/dev/null")[:stdout].strip
-      return true if archive_checksum != symlink_target
-      stat = member_stat_fields(dest_path)
-      return false unless stat
-      zip_ownership_changed?(stat, desired_uid, desired_gid)
+    private def permstr_bits(permstr : String, umask : Int32) : Int32
+      revstr = permstr.reverse
+      mode = 0
+      3.times do |j|
+        3.times do |i|
+          index = i + 3 * j
+          if index < revstr.size && "rwxst".includes?(revstr[index])
+            mode |= 1 << index
+          end
+        end
+      end
+      mode & ~umask
     end
 
-    private def zip_ownership_changed?(stat : NamedTuple(size: Int64, uid: Int64, gid: Int64, mode: Int32, mtime: Int64), desired_uid : Int64, desired_gid : Int64) : Bool
-      stat[:uid] != desired_uid || stat[:gid] != desired_gid
+    private def invalid_symbolic_clause(mode : String) : String?
+      mode.split(',').each do |clause|
+        sections = clause.split(/[+=-]/, remove_empty: true)
+        users = sections.shift? || ""
+        users = "ugo" if users.empty? || users == "a"
+        return clause unless users.matches?(/\A[ugo]+\z/)
+        sections.each { |perms| return clause unless perms.matches?(/\A[rwxXstugo]*\z/) }
+      end
+      nil
+    end
+
+    private def zip_member_lstat(path : String) : ZipStat?
+      result = remote_exec("stat -c '%s|%u|%g|%a|%Y|%f' #{shell_single_quote(path)} 2>/dev/null")
+      fields = result[:stdout].strip.split("|")
+      return nil unless result[:exit_code] == 0 && fields.size == 6
+      raw_mode = fields[5].to_i?(16) || 0
+      kind = case raw_mode & 0xF000
+             when 0x4000 then 'd'
+             when 0x8000 then 'f'
+             when 0xA000 then 'l'
+             else             'o'
+             end
+      {
+        size:  fields[0].to_i64,
+        uid:   fields[1].to_i64,
+        gid:   fields[2].to_i64,
+        mode:  fields[3].to_i(8),
+        mtime: fields[4].to_i64,
+        kind:  kind,
+      }
+    end
+
+    private def zip_username_for_uid(uid : Int64) : String
+      if user = System::User.find_by?(id: uid.to_s)
+        return user.username
+      end
+      name = remote_exec("getent passwd #{uid} 2>/dev/null")[:stdout].split(':').first?
+      name && !name.empty? ? name : uid.to_s
+    end
+
+    private def zip_groupname_for_gid(gid : Int64) : String
+      if grp = System::Group.find_by?(id: gid.to_s)
+        return grp.name
+      end
+      name = remote_exec("getent group #{gid} 2>/dev/null")[:stdout].split(':').first?
+      name && !name.empty? ? name : gid.to_s
+    end
+
+    private def zip_run_groups : Array(Int64)
+      remote_exec("id -G 2>/dev/null")[:stdout].split.compact_map { |value| value.to_i64? }
     end
 
     private def zip_content_changed?(src : String, dest_path : String, member : String) : Bool
       archive_checksum = remote_exec("unzip -p #{shell_single_quote(src)} #{shell_single_quote(member)} 2>/dev/null | md5sum")[:stdout].strip
       dest_checksum = remote_exec("md5sum < #{shell_single_quote(dest_path)} 2>/dev/null")[:stdout].strip
       archive_checksum.split(" ").first? != dest_checksum.split(" ").first?
-    end
-
-    # The target string of an extracted symlink member; nil when the path
-    # is not a symlink at all.
-    private def zip_symlink_target(dest_path : String) : String?
-      result = remote_exec("test -L #{shell_single_quote(dest_path)} && readlink #{shell_single_quote(dest_path)}")
-      result[:exit_code] == 0 ? result[:stdout].strip : nil
-    end
-
-    # Ansible parses `zipinfo -T -s` with shape-strict checks: exactly 8
-    # whitespace-split fields (Python's split(None, 7), so a member name
-    # containing spaces survives intact in field 7), a permission string
-    # 7/8/10 chars long whose characters all come from "rwxstah-" - the
-    # checks that reject zipinfo's own "Archive:"/"files," header and
-    # footer lines - and a 15-char timestamp field. Everything a member
-    # is compared by sits on that same line, so one pass collects it;
-    # nil when the listing itself failed, which real reads as changed.
-    private def zip_member_records(src : String) : Hash(String, ZipMemberRecord)?
-      listing = remote_exec("zipinfo -T -s #{shell_single_quote(src)} 2>/dev/null")
-      return nil unless listing[:exit_code] == 0
-      records = {} of String => ZipMemberRecord
-      listing[:stdout].each_line do |line|
-        pcs = line.split(/\s+/, 8)
-        next unless pcs.size == 8
-        perms = pcs[0]
-        next unless perms.size.in?(7, 8, 10)
-        next unless "dl-?".includes?(perms[0]) && perms[1..].chars.all? { |perm_char| "rwxstah-".includes?(perm_char) }
-        next unless pcs[6].size == 15
-        records[pcs[7]] = ZipMemberRecord.new(perms: perms, size: pcs[3].to_i64, timestamp: ansible_zip_epoch(pcs[6]))
-      end
-      records
     end
 
     # The ownership real compares every member against: the task's own
@@ -1314,60 +1502,6 @@ module Krikri
       end
 
       {uid, gid}
-    end
-
-    # lstat(2) of one already-extracted member. `stat` without -L is the
-    # same non-dereferencing call, so a symlink member reports the LINK's
-    # own mode/uid/gid/mtime, which is what real's os.lstat reads.
-    private def member_stat_fields(path : String) : NamedTuple(size: Int64, uid: Int64, gid: Int64, mode: Int32, mtime: Int64)?
-      result = remote_exec("stat -c '%s|%u|%g|%a|%Y' #{shell_single_quote(path)} 2>/dev/null")
-      fields = result[:stdout].strip.split("|")
-      return nil unless result[:exit_code] == 0 && fields.size == 5
-      {
-        size:  fields[0].to_i64,
-        uid:   fields[1].to_i64,
-        gid:   fields[2].to_i64,
-        mode:  fields[3].to_i(8),
-        mtime: fields[4].to_i64,
-      }
-    end
-
-    # The mode real compares a member's extracted file against: the
-    # task's own mode: when given (octal used as-is, symbolic resolved
-    # against the file's current bits), else the mode the archive itself
-    # spells out.
-    private def zip_member_target_mode(perms : String, current : Int32) : Int32
-      if mode = @params["mode"]?.presence
-        return mode.to_i(8) if mode.matches?(/\A0?[0-7]{1,4}\z/)
-        return resolve_symbolic_mode(current, mode)
-      end
-      zip_permstr_to_octal(perms)
-    end
-
-    # ZipArchive#_permstr_to_octal: reverse the permission string, add
-    # 1 << (i + 3*j) for each r/w/x/s/t bit, then mask the umask off. The
-    # 6/7-char FAT spellings first get their 777/666 base substituted
-    # together with the module's own umask; a 9-char unix spelling is
-    # used verbatim (file_umask 0 on Linux).
-    private def zip_permstr_to_octal(perms : String) : Int32
-      modestr = perms[1..]
-      umask = 0
-      if modestr.size == 6
-        modestr = modestr == "rwx---" ? "rwxrwxrwx" : "rw-rw-rw-"
-        umask = system_umask
-      elsif modestr.size == 7
-        modestr = modestr == "rwxa---" ? "rwxrwxrwx" : "rw-rw-rw-"
-        umask = system_umask
-      end
-
-      revstr = modestr.reverse
-      mode = 0
-      3.times do |j|
-        3.times do |i|
-          mode |= 1 << (i + 3 * j) if "rwxst".includes?(revstr[i + 3 * j])
-        end
-      end
-      mode & ~umask
     end
 
     # `umask` is a shell builtin, so ask the shell the plugin itself runs
@@ -1456,8 +1590,7 @@ module Krikri
       @unzip_bin_cache = out[:exit_code] == 0 && !path.empty? ? path : "unzip"
     end
 
-    private def extract_zip(src : String, dest : String, exclude : Array(String), include_files : Array(String), keep_newer : Bool, extra_opts : Array(String) = [] of String) : NamedTuple(cmd: Array(String), exit_code: Int32, stdout: String, stderr: String)
-      overwrite_flag = keep_newer ? "-n" : "-o"
+    private def extract_zip(src : String, dest : String, exclude : Array(String), include_files : Array(String), _keep_newer : Bool, extra_opts : Array(String) = [] of String) : NamedTuple(cmd: Array(String), exit_code: Int32, stdout: String, stderr: String)
       # No -q: Ansible invokes plain `unzip -o src -d dest`, and
       # Info-ZIP unzip exits 1 (warning) when it has to sanitize a
       # member - e.g. "skipped \"../\" path component(s)". -q suppresses
@@ -1474,7 +1607,7 @@ module Krikri
       # does junk member paths down to basenames here. Reported verbatim
       # as extract_results.cmd, which is why it must be this list and not
       # a shell string.
-      argv = [unzip_bin, overwrite_flag]
+      argv = [unzip_bin, "-o"]
       argv.concat(extra_opts)
       argv << src
       unless exclude.empty?
@@ -1752,12 +1885,28 @@ module Krikri
     # mode: "0750" over --strip-components=1 ends with dest itself
     # at 0750, exactly like every extracted member). Only the
     # EXtraction skips it - tar refuses a member left with no name.
-    private def attribute_member_names(handler : Symbol, src : String) : Array(String)
+    private def attribute_member_names(handler : Symbol, src : String) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
+      include_files = parse_list_param(@params["include"]?)
+      if handler == :zip
+        excludes = zip_effective_excludes
+        return members(:zip, src).flat_map do |member|
+          if !include_files.empty?
+            include_files.select { |pattern| member_matches_any_pattern?([pattern], member, false) }.map { member }
+          elsif excludes.any? { |pattern| member_matches_any_pattern?([pattern], member, false) }
+            [] of String
+          else
+            [member]
+          end
+        end
+      end
       strip = handler == :tar ? strip_components_count : 0
       member_filter = handler == :tar ? extra_opts_member_filter : [] of String
-      include_files = parse_list_param(@params["include"]?)
       exclude_files = parse_list_param(@params["exclude"]?).map(&.rstrip('/'))
-      members(handler, src).compact_map do |member|
+      members(handler, src).compact_map do |raw_member|
+        member = raw_member
+        if handler == :tar && member.starts_with?('/')
+          member = member.size > 1 ? member[1..] : ""
+        end
         next nil if handler == :tar && !extra_opts_member_filter_matches?(member, member_filter)
         # include:/exclude: filter the EXTRACTION (tar member args / unzip
         # patterns) and real's attribute pass walks handler.
@@ -2136,6 +2285,9 @@ module Krikri
           if exploded = exploded_from_stderr(result[:stderr], chunk)
             return {error: nil, changed: true, exploded: exploded}
           end
+          if failure = identity_apply_failure(attribute, result[:stderr], chunk)
+            return {error: failure, changed: true, exploded: nil}
+          end
           return {error: attribute_failure(dest, attribute, result), changed: true, exploded: nil}
         end
         {error: nil, changed: true, exploded: nil}
@@ -2145,6 +2297,9 @@ module Krikri
           if exploded = exploded_from_stderr(result[:stderr], chunk)
             return {error: nil, changed: true, exploded: exploded}
           end
+          if failure = identity_apply_failure(attribute, result[:stderr], chunk)
+            return {error: failure, changed: true, exploded: nil}
+          end
           return {error: attribute_failure(dest, attribute, result), changed: true, exploded: nil}
         end
         {error: nil, changed: true, exploded: nil}
@@ -2153,8 +2308,48 @@ module Krikri
       end
     end
 
-    private def apply_mode_on_chunk(member_args : String, find_prefix : String, dest : String, chunk : Array(AttributePath)) : NamedTuple(error: PluginResult?, changed: Bool, exploded: {String, Int32}?)
+    private def identity_apply_failure(attribute : String, stderr : String, chunk : Array(AttributePath)) : PluginResult?
+      index : Int32? = nil
+      path : String? = nil
+      errno : Errno? = nil
+      stderr.each_line do |line|
+        core = line.rpartition(": ")[0]
+        next unless core.includes?("changing ownership of") || core.includes?("changing group of")
+        entry_index = chunk.index do |entry|
+          core.ends_with?("'#{entry[:raw]}'") || core.ends_with?("‘#{entry[:raw]}’")
+        end
+        next unless entry_index
+        next if index && index <= entry_index
+        text = line.rpartition(": ")[2]
+        candidate = Errno.values.find { |candidate_errno| candidate_errno.message == text } || next
+        index = entry_index
+        path = chunk[entry_index][:real]
+        errno = candidate
+      end
+      return nil unless path && errno
+      failure = if attribute == "owner"
+                  PluginResult.new(changed: false, failed: true, msg: "chown failed", path: path,
+                    exception: "[Errno #{errno.value}] #{errno.message}: b'#{path}'")
+                else
+                  PluginResult.new(changed: false, failed: true, msg: "chgrp failed", path: path)
+                end
+      add_path_info(failure, path)
+      failure.key_order = ["changed", "failed", "exception", "msg", "path"]
+      failure
+    end
+
+    private def apply_mode_on_chunk(member_args : String, find_prefix : String, dest : String, chunk : Array(AttributePath)) : NamedTuple(error: PluginResult?, changed: Bool, exploded: {String, Int32}?) # ameba:disable Metrics/CyclomaticComplexity
       mode = @params["mode"]? || return {error: nil, changed: false, exploded: nil}
+      unless mode.matches?(/\A[0-7]+\z/)
+        if clause = invalid_symbolic_clause(mode)
+          path = chunk.first? || return {error: nil, changed: false, exploded: nil}
+          failure = PluginResult.new(changed: false, failed: true, msg: "mode must be in octal or symbolic form", path: path[:real])
+          failure.extra["details"] = JSON::Any.new("bad symbolic permission for mode: #{clause}")
+          add_path_info(failure, path[:real])
+          failure.key_order = ["changed", "failed", "exception", "msg", "path"]
+          return {error: failure, changed: false, exploded: nil}
+        end
+      end
       # ! -type l: chmod has no no-dereference form on Linux, so a
       # symlink member must be SKIPPED entirely - chmodding through
       # it would change the mode of whatever file the archive points

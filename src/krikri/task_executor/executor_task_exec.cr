@@ -3697,6 +3697,23 @@ module Krikri
       # succeeds.
       return params if params.has_key?("copy") && !ansible_boolean_param?(params["copy"]?)
 
+      if creates = params["creates"]?
+        if creates != Krikri::NONE_SENTINEL && !creates.empty? &&
+           PluginManager.local_connection?(host, vars_context, context_first: context_first)
+          expanded = creates
+          if creates.starts_with?("~/")
+            home = System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory) || ENV["HOME"]?
+            expanded = "#{home}#{creates[1..]}" if home
+          end
+          exists = begin
+            File.exists?(expanded) || Dir.exists?(expanded)
+          rescue
+            false
+          end
+          return params if exists
+        end
+      end
+
       src = params["src"]?
       # A None src (`src:` with no value - NONE_SENTINEL, same as a
       # whole-span null template) fails the module's own required-argument
@@ -3724,6 +3741,15 @@ module Krikri
       lookup = controller_src_lookup(task, src, expand_user: true, cwd_fallback: true)
       return controller_missing_unarchive_result(lookup.src, lookup.candidates) unless local_src = lookup.resolved
       src = local_src
+      original_base = File.basename(src)
+      decrypted_staged : String? = nil
+      if copy_decrypt_enabled?(params) && vault_encrypted_file?(src)
+        decrypted = Vault.maybe_decrypt(File.read(src))
+        staged = File.join(Dir.tempdir, "krikri-unarchive-vault-#{Random::Secure.hex(8)}-#{original_base}")
+        File.open(staged, "w", 0o600) { |file| file.write(decrypted.to_slice) }
+        src = staged
+        decrypted_staged = staged
+      end
 
       # A local connection runs the plugin on the controller itself -
       # hand it the resolved ABSOLUTE path, no staging (the transfer-
@@ -3731,12 +3757,13 @@ module Krikri
       if PluginManager.local_connection?(host, vars_context, context_first: context_first)
         resolved = params.dup
         resolved["src"] = src
-        resolved["__original_src_basename"] = File.basename(src)
+        resolved["__original_src_basename"] = original_base
+        resolved["__cleanup_after_unarchive"] = "true" if decrypted_staged
         return resolved
       end
 
       conn = ConnectionSettings.resolve(host, vars_context)
-      remote_tmp = "/tmp/.krikri-playbook-unarchive-src-#{Random::Secure.hex(8)}-#{File.basename(src)}"
+      remote_tmp = "/tmp/.krikri-playbook-unarchive-src-#{Random::Secure.hex(8)}-#{original_base}"
 
       begin
         SSHManager.upload(
@@ -3751,14 +3778,16 @@ module Krikri
           connection: conn
         )
       rescue
+        File.delete(decrypted_staged) if decrypted_staged rescue nil
         return params
       end
+      File.delete(decrypted_staged) if decrypted_staged rescue nil
 
       resolved = params.dup
       resolved["src"] = remote_tmp
       resolved["remote_src"] = "true"
       resolved["__cleanup_after_unarchive"] = "true"
-      resolved["__original_src_basename"] = File.basename(src)
+      resolved["__original_src_basename"] = original_base
       resolved
     end
 
@@ -5315,7 +5344,7 @@ module Krikri
     end
 
     private def boolean_value_error(native : JSON::Any) : String
-      "The value '#{python_value_text(native)}' is not a valid boolean. Valid booleans include: #{ArgspecValidator::BOOLEANS_REPR.join(", ")}"
+      "The value '#{python_value_text(native)}' is not a valid boolean. Valid booleans include: #{PluginHelpers::BoolConversion.booleans_repr.join(", ")}"
     end
 
     # convert_bool.boolean(strict=True)'s VALUE for a `parallel:` that
