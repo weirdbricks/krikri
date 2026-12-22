@@ -7,6 +7,8 @@
 require "./src/krikri/stdio_pipe_guard"
 # ETXTBSY fork/exec race retry for every Process spawn (see the file).
 require "./src/krikri/process_spawn_retry"
+# Ansible's command children start with SIGPIPE/SIGXFSZ at their defaults (see the file).
+require "./src/krikri/child_signal_defaults"
 # Keep Boehm GC's harmless finalization-cycle warning out of stderr (see the
 # file for why).
 require "./src/krikri/gc_warning_guard"

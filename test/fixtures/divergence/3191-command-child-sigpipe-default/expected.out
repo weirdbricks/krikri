@@ -1,0 +1,45 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command pipe] ************************************************************
+changed: [localhost]
+
+TASK [shell pipe] **************************************************************
+changed: [localhost]
+
+TASK [seq pipe] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "C=|S=|Q="
+}
+
+TASK [pipefail rc] *************************************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:21:7
+
+19         msg: "C={{ c.stderr }}|S={{ s.stderr }}|Q={{ q.stderr }}"
+20
+21     - name: pipefail rc
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": true, "cmd": ["/bin/bash", "-c", "set -o pipefail; yes | head -n 1"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 141, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "y", "stdout_lines": ["y"]}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "RC=141 ERR= FAILED=True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Found variable using reserved name 'q'.
+Origin: <WORK>/playbook.yml:17:17
+
+15     - name: seq pipe
+16       command: /bin/sh -c "seq 100000 | head -n 1"
+17       register: q
+                   ^ column 17
+

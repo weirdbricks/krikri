@@ -8,6 +8,7 @@ require "../src/krikri/remote_staging"
 # The suite constantly spawns executables it just wrote; give every spec the
 # same ETXTBSY fork/exec retry the shipped binaries use.
 require "../src/krikri/process_spawn_retry"
+require "../src/krikri/child_signal_defaults"
 require "colorize"
 require "yaml"
 

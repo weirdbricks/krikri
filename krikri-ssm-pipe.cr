@@ -11,6 +11,7 @@
 # executables concurrently, and the shard, being a library, cannot depend on
 # that monkey patch.
 require "./src/krikri/process_spawn_retry"
+require "./src/krikri/child_signal_defaults"
 require "./src/krikri/gc_warning_guard"
 require "ssm-pipe-bridge"
 
