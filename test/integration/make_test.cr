@@ -286,4 +286,26 @@ describe "make plugin" do
     result["msg"].as_s.lines.first.must_equal("connect user:********@host")
     result["stderr"].as_s.must_include("connect user:https://example.com@host")
   end
+
+  # Real community.general.make is an AnsibleModule, whose __init__ always
+  # runs _check_locale: an unavailable locale inherited from the task's
+  # environment is replaced with the best parsable locale before
+  # run_command spawns gmake. Without the same fallback make's /bin/bash
+  # recipe shells start under the invalid locale and print bash's setlocale
+  # warning to stderr (issue #3187).
+  it "replaces an unavailable task locale before spawning gmake's recipe shells" do
+    dir = PluginSpecHelper.tmp_path("make_locale_fallback")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "Makefile"), "SHELL := /bin/bash\nall:\n\t@echo built-all\n")
+
+    result = PluginSpecHelper.run("make", {
+      "chdir"        => dir,
+      "target"       => "all",
+      "_environment" => %q({"LC_ALL":"xx_YY.UTF-8"}),
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result["stdout"].as_s.must_equal("built-all")
+    result["stderr"].as_s.must_equal("")
+  end
 end

@@ -37,6 +37,16 @@ module Krikri
   # - a failing rebuild fails with run_command(check_rc)'s shape: the
   #   sanitized stderr as msg, plus rc/stdout
   class MakePlugin < BasePlugin
+    # Real community.general.make is an AnsibleModule, whose __init__ runs
+    # _check_locale unconditionally: an unavailable locale inherited from
+    # the environment or task is replaced with the best parsable locale
+    # before run_command spawns gmake. Without the same fallback gmake's
+    # /bin/bash recipe shells start under the invalid locale and print
+    # bash's setlocale warning to stderr (issue #3187).
+    protected def module_locale_fallback? : Bool
+      true
+    end
+
     def execute : PluginResult
       # AnsibleModule's path-type coercion (basic.py's _check_type_path:
       # os.path.expandvars then os.path.expanduser) runs before the module
