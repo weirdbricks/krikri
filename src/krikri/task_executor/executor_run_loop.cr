@@ -2390,8 +2390,11 @@ module Krikri
         # captured deprecations, which its callback drops with the result -
         # when exporting the skip to the callback raises (see
         # #skipped_result_callback_dropped?). The recap still counts it, so
-        # only the display goes.
-        if skipped_result_callback_dropped?(task, item_level: !item_label.nil?)
+        # only the display goes. The skip's real vars_context must ride along:
+        # the probe renders the raw no_log:, and the minimal fallback context
+        # would turn a defined bool variable into None and emit a spurious
+        # deprecation (issue #3220).
+        if skipped_result_callback_dropped?(task, item_level: !item_label.nil?, vars_context: vars_context)
           register_skip_result(task, host, deprecations: skip_deprecations)
           return
         end

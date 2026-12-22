@@ -1,0 +1,20 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [open/block dante port in ufw] ********************************************
+skipping: [localhost]
+
+TASK [open/block dante port in ferm] *******************************************
+[ERROR]: Task failed: Action failed: Config file '/etc/ferm/ports.ext' does not exist!
+Origin: <WORK>/playbook.yml:22:7
+
+20       when: lin_firewall == 'ufw'
+21
+22     - name: open/block dante port in ferm
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Config file '/etc/ferm/ports.ext' does not exist!"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+
