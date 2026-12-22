@@ -109,16 +109,10 @@ module Krikri
   # is an unchanged ok and is left exactly as written.
   #
   # Not implemented: SELinux options, `attributes`, `unsafe_writes`.
-  # `no_log` redaction of `password:`/`proxy_password:` was investigated
-  # (0.9.376) and found to be a non-issue as things stand: no plugin or
-  # verbose mode anywhere in this codebase ever echoes raw task params to
-  # output/logs at all (confirmed by searching for any params/invocation
-  # dump - none exists), so there's currently no actual leak surface for
-  # a redaction to close. Ansible's `no_log` is also a real task-level
-  # keyword (`no_log: true`) entirely separate from this per-field
-  # concern, and is unimplemented as a keyword too - a genuine future gap
-  # if/when this codebase ever adds a verbose arg-echo mode, but not one
-  # yet.
+  # `password:`/`proxy_password:` are `no_log` options: AnsibleModule's
+  # remove_values masks their raw values throughout the result (msg,
+  # details, diff, path) before it leaves the module, while warnings and
+  # deprecations stay unmasked - #finalize_result reproduces that.
   #
   # Like `apt_repository.cr`, this plugin is entirely file editing - no
   # actual `dnf`/`yum` call anywhere in it - so it's fully native
@@ -205,9 +199,119 @@ module Krikri
     # insertion order, so a registered `to_json` matches real.
     YUM_REPO_ORDER = %w[changed repo state diff]
 
+    @alias_warnings : Array(String)
+
     def initialize(config : JSON::Any)
       super(config)
+      @alias_warnings = ALIAS_WARNINGS.compact_map do |(canonical, alias_name)|
+        next nil unless @params.has_key?(canonical) && @params.has_key?(alias_name)
+        "Both option #{canonical} and its alias #{alias_name} are set."
+      end
       resolve_param_aliases!(PARAM_ALIASES, drop_alias: true)
+    end
+
+    def finalize_result(result : PluginResult) : PluginResult
+      result = super
+      crash = ModuleCrashWording.crash_msg?(result.msg)
+      attach_alias_warnings(result) unless crash
+      mask_no_log!(result) unless crash
+      result
+    end
+
+    ALIAS_WARNINGS = [
+      {"exclude", "excludepkgs"},
+      {"sslcacert", "ca_cert"},
+      {"sslclientcert", "client_cert"},
+      {"sslclientkey", "client_key"},
+      {"sslverify", "validate_certs"},
+      {"attributes", "attr"},
+    ]
+
+    private def attach_alias_warnings(result : PluginResult) : Nil
+      return if @alias_warnings.empty?
+
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      result.extra["warnings"] = JSON::Any.new(
+        @alias_warnings.map { |text| JSON::Any.new(text) } + existing.to_a)
+    end
+
+    # The module's no_log passwords are removed from every string in the
+    # result by AnsibleModule's remove_values before it leaves the module
+    # (parameters.py), so a secret echoed into the diff, a message or
+    # details never reaches the controller. _list_no_log_values walks the
+    # RAW parameter values before type conversion: Python truthiness skips
+    # 0/0.0/empty, bools are skipped entirely by _return_datastructure_name,
+    # and classes' converter stringifies ints/floats and recurses containers.
+    private def mask_no_log!(result : PluginResult) : Nil
+      secrets = [] of String
+      ["password", "proxy_password"].each do |key|
+        next unless param_given?(key)
+        if native = non_string_param(key)
+          next unless python_truthy_no_log_value?(native)
+          collect_no_log_json(native, secrets)
+        elsif value = @params[key]?
+          secrets << value unless value.empty?
+        end
+      end
+      return if secrets.empty?
+
+      secrets.uniq.sort_by! { |secret| -secret.bytesize }
+      result.msg = mask_no_log_text(result.msg, secrets)
+      if diff = result.diff
+        result.diff = mask_no_log_json(diff, secrets)
+      end
+      if native = result.msg_native
+        result.msg_native = mask_no_log_json(native, secrets)
+      end
+      result.extra.each do |key, value|
+        next if key == "warnings" || key == "deprecations" || key.starts_with?("_ansible_")
+        result.extra[key] = mask_no_log_json(value, secrets)
+      end
+    end
+
+    private def python_truthy_no_log_value?(value : JSON::Any) : Bool
+      case raw = value.raw
+      when Nil              then false
+      when Bool             then raw
+      when Int64, Int32     then raw != 0
+      when Float64          then raw != 0.0
+      when String           then !raw.empty?
+      when Array(JSON::Any) then !raw.empty?
+      when Hash             then !raw.empty?
+      else                       true
+      end
+    end
+
+    private def collect_no_log_json(value : JSON::Any, into : Array(String)) : Nil
+      case raw = value.raw
+      when String
+        into << raw unless raw.empty?
+      when Int64, Int32, Float64
+        into << raw.to_s
+      when Array(JSON::Any)
+        raw.each { |item| collect_no_log_json(item, into) }
+      when Hash
+        raw.each_value { |item| collect_no_log_json(item, into) }
+      end
+    end
+
+    private def mask_no_log_text(text : String, secrets : Array(String)) : String
+      return "VALUE_SPECIFIED_IN_NO_LOG_PARAMETER" if secrets.includes?(text)
+      secrets.each { |secret| text = text.gsub(secret, "********") }
+      text
+    end
+
+    private def mask_no_log_json(value : JSON::Any, secrets : Array(String)) : JSON::Any
+      case raw = value.raw
+      when String
+        JSON::Any.new(mask_no_log_text(raw, secrets))
+      when Array
+        JSON::Any.new(raw.map { |item| mask_no_log_json(item, secrets) })
+      when Hash
+        JSON::Any.new(raw.transform_values { |item| mask_no_log_json(item, secrets) })
+      else
+        value
+      end
     end
 
     def execute : PluginResult
@@ -317,19 +421,37 @@ module Krikri
       texts = DEPRECATED_DNF_NOEFFECT_PARAMS.compact_map do |key|
         next nil unless param_given?(key)
         if key == "async"
-          "'async' parameter is deprecated as it has been removed on systems supported by ansible-core. " \
-          "This feature will be removed from module 'yum_repository' in ansible-core version 2.22."
+          "'async' parameter is deprecated as it has been removed on systems supported by ansible-core"
         else
-          "'#{key}' parameter is deprecated as it has no effect with dnf as an underlying package manager. " \
-          "This feature will be removed from module 'yum_repository' in ansible-core version 2.22."
+          "'#{key}' parameter is deprecated as it has no effect with dnf as an underlying package manager."
         end
       end
       return if texts.empty?
 
+      entries = texts.map do |msg|
+        JSON::Any.new({
+          "msg"             => JSON::Any.new(msg),
+          "collection_name" => JSON::Any.new("ansible.builtin"),
+          "version"         => JSON::Any.new("2.22"),
+          "deprecator"      => JSON::Any.new({
+            "resolved_name" => JSON::Any.new("ansible.builtin.yum_repository"),
+            "type"          => JSON::Any.new("module"),
+          }),
+        })
+      end
       marker = result.extra["_ansible_core_deprecations"]?
       list = marker.try(&.as_a?) || [] of JSON::Any
-      texts.each { |text| list << JSON::Any.new(text) }
+      texts.each do |text|
+        list << JSON::Any.new(deprecation_console_text(text))
+      end
       result.extra["_ansible_core_deprecations"] = JSON::Any.new(list)
+      existing_entries = result.extra["deprecations"]?.try(&.as_a?) || [] of JSON::Any
+      result.extra["deprecations"] = JSON::Any.new(entries + existing_entries.to_a)
+    end
+
+    private def deprecation_console_text(msg : String) : String
+      base = msg.ends_with?('.') ? msg : "#{msg}."
+      "#{base} This feature will be removed from module 'yum_repository' in ansible-core version 2.22."
     end
 
     # Python's os.path.join drops every component before an absolute
@@ -363,7 +485,7 @@ module Krikri
       values = {} of String => String
       values["name"] = description if description
 
-      STR_KEYS.each { |key| values[key] = @params[key] if param_given?(key) }
+      STR_KEYS.each { |key| values[key] = string_param_value(key) if param_given?(key) }
       BOOL_KEYS.each { |key| values[key] = true?(@params[key]?) ? "1" : "0" if param_given?(key) }
       LIST_KEYS.each do |key|
         values[key] = list_param_items(key).join(" ") if param_given?(key)
@@ -373,6 +495,17 @@ module Krikri
       end
 
       values.keys.sort!.map { |key| {key, values[key]} }
+    end
+
+    private def string_param_value(key : String) : String
+      if native = non_string_param(key)
+        case native.raw
+        when Hash, Array then python_repr(native)
+        else                  Krikri.non_string_param_text(native)
+        end
+      else
+        @params[key]
+      end
     end
 
     # Ansible's check_type_list/elements=str over the param wire: a real
@@ -385,13 +518,42 @@ module Krikri
     private def list_param_items(key : String) : Array(String)
       if native = non_string_param(key)
         if list = native.as_a?
-          return list.map { |item| Krikri.non_string_param_text(item) }
+          return list.map { |item| list_element_text(item) }
         end
       end
       if members = non_string_member_list(key)
-        return members.map { |item| Krikri.non_string_param_text(item) }
+        return members.map { |item| list_element_text(item) }
       end
       @params[key].split(",", remove_empty: false)
+    end
+
+    private def list_element_text(item : JSON::Any) : String
+      case raw = item.raw
+      when String                then raw
+      when Bool                  then raw ? "True" : "False"
+      when Int64, Int32, Float64 then raw.to_s
+      when Nil                   then ""
+      else                            python_repr(item)
+      end
+    end
+
+    private def python_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when String                then python_repr_string(raw)
+      when Bool                  then raw ? "True" : "False"
+      when Int64, Int32, Float64 then raw.to_s
+      when Nil                   then "None"
+      when Array
+        "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
+      when Hash
+        "{" + raw.map { |key, item| "#{python_repr_string(key)}: #{python_repr(item)}" }.join(", ") + "}"
+      else
+        raw.to_s
+      end
+    end
+
+    private def python_repr_string(raw : String) : String
+      PluginHelpers::YumRepoIni.python_repr(raw)
     end
 
     # YumRepo.save(): the whole file is written back unless no sections are
@@ -404,7 +566,7 @@ module Krikri
       begin
         write_file(path, repo.content)
       rescue ex : File::Error
-        message = "Problems handling file '#{path}'."
+        message = "Problems handling file #{PluginHelpers::YumRepoIni.python_repr(path)}."
         detail = python_os_error(ex, path)
         return PluginResult.new(changed: false, failed: true, msg: message, details: detail,
           _ansible_error_detail: "#{message.rstrip(". ")}: #{detail}")
@@ -426,7 +588,7 @@ module Krikri
     # '<path>'".
     private def python_os_error(ex : File::Error, path : String) : String
       if errno = ex.os_error
-        "[Errno #{errno.value}] #{errno.message}: '#{path}'"
+        "[Errno #{errno.value}] #{errno.message}: #{PluginHelpers::YumRepoIni.python_repr(path)}"
       else
         ex.message || "OSError"
       end

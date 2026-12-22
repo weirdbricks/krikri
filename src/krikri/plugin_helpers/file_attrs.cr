@@ -21,8 +21,8 @@ module Krikri
     #   appended in the [ERROR] block - Ansible's
     #   `fail_json(path=..., msg='chown failed', exception=ex)` pair.
     #   chgrp carries no detail at all (`fail_json(msg='chgrp failed')`).
-    #   A rejected chmod is only a warning: set_mode_if_different logs it
-    #   and carries on.
+    #   A rejected chmod re-raises as an uncaught module crash (basic.py
+    #   only swallows symlink/broken-link errnos).
     # - WHEN. The walk runs at module-exit on an UNCHANGED result too, so
     #   an owner:/group:/mode: that drifted from the file is itself a
     #   change, and an existing path's stat fields (uid/gid/owner/group/
@@ -167,8 +167,7 @@ module Krikri
           return {false, nil} if current == numeric
           return {true, nil} if check_mode
 
-          chmod(path, numeric)
-          return {true, nil}
+          return apply_mode_change(path, numeric, current)
         end
 
         if clause = invalid_symbolic_clause(mode)
@@ -180,8 +179,30 @@ module Krikri
         return {false, nil} if current == target
         return {true, nil} if check_mode
 
-        chmod(path, target)
-        {true, nil}
+        apply_mode_change(path, target, current)
+      end
+
+      # basic.py's set_mode_if_different: os.lchmod/os.chmod's OSError is
+      # only swallowed for a symlink (EACCES/EPERM/EROFS) or a broken one
+      # (ENOENT/ELOOP); anything else propagates as an uncaught module
+      # exception. After a successful chmod the mode is re-stat'ed and
+      # changed only when it really moved.
+      private def apply_mode_change(path : String, target : Int32, current : Int32?) : {Bool, PluginResult?}
+        begin
+          File.chmod(path, target)
+        rescue ex : File::Error
+          errno = ex.os_error
+          if errno == Errno::ENOENT || errno == Errno::ELOOP
+            return {false, nil}
+          end
+          if File.symlink?(path) &&
+             (errno == Errno::EACCES || errno == Errno::EPERM || errno == Errno::EROFS)
+            return {false, nil}
+          end
+          return {false, PluginResult.module_crash(FileAttrs.os_error_text(ex, path))}
+        end
+        new_mode = before_mode(path)
+        {(current.nil? || new_mode != current), nil}
       end
 
       # basic.py's _symbolic_mode_to_octal validation: USERS_RE ^[ugo]+$ (an

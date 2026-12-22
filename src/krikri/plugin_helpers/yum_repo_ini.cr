@@ -138,7 +138,8 @@ module Krikri
       end
 
       private def write_option(io : IO, option : Option) : Nil
-        io << option.key << " = " << option.value.gsub('\n', "\n\t") << '\n'
+        value = option.value.gsub("\r\n", "\n").gsub('\r', '\n').gsub('\n', "\n\t")
+        io << option.key << " = " << value << '\n'
       end
 
       private def set_option(options : Array(Option), key : String, value : String) : Nil
@@ -292,10 +293,17 @@ module Krikri
             when '\t'  then io << "\\t"
             when quote then io << '\\' << quote
             else
-              if char.ord < 0x20 || char.ord == 0x7f
-                io << "\\x" << char.ord.to_s(16).rjust(2, '0')
-              else
+              if char.printable?
                 io << char
+              else
+                code = char.ord
+                if code < 0x100
+                  io << "\\x" << code.to_s(16).rjust(2, '0')
+                elsif code < 0x10000
+                  io << "\\u" << code.to_s(16).rjust(4, '0')
+                else
+                  io << "\\U" << code.to_s(16).rjust(8, '0')
+                end
               end
             end
           end
