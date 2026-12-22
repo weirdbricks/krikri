@@ -1,6 +1,8 @@
 require "../minitest_helper"
 require "../../src/krikri/ssh_manager"
 
+private CONTROL_SOCKET_HOME = ENV["HOME"]? || Path.home.to_s
+
 # Real bug found benchmarking buluma.netdata (round 163 regression
 # check): Krikri::SSHManager's per-command execution timeout was a
 # hardcoded 300s (5 minutes) default shared by #exec/#exec_script/
@@ -80,7 +82,8 @@ describe "Krikri::SSHManager (ssh_manager_timeout_test.cr: control socket)" do
     # divergence was purely connection reuse). Pin the directory itself
     # as pid-independent; per-target socket names below it are
     # get_control_path's own concern.
-    Krikri::SSHManager.control_path_dir.must_equal("/tmp/.krikri-playbook-ssh")
+    expected_dir = File.join(CONTROL_SOCKET_HOME, ".ansible", "cp")
+    Krikri::SSHManager.control_path_dir.must_equal(expected_dir)
     Krikri::SSHManager.control_path_dir.wont_include(Process.pid.to_s)
   end
 end

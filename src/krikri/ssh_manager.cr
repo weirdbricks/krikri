@@ -73,7 +73,7 @@ module Krikri
     # hosts never share a socket; concurrent clients on the SAME host's
     # mux socket are exactly what Ansible does and what the ssh mux
     # protocol itself is designed for.
-    @@control_path_dir = "/tmp/.krikri-playbook-ssh"
+    @@control_path_dir = File.join(ENV["HOME"]? || Path.home.to_s, ".ansible", "cp")
 
     # Read-only accessor for diagnostics/specs - the stable control-socket
     # directory itself carries no secrets, and the spec suite pins its
@@ -102,7 +102,7 @@ module Krikri
     def self.init : Nil
       return if @@control_dir_ready
       Dir.mkdir_p(@@control_path_dir) unless Dir.exists?(@@control_path_dir)
-      # Control sockets live here; a predictable /tmp path must never be
+      # Control sockets live here; the directory must never be
       # group/world-readable (0700 also blocks another local user
       # pre-creating the dir before we do and hijacking the sockets).
       # Both this chmod and the ownership check below run even when the
@@ -224,12 +224,14 @@ module Krikri
       end
     end
 
-    # The extra ssh option the askpass mechanism needs on every ssh/scp
-    # invocation - the same one ansible-core adds under its ssh_askpass
-    # password_mechanism - bounding the password prompts to one so a
-    # wrong password fails fast instead of cycling through the helper.
-    def self.askpass_args(password : String?) : Array(String)
-      (password && !sshpass_available?) ? ["-o", "NumberOfPasswordPrompts=1"] : [] of String
+    # The extra ssh option ansible-core emits on every ssh/scp invocation
+    # under its default password_mechanism=ssh_askpass (ssh.py's
+    # `if password_mechanism == "ssh_askpass"` block), regardless of whether
+    # a connection password is configured: bounding the password prompts to
+    # one makes a wrong password fail fast instead of cycling through the
+    # helper. Kept as a spec seam with the historical password argument.
+    def self.askpass_args(_password : String? = nil) : Array(String)
+      ["-o", "NumberOfPasswordPrompts=1"]
     end
 
     # ansible-core's ssh connection plugin adds these whenever NO connection
@@ -589,6 +591,7 @@ module Krikri
       connection : ConnectionSettings? = nil,
       shell_executable : String? = nil,
       wrap_command : Bool = true,
+      caller_args : Array(String) = [] of String,
     ) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       if conn = connection
         if conn.ssm?
@@ -608,7 +611,7 @@ module Krikri
       # tmpdir cleanup exec uses this - a ride-along on a pooled master whose
       # remote end died mid-task would answer from the stale local pipe and
       # mask exactly the host death it exists to detect (issue #400).
-      control_path = fresh_connection ? "none" : get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable))
+      control_path = fresh_connection ? "none" : get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
 
       # Pass the command through the configured shell executable so the
       # remote side interprets operators like ||, &&, |, > exactly as
@@ -620,7 +623,7 @@ module Krikri
       shell = resolved_shell_executable(connection, shell_executable)
       wrapped_command = wrap_command ? wrap_remote_command(command, shell) : command
 
-      ssh_cmd = ssh_argv(control_path, identity_file, port, user, host, [wrapped_command], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
+      ssh_cmd = ssh_argv(control_path, identity_file, port, connection_option_user(user, connection), host, [wrapped_command], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection), caller_args: caller_args)
 
       # One transport attempt. Real's retry decorator re-runs the whole
       # command, so each attempt starts from empty output buffers rather
@@ -767,10 +770,10 @@ module Krikri
       @@stats["commands_executed"] += 1
 
       password = password_for(host, user, port)
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
 
       shell = resolved_shell_executable(connection, shell_executable)
-      ssh_cmd = ssh_argv(control_path, identity_file, port, user, host, [shell, "-s"], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
+      ssh_cmd = ssh_argv(control_path, identity_file, port, connection_option_user(user, connection), host, [shell, "-s"], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
 
       # One transport attempt; each retry gets a fresh pair of buffers and
       # re-feeds the script over its own stdin, exactly like real's retried
@@ -1245,7 +1248,7 @@ module Krikri
     # attempt that was refused (issue #2880's flapping endpoint) gets its
     # second dial here instead of failing the task.
     private def self.spawn_daemon(host : String, user : String, port : Int32?, remote_binary_path : String, identity_file : String?, become_user : String? = nil, become_password : String? = nil, extra_args : Array(String) = [] of String, sig : String = "", ssh_executable : String? = nil, term : String? = nil, connection : ConnectionSettings? = nil, shell_executable : String? = nil) : Process
-      control_path = get_control_path(host, user, port, sig)
+      control_path = get_control_path(host, user, port, sig, connection_option_user(user, connection))
       password = password_for(host, user, port)
       shell = resolved_shell_executable(connection, shell_executable)
 
@@ -1265,7 +1268,7 @@ module Krikri
         sudo_needs_password = probe[:exit_code] != 0
       end
 
-      ssh_cmd = ssh_argv(control_path, identity_file, port, user, host,
+      ssh_cmd = ssh_argv(control_path, identity_file, port, connection_option_user(user, connection), host,
         [daemon_remote_command(remote_binary_path, become_user, sudo_needs_password, term, shell)], password, extra_options: extra_args, ssh_executable: ssh_executable,
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
@@ -1605,12 +1608,12 @@ module Krikri
         raise "Local file not found: #{local_path}"
       end
 
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), connection_option_user(user, connection))
       password = password_for(host, user, port)
 
       # Use scp with ControlMaster to reuse SSH connection
-      scp_cmd = scp_argv(control_path, identity_file, port, user, host,
-        [local_path, "#{user}@#{host}:#{remote_path}"], recursive: recursive, connect_timeout: true, password: password, extra_options: extra_args, ssh_executable: ssh_executable,
+      scp_cmd = scp_argv(control_path, identity_file, port, connection_option_user(user, connection), host,
+        [local_path, "#{host}:#{remote_path}"], recursive: recursive, connect_timeout: true, password: password, extra_options: extra_args, ssh_executable: ssh_executable,
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
       # Real's put_file rides the same _ssh_retry wrapper as its execs, so a
@@ -1666,12 +1669,12 @@ module Krikri
       init
       @@stats["files_downloaded"] += 1
 
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), connection_option_user(user, connection))
       password = password_for(host, user, port)
 
       # Use scp with ControlMaster to reuse SSH connection
-      scp_cmd = scp_argv(control_path, identity_file, port, user, host,
-        ["#{user}@#{host}:#{remote_path}", local_path], recursive: false, connect_timeout: false, password: password, extra_options: extra_args, ssh_executable: ssh_executable,
+      scp_cmd = scp_argv(control_path, identity_file, port, connection_option_user(user, connection), host,
+        ["#{host}:#{remote_path}", local_path], recursive: false, connect_timeout: false, password: password, extra_options: extra_args, ssh_executable: ssh_executable,
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
       # Same _ssh_retry wrapper real puts around fetch_file (issue #2880).
@@ -1762,7 +1765,7 @@ module Krikri
 
       return false unless rsync_available?
 
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), connection_option_user(user, connection))
       password = password_for(host, user, port)
 
       # Use rsync with SSH control master
@@ -1850,7 +1853,7 @@ module Krikri
       return false if local_files.empty?
       return false unless rsync_available?
 
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), connection_option_user(user, connection))
       password = password_for(host, user, port)
 
       # rsync accepts multiple sources for one destination directory
@@ -1959,24 +1962,21 @@ module Krikri
       args.reject { |arg| arg == "-T" || arg.matches?(/\A-t+\z/) }
     end
 
-    # Get control socket path for connection pooling. *port* may be nil
-    # (unspecified - ssh resolves it), which keys separately from an
-    # explicit 22 so the two never share a socket. *sig* separates
-    # connections whose ssh options differ (see #connection_sig).
+    # ansible's ssh.py ControlPath: `~/.ansible/cp/<sha1(host-port-user)[:10]>`
+    # where a nil port/user formats as Python's "None". *user* stays the real
+    # identity for this process's bookkeeping; *identity_user* is the
+    # connection's remote_user option (nil when nothing set it) for the hash.
     private def self.get_control_path(host : String, user : String, port : Int32?, sig : String = "") : String
+      get_control_path(host, user, port, sig, user)
+    end
+
+    private def self.get_control_path(host : String, user : String, port : Int32?, sig : String, identity_user : String?) : String
       @@control_path_cache.fetch({host, user, port, sig}) do
-        # Create a unique socket path for this connection
-        # Format: /tmp/.krikri-playbook-ssh/user@host:port
-        # The sanitized name alone can COLLIDE for distinct (user, host)
-        # pairs (e.g. "a/b" vs "a_b") - the second connection would then
-        # attach to the FIRST target's mux socket and silently run
-        # against the wrong host. A hash of the raw key disambiguates.
-        socket_name = "#{user}@#{host}:#{port}".gsub(/[^a-zA-Z0-9@:.-]/, "_")
-        digest = OpenSSL::Digest.new("SHA256")
-        digest.update("#{user}\0#{host}\0#{port}\0#{sig}")
-        socket_name += "-#{digest.final.hexstring[0, 16]}"
+        pstring = "#{host}-#{port.nil? ? "None" : port.to_s}-#{identity_user.nil? ? "None" : identity_user}"
+        digest = OpenSSL::Digest.new("SHA1")
+        digest.update(pstring)
         (@@control_specs[{host, user, port}] ||= Set(String).new).add(sig)
-        @@control_path_cache[{host, user, port, sig}] = "#{@@control_path_dir}/#{socket_name}"
+        @@control_path_cache[{host, user, port, sig}] = "#{@@control_path_dir}/#{digest.final.hexstring[0, 10]}"
       end
     end
 
@@ -2061,32 +2061,62 @@ module Krikri
       false
     end
 
-    private def self.identity_args(identity_file : String?) : Array(String)
-      base = identity_file ? ["-i", identity_file] : [] of String
-      base + configured_ssh_args
+    private def self.expand_user_path(path : String) : String
+      return path unless path == "~" || path.starts_with?("~/")
+      home = ENV["HOME"]? || Path.home.to_s
+      path == "~" ? home : File.join(home, path[2..])
+    end
+
+    private def self.identity_option(identity_file : String?) : Array(String)
+      return [] of String unless identity_file
+      ["-o", %(IdentityFile="#{expand_user_path(identity_file)}")]
+    end
+
+    private def self.port_option(port : Int32?) : Array(String)
+      port ? ["-o", "Port=#{port}"] : [] of String
+    end
+
+    private def self.user_option(user : String?) : Array(String)
+      return [] of String if user.nil? || user.empty?
+      ["-o", %(User="#{user}")]
+    end
+
+    private def self.effective_ssh_args : Array(String)
+      if configured = AnsibleConfig.ssh_args
+        ConnectionSettings.split_ssh_args(configured)
+      else
+        ["-C", "-o", "ControlMaster=auto", "-o", "ControlPersist=60s"]
+      end
+    end
+
+    # ansible ssh.py's _persistence_controls scan: an explicit
+    # ControlPersist in ssh_args/common/extra args gets a matching
+    # ControlPath unless one is already present.
+    private def self.persistence_control_args(args : Array(String), control_path : String) : Array(String)
+      controlpersist = false
+      controlpath = false
+      args.each do |arg|
+        lower = arg.downcase
+        if lower.includes?("controlpersist")
+          controlpersist = true
+        elsif lower.includes?("controlpath")
+          controlpath = true
+        end
+      end
+      (controlpersist && !controlpath) ? ["-o", %(ControlPath="#{control_path}")] : [] of String
+    end
+
+    private def self.connection_option_user(user : String, connection : ConnectionSettings?) : String?
+      connection ? connection.explicit_user : user
     end
 
     # The ssh options that come from outside the inventory: the project's
-    # `[ssh_connection] ssh_args` (ansible puts them first, before
-    # ssh_common_args/ssh_extra_args - ssh.py's _build_command) and then
-    # the CLI's --ssh-common-args/--ssh-extra-args. krikri's own
-    # connection options are built independently, so this is where a
-    # project that sets ssh_args gets those args added on top (issue
-    # #1478: they were dropped entirely). One definition because the
+    # `[ssh_connection] ssh_args` and the CLI's
+    # --ssh-common-args/--ssh-extra-args. One definition because the
     # ControlMaster signature (see #connection_sig) must fingerprint
     # exactly the options the argv carries (issue #1543).
     private def self.configured_ssh_args : Array(String)
       ConnectionSettings.split_ssh_args(AnsibleConfig.ssh_args) + CliOptions.extra_ssh_args
-    end
-
-    # Same as identity_args, but as a string fragment for rsync's `-e`
-    # ssh command line (which is a single shell-quoted string, not an
-    # argv array).
-    private def self.identity_ssh_opt(identity_file : String?) : String
-      parts = [] of String
-      parts << " -i #{shell_quote(identity_file)}" if identity_file
-      configured_ssh_args.each { |arg| parts << " #{shell_quote(arg)}" }
-      parts.join
     end
 
     # The argv behind #pty_request_term: `ssh -G` resolves the whole
@@ -2153,38 +2183,39 @@ module Krikri
 
     # The full argv every `ssh` invocation in this file spawns (exec,
     # exec_script and spawn_daemon all share the exact same option set) -
-    # extracted so the construction is one definition instead of three,
-    # and so the unit tests can pin it (including the sshpass prefix)
-    # without ever spawning a real ssh. *remote_args* is what follows
-    # `user@host`: the wrapped command, `bash -s`, or the daemon command.
-    # *ssh_executable* is the connection's `ansible_ssh_executable`
-    # (issue #1483): ansible's ssh plugin spawns exactly the binary that
-    # option names, wrappers included, so it replaces the bare `ssh`
-    # argv[0] instead of being passed as an option.
-    # Public as a spec seam.
+    # built in ansible-core ssh.py's _build_command order so a wrapper that
+    # inspects or parses the command line sees the same options and shape.
+    # *user* is ansible's remote_user option (nil when unset, omitting
+    # `-o User=`); the target is the bare host. *caller_args* are ansible's
+    # other_args (-tt) that follow NumberOfPasswordPrompts. *ssh_executable*
+    # is the connection's `ansible_ssh_executable` (issue #1483): it
+    # replaces the bare `ssh` argv[0]. Public as a spec seam.
     def self.ssh_argv(
       control_path : String,
       identity_file : String?,
       port : Int32?,
-      user : String,
+      user : String?,
       host : String,
       remote_args : Array(String),
       password : String? = nil,
       extra_options : Array(String) = [] of String,
       ssh_executable : String? = nil,
       host_key_checking : Bool? = nil,
+      caller_args : Array(String) = [] of String,
     ) : Array(String)
-      sshpass_prefix(password) + [
-        ssh_executable || "ssh",
-        "-o", "ControlMaster=auto",
-        "-o", "ControlPath=#{control_path}",
-        "-o", "ControlPersist=600", # Keep connection alive for 10 minutes
-        "-o", "ConnectTimeout=#{CliOptions.timeout}",
-        "-o", "ServerAliveInterval=60",
-        "-o", "ServerAliveCountMax=3",
-      ] + strict_host_key_args(host_key_checking) + no_password_auth_args(password) + askpass_args(password) + identity_args(identity_file) + (port ? ["-p", port.to_s] : [] of String) + extra_options + [
-        "#{user}@#{host}",
-      ] + remote_args
+      args = sshpass_prefix(password) + [ssh_executable || "ssh"]
+      args += effective_ssh_args
+      args += strict_host_key_args(host_key_checking)
+      args += port_option(port)
+      args += identity_option(identity_file)
+      args += no_password_auth_args(password)
+      args += user_option(user)
+      args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"]
+      args += CliOptions.extra_ssh_args + extra_options
+      args += persistence_control_args(args, control_path)
+      args += askpass_args(password)
+      args += caller_args
+      args + [host] + remote_args
     end
 
     # Same extraction for the scp argv (upload and download share every
@@ -2201,7 +2232,7 @@ module Krikri
       control_path : String,
       identity_file : String?,
       port : Int32?,
-      user : String,
+      user : String?,
       host : String,
       local_args : Array(String),
       recursive : Bool = false,
@@ -2211,17 +2242,20 @@ module Krikri
       ssh_executable : String? = nil,
       host_key_checking : Bool? = nil,
     ) : Array(String)
-      sshpass_prefix(password) + [
-        "scp",
-      ] + (ssh_executable ? ["-S", ssh_executable] : [] of String) + [
-        "-o", "ControlMaster=auto",
-        "-o", "ControlPath=#{control_path}",
-        "-o", "ControlPersist=600",
-      ] + (connect_timeout ? ["-o", "ConnectTimeout=#{CliOptions.timeout}"] : [] of String) +
-        strict_host_key_args(host_key_checking) +
-        no_password_auth_args(password) + askpass_args(password) + (recursive ? ["-r"] : [] of String) + identity_args(identity_file) +
-        (port ? ["-P", port.to_s] : [] of String) + extra_options +
-        CliOptions.extra_scp_args + local_args
+      args = sshpass_prefix(password) + ["scp"]
+      args += (ssh_executable ? ["-S", ssh_executable] : [] of String)
+      args += effective_ssh_args
+      args += strict_host_key_args(host_key_checking)
+      args += port_option(port)
+      args += identity_option(identity_file)
+      args += no_password_auth_args(password)
+      args += user_option(user)
+      args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"] if connect_timeout
+      args += CliOptions.extra_scp_args + extra_options
+      args += persistence_control_args(args, control_path)
+      args += askpass_args(password)
+      args += ["-r"] if recursive
+      args + local_args
     end
 
     # The `-e` value both rsync paths in this file build - shared so the
@@ -2237,15 +2271,20 @@ module Krikri
     # it names is *ssh_executable* when the connection sets one, else
     # plain `ssh`. Public as a spec seam.
     def self.rsync_ssh_command(control_path : String, identity_file : String?, port : Int32?, password : String? = nil, extra_args : Array(String) = [] of String, ssh_executable : String? = nil, host_key_checking : Bool? = nil) : String
-      base = "#{ssh_executable ? shell_quote(ssh_executable) : "ssh"} -o ControlMaster=auto -o ControlPath=#{shell_quote(control_path)} -o ControlPersist=600" \
-             " -o ConnectTimeout=#{CliOptions.timeout}"
-      strict_host_key_args(host_key_checking).each { |arg| base += " #{arg}" }
-      base = "sshpass -e #{base}" if password && sshpass_available?
-      base += " -o NumberOfPasswordPrompts=1" if password && !sshpass_available?
-      no_password_auth_args(password).each { |arg| base += " #{arg}" }
-      base = "#{base}#{identity_ssh_opt(identity_file)}"
-      extra_args.each { |arg| base += " #{shell_quote(arg)}" }
-      port ? "#{base} -p #{port}" : base
+      args = [] of String
+      args += effective_ssh_args
+      args += strict_host_key_args(host_key_checking)
+      args += port_option(port)
+      args += identity_option(identity_file)
+      args += no_password_auth_args(password)
+      args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"]
+      args += CliOptions.extra_ssh_args + extra_args
+      args += persistence_control_args(args, control_path)
+      args += askpass_args(password)
+      command = [ssh_executable ? shell_quote(ssh_executable) : "ssh"] +
+                args.map { |arg| Shell.quote_if_needed(arg) }
+      command = ["sshpass", "-e"] + command if password && sshpass_available?
+      command.join(' ')
     end
 
     # Properly quote a string for shell execution - shared implementation

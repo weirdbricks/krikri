@@ -53,7 +53,7 @@ describe "ssh common args reach every transport argv (issue #2)" do
       extra_options: conn.ssh_extra_options
     )
     argv.first.must_equal("ssh")
-    argv.includes?("/keys/id_ed25519").must_equal(true)
+    argv.includes?(%(IdentityFile="/keys/id_ed25519")).must_equal(true)
     assert_carries_identities_only(argv, "ssh_argv")
     argv.includes?("ServerAliveInterval=15").must_equal(true)
   end
@@ -79,7 +79,7 @@ describe "ssh common args reach every transport argv (issue #2)" do
     )
     command.includes?("IdentitiesOnly=yes").must_equal(true)
     command.includes?("ServerAliveInterval=15").must_equal(true)
-    command.includes?("-i '/keys/id_ed25519'").must_equal(true)
+    command.includes?(%(IdentityFile="/keys/id_ed25519")).must_equal(true)
   end
 
   it "keeps the args in the pruned wire vars a controller-only plugin process resolves from" do

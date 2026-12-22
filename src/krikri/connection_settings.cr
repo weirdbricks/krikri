@@ -49,6 +49,12 @@ module Krikri
   struct ConnectionSettings
     getter conn_host : String
     getter user : String
+    # Whether #user came from an explicit source (a user variable, inventory
+    # user, -u or ANSIBLE_REMOTE_USER/[defaults] remote_user) rather than the
+    # local-uid fallback. ansible's remote_user option stays None when nothing
+    # sets it, so ssh gets no `-o User=` and the ControlPath hash uses None;
+    # #user keeps the local uid for the engine's own comparisons.
+    getter? user_is_explicit : Bool
     getter port : Int32?
     getter identity_file : String?
     getter password : String?
@@ -169,6 +175,10 @@ module Krikri
       end
     end
 
+    def explicit_user : String?
+      @user_is_explicit ? user : nil
+    end
+
     def initialize(@conn_host : String, @user : String, @port : Int32?,
                    @identity_file : String?, @password : String?,
                    @common_args : Array(String), @extra_args : Array(String),
@@ -177,7 +187,8 @@ module Krikri
                    @host_key_checking : Bool? = nil,
                    @admin_users : Array(String) = AdminUsers::DEFAULT,
                    @retries : Int32 = 0,
-                   @shell_executable : String = ShellTypeSetting.default_executable)
+                   @shell_executable : String = ShellTypeSetting.default_executable,
+                   @user_is_explicit : Bool = true)
     end
 
     def self.resolve(host : Host, vars : Hash(String, JSON::Any)?) : ConnectionSettings
@@ -194,9 +205,10 @@ module Krikri
       # only the remote_user keyword's default, so every variable (the
       # inventory user included) outranks it and the local-uid / configured
       # default sits below (issues #2876, #1067).
-      user = tiered_var(vars, host, "ansible_ssh_user") ||
-             tiered_var(vars, host, "ansible_user") ||
-             host.user || cli_remote_user || default_connection_user
+      explicit_user = tiered_var(vars, host, "ansible_ssh_user") ||
+                      tiered_var(vars, host, "ansible_user") ||
+                      host.user || cli_remote_user || configured_remote_user
+      user = explicit_user || default_connection_user
       port = connection_port(vars, host)
       conn_host = tiered_var(vars, host, "ansible_ssh_host") ||
                   tiered_var(vars, host, "ansible_host") ||
@@ -221,7 +233,7 @@ module Krikri
         executable_setting(vars, host), host.name, connection_type,
         ssm_settings_for(host, vars, connection_type), host_key_checking,
         AdminUsers.resolve(vars, host.vars), retries_setting(vars, host),
-        shell_executable_setting(vars, host))
+        shell_executable_setting(vars, host), user_is_explicit: !explicit_user.nil?)
     end
 
     # The vars-layer host_key_checking of one connection: the deprecated

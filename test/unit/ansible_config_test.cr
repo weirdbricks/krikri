@@ -155,6 +155,50 @@ describe "ansible.cfg reading" do
     end
   end
 
+  # Issue #3183: ansible-core's ssh.py _build_command option set, spelling
+  # and order, including its default ssh_args and always-present
+  # NumberOfPasswordPrompts under the default ssh_askpass mechanism.
+  it "emits ansible's default ssh_args and ssh option ordering" do
+    with_ansible_cfg("[defaults]\n") do
+      argv = Krikri::SSHManager.ssh_argv(
+        "/home/u/.ansible/cp/499fffdc5e", "/tmp/fakekey", 2222, "root",
+        "127.0.0.1", ["exit"],
+        extra_options: ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"],
+        caller_args: ["-tt"]
+      )
+      argv.must_equal([
+        "ssh", "-C", "-o", "ControlMaster=auto", "-o", "ControlPersist=60s",
+        "-o", "Port=2222", "-o", %(IdentityFile="/tmp/fakekey"),
+        "-o", "KbdInteractiveAuthentication=no",
+        "-o", "PreferredAuthentications=gssapi-with-mic,gssapi-keyex,hostbased,publickey",
+        "-o", "PasswordAuthentication=no", "-o", %(User="root"),
+        "-o", "ConnectTimeout=10",
+        "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+        "-o", %(ControlPath="/home/u/.ansible/cp/499fffdc5e"),
+        "-o", "NumberOfPasswordPrompts=1", "-tt", "127.0.0.1", "exit",
+      ])
+    end
+  end
+
+  it "omits User and Port when no remote_user or port was configured" do
+    with_ansible_cfg("[defaults]\n") do
+      argv = Krikri::SSHManager.ssh_argv(
+        "/home/u/.ansible/cp/21f0e6a9ae", nil, nil, nil,
+        "127.0.0.1", ["exit"],
+        caller_args: ["-tt"]
+      )
+      argv.must_equal([
+        "ssh", "-C", "-o", "ControlMaster=auto", "-o", "ControlPersist=60s",
+        "-o", "KbdInteractiveAuthentication=no",
+        "-o", "PreferredAuthentications=gssapi-with-mic,gssapi-keyex,hostbased,publickey",
+        "-o", "PasswordAuthentication=no",
+        "-o", "ConnectTimeout=10",
+        "-o", %(ControlPath="/home/u/.ansible/cp/21f0e6a9ae"),
+        "-o", "NumberOfPasswordPrompts=1", "-tt", "127.0.0.1", "exit",
+      ])
+    end
+  end
+
   # Issue #1543: ssh_args decides how the client dials, so a warm
   # ControlMaster must not answer for a run whose args differ. krikri's
   # sockets outlive the process on purpose (a second run rides the first

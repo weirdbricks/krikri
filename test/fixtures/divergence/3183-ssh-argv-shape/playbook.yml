@@ -1,0 +1,5 @@
+- hosts: target
+  gather_facts: false
+  tasks:
+    - raw: exit
+      changed_when: false

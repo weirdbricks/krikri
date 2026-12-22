@@ -84,47 +84,62 @@ end
 # way the suite runs every playbook, and return its normalized transcript plus
 # its exit status (a case whose `exit_code.txt` records real's rc needs
 # both: a refusal shape can differ in process status alone).
+#
+# The scratch root keeps the path short enough: HOME is dir/home, and ansible's
+# ~/.ansible/cp/<sha1> ControlPath is a unix socket path OpenSSH caps at 108
+# bytes. Under the checkout's deep test/tmp tree that path overflows and ssh
+# fails with "ControlPath too long" instead of the connection error the short
+# capture directory recorded. The replay dir still has to be at least as long
+# as the capture tool's (44+ bytes): a TASK banner naming the work dir is
+# clamped to ansible's minimum three stars there, and a shorter path would
+# leave extra stars in the actual transcript.
+private DIVERGENCE_SCRATCH_ROOT = "/var/tmp"
+
 private def replay_divergence_case_with_status(issue : Int32, slug : String) : {String, Int32}
   name = divergence_case_dir(issue, slug)
   source = File.join(DIVERGENCE_ROOT, name)
-  dir = PluginSpecHelper.tmp_path("divergence-#{name}-#{Random::Secure.hex(4)}")
+  dir = File.join(DIVERGENCE_SCRATCH_ROOT, "krikri-divergence-replay-#{Random::Secure.hex(8)}")
   FileUtils.mkdir_p(dir)
-  # expected.out/NOTES.md are the case's recorded result, not its input.
-  # copy_inputs also normalizes the copied tree's directory and file modes,
-  # which keeps an external plugin root (issues #1757, #1758) non-writable
-  # and a copied fixture's reported mode independent of the checkout umask
-  # (issue #2563).
-  # It runs BEFORE the home dir is ensured: a case that ships its own home/
-  # tree (issue #2460's fake ~/.aws) must land as dir/home itself, and
-  # creating dir/home first would nest the copy one level down.
-  Krikri::DivergenceCase.copy_inputs(source, dir)
-  FileUtils.mkdir_p(File.join(dir, "home"))
+  begin
+    # expected.out/NOTES.md are the case's recorded result, not its input.
+    # copy_inputs also normalizes the copied tree's directory and file modes,
+    # which keeps an external plugin root (issues #1757, #1758) non-writable
+    # and a copied fixture's reported mode independent of the checkout umask
+    # (issue #2563).
+    # It runs BEFORE the home dir is ensured: a case that ships its own home/
+    # tree (issue #2460's fake ~/.aws) must land as dir/home itself, and
+    # creating dir/home first would nest the copy one level down.
+    Krikri::DivergenceCase.copy_inputs(source, dir)
+    FileUtils.mkdir_p(File.join(dir, "home"))
 
-  stdout = IO::Memory.new
-  stderr = IO::Memory.new
-  # The invocation and environment are Krikri::DivergenceCase's: the case's
-  # optional flags.txt/inventory.ini decide the argv, HOME is the case's own
-  # scratch dir (a `~/...` path must never reach the developer's real home),
-  # an optional env.txt may move the case's own environment, and the
-  # fact-gathering env vars are cleared. An optional umask.txt applies that
-  # umask to the engine child only.
-  command, args = Krikri::DivergenceCase.run_command(
-    DIVERGENCE_BINARY,
-    Krikri::DivergenceCase.run_args(dir),
-    Krikri::DivergenceCase.umask(dir))
-  status = Process.run(
-    command,
-    args,
-    output: stdout,
-    error: stderr,
-    chdir: dir,
-    env: Krikri::DivergenceCase.env(File.join(dir, "home"), dir),
-  )
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    # The invocation and environment are Krikri::DivergenceCase's: the case's
+    # optional flags.txt/inventory.ini decide the argv, HOME is the case's own
+    # scratch dir (a `~/...` path must never reach the developer's real home),
+    # an optional env.txt may move the case's own environment, and the
+    # fact-gathering env vars are cleared. An optional umask.txt applies that
+    # umask to the engine child only.
+    command, args = Krikri::DivergenceCase.run_command(
+      DIVERGENCE_BINARY,
+      Krikri::DivergenceCase.run_args(dir),
+      Krikri::DivergenceCase.umask(dir))
+    status = Process.run(
+      command,
+      args,
+      output: stdout,
+      error: stderr,
+      chdir: dir,
+      env: Krikri::DivergenceCase.env(File.join(dir, "home"), dir),
+    )
 
-  # stdout then stderr, normalized to <WORK>: the same combine the capture tool
-  # writes expected.out with.
-  transcript = Krikri::DivergenceTranscript.combine(stdout.to_s, stderr.to_s, dir)
-  {transcript, status.exit_code}
+    # stdout then stderr, normalized to <WORK>: the same combine the capture
+    # tool writes expected.out with.
+    transcript = Krikri::DivergenceTranscript.combine(stdout.to_s, stderr.to_s, dir)
+    {transcript, status.exit_code}
+  ensure
+    PluginSpecHelper.force_rm_rf(dir)
+  end
 end
 
 private def replay_divergence_case(issue : Int32, slug : String) : String
