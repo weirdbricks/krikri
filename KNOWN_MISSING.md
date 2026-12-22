@@ -1235,11 +1235,16 @@ with the class-context rules for `\A`/`\B`/`\Z`/`\g`, `\uXXXX`/`\Uhhhhhhhh` (Pyt
 PCRE2 does not - rewritten to `\x{...}`), Python's `\Z` absolute-end anchor, duplicate and
 malformed group names, `(?P=name)` resolution, numeric group references and octal escapes
 (`\8`/`\9` included), POSIX-class-like `[` inside classes, character-class ranges over escapes
-and reversed ranges, and Python's fixed-width look-behind rule.
+and reversed ranges, Python's fixed-width look-behind rule, and a backreference (numeric, named or
+a conditional) to a group defined inside the same look-behind subpattern - Python refuses those and
+PCRE2 compiles them and matches nothing, so krikri used to report `ok` where real fails (fixed:
+`PythonPattern.lookbehind_floors`).
 
-Deliberately left unchecked: `\N{...}` character names (Python resolves Unicode names; PCRE2
-rejects the escape) and backreferences to a group defined inside the same look-behind subpattern
-(Python's `cannot refer to group defined in the same lookbehind subpattern` wording).
+Deliberately left unchecked: `\N{...}` character names. Python resolves them from Unicode data,
+PCRE2 rejects the escape outright, so this is a behavioural gap rather than a wording one: with
+`regexp: 'a\N{HYPHEN-MINUS}b'` real rewrites the file and krikri fails the task with PCRE2's
+`does not support \N{name}` message. Closing it needs a baked name-to-codepoint table (the
+`collection_runtime_data.cr` pattern); tracked in issue #3211.
 
 The surrogateescape twin for undecodable bytes under `encoding:` is the private-use codepoint
 U+F780+(byte-0x80) rather than Python's U+DC80+(byte-0x80), because PCRE2 aborts a match whose
