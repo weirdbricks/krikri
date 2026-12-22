@@ -1,0 +1,9 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Task to launch EC2 Instance
+      ec2_instance:
+        region: us-east-1
+        name: K8S_Master
+        state: present

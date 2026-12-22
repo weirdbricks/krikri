@@ -277,7 +277,7 @@ module Krikri
                else
                  action_plugin.execute
                end
-      attach_module_utils_import_deprecations(module_name, result)
+      attach_module_utils_import_deprecations(module_name, result, vars["playbook_dir"]?.try(&.as_s?))
       result
     end
 
@@ -350,10 +350,10 @@ module Krikri
     # pass-through, or an unrescued crash - which real's own result shapes
     # carry no deprecations for - or when the resolved release no longer
     # makes those imports (ModuleUtilsDeprecations' own release gate).
-    private def self.attach_module_utils_import_deprecations(module_name : String, action_result : ActionResult) : Nil
+    private def self.attach_module_utils_import_deprecations(module_name : String, action_result : ActionResult, playbook_dir : String?) : Nil
       hash = action_result.final_result.try(&.as_h?)
       return unless hash
-      collection_version = CollectionIndex.module_provider_version(module_name)
+      collection_version = CollectionIndex.module_provider_version(module_name, playbook_dir)
       texts = ModuleUtilsDeprecations.text_import_deprecation_texts(module_name, collection_version)
       return if texts.empty?
       return if module_never_ran?(hash)

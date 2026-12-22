@@ -7745,7 +7745,7 @@ module Krikri
       written = task.action_name || task.module_name
       return unless CollectionIndex.action_plugin_in_scope?(written, task.collection_scope)
       ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts(
-        task.module_name, CollectionIndex.module_provider_version(task.module_name)).each do |text|
+        task.module_name, CollectionIndex.module_provider_version(task.module_name, @playbook_dir)).each do |text|
         Krikri::ResultDisplay.emit_core_deprecation(text)
       end
     end

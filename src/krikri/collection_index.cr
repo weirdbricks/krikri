@@ -1,3 +1,4 @@
+require "json"
 require "set"
 require "yaml"
 require "./collection_runtime_data"
@@ -183,26 +184,55 @@ module Krikri
       CollectionRuntimeData.known_collections.includes?(fq)
     end
 
-    # The captured release version of a collection ("ns.coll"), or nil when
-    # the capture saw no MANIFEST.json for it (a raw git checkout carries
-    # galaxy.yml instead) or never saw the collection at all.
-    def self.collection_version(fq : String) : String?
+    # The release version of a collection ("ns.coll"): the playbook-adjacent
+    # tree's own MANIFEST.json when the play ships one, else the captured
+    # release - nil when the capture saw no MANIFEST.json for it (a raw git
+    # checkout carries galaxy.yml instead) or never saw the collection at all.
+    def self.collection_version(fq : String, playbook_dir : String? = nil) : String?
+      if adjacent = playbook_collection_version(fq, playbook_dir)
+        return adjacent
+      end
       CollectionRuntimeData.collection(fq).try(&.version)
+    end
+
+    # The release a playbook-adjacent collection tree declares, or nil when
+    # the play does not ship that collection. Real's loader searches
+    # `<playbook_dir>/collections/ansible_collections` ahead of every
+    # installed or pinned copy (a round hard-links a role's declared
+    # collections beside site.yml), so release-gated output follows the tree
+    # that travels with the playbook instead of the controller's copies.
+    private def self.playbook_collection_version(fq : String, playbook_dir : String?) : String?
+      return nil if playbook_dir.nil? || playbook_dir.empty?
+      parts = fq.split('.')
+      return nil unless parts.size == 2
+      manifest = File.join(playbook_dir, "collections", "ansible_collections", parts[0], parts[1], "MANIFEST.json")
+      return nil unless File.file?(manifest)
+      parsed = JSON.parse(File.read(manifest))
+      version = parsed["collection_info"]?.try(&.["version"]?).try(&.as_s?)
+      version && !version.empty? ? version : nil
+    rescue
+      # An unreadable or malformed adjacent manifest pins nothing; the baked
+      # release is the fallback, exactly as on a controller without the tree.
+      nil
     end
 
     # The version of the collection release whose module source `name`
     # resolves to, following the same redirect chain real's loader walks
     # (bare `mount:` -> ansible.posix.mount through the builtin runtime
-    # table, the FQCN spellings straight through), pinned from the captured
-    # environment. nil when the name resolves to ansible-core itself, to a
+    # table, the FQCN spellings straight through): a playbook-adjacent tree's
+    # release when it ships the collection, else the captured environment's
+    # pin. nil when the name resolves to ansible-core itself, to a
     # role-private library/ module, or when the captured release carries no
     # version - callers keep their existing modeling then (see
     # version_before?'s unknown-version default).
-    def self.module_provider_version(name : String) : String?
+    def self.module_provider_version(name : String, playbook_dir : String? = nil) : String?
       if pinned = CollectionRuntimeData.module_versions[name]?
+        if adjacent = playbook_collection_version(pinned[0], playbook_dir)
+          return adjacent
+        end
         return pinned[1].empty? ? nil : pinned[1]
       end
-      module_provider_collection(name).try { |collection_fq| collection_version(collection_fq) }
+      module_provider_collection(name).try { |collection_fq| collection_version(collection_fq, playbook_dir) }
     end
 
     # The collection whose module source `name` resolves to (its FQCN
