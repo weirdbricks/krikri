@@ -6283,6 +6283,13 @@ module Krikri
     UNAVAILABLE_MODULES_WITHOUT_CHECK_MODE = Set{
       "consul",
       "community.general.consul",
+      # community.rabbitmq.rabbitmq_user builds its AnsibleModule with
+      # supports_check_mode=False, so real's --check run exits through basic.py's
+      # plain skip before the module body runs and keeps exit 0 (issue #3222:
+      # galaxyproject.rabbitmq's users.yml task on rocky, where real skipped
+      # both user tasks and exited 0 while krikri printed a report and exited 4).
+      "rabbitmq_user",
+      "community.rabbitmq.rabbitmq_user",
     }
 
     # Whole families whose unported modules real never runs under --check.
