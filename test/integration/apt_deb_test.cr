@@ -50,7 +50,9 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
                                    apt_virtual_names : String? = nil, apt_provides : String? = nil,
                                    apt_get_exit : Int32 = 0, apt_get_stdout : String = "", apt_get_stderr : String = "",
                                    architecture : String = "all", conflicts : String? = nil,
-                                   replaces : String? = nil, &)
+                                   replaces : String? = nil, provides : String? = nil, breaks : String? = nil,
+                                   dpkg_status_db : String? = nil, dpkg_native_arch : String? = nil,
+                                   dpkg_foreign_archs : String? = nil, &)
   dir = File.join(Dir.tempdir, "krikri-apt-deb-#{Random.rand(1_000_000)}")
   shims = File.join(dir, "shims")
   FileUtils.mkdir_p(File.join(dir, "pkg", "DEBIAN"))
@@ -65,6 +67,8 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
   control += "Recommends: #{recommends}\n" if recommends
   control += "Conflicts: #{conflicts}\n" if conflicts
   control += "Replaces: #{replaces}\n" if replaces
+  control += "Provides: #{provides}\n" if provides
+  control += "Breaks: #{breaks}\n" if breaks
   File.write(File.join(dir, "pkg", "DEBIAN", "control"), control)
   build = Process.run("dpkg-deb", ["--build", "--root-owner-group", File.join(dir, "pkg"), fixture],
     output: Process::Redirect::Pipe, error: Process::Redirect::Pipe)
@@ -74,7 +78,21 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
     #!/bin/sh
     echo "$@" >> "$KRIKRI_DPKG_CALLS"
     case "$1" in
-      --compare-versions|--print-architecture|--print-foreign-architectures)
+      --compare-versions)
+        exec /usr/bin/dpkg "$@"
+        ;;
+      --print-foreign-architectures)
+        if [ -n "$KRIKRI_DPKG_FOREIGN_ARCHS" ]; then
+          printf '%s\n' "$KRIKRI_DPKG_FOREIGN_ARCHS"
+          exit 0
+        fi
+        exec /usr/bin/dpkg "$@"
+        ;;
+      --print-architecture)
+        if [ -n "$KRIKRI_DPKG_NATIVE_ARCH" ]; then
+          echo "$KRIKRI_DPKG_NATIVE_ARCH"
+          exit 0
+        fi
         exec /usr/bin/dpkg "$@"
         ;;
     esac
@@ -87,6 +105,14 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
     SHIM
   File.write(File.join(shims, "dpkg-query"), <<-SHIM)
     #!/bin/sh
+    case "$2" in
+      *'${Conflicts}'*)
+        if [ -n "$KRIKRI_DPKG_STATUS_DB" ]; then
+          printf '%s\n' "$KRIKRI_DPKG_STATUS_DB"
+        fi
+        exit 0
+        ;;
+    esac
     if [ -n "$KRIKRI_DPKG_QUERY_LINES" ]; then
       printf '%s\n' "$KRIKRI_DPKG_QUERY_LINES"
     fi
@@ -163,6 +189,9 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
     "KRIKRI_APT_GET_EXIT"        => apt_get_exit.to_s,
     "KRIKRI_APT_GET_STDOUT"      => apt_get_stdout,
     "KRIKRI_APT_GET_STDERR"      => apt_get_stderr,
+    "KRIKRI_DPKG_STATUS_DB"      => dpkg_status_db.to_s,
+    "KRIKRI_DPKG_NATIVE_ARCH"    => dpkg_native_arch.to_s,
+    "KRIKRI_DPKG_FOREIGN_ARCHS"  => dpkg_foreign_archs.to_s,
   }.to_json
   yield env, fixture, dpkg_log, apt_log
 ensure
@@ -972,6 +1001,230 @@ describe "apt plugin deb: ordering against cleanup (issue 3202)" do
       File.exists?(apt_log).must_equal(false)
       dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
       dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+    end
+  end
+end
+
+# Issue #3215: apt.py's install_deb() runs python-apt's
+# DebPackage.check() on every deb:, whose check_breaks_existing_packages()
+# half had no counterpart here - a deb that would break an already
+# installed package sailed through to dpkg -i and reported changed where
+# real ansible fails the task first. Wording below is pinned against
+# Debian 13's python3-apt driven over a synthetic dpkg status database
+# (apt.debfile.DebPackage(...).check() with Dir pointed at a fake root):
+# relations print apt's normalized single-character spellings, an
+# unversioned Conflicts prints a bare "( )", the conflicts-against-the-deb
+# direction only fires for a deb built for the native architecture
+# (python-apt matches the target's per-arch cache instance, which for a
+# plain name is the native arch), and the deb's own Breaks: field is
+# never consulted at all - dpkg enforces it at -i time, so that failure
+# keeps the "dpkg ... failed" shape instead.
+describe "apt plugin deb: existing-package breaks guard (issue 3215)" do
+  it "fails a deb that breaks an installed package's versioned dependency" do
+    status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb (= 0.9)\t"
+    with_deb_fixture_shims(dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Breaks existing package 'krikri-spec-smc' dependency krikri-spec-deb (= 0.9)")
+      result.as_h.keys.must_equal(["failed", "msg", "changed", "exception"])
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+    end
+  end
+
+  it "prints apt's normalized single-character relation in the dependency break" do
+    status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb (<< 0.5)\t"
+    with_deb_fixture_shims(dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Breaks existing package 'krikri-spec-smc' dependency krikri-spec-deb (< 0.5)")
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+    end
+  end
+
+  it "does not trip the breaks guard on an unversioned dependency" do
+    status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb\t"
+    with_deb_fixture_shims(dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+    end
+  end
+
+  it "fails a deb an installed package conflicts with, for a native-arch deb" do
+    status_db = "ii\tkrikri-spec-mail\t\t\tkrikri-spec-deb (<< 2.0)"
+    with_deb_fixture_shims(architecture: "amd64", dpkg_native_arch: "amd64", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Breaks existing package 'krikri-spec-mail' conflict: krikri-spec-deb (< 2.0)")
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+    end
+  end
+
+  it "never trips the conflicts break for an Architecture: all deb" do
+    status_db = "ii\tkrikri-spec-mail\t\t\tkrikri-spec-deb (<< 2.0)"
+    with_deb_fixture_shims(dpkg_native_arch: "amd64", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+    end
+  end
+
+  it "prints a bare ( ) for an unversioned conflicts break" do
+    status_db = "ii\tkrikri-spec-mail\t\t\tkrikri-spec-deb"
+    with_deb_fixture_shims(architecture: "amd64", dpkg_native_arch: "amd64", dpkg_status_db: status_db) do |env, fixture, _dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Breaks existing package 'krikri-spec-mail' conflict: krikri-spec-deb ( )")
+    end
+  end
+
+  it "fails a deb whose Provides an installed package conflicts with" do
+    status_db = "ii\tkrikri-prov-consumer\t\t\tkrikri-spec-virt"
+    with_deb_fixture_shims(provides: "krikri-spec-virt", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Breaks existing package 'krikri-prov-consumer' that conflict: 'krikri-spec-virt'. " +
+        "But the '#{fixture}' provides it via: 'krikri-spec-virt'")
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+    end
+  end
+
+  it "ignores the deb's own Breaks field like python-apt does" do
+    status_db = "ii\tkrikri-spec-victim\t\t\t"
+    with_deb_fixture_shims(breaks: "krikri-spec-victim (<< 9.0)", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+    end
+  end
+
+  it "force: passes a breaks failure straight to dpkg without the dependency pre-install" do
+    status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb (= 0.9)\t"
+    with_deb_fixture_shims(depends: "dep-a", apt_candidate_names: "dep-a", dpkg_status_db: status_db) do |env, fixture, dpkg_log, apt_log|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "force"             => "true",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      # DebPackage.check() stops at its first failing stage, so
+      # missing_deps stays empty and install_deb's force: pass hands the
+      # deb straight to dpkg -i: no apt dependency pre-install runs.
+      File.exists?(apt_log).must_equal(false)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      install_calls = dpkg_calls.select(&.includes?(" -i "))
+      install_calls.size.must_equal(1)
+      install_calls.first.must_include("--force-all")
+    end
+  end
+
+  it "never trips the dependency break for a foreign-arch deb on a plain-name dependency" do
+    # python-apt's check() rewrites pkgname to "name:i386" for a
+    # registered foreign architecture, so a plain "name" Depends never
+    # matches it (live-verified: Depends: name (<< 2.0) with a
+    # name_3.0_i386.deb stays ok).
+    status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb (>= 2.0)\t"
+    with_deb_fixture_shims(architecture: "i386", dpkg_native_arch: "amd64",
+      dpkg_foreign_archs: "i386", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+    end
+  end
+
+  it "trips the dependency break for a foreign-arch deb on an arch-qualified dependency" do
+    # ... and the qualified "name:i386" Depends does match, printing the
+    # qualified name in the message (live-verified).
+    status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb:i386 (>= 2.0)\t"
+    with_deb_fixture_shims(architecture: "i386", dpkg_native_arch: "amd64",
+      dpkg_foreign_archs: "i386", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => fixture,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Breaks existing package 'krikri-spec-smc' dependency krikri-spec-deb:i386 (>= 2.0)")
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
     end
   end
 end
