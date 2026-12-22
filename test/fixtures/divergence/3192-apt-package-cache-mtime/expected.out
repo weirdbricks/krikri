@@ -1,0 +1,33 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Point apt at the case's private root with a local repo] ******************
+changed: [localhost]
+
+TASK [Hit the version-pin miss after the cache refresh] ************************
+[ERROR]: Task failed: Module failed: no available installation candidate for krikri-pkg-573=0.0.1*
+Origin: <WORK>/playbook.yml:16:7
+
+14         dest: "./aptroot/etc/sources.list"
+15         content: "deb [trusted=yes] file:{{ playbook_dir }}/repo ./\n"
+16     - name: Hit the version-pin miss after the cache refresh
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"cache_update_time": <APT_CACHE_TIME>, "cache_updated": false, "changed": false, "msg": "no available installation candidate for krikri-pkg-573=0.0.1*"}
+...ignoring
+
+TASK [Show result] *************************************************************
+ok: [localhost] => {
+    "r": {
+        "cache_update_time": <APT_CACHE_TIME>,
+        "cache_updated": false,
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "no available installation candidate for krikri-pkg-573=0.0.1*"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
