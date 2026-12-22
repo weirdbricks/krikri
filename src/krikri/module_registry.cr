@@ -675,6 +675,14 @@ module Krikri
       # role's `when: image_pulled.changed` successor task into a skip
       # instead of the failure Ansible stops the play at.
       "containers.podman",
+      # community.rabbitmq (issue #3190): kurron.rabbitmq writes the bare
+      # `rabbitmq_plugin:` spelling, which ansible-core's builtin runtime
+      # redirects onto community.rabbitmq.rabbitmq_plugin (the module ported
+      # for #2228/#2631). Without this entry the resolver never tries the
+      # `community.rabbitmq.` prefix, so under --check the task took the
+      # unavailable-module skip and the host went on to later tasks where
+      # real stopped at the module's rabbitmq-plugins probe failure.
+      "community.rabbitmq",
     ]
 
     # Modules whose bare-string task arg is a raw command line, not

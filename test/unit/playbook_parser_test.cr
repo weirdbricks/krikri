@@ -3677,6 +3677,27 @@ describe Krikri::PlaybookParser do
       end
     end
 
+    # issue #3190: kurron.rabbitmq writes bare `rabbitmq_plugin:`, which
+    # ansible-core's builtin runtime redirects to
+    # community.rabbitmq.rabbitmq_plugin. Without community.rabbitmq in
+    # MODULE_SEARCH_COLLECTIONS the task was left unavailable and skipped
+    # under --check, letting later tasks run where real stopped at the
+    # missing rabbitmq-plugins probe.
+    describe "community.rabbitmq short names (issue #3190)" do
+      it "resolves bare `rabbitmq_plugin:` to community.rabbitmq.rabbitmq_plugin" do
+        task = single_task(<<-YAML)
+          - name: Install Desired Plug-Ins
+            rabbitmq_plugin:
+              names: rabbitmq_management
+              new_only: yes
+              state: enabled
+          YAML
+        task.module_name.must_equal("community.rabbitmq.rabbitmq_plugin")
+        Krikri::PluginManager.simple_plugin_name(task.module_name).must_equal("rabbitmq_plugin")
+        task.unavailable_module.must_be_nil
+      end
+    end
+
     # issue #1253: an FQCR may carry plugin-type SUBDIR segments
     # (`ns.coll.subdir.resource`), and ansible-core runs the RESOURCE
     # module of that collection for one - lifeofguenter.reset_locale's own

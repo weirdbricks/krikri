@@ -1,0 +1,12 @@
+---
+# The play krikri-role-tester generates for kurron.rabbitmq, adapted to
+# localhost: the role's bare `rabbitmq_plugin:` task is the one that diverged
+# under --check (issue #3190). gather_facts is off because the failing task
+# needs no facts.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    rabbitmq_install: true
+  roles:
+    - kurron.rabbitmq
