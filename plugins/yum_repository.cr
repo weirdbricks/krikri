@@ -108,7 +108,10 @@ module Krikri
   # bytes: a hand-edited file whose keys already hold the requested values
   # is an unchanged ok and is left exactly as written.
   #
-  # Not implemented: SELinux options, `attributes`, `unsafe_writes`.
+  # Not implemented: `unsafe_writes`. SELinux options (`seuser`/`serole`/
+  # `setype`/`selevel`) and `attributes:`/`attr:` are applied to the repo
+  # file through basic.py's set_fs_attributes_if_different order after the
+  # save, matching Ansible's changed verdict and error shapes.
   # `password:`/`proxy_password:` are `no_log` options: AnsibleModule's
   # remove_values masks their raw values throughout the result (msg,
   # details, diff, path) before it leaves the module, while warnings and
@@ -173,6 +176,7 @@ module Krikri
       "sslclientcert" => ["client_cert"],
       "sslclientkey"  => ["client_key"],
       "sslverify"     => ["validate_certs"],
+      "attributes"    => ["attr"],
     }
 
     # ansible-core 2.21.6's yum_repository deprecates, inside YumRepo.add()
@@ -596,11 +600,69 @@ module Krikri
 
     # Real runs set_fs_attributes_if_different on an existing dest whatever
     # the content comparison said, and in check mode it still REPORTS a
-    # drifted mode/owner/group as changed (without applying it).
+    # drift as changed (without applying it). basic.py's setter order is
+    # secontext, owner, group, mode, attributes.
     private def apply_attributes(path : String, check_mode : Bool) : {Bool, PluginResult?}
       return {false, nil} unless File.file?(path)
 
-      apply_file_attrs(path, check_mode, report_in_check_mode: true)
+      changed = false
+      secontext_changed, failure = apply_secontext(path, check_mode)
+      return {false, failure} if failure
+      changed = changed || secontext_changed
+
+      base_changed, failure = apply_file_attrs(path, check_mode, report_in_check_mode: true)
+      return {false, failure} if failure
+      changed = changed || base_changed
+
+      chattr_changed, failure = apply_chattr_attributes(path, check_mode)
+      return {false, failure} if failure
+      changed = changed || chattr_changed
+
+      {changed, nil}
+    end
+
+    private def apply_secontext(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless pending = pending_secontext_change(path)
+      current, desired = pending
+      return {true, nil} if check_mode
+
+      if err = set_selinux_context(path, desired)
+        return {false, selinux_context_failure(path, err, current, desired, secontext_input_was(path))}
+      end
+      {true, nil}
+    end
+
+    # basic.py's set_attributes_if_different: compare lsattr's current flags
+    # with the raw requested value (operator included), only count a change
+    # once chattr actually exists, and fail with msg='chattr failed' plus
+    # details='Error while setting attributes: <out><err>' when chattr exits
+    # nonzero or writes to stderr.
+    private def apply_chattr_attributes(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} if explicit_null_param?("attributes")
+      attributes = @params["attributes"]?
+      return {false, nil} unless attributes
+
+      attr_mod = '='
+      if attributes.starts_with?('-') || attributes.starts_with?('+')
+        attr_mod = attributes[0]
+        attributes = attributes[1..]
+      end
+      return {false, nil} if attributes.empty?
+      return {false, nil} unless current_attr_flags(path) != attributes || attr_mod == '-'
+
+      chattr = chattr_binary || return {false, nil}
+      return {true, nil} if check_mode
+
+      result = remote_exec(
+        "#{shell_single_quote(chattr)} #{shell_single_quote("#{attr_mod}#{attributes}")} #{shell_single_quote(path)}")
+      if result[:exit_code] != 0 || !result[:stderr].empty?
+        failure = PluginResult.new(changed: false, failed: true, msg: "chattr failed", path: path)
+        failure.extra["details"] = JSON::Any.new(
+          "Error while setting attributes: #{result[:stdout]}#{result[:stderr]}")
+        add_path_info(failure, path)
+        return {false, failure}
+      end
+      {true, nil}
     end
 
     # Real writes with open(dest, 'w'), so a fresh file gets 0666 & ~umask -
