@@ -5,6 +5,7 @@ require "./param_sentinels"
 require "./needle_lookup"
 require "./plugin_helpers/module_crash_wording"
 require "./plugin_helpers/bool_conversion"
+require "./plugin_helpers/internal_params"
 require "./python_literal"
 # The systemd unused-params warning below goes through
 # Krikri::ResultDisplay.emit_action_warning; without this require the
@@ -48,25 +49,9 @@ module Krikri
     # reproduces itself (see #validate).
     FACTS_MODULE_NAMES = %w[setup gather_facts facts ansible.builtin.setup ansible.legacy.setup ansible.builtin.gather_facts ansible.legacy.gather_facts]
 
-    # Kept out of validation: engine-internal wire keys Ansible's module
-    # never sees (real strips the _ansible_* namespace generically; the
-    # others are krikri's own bookkeeping keys).
     # Package-manager modules `package: use:` can name (core + common community).
     PACKAGE_MANAGERS = %w[apt apt_rpm dnf dnf5 yum yum4 dnf4 zypper pacman apk homebrew pkgng openbsd_pkg
       pkgin portage xbps slackpkg swupd urpmi opkg pkg5 rpm_ostree_pkg macports bsd_pkg]
-
-    INTERNAL_KEYS = [
-      "_module_name", "_first_gather", "_environment", "_verbosity",
-      "_rendered_from_template", "_content_checksum", "_template_surrogate_escape",
-      "__original_src_basename", "__original_src_path",
-      "__cleanup_after_copy", "__cleanup_after_copy_dir",
-      "__cleanup_after_unarchive", "__cleanup_after_script",
-      "__script_tmp_dir", "__script_ssh_addr", "__script_pty_term",
-      "__raw_pty_merge", "__raw_pty_term", "__krikri_remote_tty",
-      "__cleanup_after_assemble", "__assemble_staged_path",
-      "__cleanup_after_patch_src",
-      "__precomputed_match", "__precomputed_checksum",
-    ]
 
     # The assemble-only options Ansible's action plugin consumes itself and
     # never forwards to the copy module it delegates to when
@@ -610,7 +595,7 @@ module Krikri
       options = entry["options"]?.try(&.as_h?) || Hash(String, JSON::Any).new
       alias_lookup = alias_map(options)
       params.each do |key, value|
-        next if INTERNAL_KEYS.includes?(key)
+        next if PluginHelpers::InternalParams.engine_key?(key)
         next if alias_lookup.has_key?(key)
         block.call(key, value)
       end
@@ -1272,7 +1257,7 @@ module Krikri
       # alias's, independent of wire order (issue #2553 - see
       # each_alias_resolved_param).
       params.each do |key, value|
-        next if (key.starts_with?("_ansible_") && !(user_supplied_keys && user_supplied_keys.includes?(key))) || INTERNAL_KEYS.includes?(key)
+        next if (PluginHelpers::InternalParams.ansible_namespace?(key) && !(user_supplied_keys && user_supplied_keys.includes?(key))) || PluginHelpers::InternalParams.engine_key?(key)
         next if consumed.includes?(key)
         next if aliases.has_key?(key)
         if options.has_key?(key)
@@ -2963,7 +2948,7 @@ module Krikri
       user_supplied_keys : Set(String)? = nil,
     ) : Failure?
       unsupported = params.keys.reject do |key|
-        (key.starts_with?("_ansible_") && !(user_supplied_keys && user_supplied_keys.includes?(key))) || INTERNAL_KEYS.includes?(key) ||
+        (PluginHelpers::InternalParams.ansible_namespace?(key) && !(user_supplied_keys && user_supplied_keys.includes?(key))) || PluginHelpers::InternalParams.engine_key?(key) ||
           supported.map(&.as_s).includes?(key)
       end.sort!
       return nil if unsupported.empty?
@@ -2980,7 +2965,7 @@ module Krikri
     # Ansible's ','.join of the offending set).
     private def virtual_invalid_options_failure(print_name : String, params : Hash(String, String), valid : Array(String), user_supplied_keys : Set(String)? = nil) : Failure?
       unsupported = params.keys.reject do |key|
-        (key.starts_with?("_ansible_") && !(user_supplied_keys && user_supplied_keys.includes?(key))) || INTERNAL_KEYS.includes?(key) || valid.includes?(key)
+        (PluginHelpers::InternalParams.ansible_namespace?(key) && !(user_supplied_keys && user_supplied_keys.includes?(key))) || PluginHelpers::InternalParams.engine_key?(key) || valid.includes?(key)
       end.sort!
       return nil if unsupported.empty?
       Failure.new("Invalid options for #{print_name}: #{unsupported.join(",")}", action_level: true)

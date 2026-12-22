@@ -37,6 +37,29 @@ describe "AwsModuleArgs: unsupported parameters" do
   end
 end
 
+describe "AwsModuleArgs: engine-internal params" do
+  it "does not reject remote-dispatch, pty and executor bookkeeping keys" do
+    msg = aws_validate(Krikri::PluginHelpers::AwsModuleSpecs::EC2_INSTANCE,
+      {"name" => "kpg-test", "state" => "stopped", "__krikri_remote_tty" => "1",
+       "__raw_pty_merge" => "1", "__script_pty_term" => "1",
+       "_ansible_check_mode" => "false", "_module_name" => "ec2_instance"})
+    msg.must_be_nil
+  end
+
+  it "still rejects a user-supplied check_mode as an unknown module param" do
+    msg = aws_fail_msg(Krikri::PluginHelpers::AwsModuleSpecs::EC2_INSTANCE,
+      {"name" => "kpg-test", "state" => "stopped", "check_mode" => "true"})
+    msg.must_include("Unsupported parameters for (amazon.aws.ec2_instance) module: check_mode")
+  end
+
+  it "filters the same engine-internal keys for the shared AnsibleArgValidation caller" do
+    unsupported = Krikri::PluginHelpers::AnsibleArgValidation.unsupported_param_keys(
+      {"name" => "x", "__krikri_remote_tty" => "1", "_ansible_action_name" => "x", "bogus" => "1"},
+      {"name" => [] of String})
+    unsupported.must_equal(["bogus"])
+  end
+end
+
 describe "AwsModuleArgs: mutually_exclusive" do
   it "fails when two mutually exclusive params are both set" do
     msg = aws_fail_msg(Krikri::PluginHelpers::AwsModuleSpecs::EC2_KEY,
