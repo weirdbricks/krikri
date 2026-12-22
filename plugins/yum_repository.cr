@@ -365,20 +365,33 @@ module Krikri
 
       STR_KEYS.each { |key| values[key] = @params[key] if param_given?(key) }
       BOOL_KEYS.each { |key| values[key] = true?(@params[key]?) ? "1" : "0" if param_given?(key) }
-      # Ansible's check_type_list is a plain Python str.split(",") - no
-      # trimming or dropping of empty elements - so surrounding whitespace
-      # (including a folded YAML scalar's trailing newline) survives into
-      # the joined value. That trailing newline matters beyond the file
-      # bytes: configparser rstrips values on read, so real Ansible keeps
-      # reporting changed on every rerun (issue #3006).
       LIST_KEYS.each do |key|
-        values[key] = @params[key].split(",", remove_empty: false).join(" ") if param_given?(key)
+        values[key] = list_param_items(key).join(" ") if param_given?(key)
       end
       NEWLINE_LIST_KEYS.each do |key|
-        values[key] = @params[key].split(",", remove_empty: false).join("\n") if param_given?(key)
+        values[key] = list_param_items(key).join("\n") if param_given?(key)
       end
 
       values.keys.sort!.map { |key| {key, values[key]} }
+    end
+
+    # Ansible's check_type_list/elements=str over the param wire: a real
+    # list keeps its members, while any other string is split on commas
+    # verbatim (no trimming or dropping empty elements, so a folded YAML
+    # scalar's trailing newline survives - issue #3006). A whole-span
+    # template yielding a list reaches BasePlugin as a native JSON array;
+    # splitting its JSON text instead writes `baseurl = ["..."]` into the
+    # repo file and dnf rejects every mirror (issue #3198).
+    private def list_param_items(key : String) : Array(String)
+      if native = non_string_param(key)
+        if list = native.as_a?
+          return list.map { |item| Krikri.non_string_param_text(item) }
+        end
+      end
+      if members = non_string_member_list(key)
+        return members.map { |item| Krikri.non_string_param_text(item) }
+      end
+      @params[key].split(",", remove_empty: false)
     end
 
     # YumRepo.save(): the whole file is written back unless no sections are
