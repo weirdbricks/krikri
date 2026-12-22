@@ -1,0 +1,26 @@
+---
+# The issue #3191 repro adapted to localhost: command/shell children must get
+# SIGPIPE restored to its default disposition (Ansible's subprocess.Popen
+# restore_signals=True), not inherit Crystal's ignored SIGPIPE.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: command pipe
+      command: /bin/sh -c "yes | head -n 1"
+      register: c
+    - name: shell pipe
+      shell: yes | head -n 1
+      register: s
+    - name: seq pipe
+      command: /bin/sh -c "seq 100000 | head -n 1"
+      register: q
+    - debug:
+        msg: "C={{ c.stderr }}|S={{ s.stderr }}|Q={{ q.stderr }}"
+
+    - name: pipefail rc
+      command: /bin/bash -c "set -o pipefail; yes | head -n 1"
+      register: r
+      ignore_errors: yes
+    - debug:
+        msg: "RC={{ r.rc }} ERR={{ r.stderr }} FAILED={{ r.failed }}"

@@ -31,6 +31,8 @@ require "./plugin_stdio"
 # The same ETXTBSY fork/exec race retry the controller uses, for every
 # Process spawn a plugin makes on the target (see the file).
 require "./process_spawn_retry"
+# Ansible's command children start with SIGPIPE/SIGXFSZ at their defaults (see the file).
+require "./child_signal_defaults"
 # Keep a harmless Boehm GC finalization-cycle warning out of plugin stderr
 # (see the file for why).
 require "./gc_warning_guard"
