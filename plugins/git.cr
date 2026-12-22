@@ -1441,7 +1441,9 @@ module Krikri
       unless @gpg_allowlist.empty?
         fingerprint = gpg_fingerprint(r[:stderr])
         if fingerprint.nil? || !@gpg_allowlist.includes?(fingerprint)
-          return plain_fail("The gpg_allowlist does not include the public key \"#{fingerprint}\" for this commit", r)
+          # git.py interpolates a missing fingerprint with %s, so a verify
+          # that exits 0 without a VALIDSIG line reports the literal None.
+          return plain_fail("The gpg_allowlist does not include the public key \"#{fingerprint || "None"}\" for this commit", r)
         end
       end
       nil
@@ -1570,9 +1572,26 @@ module Krikri
         rc: r[:exit_code], key_order: output_failure_key_order(false))
     end
 
+    # git.py's get_submodule_update_params: git's own usage line decides
+    # whether this git accepts `submodule update --remote`, so a git that
+    # lacks the flag still gets track_submodules' change detection without
+    # it (and the update keeps succeeding instead of failing on argv).
+    private def submodule_update_supports_remote?(d : String) : Bool
+      line = run_git("submodule update --help", d)[:stderr].split('\n').reverse_each
+        .find { |entry| entry.includes?("git submodule [--quiet] update ") }
+      return false unless line
+      line.gsub(/[\[\]]/, "").gsub('|', ' ').split.any? do |part|
+        part.starts_with?("--") && part.gsub("--", "") == "remote"
+      end
+    end
+
     # Ansible's submodule_update: sync, then update --init --recursive
     # (with --remote for track_submodules and --force with force).
     private def submodule_update(d : String, track_submodules : Bool) : PluginResult?
+      # The probe runs before the .gitmodules check in git.py, so it runs
+      # whether or not this repo has submodules.
+      supports_remote = submodule_update_supports_remote?(d)
+
       # The sync is check_rc=True in git.py; the update is NOT, and gets
       # git.py's own "Failed to init/update submodules: <out><err>" (no
       # space between the two, no rc, no cmd).
@@ -1580,7 +1599,7 @@ module Krikri
       return check_rc_result(["submodule", "sync"], r) unless r[:exit_code] == 0
 
       args = "submodule update --init --recursive"
-      args += " --remote" if track_submodules
+      args += " --remote" if track_submodules && supports_remote
       args += " --force" if @force
       r = run_git(args, d)
       return nil if r[:exit_code] == 0
