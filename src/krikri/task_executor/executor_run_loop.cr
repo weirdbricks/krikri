@@ -1570,7 +1570,7 @@ module Krikri
     # failure rescue, which both can surface this same shape.
     private def finish_delegate_template_failure(task : Task, host : Host, ex : WhenEvaluationError, vars_context : Hash(String, JSON::Any)) : Nil
       prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
-      emit_delegate_error_chain(task, prefixed)
+      emit_delegate_error_chain(task, prefixed, host)
       label_host = Host.new(task.delegate_to.to_s, ENV["USER"]? || "root", 22)
       finish_single_task(task, host, loop_error_result(WhenEvaluationError.new(prefixed), task), vars_context: vars_context, exec_host: label_host)
     end

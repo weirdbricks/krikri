@@ -1,0 +1,27 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [jumperfly.ssl_cert : Read intermediate certificate chain on ca delegate host] ***
+[ERROR]: Task failed: object of type 'dict' has no attribute 'ca_nodes'
+
+Task failed.
+Origin: <WORK>/roles/jumperfly.ssl_cert/tasks/main.yml:1:3
+
+1 - name: Read intermediate certificate chain on ca delegate host
+    ^ column 3
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'ca_nodes'
+Origin: <WORK>/roles/jumperfly.ssl_cert/defaults/main.yml:34:23
+
+32
+33 # Configuration for delegate CA
+34 ssl_cert_ca_delegate: "{{ groups['ca_nodes'][0] }}"
+                         ^ column 23
+
+fatal: [localhost -> {{ ssl_cert_ca_delegate }}]: FAILED! => {"changed": false, "msg": "Task failed: object of type 'dict' has no attribute 'ca_nodes'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,4 @@
+- name: Read intermediate certificate chain on ca delegate host
+  delegate_to: "{{ ssl_cert_ca_delegate }}"
+  ansible.builtin.slurp:
+    src: "{{ ssl_cert_ca_delegate_base_dir }}/{{ ssl_cert_ca_delegate_chain }}"
