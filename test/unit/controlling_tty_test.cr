@@ -109,4 +109,39 @@ describe "controlling terminal for command:/shell: subprocesses" do
     result["rc"].as_i.must_equal(0)
     result["stdout"].as_s.strip.must_equal(own_tty)
   end
+
+  # Issue #3181: tehtbl.dotfiles' make recipe runs tmux, which validates TERM
+  # against the target's terminfo only when fd 0 is a tty. Real's `ssh -tt`
+  # pty gives gmake (and every recipe child) that tty, so make failed on the
+  # missing xterm-ghostty entry while krikri's pipe stdin let it skip the
+  # check and succeed. The shared remote_exec path now hands the manufactured
+  # slave to every remotely dispatched plugin's child, not just command:.
+  it "gives a remote make: child a tty on stdin through remote_exec" do
+    dir = PluginSpecHelper.tmp_path("ctty-make-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "Makefile"), "all:\n\t@if [ -t 0 ]; then echo tty; else echo notty; fi\n")
+
+    result = PluginSpecHelper.run("make", {
+      "__krikri_remote_tty" => "1",
+      "chdir"               => dir,
+      "target"              => "all",
+    })
+
+    expect(falsey?(result["failed"]?.try(&.as_bool))).must_equal(true)
+    result["stdout"].as_s.must_equal("tty")
+  end
+
+  it "leaves a local-connection make: child without a manufactured tty stdin" do
+    dir = PluginSpecHelper.tmp_path("ctty-make-local-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "Makefile"), "all:\n\t@if [ -t 0 ]; then echo tty; else echo notty; fi\n")
+
+    result = PluginSpecHelper.run("make", {
+      "chdir"  => dir,
+      "target" => "all",
+    })
+
+    expect(falsey?(result["failed"]?.try(&.as_bool))).must_equal(true)
+    result["stdout"].as_s.must_equal("notty")
+  end
 end

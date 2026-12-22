@@ -178,6 +178,18 @@ describe Krikri::LocalExecutor do
       `pkill -f #{Process.quote("tail -f /dev/null #{marker}")} 2>/dev/null` if marker
       File.delete(marker) if marker && File.exists?(marker)
     end
+
+    it "hands an explicit stdin IO to the child as fd 0" do
+      path = PluginSpecHelper.tmp_path("local-executor-stdin-#{Random::Secure.hex(4)}")
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, "from-file\n")
+
+      File.open(path) do |input|
+        result = Krikri::LocalExecutor.exec("cat", stdin: input)
+        result[:exit_code].must_equal(0)
+        result[:stdout].must_equal("from-file\n")
+      end
+    end
   end
 
   describe ".dir_exists?" do
