@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [kurron.rabbitmq : Install Desired Plug-Ins] ******************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "rabbitmq-plugins" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/roles/kurron.rabbitmq/tasks/main.yml:6:3
+
+4 # which ansible-core's builtin runtime redirects to
+5 # community.rabbitmq.rabbitmq_plugin.
+6 - name: Install Desired Plug-Ins
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"rabbitmq-plugins\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

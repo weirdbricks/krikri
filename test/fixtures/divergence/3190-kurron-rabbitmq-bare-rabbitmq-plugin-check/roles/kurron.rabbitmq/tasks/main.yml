@@ -1,0 +1,11 @@
+---
+# kurron.rabbitmq's tasks/main.yml trimmed to the task that diverged under
+# --check (issue #3190). The role writes the bare `rabbitmq_plugin:`,
+# which ansible-core's builtin runtime redirects to
+# community.rabbitmq.rabbitmq_plugin.
+- name: Install Desired Plug-Ins
+  rabbitmq_plugin:
+      names: rabbitmq_management
+      new_only: yes
+      state: enabled
+  when: rabbitmq_install
