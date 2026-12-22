@@ -1,0 +1,9 @@
+---
+# The play krikri-role-tester runs for the role, adapted to localhost; the
+# role is trimmed to its users task, the one that diverged under --check
+# (issue #3222).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - galaxyproject.rabbitmq

@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [galaxyproject.rabbitmq : Remove RabbitMQ users] **************************
+skipping: [localhost] => (item={'user': 'guest', 'state': 'absent'}) 
+skipping: [localhost]
+
+TASK [galaxyproject.rabbitmq : Create RabbitMQ users] **************************
+skipping: [localhost] => (item={'user': 'guest', 'state': 'absent'}) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/galaxyproject.rabbitmq/defaults/main.yml:45:16
+
+43 # The `node` parameter to rabbitmq_* modules, in testing seems to need to be set for Ubuntu but not EL or else tasks
+44 # fail with "Could not determine the version of the RabbitMQ server."
+45 rabbitmq_node: "{{ (ansible_os_family == 'Debian') | ternary('rabbit@' ~ ansible_hostname, omit) }}"
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

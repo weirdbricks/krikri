@@ -233,4 +233,40 @@ describe "unavailable module report" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  # galaxyproject.rabbitmq's `Remove RabbitMQ users` task (issue #3222):
+  # community.rabbitmq.rabbitmq_user declares supports_check_mode=False, so a
+  # --check run is a plain skip in real; nothing runs and the exit code stays 0.
+  # Both the FQCN the role writes and the bare spelling keep the exit-4 report
+  # outside --check, where the module is still unported.
+  it "does not report rabbitmq_user real skips under --check" do
+    playbook = File.tempname("unavailable-module-rabbitmq-user-check", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Remove RabbitMQ users
+            community.rabbitmq.rabbitmq_user:
+              name: guest
+              state: absent
+          - name: Remove RabbitMQ users by bare name
+            rabbitmq_user:
+              name: guest
+              state: absent
+      YAML
+    check_output = IO::Memory.new
+    check_status = Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: check_output, error: check_output)
+    real_output = IO::Memory.new
+    real_status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: real_output, error: real_output)
+
+    check_status.exit_code.must_equal(0)
+    check_output.to_s.wont_include("uses unimplemented plugin")
+    check_output.to_s.must_include("skipped=2")
+    real_status.exit_code.must_equal(4)
+    real_output.to_s.must_include("Task 'Remove RabbitMQ users' uses unimplemented plugin: community.rabbitmq.rabbitmq_user")
+    real_output.to_s.must_include("Task 'Remove RabbitMQ users by bare name' uses unimplemented plugin: rabbitmq_user")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
