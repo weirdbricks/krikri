@@ -3703,6 +3703,8 @@ module Krikri
       # not it ends up notifying (see #render_notify_post_validate).
       render_notify_post_validate(task, host, vars_context, substitutor)
 
+      emit_directive_module_deprecation(task)
+
       begin
         substitute_block_name_chain(task, substitutor)
         # The task post-validate's own pass, for a host whose connection user
@@ -4021,6 +4023,19 @@ module Krikri
         PluginManager.simple_plugin_name(task.module_name),
         PluginManager.become_needed?(become, become_user, step_conn.become_baseline_user) ? become_user : nil,
         substituted_params, substituted_become_flags, substituted_become_method)
+    end
+
+    # A static legacy action:/local_action: directive's module deprecation
+    # prints only when the task actually runs, after its keywords
+    # post-validate and ahead of arg finalization - real resolves the
+    # directive's module lazily per host, so an unreached or when:-skipped
+    # task stays silent and a reached one prints under its own TASK banner
+    # (issue #3195). ResultDisplay's dedupe keeps a loop/host repeat to one
+    # block per distinct Origin.
+    private def emit_directive_module_deprecation(task : Task) : Nil
+      if spelling = task.directive_deprecation_spelling
+        ResultDisplay.emit_module_redirect_deprecation(spelling, task.directive_deprecation_origin)
+      end
     end
 
     # Run one attempt of a task (when: check + param substitution + action
@@ -4640,6 +4655,8 @@ module Krikri
       # #render_notify_post_validate), so its fact deprecation is raised
       # even when the result ends up unchanged or failed.
       render_notify_post_validate(task, host, vars_context, substitutor, cache: loop_item.nil? && loop_index.nil?)
+
+      emit_directive_module_deprecation(task)
 
       begin
         substitute_block_name_chain(task, substitutor)

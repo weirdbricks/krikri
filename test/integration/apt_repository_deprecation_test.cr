@@ -101,4 +101,51 @@ describe "apt_repository deprecation warning" do
     # blocks, which differ per task.
     stderr.scan("Origin: <unknown>").size.must_equal(1)
   end
+
+  it "defers old-style action and local_action module deprecations until execution" do
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - name: skipped old-style action
+            action: apt_repository repo=ppa:certbot/certbot
+            when: false
+          - name: skipped old-style local_action
+            local_action: apt_repository repo=ppa:certbot/certbot
+            when: false
+          - name: fail first
+            ansible.builtin.fail:
+              msg: boom
+          - name: unreached old-style action
+            action: apt_repository repo=ppa:certbot/certbot
+      PLAYBOOK
+
+    stdout.must_include("boom")
+    stderr.wont_include("apt_repository has been deprecated")
+    stderr.wont_include(TRAILER_LINE)
+  end
+
+  it "prints a reached old-style action deprecation with its directive-token Origin" do
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - name: old-style action
+            action: apt_repository state=present
+            ignore_errors: true
+          - name: old-style local_action
+            local_action: apt_repository state=present
+            ignore_errors: true
+      PLAYBOOK
+
+    stdout.must_include("ignoring")
+    stderr.scan(TRAILER_LINE).size.must_equal(1)
+    stderr.scan(/apt_repository has been deprecated/).size.must_equal(2)
+    stderr.must_include("action: apt_repository state=present\n")
+    stderr.must_include("^ column 15")
+    stderr.must_include("local_action: apt_repository state=present\n")
+    stderr.must_include("^ column 21")
+  end
 end
