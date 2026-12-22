@@ -52,6 +52,13 @@ module Krikri
       property? global_locale : Bool
       getter paren_captures : Array(Int32?)
       getter open_groups : Set(Int32)
+      # Group count at the entry of each open look-behind assertion. Python
+      # refuses a backreference to a group DEFINED inside the same
+      # look-behind ("cannot refer to group defined in the same lookbehind
+      # subpattern"), where PCRE2 happily compiles it and matches nothing.
+      # A nested look-behind keeps the outermost floor: a group defined
+      # anywhere inside it is still defined in the same subpattern.
+      getter lookbehind_floors : Array(Int32)
 
       def initialize(pattern : String, multiline_anchors : Bool)
         @chars = pattern.chars
@@ -73,6 +80,7 @@ module Krikri
         @global_locale = false
         @paren_captures = [] of Int32?
         @open_groups = Set(Int32).new
+        @lookbehind_floors = [] of Int32
       end
 
       def append(char : Char)
@@ -157,7 +165,9 @@ module Krikri
         scan_group(ctx)
       when ')'
         ctx.at_start = false
-        ctx.paren_stack.pop?
+        if opened = ctx.paren_stack.pop?
+          ctx.lookbehind_floors.pop? if lookbehind_open?(chars, opened)
+        end
         if capture = ctx.paren_captures.pop?
           ctx.open_groups.delete(capture)
         end
@@ -319,6 +329,13 @@ module Krikri
             j += 1
           end
           stop = j < size ? j + 1 : size
+          if (floor = ctx.lookbehind_floors.last?) && j > i + 3 && j <= size
+            ref = chars[i + 3...j].join
+            if ref.matches?(/\A\d+\z/) && (number = ref.to_i?) && number > floor && number <= ctx.group_count
+              ctx.error = "cannot refer to group defined in the same lookbehind subpattern at position #{stop}"
+              return
+            end
+          end
           while i < stop
             ctx.append(chars[i])
             i += 1
@@ -340,6 +357,12 @@ module Krikri
           ctx.paren_captures << nil
         else
           ctx.paren_captures << nil
+          if lookbehind_open?(chars, i)
+            # A nested assertion keeps the outermost floor: a group defined
+            # anywhere inside that subpattern is still "in the same
+            # lookbehind" to Python (verified against 3.13).
+            ctx.lookbehind_floors << (ctx.lookbehind_floors.last? || ctx.group_count)
+          end
         end
         ctx.append('(')
         ctx.index += 1
@@ -548,6 +571,8 @@ module Krikri
       if ordinal = ctx.named_groups[name]?
         if ctx.open_groups.includes?(ordinal)
           ctx.error = "cannot refer to an open group at position #{name_start}"
+        elsif (floor = ctx.lookbehind_floors.last?) && ordinal > floor
+          ctx.error = "cannot refer to group defined in the same lookbehind subpattern at position #{j + 1}"
         end
       else
         ctx.error = "unknown group name '#{name}' at position #{name_start}"
@@ -651,6 +676,10 @@ module Krikri
       if ctx.open_groups.includes?(group)
         return {digits.size + 1, "cannot refer to an open group at position #{i}", nil}
       end
+      if (floor = ctx.lookbehind_floors.last?) && group > floor
+        return {digits.size + 1,
+                "cannot refer to group defined in the same lookbehind subpattern at position #{i + digits.size + 1}", nil}
+      end
       {digits.size + 1, nil, nil}
     end
 
@@ -753,6 +782,12 @@ module Krikri
         i += 1
       end
       nil
+    end
+
+    # Whether the '(' at *i* opens a look-behind assertion, `(?<=` or `(?<!`.
+    def self.lookbehind_open?(chars : Array(Char), i : Int32) : Bool
+      chars[i]? == '(' && chars[i + 1]? == '?' && chars[i + 2]? == '<' &&
+        (chars[i + 3]? == '=' || chars[i + 3]? == '!')
     end
 
     private def self.skip_class(chars : Array(Char), open : Int32) : Int32

@@ -27,6 +27,28 @@ describe PythonPattern do
     it "rewrites \\uXXXX so the compiled pattern means the same thing to PCRE2" do
       PythonPattern.python_error("\\u0041").must_be_nil
     end
+
+    it "refuses a backreference to a group defined inside the same look-behind, as Python's re does" do
+      # PCRE2 compiles these and matches nothing, so krikri used to report
+      # `ok` where real fails the task. Python 3.13's own messages, pos included.
+      PythonPattern.python_error("(?<=(a)\\1)x").must_equal(
+        "cannot refer to group defined in the same lookbehind subpattern at position 9")
+      # A nested assertion keeps the outer floor.
+      PythonPattern.python_error("(?<=(a)(?<=\\1))x").must_equal(
+        "cannot refer to group defined in the same lookbehind subpattern at position 13")
+      # Named backreferences and conditionals carry their own token end.
+      PythonPattern.python_error("(?<=(?P<n>a)(?P=n))x").must_equal(
+        "cannot refer to group defined in the same lookbehind subpattern at position 18")
+      PythonPattern.python_error("(?<=(a)(?(1)x|y))z").must_equal(
+        "cannot refer to group defined in the same lookbehind subpattern at position 12")
+      # An open group wins over the look-behind rule, and a reference to a
+      # group defined OUTSIDE the assertion stays valid.
+      PythonPattern.python_error("(?<=(\\1))x").must_equal("cannot refer to an open group at position 5")
+      PythonPattern.python_error("(?<=(?:a)\\1)x").must_equal("invalid group reference 1 at position 10")
+      PythonPattern.python_error("(?<=(a))(b)\\1").must_be_nil
+      PythonPattern.python_error("(a)(?<=\\1)x").must_be_nil
+      PythonPattern.python_error("(?!(a)\\1)x").must_be_nil
+    end
   end
 
   describe ".scan" do
