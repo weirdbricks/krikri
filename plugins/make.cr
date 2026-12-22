@@ -3,6 +3,10 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/run_command_failure"
+require "../src/krikri/plugin_helpers/strict_utf8_response"
+require "../src/krikri/python_literal"
+require "../src/krikri/python_repr"
+require "../src/krikri/py_dump"
 
 module Krikri
   # Make plugin - runs targets in a Makefile. Compatible with
@@ -59,12 +63,12 @@ module Krikri
       return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: chdir") unless chdir_param
       chdir = expand_tilde(expand_dollar_vars(chdir_param))
 
-      target = @params["target"]?
+      target = explicit_null_param?("target") ? nil : @params["target"]?
       targets = target_list
 
-      # AnsibleModule's mutually_exclusive check counts non-empty
-      # values, in parameters.py's exact wording.
-      exclusive_count = (target && !target.empty? ? 1 : 0) + (targets && !targets.empty? ? 1 : 0)
+      # AnsibleModule's mutually_exclusive check counts present keys, in
+      # parameters.py's exact wording.
+      exclusive_count = (@params.has_key?("target") ? 1 : 0) + (@params.has_key?("targets") ? 1 : 0)
       if exclusive_count > 1
         return PluginResult.new(changed: false, failed: true, msg: "parameters are mutually exclusive: target|targets")
       end
@@ -83,13 +87,13 @@ module Krikri
       end
 
       jobs_val = jobs_param
-      file = @params["file"]?.try { |value| expand_tilde(expand_dollar_vars(value)) }
+      file = explicit_null_param?("file") ? nil : @params["file"]?.try { |value| expand_tilde(expand_dollar_vars(value)) }
 
       command = [make_bin]
-      if jobs = @params["jobs"]?
-        command << "-j" << jobs
+      if jobs = jobs_val
+        command << "-j" << py_str(jobs)
       end
-      if file
+      unless file.nil?
         command << "-f" << file
       end
 
@@ -100,8 +104,8 @@ module Krikri
       end
 
       params_val : JSON::Any? = nil
-      if params_json = @params["params"]?.presence
-        parsed = JSON.parse(params_json) rescue nil
+      if @params.has_key?("params") && !explicit_null_param?("params")
+        parsed = parse_params_dict(@params["params"])
         unless parsed && parsed.as_h?
           return PluginResult.new(changed: false, failed: true, msg: "params must be a dictionary")
         end
@@ -119,6 +123,12 @@ module Krikri
       end
 
       full_command = command.map { |part| shlex_quote(part) }.join(' ')
+      # run_command expands ~ and $VARS in EVERY argv element before Popen
+      # (default expand_user_and_vars=True), so the executed target/params
+      # resolve while the result's `command` still echoes base_command
+      # unexpanded; a failure's `cmd` reports the expanded argv.
+      exec_args = command.map { |part| expand_tilde(expand_dollar_vars(part)) }
+      exec_full_command = exec_args.map { |part| shlex_quote(part) }.join(' ')
       check_mode = true?(@params["_ansible_check_mode"]?)
       # An explicit `make:` param is used verbatim - real make.py never
       # existence-checks it, so the failure surfaces at run_command's
@@ -135,8 +145,8 @@ module Krikri
       # file or a directory through to the shell, which reported bash's
       # rc 126 and its own message where real fails the spawn with EACCES
       # (issue #2612).
-      if !make_param.nil? && (errno = exec_errno(make_bin, chdir))
-        return PluginHelpers::RunCommandFailure.exec_failure(make_bin, errno, "#{full_command} -q")
+      if !make_param.nil? && (errno = exec_errno(exec_args[0], chdir))
+        return PluginHelpers::RunCommandFailure.exec_failure(exec_args[0], errno, "#{exec_full_command} -q")
       end
 
       # Real run_command(cwd=chdir) normalizes the directory with
@@ -153,7 +163,7 @@ module Krikri
       # (issue #3193).
       run_chdir = Dir.exists?(chdir) ? chdir : nil
 
-      query_result = remote_exec("#{full_command} -q", argv: command + ["-q"], chdir: run_chdir)
+      query_result = remote_exec("#{exec_full_command} -q", argv: exec_args + ["-q"], chdir: run_chdir)
       needs_rebuild = query_result[:exit_code] != 0
 
       # Ansible reports NO msg anywhere - just stdout/stderr (sanitized
@@ -166,17 +176,32 @@ module Krikri
       # after command via the register-time lines augmentation, exactly
       # where Ansible's registered result shows them.
       if check_mode
-        return PluginResult.new(changed: needs_rebuild, failed: false, stdout: sanitize(query_result[:stdout]), stderr: sanitize(query_result[:stderr]), command: full_command,
+        query_stdout = sanitize(query_result[:stdout])
+        query_stderr = sanitize(query_result[:stderr])
+        if refusal = utf8_refusal(query_stdout, query_stderr)
+          return refusal
+        end
+        return PluginResult.new(changed: needs_rebuild, failed: false, stdout: query_stdout, stderr: query_stderr, command: full_command,
           failed_flag: true, target: target, targets: targets, params: params_val, chdir: chdir, file: file, jobs: jobs_val,
           key_order: %w[changed failed stdout stderr target targets params chdir file jobs command])
       end
 
-      return PluginResult.new(changed: false, failed: false, stdout: sanitize(query_result[:stdout]), stderr: sanitize(query_result[:stderr]), command: full_command,
-        failed_flag: true, target: target, targets: targets, params: params_val, chdir: chdir, file: file, jobs: jobs_val,
-        key_order: %w[changed failed stdout stderr target targets params chdir file jobs command]) unless needs_rebuild
+      unless needs_rebuild
+        query_stdout = sanitize(query_result[:stdout])
+        query_stderr = sanitize(query_result[:stderr])
+        if refusal = utf8_refusal(query_stdout, query_stderr)
+          return refusal
+        end
+        return PluginResult.new(changed: false, failed: false, stdout: query_stdout, stderr: query_stderr, command: full_command,
+          failed_flag: true, target: target, targets: targets, params: params_val, chdir: chdir, file: file, jobs: jobs_val,
+          key_order: %w[changed failed stdout stderr target targets params chdir file jobs command])
+      end
 
-      result = remote_exec(full_command, argv: command, chdir: run_chdir)
+      result = remote_exec(exec_full_command, argv: exec_args, chdir: run_chdir)
       unless result[:exit_code] == 0
+        if refusal = utf8_refusal(result[:stdout], result[:stderr])
+          return refusal
+        end
         # Real run_command(check_rc=True) fails with fail_json(cmd=<the
         # shlex-quoted failing command>, rc, stdout, stderr, msg=<stderr
         # rstripped of ALL trailing whitespace - no "make failed:" prefix>).
@@ -194,7 +219,7 @@ module Krikri
         # "gmake:********@gnu.org>").
         return PluginResult.new(changed: false, failed: true,
           msg: PluginHelpers::HeuristicLogSanitize.sanitize(result[:stderr].rstrip),
-          cmd: full_command,
+          cmd: exec_full_command,
           rc: result[:exit_code],
           stdout: result[:stdout],
           stderr: result[:stderr],
@@ -203,19 +228,129 @@ module Krikri
           key_order: ["changed", "cmd", "msg", "rc", "stdout", "stderr", "stdout_lines", "stderr_lines"])
       end
 
-      PluginResult.new(changed: true, failed: false, stdout: sanitize(result[:stdout]), stderr: sanitize(result[:stderr]), command: full_command,
+      final_stdout = sanitize(result[:stdout])
+      final_stderr = sanitize(result[:stderr])
+      if refusal = utf8_refusal(final_stdout, final_stderr)
+        return refusal
+      end
+      PluginResult.new(changed: true, failed: false, stdout: final_stdout, stderr: final_stderr, command: full_command,
         failed_flag: true, target: target, targets: targets, params: params_val, chdir: chdir, file: file, jobs: jobs_val,
         key_order: %w[changed failed stdout stderr target targets params chdir file jobs command])
     end
 
-    private def py_str(value : JSON::Any) : String
-      case value.raw
-      when String  then value.as_s
-      when Bool    then value.as_bool ? "True" : "False"
-      when Int64   then value.as_i64.to_s
-      when Float64 then value.as_f.to_s
-      else              value.to_s
+    private def utf8_refusal(*parts : String) : PluginResult?
+      parts.each do |part|
+        next if part.valid_encoding?
+        if refusal = PluginHelpers::StrictUtf8Response.refusal_result(part.to_slice)
+          return refusal
+        end
       end
+      nil
+    end
+
+    private def py_str(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil                  then "None"
+      when String               then raw
+      when Bool                 then raw ? "True" : "False"
+      when Int64, Int32, UInt64 then raw.to_s
+      when Float64              then PyDump.py_float_str(raw)
+      when Array(JSON::Any)
+        "[" + raw.map { |item| py_repr(item) }.join(", ") + "]"
+      when Hash(String, JSON::Any)
+        "{" + raw.map { |key, item| "#{PythonRepr.string(key)}: #{py_repr(item)}" }.join(", ") + "}"
+      else
+        value.to_s
+      end
+    end
+
+    private def py_repr(value : JSON::Any) : String
+      raw = value.raw
+      raw.is_a?(String) ? PythonRepr.string(raw) : py_str(value)
+    end
+
+    # AnsibleModule's check_type_dict over the wire text of `params`:
+    # a JSON/Python-literal object, or the quote-aware key=value syntax,
+    # coerced to the dict the module body then reads and echoes.
+    private def parse_params_dict(raw : String) : JSON::Any?
+      if raw.strip.starts_with?('{')
+        parsed = JSON.parse(raw) rescue nil
+        return parsed if parsed && parsed.as_h?
+        literal = PythonLiteral.dict_json(raw)
+        return literal if literal && literal.as_h?
+        return nil
+      end
+      return nil unless raw.includes?('=')
+      fields = kv_fields(raw)
+      return nil unless fields.all?(&.includes?('='))
+      result = Hash(String, JSON::Any).new
+      fields.each do |field|
+        key, value = field.split('=', 2)
+        result[key] = JSON::Any.new(value)
+      end
+      JSON::Any.new(result)
+    end
+
+    private def kv_fields(raw : String) : Array(String)
+      fields = [] of String
+      field_buffer = ""
+      in_quote : Char? = nil
+      in_escape = false
+      raw.strip.each_char do |char|
+        if in_escape
+          field_buffer += char
+          in_escape = false
+        elsif char == '\\'
+          in_escape = true
+        elsif in_quote.nil? && (char == '\'' || char == '"')
+          in_quote = char
+        elsif in_quote == char
+          in_quote = nil
+        elsif in_quote.nil? && (char == ',' || char == ' ')
+          fields << field_buffer unless field_buffer.empty?
+          field_buffer = ""
+        else
+          field_buffer += char
+        end
+      end
+      fields << field_buffer unless field_buffer.empty?
+      fields
+    end
+
+    # AnsibleModule's check_type_int over a string: Decimal(value) must
+    # have no fractional part, so "3.0", "02", "+5" and "1e2" all
+    # become the int that both `-j` and the result echo.
+    private def parse_python_int_text(text : String) : Int64?
+      match = /\A([+-]?)([0-9_]*)(?:\.([0-9_]*))?(?:[eE]([+-]?[0-9]+))?\z/.match(text.strip)
+      return nil unless match
+      int_part = match[2].delete('_')
+      frac_part = (match[3]? || "").delete('_')
+      return nil if int_part.empty? && frac_part.empty?
+      digits = (int_part + frac_part).lstrip('0')
+      return 0_i64 if digits.empty?
+      exponent_text = match[4]?
+      exponent = exponent_text ? exponent_text.to_i? : 0
+      return nil unless exponent
+      return nil if exponent.abs > 1000
+      shift = exponent - frac_part.size
+      if shift < 0
+        trim = -shift
+        return nil if digits.size < trim
+        return nil unless digits[digits.size - trim, trim].chars.all?('0')
+        digits = digits[0...digits.size - trim]
+        return 0_i64 if digits.empty?
+      else
+        return nil if digits.size + shift > 19
+        digits += "0" * shift
+      end
+      unsigned = digits.to_u64?
+      return nil unless unsigned
+      negative = match[1]? == "-"
+      if unsigned > Int64::MAX.to_u64
+        return Int64::MIN if negative && unsigned == Int64::MAX.to_u64 + 1
+        return nil
+      end
+      negative ? -unsigned.to_i64 : unsigned.to_i64
     end
 
     # AnsibleModule's list coercion for `targets`: a STRING is split on ','
@@ -253,9 +388,31 @@ module Krikri
 
     # AnsibleModule's int coercion of `jobs` - the result echoes the int the
     # module ran with, not the string the task spelled (issue #2612:
-    # `jobs: 2` registered `"jobs": "2"`).
+    # `jobs: 2` registered `"jobs": "2"`). A native bool is also a Python
+    # int (check_type_int returns it unchanged), so it stays True/False.
     private def jobs_param : JSON::Any?
-      @params["jobs"]?.try { |value| (parsed = value.to_i64?) ? JSON::Any.new(parsed) : JSON::Any.new(value) }
+      return nil unless @params.has_key?("jobs")
+      return nil if explicit_null_param?("jobs")
+      if native = non_string_param("jobs")
+        case raw = native.raw
+        when Bool
+          return native
+        when Int64
+          return native
+        when Int32
+          return JSON::Any.new(raw.to_i64)
+        when Float64
+          if raw == raw.trunc && raw >= Int64::MIN && raw <= Int64::MAX
+            return JSON::Any.new(raw.to_i64)
+          end
+        end
+      end
+      text = @params["jobs"]
+      if parsed = parse_python_int_text(text)
+        JSON::Any.new(parsed)
+      else
+        JSON::Any.new(text)
+      end
     end
 
     # The errno run_command's Popen would die with spawning *exe*, or nil
@@ -299,12 +456,12 @@ module Krikri
     end
 
     # Python shlex.quote: bare only when every char is in
-    # [\w@%+=:,./-] (ASCII), else single-quoted with '"'" escaping.
+    # [\w@%+=:,./-] (ASCII), else single-quoted with '"'"'" escaping.
     private def shlex_quote(value : String) : String
       return "''" if value.empty?
-      return value if value.matches?(/\A[\w@%+=:,.\-\/]+\z/)
+      return value if value.matches?(/\A[A-Za-z0-9_@%+=:,.\-\/]+\z/)
 
-      Shell.single_quote(value)
+      "'" + value.gsub("'", "'\"'\"'") + "'"
     end
   end
 end

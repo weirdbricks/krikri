@@ -1131,6 +1131,12 @@ module Krikri
       if result.as_h?.try(&.["_ansible_action_level"]?.try(&.as_bool?)) == true
         stamp_fact = false
       end
+      # A module response the controller refuses while deserializing
+      # (strict UTF-8 check) never reaches the action's fact stamping in
+      # real, so only the discovery warning rides that failure result.
+      if detail = result.as_h?.try(&.["_ansible_error_detail"]?.try(&.as_s?))
+        stamp_fact = false if detail.starts_with?("Refusing to deserialize an invalid UTF8 string value: ")
+      end
       # Ansible stores a task's facts only on a clean result - its
       # strategy's register_host_variables walk sits in the success
       # branch - so a failed, skipped or unreachable module run must
