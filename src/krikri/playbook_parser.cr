@@ -13362,6 +13362,13 @@ module Krikri
             # task; the recursive converter stringifies sub-keys instead
             # (issue #2673) - the native sub-key types ride the suffix.
             params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value)) + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
+          elsif module_name.in?({"package", "ansible.builtin.package", "ansible.legacy.package"}) &&
+                key.to_s.in?({"name", "pkg"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+            # package's name:/pkg: are forwarded verbatim to the backend
+            # module, where dnf's type:list keeps a native YAML list and
+            # treats a literal "[]" string as one package spec. Keep the
+            # container marked so the plugin can make the same distinction.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name.split('.').last.in?({"dnf", "dnf5", "yum", "dnf_versionlock", "yum_versionlock"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
             # dnf/dnf5/yum's name: is type:list and state: carries
             # choices over the raw value, so a YAML mapping/list there

@@ -133,7 +133,7 @@ module Krikri
         # query the file with `rpm -qp` instead.
         query = local_rpm_file?(pkg) ? "rpm -qp" : "rpm -q"
         result = remote_exec_tolerating_unknown_repo(
-          "#{query} --qf '#{RPM_NEVRA_QUERYFORMAT}' #{quote_package(pkg)}"
+          "#{query} --qf '#{RPM_GLOB_NEVRA_QUERYFORMAT}' #{quote_package(pkg)}"
         )
         out = result[:stdout].strip
         return pkg if result[:exit_code] != 0 || out.empty? || out.includes?("not installed")
@@ -533,7 +533,11 @@ module Krikri
         return rpm_nevra(pkg) if package_installed?(pkg)
         listed = remote_exec("#{pkg_manager_binary} list --available #{quote_package(pkg)}")
         row = parse_dnf_list_output(listed[:stdout]).first?
-        row && row["nevra"].as_s? ? row["nevra"].as_s : pkg
+        row && (nevra = row["nevra"].as_s?) ? dnf_package_str_nevra(nevra) : pkg
+      end
+
+      private def dnf_package_str_nevra(nevra : String) : String
+        nevra.starts_with?("0:") ? nevra.lchop("0:") : nevra
       end
 
       # Batched #candidate_nevra for a whole pending list (check mode):
@@ -555,7 +559,7 @@ module Krikri
             installed_nevras[pkg]? || pkg
           else
             row = available_rows.find { |candidate| candidate["name"].as_s? == pkg.strip }
-            row && (nevra = row["nevra"].as_s?) ? nevra : pkg
+            row && (nevra = row["nevra"].as_s?) ? dnf_package_str_nevra(nevra) : pkg
           end
         end
       end
@@ -585,7 +589,7 @@ module Krikri
       # The check-mode twin of #transaction_result: same keys and order,
       # but the "would have" msg and, crucially, no host mutation.
       private def check_mode_transaction_result(changed : Bool, results : Array(String) = [] of String) : PluginResult
-        return transaction_result(false) unless changed
+        return transaction_result(false, results) unless changed
 
         PluginResult.new(
           changed: true,
@@ -1512,6 +1516,36 @@ module Krikri
         query = list_value.strip
         return nil if query.empty?
 
+        if probe = dnf_list_probe_answer(query)
+          if probe["failed"]?.try(&.as_bool?) == true
+            return list_failure_result(probe["msg"]?.try(&.as_s?) || "")
+          end
+          results = probe["results"]?.try(&.as_a?) || [] of JSON::Any
+          result = list_success_result(results)
+          if warnings = probe["warnings"]?.try(&.as_a?)
+            unless warnings.empty?
+              result.extra["warnings"] = JSON::Any.new(warnings.map { |warning| JSON::Any.new(warning.as_s? || warning.to_s) })
+            end
+          end
+          return result
+        end
+
+        if query.in?("repos", "repositories")
+          repos = remote_exec("#{pkg_manager_binary} -q repolist --enabled")
+          if repos[:exit_code] == 0
+            entries = [] of JSON::Any
+            repos[:stdout].each_line do |line|
+              stripped = line.strip
+              next if stripped.empty? || stripped.starts_with?("repo id") || stripped.starts_with?("Repo-id")
+              next if stripped.starts_with?("repo name") || stripped.starts_with?("Repo-name")
+              repoid = stripped.split(/\s+/).first?
+              next unless repoid
+              entries << JSON::Any.new({"repoid" => JSON::Any.new(repoid), "state" => JSON::Any.new("enabled")})
+            end
+            return list_success_result(entries)
+          end
+        end
+
         result = remote_exec("#{pkg_manager_binary} #{list_args(query)}")
 
         # The magic query words are POSITIONAL subcommands on the dnf4
@@ -1523,6 +1557,10 @@ module Krikri
         if result[:exit_code] != 0 && (flag = list_flag(query))
           retry_result = remote_exec("#{pkg_manager_binary} list #{flag}")
           result = retry_result if retry_result[:exit_code] == 0
+        end
+
+        if result[:exit_code] != 0 && list_no_match_output?(result[:stdout] + "\n" + result[:stderr])
+          return list_success_result([] of JSON::Any)
         end
 
         # ansible's list_items() goes through the same fill_sack() as
@@ -1543,15 +1581,35 @@ module Krikri
         end
 
         results = parse_dnf_list_output(result[:stdout])
+        return list_failure_result("Failed to list packages: #{result[:stderr]}") if result[:exit_code] != 0
+        list_success_result(results)
+      end
 
-        PluginResult.new(
+      private def list_no_match_output?(output : String) : Bool
+        output.downcase.includes?("no matching packages to list")
+      end
+
+      private def list_success_result(results : Array(JSON::Any)) : PluginResult
+        result = PluginResult.new(
           changed: false,
-          failed: result[:exit_code] != 0,
-          msg: result[:exit_code] == 0 ? "" : "Failed to list packages: #{result[:stderr]}",
+          failed: false,
+          msg: "",
           include_empty_msg: true,
           results: results,
-          rc: 0,
           key_order: list_result_key_order
+        )
+        result.extra["rc"] = JSON::Any.new(0_i64) if @dnf5_backend
+        result
+      end
+
+      private def list_failure_result(msg : String) : PluginResult
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: msg,
+          results: [] of String,
+          rc: 1,
+          key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER
         )
       end
 
@@ -1639,24 +1697,25 @@ module Krikri
           version, release = version_field.split("-", 2)
 
           repo = fields[2]?
-          nevra = "#{name}-#{version}-#{release}.#{arch}"
+          repo = "@System" if repo && repo.starts_with?('@')
+          epoch_text = epoch || "0"
+          envra = "#{epoch_text}:#{name}-#{version}-#{release}.#{arch}"
 
-          # Ansible's own per-package dict (dnf.py's _package_dict,
-          # live-verified against ansible-core 2.19.11 on fedora:41):
-          # name, arch, epoch (ALWAYS a string, "0" when unset), release,
-          # version, repo (the literal column value - "@System" for an
-          # installed row, NOT de-@'d), nevra/envra both spelled
-          # name-version-release.arch, and yumstate naming which side of
-          # the query matched the row - there is no "state" key.
+          # Ansible's own per-package dict (dnf.py's _package_dict in
+          # ansible-core 2.21.6): name, arch, epoch (ALWAYS a string, "0"
+          # when unset), release, version, repo ("@System" for an
+          # installed row), envra/nevra both spelled
+          # epoch:name-version-release.arch, and yumstate naming which
+          # side of the query matched the row - there is no "state" key.
           entry = {
             "name"     => JSON::Any.new(name),
             "arch"     => JSON::Any.new(arch),
-            "epoch"    => JSON::Any.new(epoch || "0"),
+            "epoch"    => JSON::Any.new(epoch_text),
             "release"  => JSON::Any.new(release),
             "version"  => JSON::Any.new(version),
             "repo"     => repo ? JSON::Any.new(repo) : JSON::Any.new(nil),
-            "nevra"    => JSON::Any.new(nevra),
-            "envra"    => JSON::Any.new(nevra),
+            "envra"    => JSON::Any.new(envra),
+            "nevra"    => JSON::Any.new(envra),
             "yumstate" => JSON::Any.new(state || "available"),
           }
 
@@ -1669,19 +1728,54 @@ module Krikri
       private def parse_name_param_as_json(trimmed : String) : Array(String)?
         return unless trimmed.starts_with?('[') && trimmed.ends_with?(']')
 
-        # ONLY valid JSON - never a Python-repr repair pass. A value that
-        # merely LOOKS like a container (a literal `name: "['pkg1']"`
-        # string, or a `{% if %}...{% else %}['pkg1']{% endif %}` block's
-        # rendered output) is a plain STRING in ansible-core -
-        # native typing requires the template's whole AST to be one
-        # output node wrapping one expression, so block-tag output is
-        # never re-parsed (live-verified vs ansible-playbook 2.19.11,
-        # see apt.cr's parse_package_names). A whole-value `{{ list_var }}`
-        # container arg arrives as the double-quoted JSON the wire
-        # serialized it to (see substitute_task_params's
-        # whole-single-span comment), which the plain JSON parse above
-        # already handles.
-        Array(String).from_json(trimmed) rescue nil
+        # A native YAML/template list (NON_STRING_PARAM_PREFIX, parser or
+        # whole-span template) is authoritative. A plain STRING that merely
+        # looks like a list - `name: "[]"`, a block-tag rendered "[]" - is
+        # ONE package spec in ansible-core; decoding it read "[]" as an
+        # empty list and no-op'd where real fails "No package [] available."
+        if native = non_string_param("name")
+          return nil unless list = native.as_a?
+          return list.compact_map(&.as_s?)
+        end
+        return nil if trimmed == "[]"
+        begin
+          JSON.parse(trimmed).as_a?.try(&.compact_map(&.as_s?))
+        rescue JSON::ParseException
+          nil
+        end
+      end
+
+      private def strip_probe_filename_entries(results : Array(String), names : Array(String)) : Array(String)
+        file_entries = names.select { |pkg| local_rpm_file?(pkg) }.map { |pkg| "Installed #{pkg.strip}" }
+        return results if file_entries.empty?
+        results.reject { |entry| file_entries.includes?(entry) }
+      end
+
+      # An empty spec the yumdnf listify does not collapse (name: ",") fails
+      # at Ansible's mark-time with " No match for argument" while the
+      # resolvable siblings still depsolve into `results`; the CLI cannot
+      # take the empty argv element, so probe the non-empty half with
+      # --assumeno and replay the marking result from python-dnf.
+      private def empty_name_specs_failure(names : Array(String), options : String) : PluginResult?
+        requested = @requested_names || names
+        return nil unless requested.any?(&.empty?)
+        non_empty = names.reject(&.empty?)
+        probe_output = ""
+        probe_err = ""
+        unless non_empty.empty?
+          pkg_list = non_empty.map { |pkg| quote_package(pkg) }.join(" ")
+          probe = remote_exec_tolerating_unknown_repo("#{pkg_manager_binary} install #{options} --assumeno #{pkg_list}")
+          probe_output = probe[:stdout]
+          probe_err = probe[:stderr]
+        end
+        failures = parse_dnf_install_failures(probe_output, probe_err, requested) ||
+                   requested.select(&.empty?).map { " No match for argument" }
+        results = dnf_transaction_probe_results(requested)
+        failure_result(PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG, failures, 1, results)
+      end
+
+      private def no_enabled_repositories_output?(output : String) : Bool
+        output.includes?("There are no enabled repositories")
       end
 
       # A name containing '://' is a remote RPM: ansible's dnf module
@@ -1711,6 +1805,9 @@ module Krikri
         # readability pre-check reproduces the witnessed shape.
         if rpm_file = names.find { |name| file_spec_missing?(name) }
           return remote_rpm_failure_result(rpm_file.strip)
+        end
+        if empty_failure = empty_name_specs_failure(names, options)
+          return empty_failure
         end
 
         classified = classify_install_packages(names, update_only)
@@ -1749,21 +1846,19 @@ module Krikri
           specs = classified[:already_installed].select { |pkg| classified[:states][pkg]? }
           unless specs.empty?
             # The probe models real's "mark nothing for an installed spec,
-            # resolve the empty goal" flow (issue #1019) - but the goal
-            # filters real configures on the Base (security/bugfix/exclude)
-            # never bite that resolve, because no spec is ever marked.
-            # The CLI probe names the installed specs itself, so dnf DOES
-            # apply them to its named goal and aborts with "Unable to find
-            # a match" for an installed-but-filtered package where real
-            # reports the "Nothing to do" no-op: kpg 000013-multi-dnf-chaos
-            # (security: true beside the installed bash) fatal'd
-            # "No package bash available." here while ansible said ok
-            # (live-verified Rocky 10: `dnf install --security bash` and
-            # `dnf install --exclude=bash bash` on installed bash both
-            # exit 1, the bare install exits 0). The probe therefore runs
-            # without them.
+            # resolve the empty goal" flow (issue #1019) - but exclude is
+            # applied at the sack level (conf.exclude makes the installed
+            # spec invisible, so real raises the exclude-filtering
+            # MarkingError), while security/bugfix advisories are inert on
+            # an unmarked goal. Keep --exclude on the probe, skip only the
+            # advisory filters.
             failure = run_install_batch(specs, "#{build_dnf_options(force_nobest: true, goal_filters: false)} --setopt=tsflags=test", names)[:failure]
             return failure if failure
+          end
+          if update_only
+            if probe_results = dnf_transaction_probe_results_optional(names)
+              return transaction_result(false, strip_probe_filename_entries(probe_results, names))
+            end
           end
           return transaction_result(false)
         end
@@ -1797,9 +1892,23 @@ module Krikri
           # installed-but-outdated name as an empty resolution too (see
           # the pending.empty? branch). That upgrade is still a change.
           return transaction_result(false) if !probe[:pending] && to_update.empty?
-          return check_mode_transaction_result(true, candidate_nevras(pending, classified[:states]).map { |nevra| "Installed: #{nevra}" })
+          probe_results = dnf_transaction_probe_results_optional(names)
+          results = if probe_results && !probe_results.empty?
+                      strip_probe_filename_entries(probe_results, names)
+                    else
+                      candidate_nevras(pending, classified[:states]).map { |nevra| "Installed: #{nevra}" }
+                    end
+          return check_mode_transaction_result(true, results)
         end
 
+        install_probe_results : Array(String)? = nil
+        unless async_mode?
+          outcome = dnf_transaction_probe_outcome_optional(names)
+          install_probe_results = outcome ? outcome[:results] : nil
+          if outcome && !outcome[:changed] && !outcome[:failed_any]
+            return transaction_result(false, strip_probe_filename_entries(outcome[:results], names))
+          end
+        end
         changed = false
         installed = [] of String
         all_output = [] of String
@@ -1838,11 +1947,23 @@ module Krikri
           end
         end
 
+        if changed && install_probe_results.nil? && !async_mode?
+          outcome = dnf_transaction_probe_outcome_optional(names)
+          install_probe_results = outcome ? outcome[:results] : dnf_transaction_probe_results_optional(names)
+        end
         # Ansible's no-op path reports NOTHING about the packages that were
         # already there (msg "Nothing to do", empty results) - the
         # "Already installed: ..." summary this used to build is a
-        # krikri-only shape, dropped to match.
-        transaction_result(changed, installed)
+        # krikri-only shape, dropped to match. Real's results come from the
+        # resolved transaction's own package sets (dependency closure and
+        # CPython set order included), which the marking replay answers.
+        final_results = if pr = install_probe_results
+                          stripped = strip_probe_filename_entries(pr, names)
+                          changed && stripped.empty? ? installed : stripped
+                        else
+                          installed
+                        end
+        transaction_result(changed, final_results)
       end
 
       # The failure shape for a failed install batch - every failure
@@ -1852,6 +1973,14 @@ module Krikri
       # succeed); the check-mode resolution probe reads the same nil as
       # a clean resolution instead (see check_mode_resolve_probe).
       private def install_batch_failure(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), to_install : Array(String), options : String, all_names : Array(String)) : PluginResult?
+        combined = result[:stdout] + "\n" + result[:stderr]
+        if no_enabled_repositories_output?(combined)
+          installed = installed_states(to_install)
+          missing = to_install.reject { |pkg| installed[pkg]? }
+          return nil if missing.empty?
+          return failure_result(PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG,
+            missing.map { |pkg| "No package #{pkg} available." }, result[:exit_code])
+        end
         # Ansible's dnf module reports a partially-unresolvable install
         # batch with its own canned msg ("Failed to install some of the
         # specified packages") and one "No package X available." entry
@@ -2105,11 +2234,13 @@ module Krikri
         if failure = fill_sack_metadata_failure
           return failure
         end
+        requested = @requested_names || names
+        probe_results : Array(String)? = nil
         to_remove = [] of String
         states = installed_states(names.reject { |pkg| package_group?(pkg) })
 
         # Check which packages need to be removed
-        no_match = [] of String
+        handled = Set(String).new
         # The installed packages a glob spec expands to (see
         # rpm_installed_glob_nevras) - real's base.remove() patterns the
         # installed database, so `nmap*` is a removal target even though no
@@ -2119,19 +2250,26 @@ module Krikri
           if package_group?(pkg)
             # For groups, always try to remove (dnf handles if not installed)
             to_remove << pkg
+            handled << pkg
           elsif states[pkg]?
             to_remove << pkg
+            handled << pkg
           elsif rpm_glob_spec?(pkg) && !(matches = rpm_installed_glob_nevras(pkg)).empty?
             to_remove << pkg
+            handled << pkg
             glob_removals[pkg] = matches.sort!
-          elsif transaction_probe_dnf4?
-            # dnf4/yum's absent path calls base.remove() for EVERY spec and
-            # records a MarkingError as a plain "No match for argument:
-            # <spec>" entry before resolve, so an uninstalled name still
-            # lands in `results` (dnf5 does not - see transaction_probe_dnf4?).
-            no_match << "No match for argument: #{pkg}"
           end
         end
+        # dnf4/yum's absent path calls base.remove() for EVERY spec and
+        # records a MarkingError as a plain "No match for argument:
+        # <spec>" entry before resolve, in request order, duplicates kept
+        # (dnf5 does not - see transaction_probe_dnf4?).
+        no_match = if transaction_probe_dnf4?
+                     requested.reject { |pkg| handled.includes?(pkg) }
+                       .map { |pkg| "No match for argument: #{pkg}" }
+                   else
+                     [] of String
+                   end
 
         # Nothing to do - Ansible's no-op shape (msg "Nothing to do", rc 0)
         # still carrying the "No match for argument:" entries the specs
@@ -2141,7 +2279,7 @@ module Krikri
           # transaction when every named package is already absent, so
           # leftover unneeded dependencies make the task `changed`
           # (antmelekhin.docker's cold run on Rocky).
-          return handle_autoremove(no_match) if true?(@params["autoremove"]?) && !check_mode?
+          return handle_autoremove(no_match, requested) if true?(@params["autoremove"]?)
           return transaction_result(false, no_match)
         end
 
@@ -2178,10 +2316,30 @@ module Krikri
         # itself - python-dnf expands a glob the way real's base.remove()
         # does.
         test_names = to_remove.flat_map { |pkg| glob_removals[pkg]? || [pkg] }
-        plan = removal_strands_dependents?(test_names) ? dnf_removal_transaction(to_remove) : nil
+        strands_dependents = removal_strands_dependents?(test_names)
+        needs_removal_probe = strands_dependents || to_remove.size > 1 || to_remove.any? { |pkg| glob_removals.has_key?(pkg) }
+        if needs_removal_probe
+          probe_outcome = dnf_transaction_probe_outcome_optional(requested, "absent")
+          probe_results = probe_outcome ? probe_outcome[:results] : dnf_transaction_probe_results_optional(requested, "absent")
+          if (outcome = probe_outcome) && (depsolve_error = outcome[:depsolve_error])
+            return PluginResult.new(
+              changed: false,
+              failed: true,
+              msg: depsolve_error,
+              results: outcome[:results],
+              rc: 1,
+              key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER
+            )
+          end
+        end
+        plan = strands_dependents ? dnf_removal_transaction(to_remove) : nil
 
         if check_mode?
-          results = no_match + (plan || removals)
+          results = if pr = probe_results
+                      pr.empty? ? no_match + (plan || removals) : pr
+                    else
+                      no_match + (plan || removals)
+                    end
           return check_mode_transaction_result(true, results)
         end
 
@@ -2212,16 +2370,24 @@ module Krikri
         success = result[:exit_code] == 0
 
         if success
+          results = if pr = probe_results
+                      pr.empty? ? no_match + (plan || removals) : pr
+                    else
+                      no_match + (plan || removals)
+                    end
           PluginResult.new(
             changed: true,
             failed: false,
             msg: "",
             include_empty_msg: true,
-            results: no_match + (plan || removals),
+            results: results,
             rc: 0,
             key_order: transaction_key_order
           )
         else
+          if lock_failure = malformed_lock_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code])
+            return lock_failure
+          end
           failure_result(
             "Failed to remove packages",
             error_lines(result),
@@ -2257,6 +2423,9 @@ module Krikri
       end
 
       private def handle_update_staged(names : Array(String), options : String) : PluginResult
+        if empty_failure = empty_name_specs_failure(names, options)
+          return empty_failure
+        end
         to_install = [] of String
         to_update = [] of String
         file_noops = [] of String
@@ -2317,9 +2486,20 @@ module Krikri
               return with_installed_filename_results(transaction_result(false), names) if pending.empty?
             end
           end
-          return with_installed_filename_results(check_mode_transaction_result(true, candidate_nevras(pending, states).map { |nevra| "Installed: #{nevra}" }), names)
+          probe_results = dnf_transaction_probe_results_optional(names)
+          results = if probe_results && !probe_results.empty?
+                      strip_probe_filename_entries(probe_results, names)
+                    else
+                      candidate_nevras(pending, states).map { |nevra| "Installed: #{nevra}" }
+                    end
+          return with_installed_filename_results(check_mode_transaction_result(true, results), names)
         end
 
+        outcome = dnf_transaction_probe_outcome_optional(names)
+        probe_results = outcome ? outcome[:results] : dnf_transaction_probe_results_optional(names)
+        if outcome && !outcome[:changed] && !outcome[:failed_any]
+          return with_installed_filename_results(transaction_result(false, strip_probe_filename_entries(outcome[:results], names)), names)
+        end
         changed = false
         installed = [] of String
         all_output = [] of String
@@ -2355,7 +2535,13 @@ module Krikri
         # `state: latest` on an already-latest host is Ansible's ordinary
         # no-op (results [], msg "Nothing to do") - not a "Packages
         # already at latest version" summary of this engine's own making.
-        with_installed_filename_results(transaction_result(changed, installed), names)
+        final_results = if pr = probe_results
+                          stripped = strip_probe_filename_entries(pr, names)
+                          changed && stripped.empty? ? installed : stripped
+                        else
+                          installed
+                        end
+        with_installed_filename_results(transaction_result(changed, final_results), names)
       end
 
       private def run_install_batch(to_install : Array(String), options : String, all_names : Array(String)) : BatchOutcome
@@ -2365,9 +2551,15 @@ module Krikri
         result = remote_exec_tolerating_unknown_repo(cmd)
 
         if result[:exit_code] != 0
-          failure = install_batch_failure(result, to_install, options, all_names) ||
-                    failure_result("Failed to install packages", error_lines(result), result[:exit_code])
-          return {changed: false, message: nil, output: result[:stdout], failure: failure}
+          failure = install_batch_failure(result, to_install, options, all_names)
+          if failure
+            return {changed: false, message: nil, output: result[:stdout], failure: failure}
+          end
+          if no_enabled_repositories_output?(result[:stdout] + "\n" + result[:stderr])
+            return {changed: false, message: nil, output: result[:stdout], failure: nil}
+          end
+          return {changed: false, message: nil, output: result[:stdout],
+                  failure: failure_result("Failed to install packages", error_lines(result), result[:exit_code])}
         end
 
         # A requested name can be a virtual package already satisfied
@@ -2753,7 +2945,7 @@ module Krikri
       # framing cannot carry.
       private def rpm_nevras(names : Array(String)) : Hash(String, String)
         plain = names.select { |pkg| rpm_probe_batchable?(pkg) && !local_rpm_file?(pkg) }.to_set
-        probes = rpm_spec_probes(plain.to_a, RPM_NEVRA_QUERYFORMAT)
+        probes = rpm_spec_probes(plain.to_a, RPM_GLOB_NEVRA_QUERYFORMAT)
         names.each_with_object({} of String => String) do |pkg, nevras_out|
           if !plain.includes?(pkg)
             nevras_out[pkg] = rpm_nevra(pkg)
@@ -2764,7 +2956,16 @@ module Krikri
         end
       end
 
-      private def handle_autoremove(prefix : Array(String) = [] of String) : PluginResult
+      private def handle_autoremove(prefix : Array(String) = [] of String, names : Array(String)? = nil) : PluginResult
+        probe_results = dnf_transaction_probe_results_optional(names || [] of String, "absent")
+        if check_mode?
+          if failure = fill_sack_metadata_failure
+            return failure
+          end
+          results = probe_results || prefix
+          changed = results.any? { |entry| entry.starts_with?("Removed: ") || entry.starts_with?("Installed: ") }
+          return check_mode_transaction_result(changed, results)
+        end
         options = build_dnf_options
         cmd = "#{pkg_manager_binary} autoremove #{options}"
 
@@ -2773,6 +2974,10 @@ module Krikri
         success = result[:exit_code] == 0
 
         if success
+          if pr = probe_results
+            changed = pr.any? { |entry| entry.starts_with?("Removed: ") || entry.starts_with?("Installed: ") }
+            return transaction_result(changed, pr)
+          end
           changed = result[:stdout].includes?("Removed:")
           # Ansible's autoremove has no prose summary of its own: it goes
           # through the very same transaction result as any other dnf
@@ -2787,6 +2992,9 @@ module Krikri
           if metadata_msg = repo_metadata_failure_msg(result[:stdout] + "\n" + result[:stderr])
             return repo_metadata_failure_result(metadata_msg)
           end
+          if lock_failure = malformed_lock_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code])
+            return lock_failure
+          end
           failure_result("Autoremove failed", error_lines(result), result[:exit_code], prefix)
         end
       end
@@ -2800,6 +3008,15 @@ module Krikri
       end
 
       private def handle_upgrade_all : PluginResult
+        probe_results = dnf_transaction_probe_results_optional(["*"], "latest")
+        if check_mode?
+          if failure = fill_sack_metadata_failure
+            return failure
+          end
+          results = probe_results || [] of String
+          changed = results.any? { |entry| entry.starts_with?("Installed: ") || entry.starts_with?("Removed: ") || entry.starts_with?("Downloaded: ") }
+          return check_mode_transaction_result(changed, results)
+        end
         # ansible's dnf.py resolves `name: '*'` + `state: latest` via a bare
         # base.upgrade_all() on the Python API, whose Base() never reads
         # /etc/dnf/dnf.conf, so conf.best is False whatever `nobest` says
@@ -2815,6 +3032,10 @@ module Krikri
         success = result[:exit_code] == 0
 
         if success
+          if pr = probe_results
+            changed = pr.any? { |entry| entry.starts_with?("Installed: ") || entry.starts_with?("Removed: ") || entry.starts_with?("Downloaded: ") }
+            return transaction_result(changed, pr)
+          end
           changed = result[:stdout].includes?("Upgraded:") ||
                     result[:stdout].includes?("Installed:")
           transaction_result(changed, upgrade_results(result[:stdout]))
@@ -2824,6 +3045,9 @@ module Krikri
           # output - not the canned wrapper below (issue #1031).
           if metadata_msg = repo_metadata_failure_msg(result[:stdout] + "\n" + result[:stderr])
             return repo_metadata_failure_result(metadata_msg)
+          end
+          if lock_failure = malformed_lock_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code])
+            return lock_failure
           end
           # Same blanket-handler wrap as the install/update batches
           # above: cacheonly's download-time cache verification failure is
@@ -2853,7 +3077,7 @@ module Krikri
         @params["nobest"] = true?(best) ? "false" : "true"
       end
 
-      private def build_dnf_options(force_nobest : Bool = false, goal_filters : Bool = true) : String
+      private def build_dnf_options(force_nobest : Bool = false, goal_filters : Bool = true, include_exclude : Bool = true) : String
         options = [] of String
 
         # Always use -y for non-interactive
@@ -2922,30 +3146,20 @@ module Krikri
           options << "--skip-broken"
         end
 
-        # Allow downgrade
-        if true?(@params["allow_downgrade"]?)
-          options << "--allowerasing"
-        end
-
-        # Best/nobest. ansible-core's dnf module exposes only `nobest` in
-        # the shared yumdnf argument spec - there is no `best:` parameter
-        # (one was invented here briefly and had to go, Ansible rejects
-        # it as an unsupported parameter) - and its best handling is
-        # asymmetric: _configure_base only drives conf.best down (an
-        # explicit nobest: true gives `conf.best = 0`), while the
-        # per-package-spec branch forces `conf.best = not self.nobest`
-        # explicitly so a named install/upgrade never runs best-less. So
-        # on these paths an explicit nobest: false means "resolve with
-        # best", which the CLI already spells --best (dnf's own built-in
-        # default when dnf.conf leaves it alone) - kept for the not-given
-        # case too - and nobest: true maps to --nobest. The one dnf.py
-        # goal with no forcing at all, the bare upgrade_all, is pinned
-        # --nobest through force_nobest instead (see handle_upgrade_all
-        # for why no nobest value ever turns that path back to --best).
+        # Best/nobest. ansible-core's embedded dnf script sets
+        # conf.best = not nobest when nobest is given, else conf.best =
+        # best when best is given, else leaves the distro config alone
+        # (--best here is the CLI's built-in default). allow_downgrade is
+        # module logic in _mark_package_install, not a resolver flag, so
+        # it emits no CLI option.
+        nobest_raw = @params["nobest"]?
+        best_raw = @params["best"]?
         if force_nobest
           options << "--nobest"
-        elsif nobest = @params["nobest"]?
-          options << (true?(nobest) ? "--nobest" : "--best")
+        elsif nobest_raw && !nobest_raw.strip.empty?
+          options << (true?(nobest_raw) ? "--nobest" : "--best")
+        elsif best_raw && !best_raw.strip.empty?
+          options << (true?(best_raw) ? "--best" : "--nobest")
         elsif !true?(@params["skip_broken"]?)
           options << "--best"
         end
@@ -2953,11 +3167,7 @@ module Krikri
         # Allow erasing already-installed packages to resolve dependencies
         # (dnf's own --allowerasing transaction flag). Verified in
         # ansible-core's dnf.py: `allowerasing` goes straight into
-        # `base.resolve(allow_erasing=self.allowerasing)`. (NB: the
-        # pre-existing `allow_downgrade:` branch above also emits
-        # --allowerasing - left as found rather than silently re-pointed,
-        # though ansible-core implements allow_downgrade in module
-        # logic, not via this flag.)
+        # `base.resolve(allow_erasing=self.allowerasing)`.
         if true?(@params["allowerasing"]?)
           options << "--allowerasing"
         end
@@ -3007,7 +3217,7 @@ module Krikri
         # no-op probe for the same reason as --security/--bugfix above
         # (an excluded-but-installed spec is unmarked in real, and the
         # CLI probe's own named goal would filter it out instead).
-        if goal_filters
+        if include_exclude
           string_list_param("exclude").each do |pkg|
             options << "--exclude=#{shell_single_quote(pkg)}"
           end
@@ -3017,8 +3227,14 @@ module Krikri
         # (dnf's --installroot; ansible-core sets conf.installroot,
         # dnf.py _configure_base, defaulting to "/"). "/" is dnf's own
         # default, so it isn't emitted.
+        installroot_value : String? = nil
         if installroot = @params["installroot"]?
-          options << "--installroot=#{shell_single_quote(installroot)}" unless installroot.strip.empty? || installroot == "/"
+          unless installroot.strip.empty? || installroot == "/"
+            options << "--installroot=#{shell_single_quote(installroot)}"
+            installroot_value = installroot
+            varsdir = "#{installroot.chomp("/")}/etc/dnf/vars"
+            options << "--setopt=varsdir=#{shell_single_quote(varsdir)}"
+          end
         end
 
         # Install packages as if running a different OS release version
@@ -3026,6 +3242,9 @@ module Krikri
         # conf.substitutions['releasever'], dnf.py _configure_base).
         if releasever = @params["releasever"]?
           options << "--releasever=#{shell_single_quote(releasever)}" unless releasever.strip.empty?
+        elsif installroot_value
+          rv = host_releasever(installroot_value)
+          options << "--releasever=#{shell_single_quote(rv)}" unless rv.empty?
         end
 
         # Disable SSL validation of the repo servers for this transaction

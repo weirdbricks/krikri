@@ -69,6 +69,14 @@ module Krikri
         import dnf.util
 
 
+        _probe_state = {'changed': False, 'failed_any': False}
+
+
+        def _mark_fail(msg):
+            _probe_state['failed_any'] = True
+            return {'failed': True, 'msg': msg}
+
+
         def _is_package_installed(base, package_spec):
             return bool(dnf.subject.Subject(package_spec).get_best_query(sack=base.sack).installed())
 
@@ -109,11 +117,11 @@ module Krikri
                     except dnf.exceptions.MarkingError:
                         msg = 'No package %s available.' % pkg_spec
                         if strict:
-                            return {'failed': True, 'msg': msg}
+                            return _mark_fail(msg)
                     except dnf.exceptions.DepsolveError:
-                        return {'failed': True, 'msg': 'Depsolve Error occurred for package %s.' % pkg_spec}
+                        return _mark_fail('Depsolve Error occurred for package %s.' % pkg_spec)
                     except dnf.exceptions.Error:
-                        return {'failed': True, 'msg': 'Unknown Error occurred for package %s.' % pkg_spec}
+                        return _mark_fail('Unknown Error occurred for package %s.' % pkg_spec)
                 elif _is_newer_version_installed(base, pkg_spec):
                     if allow_downgrade:
                         try:
@@ -121,7 +129,7 @@ module Krikri
                         except dnf.exceptions.MarkingError:
                             msg = 'No package %s available.' % pkg_spec
                             if strict:
-                                return {'failed': True, 'msg': msg}
+                                return _mark_fail(msg)
                 elif _is_package_installed(base, pkg_spec):
                     if upgrade:
                         try:
@@ -134,13 +142,13 @@ module Krikri
                     except dnf.exceptions.MarkingError:
                         msg = 'No package %s available.' % pkg_spec
                         if strict:
-                            return {'failed': True, 'msg': msg}
+                            return _mark_fail(msg)
                     except dnf.exceptions.DepsolveError:
-                        return {'failed': True, 'msg': 'Depsolve Error occurred for package %s.' % pkg_spec}
+                        return _mark_fail('Depsolve Error occurred for package %s.' % pkg_spec)
                     except dnf.exceptions.Error:
-                        return {'failed': True, 'msg': 'Unknown Error occurred for package %s.' % pkg_spec}
+                        return _mark_fail('Unknown Error occurred for package %s.' % pkg_spec)
             except Exception:
-                return {'failed': True, 'msg': 'Unknown Error occurred for package %s.' % pkg_spec}
+                return _mark_fail('Unknown Error occurred for package %s.' % pkg_spec)
             return {'failed': False, 'msg': msg}
 
 
@@ -233,6 +241,7 @@ module Krikri
 
 
         def _transaction_results(base, response_results, has_changes, download_only):
+            _probe_state['changed'] = bool(has_changes)
             results = list(response_results)
             if has_changes:
                 install_action = 'Downloaded' if download_only else 'Installed'
@@ -390,14 +399,18 @@ module Krikri
         _response_results = []
 
         try:
-            print(json.dumps({'results': main(_response_results)}))
-        except Exception as exc:
+            print(json.dumps({'ok': True, 'results': main(_response_results),
+                              'changed': _probe_state['changed'], 'failed_any': _probe_state['failed_any']}))
+        except dnf.exceptions.DepsolveError as exc:
             # Ansible's module raises its failure AFTER marking the request
             # (dnf.py's _ensure raises _DnfScriptError(msg=, failures=,
             # results=response['results']) from its base.resolve() catch),
             # so the entries marked before the raise - "Group <id>
             # installed." for a group in `name:`, issue #2216 - ride the
             # fatal dict's `results`.
+            print(json.dumps({'error': str(exc), 'results': _response_results,
+                              'depsolve_error': 'Depsolve Error occurred: %s' % exc}))
+        except Exception as exc:
             print(json.dumps({'error': str(exc), 'results': _response_results}))
         PYTHON
 
@@ -407,9 +420,27 @@ module Krikri
       # dnf bindings on the target, a goal this port cannot mirror),
       # which keeps the caller's historical results [] shape.
       def dnf_transaction_probe_results(names : Array(String)) : Array(String)
-        return [] of String unless transaction_probe_dnf4?
-        config = dnf_transaction_probe_config(names)
-        run_dnf_transaction_probe(config) || [] of String
+        dnf_transaction_probe_results_optional(names) || [] of String
+      end
+
+      # The same answer with the "no python-dnf / goal not answerable"
+      # case kept distinct (nil), so a caller can fall back to its
+      # CLI-parsed entries instead of silently dropping them. state_override
+      # lets the autoremove / upgrade-all paths ask about their inferred
+      # state before @params carries one.
+      def dnf_transaction_probe_results_optional(names : Array(String), state_override : String? = nil) : Array(String)?
+        return nil unless transaction_probe_dnf4?
+        config = dnf_transaction_probe_config(names, state_override)
+        run_dnf_transaction_probe(config)
+      end
+
+      # The success-path outcome: results plus whether the replay resolved
+      # a real transaction or marked any requested spec unresolvable - nil
+      # when the probe could not answer (so the caller runs the CLI).
+      def dnf_transaction_probe_outcome_optional(names : Array(String), state_override : String? = nil) : NamedTuple(changed: Bool, failed_any: Bool, results: Array(String), depsolve_error: String?)?
+        return nil unless transaction_probe_dnf4?
+        config = dnf_transaction_probe_config(names, state_override)
+        run_dnf_transaction_probe_outcome(config)
       end
 
       # A depsolve failure's `results` are only the entries the module had
@@ -516,10 +547,10 @@ module Krikri
       # The module's own request/options as the embedded script sees
       # them - state defaults to "installed" exactly like dnf.py's run()
       # does when the task omits it.
-      private def dnf_transaction_probe_config(names : Array(String)) : Hash(String, JSON::Any)
+      private def dnf_transaction_probe_config(names : Array(String), state_override : String? = nil) : Hash(String, JSON::Any)
         config = {
           "names"             => JSON::Any.new(names.map { |name| JSON::Any.new(name) }),
-          "state"             => JSON::Any.new(@params["state"]? || "installed"),
+          "state"             => JSON::Any.new(state_override || @params["state"]? || "installed"),
           "update_only"       => JSON::Any.new(true?(@params["update_only"]?)),
           "allow_downgrade"   => JSON::Any.new(true?(@params["allow_downgrade"]?)),
           "download_only"     => JSON::Any.new(true?(@params["download_only"]?)),
@@ -571,6 +602,266 @@ module Krikri
         raw = @params[key]?
         return JSON::Any.new(nil) unless raw
         JSON::Any.new(true?(raw))
+      end
+
+      # The `list:` query twin of PROBE_PROGRAM: ansible's dnf module
+      # builds its list results from python-dnf's own sack queries (order,
+      # installed+available rows, epoch-prefixed envra/nevra, repo ids and
+      # yumstate), which no dnf CLI listing reproduces byte for byte.
+      # Mirrors _embed/dnf.py's list_items/_setup_base/_package_to_dict
+      # against the same request config.
+      LIST_PROBE_PROGRAM = <<-PYTHON
+        import json
+
+        import dnf
+        import dnf.const
+        import dnf.exceptions
+        import dnf.package
+        import dnf.subject
+        import dnf.util
+
+
+        def _configure_base(base, cfg):
+            warnings = []
+            conf = base.conf
+            conf_file = cfg.get('conf_file')
+            if conf_file:
+                conf.config_file_path = conf_file
+            conf.read()
+            conf.debuglevel = 0
+            disable_gpg_check = cfg.get('disable_gpg_check', False)
+            conf.gpgcheck = not disable_gpg_check
+            conf.localpkg_gpgcheck = not disable_gpg_check
+            conf.assumeyes = True
+            conf.sslverify = cfg.get('sslverify', True)
+            installroot = cfg.get('installroot', '/')
+            conf.installroot = installroot
+            conf.substitutions.update_from_etc(installroot)
+            if cfg.get('exclude'):
+                excludes = list(conf.exclude)
+                excludes.extend(cfg['exclude'])
+                conf.exclude = excludes
+            if cfg.get('disable_excludes'):
+                disable_excludes = list(conf.disable_excludes)
+                if cfg['disable_excludes'] not in disable_excludes:
+                    disable_excludes.append(cfg['disable_excludes'])
+                    conf.disable_excludes = disable_excludes
+            if cfg.get('releasever') is not None:
+                conf.substitutions['releasever'] = cfg['releasever']
+            if conf.substitutions.get('releasever') is None:
+                warnings.append('Unable to detect release version (use "releasever" option to specify release version)')
+                conf.substitutions['releasever'] = ''
+            for opt in ('cachedir', 'logdir', 'persistdir'):
+                conf.prepend_installroot(opt)
+            if cfg.get('skip_broken'):
+                conf.strict = 0
+            if cfg.get('nobest') is not None:
+                conf.best = not cfg['nobest']
+            elif cfg.get('best') is not None:
+                conf.best = cfg['best']
+            if cfg.get('download_only'):
+                conf.downloadonly = True
+                if cfg.get('download_dir'):
+                    conf.destdir = cfg['download_dir']
+            if cfg.get('cacheonly'):
+                conf.cacheonly = True
+            conf.clean_requirements_on_remove = cfg.get('autoremove', False)
+            conf.install_weak_deps = cfg.get('install_weak_deps', True)
+            return warnings
+
+
+        def _package_to_dict(package):
+            result = {
+                'name': package.name,
+                'arch': package.arch,
+                'epoch': '%s' % package.epoch,
+                'release': package.release,
+                'version': package.version,
+                'repo': package.repoid,
+            }
+            result['envra'] = '%s:%s-%s-%s.%s' % (package.epoch, package.name, package.version, package.release, package.arch)
+            result['nevra'] = result['envra']
+            if package.installtime == 0:
+                result['yumstate'] = 'available'
+            else:
+                result['yumstate'] = 'installed'
+            return result
+
+
+        def main():
+            base = None
+            try:
+                base = dnf.Base()
+                warnings = _configure_base(base, cfg)
+                base.setup_loggers()
+                base.init_plugins(set(cfg.get('disable_plugin', [])), set(cfg.get('enable_plugin', [])))
+                base.pre_configure_plugins()
+                base.read_all_repos()
+                for repo_pattern in cfg.get('disablerepo', []):
+                    if repo_pattern:
+                        for repo in base.repos.get_matching(repo_pattern):
+                            repo.disable()
+                for repo_pattern in cfg.get('enablerepo', []):
+                    if repo_pattern:
+                        for repo in base.repos.get_matching(repo_pattern):
+                            repo.enable()
+                if cfg.get('disable_gpg_check'):
+                    for repo in base.repos.iter_enabled():
+                        repo.gpgcheck = False
+                        repo.repo_gpgcheck = False
+                base.configure_plugins()
+                if cfg.get('update_cache'):
+                    base.update_cache()
+                base.fill_sack(load_system_repo='auto')
+                if cfg.get('bugfix') or cfg.get('security'):
+                    add_security_filters = getattr(base, 'add_security_filters', None)
+                    if callable(add_security_filters):
+                        filters = {}
+                        if cfg.get('bugfix'):
+                            filters.setdefault('types', []).append('bugfix')
+                        if cfg.get('security'):
+                            filters.setdefault('types', []).append('security')
+                        if filters:
+                            add_security_filters('eq', **filters)
+                    else:
+                        filters = []
+                        if cfg.get('bugfix'):
+                            filters.append(base.sack.query().upgrades().filter(advisory_type__eq='bugfix'))
+                        if cfg.get('security'):
+                            filters.append(base.sack.query().upgrades().filter(advisory_type__eq='security'))
+                        if filters:
+                            base._update_security_filters = filters
+                command = cfg.get('list_command')
+                if command == 'updates':
+                    command = 'upgrades'
+                if command == 'installed':
+                    results = list(base.sack.query().installed())
+                elif command == 'upgrades':
+                    results = list(base.sack.query().upgrades())
+                elif command == 'available':
+                    results = list(base.sack.query().available())
+                elif command in ['repos', 'repositories']:
+                    results = [{'repoid': repo.id, 'state': 'enabled'} for repo in base.repos.iter_enabled()]
+                else:
+                    results = list(dnf.subject.Subject(command).get_best_query(base.sack))
+                out = []
+                for package in results:
+                    if isinstance(package, dnf.package.Package):
+                        out.append(_package_to_dict(package))
+                    else:
+                        out.append(package)
+                return {'results': out, 'warnings': warnings}
+            except Exception as e:
+                return {'results': [], 'warnings': [], 'failed': True, 'msg': '%s' % e}
+            finally:
+                if base:
+                    base.close()
+
+        print(json.dumps(main()))
+        PYTHON
+
+      # The list answer as the probe emitted it (JSON object with results/
+      # warnings, or failed/msg), nil when no interpreter can import dnf.
+      def dnf_list_probe_answer(query : String) : JSON::Any?
+        return nil unless transaction_probe_dnf4?
+        config = dnf_transaction_probe_config([] of String)
+        config["list_command"] = JSON::Any.new(query)
+        payload = Base64.strict_encode(config.to_json)
+        program = "import base64,json\ncfg=json.loads(base64.b64decode('#{payload}').decode())\n" + LIST_PROBE_PROGRAM
+        wrapped = "import base64;exec(base64.b64decode(\"#{Base64.strict_encode(program)}\"))"
+        PROBE_INTERPRETERS.each do |interpreter|
+          result = remote_exec("#{interpreter} -c '#{wrapped}'")
+          parsed = parse_probe_json_object(result[:stdout])
+          return parsed if parsed
+        end
+        nil
+      end
+
+      # _configure_base's two pre-flight checks (ansible-core 2.21's
+      # embedded dnf script): an unreadable conf_file and a missing
+      # installroot both fail before any repo/sack work, with the
+      # script's own msg and the empty-failures fail_json shape.
+      # dnf.Base() seeds substitutions from the controller's own
+      # os-release before _configure_base applies installroot, so an
+      # installroot without its own os-release still resolves $releasever
+      # from the host; the CLI derives it from --installroot instead and
+      # leaves $releasever literal. Pass the host's major version to match.
+      private def host_releasever(installroot : String? = nil) : String
+        root_os = installroot && !installroot.empty? && installroot != "/" ? "#{installroot.chomp("/")}/etc/os-release" : nil
+        script = String.build do |io|
+          io << "rv=\"\"; "
+          if path = root_os
+            q = shell_single_quote(path)
+            io << "if [ -r " << q << " ]; then . " << q << " 2>/dev/null; rv=\"${VERSION_ID%%.*}\"; fi; "
+          end
+          io << "if [ -z \"$rv\" ]; then . /etc/os-release 2>/dev/null; rv=\"${VERSION_ID%%.*}\"; fi; "
+          io << "if [ -z \"$rv\" ]; then rv=$(rpm -E %{rhel} 2>/dev/null); fi; printf '%s' \"$rv\""
+        end
+        remote_exec(script)[:stdout].strip
+      end
+
+      private def dnf_config_precheck_failure : PluginResult?
+        if conf_file = @params["conf_file"]?
+          unless conf_file.empty?
+            if remote_exec("test -r #{shell_single_quote(conf_file)}")[:exit_code] != 0
+              return PluginResult.new(
+                changed: false, failed: true,
+                msg: "cannot read configuration file: #{conf_file}",
+                results: [] of String, rc: 1,
+                key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER
+              )
+            end
+          end
+        end
+        if installroot = @params["installroot"]?
+          if remote_exec("test -d #{shell_single_quote(installroot)}")[:exit_code] != 0
+            return PluginResult.new(
+              changed: false, failed: true,
+              msg: "Installroot #{installroot} must be a directory",
+              results: [] of String, rc: 1,
+              key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER
+            )
+          end
+        end
+        nil
+      end
+
+      private def parse_probe_json_object(stdout : String) : JSON::Any?
+        line = stdout.strip.lines.last?
+        return nil unless line
+        parsed = JSON.parse(line)
+        parsed.as_h? ? parsed : nil
+      rescue JSON::ParseException
+        nil
+      end
+
+      private def run_dnf_transaction_probe_outcome(config : Hash(String, JSON::Any)) : NamedTuple(changed: Bool, failed_any: Bool, results: Array(String), depsolve_error: String?)?
+        payload = Base64.strict_encode(config.to_json)
+        program = "import base64,json\ncfg=json.loads(base64.b64decode('#{payload}').decode())\n" + PROBE_PROGRAM
+        wrapped = "import base64;exec(base64.b64decode(\"#{Base64.strict_encode(program)}\"))"
+        PROBE_INTERPRETERS.each do |interpreter|
+          result = remote_exec("#{interpreter} -c '#{wrapped}'")
+          parsed = parse_probe_outcome(result[:stdout])
+          return parsed if parsed
+        end
+        nil
+      end
+
+      private def parse_probe_outcome(stdout : String) : NamedTuple(changed: Bool, failed_any: Bool, results: Array(String), depsolve_error: String?)?
+        parsed = JSON.parse(stdout.strip.lines.last? || "")
+        raw = parsed.as_h? || return nil
+        if depsolve_error = raw["depsolve_error"]?.try(&.as_s?)
+          results = raw["results"]?.try(&.as_a?) || return nil
+          return {changed: false, failed_any: true, results: results.map(&.as_s), depsolve_error: depsolve_error}
+        end
+        return nil unless raw["ok"]?.try(&.as_bool?) == true
+        results = raw["results"]?.try(&.as_a?) || return nil
+        {changed:        raw["changed"]?.try(&.as_bool?) || false,
+         failed_any:     raw["failed_any"]?.try(&.as_bool?) || false,
+         results:        results.map(&.as_s),
+         depsolve_error: nil}
+      rescue JSON::ParseException
+        nil
       end
 
       # A probe that ran prints exactly one JSON object: {"results": [...]}

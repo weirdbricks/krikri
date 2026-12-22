@@ -65,6 +65,7 @@ describe "looped package name rendered as the string '[]'" do
               name: "[]"
               use: dnf
               state: present
+            ignore_errors: true
           - name: block-rendered string item
             package:
               name: "{{ item }}"
@@ -81,15 +82,14 @@ describe "looped package name rendered as the string '[]'" do
       env: {"PATH" => "#{shim_dir}:#{ENV["PATH"]}", "KRIKRI_DNF_PROBE" => "present"})
     text = output.to_s
 
-    # ansible (live, round 29880205) reports the string item through the
-    # backend's own failure shape; both unmarked shapes (the real empty
-    # LIST var and the plain bracket LITERAL, no templating involved) are
-    # the ok no-ops.
+    # ansible (live, round 29880205) reports a literal bracket STRING and
+    # the string item through the backend's own failure shape; only the
+    # native empty-LIST var is the ok no-op.
     status.success?.must_equal(false, text)
     text.includes?("failed: [localhost] (item=[])").must_equal(true, text)
     text.includes?("\"msg\": \"Failed to install some of the specified packages\"").must_equal(true, text)
     text.includes?("\"failures\": [\"No package [] available.\"]").must_equal(true, text)
-    text.scan("ok: [localhost]").size.must_equal(2)
+    text.scan("ok: [localhost]").size.must_equal(1)
 
     # The literal str reached dnf as its own argv element.
     commands = File.exists?(invoked_log) ? File.read(invoked_log) : ""

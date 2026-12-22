@@ -69,14 +69,28 @@ describe "package: a templated STRING '[]' name vs a real empty list" do
     end
   end
 
-  it "still no-ops the unmarked wire text '[]' as an empty list" do
+  it "no-ops the marked native empty list" do
     with_fake_dnf_backend do |shim_dir, _invoked_log|
+      result = PluginSpecHelper.run("package",
+        {"name" => Krikri::NON_STRING_PARAM_PREFIX + "[]", "state" => "present", "use" => "dnf"},
+        env: {"PATH" => "#{shim_dir}:#{ENV["PATH"]}"})
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Nothing to do")
+    end
+  end
+
+  it "sends an unmarked literal '[]' string to dnf and fails like ansible" do
+    with_fake_dnf_backend do |shim_dir, invoked_log|
       result = PluginSpecHelper.run("package",
         {"name" => "[]", "state" => "present", "use" => "dnf"},
         env: {"PATH" => "#{shim_dir}:#{ENV["PATH"]}"})
-      result["failed"]?.must_be_nil
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Nothing to do")
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      result["failures"].as_a.map(&.as_s).must_equal(["No package [] available."])
+      result["rc"].as_i.must_equal(1)
+      commands = File.exists?(invoked_log) ? File.read(invoked_log) : ""
+      commands.includes?("\n[]\n").must_equal(true, commands)
     end
   end
 end

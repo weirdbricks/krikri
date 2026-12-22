@@ -195,14 +195,17 @@ describe "dnf plugin - parameter coverage (CLI-invocation shape)" do
   # dnf.py _configure_base: `conf.config_file_path = conf_file` (after an
   # os.access readability check) - dnf's -c/--config.
   it "passes conf_file through as --config (single-quoted)" do
+    conf = PluginSpecHelper.tmp_path("other.conf")
+    Dir.mkdir_p(File.dirname(conf))
+    File.write(conf, "[main]\n")
     with_recording_pkg_managers do |log|
       result = PluginSpecHelper.run("dnf", {
         "name"      => "fake-pkg",
         "state"     => "present",
-        "conf_file" => "/etc/dnf/other.conf",
+        "conf_file" => conf,
       }, vars: {"ansible_pkg_mgr" => "dnf"})
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-      recorded_install_command(log).must_equal("install #{BASELINE_OPTIONS} --config=/etc/dnf/other.conf fake-pkg")
+      recorded_install_command(log).must_equal("install #{BASELINE_OPTIONS} --config=#{conf} fake-pkg")
     end
   end
 
@@ -321,15 +324,21 @@ describe "dnf plugin - parameter coverage (CLI-invocation shape)" do
   # dnf.py _configure_base: `conf.installroot = installroot` - dnf's
   # --installroot. "/" is dnf's own default, so it isn't emitted.
   it "passes installroot through as --installroot and omits the default /" do
+    root = PluginSpecHelper.tmp_path("sysimage")
+    Dir.mkdir_p(root)
+    os_release = File.read("/etc/os-release")
+    version_match = os_release.match(/(?m)^VERSION_ID="([^"]+)"/)
+    raise "no VERSION_ID in /etc/os-release" unless version_match
+    releasever = version_match[1].split('.').first
     with_recording_pkg_managers do |log|
       result = PluginSpecHelper.run("dnf", {
         "name"        => "fake-pkg",
         "state"       => "present",
-        "installroot" => "/mnt/sysimage",
+        "installroot" => root,
       }, vars: {"ansible_pkg_mgr" => "dnf"})
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       recorded_install_command(log).must_equal(
-        "install #{BASELINE_OPTIONS} --installroot=/mnt/sysimage fake-pkg")
+        "install #{BASELINE_OPTIONS} --installroot=#{root} --setopt=varsdir=#{root}/etc/dnf/vars --releasever=#{releasever} fake-pkg")
 
       result2 = PluginSpecHelper.run("dnf", {
         "name"        => "fake-pkg",
@@ -681,7 +690,7 @@ describe "dnf plugin - no-op resolution probe vs goal filters (issue 1115)" do
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["msg"].as_s.must_equal("Nothing to do")
       File.read_lines(log).last.must_equal(
-        "install -y --setopt=localpkg_gpgcheck=1 --nobest --setopt=tsflags=test bash")
+        "install -y --setopt=localpkg_gpgcheck=1 --nobest --exclude=bash --setopt=tsflags=test bash")
     end
   end
 end

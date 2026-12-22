@@ -212,6 +212,12 @@ module Krikri
         return gate
       end
 
+      unless @dnf5_backend
+        if preflight = dnf_config_precheck_failure
+          return preflight
+        end
+      end
+
       if list_result = list_query_result
         return list_result
       end
