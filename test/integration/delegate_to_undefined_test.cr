@@ -267,4 +267,42 @@ describe "undefined delegate_to: variable" do
     output.must_match(/<<< caused by >>>\n\n'nosuch_var' is undefined\nOrigin: \S*delegate-undefined\S*\.yml:5:26\n/)
     output.must_include(%(delegated_host_name: "{{ nosuch_var }}"))
   end
+
+  # Issue #3182 (jumperfly.ssl_cert): a delegate_to: that reaches a dict
+  # attribute miss through a role default points the cause Origin at that
+  # default's value, not at the delegate_to: line (live-verified vs
+  # ansible-core 2.21.6 under --check).
+  it "points the cause Origin at the defining role default on a dict attribute miss" do
+    src_dir = PluginSpecHelper.tmp_path("delegate-attr-miss", "role")
+    Dir.mkdir_p(File.join(src_dir, "roles", "testrole", "defaults"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "testrole", "tasks"))
+    defaults = File.join(src_dir, "roles", "testrole", "defaults", "main.yml")
+    File.write(defaults, <<-YAML)
+      # Configuration for delegate CA
+      ssl_cert_ca_delegate: "{{ groups['ca_nodes'][0] }}"
+      YAML
+    File.write(File.join(src_dir, "roles", "testrole", "tasks", "main.yml"), <<-YAML)
+      - name: Read intermediate certificate chain on ca delegate host
+        delegate_to: "{{ ssl_cert_ca_delegate }}"
+        ansible.builtin.slurp:
+          src: /etc/pki/ansible-ssl-certs/intermediate.pem
+      YAML
+    playbook = File.join(src_dir, "playbook.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - testrole
+      YAML
+
+    stdout = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: stdout, error: Process::Redirect::Inherit)
+    text = stdout.to_s
+
+    text.must_include("object of type 'dict' has no attribute 'ca_nodes'")
+    text.must_include("<<< caused by >>>")
+    text.must_include("object of type 'dict' has no attribute 'ca_nodes'\nOrigin: #{File.expand_path(defaults)}:2:23")
+    text.must_include(%(ssl_cert_ca_delegate: "{{ groups['ca_nodes'][0] }}"))
+  end
 end

@@ -1,0 +1,8 @@
+# jumperfly.ssl_cert tasks/ca-delegate.yml's failing inner task, verbatim
+# (the outer block only guards it with a when: on a fact the role's earlier
+# read tasks set, which is what --check does too).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - jumperfly.ssl_cert

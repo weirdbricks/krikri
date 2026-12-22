@@ -11101,14 +11101,17 @@ module Krikri
     # delegate_to: templating failure (live-verified vs 2.19.11, issue
     # #661, wittdennis.kubernetes_node_uncordon): "Task failed." plus the
     # task name's Origin, then the raw inner message again with its
-    # caused-by Origin at the delegate_to: VALUE token - real templates
-    # delegate_to: before when:, so the block appears even behind
-    # `when: false`. The cause stanza pins the caret at the value's first
-    # '{' (the quoted template's own opening brace, not the quote). The
-    # caller marks the failed result (_ansible_loop_error_emitted) so
-    # ResultDisplay does not print a second, differently-shaped block,
-    # and the same dedup set as the loop chain applies.
-    private def emit_delegate_error_chain(task : Task, msg : String) : Nil
+    # caused-by Origin at the defining var's value when the delegate_to:
+    # template reaches a var whose own value fails (undefined name or
+    # dict attribute miss, issue #3182), else the delegate_to: VALUE token
+    # - real templates delegate_to: before when:, so the block appears
+    # even behind `when: false`. The cause stanza pins the caret at the
+    # value's first '{' (the quoted template's own opening brace, not the
+    # quote). The caller marks the failed result
+    # (_ansible_loop_error_emitted) so ResultDisplay does not print a
+    # second, differently-shaped block, and the same dedup set as the
+    # loop chain applies.
+    private def emit_delegate_error_chain(task : Task, msg : String, host : Host? = nil) : Nil
       inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
@@ -11133,11 +11136,14 @@ module Krikri
       # defining var to find, so the cause stays on the delegate_to:
       # value token itself, as for every other inner message.
       if m = inner.to_s.match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
-        if origin = undef_chain_var_origin(task, m[1], reachable_from: task.delegate_to.to_s)
+        if origin = undef_chain_var_origin(task, m[1], reachable_from: task.delegate_to.to_s, host: host)
           cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
         elsif task.delegate_to && (pos = locate_delegate_to_line(lines, name_idx, task.delegate_to.to_s))
           cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
         end
+      elsif inner.to_s.matches?(/\A(object of type '[^']+'|'#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object') has no attribute .+\z/) &&
+            (origin = value_failure_var_origin(task, inner.to_s, reachable_from: task.delegate_to.to_s, first_leaf: true, host: host))
+        cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
       elsif task.delegate_to && (pos = locate_delegate_to_line(lines, name_idx, task.delegate_to.to_s))
         cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
       end
