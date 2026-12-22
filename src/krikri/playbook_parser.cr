@@ -207,6 +207,15 @@ module Krikri
     # task-level Origin at the task's name line. nil without a source
     # map (the stanza is then omitted, never mislabeled).
     property unresolvable_directive_origin : {String, Int32, Int32}?
+    # A static legacy action:/local_action: directive whose module name is
+    # deprecated in ansible-core's own tables: real resolves that module
+    # lazily per host at run time, so the console [DEPRECATION WARNING] must
+    # wait for execution (an unreached or when:-skipped task prints none) and
+    # carries the directive's module-name token as its Origin (issue #3195).
+    # These hold the as-written spelling and the pre-rendered Origin block
+    # for the executor's run-time emission.
+    property directive_deprecation_spelling : String?
+    property directive_deprecation_origin : String?
     property params : Hash(String, String)
     # The YAML-typed counterpart of #params, for the external-plugin
     # protocol's typed `args` copy (issue #1758). `params` is a
@@ -7390,6 +7399,8 @@ module Krikri
       # mysql_db [DEPRECATION WARNING] before that task's [ERROR] while a
       # list-end hook lost every warning that preceded the aborting task
       # (issue #863).
+      directive_deprecation_spelling : String? = nil
+      directive_deprecation_origin : String? = nil
       if module_name
         # Every load-time deprecation carries an Origin block: real renders
         # it from the YAML tag on the module-name string, so a spelling
@@ -7444,25 +7455,43 @@ module Krikri
             nil
           elsif excerpt = positionless_excerpt
             "Origin: <unknown>\n\n#{excerpt}"
-          elsif deprecation_pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{module_name}"))
-            line = deprecation_pos[0]
-            if line > 0 && source_file && File.file?(source_file)
-              # The source map records the map value's (nested) position,
-              # but the Origin points at the module KEY's own line. Scan
-              # upward from the value for the key when they differ.
-              lines = File.read_lines(source_file)
-              key_line = line
-              (0...line).each do |i|
-                key_line = i + 1 if lines[i]?.try(&.includes?("#{module_name}:"))
+          else
+            deprecation_pos =
+              if action_directive_form
+                mapping_module_origin
+              else
+                source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{module_name}"))
               end
-              src_line = lines[key_line - 1]?
-              if src_line && (key_idx = src_line.index("#{module_name}:"))
-                deprecation_pos = {key_line, key_idx + 1}
+            if deprecation_pos
+              line = deprecation_pos[0]
+              if !action_directive_form && line > 0 && source_file && File.file?(source_file)
+                # The source map records the map value's (nested) position,
+                # but the Origin points at the module KEY's own line. Scan
+                # upward from the value for the key when they differ.
+                lines = File.read_lines(source_file)
+                key_line = line
+                (0...line).each do |i|
+                  key_line = i + 1 if lines[i]?.try(&.includes?("#{module_name}:"))
+                end
+                src_line = lines[key_line - 1]?
+                if src_line && (key_idx = src_line.index("#{module_name}:"))
+                  deprecation_pos = {key_line, key_idx + 1}
+                end
               end
+              deprecation_origin_block(source_file, source_map, deprecation_pos)
             end
-            deprecation_origin_block(source_file, source_map, deprecation_pos)
           end
-        ResultDisplay.emit_module_redirect_deprecation(module_name, deprecation_origin) if deprecated
+        if deprecated && action_directive_form && !templated_action_string
+          # Real resolves a legacy action:/local_action: module lazily per
+          # host at execution (Task._post_validate_args), so an unreached or
+          # when:-skipped task prints nothing and a reached one prints the
+          # warning under its own TASK banner with an Origin at the
+          # directive's module-name token (issue #3195).
+          directive_deprecation_spelling = module_name
+          directive_deprecation_origin = deprecation_origin
+        elsif deprecated
+          ResultDisplay.emit_module_redirect_deprecation(module_name, deprecation_origin)
+        end
       end
 
       # A `static:` beside a NON-include action is ansible-core's own
@@ -7816,6 +7845,8 @@ module Krikri
 
       task = Task.new(name || as_written_module_name, module_name)
       task.action_name = as_written_module_name
+      task.directive_deprecation_spelling = directive_deprecation_spelling
+      task.directive_deprecation_origin = directive_deprecation_origin
       task.collection_scope = task_collections
       task.has_explicit_name = !name.nil?
       if templated_action_string

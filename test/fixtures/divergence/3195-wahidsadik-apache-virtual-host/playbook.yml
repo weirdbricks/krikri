@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - debug: msg="website = {{website}}"
+    - name: Add PPA for letsencrypt
+      action: apt_repository repo=ppa:certbot/certbot
+      become: true
+      when: letsencrypt_tls

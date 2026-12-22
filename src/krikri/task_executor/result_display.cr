@@ -1597,12 +1597,9 @@ module Krikri
         # (the bare mysql_db spelling, issue #973; the ansible.legacy.
         # apt_repository block).
         if origin
-          claim_dedupe(@@deprecation_texts, "#{text}\n#{origin}") do
-            emit_deprecation_hint
-            STDERR.puts "[DEPRECATION WARNING]: #{text}".colorize(:light_magenta)
-            STDERR.puts origin.colorize(:light_magenta)
-            STDERR.puts
-          end
+          warning = "[DEPRECATION WARNING]: #{text}".colorize(:light_magenta).to_s
+          origin_line = origin.colorize(:light_magenta).to_s
+          emit_or_defer_deprecation(@@deprecation_texts, "#{text}\n#{origin}", [warning, origin_line, ""])
         else
           emit_core_deprecation(text)
         end
