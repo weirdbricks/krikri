@@ -182,6 +182,11 @@ describe "unarchive plugin: hostile-archive (zip-slip class) containment" do
     # member "/spec/tmp/unarchive-zip-slip/slip-canary" -> dest/<same path
     # minus leading '/'>, NOT the canary itself
     result["changed"].as_bool.must_equal(true)
+    # real's top_folders attribute pass chmods dest/tmp to the requested
+    # 0644 (not searchable); restore the search bit to inspect the member.
+    tmp_dir = File.join(dest, "tmp")
+    (File.info(tmp_dir).permissions.value & 0o777).must_equal(0o644)
+    File.chmod(tmp_dir, 0o755)
     File.exists?(File.join(dest, CANARY.lstrip('/'))).must_equal(true)
     File.info(CANARY).permissions.value.must_equal(0o600)
     File.read(CANARY).must_equal("CANARY-SECRET")

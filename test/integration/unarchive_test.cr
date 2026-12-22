@@ -366,11 +366,11 @@ describe "unarchive plugin" do
     result["mode"].as_s.must_match(/\A0?[0-7]{3,4}\z/)
     result["uid"].as_i.wont_be_nil
     result["gid"].as_i.wont_be_nil
-    # Wire key order matches the real fail_json shape: the module's own
-    # dict (sorted as displayed), then fail_json's own exception/failed
-    # additions, which only the display layer strips - the raw module
-    # result a role registers carries both.
-    result.as_h.keys.must_equal(%w[changed dest extract_results gid group handler mode msg owner size src state uid exception failed])
+    # Wire key order matches the real fail_json shape: the module's
+    # res_args (handler/dest/src/extract_results), fail_json's own
+    # failed/msg, the controller's exception/changed, then add_path_info's
+    # stat block.
+    result.as_h.keys.must_equal(%w[handler dest src extract_results failed msg exception changed uid gid owner group mode state size])
   end
 
   it "stages a controller-side src: in an ansible-tmp dir and reports that path (issue #2314)" do
