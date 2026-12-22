@@ -365,19 +365,48 @@ module Krikri
             h.each do |key, value|
               case key
               when "capabilities"
-                if caps = value.as_a?
-                  nested[key] = JSON::Any.new(caps.map do |cap_list|
-                    if list = cap_list.as_a?
-                      JSON::Any.new(list.map { |item| JSON::Any.new(Opts.python_str(item)) })
+                if !value.raw.nil?
+                  outer = case
+                          when arr = value.as_a?
+                            arr
+                          when text = value.as_s?
+                            text.split(',').map { |item| JSON::Any.new(item) }
+                          when value.raw.is_a?(Number) || value.raw.is_a?(Bool)
+                            [JSON::Any.new(Opts.python_str(value))]
+                          else
+                            [value]
+                          end
+                  nested[key] = JSON::Any.new(outer.map do |caps_entry|
+                    case
+                    when list = caps_entry.as_a?
+                      JSON::Any.new(list)
+                    when text = caps_entry.as_s?
+                      JSON::Any.new(text.split(',').map { |item| JSON::Any.new(item) })
+                    when caps_entry.raw.is_a?(Number) || caps_entry.raw.is_a?(Bool)
+                      JSON::Any.new([JSON::Any.new(Opts.python_str(caps_entry))])
                     else
-                      JSON::Any.new([JSON::Any.new(Opts.python_str(cap_list))])
+                      JSON::Any.new([caps_entry])
                     end
                   end)
                 else
                   nested[key] = value
                 end
               when "device_ids"
-                nested[key] = value.as_a? ? JSON::Any.new(value.as_a.map { |item| JSON::Any.new(Opts.python_str(item)) }) : value
+                if !value.raw.nil?
+                  ids = case
+                        when arr = value.as_a?
+                          arr
+                        when text = value.as_s?
+                          text.split(',').map { |item| JSON::Any.new(item) }
+                        when value.raw.is_a?(Number) || value.raw.is_a?(Bool)
+                          [value]
+                        else
+                          [value]
+                        end
+                  nested[key] = JSON::Any.new(ids.map { |item| JSON::Any.new(Opts.python_str(item)) })
+                else
+                  nested[key] = value
+                end
               when "count"
                 if value.raw.is_a?(String)
                   text = value.as_s
@@ -2019,15 +2048,13 @@ module Krikri
       while idx + 8 <= bytes.size
         header = bytes[idx, 8]
         len = (header[4].to_i64 << 24) | (header[5].to_i64 << 16) | (header[6].to_i64 << 8) | header[7].to_i64
-        break if len < 0 || idx + 8 + len > bytes.size
-        result.write(bytes[(idx + 8)...(idx + 8 + len)])
-        idx += 8 + len
+        start = (idx + 8).to_i64
+        finish = Math.min(start + len, bytes.size.to_i64)
+        result.write(bytes[start.to_i...(finish.to_i)]) if finish > start
+        break if start + len > bytes.size
+        idx = (start + len).to_i
       end
-      if idx == 0
-        body
-      else
-        result.to_s
-      end
+      result.to_s
     end
 
     private def restart_container_op(api : KrikriDocker::API, container_id : String) : JSON::Any?

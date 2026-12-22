@@ -247,7 +247,7 @@ module Krikri
         parsed = JSON.parse(raw) rescue nil
         arr = parsed.try(&.as_a?)
         return nil unless arr
-        arr.map { |item| item.as_s? || item.raw.to_s }
+        arr.map { |item| item.as_s? || python_str(item) }
       end
 
       def self.dict_param(raw : String?) : Hash(String, String)?
@@ -387,6 +387,22 @@ module Krikri
         end
       end
 
+      def self.python_truthy(value : JSON::Any?) : Bool
+        return false unless value
+        case raw = value.raw
+        when Nil, Bool
+          raw == true
+        when String, Array, Hash
+          !raw.empty?
+        when Int64
+          raw != 0
+        when Float64
+          raw != 0.0
+        else
+          true
+        end
+      end
+
       def self.preprocess_device_requests(items : Array(JSON::Any)) : Array(JSON::Any)
         items.map do |item|
           h = item.as_h
@@ -395,7 +411,15 @@ module Krikri
           json["Count"] = h["count"]? || JSON::Any.new(nil)
           json["DeviceIDs"] = h["device_ids"]? || JSON::Any.new(nil)
           caps = h["capabilities"]?
-          json["Capabilities"] = caps ? JSON::Any.new(caps.as_a.map { |caps_entry| JSON::Any.new(caps_entry.as_a.map { |cap_entry| JSON::Any.new(cap_entry.as_s? || cap_entry.raw.to_s) }) }) : JSON::Any.new(nil)
+          json["Capabilities"] = if caps && !caps.raw.nil?
+                                   if list = caps.as_a?
+                                     JSON::Any.new(list.map { |caps_entry| caps_entry.as_a? ? caps_entry : JSON::Any.new([caps_entry]) })
+                                   else
+                                     JSON::Any.new([JSON::Any.new([caps])])
+                                   end
+                                 else
+                                   JSON::Any.new(nil)
+                                 end
           json["Options"] = h["options"]? || JSON::Any.new(nil)
           JSON::Any.new(json)
         end
@@ -898,14 +922,9 @@ module Krikri
         h = parsed.as_h? || return nil
         test = h["test"]?
         cli = h["test_cli_compatible"]?.try(&.as_bool?) == true
-        test_truthy = case raw = test.try(&.raw)
-                      when String then !raw.empty?
-                      when Array  then !raw.empty?
-                      when Bool   then raw
-                      when Nil    then false
-                      else             true
-                      end
-        unless test_truthy || cli
+        test_present = !test.nil? && !test.raw.nil?
+        test_truthy = python_truthy(test)
+        unless test_truthy || (cli && !test_present)
           return {"Test" => JSON::Any.new([JSON::Any.new("NONE")])}
         end
         result = {} of String => JSON::Any
@@ -926,13 +945,15 @@ module Krikri
             rescue ex : Exception
               raise Crash.new(ex.message.to_s)
             end
+            next if ns == 0
             cap = key == "interval" ? "Interval" : key == "timeout" ? "Timeout" : key == "start_period" ? "StartPeriod" : "StartInterval"
             result[cap] = JSON::Any.new(ns)
           end
         end
-        if (v = h["retries"]?) && !v.raw.nil?
+        if (v = h["retries"]?) && !v.raw.nil? && python_truthy(v)
           begin
-            result["Retries"] = JSON::Any.new(v.raw.is_a?(Number) ? v.as_i64 : python_int(python_str(v)))
+            retries = v.raw.is_a?(Number) ? v.as_i64 : python_int(python_str(v))
+            result["Retries"] = JSON::Any.new(retries) unless retries == 0
           rescue
             raise Crash.new(%(Cannot parse number of retries for healthcheck. Expected an integer, got "#{python_str(v)}".))
           end

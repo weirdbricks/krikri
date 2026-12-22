@@ -109,6 +109,31 @@ describe Krikri::PluginHelpers::DockerContainerOptions do
     ParityOpts.healthcheck_create_dict(%({"test": ["CMD", "true"], "interval": "5s"})).not_nil!["Interval"].as_i64.must_equal(5_000_000_000) # ameba:disable Lint/NotNil
     ParityOpts.healthcheck_create_dict(%({"test": ""})).not_nil!["Test"].as_a.map(&.as_s).must_equal(["NONE"])                               # ameba:disable Lint/NotNil
   end
+
+  it "normalizes healthcheck truthiness and nested test values like real" do
+    nested = ParityOpts.healthcheck_create_dict(%({"test": {"a": [1, "x"], "b": null}})).not_nil! # ameba:disable Lint/NotNil
+    nested["Test"].as_a.map(&.as_s).must_equal(["CMD-SHELL", "{'a': [1, 'x'], 'b': None}"])
+    none = ParityOpts.healthcheck_create_dict(%({"test": "", "test_cli_compatible": true})).not_nil! # ameba:disable Lint/NotNil
+    none["Test"].as_a.map(&.as_s).must_equal(["NONE"])
+    zero_test = ParityOpts.healthcheck_create_dict(%({"test": 0})).not_nil! # ameba:disable Lint/NotNil
+    zero_test["Test"].as_a.map(&.as_s).must_equal(["NONE"])
+    omitted = ParityOpts.healthcheck_create_dict(%({"test": ["CMD", "true"], "retries": 0, "interval": "0s"})).not_nil! # ameba:disable Lint/NotNil
+    omitted.keys.must_equal(["Test"])
+  end
+
+  it "uses Python str spellings for non-string list elements" do
+    ParityOpts.list_param(%([1, true, null])).must_equal(["1", "True", "None"])
+    ParityOpts.preprocess_tmpfs(["/run", "True"]).must_equal({"/run" => "", "True" => ""})
+    ParityOpts.preprocess_ulimits(["nofile:1024:2048", "nproc:512", "bad"]).map { |entry| entry.as_h.keys.to_a }.must_equal([["Name", "Soft", "Hard"], ["Name", "Soft", "Hard"], [] of String])
+  end
+
+  it "preserves non-string inner capability entries in device_requests" do
+    items = [JSON::Any.new({"driver" => JSON::Any.new("nvidia"), "capabilities" => JSON.parse(%([["x", 1, true]]))})]
+    entry = ParityOpts.preprocess_device_requests(items)[0]
+    entry.as_h.keys.to_a.must_equal(["Driver", "Count", "DeviceIDs", "Capabilities", "Options"])
+    entry["Capabilities"].as_a[0].as_a[1].as_i64.must_equal(1_i64)
+    entry["Capabilities"].as_a[0].as_a[2].as_bool.must_equal(true)
+  end
 end
 
 private DOCKER_PARITY_VERSION = %({"ApiVersion":"1.41","MinAPIVersion":"1.12","Version":"24.0.9","Os":"linux","Arch":"amd64"})
@@ -409,5 +434,384 @@ describe "docker_container parity: detach=false exit status failure" do
     result["status"].as_i64.must_equal(5_i64)
     result["container"]["Output"].as_s.must_equal("bad\n")
     result.as_h.keys.to_a.must_equal(["changed", "actions", "status", "diff", "container", "failed", "exception", "msg"])
+  end
+end
+
+private DOCKER_PARITY_OPTIONS_VERSION = %({"ApiVersion":"1.44","MinAPIVersion":"1.12","Version":"24.0.9","Os":"linux","Arch":"amd64"})
+
+private DOCKER_PARITY_OPTIONS_SERVER = HTTP::Server.new do |context|
+  response = context.response
+  response.headers["Content-Type"] = "application/json"
+  path = context.request.path
+  case
+  when path == "/version"
+    response.print(DOCKER_PARITY_OPTIONS_VERSION)
+  when path == "/containers/json"
+    response.print("[]")
+  when path.matches?(%r{\A/images/.+/json\z})
+    response.print(DOCKER_PARITY_IMAGE)
+  else
+    response.status_code = 404
+    response.print(%({"message":"spec: no route for #{path}"}))
+  end
+end
+private DOCKER_PARITY_OPTIONS_ADDRESS = DOCKER_PARITY_OPTIONS_SERVER.bind_unused_port
+spawn { DOCKER_PARITY_OPTIONS_SERVER.listen }
+
+private def docker_parity_options_params(extra : Hash(String, String) = {} of String => String) : Hash(String, String)
+  docker_parity_params({
+    "_ansible_check_mode" => "true",
+    "docker_host"         => "tcp://127.0.0.1:#{DOCKER_PARITY_OPTIONS_ADDRESS.port}",
+  }).merge(extra)
+end
+
+private def parity_create_parameters(result : JSON::Any) : JSON::Any
+  result["failed"].as_bool.must_equal(false)
+  action = result["actions"].as_a.find { |entry| entry.as_h.has_key?("create_parameters") }
+  raise "no create action in #{result}" unless action
+  action["create_parameters"]
+end
+
+private def parity_recreate(extra : Hash(String, String), field : String) : {JSON::Any, JSON::Any}
+  result = PluginSpecHelper.run("docker_container", docker_parity_existing_params(extra))
+  result["failed"].as_bool.must_equal(false)
+  result["changed"].as_bool.must_equal(true)
+  result["actions"].as_a.any? { |entry| entry.as_h.has_key?("create_parameters") }.must_equal(true)
+  result["actions"].as_a.none? { |entry| entry.as_h.has_key?("update_parameters") }.must_equal(true)
+  names = result["diff"]["differences"].as_a.map { |entry| entry.as_h.keys.first }
+  names.includes?(field).must_equal(true)
+  {result, parity_create_parameters(result)}
+end
+
+describe "docker_container parity: option payload matrix" do
+  it "orders combined create payload and HostConfig keys like real" do
+    result = PluginSpecHelper.run("docker_container", docker_parity_options_params({
+      "healthcheck"     => %({"test":["CMD","true"],"interval":"1m30s","timeout":"10s","start_period":"30s","start_interval":"2s","retries":3}),
+      "device_requests" => %([{"driver":"nvidia","count":1,"device_ids":["0"],"capabilities":[["gpu"]],"options":{"x":"y"}}]),
+      "ulimits"         => %(["nofile:1024:2048","nproc:512"]),
+      "sysctls"         => %({"net.ipv4.ip_forward":1,"vm.x":true}),
+      "tmpfs"           => %(["/run:rw,noexec","/anon"]),
+      "security_opts"   => %(["no-new-privileges:true"]),
+      "capabilities"    => %(["NET_ADMIN"]),
+      "cap_drop"        => %(["MKNOD"]),
+      "log_driver"      => "json-file",
+      "log_options"     => %({"max-size":"10m","max-file":3}),
+      "restart_policy"  => "on-failure",
+      "restart_retries" => "5",
+    }))
+    params = parity_create_parameters(result)
+    params.as_h.keys.to_a.must_equal(["HostConfig", "Cmd", "AttachStdout", "AttachStderr", "AttachStdin", "StdinOnce", "OpenStdin", "Healthcheck", "Image", "ExposedPorts"])
+    host = params["HostConfig"]
+    host.as_h.keys.to_a.must_equal(["CapAdd", "CapDrop", "DeviceRequests", "LogConfig", "RestartPolicy", "SecurityOpt", "Sysctls", "Tmpfs", "Ulimits"])
+    host["CapAdd"].as_a.map(&.as_s).must_equal(["NET_ADMIN"])
+    host["CapDrop"].as_a.map(&.as_s).must_equal(["MKNOD"])
+    device = host["DeviceRequests"].as_a[0]
+    device.as_h.keys.to_a.must_equal(["Driver", "Count", "DeviceIDs", "Capabilities", "Options"])
+    device["Driver"].as_s.must_equal("nvidia")
+    device["Count"].as_i64.must_equal(1_i64)
+    device["DeviceIDs"].as_a.map(&.as_s).must_equal(["0"])
+    device["Capabilities"].as_a[0].as_a.map(&.as_s).must_equal(["gpu"])
+    device["Options"].as_h["x"].as_s.must_equal("y")
+    log_config = host["LogConfig"]
+    log_config.as_h.keys.to_a.must_equal(["Type", "Config"])
+    log_config["Type"].as_s.must_equal("json-file")
+    log_config["Config"].as_h.keys.to_a.must_equal(["max-size", "max-file"])
+    log_config["Config"]["max-size"].as_s.must_equal("10m")
+    log_config["Config"]["max-file"].as_s.must_equal("3")
+    restart = host["RestartPolicy"]
+    restart.as_h.keys.to_a.must_equal(["Name", "MaximumRetryCount"])
+    restart["Name"].as_s.must_equal("on-failure")
+    restart["MaximumRetryCount"].as_i64.must_equal(5_i64)
+    host["SecurityOpt"].as_a.map(&.as_s).must_equal(["no-new-privileges:true"])
+    sysctls = host["Sysctls"]
+    sysctls.as_h.keys.to_a.must_equal(["net.ipv4.ip_forward", "vm.x"])
+    sysctls["net.ipv4.ip_forward"].as_s.must_equal("1")
+    sysctls["vm.x"].as_s.must_equal("True")
+    tmpfs = host["Tmpfs"]
+    tmpfs.as_h.keys.to_a.must_equal(["/run", "/anon"])
+    tmpfs["/run"].as_s.must_equal("rw,noexec")
+    tmpfs["/anon"].as_s.must_equal("")
+    ulimits = host["Ulimits"].as_a
+    ulimits[0].as_h.keys.to_a.must_equal(["Name", "Soft", "Hard"])
+    ulimits[0]["Name"].as_s.must_equal("nofile")
+    ulimits[0]["Soft"].as_i64.must_equal(1024_i64)
+    ulimits[0]["Hard"].as_i64.must_equal(2048_i64)
+    ulimits[1]["Name"].as_s.must_equal("nproc")
+    ulimits[1]["Soft"].as_i64.must_equal(512_i64)
+    ulimits[1]["Hard"].as_i64.must_equal(512_i64)
+    healthcheck = params["Healthcheck"]
+    healthcheck.as_h.keys.to_a.must_equal(["Test", "Interval", "Timeout", "StartPeriod", "StartInterval", "Retries"])
+    healthcheck["Test"].as_a.map(&.as_s).must_equal(["CMD", "true"])
+    healthcheck["Interval"].as_i64.must_equal(90_000_000_000_i64)
+    healthcheck["Timeout"].as_i64.must_equal(10_000_000_000_i64)
+    healthcheck["StartPeriod"].as_i64.must_equal(30_000_000_000_i64)
+    healthcheck["StartInterval"].as_i64.must_equal(2_000_000_000_i64)
+    healthcheck["Retries"].as_i64.must_equal(3_i64)
+  end
+
+  it "wraps string healthcheck tests and omits falsy timing fields" do
+    result = PluginSpecHelper.run("docker_container", docker_parity_options_params({
+      "healthcheck" => %({"test":"curl -f http://x","interval":"0s","retries":0}),
+    }))
+    healthcheck = parity_create_parameters(result)["Healthcheck"]
+    healthcheck.as_h.keys.to_a.must_equal(["Test"])
+    healthcheck["Test"].as_a.map(&.as_s).must_equal(["CMD-SHELL", "curl -f http://x"])
+  end
+
+  it "normalizes device_requests capabilities and list suboptions" do
+    result = PluginSpecHelper.run("docker_container", docker_parity_options_params({
+      "device_requests" => %([{"capabilities":["a,b",["x",1,true],1],"device_ids":"0,1","driver":123}]),
+    }))
+    entry = parity_create_parameters(result)["HostConfig"]["DeviceRequests"].as_a[0]
+    entry["Driver"].as_s.must_equal("123")
+    entry["Count"].raw.must_be_nil
+    entry["DeviceIDs"].as_a.map(&.as_s).must_equal(["0", "1"])
+    caps = entry["Capabilities"].as_a
+    caps[0].as_a.map(&.as_s).must_equal(["a", "b"])
+    caps[1].as_a[1].as_i64.must_equal(1_i64)
+    caps[1].as_a[2].as_bool.must_equal(true)
+    caps[2].as_a.map(&.as_s).must_equal(["1"])
+    entry["Options"].raw.must_be_nil
+  end
+
+  it "normalizes ulimits two- and three-part forms" do
+    result = PluginSpecHelper.run("docker_container", docker_parity_options_params({
+      "ulimits" => %(["nofile:1024:2048","nproc:512","bad"]),
+    }))
+    ulimits = parity_create_parameters(result)["HostConfig"]["Ulimits"].as_a
+    ulimits[0].as_h.keys.to_a.must_equal(["Name", "Soft", "Hard"])
+    ulimits[0]["Name"].as_s.must_equal("nofile")
+    ulimits[0]["Soft"].as_i64.must_equal(1024_i64)
+    ulimits[0]["Hard"].as_i64.must_equal(2048_i64)
+    ulimits[1]["Name"].as_s.must_equal("nproc")
+    ulimits[1]["Soft"].as_i64.must_equal(512_i64)
+    ulimits[1]["Hard"].as_i64.must_equal(512_i64)
+    ulimits[2].as_h.must_be_empty
+  end
+
+  it "stringifies sysctls values and splits tmpfs only once" do
+    result = PluginSpecHelper.run("docker_container", docker_parity_options_params({
+      "sysctls" => %({"net.ipv4.ip_forward":1,"vm.x":true,"nested":[1,true]}),
+      "tmpfs"   => %(["/run:mode=755,size=1m:extra","/anon",true]),
+    }))
+    host = parity_create_parameters(result)["HostConfig"]
+    sysctls = host["Sysctls"]
+    sysctls.as_h.keys.to_a.must_equal(["net.ipv4.ip_forward", "vm.x", "nested"])
+    sysctls["net.ipv4.ip_forward"].as_s.must_equal("1")
+    sysctls["vm.x"].as_s.must_equal("True")
+    sysctls["nested"].as_s.must_equal("[1, True]")
+    tmpfs = host["Tmpfs"]
+    tmpfs.as_h.keys.to_a.must_equal(["/run", "/anon", "True"])
+    tmpfs["/run"].as_s.must_equal("mode=755,size=1m:extra")
+    tmpfs["/anon"].as_s.must_equal("")
+    tmpfs["True"].as_s.must_equal("")
+  end
+
+  it "normalizes capabilities (cap_add), cap_drop and security_opts lists" do
+    result = PluginSpecHelper.run("docker_container", docker_parity_options_params({
+      "capabilities"  => %(["NET_ADMIN",true]),
+      "cap_drop"      => %(["MKNOD",1]),
+      "security_opts" => %([1,true,"label:disable"]),
+    }))
+    host = parity_create_parameters(result)["HostConfig"]
+    host.as_h.keys.to_a.must_equal(["CapAdd", "CapDrop", "SecurityOpt"])
+    host["CapAdd"].as_a.map(&.as_s).must_equal(["NET_ADMIN", "True"])
+    host["CapDrop"].as_a.map(&.as_s).must_equal(["MKNOD", "1"])
+    host["SecurityOpt"].as_a.map(&.as_s).must_equal(["1", "True", "label:disable"])
+  end
+
+  it "builds log config and restart policy payloads without optional halves" do
+    result = PluginSpecHelper.run("docker_container", docker_parity_options_params({
+      "log_driver"     => "syslog",
+      "restart_policy" => "always",
+    }))
+    host = parity_create_parameters(result)["HostConfig"]
+    host.as_h.keys.to_a.must_equal(["LogConfig", "RestartPolicy"])
+    host["LogConfig"].as_h.keys.to_a.must_equal(["Type", "Config"])
+    host["LogConfig"]["Type"].as_s.must_equal("syslog")
+    host["LogConfig"]["Config"].as_h.must_be_empty
+    restart = host["RestartPolicy"]
+    restart.as_h.keys.to_a.must_equal(["Name", "MaximumRetryCount"])
+    restart["Name"].as_s.must_equal("always")
+    restart["MaximumRetryCount"].raw.must_be_nil
+  end
+end
+
+describe "docker_container parity: option groups and recreate decisions" do
+  it "recreates on healthcheck timing changes" do
+    _result, params = parity_recreate({"healthcheck" => %({"test":["CMD","true"],"interval":"10s"})}, "healthcheck")
+    params["Healthcheck"]["Interval"].as_i64.must_equal(10_000_000_000_i64)
+  end
+
+  it "recreates on device_requests changes" do
+    _result, params = parity_recreate({"device_requests" => %([{"driver":"nvidia","capabilities":[["gpu"]]}])}, "device_requests")
+    params["HostConfig"]["DeviceRequests"].as_a[0]["Driver"].as_s.must_equal("nvidia")
+  end
+
+  it "recreates on ulimits changes" do
+    _result, params = parity_recreate({"ulimits" => %(["nofile:1024:2048"])}, "ulimits")
+    params["HostConfig"]["Ulimits"].as_a[0]["Hard"].as_i64.must_equal(2048_i64)
+  end
+
+  it "recreates on sysctls changes" do
+    _result, params = parity_recreate({"sysctls" => %({"vm.x":1})}, "sysctls")
+    params["HostConfig"]["Sysctls"]["vm.x"].as_s.must_equal("1")
+  end
+
+  it "recreates on tmpfs changes" do
+    _result, params = parity_recreate({"tmpfs" => %(["/run:rw"])}, "tmpfs")
+    params["HostConfig"]["Tmpfs"]["/run"].as_s.must_equal("rw")
+  end
+
+  it "recreates on security_opts changes" do
+    _result, params = parity_recreate({"security_opts" => %(["label:disable"])}, "security_opts")
+    params["HostConfig"]["SecurityOpt"].as_a.map(&.as_s).must_equal(["label:disable"])
+  end
+
+  it "recreates on capabilities and cap_drop changes" do
+    result, params = parity_recreate({"capabilities" => %(["NET_ADMIN"]), "cap_drop" => %(["MKNOD"])}, "capabilities")
+    names = result["diff"]["differences"].as_a.map { |entry| entry.as_h.keys.first }
+    names.must_equal(["capabilities", "cap_drop"])
+    params["HostConfig"].as_h.keys.to_a.must_equal(["CapAdd", "CapDrop"])
+  end
+
+  it "recreates on log driver and log options changes" do
+    result, params = parity_recreate({"log_driver" => "json-file", "log_options" => %({"max-size":"10m"})}, "log_driver")
+    names = result["diff"]["differences"].as_a.map { |entry| entry.as_h.keys.first }
+    names.must_equal(["log_driver", "log_options"])
+    params["HostConfig"]["LogConfig"]["Config"]["max-size"].as_s.must_equal("10m")
+  end
+
+  it "keeps restart policy changes updatable without recreating" do
+    result = PluginSpecHelper.run("docker_container", docker_parity_existing_params({
+      "restart_policy"  => "always",
+      "restart_retries" => "3",
+    }))
+    result["failed"].as_bool.must_equal(false)
+    result["changed"].as_bool.must_equal(false)
+    result["actions"].as_a.must_be_empty
+    result["diff"].as_h.has_key?("differences").must_equal(false)
+    result["diff"]["before"]["restart_policy"].as_s.must_equal("no")
+    result["diff"]["after"]["restart_policy"].as_s.must_equal("always")
+    result["diff"]["before"]["restart_retries"].as_i64.must_equal(0_i64)
+    result["diff"]["after"]["restart_retries"].as_i64.must_equal(3_i64)
+  end
+
+  it "recreates with RestartPolicy in the create payload alongside other changes" do
+    result, params = parity_recreate({"restart_policy" => "always", "restart_retries" => "5", "env" => %({"A":"2"})}, "env")
+    names = result["diff"]["differences"].as_a.map { |entry| entry.as_h.keys.first }
+    names.must_equal(["env", "restart_policy", "restart_retries"])
+    host = params["HostConfig"]
+    host.as_h.keys.to_a.must_equal(["RestartPolicy"])
+    restart = host["RestartPolicy"]
+    restart.as_h.keys.to_a.must_equal(["Name", "MaximumRetryCount"])
+    restart["Name"].as_s.must_equal("always")
+    restart["MaximumRetryCount"].as_i64.must_equal(5_i64)
+  end
+end
+
+private DETACH_SUCCESS_INSPECT = <<-JSON
+  {
+    "Id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "Image": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "Name": "/fb3208-wire",
+    "State": {"Status": "created", "Running": false, "Paused": false},
+    "Config": {
+      "Hostname": "orig", "Domainname": "", "User": "", "AttachStdin": false,
+      "AttachStdout": false, "AttachStderr": false, "Tty": true, "OpenStdin": false,
+      "StdinOnce": false, "Env": ["PATH=/usr/bin"], "Cmd": ["sh", "-c", "echo hello"],
+      "Image": "docker.io/library/alpine:latest", "Volumes": null, "WorkingDir": "",
+      "Entrypoint": [], "Labels": {}
+    },
+    "HostConfig": {
+      "NetworkMode": "bridge", "Binds": [], "PortBindings": {}, "Memory": 0,
+      "LogConfig": {"Type": "json-file", "Config": null},
+      "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0}
+    }
+  }
+  JSON
+
+private def docker_parity_output_server(inspect_json : String, logs_body : String, status : Int32) : Socket::IPAddress
+  running = [false]
+  server = HTTP::Server.new do |context|
+    response = context.response
+    path = context.request.path
+    response.headers["Content-Type"] = "application/json"
+    case
+    when path == "/version"
+      response.print(DOCKER_PARITY_VERSION)
+    when path == "/containers/json"
+      response.print("[]")
+    when path.matches?(%r{\A/images/.+/json\z})
+      response.print(DOCKER_PARITY_IMAGE)
+    when path == "/containers/create"
+      running[0] = false
+      response.print(%({"Id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}))
+    when path.matches?(%r{\A/containers/[^/]+/start\z})
+      running[0] = true
+      response.status_code = 204
+    when path.matches?(%r{\A/containers/[^/]+/wait\z})
+      response.print(%({"StatusCode":#{status}}))
+    when path.matches?(%r{\A/containers/[^/]+/logs\z})
+      response.print(logs_body)
+    when path.matches?(%r{\A/containers/[^/]+/json\z})
+      inspect_payload = JSON.parse(inspect_json)
+      if running[0]
+        state = inspect_payload["State"].as_h
+        state["Status"] = JSON::Any.new("running")
+        state["Running"] = JSON::Any.new(true)
+      end
+      response.print(inspect_payload.to_json)
+    else
+      response.status_code = 404
+      response.print(%({"message":"spec: no route for #{path}"}))
+    end
+  end
+  address = server.bind_unused_port
+  spawn { server.listen }
+  address
+end
+
+private def docker_parity_detach_params(address : Socket::IPAddress, extra : Hash(String, String) = {} of String => String) : Hash(String, String)
+  {
+    "name"        => "fb3208-wire",
+    "image"       => "docker.io/library/alpine:latest",
+    "command"     => "sh -c 'echo hello'",
+    "pull"        => "never",
+    "detach"      => "false",
+    "debug"       => "true",
+    "docker_host" => "tcp://127.0.0.1:#{address.port}",
+  }.merge(extra)
+end
+
+describe "docker_container parity: detach=false success output" do
+  it "captures output and exit status on a clean run" do
+    address = docker_parity_output_server(DETACH_SUCCESS_INSPECT, "hello\n", 0)
+    result = PluginSpecHelper.run("docker_container", docker_parity_detach_params(address))
+    result["failed"].as_bool.must_equal(false)
+    result["changed"].as_bool.must_equal(true)
+    result["status"].as_i64.must_equal(0_i64)
+    result["container"]["Output"].as_s.must_equal("hello\n")
+    result["actions"].as_a.map { |action| action.as_h.keys.first }.must_equal(["created", "started"])
+  end
+
+  it "demultiplexes non-TTY logs and drops a body shorter than a frame header" do
+    inspect = DETACH_SUCCESS_INSPECT.gsub(%("Tty": true), %("Tty": false))
+    framed = docker_parity_output_server(inspect, "\x01\x00\x00\x00\x00\x00\x00\x06hello\n", 0)
+    result = PluginSpecHelper.run("docker_container", docker_parity_detach_params(framed))
+    result["failed"].as_bool.must_equal(false)
+    result["container"]["Output"].as_s.must_equal("hello\n")
+    short = docker_parity_output_server(inspect, "short\n", 0)
+    short_result = PluginSpecHelper.run("docker_container", docker_parity_detach_params(short))
+    short_result["failed"].as_bool.must_equal(false)
+    short_result["container"]["Output"].as_s.must_equal("")
+  end
+
+  it "reports non-json-file log drivers without fetching logs" do
+    inspect = DETACH_SUCCESS_INSPECT.gsub(%("Type": "json-file"), %("Type": "syslog"))
+    address = docker_parity_output_server(inspect, "", 0)
+    result = PluginSpecHelper.run("docker_container", docker_parity_detach_params(address))
+    result["failed"].as_bool.must_equal(false)
+    result["container"]["Output"].as_s.must_equal("Result logged using `syslog` driver")
   end
 end

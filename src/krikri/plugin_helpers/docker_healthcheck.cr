@@ -23,28 +23,56 @@ module Krikri
         (hours*3600 + minutes*60 + seconds) * 1_000_000_000_i64 + millis*1_000_000_i64 + micros*1_000_i64
       end
 
+      # Python's str() of a JSON value, with its spellings for booleans
+      # (True/False) and None.
+      def self.python_str(value : JSON::Any) : String
+        raw = value.raw
+        case raw
+        when String
+          raw
+        when Bool
+          raw ? "True" : "False"
+        when Int64
+          raw.to_s
+        when Float64
+          raw.to_s
+        when Nil
+          "None"
+        when Array
+          "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
+        when Hash
+          "{" + raw.map { |key, val| "#{python_repr(JSON::Any.new(key))}: #{python_repr(val)}" }.join(", ") + "}"
+        else
+          raw.to_s
+        end
+      end
+
+      def self.python_repr(value : JSON::Any) : String
+        raw = value.raw
+        case raw
+        when String
+          if raw.includes?('\'') && !raw.includes?('"')
+            "\"#{raw.gsub("\\", "\\\\").gsub("\"", "\\\"")}\""
+          else
+            "'#{raw.gsub("\\", "\\\\").gsub("'", "\\'").gsub("\n", "\\n")}'"
+          end
+        when Bool, Int64, Float64
+          python_str(value)
+        when Nil
+          "None"
+        else
+          python_str(value)
+        end
+      end
+
       # Matches Ansible's own `normalize_healthcheck_test`: a plain
       # string (not a JSON array) becomes a CMD-SHELL invocation of that
       # string, matching real Docker CLI/Ansible convention.
       def self.normalize_test(test : JSON::Any) : Array(String)
         if test.raw.is_a?(Array)
-          return test.as_a.map do |item|
-            raw = item.raw
-            case raw
-            when String then raw
-            when Bool   then raw ? "True" : "False"
-            when Nil    then "None"
-            else             raw.to_s
-            end
-          end
+          return test.as_a.map { |item| python_str(item) }
         end
-        value = case raw = test.raw
-                when String then raw
-                when Bool   then raw ? "True" : "False"
-                when Nil    then "None"
-                else             raw.to_s
-                end
-        ["CMD-SHELL", value]
+        ["CMD-SHELL", python_str(test)]
       end
 
       # Returns nil if `healthcheck:` was given but has no `test:` (or an
