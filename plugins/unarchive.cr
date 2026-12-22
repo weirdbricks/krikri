@@ -211,14 +211,18 @@ module Krikri
       module_src = expand_tilde(expand_dollar_vars(src_param))
 
       resolved = resolve_src(module_src)
-      return resolved if resolved.is_a?(PluginResult)
+      if resolved.is_a?(PluginResult)
+        return with_relative_dest_warning(resolved, dest)
+      end
+
       src, tmp_download_path = resolved
 
       if error = validate_src(src)
         # The source failure is the module's own failure - a plain module-level
         # result, which the executor's retry loop treats like any other
         # module failure (Ansible retries it too).
-        return PluginResult.new(changed: false, failed: true, msg: error)
+        result = PluginResult.new(changed: false, failed: true, msg: error)
+        return with_relative_dest_warning(result, dest)
       end
 
       # AnsibleModule validates bool-typed params at module setup -
@@ -244,23 +248,20 @@ module Krikri
       end
 
       begin
-        res = run(src, dest)
-        if warning = relative_dest_warning(dest)
-          attach_warning(res, warning)
-        end
-        res
+        with_relative_dest_warning(run(src, dest), dest)
       ensure
         cleanup_after_unarchive(tmp_download_path, original_src, src)
       end
     end
 
     # Ansible's unarchive module main() itself warns on every result the
-    # MODULE produces (success, changed, or a failure like the
-    # no-handler-found one) when dest is relative - but the module only
-    # runs after the action-plugin gates, so a gated failure (src lookup
-    # miss, dest not an existing dir) never carries the warning, and the
-    # creates:-skip and bool-validation failures don't either (they
-    # short-circuit before main()'s warning site).
+    # MODULE produces (success, changed, or any module-level failure -
+    # missing src, failed URL fetch, handler lookup, dest not a dir) when
+    # dest is relative. The module only runs after the action-plugin gates,
+    # so a gated failure (controller src lookup miss, dest not an existing
+    # dir) never carries the warning, and the creates:-skip and
+    # bool-validation failures don't either (they short-circuit before
+    # main()'s warning site).
     # The resolved path is os.path.abspath(dest) - normpath's, so `dest:
     # files/packs/` reports ".../files/packs" without the trailing slash -
     # which is command_dest (same comment below applies here too).
@@ -269,8 +270,10 @@ module Krikri
       "Relative destination path '#{dest}' was resolved to absolute path '#{command_dest(dest)}'."
     end
 
-    private def attach_warning(res : PluginResult, warning : String) : PluginResult
-      res.extra["warnings"] = JSON.parse([warning].to_json)
+    private def with_relative_dest_warning(res : PluginResult, dest : String) : PluginResult
+      if warning = relative_dest_warning(dest)
+        res.extra["warnings"] = JSON.parse([warning].to_json)
+      end
       res
     end
 
@@ -342,8 +345,7 @@ module Krikri
       return nil if remote_dir_exists?(command_dest(dest))
 
       result = PluginResult.new(changed: false, failed: true, msg: "Destination '#{dest}' is not a directory")
-      warning = relative_dest_warning(dest)
-      warning ? attach_warning(result, warning) : result
+      with_relative_dest_warning(result, dest)
     end
 
     # Returns {src, tmp_download_path} on success, or a failed

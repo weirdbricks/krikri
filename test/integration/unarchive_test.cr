@@ -1504,6 +1504,39 @@ describe "unarchive plugin" do
       ["Relative destination path '.' was resolved to absolute path '#{dir}'."])
   end
 
+  it "warns on a relative dest when the module's missing-src check fails" do
+    # main() warns before its src check, so a remote_src source that does
+    # not exist still carries the relative-dest warning (issue #3177).
+    dir = PluginSpecHelper.tmp_path("unarchive-relative-dest-missing-src")
+    FileUtils.mkdir_p(dir)
+    missing = File.join(TMP_DIR, "missing-src-relative-dest.tar.gz")
+
+    result = PluginSpecHelper.run("unarchive", {"src" => missing, "dest" => ".", "remote_src" => "true"}, chdir: dir)
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Source '#{missing}' does not exist")
+    result["warnings"].as_a.map(&.as_s).must_equal(
+      ["Relative destination path '.' was resolved to absolute path '#{dir}'."])
+  end
+
+  it "warns on a relative dest when the module's URL fetch fails" do
+    # The warning precedes fetch_file() in main(), so a failed download
+    # still carries it.
+    dir = PluginSpecHelper.tmp_path("unarchive-relative-dest-url-fail")
+    FileUtils.mkdir_p(dir)
+    closed_server = TCPServer.new("127.0.0.1", 0)
+    closed_port = closed_server.local_address.port
+    closed_server.close
+    url = "http://127.0.0.1:#{closed_port}/x.tar.gz"
+
+    result = PluginSpecHelper.run("unarchive", {"src" => url, "dest" => ".", "remote_src" => "true"}, chdir: dir)
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Failure downloading #{url}, Request failed: <urlopen error [Errno 111] Connection refused>")
+    result["warnings"].as_a.map(&.as_s).must_equal(
+      ["Relative destination path '.' was resolved to absolute path '#{dir}'."])
+  end
+
   it "does not warn when dest is absolute" do
     not_archive = File.join(TMP_DIR, "not-an-archive.txt")
     File.write(not_archive, "this is not an archive")
