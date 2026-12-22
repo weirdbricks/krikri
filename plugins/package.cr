@@ -10,7 +10,7 @@ require "../src/krikri/plugin_helpers/apt_package_name"
 require "../src/krikri/plugin_helpers/dnf_install_failures"
 require "../src/krikri/plugin_helpers/dnf_transaction_probe"
 require "../src/krikri/plugin_helpers/fill_sack_probe"
-require "../src/krikri/plugin_helpers/get_bin_path"
+require "../src/krikri/plugin_helpers/zypper_package"
 require "../src/krikri/plugin_helpers/python_dnf_probe"
 require "../src/krikri/plugin_helpers/repo_cache_refresh"
 require "../src/krikri/plugin_helpers/remote_rpm_staging"
@@ -99,6 +99,7 @@ module Krikri
     include PluginHelpers::RemoteRpmStaging
     include PluginHelpers::RepoCacheRefresh
     include PluginHelpers::RpmSpecProbe
+    include PluginHelpers::ZypperPackage
     property? check_mode : Bool
     # Resolved remote path of apt-get (see #apt_get_bin), nil until first
     # needed.
@@ -161,19 +162,8 @@ module Krikri
       end
 
       if requested_package_manager == "zypper"
-        found, searched = PluginHelpers::GetBinPath.find(->(cmd : String) { remote_exec(cmd) }, "zypper")
-        unless found
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: PluginHelpers::GetBinPath.missing_executable_error("zypper", searched)
-          )
-        end
-        return PluginResult.new(changed: false, failed: true, msg: "package manager 'zypper' is not supported by this engine")
+        return execute_package_zypper
       end
-
-      # Backend-argspec bool validation (see the bool_params comment above).
-      validate_bool_params!
 
       # A `package:` task dispatches to the dnf (or yum, which redirects to
       # dnf) MODULE on an RPM host, and that module's constructor probes for
@@ -185,6 +175,13 @@ module Krikri
       # requests would carry a probe traceback in an async result where real's
       # argspec failure has none.
       package_backend = requested_package_manager || detect_package_manager()
+      if package_backend == "zypper"
+        return execute_package_zypper
+      end
+
+      # Backend-argspec bool validation (see the bool_params comment above).
+      validate_bool_params!
+
       if package_backend.in?("dnf", "yum") && (gate = python_dnf_bindings_gate)
         return gate
       end
@@ -529,6 +526,11 @@ module Krikri
           msg: "package manager '#{package_manager}' is not supported by this engine"
         )
       end
+    end
+
+    private def execute_package_zypper : PluginResult
+      execute_zypper_package("ansible.legacy.zypper", ["use", "_dnf_probe", "_libdnf5_probe"],
+        "package manager 'zypper' is not supported by this engine")
     end
 
     # Ansible's apt module runs EVERY package operation with its own

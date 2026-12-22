@@ -1019,9 +1019,14 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   scan still runs and an empty result is correctly reported *skipped*, not as an empty
   `ansible_facts.services` dict.
 - **`package:` backends beyond apt/dnf/yum** - detection uses the same path table and priority as
-  `ansible_pkg_mgr`, so the module and the fact a role gates on cannot disagree, but only apt/dnf/yum
-  have backends; zypper/pacman/apk/pkgng fail by name ("package manager 'pacman' is not supported by
-  this engine"). Out of scope: this engine targets Ubuntu and RHEL-family hosts only. apk is doubly
+  `ansible_pkg_mgr`, so the module and the fact a role gates on cannot disagree. apt, dnf and yum have
+  full backends; zypper's pre-probe surface (community.general.zypper 12.5.0 argument validation, alias
+  warnings, early refusals and unchanged result shape) is shared with `plugins/zypper.cr` and mirrors
+  the real package action plugin's zypper dispatch (issue #3214), but once zypper is present every
+  request that would actually run zypper still fails with the scope-cut "package manager 'zypper' is
+  not supported by this engine" (the real module's package work is unported). pacman/apk/pkgng fail by
+  name ("package manager 'pacman' is not supported by this engine"). Out of scope: this engine targets
+  Ubuntu and RHEL-family hosts only. apk is doubly
   out of reach - Alpine is musl and this engine's glibc-linked plugin binaries cannot execute there, so
   the upload fails before any module runs; a musl plugin build is the prerequisite, not an apk backend.
 
@@ -1748,7 +1753,11 @@ because anyone intends to fix them.
   the AnsibleModule argument validation and main()'s `get_bin_path("zypper", required=True)`
   probe, plus the branches that decide whether that probe runs. A host without zypper now fails the
   task with real's `Failed to find required executable "zypper" in paths: ...` instead of the
-  graceful skip + engine-limit exit 4. Everything after a successful probe is unported (the package/
+  graceful skip + engine-limit exit 4. The pre-probe surface lives in
+  `PluginHelpers::ZypperPackage` and is shared with `plugins/package.cr`'s zypper dispatch (issue
+  #3214); it is pinned to community.general 12.5.0's argument_spec (no `install_recommends` and no
+  mutually-exclusive argspec group - both are 13.4+ additions, so `install_recommends` is rejected
+  as unsupported). Everything after a successful probe is unported (the package/
   pattern/patch/product state machine and its XML result shapes), so on a host WITH zypper krikri
   answers a plain ok where real reports the real work - revisit if a round lands on a SUSE host.
 - `community.general.osx_defaults` (issue #2238) - probe-only port, the same shape: the AnsibleModule
