@@ -2298,7 +2298,7 @@ module Krikri
     #
     # Returns the failure to exit with, or nil when every spec resolves
     # (and the install can proceed).
-    private def apt_pre_resolve_failures(apt_names : Array(String), installed_status : Hash(String, {Bool, String?, String}), cache_refreshed : Bool, check_cache_claimed : Bool) : PluginResult?
+    private def apt_pre_resolve_failures(apt_names : Array(String), installed_status : Hash(String, {Bool, String?, String}), cache_updated : Bool) : PluginResult?
       # keyed by base name: the probe answers per NAME, and a pinned spec
       # resolves through its own base (apt_candidates_batch echoes the
       # names it is handed in its marker lines, so handing it the raw
@@ -2330,7 +2330,7 @@ module Krikri
               changed: false,
               failed: true,
               msg: no_candidate_msg(pkg),
-              cache_updated: @check_mode ? check_cache_claimed : cache_refreshed,
+              cache_updated: cache_updated,
               cache_update_time: apt_cache_mtime(->remote_exec(String)),
               key_order: %w[cache_updated cache_update_time failed msg]
             )
@@ -2540,7 +2540,7 @@ module Krikri
     # "Install jitsi-meet" task: jitsi-meet-prosody's unmet deps failed
     # apt-get with "E: Unable to correct problems, you have held broken
     # packages").
-    private def apt_install_failure_result(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32, cache_refreshed : Bool, install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), upgrade : Bool = false) : PluginResult
+    private def apt_install_failure_result(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32, cache_updated : Bool, install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), upgrade : Bool = false) : PluginResult
       install_cmd = apt_install_command(specs, installed_status, lock_timeout, upgrade: upgrade)
       # apt.py's install() runs its trailing mark_installed before
       # returning even the rc!=0 data, and that fail_json preempts it
@@ -2557,7 +2557,7 @@ module Krikri
         stdout_lines: PluginHelpers::AnsibleSplitlines.split(install_result[:stdout]),
         stderr_lines: PluginHelpers::AnsibleSplitlines.split(install_result[:stderr]),
         rc: install_result[:exit_code],
-        cache_updated: cache_refreshed,
+        cache_updated: cache_updated,
         cache_update_time: apt_cache_mtime(->remote_exec(String)),
         key_order: ["stdout", "stderr", "rc", "cache_updated", "cache_update_time", "failed", "msg", "stdout_lines", "stderr_lines"]
       )
@@ -2696,21 +2696,15 @@ module Krikri
       # module.check_mode: cache.update()` guard skips it too.
       update_cache = true?(@params["update_cache"]?)
       cache_valid_time = @params["cache_valid_time"]?.try(&.to_i) || 0
-      # Whether this task's own refresh actually ran - ansible registers
-      # cache_updated=true only when apt.py's cache.update() did.
-      # Computed BEFORE the refresh call below: its nil return can't
-      # distinguish ran from skipped.
-      cache_refreshed = !@check_mode && (update_cache || cache_valid_time > 0) && apt_cache_stale?(cache_valid_time, ->remote_exec(String))
-      # apt.py claims updated_cache unconditionally in check mode whenever the
-      # refresh was DUE (`if module.check_mode or updated_cache_time !=
-      # post_cache_update_time: updated_cache = True`): check mode skips the
-      # update itself but still decorates every result main() attaches the
-      # cache keys to with cache_updated: true (live-verified: the
-      # round-29907028 check phase's "no available installation candidate"
-      # failure carries it - issue #1142). Without a refresh request (no
-      # update_cache:/cache_valid_time:) the claim stays false, real's
-      # updated_cache = False default.
-      check_cache_claimed = @check_mode && (update_cache || cache_valid_time > 0) && apt_cache_stale?(cache_valid_time, ->remote_exec(String))
+      refresh_due = (update_cache || cache_valid_time > 0) && apt_cache_stale?(cache_valid_time, ->remote_exec(String))
+      # Real apt.py's get_updated_cache_time() reads the stamp/lists mtime
+      # before cache.update() and compares it after: an all-Hit refresh leaves
+      # both the stamp and /var/lib/apt/lists untouched, so updated_cache is
+      # false even though the update ran. Check mode skips the update but still
+      # claims a due refresh (`if module.check_mode or updated_cache_time !=
+      # post_cache_update_time: updated_cache = True`), which every
+      # cache-carrying exit reports there (issue #1142).
+      pre_cache_mtime = refresh_due && !@check_mode ? apt_cache_mtime(->remote_exec(String)) : 0
       if failure = apt_update_cache_before_operation(
            update_cache, cache_valid_time,
            @params["update_cache_retries"]?.try(&.to_i) || AptLockRetry::DEFAULT_UPDATE_CACHE_RETRIES,
@@ -2722,6 +2716,11 @@ module Krikri
           msg: "Failed to update apt cache: #{failure[:stderr]}"
         )
       end
+      cache_updated = if @check_mode
+                        refresh_due
+                      else
+                        refresh_due && apt_cache_mtime(->remote_exec(String)) != pre_cache_mtime
+                      end
 
       # apt.py's main() drops a bare `*` from the name list for every state
       # but latest's own upgrade-all path, where "*" means "upgrade
@@ -2767,7 +2766,7 @@ module Krikri
         # not reach the cache-miss check below (real would fail
         # "No package matching '*' is available" if it did).
         unless wildcard_latest
-          if failure = apt_pre_resolve_failures(apt_names, installed_status, cache_refreshed, check_cache_claimed)
+          if failure = apt_pre_resolve_failures(apt_names, installed_status, cache_updated)
             return failure
           end
         end
@@ -2833,7 +2832,7 @@ module Krikri
           PluginResult.new(
             changed: false,
             failed: false,
-            cache_updated: false,
+            cache_updated: cache_updated,
             cache_update_time: apt_cache_mtime(->remote_exec(String)),
             key_order: %w[changed cache_updated cache_update_time]
           )
@@ -2880,10 +2879,7 @@ module Krikri
                 changed: false,
                 failed: true,
                 msg: no_candidate_msg(bad_version),
-                # real's check-mode updated_cache claim (see
-                # check_cache_claimed above), not this backend's own
-                # did-the-refresh-run (it never runs in check mode).
-                cache_updated: check_cache_claimed,
+                cache_updated: cache_updated,
                 cache_update_time: apt_cache_mtime(->remote_exec(String)),
                 key_order: %w[cache_updated cache_update_time failed msg]
               )
@@ -2897,7 +2893,7 @@ module Krikri
                 msg: no_package_msg(missing)
               )
             end
-            return apt_install_failure_result(apt_names, installed_status, lock_timeout, check_cache_claimed, sim)
+            return apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_updated, sim)
           end
 
           install_command = apt_install_command(apt_names, installed_status, lock_timeout)
@@ -2912,7 +2908,7 @@ module Krikri
             return PluginResult.new(
               changed: false,
               failed: false,
-              cache_updated: false,
+              cache_updated: cache_updated,
               cache_update_time: apt_cache_mtime(->remote_exec(String)),
               key_order: %w[changed cache_updated cache_update_time]
             )
@@ -2952,8 +2948,7 @@ module Krikri
             # resolution failing (see apt_unresolvable_version_name) -
             # it fails the task with its own message before the raw
             # name-miss and "Failed to install" shapes can apply.
-            # cache_updated mirrors whether THIS task's refresh ran
-            # (ansible sets it only when its own cache.update() did);
+            # cache_updated follows apt.py's pre/post mtime comparison;
             # cache_update_time reads the live mtime like the
             # already-installed path above.
             if bad_version = apt_unresolvable_version_name(install_result[:stderr], apt_names)
@@ -2961,7 +2956,7 @@ module Krikri
                 changed: false,
                 failed: true,
                 msg: no_candidate_msg(bad_version),
-                cache_updated: cache_refreshed,
+                cache_updated: cache_updated,
                 cache_update_time: apt_cache_mtime(->remote_exec(String)),
                 key_order: %w[cache_updated cache_update_time failed msg]
               )
@@ -2981,7 +2976,7 @@ module Krikri
                 msg: no_package_msg(missing)
               )
             else
-              apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_refreshed, install_result)
+              apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_updated, install_result)
             end
           end
         end
@@ -3110,7 +3105,7 @@ module Krikri
           return PluginResult.new(
             changed: false,
             failed: false,
-            cache_updated: false,
+            cache_updated: cache_updated,
             cache_update_time: apt_cache_mtime(->remote_exec(String)),
             key_order: %w[changed cache_updated cache_update_time]
           )
@@ -3140,7 +3135,7 @@ module Krikri
                 msg: no_package_msg(missing)
               )
             end
-            return apt_install_failure_result(apt_names, installed_status, lock_timeout, check_cache_claimed, sim, upgrade: true)
+            return apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_updated, sim, upgrade: true)
           end
           # The simulate run's own raw shape under changed: true, exactly
           # as install() returns it - never an invented "Would upgrade"/
@@ -3202,7 +3197,7 @@ module Krikri
               msg: no_package_msg(missing)
             )
           end
-          return apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_refreshed, upgrade_result, upgrade: true)
+          return apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_updated, upgrade_result, upgrade: true)
         end
 
         # install()'s success retvals are dict(changed, stdout, stderr,
@@ -3219,7 +3214,7 @@ module Krikri
           stdout: upgrade_result[:stdout],
           stderr: upgrade_result[:stderr],
           diff: JSON.parse("{}"),
-          cache_updated: false,
+          cache_updated: cache_updated,
           cache_update_time: apt_cache_mtime(->remote_exec(String)),
           key_order: %w[changed stdout stderr diff cache_updated cache_update_time stdout_lines stderr_lines]
         )

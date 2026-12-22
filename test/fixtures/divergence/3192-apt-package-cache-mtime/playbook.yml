@@ -1,0 +1,26 @@
+---
+# Issue #3192: package: reports cache_updated from the apt cache mtime
+# movement, matching apt.py's get_updated_cache_time() before/after diff.
+# The failing task is the round's hifis.gitlab_base "Install or upgrade
+# GitLab." shape (`package:` with state: present and update_cache: yes),
+# reduced to a version-pinned name that fails resolution after the cache
+# refresh so the result carries cache_updated/cache_update_time.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Point apt at the case's private root with a local repo
+      ansible.builtin.copy:
+        dest: "./aptroot/etc/sources.list"
+        content: "deb [trusted=yes] file:{{ playbook_dir }}/repo ./\n"
+    - name: Hit the version-pin miss after the cache refresh
+      ansible.builtin.package:
+        name: krikri-pkg-573=0.0.1*
+        state: present
+        use: apt
+        update_cache: yes
+      register: r
+      ignore_errors: true
+    - name: Show result
+      ansible.builtin.debug:
+        var: r
