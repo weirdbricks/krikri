@@ -4653,7 +4653,7 @@ module Krikri
         # issue #1060) decide from this; null when no release is pinned
         # (ansible-core's own modules, role-private library/ sources, a
         # captured release without a MANIFEST.json).
-        "collection_version" => CollectionIndex.module_provider_version(task.module_name),
+        "collection_version" => CollectionIndex.module_provider_version(task.module_name, @playbook_dir),
         # Read by PluginManager, not by the plugin binary itself - become:
         # wraps the *whole* plugin process (local spawn or the remote SSH
         # command) in `sudo -n -u <user> --`, rather than being something
@@ -5632,7 +5632,7 @@ module Krikri
           alias_warnings = ArgspecValidator.alias_warnings(task.module_name, params)
           result["warnings"] = JSON::Any.new(alias_warnings.map { |text| JSON::Any.new(text) }) unless alias_warnings.empty?
         end
-        collection_version = CollectionIndex.module_provider_version(task.module_name)
+        collection_version = CollectionIndex.module_provider_version(task.module_name, @playbook_dir)
         if texts = module_utils_import_deprecation_texts(task.module_name, collection_version)
           result["deprecations"] = JSON::Any.new(
             ModuleUtilsDeprecations.text_import_deprecation_result_entries(task.module_name, collection_version))

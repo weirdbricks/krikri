@@ -237,10 +237,27 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.module_provider_version("mount").must_equal("2.1.0")
     Krikri::CollectionIndex.module_provider_version("community.docker.docker_container").must_equal("5.2.1")
     Krikri::CollectionIndex.module_provider_version("community.general.ufw").must_equal("12.5.0")
+    # amazon.aws's captured pin is the release whose task output this engine
+    # models by default (11.5.1, past the 11.3.0 deprecation-import migration).
+    Krikri::CollectionIndex.collection_version("amazon.aws").must_equal("11.5.1")
+    Krikri::CollectionIndex.module_provider_version("amazon.aws.ec2_instance").must_equal("11.5.1")
+    Krikri::CollectionIndex.module_provider_version("ec2_instance").must_equal("11.5.1")
     # A name only ansible-core provides, or one no collection ships, pins
     # no collection release at all.
     Krikri::CollectionIndex.module_provider_version("ansible.builtin.copy").must_be_nil
     Krikri::CollectionIndex.module_provider_version("no_such_module_xyzzy").must_be_nil
+  end
+
+  it "prefers a playbook-adjacent collection's manifest release over the baked pin" do
+    dir = PluginSpecHelper.tmp_path("collection-index-adjacent-version")
+    aws = File.join(dir, "collections", "ansible_collections", "amazon", "aws")
+    FileUtils.mkdir_p(aws)
+    File.write(File.join(aws, "MANIFEST.json"), %({"collection_info":{"version":"10.1.1"}}))
+    Krikri::CollectionIndex.collection_version("amazon.aws", dir).must_equal("10.1.1")
+    Krikri::CollectionIndex.module_provider_version("amazon.aws.ec2_instance", dir).must_equal("10.1.1")
+    Krikri::CollectionIndex.module_provider_version("ec2_instance", dir).must_equal("10.1.1")
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
   end
 
   it "compares release versions with an unknown release counting as older" do
