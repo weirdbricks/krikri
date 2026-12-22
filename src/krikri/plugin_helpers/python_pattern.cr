@@ -10,6 +10,8 @@
 # insertafter:/insertbefore: anchor) with a bare re.compile no except
 # clause catches, so a bad pattern crashes the module instead of
 # silently matching nothing.
+require "../unicode_names_data"
+
 module Krikri
   module PythonPattern
     # The scan result: the PCRE2-ready pattern, the first Python-re
@@ -714,12 +716,58 @@ module Krikri
       end
     end
 
+    # \N{NAME} - Python's re resolves the name through unicodedata.lookup and
+    # carries the codepoint as a literal; PCRE2 refuses the escape outright
+    # ("PCRE2 does not support \F, \L, \l, \N{name}, \U, or \u"). Resolve it
+    # here and rewrite to PCRE2's \x{...}, with re's own wording and position
+    # for the three ways it fails. lookup() answers single codepoints only, so
+    # a named sequence (KEYCAP NUMBER SIGN) is an undefined name for real too
+    # (ord() raises there and re reports it as undefined).
     private def self.check_name_escape(chars : Array(Char), i : Int32) : {Int32, String?, String?}
-      if i + 2 < chars.size && chars[i + 2] == '{'
-        {2, nil, nil}
-      else
-        {2, "missing { at position #{i + 2}", nil}
+      size = chars.size
+      unless i + 2 < size && chars[i + 2] == '{'
+        return {2, "missing { at position #{i + 2}", nil}
       end
+      close = i + 3
+      while close < size && chars[close] != '}'
+        close += 1
+      end
+      if close >= size
+        return {size - i, "missing }, unterminated name at position #{i + 3}", nil}
+      end
+      name = chars[i + 3...close].join
+      if name.empty?
+        return {close - i + 1, "missing character name at position #{i + 3}", nil}
+      end
+      if codepoint = Krikri::UnicodeNames.lookup(name)
+        return {close - i + 1, nil, "\\x{#{codepoint.to_s(16)}}"}
+      end
+      {close - i + 1, "undefined character name #{python_name_repr(name)} at position #{i}", nil}
+    end
+
+    # CPython's %r for the undefined-name message: single quotes unless the
+    # name itself carries one (and no double quote), backslash-escaped, the
+    # escapes re uses for non-printables.
+    private def self.python_name_repr(name : String) : String
+      quote = name.includes?('\'') && !name.includes?('"') ? '"' : '\''
+      escaped = String.build do |io|
+        name.each_char do |char|
+          case char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          when quote then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
     end
 
     private def self.check_anchor_escape(i : Int32, c : Char, in_class : Bool) : {Int32, String?, String?}
