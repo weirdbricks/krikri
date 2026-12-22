@@ -1172,14 +1172,17 @@ module Krikri
           hash["ansible_facts"] = JSON::Any.new(merged)
         end
       end
-      existing_warnings = hash["warnings"]?.try(&.as_a?).try(&.dup) || [] of JSON::Any
+      existing_warnings = hash["warnings"]?.try(&.as_a?).try(&.to_a) || [] of JSON::Any
       texts = existing_warnings.map { |entry| entry.as_s? || entry.to_s }
+      prepended = [] of JSON::Any
       warnings.each do |warning|
         next if texts.includes?(warning)
         texts << warning
-        existing_warnings << JSON::Any.new(warning)
+        prepended << JSON::Any.new(warning)
       end
-      hash["warnings"] = JSON::Any.new(existing_warnings) unless existing_warnings.empty?
+      unless prepended.empty? && existing_warnings.empty?
+        hash["warnings"] = JSON::Any.new(prepended + existing_warnings)
+      end
       hash["_ansible_discovery_warning"] = JSON.parse(display_warnings.to_json) unless display_warnings.empty?
       stamped = JSON::Any.new(hash)
       @hv_generation += 1 if hash.has_key?("ansible_facts") || (stamp_fact && async_wrapped)
