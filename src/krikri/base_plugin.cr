@@ -2368,8 +2368,13 @@ module Krikri
       false
     end
 
+    protected def secontext_param(key : String) : String?
+      return nil if explicit_null_param?(key)
+      @params[key]?
+    end
+
     protected def secontext_requested? : Bool
-      !!(@params["seuser"]? || @params["serole"]? || @params["setype"]? || @params["selevel"]?)
+      ["seuser", "serole", "setype", "selevel"].any? { |key| !secontext_param(key).nil? }
     end
 
     # libselinux's lgetfilecon_raw: `ls -Zd`'s first field (the l-prefix
@@ -2400,11 +2405,11 @@ module Krikri
     protected def desired_selinux_context(path : String, current : Array(String)) : Array(String)
       desired = current.dup
       {"seuser", "serole", "setype"}.each_with_index do |param, index|
-        next unless value = @params[param]?
+        next unless value = secontext_param(param)
         next if index >= desired.size
         desired[index] = value == "_default" ? selinux_default_context_part(path, index, current) : value
       end
-      if selevel = @params["selevel"]?
+      if selevel = secontext_param("selevel")
         if selinux_mls_enabled? && desired.size > 3
           desired[3] = selevel == "_default" ? selinux_default_context_part(path, 3, current) : selevel
         end
@@ -2493,13 +2498,21 @@ module Krikri
       failure
     end
 
-    # The input_was list the module-param path reports: the task's four
-    # raw se* values, whether set or not (an unset part stays None, which
-    # serializes as null - basic.py passes load_file_common_arguments'
-    # merged list, where unset parts are None).
-    protected def secontext_input_was : JSON::Any
+    # The input_was list the module-param path reports: the task's se*
+    # values, whether set or not (unset/null parts stay None, which
+    # serializes as null). basic.py's load_file_common_arguments drops the
+    # selevel slot when MLS is disabled and resolves "_default" through
+    # matchpathcon, using the path when the caller can supply one.
+    protected def secontext_input_was(path : String? = nil) : JSON::Any
+      keys = ["seuser", "serole", "setype"]
+      keys << "selevel" if selinux_mls_enabled?
+      values = keys.map { |param| secontext_param(param) }
+      defaults = path && values.includes?("_default") ? selinux_default_context(path) : nil
       JSON::Any.new(
-        ["seuser", "serole", "setype", "selevel"].map { |param| JSON::Any.new(@params[param]?) }
+        values.map_with_index do |value, index|
+          value = defaults.try(&.[index]?) if value == "_default"
+          JSON::Any.new(value)
+        end
       )
     end
 
