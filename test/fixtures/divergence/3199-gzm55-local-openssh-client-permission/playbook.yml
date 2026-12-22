@@ -1,0 +1,10 @@
+---
+# #3199 - gzm55.local_openssh_client_permission: the role's failing task
+# verbatim. Only the block's ssh-connection `when:` list and the two
+# host-state file tasks that follow are trimmed so the case runs read-only
+# against localhost.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - gzm55.local_openssh_client_permission

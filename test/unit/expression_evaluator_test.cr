@@ -3166,6 +3166,28 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       end
     end
 
+    it "unwraps a one-element non-string custom lookup result like ansible (issue #698, #3199)" do
+      return unless ansible_importable
+      dir = File.join(Dir.tempdir, "krikri-lookup-join-#{Random.rand(1_000_000)}")
+      Dir.mkdir_p(dir)
+      write_ints_lookup(dir, "singlel.py", <<-PYTHON)
+        from ansible.plugins.lookup import LookupBase
+
+        class LookupModule(LookupBase):
+            def run(self, terms, variables=None, **kwargs):
+                return [42]
+        PYTHON
+      begin
+        evaluator = plugin_dir_evaluator(dir)
+        evaluator.evaluate("lookup('singlel', 3)").must_equal("42")
+        evaluator.evaluate("42 != lookup('singlel', 3)").must_equal("False")
+        JSON.parse(evaluator.evaluate("query('singlel', 3)")).as_a.map(&.as_i).must_equal([42])
+        JSON.parse(evaluator.evaluate("lookup('singlel', 3, wantlist=True)")).as_a.map(&.as_i).must_equal([42])
+      ensure
+        FileUtils.rm_r(dir)
+      end
+    end
+
     it "keeps a wide-int result a list on the jinja engine path" do
       return unless ansible_importable
       dir = File.join(Dir.tempdir, "krikri-lookup-join-#{Random.rand(1_000_000)}")

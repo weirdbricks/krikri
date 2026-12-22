@@ -381,7 +381,6 @@ module Krikri
 
         # wantlist/errors are Templar's own generic options -
         # Ansible pops them before the plugin ever sees the kwargs.
-        wantlist = kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") }
         options = Hash(String, JSON::Any).new
         kwargs.each do |kwarg|
           key, _, raw_value = kwarg.strip.partition('=')
@@ -427,34 +426,12 @@ module Krikri
         end
         result = outcome.value
 
-        # Same list-form convention as lookup_inventory_hostnames: a
-        # list-shaped result is comma-joined into a scalar only when
-        # the caller asked for a scalar lookup() AND got something -
-        # query()/wantlist=True/an empty result stay a real list.
-        # ansible-core's _invoke_lookup joins with ",".join and returns
-        # the sequence AS-IS when that raises TypeError - only an
-        # all-string result comma-joins; one non-string element (an
-        # Int64, or a BIGINT_SENTINEL_PREFIX-marked string, which IS an
-        # integer too wide for Int64 - issue #695) keeps the real list.
-        # Joining a marked string used to leak the marker into the
-        # rendered text.
         items = result.as_a?
         return result.to_json unless items
-        list_form = wantlist || query_mode || items.empty? ||
-                    items.any? do |item|
-                      !(raw = item.raw).is_a?(String) || !Krikri.bigint_digits(raw).nil?
-                    end
-        # Assigned on BOTH branches: a nested lookup evaluated on this
-        # evaluator must never leave a stale true behind a joined str.
-        @lookup_list_form = list_form
-        if list_form
-          # The embedded bare-call renderer (#evaluate_bare_lookup_call)
-          # must know this result kept its list - it renders Python repr
-          # for list-kept results, never for a joined str (issue #695).
-          items.to_json
-        else
-          items.map { |item| item.as_s }.join(",")
-        end
+        # One shared result shaper: plain lookup() comma-joins a list and
+        # unwraps a single non-string element like ansible's _invoke_lookup
+        # (issue #698), while query()/wantlist=True keep the list.
+        lookup_scalar_result(items, kwargs, query_mode)
       end
 
       # amazon.aws.aws_secret (Secrets Manager) - natively implemented for
@@ -487,16 +464,7 @@ module Krikri
         rescue ex : Krikri::AwsSecretLookup::Error
           raise PythonLookupRunner::LookupError.new("The lookup plugin '#{lookup_type}' failed: #{ex.message}")
         end
-        list_form = query_mode || kwargs.any? { |kwarg| kwarg.strip.downcase.starts_with?("wantlist=true") } || result.empty?
-        # Assigned on BOTH branches: a nested lookup evaluated on this
-        # evaluator must never leave a stale true behind a joined str.
-        @lookup_list_form = list_form
-        if list_form
-          # Same list-form provenance flag the custom-python dispatch sets.
-          result.to_json
-        else
-          result.map { |item| item.raw.is_a?(String) ? item.as_s : item.to_json }.join(",")
-        end
+        lookup_scalar_result(result, kwargs, query_mode)
       end
 
       # A lookup option/term arrives as a JSON::Any native value - strings
@@ -556,22 +524,7 @@ module Krikri
           end
           raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' failed: #{ex.message}")
         end
-        # Same list-form convention as the custom-python dispatch: a
-        # list-shaped result comma-joins for a plain lookup() of strings
-        # only; query()/wantlist=True/empty/non-string results keep the
-        # real list.
-        list_form = query_mode ||
-                    kwargs.any? { |kwarg| kwarg.strip.downcase.starts_with?("wantlist=true") } ||
-                    result.empty? ||
-                    result.any? { |item| !(raw = item.raw).is_a?(String) || !Krikri.bigint_digits(raw).nil? }
-        # Assigned on BOTH branches: a nested lookup evaluated on this
-        # evaluator must never leave a stale true behind a joined str.
-        @lookup_list_form = list_form
-        if list_form
-          result.to_json
-        else
-          result.map { |item| item.as_s }.join(",")
-        end
+        lookup_scalar_result(result, kwargs, query_mode)
       end
 
       # `query(lookup_type, args)` - Ansible's list-forcing sibling

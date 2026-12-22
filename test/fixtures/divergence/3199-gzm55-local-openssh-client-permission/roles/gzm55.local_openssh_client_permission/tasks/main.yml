@@ -1,0 +1,15 @@
+---
+- name: Fix ~/.ssh dir permission
+
+  run_once: True
+  delegate_to: localhost
+  vars:
+    ansible_become: False
+    ansible_become_user: "{{ lookup('id', 'uname') }}"
+  block:
+  - name: $HOME should be owned by the invoking user (sudo -H to the other user)
+    ansible.builtin.stat:
+      path: "{{ '~' | expanduser | realpath }}"
+      follow: True
+    register: home_stat
+    failed_when: home_stat.stat.uid != lookup('id', 'uid')
