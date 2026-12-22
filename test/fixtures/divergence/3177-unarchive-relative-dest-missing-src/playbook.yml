@@ -1,0 +1,13 @@
+# hax0rbana_adam.djbdns tasks/install.yml's "Decompressing source code"
+# task verbatim, except `get_url` seeded nothing: under --check the source
+# archive was never downloaded, so the module's own src check fails (as it
+# does on the real host in check mode).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Decompressing source code
+      ansible.builtin.unarchive:
+        src: ./djbdns-1.05.tar.gz
+        dest: .
+        remote_src: true
