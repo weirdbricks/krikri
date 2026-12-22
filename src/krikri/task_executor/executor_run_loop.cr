@@ -6423,7 +6423,8 @@ module Krikri
     # function at all (its register is built from the evaluated
     # condition), which is what keeps its entry out.
     private def attach_module_redirect_deprecations(task : Task, result : JSON::Any) : JSON::Any
-      entry = PlaybookParser.redirect_deprecation_result_entry(task.module_name) || return result
+      entry = PlaybookParser.redirect_deprecation_result_entry(
+        task.module_deprecation_spelling || task.module_name) || return result
       # A task that ran the role's / playbook's own `library/` file rather
       # than the collection module the bare name redirects to carries no
       # load-time deprecation at all in real (issue #2329 - the same shadow

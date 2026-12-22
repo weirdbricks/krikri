@@ -1,0 +1,4 @@
+---
+mondoo_gpg_keyid: 4CE909E26AE7439C39CE7647AC69C65100E1C42B
+mondoo_deb_repo: "deb https://releases.mondoo.io/debian/ stable main"
+mondoo_deb_gpgkey: "https://releases.mondoo.io/debian/pubkey.gpg"

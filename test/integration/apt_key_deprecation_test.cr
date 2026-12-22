@@ -1,14 +1,15 @@
 require "../minitest_helper"
 
-# ansible.builtin.apt_key is deprecated in ansible-core itself (issue #917):
-# every task occurrence prints the [DEPRECATION WARNING] (with its Origin
-# block at the module key's own position) ahead of the PLAY banner, the
+# ansible-core's own apt_key deprecation (issue #917): every task
+# occurrence prints the [DEPRECATION WARNING] ahead of the PLAY banner, the
 # once-per-run trailer prints once, and every task result the module
 # actually produced carries the `deprecations` entry - live-verified vs
-# ansible-core 2.19.11 for the bare, FQCN and ansible.legacy spellings,
-# including that a bare `apt_key:` echoes its as-written name while the
-# qualified spellings echo their as-written qualified name, and that the
-# removal tail names ansible-core, not a collection.
+# ansible-core 2.21.6 for the bare, FQCN and ansible.legacy spellings:
+# bare and FQCN carry an Origin block at the module key, while the
+# ansible.legacy spelling resolves through an untagged bare-key path and
+# prints a position-less `<unknown>` block (issue #3221). A bare name under
+# a non-empty collections scope takes the same untagged path, echoing the
+# bare name (or ansible.builtin.apt_key when that collection is in scope).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 
@@ -59,7 +60,7 @@ describe "apt_key deprecation warning" do
     stdout.must_include("\\\"deprecator\\\": {\\\"resolved_name\\\": \\\"ansible.builtin\\\", \\\"type\\\": null}")
   end
 
-  it "prints once per task occurrence and echoes the as-written spelling" do
+  it "prints once per task occurrence and echoes the legacy spelling as the bare name" do
     _stdout, stderr = run(<<-PLAYBOOK)
       - hosts: localhost
         gather_facts: false
@@ -77,9 +78,46 @@ describe "apt_key deprecation warning" do
             ignore_errors: true
       PLAYBOOK
 
-    stderr.must_include("[DEPRECATION WARNING]: apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.")
-    stderr.must_include("[DEPRECATION WARNING]: ansible.legacy.apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.")
-    stderr.scan(/DEPRECATION WARNING\]: .*apt_key has been deprecated/).size.must_equal(2)
+    stderr.wont_include("ansible.legacy.apt_key has been deprecated")
+    stderr.scan(/DEPRECATION WARNING\]: apt_key has been deprecated/).size.must_equal(2)
+    # The legacy spelling's untagged resolution drops the position too,
+    # unlike the bare task's positioned block.
+    stderr.must_include("Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.\nOrigin: <unknown>\n\napt_key\n\n")
+  end
+
+  it "uses a position-less Origin and the bare name under a non-builtin collections scope" do
+    _stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        collections:
+          - ansible.windows
+        tasks:
+          - name: scoped
+            apt_key:
+              state: present
+            when: false
+      PLAYBOOK
+
+    stderr.must_include("[DEPRECATION WARNING]: apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.\nOrigin: <unknown>\n\napt_key\n\n")
+    stderr.wont_include("apt_key:\n")
+  end
+
+  it "echoes ansible.builtin.apt_key under an ansible.builtin collections scope" do
+    _stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        collections:
+          - ansible.builtin
+        tasks:
+          - name: scoped
+            apt_key:
+              state: present
+            when: false
+      PLAYBOOK
+
+    stderr.must_include("[DEPRECATION WARNING]: ansible.builtin.apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.\nOrigin: <unknown>\n\nansible.builtin.apt_key\n\n")
   end
 
   it "warns for a when-false skipped apt_key task" do
