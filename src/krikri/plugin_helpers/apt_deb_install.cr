@@ -380,14 +380,23 @@ module Krikri
         return "E:Invalid archive member header" unless member_size && member_size >= 0
         member_name = String.new(header[0, 16]).strip.chomp('/')
         control_found = true if member_name.starts_with?("control.tar")
-        next_offset = offset + 60 + member_size
-        if next_offset > size
-          return "E:read, still have #{next_offset - size} to read but none left"
+        member_end = offset + 60 + member_size
+        if member_end > size
+          return "E:read, still have #{member_end - size} to read but none left"
         end
-        offset = next_offset
+        # ar pads each member's data to an even byte boundary with a newline
+        # byte, and apt's archive reader skips it; without the skip an odd-sized
+        # member (compressed control/data tarballs usually are) desyncs the
+        # next 60-byte header read, turning a valid deb into "Invalid archive
+        # member header".
+        offset = member_end + ar_padding(member_size)
       end
       return "E:Internal error, could not locate member control.tar.{zstlz4gzxzbz2lzma}" unless control_found
       nil
+    end
+
+    private def ar_padding(member_size : Int64) : Int64
+      member_size.odd? ? 1_i64 : 0_i64
     end
 
     private def deb_architectures : {String, Array(String)}

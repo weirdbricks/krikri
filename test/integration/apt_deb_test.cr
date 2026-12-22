@@ -937,6 +937,37 @@ describe "apt plugin deb: byte-parity fixes (issue 3202)" do
     end
   end
 
+  it "accepts an odd-sized trailing ar member with its pad byte (issue 3219)" do
+    with_deb_fixture_shims do |env, fixture, dpkg_log, _|
+      padded = File.join(File.dirname(fixture), "odd-padded.deb")
+      extra_header = String.build do |io|
+        io << "extra".ljust(16)
+        io << "0".ljust(12)
+        io << "0".ljust(6)
+        io << "0".ljust(6)
+        io << "100644".ljust(8)
+        io << "1".ljust(10)
+        io << "`\n"
+      end
+      File.open(padded, "wb") do |io|
+        io.write(File.read(fixture).to_slice)
+        io.write(extra_header.to_slice)
+        io << "x\n"
+      end
+      result = PluginSpecHelper.run("apt", {
+        "deb"               => padded,
+        "state"             => "present",
+        "_environment"      => env,
+        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+    end
+  end
+
   it "rejects a foreign-architecture deb with DebPackage.check()'s wording" do
     with_deb_fixture_shims(architecture: "mips64el") do |env, fixture, dpkg_log, _|
       result = PluginSpecHelper.run("apt", {

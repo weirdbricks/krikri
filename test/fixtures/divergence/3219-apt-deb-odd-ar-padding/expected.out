@@ -1,0 +1,12 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Build a .deb with an odd-sized ar member in the scratch tree] ************
+changed: [localhost]
+
+TASK [Install | install deb] ***************************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
