@@ -1,0 +1,54 @@
+# Issue #3198: galaxyproject.rabbitmq's looped yum_repository task passes
+# list-valued baseurl/gpgkey through whole-span templates. Ansible keeps a
+# native list and writes one URL per continuation line; krikri split the
+# JSON-array text into a malformed literal.
+- hosts: local
+  gather_facts: false
+  vars:
+    repos_dir: "{{ playbook_dir }}/repos"
+    rabbitmq_yum_repositories:
+      - name: modern-erlang
+        description: modern-erlang
+        baseurl:
+          - https://yum1.rabbitmq.com/erlang/el/$releasever/$basearch
+          - https://yum2.rabbitmq.com/erlang/el/$releasever/$basearch
+        gpgkey: https://github.com/rabbitmq/signing-keys/releases/download/3.0/cloudsmith.rabbitmq-erlang.E495BB49CC4BBE5B.key
+      - name: rabbitmq-noarch
+        description: rabbitmq-noarch
+        baseurl:
+          - https://yum2.rabbitmq.com/rabbitmq/el/$releasever/noarch
+          - https://yum1.rabbitmq.com/rabbitmq/el/$releasever/noarch
+        gpgkey:
+          - https://github.com/rabbitmq/signing-keys/releases/download/3.0/cloudsmith.rabbitmq-server.9F4587F226208342.key
+          - https://github.com/rabbitmq/signing-keys/releases/download/3.0/rabbitmq-release-signing-key.asc
+  tasks:
+    - name: Create repos directory
+      ansible.builtin.file:
+        path: "{{ repos_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Configure Erlang/RabbitMQ yum repositories
+      ansible.builtin.yum_repository:
+        file: rabbitmq
+        name: "{{ item.name }}"
+        description: "{{ item.description }}"
+        baseurl: "{{ item.baseurl }}"
+        repo_gpgcheck: true
+        enabled: true
+        gpgkey: "{{ item.gpgkey }}"
+        gpgcheck: true
+        sslverify: true
+        sslcacert: "/etc/pki/tls/certs/ca-bundle.crt"
+        metadata_expire: 300
+        reposdir: "{{ repos_dir }}"
+      loop: "{{ rabbitmq_yum_repositories }}"
+
+    - name: Show generated repo file
+      ansible.builtin.command: "cat {{ repos_dir }}/rabbitmq.repo"
+      register: repo_file
+      changed_when: false
+
+    - name: Print generated repo file
+      ansible.builtin.debug:
+        var: repo_file.stdout_lines

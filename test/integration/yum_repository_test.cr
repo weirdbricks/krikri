@@ -224,6 +224,30 @@ describe "yum_repository plugin" do
     second["changed"].as_bool.must_equal(true)
   end
 
+  # A whole-span templated list (`baseurl: "{{ item.baseurl }}"`) reaches
+  # the plugin as a native JSON array, not a comma-joined string. Splitting
+  # the JSON text BasePlugin demotes it to wrote a malformed baseurl literal
+  # that dnf rejected (issue #3198).
+  it "writes native list params from whole-span templates like Ansible's check_type_list" do
+    result = PluginSpecHelper.run_raw("yum_repository", {
+      "name"        => JSON::Any.new("nativelist"),
+      "description" => JSON::Any.new("d"),
+      "baseurl"     => JSON::Any.new([JSON::Any.new("https://a.example.com"), JSON::Any.new("https://b.example.com")]),
+      "gpgkey"      => JSON::Any.new([JSON::Any.new("https://example.com/key1"), JSON::Any.new("https://example.com/key2")]),
+      "exclude"     => JSON::Any.new([JSON::Any.new("foo"), JSON::Any.new("bar")]),
+      "includepkgs" => JSON::Any.new([JSON::Any.new("baz"), JSON::Any.new("qux")]),
+      "reposdir"    => JSON::Any.new(repo_dir),
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    content = File.read(repo_path("nativelist"))
+    content.must_include("baseurl = https://a.example.com\n\thttps://b.example.com\n")
+    content.must_include("gpgkey = https://example.com/key1\n\thttps://example.com/key2\n")
+    content.must_include("exclude = foo bar\n")
+    content.must_include("includepkgs = baz qux\n")
+    result["diff"].as_h["after"].as_s.must_include("baseurl = https://a.example.com\nhttps://b.example.com\n")
+  end
+
   it "writes newly-added tuning knobs as plain key = value lines" do
     PluginSpecHelper.run("yum_repository", {
       "name"        => "knobstest",
