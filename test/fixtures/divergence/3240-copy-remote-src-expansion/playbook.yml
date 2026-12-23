@@ -1,0 +1,26 @@
+---
+# Issue #3240: copy's src is a type='path' option, so for remote_src the
+# module's check_type_path expands env vars and then ~ before its existence
+# check and its missing-src message.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: existing remote tilde src
+      copy:
+        remote_src: yes
+        src: '~/.bashrc'
+        dest: '{{ playbook_dir }}/bashrc_copy'
+      ignore_errors: true
+    - name: envvar remote src
+      copy:
+        remote_src: yes
+        src: '$HOME/.bashrc'
+        dest: '{{ playbook_dir }}/bashrc_copy_env'
+      ignore_errors: true
+    - name: missing remote tilde src
+      copy:
+        remote_src: yes
+        src: '~/.local/share/solana/install/active_release/bin/'
+        dest: '{{ playbook_dir }}/solana_copy'
+      ignore_errors: true

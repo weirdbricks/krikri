@@ -1,0 +1,1 @@
+export COPY_REMOTE_SRC_CASE=1

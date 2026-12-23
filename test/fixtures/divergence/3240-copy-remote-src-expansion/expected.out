@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [existing remote tilde src] ***********************************************
+changed: [localhost]
+
+TASK [envvar remote src] *******************************************************
+changed: [localhost]
+
+TASK [missing remote tilde src] ************************************************
+[ERROR]: Task failed: Module failed: Source <WORK>/home/.local/share/solana/install/active_release/bin/ not found
+Origin: <WORK>/playbook.yml:21:7
+
+19         dest: '{{ playbook_dir }}/bashrc_copy_env'
+20       ignore_errors: true
+21     - name: missing remote tilde src
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Source <WORK>/home/.local/share/solana/install/active_release/bin/ not found"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
