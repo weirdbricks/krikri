@@ -15,6 +15,7 @@ require "./variable_substitutor/expression_evaluator"
 require "./variable_substitutor/jinja_renderer"
 require "./vault"
 require "./timing_profile"
+require "./debug_messages"
 
 module Krikri
   # ConditionalEvaluator - Evaluates Ansible when: conditions
@@ -186,6 +187,71 @@ module Krikri
     # fatal msg can never disagree about which clause failed.
     def self.conditional_clause_label(clause_key : String) : String
       "#{clause_key == "until" ? "An" : "A"} '#{clause_key}' expression failed"
+    end
+
+    # The wrapper prefixes ansible puts around a conditional failure DETAIL.
+    # The expression-render one lives at its own single place in
+    # debug_messages; the other two are spelled here so the shared wording
+    # table below is the only place an emitter decides between them.
+    CONDITIONAL_EVALUATION_PREFIX = "Error while evaluating conditional: "
+    TEMPLATE_RENDER_PREFIX        = "Error rendering template: "
+
+    # The wording ansible attaches to a conditional clause's failure detail,
+    # shared by every clause boundary that reports one (when:, until:,
+    # changed_when:/failed_when:, assert: that:, constructed groups:).
+    # Earlier fixes added a wording class at one emitter at a time, so the
+    # next one (a string-container `in` TypeError) landed in only one
+    # boundary and diverged again. Callers wrap this detail in their own
+    # "Task failed: <clause label>: " framing (or store it bare in
+    # *_when_result); the wording class itself depends only on the exception
+    # and how the clause failed.
+    #
+    # *render_phase* marks a failure while RENDERING the clause's template
+    # spans (real's Templar.template): a whole-template clause words a
+    # runtime expression failure "Error rendering template:" and an
+    # unresolvable filter/test name "Syntax error in template:", while the
+    # unbraced expression evaluator keeps expression wording. *template_origin*
+    # marks an operand TypeError that killed a variable's own value, which
+    # real also words as a template render.
+    def self.conditional_failure_detail(ex : Exception, clause : String,
+                                        render_phase : Bool = false,
+                                        template_origin : Bool = false) : String
+      case ex
+      when ConditionalEvaluator::TemplateDelimiterError,
+           ConditionalEvaluator::UntrustedExpressionError,
+           ConditionalEvaluator::ConditionalBooleanError,
+           Krikri::FilterPluginError,
+           Krikri::TestPluginError,
+           Krikri::LookupPluginError
+        ex.message.to_s
+      when VariableSubstitutor::FilterEngine::FilterFailureError
+        message = ex.message.to_s
+        message.starts_with?("The filter plugin '") ? message : "#{CONDITIONAL_EVALUATION_PREFIX}#{message}"
+      when VariableSubstitutor::FilterEngine::UnknownFilterError,
+           VariableSubstitutor::UnknownTestError
+        if render_phase
+          TemplateSyntaxErrorText.wrap(ex.message.to_s)
+        else
+          expression_syntax_error(ex.message.to_s, clause)
+        end
+      when RenderExpressionError
+        message = ex.message.to_s.lchop(Krikri::EXPRESSION_RENDER_PREFIX)
+        prefix = render_phase && all_template_conditional?(clause.strip) ? TEMPLATE_RENDER_PREFIX : Krikri::EXPRESSION_RENDER_PREFIX
+        "#{prefix}#{message}"
+      when ConditionalEvaluator::OrderingTypeError
+        "#{Krikri::EXPRESSION_RENDER_PREFIX}#{ex.message}"
+      else
+        message = ex.message.to_s
+        if PlusMinusOperandError.operand_type_message?(message)
+          if render_phase || template_origin
+            "#{TEMPLATE_RENDER_PREFIX}#{message}"
+          else
+            "#{Krikri::EXPRESSION_RENDER_PREFIX}#{message}"
+          end
+        else
+          "#{CONDITIONAL_EVALUATION_PREFIX}#{message}"
+        end
+      end
     end
 
     # Raised only when *raise_undefined* is true (currently: task-level
@@ -4571,17 +4637,21 @@ module Krikri
       # undefined" the strict raise below used to surface first
       # (asg1612.gluster round71000: `when: node_1 in
       # hostvars[inventory_hostname]['ansible_nodename']` with `node_1`
-      # never defined). Deliberately NOT widened to the
-      # undefined-in-*list* path (list.__contains__ compares by
-      # equality and returns False for an Undefined without raising -
-      # Ansible skips such a task) or to any raise_undefined=false
-      # (lenient) caller: both keep their existing behavior untouched.
+      # never defined). That TypeError is ansible's RenderExpressionError,
+      # so every clause boundary words it "Error rendering expression:"
+      # (issue #3229: acikogun.winit's `go_rmt_ver.content not in
+      # go_local_ver.stdout | default('notinstalled')` in check mode).
+      # Deliberately NOT widened to the undefined-in-*list* path
+      # (list.__contains__ compares by equality and returns False for an
+      # Undefined without raising - Ansible skips such a task) or to any
+      # raise_undefined=false (lenient) caller: both keep their existing
+      # behavior untouched.
       begin
         item = evaluate_value(item_expr, vars, raise_undefined)
       rescue ex : UndefinedVariableError
         container = raise_undefined ? (evaluate_value(container_expr, vars, false) rescue nil) : nil
         if container.is_a?(String)
-          raise UndefinedVariableError.new(
+          raise RenderExpressionError.new(
             "'in <string>' requires string as left operand, not UndefinedMarker"
           )
         end

@@ -685,13 +685,14 @@ describe Krikri::ConditionalEvaluator do
       # itself reaches __contains__ and Python raises "'in <string>'
       # requires string as left operand, not UndefinedMarker" -
       # Ansible FAILS the task rather than treating the whole
-      # conditional as falsy. (The strict raise previously surfaced
-      # first with the generic "'node_1' is undefined" instead.)
+      # conditional as falsy, and that TypeError is an expression-render
+      # failure (RenderExpressionError), so every clause boundary words it
+      # "Error rendering expression:" (issue #3229).
       v = Hash(String, JSON::Any).new
       v["inventory_hostname"] = JSON.parse(%("node1"))
       v["hostvars"] = JSON.parse(%({"node1": {"ansible_nodename": "node1"}}))
       assert_raises_message(
-        Krikri::ConditionalEvaluator::UndefinedVariableError,
+        Krikri::RenderExpressionError,
         /'in <string>' requires string as left operand, not UndefinedMarker/
       ) do
         Krikri::ConditionalEvaluator.evaluate(
@@ -699,6 +700,22 @@ describe Krikri::ConditionalEvaluator do
           strict: true, raise_undefined: true
         )
       end
+    end
+
+    it "classifies every conditional failure class through the one shared wording table" do
+      # Each clause boundary (when:, until:, changed_when:/failed_when:,
+      # assert: that:, groups:) used to decide these prefixes on its own,
+      # which is how the string-container in TypeError landed in only one.
+      ex_message = "'in <string>' requires string as left operand, not UndefinedMarker"
+      Krikri::ConditionalEvaluator.conditional_failure_detail(
+        Krikri::RenderExpressionError.new(ex_message), "node_1 in text"
+      ).must_equal("Error rendering expression: #{ex_message}")
+      Krikri::ConditionalEvaluator.conditional_failure_detail(
+        Krikri::RenderExpressionError.new(ex_message), "{{ node_1 in text }}", render_phase: true
+      ).must_equal("Error rendering template: #{ex_message}")
+      Krikri::ConditionalEvaluator.conditional_failure_detail(
+        Krikri::ConditionalEvaluator::UndefinedVariableError.new("'node_1' is undefined"), "node_1 in text"
+      ).must_equal("Error while evaluating conditional: 'node_1' is undefined")
     end
 
     it "keeps an undefined left operand against a LIST/ARRAY container returning false (no raise)" do

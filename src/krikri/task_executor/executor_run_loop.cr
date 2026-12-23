@@ -1977,10 +1977,7 @@ module Krikri
           # conditional: No first item, sequence was empty."). A role-local
           # filter's own failure keeps the plugin wording real prints for it
           # (live-probed same session, both when: forms).
-          if ex.message.try(&.starts_with?("The filter plugin '"))
-            raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}")
-          end
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}Error while evaluating conditional: #{ex.message}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: true)}")
         rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
           # The `{{ }}`-wrapped `when:` form compiles its filter/test names
           # during the RENDER (substitute), before the unbraced form's own
@@ -1990,7 +1987,7 @@ module Krikri
           # NOT the "Syntax error in expression" wording the unbraced
           # form's gate produces. Unrescued, the raise escaped substitute
           # itself and crashed the whole run instead of failing one task.
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{TemplateSyntaxErrorText.wrap(ex.message.to_s)}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: true)}")
         rescue ex : PlusMinusOperandError
           # The `{{ }}`-wrapped form is a TEMPLATE render, and real words an
           # operand TypeError that kills one "Error rendering template:
@@ -2002,12 +1999,7 @@ module Krikri
           # conditional: 'missing' is undefined"). Unrescued, the raise
           # escaped substitute itself and crashed the whole run instead of
           # failing one task.
-          detail = if ex.operand_type_failure?
-                     "Error rendering template: #{ex.message}"
-                   else
-                     "Error while evaluating conditional: #{ex.message}"
-                   end
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{detail}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: true)}")
         rescue ex : Krikri::TestPluginError
           # A TEST plugin's runtime failure while RENDERING an all-template
           # clause is the same conditional-evaluation failure class as the
@@ -2022,7 +2014,7 @@ module Krikri
           # and inside an include_tasks: file it degraded into a per-task
           # "Failed to load included tasks: ..." failure (ctorgalson.vim,
           # issue #2392).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}", ex.cause_text)
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: true)}", ex.cause_text)
         end
 
         # Real re-runs the empty check on an all-template clause's render
@@ -2090,18 +2082,18 @@ module Krikri
           # gets this prefix; an undefined reference keeps the familiar
           # "Error while evaluating conditional: " shape (assert:'s own
           # identical split lives in assert_action_plugin.cr).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
         rescue ex : RenderExpressionError
-          # A Python list-method's runtime failure ("'z' is not in list"):
-          # real words it "Task failed: Error rendering expression: <msg>"
-          # with the plain prefix and no conditional wrapper (probed vs
-          # 2.19.11 2026-10-10, `when: lst.index('z') == 1`).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}Error rendering expression: #{ex.message}")
+          # A Python list-method's runtime failure ("'z' is not in list") or a
+          # string-container `in` TypeError: real words it "Error rendering
+          # expression: <msg>" with the plain prefix and no conditional
+          # wrapper (issue #1423, issue #3229).
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
         rescue ex : ConditionalEvaluator::OrderingTypeError
           # A str-vs-number ordering comparison ('10' >= 1): Python's TypeError
           # is an expression render failure in ansible too, framed the same way
           # as the list-method one above (issue #219).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}Error rendering expression: #{ex.message}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
         rescue ex : Krikri::FilterPluginError
           # A FILTER plugin's runtime failure (e.g. length on None) - real
           # prints its wrapper message with the plain "Task failed: " prefix
@@ -2109,7 +2101,7 @@ module Krikri
           # against 2.19.11 for the mandatory twin). A cause whose exception
           # carried an `obj` rides along as an extra chain record; every
           # other filter cause ends the chain at the wrapper (issue #2487).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}", ex.cause_record)
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}", ex.cause_record)
         rescue ex : TestPluginError
           # A TEST plugin's runtime failure (the version test's own
           # validation errors: unknown kwargs, strict/version_type
@@ -2119,7 +2111,7 @@ module Krikri
           # failed: " prefix and no conditional wrapper (live-verified
           # against 2.19.11 for the kwargs matrix, round 5210000
           # follow-up: bodsch.icingaweb2's strict=True).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}", ex.cause_text)
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}", ex.cause_text)
         rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
           # Same FilterFailureError split as the braced-render rescue above:
           # a filter that ran and failed is conditional-evaluation wording
@@ -2128,10 +2120,7 @@ module Krikri
           # raising role-local filter (live-probed same session) - never the
           # "Syntax error in expression:" wording an unresolvable FILTER
           # NAME gets below.
-          if ex.message.try(&.starts_with?("The filter plugin '"))
-            raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}")
-          end
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}Error while evaluating conditional: #{ex.message}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
         rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
           # A compile-time-rejected filter/test name gets Ansible's own
           # "Syntax error in expression: " wording - Jinja's compiler
@@ -2143,7 +2132,7 @@ module Krikri
           # adarnimrod.apache's assert: version_compare preflight). The
           # delimiter sentence rides along whenever the RAW clause carries
           # one (see ConditionalEvaluator.expression_syntax_error).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.expression_syntax_error(ex.message.to_s, when_condition)}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
         rescue ex
           # An operand TypeError that killed a VARIABLE's own value - reached
           # because the clause read it - is a failed TEMPLATE render in real,
@@ -2160,13 +2149,9 @@ module Krikri
           # live-verified same session). The scan only runs on this error
           # path, and only for the operand-type message shape.
           detail = ex.message.to_s
-          if PlusMinusOperandError.operand_type_message?(detail)
-            if task && host && value_failure_var_origin(task, detail, reachable_from: when_condition, host: host)
-              raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}Error rendering template: #{detail}")
-            end
-            raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}Error rendering expression: #{detail}")
-          end
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}Error while evaluating conditional: #{ex.message}")
+          template_origin = !!(task && host && PlusMinusOperandError.operand_type_message?(detail) &&
+                               value_failure_var_origin(task, detail, reachable_from: when_condition, host: host))
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, template_origin: template_origin)}")
         ensure
           VarSubstitutor.pop_current_when_site if task
         end
@@ -6485,35 +6470,14 @@ module Krikri
         # Tolerating shapes (`default(...)`, `is defined`) still pass the
         # strict span's own probe and keep rendering as before.
         substitutor.substitute(clause, strict: true)
-      rescue e : UndefinedVariableError
-        raise ChangedFailedWhenRenderSyntaxError.new("Error while evaluating conditional: #{e.message}")
-      rescue e : RenderExpressionError
-        # A Python string/list method that raised while the span rendered.
-        # Real's wording depends on the clause's shape: a whole-template
-        # clause (`{{ lst.pop() }}`) is rendered as a template and reads
-        # "Error rendering template: pop from empty list", while the same
-        # span embedded in a larger expression reads "Error rendering
-        # expression: pop from empty list" (both live-verified vs 2.21.6,
-        # issue #1987).
-        prefix = ConditionalEvaluator.all_template_conditional?(clause) ? "Error rendering template: " : "Error rendering expression: "
-        raise ChangedFailedWhenRenderSyntaxError.new("#{prefix}#{e.message}")
-      rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
-        # A filter that RAN and raised is a runtime failure, not a
-        # template syntax error: real stores the plugin wrapper as-is, or
-        # the conditional-evaluation wording for a bare runtime failure
-        # (first/last on an empty sequence) - live-verified vs 2.21.6 for
-        # both, braced form.
-        message = e.message.to_s
+      rescue e : UndefinedVariableError | RenderExpressionError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+        # Render-phase failures word themselves once at the shared wording
+        # table (a whole-template clause gets "Error rendering template:" /
+        # "Syntax error in template:"; a bare undefined name keeps the
+        # conditional-evaluation wording), so changed_when:/failed_when: and
+        # when: cannot drift apart on a new failure class.
         raise ChangedFailedWhenRenderSyntaxError.new(
-          message.starts_with?("The filter plugin '") ? message : "Error while evaluating conditional: #{message}"
-        )
-      rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
-        # An unresolvable filter/test NAME is a compile failure of the
-        # rendered template (live-verified vs 2.21.6: braced unknown test
-        # store "Syntax error in template: No test named 'x'."). The
-        # unknown-test raise previously escaped every rescue and crashed
-        # the binary once the clause render ran strictly.
-        raise ChangedFailedWhenRenderSyntaxError.new(TemplateSyntaxErrorText.wrap(e.message.to_s))
+          ConditionalEvaluator.conditional_failure_detail(e, clause, render_phase: true))
       end
     end
 
@@ -6532,57 +6496,17 @@ module Krikri
     # wording never covers.
     private def changed_failed_when_error_text(task : Task, key : String, raw : String?, host : Host, exc : Exception) : String
       message = exc.message || ""
-      # A braced form's render-phase unknown filter arrives pre-worded
-      # ("Syntax error in template: ...", substitute_conditional_rendering
-      # _errors) - stored verbatim, like the when:-braced path's wording.
-      if exc.is_a?(ChangedFailedWhenRenderSyntaxError)
-        return message
+      # A braced form's render-phase failure arrives pre-worded by
+      # substitute_conditional_rendering_errors - stored verbatim.
+      return message if exc.is_a?(ChangedFailedWhenRenderSyntaxError)
+      # The strict conditional-type wording is the one raise ansible stores
+      # bare; the other ConditionalBooleanError shapes (e.g. the Omit
+      # scalar) keep the conditional-evaluation trap prefix.
+      if exc.is_a?(ConditionalEvaluator::ConditionalBooleanError) && !message.starts_with?("Conditional result (")
+        return "#{ConditionalEvaluator::CONDITIONAL_EVALUATION_PREFIX}#{message}"
       end
-      # An `!unsafe`-tagged clause is the templar's own trust refusal,
-      # stored bare like real's (no conditional-evaluation wrapper).
-      if exc.is_a?(ConditionalEvaluator::UntrustedExpressionError)
-        return message
-      end
-      # An unknown filter/test (`search` is a TEST, not a filter - issue
-      # #533) is a Jinja COMPILE-time syntax error for ansible: the
-      # template parse fails before any conditional evaluation begins,
-      # so it escapes the `except AnsibleError` conditional-evaluation
-      # trap and stores the bare "Syntax error in expression: ..." shape
-      # the template engine itself reports, not the prefixed trap wording.
-      #
-      # A filter PLUGIN's runtime failure (mandatory's "Mandatory variable
-      # 'x' not defined.", indent's operand TypeError) is stored with its
-      # own wrapper, no conditional-evaluation prefix (live-verified vs
-      # 2.21.6).
-      return message if exc.is_a?(Krikri::FilterPluginError) && message.starts_with?("The filter plugin '")
-      # A bare clause's runtime render failure (a Python string/list method
-      # that raises: `x.index('z')` on a string without 'z') is ansible's
-      # RenderExpressionError class, and real stores it with the "Error
-      # rendering expression: " prefix and no conditional-evaluation wrapper
-      # (live-verified vs 2.21.6, issue #1423: softasap.sa_python3's
-      # `failed_when: not py3_version.stdout.index(python_version)`). The
-      # `{{ }}`-bearing form raises the same class out of the clause's
-      # render, which words it itself (see
-      # #substitute_conditional_rendering_errors). Left uncaught, the raise
-      # escaped #apply_changed_failed_when entirely, crashing the run for a
-      # top-level task and mislabelling the task
-      # "Failed to load included tasks" when it came from an
-      # include_tasks: file.
-      return "Error rendering expression: #{message}" if exc.is_a?(RenderExpressionError)
-      # A filter that RAN and raised is the runtime class instead
-      # (FilterFailureError subclasses UnknownFilterError): its plugin
-      # wrapper, or the conditional-evaluation wording for a bare runtime
-      # failure - live-verified vs 2.21.6 for both (a raising
-      # `changed_when` stores "The filter plugin '...' failed: ...").
-      if exc.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
-        return message.starts_with?("The filter plugin '") ? message : "Error while evaluating conditional: #{message}"
-      end
-      if exc.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError)
-        return ConditionalEvaluator.expression_syntax_error(message, raw || "")
-      end
-      unless exc.is_a?(ConditionalEvaluator::ConditionalBooleanError) && message.starts_with?("Conditional result (")
-        return "Error while evaluating conditional: #{message}"
-      end
+      detail = ConditionalEvaluator.conditional_failure_detail(exc, raw || "")
+      return detail unless exc.is_a?(ConditionalEvaluator::ConditionalBooleanError)
       # A reference to the task's OWN register is the one runtime value
       # the lineage lookup can't classify here: the register is merged
       # into this clause's evaluation context but is not applied into
@@ -6595,10 +6519,10 @@ module Krikri
       # token through the decorate path's compound branch by
       # construction, so only the bare identifier needs pinning here.
       if (reg = task.register) && !reg.empty? && raw.try(&.strip) == reg
-        return message unless (tok = when_token_position(task, key, raw))
-        return with_origin_clause(message, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
+        return detail unless (tok = when_token_position(task, key, raw))
+        return with_origin_clause(detail, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
       end
-      decorate_conditional_value_origin(task, message, host, operand: raw, clause_key: key, clause_raw: raw)
+      decorate_conditional_value_origin(task, detail, host, operand: raw, clause_key: key, clause_raw: raw)
     end
 
     # Tasks real answers with an ACTION result rather than one parsed out of

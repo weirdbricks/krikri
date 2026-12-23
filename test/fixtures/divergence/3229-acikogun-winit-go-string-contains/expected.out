@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Install Go] **************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error rendering expression: 'in <string>' requires string as left operand, not UndefinedMarker
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:11
+
+12     - name: Install Go
+13       block:
+14         - name: Install Go
+             ^ column 11
+
+<<< caused by >>>
+
+A 'when' expression failed: Error rendering expression: 'in <string>' requires string as left operand, not UndefinedMarker
+Origin: <WORK>/playbook.yml:28:13
+
+26             force: true
+27           with_items: "{{ go.symlinks }}"
+28       when: go_rmt_ver.content not in go_local_ver.stdout | default('notinstalled')
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Error rendering expression: 'in <string>' requires string as left operand, not UndefinedMarker"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
