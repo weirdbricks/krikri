@@ -1,0 +1,28 @@
+---
+# Issue #3229's failing task from acikogun.winit tasks/go/common.yml,
+# replayed in `--check` mode like the round: the `when:` compares an
+# undefined `go_rmt_ver.content` against a string container, so real
+# ansible fails it as a RenderExpressionError ("Error rendering
+# expression: 'in <string>' requires string as left operand, not
+# UndefinedMarker") before the block's children run.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Install Go
+      block:
+        - name: Install Go
+          ansible.builtin.unarchive:
+            src: "{{ go.base_url }}/{{ go_rmt_ver.content }}{{ go.file_suffix }}"
+            dest: "{{ go.install }}"
+            remote_src: true
+            mode: 0755
+
+        - name: Create a symbolic links for Go binaries
+          ansible.builtin.file:
+            src: "{{ item.src }}"
+            dest: "{{ item.dest }}"
+            state: link
+            force: true
+          with_items: "{{ go.symlinks }}"
+      when: go_rmt_ver.content not in go_local_ver.stdout | default('notinstalled')

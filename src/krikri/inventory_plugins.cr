@@ -509,9 +509,9 @@ module Krikri
             false
           rescue ex
             if strict
+              detail = ConditionalEvaluator.conditional_failure_detail(ex, conditional.as_s? || "")
               raise ConstructedError.new(
-                "Could not add host #{host.name} to group #{group_name}: " \
-                "Error while evaluating conditional: #{ex.message || ex.class.name}")
+                "Could not add host #{host.name} to group #{group_name}: #{detail}")
             end
             false
           end

@@ -311,14 +311,14 @@ module Krikri
         #     "Version comparison failed: ..." among them; probe: `assert:
         #     that: "'9.3.0' is version('x.y.z', '>=')"`). Also used to
         #     escape uncaught, found via vbotka.freebsd_packages.
-        return that_index_error("Task failed: #{ex.message}", current_index)
+        return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index)
       rescue ex : ConditionalEvaluator::UndefinedVariableError
         # ansible-core 2.19.11 prefixes assert:'s undefined-
         # conditional failure with "Task failed: " exactly like its
         # non-bool one (live-verified: `assert: that: x` on an undefined
         # var → fatal msg "Task failed: Error while evaluating
         # conditional: 'x' is undefined").
-        return that_index_error("Task failed: Error while evaluating conditional: #{ex.message}", current_index)
+        return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index)
       rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
         # A filter that RAN and raised - the same split the when: paths
         # make (executor_run_loop's FilterFailureError arms): a built-in/
@@ -330,7 +330,7 @@ module Krikri
         # FilterFailureError subclasses UnknownFilterError, so without
         # this arm it landed in the compile-time "Syntax error in
         # expression:" bucket below.
-        return filter_failure_result(ex, current_index)
+        return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index)
       rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
         # A compile-time-rejected filter/test name in a `that:` item is
         # Ansible's "Syntax error in expression: " failure class, not
@@ -342,7 +342,7 @@ module Krikri
         # adarnimrod.apache's ca-store Assertions preflight). The
         # delimiter sentence rides along when the RAW item carries one
         # (see ConditionalEvaluator.expression_syntax_error).
-        return that_index_error("Task failed: #{expression_syntax_error_for(conditions, current_index, ex.message)}", current_index)
+        return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index)
       rescue ex : KrikriJinja::TemplateError
         # Jinja's own parse failure for a `that:` item ansible compiles as
         # an expression (`x ==`, `(x == 5`, `# comment`) - real phrases it
@@ -355,10 +355,10 @@ module Krikri
         # carries its offset (with Jinja's line-1 suffix at offset 0).
         return that_index_error("Task failed: Syntax error in expression: #{jinja_syntax_detail(ex.raw_message, conditions[current_index]?.try(&.as_s?) || "")}", current_index)
       rescue ex : RenderExpressionError | VariableSubstitutor::TemplateSyntaxError
-        # A `{% do %}` tag inside a variable the `that:` item reads is a
-        # compile-time syntax error in ansible: the task fails cleanly
-        # with that message instead of the process dying (issue #322).
-        return that_index_error("Task failed: #{render_error_detail(ex)}", current_index)
+        # A `{% do %}` tag or a runtime expression failure writes itself
+        # through the shared conditional wording table; assert: adds only
+        # the plain "Task failed: " prefix.
+        return that_index_error("Task failed: #{render_or_template_detail(ex, conditions, current_index)}", current_index)
       rescue ex : ConditionalEvaluator::ConditionalBooleanError
         # Ansible's assert: prefixes this specific failure
         # "Task failed: " rather than when:'s own "Error while
@@ -373,23 +373,24 @@ module Krikri
         # the fatal msg itself with the tested value's defining site;
         # that_index_error also records how many items were evaluated,
         # so the templating-delimiters deprecation covers this arm too.
-        return that_index_error("Task failed: #{ex.message}", current_index,
+        return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index,
           conditions[current_index]?.try(&.as_s?))
       end
 
       failing ? failure_result(failing, failing_idx) : nil
     end
 
-    # A filter that RAN and raised inside a `that:` item: a built-in/
-    # role-local filter's own failure keeps the plugin wrapper real
-    # prints ("Task failed: The filter plugin '...' failed: ...",
-    # live-verified vs 2.21.6), while a bare runtime failure is
-    # conditional-evaluation wording (live-verified).
-    private def filter_failure_result(ex : VariableSubstitutor::FilterEngine::FilterFailureError, current_index : Int32) : ActionResult
-      if ex.message.try(&.starts_with?("The filter plugin '"))
-        that_index_error("Task failed: #{ex.message}", current_index)
+    # The failing that: item's own raw text, which expression_syntax_error's
+    # delimiter sentence and the shared wording table key on.
+    private def raw_clause_at(conditions : Array(JSON::Any), index : Int32) : String
+      conditions[index]?.try(&.as_s?) || ""
+    end
+
+    private def render_or_template_detail(ex : Exception, conditions : Array(JSON::Any), index : Int32) : String
+      if ex.is_a?(RenderExpressionError)
+        ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, index))
       else
-        that_index_error("Task failed: Error while evaluating conditional: #{ex.message}", current_index)
+        ex.message.to_s
       end
     end
 
@@ -397,21 +398,6 @@ module Krikri
     # the raw item's own shape (see the rescue above).
     private def jinja_syntax_detail(detail : String, raw : String) : String
       JinjaSyntaxText.detail(detail, raw)
-    end
-
-    # A RenderExpressionError may arrive with the "Error rendering
-    # expression: " prefix already attached (the operand/ordering arms of
-    # evaluate_that add it); the conditional evaluator's own raises carry
-    # the bare Python TypeError text, which real assert prefixes the same
-    # way as when: does (live-verified vs 2.21.6: `that: "'x' in
-    # my_none"` -> "Task failed: Error rendering expression: argument of
-    # type 'NoneType' is not iterable").
-    private def render_error_detail(ex : Exception) : String
-      if ex.is_a?(RenderExpressionError) && !ex.message.to_s.starts_with?("Error rendering expression: ")
-        "Error rendering expression: #{ex.message}"
-      else
-        ex.message || ""
-      end
     end
 
     # An `!unsafe`-tagged `that:` item is untrusted expression text:
@@ -460,13 +446,6 @@ module Krikri
       if delimiter = ConditionalEvaluator.template_delimiter_error(condition)
         raise ConditionalEvaluator::TemplateDelimiterError.new(delimiter)
       end
-    end
-
-    # The compile-time filter/test-name failure worded from the FAILING that:
-    # item's own raw text, which is where real's delimiter sentence comes
-    # from - the item is what Jinja compiled (issue #1907).
-    private def expression_syntax_error_for(conditions : Array(JSON::Any), index : Int32, message : String?) : String
-      ConditionalEvaluator.expression_syntax_error(message.to_s, conditions[index]?.try(&.as_s?) || "")
     end
 
     # The decoded native value behind a marked/container `that:` item, or
@@ -546,9 +525,9 @@ module Krikri
       KrikriJinja.parse_expression(raw) unless ConditionalEvaluator.all_template_conditional?(raw.strip)
       ConditionalEvaluator.evaluate(substituted, @vars, strict: true, raise_undefined: true)
     rescue ex : PlusMinusOperandError
-      raise RenderExpressionError.new("Error rendering expression: #{ex.message}")
+      raise RenderExpressionError.new(ex.message.to_s)
     rescue ex : ConditionalEvaluator::OrderingTypeError
-      raise RenderExpressionError.new("Error rendering expression: #{ex.message}")
+      raise RenderExpressionError.new(ex.message.to_s)
     end
 
     private def failure_result(failing : JSON::Any, failing_index : Int32) : ActionResult

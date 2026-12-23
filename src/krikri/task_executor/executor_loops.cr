@@ -4362,57 +4362,26 @@ module Krikri
     # expression failed: <detail>", live-captured vs 2.21.6).
     UNTIL_EXPRESSION_FAILED_PREFIX = ConditionalEvaluator.conditional_clause_label("until") + ": "
 
-    # The clause-labelled detail for an until: condition that raised - the
-    # same wording classes the when: evaluator distinguishes (an
-    # unresolvable filter/test NAME is a compile-time syntax error, a
-    # filter that RAN and raised keeps its plugin wrapper, everything else
-    # is conditional-evaluation wording).
-    private def until_expression_failure(ex : Exception, task : Task? = nil, host : Host? = nil, until_condition : String? = nil) : String
-      detail = if ex.is_a?(Krikri::FilterPluginError) || ex.is_a?(Krikri::TestPluginError)
-                 # A filter/test PLUGIN's own runtime failure keeps its
-                 # wrapper and adds no conditional-evaluation prefix
-                 # (live-verified vs 2.21.6: mandatory's "Mandatory variable
-                 # 'x' not defined.").
-                 ex.message.to_s
-               elsif ex.is_a?(ConditionalEvaluator::UntrustedExpressionError)
-                 # An !unsafe-tagged clause is the templar's own trust
-                 # refusal, stored bare like real's (issue #2949).
-                 ex.message.to_s
-               elsif ex.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
-                 message = ex.message.to_s
-                 message.starts_with?("The filter plugin '") ? message : "Error while evaluating conditional: #{message}"
-               elsif ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) || ex.is_a?(VariableSubstitutor::UnknownTestError)
-                 ConditionalEvaluator.expression_syntax_error(ex.message.to_s, until_condition || "")
-               elsif ex.is_a?(ConditionalEvaluator::ConditionalBooleanError)
-                 # Real words the non-boolean class with its own text and no
-                 # "Error while evaluating conditional:" wrapper - and
-                 # decorates it with the until: clause's own value position
-                 # ("at '<file>:line:col'"), the same data-lineage labeling
-                 # the when: path applies (live-verified vs 2.21.6).
-                 message = ex.message.to_s
-                 if task && until_condition
-                   message = decorate_conditional_value_origin(task, message, host,
-                     operand: until_condition, clause_key: "until", clause_raw: until_condition)
-                 end
-                 message
-               elsif ex.is_a?(ConditionalEvaluator::OrderingTypeError) || ex.is_a?(RenderExpressionError)
-                 "Error rendering expression: #{ex.message}"
-               elsif (message = ex.message.to_s) && PlusMinusOperandError.operand_type_message?(message)
-                 # An operand TypeError that killed a VARIABLE's own value is
-                 # a failed template render in real - "Error rendering
-                 # template: <msg>" with the chain pinned at that value's
-                 # declaration - while the clause's OWN expression keeps the
-                 # expression wording (live-verified vs 2.21.6 for both until:
-                 # forms, issue #1822; the when: path draws the same line).
-                 if task && host && (condition = until_condition) &&
-                    value_failure_var_origin(task, message, reachable_from: condition, host: host)
-                   "Error rendering template: #{message}"
-                 else
-                   "Error rendering expression: #{message}"
-                 end
-               else
-                 "Error while evaluating conditional: #{ex.message}"
-               end
+    # The clause-labelled detail for an until: condition that raised, worded
+    # through the shared conditional-failure table every clause boundary
+    # uses (when:, changed_when:/failed_when:, assert: that:, groups:).
+    private def until_expression_failure(ex : Exception, task : Task? = nil, host : Host? = nil,
+                                         until_condition : String? = nil,
+                                         render_phase : Bool = false) : String
+      clause = until_condition || ""
+      message = ex.message.to_s
+      template_origin = !!(task && host && until_condition &&
+                           PlusMinusOperandError.operand_type_message?(message) &&
+                           value_failure_var_origin(task, message, reachable_from: until_condition, host: host))
+      detail = ConditionalEvaluator.conditional_failure_detail(ex, clause,
+        render_phase: render_phase, template_origin: template_origin)
+      if ex.is_a?(ConditionalEvaluator::ConditionalBooleanError) && task && until_condition
+        # The non-boolean class carries the clause's own value position
+        # ("at '<file>:line:col'"), the same data-lineage labeling when:
+        # applies (live-verified vs 2.21.6).
+        detail = decorate_conditional_value_origin(task, detail, host,
+          operand: until_condition, clause_key: "until", clause_raw: until_condition)
+      end
       "Task failed: #{UNTIL_EXPRESSION_FAILED_PREFIX}#{detail}"
     end
 
@@ -4652,6 +4621,7 @@ module Krikri
         if total_runs > 1
           if condition = until_condition
             substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
+            until_render_phase = false
             begin
               if ConditionalEvaluator.untrusted_conditional?("until", condition, vars_context)
                 raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
@@ -4664,11 +4634,13 @@ module Krikri
               # deprecation reports too, after the render, as in real
               # (issue #1800).
               condition_met = with_conditional_param_site(task, "until", condition) do
+                until_render_phase = true
                 substituted_condition = if ConditionalEvaluator.render_embedded_constants?(condition)
                                           substitutor.substitute(condition)
                                         else
                                           condition
                                         end
+                until_render_phase = false
                 emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
                 # strict/raise_undefined: real evaluates an until: like a when: -
                 # an undefined name raises, and the final result must be a real
@@ -4692,7 +4664,7 @@ module Krikri
               # load included tasks: ...". The chain's caused-by Origin is
               # pinned at the until: value token, the position real reports
               # for it (issue #318).
-              until_error = until_expression_failure(ex, task, host, condition)
+              until_error = until_expression_failure(ex, task, host, condition, until_render_phase)
               emit_when_error_chain(task, until_error, host, clause_key: "until", clause_raw: condition)
               failed_result = when_error_result(WhenEvaluationError.new(until_error), task, host, clause_key: "until", clause_raw: condition)
               if register_name && !register_name.empty?

@@ -130,4 +130,49 @@ describe "when: operand-type failure wording" do
     text.must_include("[ERROR]: Task failed: #{detail}")
     text.must_include("<<< caused by >>>\n\n#{detail}\nOrigin: #{playbook}:6:14")
   end
+
+  # A string-container `in` TypeError with an undefined LHS is real's
+  # RenderExpressionError, so every clause boundary words it as an
+  # expression render failure rather than a conditional-evaluation one
+  # (issue #3229, acikogun.winit's check-mode Install Go gate).
+  it "words a string-container in TypeError as an expression render failure in every clause" do
+    result = run_when_playbook("in-string-clauses", <<-YAML)
+      ---
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - name: when
+            debug: {msg: hi}
+            when: nope in 'notinstalled'
+            ignore_errors: true
+          - name: assert
+            ansible.builtin.assert:
+              that: "nope in 'notinstalled'"
+            ignore_errors: true
+          - name: failed_when
+            debug: {msg: hi}
+            failed_when: "nope in 'notinstalled'"
+            ignore_errors: true
+          - name: changed_when
+            debug: {msg: hi}
+            changed_when: "nope in 'notinstalled'"
+            ignore_errors: true
+          - name: until
+            debug: {msg: hi}
+            until: "nope in 'notinstalled'"
+            retries: 1
+            delay: 0
+            ignore_errors: true
+      YAML
+    text = result[:text]
+    detail = "Error rendering expression: 'in <string>' requires string as left operand, not UndefinedMarker"
+    result[:success].must_equal(true)
+    text.must_include("[ERROR]: Task failed: A 'when' expression failed: #{detail}")
+    text.must_include("[ERROR]: Task failed: #{detail}")
+    text.must_include("[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: #{detail}")
+    text.must_include("[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: #{detail}")
+    text.must_include("[ERROR]: Task failed: An 'until' expression failed: #{detail}")
+    text.wont_include("Error while evaluating conditional")
+  end
 end
