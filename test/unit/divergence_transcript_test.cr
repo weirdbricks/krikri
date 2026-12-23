@@ -544,6 +544,11 @@ describe "divergence case invocation" do
       # a debug msg that is exactly the user name
       n.call(%(    "msg": "crush"\n)).must_equal(n.call(%(    "msg": "labros"\n)))
       n.call(%(    "msg": "crush"\n)).must_equal(%(    "msg": "<USER>"\n))
+      # a loop item dict's `user` field, in either quote spelling
+      n.call(%(included: [localhost] => (item={'user': 'crush', 'home': '/x'})\n))
+        .must_equal(n.call(%(included: [localhost] => (item={'user': 'labros', 'home': '/x'})\n)))
+      n.call(%(=> (item={"user": "crush"})\n)).must_equal(%(=> (item={"user": "<USER>"})\n))
+      n.call(%(=> (item={'user': 'guest'})\n)).must_equal(%(=> (item={'user': 'guest'})\n))
       # escaped JSON carrying the fqdn
       n.call(%(\\"ansible_fqdn\\": \\"crushworker01\\")).must_equal(n.call(%(\\"ansible_fqdn\\": \\"floridian-goat\\")))
       # banner padding follows the hostname's length

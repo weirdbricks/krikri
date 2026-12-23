@@ -321,6 +321,10 @@ module Krikri
         text = text.gsub(Regex.new(%((\\\\?"item\\\\?": \\\\?")#{escaped}(\\\\?"))), "\\1#{USER_LABEL}\\2")
         # A debug `msg` that is exactly the user's name (ansible_user_id).
         text = text.gsub(Regex.new(%((\\\\?"msg\\\\?": \\\\?")#{escaped}(\\\\?"))), "\\1#{USER_LABEL}\\2")
+        # A loop item dict naming the user in a `user` field, as fact-derived
+        # items print (`(item={'user': 'labros', ...})`): the field name is
+        # the anchor, so other users' values keep comparing.
+        text = text.gsub(Regex.new(%((\\\\?['"]user\\\\?['"]: \\\\?['"])#{escaped}((?:'|")))), "\\1#{USER_LABEL}\\2")
       end
       text
     end
