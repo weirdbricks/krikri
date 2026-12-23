@@ -3755,7 +3755,7 @@ module Krikri
     # *interleave_groups* is for that same static import: its host groups
     # are only separate loads, not separate items, so Ansible's play-level
     # task list still reaches every host with each task before moving on.
-    private def flush_deferred_includes(records : Array(DeferredInclude), print_included : Bool = true, interleave_groups : Bool = false) : Nil
+    private def group_deferred_includes(records : Array(DeferredInclude)) : Array({String, String, String?, Array(Task), Array(Host)})
       groups = [] of {String, String, String?, Array(Task), Array(Host)}
       occurrences = Hash(String, Hash(String, Int32)).new
       records.each do |record|
@@ -3771,13 +3771,34 @@ module Krikri
           groups << {key, record.path, record.label, record.tasks, [record.host]}
         end
       end
+      groups
+    end
 
-      if print_included
-        groups.each do |group|
-          suffix = group[2] ? " => (item=#{group[2]})" : ""
-          puts "included: #{group[1]} for #{group[4].map(&.name).join(", ")}#{suffix}".colorize(:cyan)
-        end
+    private def print_deferred_included_lines(groups : Array({String, String, String?, Array(Task), Array(Host)})) : Nil
+      groups.each do |group|
+        suffix = group[2] ? " => (item=#{group[2]})" : ""
+        puts "included: #{group[1]} for #{group[4].map(&.name).join(", ")}#{suffix}".colorize(:cyan)
       end
+    end
+
+    # A load failure (removed module, missing file, non-list tasks file, ...)
+    # happens while Ansible processes the loop's include results in order, so
+    # every earlier item's `included:` callback has already fired; its line
+    # must print ahead of the error block. The looped multi-host caller
+    # defers callbacks until after all hosts load, so emit this host's pending
+    # lines now and drop its records - the host halts on the failure, and
+    # Ansible never runs the earlier items' tasks for it either.
+    private def flush_deferred_includes_before_load_error(deferred : Array(DeferredInclude)?, host : Host) : Nil
+      return unless records = deferred
+      pending = records.select { |record| record.host.name == host.name }
+      return if pending.empty?
+      records.reject! { |record| record.host.name == host.name }
+      print_deferred_included_lines(group_deferred_includes(pending))
+    end
+
+    private def flush_deferred_includes(records : Array(DeferredInclude), print_included : Bool = true, interleave_groups : Bool = false) : Nil
+      groups = group_deferred_includes(records)
+      print_deferred_included_lines(groups) if print_included
       if interleave_groups && groups.size > 1
         depth = groups.max_of? { |group| group[3].size } || 0
         depth.times do |index|
@@ -4009,6 +4030,7 @@ module Krikri
       resolved_path = PlaybookParser.resolve_include_path(file_rel, task.include_file_dir.as(String), File.expand_path(@playbook_dir))
 
       unless File.exists?(resolved_path)
+        flush_deferred_includes_before_load_error(deferred, host)
         fail_include_tasks_file_not_found(task, host, resolved_path)
         return :ok
       end
@@ -4055,6 +4077,7 @@ module Krikri
         return :ok
       end
       unless yaml.as_a?
+        flush_deferred_includes_before_load_error(deferred, host)
         fail_include_non_list(task, host, resolved_path)
         return :ok
       end
@@ -4184,6 +4207,7 @@ module Krikri
       # and a looped include's load failure prints just the error block in
       # Ansible - no per-item fatal: line - so keep the same looped rule
       # fail_include_not_found applies.
+      flush_deferred_includes_before_load_error(deferred, host)
       fail_include_removed_module(task, [host], ex, print_lines: !task_has_loop?(task))
       :ok
     rescue ex : RemovedActionError
@@ -4194,6 +4218,7 @@ module Krikri
       # RemovedModuleError rescue above: this path only serves looped
       # includes, and a looped include's load failure prints no per-item
       # fatal: line.
+      flush_deferred_includes_before_load_error(deferred, host)
       fail_include_removed_module(task, [host], ex, print_lines: !task_has_loop?(task))
       :ok
     rescue ex : RoleNotFoundError
@@ -4201,6 +4226,7 @@ module Krikri
       # role-not-found rescue above (the single-host path handles the
       # looped/deferred cases the batched one cannot) - not a "Failed to
       # load included tasks" degradation.
+      flush_deferred_includes_before_load_error(deferred, host)
       fail_include_not_found(task, [host], ex)
       :ok
     rescue ex : IncludeTasksNonStringFileError
@@ -4210,6 +4236,7 @@ module Krikri
       raise ex
     rescue ex
       WholeRunLoadRefusal.rethrow(ex)
+      flush_deferred_includes_before_load_error(deferred, host)
       fail_include(task, host, "Failed to load included tasks: #{ex.message}")
       :ok
     end

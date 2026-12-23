@@ -212,6 +212,27 @@ describe "removed module reached at run time through a dynamic include" do
     recap.to_s.must_match(/ok=1\s+changed=0\s+unreachable=0\s+failed=1/, output)
   end
 
+  it "prints an earlier loop item's included: line ahead of a later item's load error" do
+    status, output = run_removed_include_playbook({
+      "pb.yml" => <<-YAML,
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - include_tasks: "{{ item }}"
+              with_items:
+                - "first.yml"
+                - "install.yml"
+        YAML
+      "first.yml"   => "---\n- debug:\n    msg: first\n",
+      "install.yml" => REMOVED_TASKS,
+    })
+    status.exit_code.must_equal(2, output)
+    included_idx = output.index("included: ").not_nil!(output)
+    error_idx = output.index("[ERROR]: The 'community.docker.docker_compose'").not_nil!(output)
+    (included_idx < error_idx).must_equal(true, output)
+  end
+
   it "prints no per-item fatal line when a looped include's item file uses the removed bare include:" do
     status, output = run_removed_include_playbook({
       "pb.yml" => <<-YAML,

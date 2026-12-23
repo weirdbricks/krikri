@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/force_nic_name.yml for localhost => (item=force_nic_name.yml)
+[ERROR]: The 'community.general.rhn_register' module has been removed. RHN is EOL. This feature was removed from collection 'community.general' version 10.0.0.
+Origin: <WORK>/install_qemu_agent.yml:3:5
+
+1 ---
+2 - block:
+3   - name: Register against RHN
+      ^ column 5
+
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

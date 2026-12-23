@@ -1,0 +1,16 @@
+---
+- block:
+  - name: Register against RHN
+    rhn_register:
+      activationkey: "{{ rhn_config.activationkey | default(omit) }}"
+      enable_eus: "{{ rhn_config.enable_eus | default(omit) }}"
+      nopackages: "{{ rhn_config.nopackages | default(omit) }}"
+      password: "{{ rhn_config.password }}"
+      profilename: "{{ rhn_config.profilename | default(inventory_hostname) }}"
+      server_url: "{{ rhn_config.server_url }}"
+      sslcacert: "{{ rhn_config.sslcacert | default(omit) }}"
+      state: "{{ rhn_config.state | default(omit) }}"
+      systemorgid: "{{ rhn_config.systemorgid | default(omit) }}"
+      username: "{{ rhn_config.username }}"
+  when:
+    - "rhn_config is defined"
