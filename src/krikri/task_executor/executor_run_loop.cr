@@ -6552,6 +6552,7 @@ module Krikri
     NO_MODULE_RESULT_MODULES = Set{
       "raw", "ansible.builtin.raw", "ansible.legacy.raw",
       "script", "ansible.builtin.script", "ansible.legacy.script",
+      "_include_vars",
     }
 
     # The middle segment a raising clause's chain carries: "Module" only for

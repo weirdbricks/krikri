@@ -1,0 +1,18 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Load OS Codename variables, if exists] ***********************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:7:7
+
+5       codename: Noble
+6   tasks:
+7     - name: Load OS Codename variables, if exists
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "changed_when_result": false, "message": "Could not find or access 'noble.yml'\nSearched in:\n\t<WORK>/vars/noble.yml\n\t<WORK>/noble.yml\n\t<WORK>/vars/noble.yml\n\t<WORK>/noble.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

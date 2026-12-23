@@ -109,4 +109,50 @@ describe "failed_when: on include_vars:'s own file-not-found failure" do
     output.wont_include("SHOULD_NOT_RUN")
     output.must_match(/failed=1\b/)
   end
+
+  it "evaluates changed_when: over a missing-file failure on the result and register" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: include vars that dont exist with changed_when false
+            include_vars:
+              file: "/nonexistent/does-not-exist-#{Random.rand(1_000_000)}.yml"
+            ignore_errors: true
+            changed_when: false
+            register: r
+          - name: dump register
+            debug:
+              msg: "{{ r | to_json }}"
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include(%("changed": false, "changed_when_result": false))
+    output.must_include(%("msg": "Task failed: Action failed: Unknown error."))
+    output.scan(/changed_when_result/).size.must_equal(2)
+  end
+
+  it "evaluates failed_when: over a missing-file failure and applies its verdict" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: include vars that dont exist with failed_when true
+            include_vars:
+              file: "/nonexistent/does-not-exist-#{Random.rand(1_000_000)}.yml"
+            ignore_errors: true
+            changed_when: false
+            failed_when: true
+            register: r
+          - name: dump register
+            debug:
+              msg: "{{ r | to_json }}"
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.")
+    output.must_include(%("changed_when_result": false, "failed_when_result": true))
+  end
 end
