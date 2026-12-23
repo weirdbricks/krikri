@@ -4,6 +4,7 @@ require "big"
 require "./param_sentinels"
 require "./needle_lookup"
 require "./plugin_helpers/module_crash_wording"
+require "./plugin_helpers/pkg_mgr_fact"
 require "./plugin_helpers/bool_conversion"
 require "./plugin_helpers/internal_params"
 require "./python_literal"
@@ -1741,7 +1742,8 @@ module Krikri
       when "ansible_service_mgr"
         host_service_mgr_fact
       when "ansible_pkg_mgr"
-        File.exists?("/usr/bin/apt-get") ? "apt" : ""
+        detected = PluginHelpers::PkgMgrFact.detect_host
+        detected == "unknown" ? "" : detected
       else
         ""
       end

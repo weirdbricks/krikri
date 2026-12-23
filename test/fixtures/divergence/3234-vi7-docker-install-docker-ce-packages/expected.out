@@ -1,0 +1,12 @@
+TASK [Install Docker CE packages] **********************************************
+[ERROR]: Task failed: Module failed: No package matching 'docker-ce-20.10.22' is available
+Origin: <WORK>/roles/vi7.docker/tasks/docker.yml:12:3
+
+10     creates: /etc/yum.repos.d/docker-ce.repo
+11
+12 - name: Install Docker CE packages
+     ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'docker-ce-20.10.22' is available"}
+
+

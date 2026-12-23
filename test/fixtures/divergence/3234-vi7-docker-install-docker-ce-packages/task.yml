@@ -1,0 +1,8 @@
+- name: Install Docker CE packages
+  ansible.builtin.package:
+    name:
+    - docker-ce-{{ docker_version }}
+    - docker-ce-cli-{{ docker_version }}
+    - containerd.io-{{ containerd_version }}
+    - docker-compose-plugin-{{ docker_compose_plugin_version }}
+    state: present
