@@ -562,9 +562,17 @@ module Krikri
     # operator - the shape that turns a failed operand into a TERMINATING
     # Marker (see render_complex_name_span for the live-verified probe
     # table). Quoted segments are literals and never combine. `in` is
-    # deliberately not probed for (unverified).
+    # deliberately not probed for (unverified). An inline conditional's
+    # condition is a guard, not an operand combined with a failing arm
+    # (a condition failure truncates on its own via
+    # conditional_condition_failure?; live-verified vs 2.21.6: `{{ a if b
+    # is defined and 'k' in b else c }}` warns only 'c' with no
+    # truncation when the else arm fails).
     private def name_span_combines_operands?(span : String) : Bool
       scan_text = span.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+      conditional_condition_segments(span).each do |cond|
+        scan_text = scan_text.sub(cond, " ") unless cond.empty?
+      end
       return true if scan_text.matches?(/~/)
       return true if scan_text.matches?(/(==|!=|<=|>=|<|>|\+|\*|\/|%)/)
       return true if scan_text.matches?(/(^|[\s(])(-)(\s|\d)/)

@@ -802,6 +802,35 @@ describe "task name template error warning blocks" do
     FileUtils.rm_rf(src_dir) if src_dir
   end
 
+  # Issue #3248 (piatrou.user): an inline conditional whose else arm fails
+  # names only that arm and never truncates, even when its guard contains
+  # `and` - the guard is not an operand combined with the failing arm.
+  it "does not truncate an inline-conditional name failing in its else arm when the guard uses and" do
+    src_dir = File.tempname("name-warn-cond-with-guard-and")
+    Dir.mkdir_p(src_dir)
+    File.write(File.join(src_dir, "pb.yml"), <<-YAML)
+      ---
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: "{{ user_group.base if user_group is defined and 'base' in user_group else user_name }}"
+            ansible.builtin.debug:
+              msg: hi
+      YAML
+
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: output, error: output, chdir: src_dir)
+
+    text = output.to_s
+    text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'user_name' is undefined\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:6:13")
+    text.must_include("TASK [<< error 1 - 'user_name' is undefined >>]")
+    text.wont_include("'user_group' is undefined")
+    text.includes?("template potentially truncated").must_equal false
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
+
   # A nested else-chain condition (`... else 'B' if u2 else 'C'`) fails in
   # the second condition once the first is False - still a mid-stream
   # condition raise, still truncated.

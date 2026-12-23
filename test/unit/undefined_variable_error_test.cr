@@ -61,6 +61,29 @@ describe "Krikri::VarSubstitutor (undefined_variable_error_test.cr)" do
       sub = Krikri::VarSubstitutor.new(vars: Hash(String, JSON::Any).new, host_name: "h1")
       sub.substitute("Value: {{ totally_undefined_var }}").must_equal("Value: undefined")
     end
+
+    # Issue #3248: output: true callers (task-name banners, set_fact mixed
+    # leaves) must honor an inline conditional's lazy arm selection too -
+    # the guard is false and the else arm is defined, so no access-arm
+    # probe may blame user_group before the evaluator picks the else arm.
+    it "honors the selected inline-conditional arm under output: true" do
+      sub = Krikri::VarSubstitutor.new(vars: Hash(String, JSON::Any).new, host_name: "h1")
+      sub.substitute(
+        "pre {{ user_group.base if user_group is defined and 'base' in user_group else 'ok' }} post",
+        strict: true, output: true
+      ).must_equal("pre ok post")
+
+      begin
+        sub.substitute(
+          "pre {{ user_group.base if user_group is defined and 'base' in user_group else user_name }} post",
+          strict: true, output: true
+        )
+        raise "expected UndefinedVariableError for the undefined else arm"
+      rescue e : Krikri::UndefinedVariableError
+        e.message.to_s.must_include("'user_name' is undefined")
+        e.message.to_s.wont_include("'user_group' is undefined")
+      end
+    end
   end
 
   # Round 812045 (pluggero.bibata_cursor): a bracket index applied to a
