@@ -1,0 +1,15 @@
+---
+# The task krikri-role-tester extracted from inhumantsar.eks; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: create worker security group
+      ec2_group:
+        name: "{{ eks_worker_sg_name }}"
+        description: k8s Workers
+        vpc_id: "{{ eks_cluster_vpc }}"
+        region: "{{ eks_cluster_region }}"
+        rules: "{{ eks_worker_sg_rules }}"
+      register: eks_worker_sg

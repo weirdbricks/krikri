@@ -1340,6 +1340,35 @@ describe Krikri::PlaybookParser do
       task.unavailable_module.must_equal("amazon.aws.aws_s3")
     end
 
+    # Issue #3226: amazon.aws redirects ec2_group to ec2_security_group and
+    # krikri implements ec2_security_group natively, so both the bare name
+    # (through the builtin runtime then amazon.aws's own routing) and the
+    # FQCN resolve onto the plugin real would run.
+    it "resolves ec2_group through the full redirect chain (issue #3226)" do
+      task = Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - name: create worker security group
+                ec2_group:
+                  name: k8s-workers
+        YAML
+      ).plays[0].tasks[0]
+      task.module_name.must_equal("amazon.aws.ec2_security_group")
+      task.unavailable_module.must_be_nil
+      task.action_name.must_equal("ec2_group")
+
+      task = Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - name: create worker security group
+                amazon.aws.ec2_group:
+                  name: k8s-workers
+        YAML
+      ).plays[0].tasks[0]
+      task.module_name.must_equal("amazon.aws.ec2_security_group")
+      task.unavailable_module.must_be_nil
+    end
+
     it "does not refuse when the playbook-adjacent collections tree provides the redirect target" do
       # The layout a round's installed role dependencies land in: the
       # adjacent tree is play input, so real resolves the bare spelling
