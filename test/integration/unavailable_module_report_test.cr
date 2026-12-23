@@ -269,4 +269,45 @@ describe "unavailable module report" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  # stancel.add_digitalocean_dns_entries' DNS tasks (issue #3276):
+  # community.digitalocean.digital_ocean_domain declares no check-mode
+  # support, so real skips it under --check without doing work and exits 0.
+  # The bare `digital_ocean_domain` reaches the same collection module
+  # through ansible-core's builtin-runtime redirect; both spellings must stay
+  # quiet in check mode while keeping the exit-4 report outside it.
+  it "does not report digital_ocean_domain real skips under --check" do
+    playbook = File.tempname("unavailable-module-digitalocean-domain-check", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Register DNS Entry
+            digital_ocean_domain:
+              state: present
+              name: yourdomainhere.com
+              ip: 192.168.1.23
+              oauth_token: dummy
+          - name: Register DNS Entry FQCN
+            community.digitalocean.digital_ocean_domain:
+              state: present
+              name: yourdomainhere.com
+              ip: 192.168.1.23
+              oauth_token: dummy
+      YAML
+    check_output = IO::Memory.new
+    check_status = Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: check_output, error: check_output)
+    real_output = IO::Memory.new
+    real_status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: real_output, error: real_output)
+
+    check_status.exit_code.must_equal(0)
+    check_output.to_s.wont_include("uses unimplemented plugin")
+    check_output.to_s.must_include("skipped=2")
+    real_status.exit_code.must_equal(4)
+    real_output.to_s.must_include("Task 'Register DNS Entry' uses unimplemented plugin: digital_ocean_domain")
+    real_output.to_s.must_include("Task 'Register DNS Entry FQCN' uses unimplemented plugin: community.digitalocean.digital_ocean_domain")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end

@@ -6287,6 +6287,15 @@ module Krikri
       # both user tasks and exited 0 while krikri printed a report and exited 4).
       "rabbitmq_user",
       "community.rabbitmq.rabbitmq_user",
+      # community.digitalocean.digital_ocean_domain builds its AnsibleModule
+      # without supports_check_mode=True, so real's --check run exits through
+      # basic.py's plain skip before the module body runs and keeps exit 0
+      # (issue #3276: stancel.add_digitalocean_dns_entries' two DNS tasks,
+      # where real skipped both and exited 0 while krikri reported the module
+      # twice and exited 4). The bare spelling reaches the same collection
+      # module through ansible-core's builtin-runtime redirect.
+      "digital_ocean_domain",
+      "community.digitalocean.digital_ocean_domain",
     }
 
     # Whole families whose unported modules real never runs under --check.

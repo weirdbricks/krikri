@@ -1,0 +1,10 @@
+---
+# The play krikri-role-tester runs for the role, adapted to localhost. The
+# role's tasks are trimmed to the two digital_ocean_domain tasks that were
+# wrongly reported under --check (issue #3276); gather_facts stays because
+# those tasks template ansible_default_ipv4.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - stancel.add_digitalocean_dns_entries
