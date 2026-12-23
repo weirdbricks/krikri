@@ -7146,7 +7146,7 @@ module Krikri
 
     private def evaluate_stripped_span_body(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator,
                                             whole_template : Bool = false) : String
-      raise_if_strict_undefined(stripped, output) if strict
+      raise_if_strict_undefined(stripped) if strict
       if native && (nv = native_scalar(stripped, evaluator))
         nv
       elsif strict
@@ -8726,7 +8726,7 @@ module Krikri
     # other shape (filters, operators, function calls, literals) is left
     # alone regardless of strict: - see UndefinedVariableError's own
     # comment for why that's deliberate, not a gap in this check.
-    private def raise_if_strict_undefined(inner : String, output : Bool = false) : Nil
+    private def raise_if_strict_undefined(inner : String) : Nil
       # Jinja COMPILES the whole template before evaluating any of it, so
       # an unresolvable filter/test name is fatal even in a clause the
       # evaluation's own `and`/`or` short-circuiting never reaches - and it
@@ -8828,13 +8828,12 @@ module Krikri
         # user_name`) is not an access chain: ansible only reads the arm
         # its guard selects, so the root of the access arm must not be
         # blamed when the guard routes around it (issue #210 - ansible
-        # reports the else arm's undefined name, 'user_name'). The lenient
-        # name-banner render (output) still blames the access arm, which is
-        # what ansible's warning block shows, so only the strict path changes.
+        # reports the else arm's undefined name, 'user_name', in its task-name
+        # warning too, live-verified vs 2.21.6).
         if inner.matches?(/\A[A-Za-z_]/) &&
            (inner.includes?('.') || inner.includes?('[')) &&
            !inner.includes?('(') && !inner.includes?('|') &&
-           (output || !inner.matches?(/\s(if|else)\s/)) &&
+           !inner.matches?(/\s(if|else)\s/) &&
            Krikri.expression_resolves_to_undefined?(inner, @vars)
           raise UndefinedVariableError.new(Krikri.strict_undefined_message(inner, @vars))
         end
@@ -8858,7 +8857,7 @@ module Krikri
         # Not for a conditional (see the dotted-chain probe above): its
         # leading `root.attr` is only one arm, and ansible reports whichever
         # arm the guard reads, so the root must not be blamed up front.
-        if (output || !inner.matches?(/\s(if|else)\s/)) && (undefined_name = Krikri.undefined_access_chain_source(inner, @vars))
+        if !inner.matches?(/\s(if|else)\s/) && (undefined_name = Krikri.undefined_access_chain_source(inner, @vars))
           raise UndefinedVariableError.new(Krikri.strict_undefined_message(undefined_name, @vars)) unless Krikri.undefined_tolerant_first_filter?(inner)
         end
         # A filter chain's head inside its own parens - `(r.content |
@@ -8868,7 +8867,7 @@ module Krikri
         # as the first filter's own input error instead of Ansible's
         # dict-attribute wording. Not for a conditional: only the selected
         # arm is evaluated, so a miss in the other arm must stay silent.
-        if (output || !inner.matches?(/\s(if|else)\s/)) &&
+        if !inner.matches?(/\s(if|else)\s/) &&
            (miss = Krikri.parenthesized_filter_chain_miss(inner, @vars))
           raise UndefinedVariableError.new(Krikri.dict_attribute_miss_message(miss, Krikri.miss_type))
         end

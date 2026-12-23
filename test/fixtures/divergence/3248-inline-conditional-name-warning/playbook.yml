@@ -1,0 +1,10 @@
+---
+# piatrou.user's tasks/main.yml failing task, adapted to run against
+# localhost; its name splices a guarded inline conditional whose else arm
+# names an undefined variable, and the warning block carried two errors
+# instead of ansible's one (issue #3248).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - piatrou.user

@@ -1,0 +1,9 @@
+---
+- name: User groups {{ ', '.join(USER_PP_GROUP_LIST) }} created
+  group:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ USER_PP_GROUP_LIST }}"
+  tags:
+    - user
+    - group

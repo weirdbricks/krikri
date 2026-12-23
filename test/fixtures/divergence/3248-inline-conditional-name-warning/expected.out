@@ -1,0 +1,37 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [piatrou.user : User groups << error 1 - 'user_name' is undefined >> created] ***
+[ERROR]: Task failed: 'user_name' is undefined
+
+Task failed.
+Origin: <WORK>/roles/piatrou.user/tasks/main.yml:2:3
+
+1 ---
+2 - name: User groups {{ ', '.join(USER_PP_GROUP_LIST) }} created
+    ^ column 3
+
+<<< caused by >>>
+
+'user_name' is undefined
+Origin: <WORK>/roles/piatrou.user/vars/main.yml:3:15
+
+1 ---
+2 USER_PP_ADDITIONAL: "{{ user_group.additional if user_group is defined and 'additional' in user_group else [] }}"
+3 USER_PP_BASE: "{{ user_group.base if user_group is defined and 'base' in user_group else user_name }}"
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'user_name' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'user_name' is undefined
+Origin: <WORK>/roles/piatrou.user/vars/main.yml:3:15
+
+1 ---
+2 USER_PP_ADDITIONAL: "{{ user_group.additional if user_group is defined and 'additional' in user_group else [] }}"
+3 USER_PP_BASE: "{{ user_group.base if user_group is defined and 'base' in user_group else user_name }}"
+                ^ column 15
+
