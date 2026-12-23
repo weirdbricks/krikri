@@ -38,11 +38,24 @@ describe "authorized_key plugin" do
     `rm -rf #{tmp_path("authorized-key-empty")}`
 
     result = PluginSpecHelper.run("authorized_key", {"path" => path, "key" => ""})
-    result["changed"].as_bool.must_equal(false)
+    result.as_h.has_key?("changed").must_equal(false)
     File.exists?(path).must_equal(false)
 
     result2 = PluginSpecHelper.run("authorized_key", {"path" => path, "key" => ""})
-    result2["changed"].as_bool.must_equal(false)
+    result2.as_h.has_key?("changed").must_equal(false)
+  end
+
+  it "removes every existing key when exclusive=true and the key is empty (matches Ansible)" do
+    path = tmp_path("authorized-key-empty-exclusive")
+    `rm -rf #{tmp_path("authorized-key-empty-exclusive")}`
+    File.write(path, "#{RSA_KEY}\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOkriex other@example\n")
+
+    result = PluginSpecHelper.run("authorized_key", {
+      "path" => path, "key" => "", "exclusive" => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).must_equal("")
   end
 
   it "is idempotent when the key is already present" do
