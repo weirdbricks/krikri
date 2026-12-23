@@ -123,6 +123,12 @@ URI_TEST_SERVER = HTTP::Server.new do |context|
       response.headers["Last-Modified"] = Time::Format::HTTP_DATE.format(mtime)
       response.print(File.read(file))
     end
+  elsif request.method == "GET" && request.path == "/bodyless-304-length"
+    # A bodiless status whose server still sends Content-Length (issue
+    # #3277): urllib ignores the header on a 304, Crystal used to reject
+    # the response outright.
+    response.status_code = 304
+    response.headers["Content-Length"] = "8"
   elsif request.method == "GET" && request.path == "/echo-ims"
     picked = {"if_modified_since" => request.headers["If-Modified-Since"]?, "cache_control" => request.headers["Cache-Control"]?}
     response.status_code = 200
@@ -893,6 +899,15 @@ describe "uri plugin" do
     ensure
       File.delete(dest) if File.exists?(dest)
     end
+  end
+
+  it "accepts a 304 carrying a non-zero Content-Length (issue #3277)" do
+    result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/bodyless-304-length", "status_code" => "200,304"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["status"].as_i.must_equal(304)
+    result["msg"].as_s.must_equal("HTTP Error 304: Not Modified")
+    result["content_length"].as_s.must_equal("8")
   end
 
   it "re-downloads (200, changed) once the server file is newer than the dest file" do

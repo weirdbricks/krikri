@@ -14,6 +14,7 @@ require "../src/krikri/plugin_helpers/url_preflight"
 require "../src/krikri/plugin_helpers/url_mask"
 require "../src/krikri/plugin_helpers/socket_connect"
 require "../src/krikri/plugin_helpers/fetch_url_failure"
+require "../src/krikri/plugin_helpers/http_response_compat"
 require "../src/krikri/plugin_helpers/tls_backend"
 require "../src/krikri/plugin_helpers/strict_utf8_response"
 require "../src/krikri/python_literal"
@@ -718,12 +719,12 @@ module Krikri
       end
 
       response = begin
-        first = client.exec(method, uri.request_target, headers: headers, body: body)
+        first = client.exec_compat(method, uri.request_target, headers: headers, body: body)
 
         if username && !forced && first.status_code == 401
           auth_headers = headers.dup
           auth_headers["Authorization"] = basic_auth_header(username, password)
-          client.exec(method, uri.request_target, headers: auth_headers, body: body)
+          client.exec_compat(method, uri.request_target, headers: auth_headers, body: body)
         else
           first
         end

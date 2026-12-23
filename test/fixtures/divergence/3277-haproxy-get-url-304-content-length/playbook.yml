@@ -1,0 +1,48 @@
+---
+# andrewrothstein.haproxy tasks/main.yml's "download..." task, run twice
+# against this case's own haproxy.org-shaped mirror (mirror.py): the first
+# run is the cold download (200), the second the warm run whose existing
+# dest makes get_url send If-Modified-Since and the mirror answer
+# 304 + non-zero Content-Length - the exact shape the round hit.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    haproxy_mirror_port: 18477
+    haproxy_url: "http://127.0.0.1:{{ haproxy_mirror_port }}/haproxy-1.7.1.tar.gz"
+    haproxy_tgz: "{{ playbook_dir }}/haproxy-1.7.1.tar.gz"
+    haproxy_download_timeout_seconds: 600
+  tasks:
+    - name: Serve a haproxy.org-shaped mirror
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/mirror.py {{ haproxy_mirror_port }} {{ playbook_dir }}/mirror.pid"
+      check_mode: false
+      changed_when: false
+
+    - name: Wait for the mirror to listen
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ haproxy_mirror_port }}"
+        timeout: 20
+      check_mode: false
+      changed_when: false
+
+    - name: download...
+      get_url: >-
+        url={{haproxy_url}}
+        dest={{haproxy_tgz}}
+        timeout={{haproxy_download_timeout_seconds}}
+        mode=0644
+
+    - name: download...
+      get_url: >-
+        url={{haproxy_url}}
+        dest={{haproxy_tgz}}
+        timeout={{haproxy_download_timeout_seconds}}
+        mode=0644
+
+    - name: Stop the mirror
+      ansible.builtin.shell:
+        cmd: "kill $(cat {{ playbook_dir }}/mirror.pid) 2>/dev/null || true"
+      check_mode: false
+      changed_when: false
