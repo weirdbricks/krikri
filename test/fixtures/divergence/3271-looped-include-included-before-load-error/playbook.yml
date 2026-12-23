@@ -1,0 +1,12 @@
+---
+# issue #3271: fdupont_redhat.ims_premigration_rhel's looped include_tasks:
+# loads force_nic_name.yml (ok) then install_qemu_agent.yml, whose tombstoned
+# rhn_register fails the load - the earlier item's included: line prints first.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - include_tasks: "{{ item }}"
+      with_items:
+        - "force_nic_name.yml"
+        - "install_qemu_agent.yml"
