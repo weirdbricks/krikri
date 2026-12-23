@@ -1,0 +1,4 @@
+---
+- name: leaf task
+  ansible.builtin.debug:
+    msg: "d={{ check_platform_distributions | default('none') }}"

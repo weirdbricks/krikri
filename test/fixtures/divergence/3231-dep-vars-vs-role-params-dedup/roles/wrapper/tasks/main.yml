@@ -1,0 +1,4 @@
+---
+- name: wrapper task
+  ansible.builtin.debug:
+    msg: wrapper

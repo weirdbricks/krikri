@@ -1,0 +1,4 @@
+---
+dependencies:
+  - role: p1
+  - role: p2

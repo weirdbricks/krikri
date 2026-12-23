@@ -371,10 +371,10 @@ module Krikri
         # error inside a role PARAM at the playbook's `roles:` entry
         # (live-verified 2.19.11: `roles: [{role: e9, vars: {rp: ...}}]`
         # reports e9.yml's vars value position).
-        name, entry_version, invocation_vars, invocation_tags, entry_when, invocation_origins, entry_timeout, entry_when_origin, entry_source = parse_role_entry(entry, play.source_file, source_map, "#{roles_prefix}/#{entry_index}")
+        name, entry_version, invocation_vars, invocation_tags, entry_when, invocation_origins, entry_timeout, entry_when_origin, entry_source, entry_vars, entry_params = parse_role_entry(entry, play.source_file, source_map, "#{roles_prefix}/#{entry_index}")
         before_count = tasks.size
         with_entry_no_log(play, entry, play.source_file, source_map, "#{roles_prefix}/#{entry_index}") do
-          load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, play_scope: true, role_version: entry_version, role_source: entry_source, role_when: entry_when, invocation_var_origins: invocation_origins, role_timeout: entry_timeout)
+          load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, play_scope: true, role_version: entry_version, role_source: entry_source, role_when: entry_when, invocation_var_origins: invocation_origins, role_timeout: entry_timeout, dedup_vars: entry_vars, dedup_params: entry_params)
         end
         apply_role_when(tasks, before_count, entry_when, entry_when_origin, entry.as_h?.try(&.["when"]?))
       end
@@ -422,9 +422,10 @@ module Krikri
 
     # role:/name: (+ optional vars:/tags:, and Ansible also treats any
     # other top-level key as a role var - `roles: [{role: app, port: 8080}]`).
-    private def self.parse_role_entry(entry : YAML::Any, origin_file : String? = nil, source_map : YamlSourceMap? = nil, path_prefix : String? = nil) : {String, String?, Hash(String, JSON::Any), Array(String), String?, Hash(String, VarOrigin), {Int64?, String?}, Hash(String, {String, Int32, Int32})?, String?}
+    private def self.parse_role_entry(entry : YAML::Any, origin_file : String? = nil, source_map : YamlSourceMap? = nil, path_prefix : String? = nil) : {String, String?, Hash(String, JSON::Any), Array(String), String?, Hash(String, VarOrigin), {Int64?, String?}, Hash(String, {String, Int32, Int32})?, String?, Hash(String, JSON::Any), Hash(String, JSON::Any)}
       if bare_name = entry.as_s?
-        return {bare_name, nil, Hash(String, JSON::Any).new, [] of String, nil, Hash(String, VarOrigin).new, {nil, nil}, nil, nil}
+        empty = Hash(String, JSON::Any).new
+        return {bare_name, nil, empty, [] of String, nil, Hash(String, VarOrigin).new, {nil, nil}, nil, nil, empty, empty}
       end
 
       origins = Hash(String, VarOrigin).new
@@ -451,7 +452,7 @@ module Krikri
       # v1.0.9}]`), which Ansible resolves and installs fine.
       name = role_entry_name(hash, origin_file, source_map, path_prefix)
 
-      vars = Hash(String, JSON::Any).new
+      entry_vars = Hash(String, JSON::Any).new
       # A non-mapping `vars:` on a roles: entry (or a meta/main.yml
       # dependency - both load through here) is ansible-core's own
       # playbook-load refusal: "Vars in a RoleInclude must be specified
@@ -461,7 +462,7 @@ module Krikri
       if vars_yaml = hash["vars"]?.try(&.as_h?)
         vars_yaml.each do |key, value|
           key_str = key.to_s
-          vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+          entry_vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
           if origin = entry_var_origin(origin_file, source_map, path_prefix, key_str, "vars")
             origins[key_str] = origin
           end
@@ -484,14 +485,21 @@ module Krikri
       reserved = {"role", "name", "src", "version", "scm", "vars", "tags", "when", "timeout", "no_log"}
       version = hash["version"]?.try(&.to_s)
       source_identity = entry_source_identity(hash)
+      entry_params = Hash(String, JSON::Any).new
       hash.each do |key, value|
         key_str = key.to_s
         next if reserved.includes?(key_str)
-        vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+        entry_params[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
         if origin = entry_var_origin(origin_file, source_map, path_prefix, key_str, nil)
           origins[key_str] = origin
         end
       end
+      # Ansible hashes a role entry's `vars:` mapping and its top-level role
+      # params as two separate Role attributes, so the same effective values
+      # passed one way and the other way are two distinct invocations that
+      # both run; the dedup identity keeps them apart even though runtime
+      # variable visibility sees one merged map (with params overriding).
+      vars = entry_vars.merge(entry_params)
 
       # `tags:` on a role entry may be a scalar - `tags: never` is the
       # idiom real roles use on their meta/main.yml dependencies (e.g.
@@ -538,7 +546,7 @@ module Krikri
       # inheritance (precedence task > block > role entry > play).
       role_timeout = PlaybookParser.parse_timeout_value(hash["timeout"]?)
 
-      {name, version, vars, tags, role_when, origins, role_timeout, role_when_origins, source_identity}
+      {name, version, vars, tags, role_when, origins, role_timeout, role_when_origins, source_identity, entry_vars, entry_params}
     end
 
     # RoleDefinition._load_role_name's rule for a roles:/dependency mapping:
@@ -654,6 +662,13 @@ module Krikri
       dedup_vars || invocation_vars
     end
 
+    # The top-level-params half of a load's dedup identity - empty when the
+    # caller did not parse a role entry (include_role:/import_role: pass a
+    # flat vars map already).
+    private def self.dedup_identity_params(dedup_params : Hash(String, JSON::Any)?) : Hash(String, JSON::Any)
+      dedup_params || Hash(String, JSON::Any).new
+    end
+
     private def self.load_role(
       name : String,
       invocation_vars : Hash(String, JSON::Any),
@@ -684,6 +699,11 @@ module Krikri
       # dependency reached through two parents with different params look
       # like two invocations and run twice (issue #2944).
       dedup_vars : Hash(String, JSON::Any)? = nil,
+      # The entry's top-level role params for a parse_role_entry invocation -
+      # ansible hashes these separately from the `vars:` mapping (see
+      # parse_role_entry), so the dedup identity keeps the two components
+      # apart while they still merge into invocation_vars at runtime.
+      dedup_params : Hash(String, JSON::Any)? = nil,
       # When non-nil, receives this role's merged defaults origins
       # (mirroring the `defaults` return value) - load_meta_dependencies
       # collects them alongside the dependency defaults.
@@ -787,7 +807,7 @@ module Krikri
       # decision (issue #320) - the seen-set bookkeeping and the
       # per-occurrence tagging that decision needs live in
       # #role_dedup_tags.
-      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, dedup_identity_vars(dedup_vars, invocation_vars), invocation_tags, role_when, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
+      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, dedup_identity_vars(dedup_vars, invocation_vars), dedup_identity_params(dedup_params), invocation_tags, role_when, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
       # A play-level `roles:` entry that is a straight duplicate of an
       # earlier identical load is the ONE place real still collapses at
       # load time: nothing in such a play would ever re-enter the role's
@@ -1401,7 +1421,7 @@ module Krikri
       return collected unless deps
 
       deps.each_with_index do |dep, dep_index|
-        dep_name, dep_version, dep_vars, dep_tags, dep_when, dep_origins, _dep_timeout, dep_when_origin, dep_source = parse_role_entry(dep, meta_path, cached_source_map(meta_path), "dependencies/#{dep_index}")
+        dep_name, dep_version, dep_vars, dep_tags, dep_when, dep_origins, _dep_timeout, dep_when_origin, dep_source, dep_entry_vars, dep_params = parse_role_entry(dep, meta_path, cached_source_map(meta_path), "dependencies/#{dep_index}")
         # The declaring role's params reach this dependency's variables (a
         # dependency does see them, e.g. `roles: [- role: mid, vars: {p: hello}]`
         # with mid depending on dep prints p=hello inside dep), but they are
@@ -1409,7 +1429,6 @@ module Krikri
         # dependency entry's own params only, so two parents with different
         # params still collapse a shared, identically-declared dependency to
         # one run (issue #2944).
-        dep_entry_vars = dep_vars
         dep_vars = parent_invocation_vars.merge(dep_vars)
         before_count = tasks.size
         dep_default_origins = Hash(String, VarOrigin).new
@@ -1418,7 +1437,7 @@ module Krikri
         # the Names-by-chain distinction and the ansible behaviour above).
         dep_defaults = begin
           with_entry_no_log(play, dep, meta_path, cached_source_map(meta_path), "dependencies/#{dep_index}") do
-            load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree, dedup_vars: dep_entry_vars)
+            load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree, dedup_vars: dep_entry_vars, dedup_params: dep_params)
           end
         rescue ex : RoleNotFoundError
           # A missing DEPENDENCY reports its Origin at the dependency
@@ -1536,11 +1555,15 @@ module Krikri
     # both run, no matter how many times the role is reachable in one
     # dependency graph - while a genuinely identical pair still collapses
     # to a single run.
-    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), tags : Array(String), role_when : String?, from_files : Hash(String, String)? = nil) : String
+    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), params : Hash(String, JSON::Any), tags : Array(String), role_when : String?, from_files : Hash(String, String)? = nil) : String
       String.build do |io|
         io << name << "|version=" << (version || "")
         io << "|source=" << (source || "")
+        # Ansible keeps the entry's `vars:` mapping and its top-level role
+        # params as separate components of the invocation hash, so spelling
+        # the same values either way makes two invocations that both run.
         io << "|vars=" << vars.keys.sort!.map { |k| "#{k}=#{vars[k]}" }.join(",")
+        io << "|params=" << params.keys.sort!.map { |k| "#{k}=#{params[k]}" }.join(",")
         io << "|from=" << (from_files ? from_files.keys.sort!.map { |k| "#{k}=#{from_files[k]}" }.join(",") : "")
         io << "|when=" << (role_when || "")
       end
@@ -1582,6 +1605,7 @@ module Krikri
       role_version : String?,
       role_source : String?,
       invocation_vars : Hash(String, JSON::Any),
+      invocation_params : Hash(String, JSON::Any),
       invocation_tags : Array(String),
       role_when : String?,
       role_dir : String,
@@ -1601,7 +1625,7 @@ module Krikri
       from_files_key["vars"] = vars_from if vars_from
       from_files_key["defaults"] = defaults_from if defaults_from
       from_files_key["handlers"] = handlers_from if handlers_from
-      dedup_key = role_dedup_key(name, role_version, role_source, invocation_vars, invocation_tags, role_when, from_files_key.empty? ? nil : from_files_key)
+      dedup_key = role_dedup_key(name, role_version, role_source, invocation_vars, invocation_params, invocation_tags, role_when, from_files_key.empty? ? nil : from_files_key)
       gated = false
       allow_duplicates = meta_allows_duplicates?(role_dir)
       statically_deduped = !allow_duplicates && seen.includes?(dedup_key)
