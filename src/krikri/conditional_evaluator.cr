@@ -1682,8 +1682,12 @@ module Krikri
       # the same way: ansible hands `'a'`, `1`, `none` to the `defined`
       # test as values, so looking their text up as a variable name made
       # `'a' is defined` False where real runs the task (#2928).
+      # `is not undefined` is ansible's `not (x is undefined)`, so it
+      # asserts DEFINEDNESS (positive): an undefined operand must answer
+      # false so the surrounding and/or short-circuits before evaluating
+      # a later clause that reads the same undefined name.
       defined_test =
-        if operand = defined_test_operand(condition, " is not undefined", false)
+        if operand = defined_test_operand(condition, " is not undefined", true)
           operand
         elsif operand = defined_test_operand(condition, " is undefined", false)
           operand

@@ -1,0 +1,11 @@
+---
+# mondoolabs.mondoo's tasks/linux.yml failing task, adapted to localhost;
+# it diverged under --check (issue #3223).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: ensure Mondoo Client is managed
+      command: mondoo register
+      become: true
+      when: (ensure_managed_client is not undefined and ensure_managed_client == true) and not ansible_check_mode

@@ -760,6 +760,28 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("foo is not defined", EMPTY_VARS).must_equal(true)
     end
 
+    it "evaluates 'is undefined' true for missing and false for present variables" do
+      Krikri::ConditionalEvaluator.evaluate("foo is undefined", EMPTY_VARS).must_equal(true)
+      v = vars({"foo" => "bar"} of String => JSON::Any::Type)
+      Krikri::ConditionalEvaluator.evaluate("foo is undefined", v).must_equal(false)
+    end
+
+    # Issue #3223: mondoolabs.mondoo gates a task on
+    # `(ensure_managed_client is not undefined and ensure_managed_client == true)
+    # and not ansible_check_mode`. The inverted verdict made the first clause
+    # true for an undefined name, reaching `== true` and failing the task
+    # instead of short-circuiting; ansible answers `is not undefined` false.
+    it "evaluates 'is not undefined' as definedness and short-circuits an undefined later clause" do
+      Krikri::ConditionalEvaluator.evaluate("foo is not undefined", EMPTY_VARS).must_equal(false)
+      v = vars({"foo" => "bar"} of String => JSON::Any::Type)
+      Krikri::ConditionalEvaluator.evaluate("foo is not undefined", v).must_equal(true)
+      condition = "(ensure_managed_client is not undefined and ensure_managed_client == true) and not ansible_check_mode"
+      check_vars = vars({"ansible_check_mode" => true} of String => JSON::Any::Type)
+      Krikri::ConditionalEvaluator.evaluate(condition, check_vars, raise_undefined: true).must_equal(false)
+      normal_vars = vars({"ansible_check_mode" => false} of String => JSON::Any::Type)
+      Krikri::ConditionalEvaluator.evaluate(condition, normal_vars, raise_undefined: true).must_equal(false)
+    end
+
     # hwwilliams.duplicati's own `when: duplicati_release_url_list | list
     # | first is defined` (issue #730): the test applies to the filter
     # chain's RESULT, not to a variable literally named with pipes - the
