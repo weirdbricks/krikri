@@ -3582,7 +3582,7 @@ module Krikri
       # make spellings MODULE_ALIASES used to carry by hand are the same
       # mechanism, now routed through this one hop too.
       if target = builtin_runtime_redirect_target(raw)
-        return target if AVAILABLE_PLUGINS.includes?(target) || RuntimePluginRegistry.registered?(target)
+        return target
       end
 
       if collections
@@ -3595,6 +3595,15 @@ module Krikri
       MODULE_SEARCH_COLLECTIONS.each do |collection|
         qualified = "#{collection}.#{raw}"
         return qualified if AVAILABLE_PLUGINS.includes?(qualified)
+      end
+
+      # Real chases a module's FULL redirect chain - ansible-core's own
+      # runtime routing and then the target collection's plugin_routing -
+      # before loading anything, so a bare name like `ec2_group:`
+      # (amazon.aws.ec2_group -> amazon.aws.ec2_security_group) runs the
+      # target module this engine implements (issue #3226).
+      if target = redirect_chain_plugin_target(raw)
+        return target
       end
 
       # An FQCR with subdir segments runs the RESOURCE module of that
@@ -3685,19 +3694,30 @@ module Krikri
     # spelling onto (gem -> community.general.gem), or nil for any other
     # shape or a name the builtin runtime carries no redirect for.
     #
-    # Restricted to that namespace on purpose: a BARE name keeps resolving
-    # through MODULE_SEARCH_COLLECTIONS exactly as before. Several bare
-    # names have a builtin redirect onto a module this engine also ships
-    # natively (bare `yum:` -> ansible.builtin.dnf), so chasing it for them
-    # would rename the task's own module for no behavioural gain, while an
-    # `ansible.builtin.`/`ansible.legacy.` spelling can only reach a plugin
-    # through this hop at all.
+    # Restricted to that namespace here: a BARE name still tries
+    # MODULE_SEARCH_COLLECTIONS first, so several bare names whose builtin
+    # redirect points at a module this engine also ships natively (bare
+    # `yum:` -> ansible.builtin.dnf) keep resolving exactly as before; any
+    # bare name left unresolved then goes through the shared redirect-chain
+    # lookup below, while an `ansible.builtin.`/`ansible.legacy.` spelling
+    # can only reach a plugin through this hop at all.
     private def self.builtin_runtime_redirect_target(raw : String) : String?
       parts = raw.split('.')
       return nil unless parts.size >= 3 && parts[0] == "ansible"
       return nil unless parts[1] == "builtin" || parts[1] == "legacy"
+      redirect_chain_plugin_target(raw)
+    end
+
+    # The plugin this engine runs for a name whose redirect chain ends on
+    # an implemented module, nil when the chain is a no-op or ends on
+    # something unported. Shared by the builtin-namespace, legacy and
+    # general bare/collection spelling paths so real's full chain (both
+    # routing tables) is followed in one place.
+    private def self.redirect_chain_plugin_target(raw : String) : String?
       target = CollectionIndex.module_redirect_chain(raw)
-      target == raw ? nil : target
+      return nil if target == raw
+      return target if AVAILABLE_PLUGINS.includes?(target) || RuntimePluginRegistry.registered?(target)
+      nil
     end
 
     # The single leaf of an `ansible.legacy.<leaf>` spelling, nil for every
@@ -3722,7 +3742,7 @@ module Krikri
       qualified = "ansible.builtin.#{leaf}"
       return qualified if AVAILABLE_PLUGINS.includes?(qualified)
       if target = builtin_runtime_redirect_target(qualified)
-        return target if AVAILABLE_PLUGINS.includes?(target) || RuntimePluginRegistry.registered?(target)
+        return target
       end
       nil
     end

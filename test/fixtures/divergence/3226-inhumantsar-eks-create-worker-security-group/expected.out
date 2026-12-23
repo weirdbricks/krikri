@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [create worker security group] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'amazon.aws.ec2_security_group' failed: Error while resolving value for 'name': 'eks_worker_sg_name' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: create worker security group
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'amazon.aws.ec2_security_group' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   tasks:
+8     - name: create worker security group
+9       ec2_group:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'name': 'eks_worker_sg_name' is undefined
+Origin: <WORK>/playbook.yml:10:15
+
+ 8     - name: create worker security group
+ 9       ec2_group:
+10         name: "{{ eks_worker_sg_name }}"
+                 ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'amazon.aws.ec2_security_group' failed: Error while resolving value for 'name': 'eks_worker_sg_name' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -298,6 +298,15 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.module_redirect_chain("ansible.legacy.yum").must_equal("ansible.builtin.dnf")
   end
 
+  # amazon.aws redirects its legacy ec2_group aliases onto ec2_security_group;
+  # the chain spans the builtin runtime and the collection's own routing
+  # (issue #3226).
+  it "follows amazon.aws's redirect from ec2_group to ec2_security_group" do
+    Krikri::CollectionIndex.builtin_module_redirect("ec2_group").must_equal("amazon.aws.ec2_group")
+    Krikri::CollectionIndex.module_redirect_chain("ec2_group").must_equal("amazon.aws.ec2_security_group")
+    Krikri::CollectionIndex.module_redirect_chain("amazon.aws.ec2_group").must_equal("amazon.aws.ec2_security_group")
+  end
+
   it "leaves a name with no redirect entry unchanged" do
     Krikri::CollectionIndex.module_redirect_chain("community.general.ufw").must_equal("community.general.ufw")
   end
