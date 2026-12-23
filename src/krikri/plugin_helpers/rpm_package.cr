@@ -3,6 +3,7 @@ require "./dnf_install_failures"
 require "./dnf_transaction_probe"
 require "./facts_gatherer"
 require "./fill_sack_probe"
+require "./pkg_mgr_fact"
 require "./python_dnf_probe"
 require "./remote_rpm_staging"
 require "./repo_cache_refresh"
@@ -817,142 +818,15 @@ module Krikri
         end
       end
 
-      # pkg_mgr.py's PKG_MGRS scan list (absolute paths only, which is why
-      # `which`-style probes diverged from the fact elsewhere - see
-      # package.cr's own detection note) - LAST existing entry wins, the
-      # collector loop keeps overwriting.
-      PKG_MGR_SCAN_PATHS = {
-        "/usr/bin/rpm-ostree"    => "atomic_container",
-        "/usr/bin/yum"           => "dnf",
-        "/usr/bin/dnf-3"         => "dnf",
-        "/usr/bin/dnf5"          => "dnf5",
-        "/usr/bin/apt-get"       => "apt",
-        "/usr/bin/zypper"        => "zypper",
-        "/usr/sbin/urpmi"        => "urpmi",
-        "/usr/bin/pacman"        => "pacman",
-        "/bin/opkg"              => "opkg",
-        "/usr/pkg/bin/pkgin"     => "pkgin",
-        "/opt/local/bin/pkgin"   => "pkgin",
-        "/opt/tools/bin/pkgin"   => "pkgin",
-        "/opt/local/bin/port"    => "macports",
-        "/usr/local/bin/brew"    => "homebrew",
-        "/opt/homebrew/bin/brew" => "homebrew",
-        "/sbin/apk"              => "apk",
-        "/usr/sbin/pkg"          => "pkgng",
-        "/usr/sbin/swlist"       => "swdepot",
-        "/usr/bin/emerge"        => "portage",
-        "/usr/sbin/pkgadd"       => "svr4pkg",
-        "/usr/bin/pkg"           => "pkg5",
-        "/usr/bin/xbps-install"  => "xbps",
-        "/usr/local/sbin/pkg"    => "pkgng",
-        "/usr/bin/swupd"         => "swupd",
-        "/usr/sbin/sorcery"      => "sorcery",
-        "/usr/bin/installp"      => "installp",
-      }
-
-      # os-release IDs Ansible's distribution facts map to the Debian family
-      # (the only family whose pkg_mgr override the dnf action's fetch can
-      # hit in practice, besides RedHat's own _check_rh_versions below).
-      DEBIAN_FAMILY_IDS = {"debian", "ubuntu", "linuxmint", "kali", "devuan",
-                           "raspbian", "pop", "deepin", "uos", "parrot",
-                           "elementary", "zorin", "neon", "mx", "antix"}
-
-      REDHAT_FAMILY_IDS = {"rhel", "centos", "rocky", "almalinux", "ol",
-                           "fedora", "amzn", "openEuler", "alinux",
-                           "tencentos", "cloudlinux", "virtuozzo", "rosa"}
-
       private def detect_pkg_mgr_fact : String
-        result = remote_exec(<<-SH)
-          if [ -e /run/ostree-booted ]; then
-            echo "fact:atomic_container"
-          elif [ -e /usr/bin/dnf ] || [ -e /usr/bin/microdnf ]; then
-            if [ -e /usr/bin/dnf ]; then bin=/usr/bin/dnf; else bin=/usr/bin/microdnf; fi
-            if [ "$(readlink -f "$bin")" = "/usr/bin/dnf5" ]; then echo "fact:dnf5"; else echo "fact:dnf"; fi
-          else
-            echo "fact:probe"
-            . /etc/os-release 2>/dev/null
-            echo "id:${ID:-}"
-            echo "like:${ID_LIKE:-}"
-            for p in #{PKG_MGR_SCAN_PATHS.keys.join(" ")}; do
-              [ -e "$p" ] && echo "path:$p"
-            done
-            if [ -e /usr/bin/rpm ] && rpm -q --whatprovides /usr/bin/apt-get >/dev/null 2>&1; then
-              echo "apt_rpm"
-            fi
-          fi
-          SH
-        parse_pkg_mgr_probe(result[:stdout].to_s)
+        result = remote_exec(PluginHelpers::PkgMgrFact.probe_command)
+        PluginHelpers::PkgMgrFact.parse_probe(result[:stdout].to_s)
       rescue ex : SpawnError
         # #704: a spawn failure must not read as "not dnf5" and silently
         # pick the wrong package-manager backend - re-raise.
         raise ex
       rescue
         "unknown"
-      end
-
-      private def parse_pkg_mgr_probe(output : String) : String
-        fact_line = output.lines.map(&.strip).find { |line| line.starts_with?("fact:") }
-        return "unknown" unless fact_line
-        fact = fact_line.lchop("fact:")
-        return fact unless fact == "probe"
-
-        id = ""
-        id_like = ""
-        paths = [] of String
-        apt_rpm = false
-        output.each_line do |line|
-          line = line.strip
-          when_id = line.lchop("id:")
-          if when_id != line
-            id = when_id
-            next
-          end
-          when_like = line.lchop("like:")
-          if when_like != line
-            id_like = when_like
-            next
-          end
-          when_path = line.lchop("path:")
-          if when_path != line
-            paths << when_path
-            next
-          end
-          apt_rpm = true if line == "apt_rpm"
-        end
-
-        # The family overrides, in pkg_mgr.py collect()'s order: RedHat's
-        # _check_rh_versions only ever reads the dnf/microdnf symlinks (the
-        # branches above), so a RedHat-family host without either reports
-        # "unknown" even when /usr/bin/yum exists; Debian forces "apt"
-        # regardless of what the scan found (upgraded to apt_rpm only when
-        # rpm itself owns /usr/bin/apt-get); Altlinux turns its apt into
-        # apt_rpm. Everything else keeps the scan's last-match value.
-        return "unknown" if redhat_family?(id, id_like)
-        if debian_family?(id, id_like)
-          return apt_rpm ? "apt_rpm" : "apt"
-        end
-        return "apt_rpm" if altlinux_family?(id, id_like) && paths.includes?("/usr/bin/apt-get")
-
-        name = "unknown"
-        PKG_MGR_SCAN_PATHS.each do |path, mgr|
-          name = mgr if paths.includes?(path)
-        end
-        name
-      end
-
-      private def debian_family?(id : String, id_like : String) : Bool
-        return true if DEBIAN_FAMILY_IDS.includes?(id)
-        id_like.split(/[ ,]+/).includes?("debian")
-      end
-
-      private def redhat_family?(id : String, id_like : String) : Bool
-        return true if REDHAT_FAMILY_IDS.includes?(id)
-        like = id_like.split(/[ ,]+/)
-        like.includes?("rhel") || like.includes?("fedora") || like.includes?("centos")
-      end
-
-      private def altlinux_family?(id : String, id_like : String) : Bool
-        id == "altlinux" || id_like.split(/[ ,]+/).includes?("altlinux")
       end
 
       # Ansible's dnf module surfaces libdnf's own repo error text

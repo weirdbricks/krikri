@@ -10,6 +10,7 @@ require "../src/krikri/plugin_helpers/apt_package_name"
 require "../src/krikri/plugin_helpers/dnf_install_failures"
 require "../src/krikri/plugin_helpers/dnf_transaction_probe"
 require "../src/krikri/plugin_helpers/fill_sack_probe"
+require "../src/krikri/plugin_helpers/pkg_mgr_fact"
 require "../src/krikri/plugin_helpers/zypper_package"
 require "../src/krikri/plugin_helpers/python_dnf_probe"
 require "../src/krikri/plugin_helpers/repo_cache_refresh"
@@ -848,36 +849,14 @@ module Krikri
       )
     end
 
-    # Detect which package manager is available
-    # Ansible's `package:` is a wrapper: its action plugin reads the
-    # `ansible_pkg_mgr` fact and dispatches to that manager's own module.
-    # This used to run its own separate `which dnf`/`which yum`/`which
-    # apt-get` probe, which diverged from the fact this engine ALREADY
-    # gathers (`FactsGatherer#detect_pkg_mgr`) in two ways, both of which
-    # produce a wrong or misleading answer rather than a clean one:
-    #
-    #   - `which` consults $PATH only, while Ansible's PKG_MGRS
-    #     table matches on absolute paths - so a manager installed
-    #     outside a non-login SSH shell's PATH went undetected.
-    #   - A host whose package manager is real but unimplemented here
-    #     (apk, pacman, zypper, ...) reported "Could not detect package
-    #     manager (tried: dnf, yum, apt)" - actively false on an Alpine
-    #     or Arch host, which plainly HAS one. Naming the manager that
-    #     was found is the difference between "this engine doesn't
-    #     support your platform" and "your platform looks broken".
-    #
-    # Same path list and same dnf-before-yum priority as the facts
-    # gatherer, so the module and the `ansible_pkg_mgr` a role gates on
-    # can never disagree.
-    PKG_MGR_PATHS = {
-      "/usr/bin/dnf"     => "dnf",
-      "/usr/bin/yum"     => "yum",
-      "/usr/bin/apt-get" => "apt",
-      "/usr/bin/zypper"  => "zypper",
-      "/usr/bin/pacman"  => "pacman",
-      "/sbin/apk"        => "apk",
-      "/usr/sbin/pkg"    => "pkgng",
-    }
+    # Ansible's `package:` action plugin dispatches on the `ansible_pkg_mgr`
+    # fact, falling back to an on-demand setup fetch only when the play
+    # gathered no facts. Probing binaries per task instead re-decided the
+    # manager after any task changed the host (vi7.docker's apt install of
+    # `dnf-plugins-core` gave Ubuntu /usr/bin/dnf, flipping the next package
+    # task to the dnf backend where Ansible kept its gathered apt fact).
+    # Both the fact and the on-demand fetch use the same shared collector
+    # as FactsGatherer (PluginHelpers::PkgMgrFact) and the dnf/yum action.
 
     # Backend resolution order, mirroring Ansible's package action
     # plugin: an explicit `use:` task option wins; otherwise the
@@ -888,8 +867,10 @@ module Krikri
     # only consults the variable and facts when the option is "auto".
     private def requested_package_manager : String?
       use = @params["use"]?
-      use = nil if use == "auto"
-      use || @vars["ansible_package_use"]?.try(&.as_s?)
+      return use if use && use != "auto"
+      variable = @vars["ansible_package_use"]?.try(&.as_s?)
+      return nil if variable.nil? || variable.empty?
+      variable
     end
 
     # The managers whose modules share ansible/module_utils/yumdnf.py (and
@@ -1004,9 +985,31 @@ module Krikri
     private def detect_package_manager : String?
       return @detected_package_manager if @package_manager_detected
       @package_manager_detected = true
-      probe = PKG_MGR_PATHS.keys.map { |path| "[ -x #{path} ] && echo #{path}" }.join("; ")
-      found = remote_exec(probe)[:stdout].to_s.lines.map(&.strip).reject(&.empty?)
-      @detected_package_manager = PKG_MGR_PATHS.find { |path, _name| found.includes?(path) }.try(&.[1])
+      @detected_package_manager = package_manager_fact || probe_package_manager
+    end
+
+    # Real's package action checks `ansible_facts.pkg_mgr` first (the
+    # nested spelling another task's merged result can supply), with the
+    # flat gathered `ansible_pkg_mgr` beside it.
+    private def package_manager_fact : String?
+      value = @vars["ansible_facts"]?.try(&.as_h?).try(&.[]?("pkg_mgr")).try(&.as_s?) ||
+              @vars["ansible_pkg_mgr"]?.try(&.as_s?)
+      normalize_package_manager(value)
+    end
+
+    # A fact-less play (gather_facts: false) gets the same on-demand
+    # `setup filter=ansible_pkg_mgr` result real fetches, computed by the
+    # shared pkg_mgr collector on the target.
+    private def probe_package_manager : String?
+      result = remote_exec(PluginHelpers::PkgMgrFact.probe_command)
+      normalize_package_manager(PluginHelpers::PkgMgrFact.parse_probe(result[:stdout].to_s))
+    rescue
+      nil
+    end
+
+    private def normalize_package_manager(value : String?) : String?
+      return nil if value.nil? || value.empty? || value == "auto" || value == "unknown"
+      value
     end
 
     # Ansible's dnf module fill_sack()s every enabled repo before it

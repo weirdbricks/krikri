@@ -98,6 +98,17 @@ describe "package plugin" do
     with_both["cache_updated"].as_bool.must_equal(false)
   end
 
+  it "dispatches from the ansible_pkg_mgr fact instead of probing binaries (issue 3234)" do
+    # Gather-facts hosts dispatch on the gathered fact, so a later task
+    # installing /usr/bin/dnf on a Debian host cannot flip the backend.
+    result = PluginSpecHelper.run("package",
+      {"name" => "bash", "state" => "present", "_ansible_check_mode" => "true"},
+      {"ansible_pkg_mgr" => "dnf"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+  end
+
   it "treats a missing name as a no-op, not a hard error (round 83221)" do
     # adfinis-sygroup.apache's `package: {state: present}` task has no
     # `name:` key at all. Ansible's apt backend never hard-fails a

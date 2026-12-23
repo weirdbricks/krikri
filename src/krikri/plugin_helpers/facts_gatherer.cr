@@ -4,6 +4,7 @@ require "../in_process_module_dispatch"
 require "../param_sentinels"
 require "../version"
 require "./distribution_facts"
+require "./pkg_mgr_fact"
 require "./service_mgr_fact"
 require "./getfqdn"
 require "./controlling_tty"
@@ -1246,7 +1247,7 @@ module Krikri
       # Debian), krikri silently skipped instead.
       facts["ansible_lsb"] = lsb_release_facts
 
-      facts["ansible_pkg_mgr"] = detect_pkg_mgr
+      facts["ansible_pkg_mgr"] = detect_pkg_mgr(facts["ansible_os_family"]?.as?(String))
 
       facts["ansible_system"] = PLATFORM_SYSTEM
 
@@ -1489,37 +1490,12 @@ module Krikri
     # type name (e.g. "docker", "lxc", "kvm", "xen"), or "None" (the exact
     # string Ansible uses) when running on bare metal / a plain host.
     # ansible_pkg_mgr / ansible_facts.pkg_mgr - which package manager
-    # Ansible's own pkg_mgr.py fact module reports, entirely unset before this
-    # (found via openstack.ansible-hardening's own `include_tasks: "{{
-    # ansible_facts['pkg_mgr'] }}.yml"` - the role's main OS-dispatch point,
-    # resolving to the literal "undefined.yml" and failing the include
-    # outright, taking the rest of that STIG control file's tasks down with
-    # it). Ansible's own detection checks a longer, more exhaustive list
-    # of package-manager binary paths and has extra dnf-vs-yum-symlink
-    # disambiguation; this covers the package managers real roles actually
-    # gate on (apt/dnf/yum/zypper/pacman/apk/pkgng, plus macOS's homebrew
-    # and macports), checked in the same dnf-before-yum priority Ansible
-    # uses so a modern RHEL system (where /usr/bin/yum is often just a
-    # symlink to dnf) reports "dnf". Ansible's list is last-match-wins;
-    # homebrew therefore has to precede macports and pkgin here, where
-    # the first hit wins.
-    def detect_pkg_mgr : String
-      candidates = {
-        "/usr/bin/dnf"           => "dnf",
-        "/usr/bin/yum"           => "yum",
-        "/usr/bin/apt-get"       => "apt",
-        "/usr/bin/zypper"        => "zypper",
-        "/usr/bin/pacman"        => "pacman",
-        "/usr/local/bin/brew"    => "homebrew",
-        "/opt/homebrew/bin/brew" => "homebrew",
-        "/opt/local/bin/port"    => "macports",
-        "/usr/pkg/bin/pkgin"     => "pkgin",
-        "/opt/local/bin/pkgin"   => "pkgin",
-        "/opt/tools/bin/pkgin"   => "pkgin",
-        "/sbin/apk"              => "apk",
-        "/usr/sbin/pkg"          => "pkgng",
-      }
-      candidates.find { |path, _| File.exists?(path) }.try(&.[1]) || "unknown"
+    # Ansible's own pkg_mgr.py fact module reports. The collector logic
+    # lives once in PluginHelpers::PkgMgrFact, shared with the package:
+    # action dispatch and the dnf/yum action's on-demand fact fetch so
+    # the fact and every consumer of it can never disagree.
+    def detect_pkg_mgr(os_family : String? = nil) : String
+      PluginHelpers::PkgMgrFact.detect_host(os_family)
     end
 
     # Ansible's LinuxVirtual result: the type/role pair plus both tech sets,
