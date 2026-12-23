@@ -1,0 +1,5 @@
+---
+# defaults file for add-digitalocean-dns-entries
+
+# Will you be passing a list of domains to add?
+add_digitalocean_dns_entries_use_list_of_server_fqdn: false

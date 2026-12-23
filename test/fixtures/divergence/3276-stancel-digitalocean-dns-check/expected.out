@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [stancel.add_digitalocean_dns_entries : Register DNS Entry for yourdomainhere.com] ***
+skipping: [localhost]
+
+TASK [stancel.add_digitalocean_dns_entries : Register DNS Entry for www.yourdomainhere.com] ***
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+

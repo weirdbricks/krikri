@@ -1,0 +1,22 @@
+---
+
+- name: "Only passing an individual fqdn to remove"
+  block:
+  
+    - name: "Register DNS Entry for {{ add_digitalocean_dns_entries_server_fqdn }}"
+      digital_ocean_domain: 
+        state: present
+        name: "{{ add_digitalocean_dns_entries_server_fqdn }}"
+        ip: "{{ hostvars[inventory_hostname]['ansible_default_ipv4']['address'] }}"
+        oauth_token: "{{ add_digitalocean_dns_entries_do_token }}"
+      ignore_errors: yes
+
+    - name: "Register DNS Entry for www.{{ add_digitalocean_dns_entries_server_fqdn }}"
+      digital_ocean_domain: 
+        state: present
+        name: "www.{{ add_digitalocean_dns_entries_server_fqdn }}"
+        ip: "{{ hostvars[inventory_hostname]['ansible_default_ipv4']['address'] }}"
+        oauth_token: "{{ add_digitalocean_dns_entries_do_token }}"
+      ignore_errors: yes
+
+  when: not add_digitalocean_dns_entries_use_list_of_server_fqdn
