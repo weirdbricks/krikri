@@ -85,10 +85,11 @@ module Krikri
     private record PreparedKey, key : String, path : String, key_lines : Array(String)
 
     private def prepare_key(key : String) : PluginResult | PreparedKey
-      if failure = empty_key_result(key)
-        return failure
-      end
-
+      # Ansible has no early return for an empty key: it still resolves
+      # keyfile (failing for an unknown user) and passes the empty key
+      # list to enforce_state, where exclusive=true removes every entry
+      # and reports changed. Short-circuiting here skipped all of that.
+      #
       # Ansible module's looks_like_url/fetch_file: a key that is a URL
       # (http/https/ftp/file) is fetched first and the fetched body
       # becomes the key material - "invalid key specified: https://..."
@@ -281,16 +282,11 @@ module Krikri
     # A Ansible playbook can legitimately compute an empty key
     # value at render time (weareinteractive.users' own `key: "{{
     # user.authorized_keys | default([]) | join('\n') }}"`, empty
-    # whenever authorized_keys isn't set for that user) -
-    # Ansible's own module treats that as a true no-op (doesn't even
-    # create the file), not "add a blank line". Without this,
-    # AuthorizedKeysFile#ensure both added a blank line AND could
-    # never recognize it as already-present on a rerun (an empty
-    # key's signature is nil, and blank lines are filtered out of
-    # the "existing lines" list before the signature comparison even
-    # runs) - non-idempotent forever, `changed: true` on every run.
-    # The Ansible module's new_keys split: blank ("") and '#'-prefixed
-    # lines are dropped entirely - not validated, not written.
+    # whenever authorized_keys isn't set for that user). An empty key
+    # must not become a blank line; dropping it leaves AuthorizedKeysFile
+    # with no new keys so a plain present run is a true no-op (doesn't
+    # even create the file) while exclusive=true still clears existing
+    # entries, which is what the Ansible module's new_keys split does.
     private def new_key_lines(key : String) : Array(String)
       key.split("\n").reject { |line| line.empty? || line.starts_with?("#") }
     end
@@ -324,12 +320,6 @@ module Krikri
       return "#{line} #{comment}" unless type_index && type_index + 1 < tokens.size
 
       "#{tokens[0..(type_index + 1)].join(" ")} #{comment}"
-    end
-
-    private def empty_key_result(key : String) : PluginResult?
-      return unless key.strip.empty?
-
-      PluginResult.new(changed: false, failed: false, msg: "No key provided, nothing to do")
     end
 
     private def resolve_path : String?

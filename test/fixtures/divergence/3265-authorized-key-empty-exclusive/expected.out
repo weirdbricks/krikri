@@ -1,0 +1,12 @@
+
+PLAY [Krikri-playbook-generator: authorized_key empty exclusive] ***************
+
+TASK [seed authorized_keys] ****************************************************
+changed: [localhost]
+
+TASK [setup default authorized keys] *******************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

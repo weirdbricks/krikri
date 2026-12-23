@@ -1,0 +1,22 @@
+---
+# Issue #3265. cybergrind.fan computes an empty key from an empty
+# authorized_keys list and passes exclusive=true; real authorized_key
+# still removes every existing entry and reports changed.
+- name: 'Krikri-playbook-generator: authorized_key empty exclusive'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: seed authorized_keys
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/authorized_keys"
+        content: |
+          ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOkriex old@example
+        mode: '0600'
+
+    - name: 'setup default authorized keys'
+      ansible.posix.authorized_key:
+        user: "{{ lookup('env', 'USER') }}"
+        path: "{{ playbook_dir }}/authorized_keys"
+        key: ""
+        exclusive: true
+        manage_dir: "false"
