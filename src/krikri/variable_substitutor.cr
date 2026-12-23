@@ -8637,20 +8637,44 @@ module Krikri
 
     # Removes every single- and double-quoted string literal from
     # *text* so the bare-ref scan above doesn't treat their contents
-    # as variable references. The regex's `(?:\\.|(?!\1).)*` middle
-    # part consumes a backslash-and-anything as one character
-    # (right for "the next character is escaped"). Sufficient for
-    # the real-ansible-playbook shapes the openjdk regression
-    # covered, and the alternative (writing a Jinja2 lexer)
+    # as variable references. Scanned by hand rather than with a regex:
+    # the pattern needs both a backreference and a negative lookahead,
+    # which the Crimson Knight fork's Mica regex engine rejects.
+    # Sufficient for the real-ansible-playbook shapes the openjdk
+    # regression covered, and the alternative (writing a Jinja2 lexer)
     # is far heavier than this fix needs.
     private def strip_string_literals(text : String) : String
-      result = text.dup
-      loop do
-        m = result.match(/(['"])((?:\\.|(?!\1).)*)\1/)
-        break unless m
-        result = result.sub(m[0], "")
+      String.build(text.size) do |io|
+        i = 0
+        while i < text.size
+          char = text[i]
+          unless char == '\'' || char == '"'
+            io << char
+            i += 1
+            next
+          end
+          quote = char
+          j = i + 1
+          closed = false
+          while j < text.size
+            if text[j] == '\\' && j + 1 < text.size
+              j += 2
+              next
+            end
+            if text[j] == quote
+              closed = true
+              break
+            end
+            j += 1
+          end
+          if closed
+            i = j + 1
+          else
+            io << char
+            i += 1
+          end
+        end
       end
-      result
     end
 
     # Public entry to the strict-undefined check substitute(strict: true)

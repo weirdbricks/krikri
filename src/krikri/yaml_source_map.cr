@@ -1,4 +1,9 @@
 require "yaml"
+# `scan_events` drives libyaml's C API directly; on the Crimson Knight fork
+# `require "yaml"` only binds LibYAML under -Duse_libyaml (Mica is the
+# fork's default parser), so pull the bindings in explicitly to compile
+# without that flag too.
+require "yaml/libyaml/lib_yaml"
 
 module Krikri
   # Structural source positions for every node of a YAML document, keyed
