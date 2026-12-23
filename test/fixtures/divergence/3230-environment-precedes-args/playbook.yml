@@ -1,0 +1,18 @@
+# Issue #3230: environment: keyword validation order. Real post-validates
+# environment: before run_once:/ignore_errors:/timeout:, action resolution
+# and the module args, so the undefined RANCHER_ACCESS_KEY wins over the
+# undefined service_fqdn in both the task name and the shell args.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    rancher_master_url: "http://localhost:8080"
+  tasks:
+    - name: Scaling service {{ service_fqdn }}
+      environment:
+        RANCHER_URL: "{{rancher_master_url}}"
+        RANCHER_ACCESS_KEY: "{{ rancher_api_key }}"
+        RANCHER_SECRET_KEY: "{{ rancher_api_secret }}"
+        RANCHER_ENVIRONMENT: "{{ rancher_project_name }}"
+      shell: "rancher scale {{ service_fqdn }}={{ service_scale }}"
+      register: scalelog
+      become: yes

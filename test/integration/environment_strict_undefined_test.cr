@@ -336,4 +336,101 @@ describe "environment: keyword strict-undefined" do
     status.success?.must_equal(true)
     output.to_s.wont_include("could not parse environment value")
   end
+
+  # AdopteUnOps.rancher-scale-service (issue #3230): real post-validates
+  # environment: ahead of the module args (and the later Task keywords), so
+  # an undefined environment variable wins over an undefined shell arg.
+  it "fails on an undefined environment before finalizing an undefined module arg" do
+    playbook = File.tempname("environment-precedes-args", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          rancher_master_url: "http://localhost:8080"
+        tasks:
+          - name: Scaling service {{ service_fqdn }}
+            environment:
+              RANCHER_URL: "{{rancher_master_url}}"
+              RANCHER_ACCESS_KEY: "{{ rancher_api_key }}"
+              RANCHER_SECRET_KEY: "{{ rancher_api_secret }}"
+            shell: "rancher scale {{ service_fqdn }}={{ service_scale }}"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    output.to_s.must_include("Task failed: Error processing keyword 'environment': 'rancher_api_key' is undefined")
+    output.to_s.wont_include("Error while resolving value for '_raw_params'")
+    output.to_s.wont_include("Finalization of task args")
+  end
+
+  # The same fattribute order puts environment: before ignore_errors: and
+  # timeout:, so those undefined/invalid Task keywords lose to it.
+  it "fails on an undefined environment before an undefined ignore_errors" do
+    playbook = File.tempname("environment-precedes-ignore-errors", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: environment before ignore_errors
+            environment:
+              A: "{{ env_missing }}"
+            ignore_errors: "{{ ie_missing }}"
+            shell: echo hi
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    output.to_s.must_include("Task failed: Error processing keyword 'environment': 'env_missing' is undefined")
+    output.to_s.wont_include("Error processing keyword 'ignore_errors'")
+  end
+
+  it "still honours a literal ignore_errors: true when environment fails" do
+    playbook = File.tempname("environment-ignore-errors-literal", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: environment before literal ignore_errors
+            environment:
+              A: "{{ env_missing }}"
+            ignore_errors: true
+            shell: echo hi
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(true)
+    output.to_s.must_include("Task failed: Error processing keyword 'environment': 'env_missing' is undefined")
+    output.to_s.must_include("ignored=1")
+  end
+
+  it "fails on an undefined environment before an invalid timeout keyword" do
+    playbook = File.tempname("environment-precedes-timeout", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: environment before timeout
+            environment:
+              A: "{{ env_missing }}"
+            timeout: banana
+            shell: echo hi
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    output.to_s.must_include("Task failed: Error processing keyword 'environment': 'env_missing' is undefined")
+    output.to_s.wont_include("Error processing keyword 'timeout'")
+  end
 end

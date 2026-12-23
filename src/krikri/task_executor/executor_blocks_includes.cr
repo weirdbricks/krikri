@@ -1,4 +1,5 @@
 require "./executor"
+require "../keyword_message"
 require "../needle_lookup"
 require "../unsafe_values"
 require "../template_syntax_error_text"
@@ -4559,9 +4560,7 @@ module Krikri
                        task.source_file.try { |source_path| ErrorBlock.origin_context(source_path, pos[0], pos[1]) }
                      end
       if task_origin && !Krikri::Oneline.enabled?
-        conversion = ErrorBlock::Node.new(failure.conversion_message, source_context: value_origin)
-        keyword = ErrorBlock::Node.new(failure.keyword_message, source_context: value_origin)
-        keyword.with_chain(ErrorBlock::DIRECT_CAUSE, true, conversion)
+        keyword = ErrorBlock.keyword_chain(failure.keyword, failure.conversion_message, value_origin, value_origin)
         ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: task_origin)
           .with_chain(ErrorBlock::DIRECT_CAUSE, true, keyword))
       end

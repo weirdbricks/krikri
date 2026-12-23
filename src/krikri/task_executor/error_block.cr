@@ -1,4 +1,5 @@
 require "../vault"
+require "../keyword_message"
 require "./output_routing"
 
 module Krikri
@@ -101,6 +102,26 @@ module Krikri
     # ansible-core 2.21.6, issue #1472).
     def self.emit(node : Node) : Bool
       emit_to(OutputRouting.current_io, node)
+    end
+
+    # The keyword-failure chain's two lower links: the middle
+    # "Error processing keyword '<kw>'." node at the keyword VALUE and the
+    # bare conversion message at its own origin. One builder so every
+    # keyword emitter (task, gather, include, static role parse) prints the
+    # same chain and reads the wording from KeywordMessage.
+    def self.keyword_chain(keyword : String, conversion : String?, keyword_context : String?,
+                           conversion_context : String?) : Node
+      keyword_node = Node.new(KeywordMessage.middle(keyword), source_context: keyword_context)
+      keyword_node.with_chain(DIRECT_CAUSE, true,
+        Node.new(conversion || "", source_context: conversion_context))
+      keyword_node
+    end
+
+    # The collapsed single-link keyword node ansible prints when the
+    # middle link and the conversion share a segment (a connection
+    # variable, a direct-undefined keyword, debugger's single refusal).
+    def self.keyword_brief_node(keyword : String, conversion : String?, source_context : String?) : Node
+      Node.new(KeywordMessage.bare(keyword, conversion), source_context: source_context)
     end
 
     # emit variant capturing to an IO instead of printing: TaskExecutor's

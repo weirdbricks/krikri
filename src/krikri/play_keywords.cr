@@ -1,4 +1,5 @@
 require "yaml"
+require "./keyword_message"
 require "./param_sentinels"
 require "./role_bool_keywords"
 require "./yaml_source_map"
@@ -60,12 +61,12 @@ module Krikri
 
       # Ansible's innermost cause link.
       def conversion_message : String
-        "The value #{@value_repr} could not be converted to '#{@isa}'."
+        KeywordMessage.conversion(@value_repr, @isa)
       end
 
       # Ansible's outer cause link.
       def keyword_message : String
-        "Error processing keyword '#{@keyword}'."
+        KeywordMessage.middle(@keyword)
       end
     end
 
