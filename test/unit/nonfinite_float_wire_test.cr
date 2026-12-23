@@ -19,4 +19,18 @@ describe "non-finite float native wire encoding" do
     decoded["list"].as_a[0].as_f.infinite?.must_equal(1)
     decoded["list"].as_a[1].as_f.must_equal(2.0)
   end
+
+  it "serializes a plugin config whose vars hold a non-finite float" do
+    config = {
+      "host"   => {"name" => "localhost"},
+      "params" => {"gather_subset" => "all"},
+      "vars"   => {"sinopia_max_users" => JSON::Any.new(Float64::INFINITY)},
+    }
+    json = Krikri.plugin_config_json(config)
+    json.must_include(Krikri::NONFINITE_FLOAT_PREFIX)
+
+    decoded = Krikri.decode_native_wire_json(json)
+    decoded["vars"]["sinopia_max_users"].as_f.infinite?.must_equal(1)
+    decoded["params"]["gather_subset"].as_s.must_equal("all")
+  end
 end

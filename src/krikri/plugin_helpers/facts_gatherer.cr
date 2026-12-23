@@ -4002,6 +4002,7 @@ module Krikri
     # means Ansible's argument-spec defaults (gather_subset=all,
     # gather_timeout=10, no filter, fact_path=/etc/ansible/facts.d).
     def run(config : JSON::Any?) : String
+      config = config.try { |cfg| Krikri.restore_nonfinite_json(cfg) }
       params = Krikri.restore_native_param_values(config.try(&.["params"]?))
       invoked_as = params.try(&.["_module_name"]?).try(&.as_s?) || ""
       # The gather_facts action drops every task arg whose value is None

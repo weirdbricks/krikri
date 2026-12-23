@@ -982,6 +982,44 @@ module Krikri
     encode_nonfinite_wire_value(value).to_json
   end
 
+  # The JSON a plugin process receives as its config. Non-finite floats
+  # (a dotted `.inf` role default, for instance) cannot be written by
+  # Crystal's JSON builder - ansible accepts them and keeps gathering
+  # facts - so they ride the native-wire sentinel and plugins restore
+  # them at their config boundary. Key markers are still unquoted to the
+  # text Python's json.dumps writes.
+  def self.plugin_config_json(config) : String
+    unquote_key_marker_json(plugin_config_any(config).to_json)
+  end
+
+  # The same encoded tree, so a caller that injects a top-level key (the
+  # unsafe-registry snapshot) can do it before the final serialization.
+  def self.plugin_config_any(config) : JSON::Any
+    encode_config_wire_value(config)
+  end
+
+  private def self.encode_config_wire_value(value : JSON::Any) : JSON::Any
+    encode_nonfinite_wire_value(value)
+  end
+
+  private def self.encode_config_wire_value(value : Hash) : JSON::Any
+    hash = Hash(String, JSON::Any).new(initial_capacity: value.size)
+    value.each { |key, item| hash[key.to_s] = encode_config_wire_value(item) }
+    JSON::Any.new(hash)
+  end
+
+  private def self.encode_config_wire_value(value : Array(V)) : JSON::Any forall V
+    JSON::Any.new(value.map { |item| encode_config_wire_value(item) })
+  end
+
+  private def self.encode_config_wire_value(value : Float64) : JSON::Any
+    encode_nonfinite_wire_value(JSON::Any.new(value))
+  end
+
+  private def self.encode_config_wire_value(value : String | Int | Bool | Nil) : JSON::Any
+    JSON::Any.new(value)
+  end
+
   private def self.encode_nonfinite_wire_value(value : JSON::Any) : JSON::Any
     case raw = value.raw
     when Float64

@@ -1,0 +1,15 @@
+---
+# jagregory.sinopia's defaults/main.yml verbatim: its sinopia_max_users
+# default is the dotted YAML float `.inf`, which PyYAML resolves to a real
+# infinity (unlike the bare `+inf` of issue #2328). Ansible accepts that
+# value and gathers facts with it, while Crystal's JSON builder refused to
+# serialize the gathering variable context. The play keeps the role's
+# defaults and debugs the value so the transcript shows its type too.
+- hosts: local
+  gather_facts: true
+  roles:
+    - jagregory.sinopia
+  tasks:
+    - name: Show the role's max_users default
+      ansible.builtin.debug:
+        var: sinopia_max_users

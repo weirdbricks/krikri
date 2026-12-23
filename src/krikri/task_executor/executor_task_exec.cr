@@ -4712,16 +4712,16 @@ module Krikri
       # re-templated there. VarSubstitutor.hydrate_unsafe_registry_from_
       # config rebuilds both registries from it before the plugin runs.
       if PluginManager.needs_full_vars?(task.module_name)
-        config_hash = JSON.parse(config.to_json).as_h
+        config_hash = Krikri.plugin_config_any(config).as_h
         config_hash["unsafe_registry"] = JSON::Any.new({
           "host"  => JSON::Any.new(host.name),
           "hosts" => JSON::Any.new(VarSubstitutor.resolved_names_snapshot.transform_values do |names|
             JSON::Any.new(names.map { |name| JSON::Any.new(name) })
           end),
         })
-        Krikri.unquote_key_marker_json(config_hash.to_json)
+        Krikri.plugin_config_json(JSON::Any.new(config_hash))
       else
-        Krikri.unquote_key_marker_json(config.to_json)
+        Krikri.plugin_config_json(config)
       end
     end
 

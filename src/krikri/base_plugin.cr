@@ -697,7 +697,7 @@ module Krikri
       @vars = Hash(String, JSON::Any).new
       if vars_json = @config["vars"]?
         vars_json.as_h.each do |key, value|
-          @vars[key] = value
+          @vars[key] = Krikri.restore_nonfinite_json(value)
         end
       end
 

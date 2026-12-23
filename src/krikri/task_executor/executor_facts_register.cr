@@ -944,7 +944,7 @@ module Krikri
       if become && become_user && !PluginManager.valid_become_user?(become_user)
         return {false, "become_user #{become_user.inspect} is not a valid username", false}
       end
-      result = PluginManager.execute_plugin("facts", Krikri.unquote_key_marker_json(config.to_json), host, vars_context, become, become_user,
+      result = PluginManager.execute_plugin("facts", Krikri.plugin_config_json(config), host, vars_context, become, become_user,
         become_flags: become_flags, context_first: true, become_method: become_method)
 
       # The ssh transport's connection-level failure result carries ONLY the
