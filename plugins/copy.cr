@@ -284,6 +284,15 @@ module Krikri
       # 2.19.11).
       src = python_param_truthy?("src") ? @params["src"]?.presence : nil
 
+      # copy.py declares src as type='path', so for remote_src the target's
+      # AnsibleModule applies os.path.expandvars then os.path.expanduser
+      # before its existence check and result echo (check_type_path). The
+      # controller-side local flow never expands it: its missing-file
+      # error names the literal src (issue #34).
+      if src && true?(@params["remote_src"]?)
+        src = expand_tilde(expand_dollar_vars(src))
+      end
+
       # Must have either src or content
       if !src && !content
         return PluginResult.new(
@@ -1389,15 +1398,16 @@ module Krikri
         return failure if failure
         changed = true if attrs_changed
 
-        # The module's own res_args for a directory source: the user's
-        # src echoed back, nil checksums (a directory has no file
-        # checksum) and - via add_path_info below - the top-level dest's
-        # stat block. Its successful exit_json carries no msg.
+        # The module's own res_args for a directory source: the expanded
+        # src echoed back (remote_src's type='path' conversion), nil
+        # checksums (a directory has no file checksum) and - via
+        # add_path_info below - the top-level dest's stat block. Its
+        # successful exit_json carries no msg.
         result = PluginResult.new(
           changed: changed,
           failed: false,
           dest: dest_root,
-          src: @params["src"],
+          src: src,
           md5sum: JSON::Any.new(nil),
           checksum: JSON::Any.new(nil),
           key_order: REMOTE_SRC_DIR_KEY_ORDER

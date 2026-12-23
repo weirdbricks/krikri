@@ -92,3 +92,65 @@ describe "copy plugin: remote_src missing-src message formats the module arg" do
     result["msg"].as_s.must_equal("Source [4, 'a'] not found")
   end
 end
+
+# copy.py declares src as type='path', so for remote_src the module's
+# check_type_path runs os.path.expandvars then os.path.expanduser before
+# its existence check (and before formatting the missing-src message).
+describe "copy plugin: remote_src expands path-type src" do
+  it "copies a file named through a tilde src" do
+    home = PluginSpecHelper.tmp_path("copy-remote-expand/home")
+    Dir.mkdir_p(home)
+    File.write(File.join(home, ".bashrc"), "export X=1\n")
+    dest = PluginSpecHelper.tmp_path("copy-remote-expand/dest/bashrc_copy")
+    Dir.mkdir_p(File.dirname(dest))
+
+    result = PluginSpecHelper.run("copy", {
+      "dest"       => dest,
+      "src"        => "~/.bashrc",
+      "remote_src" => "true",
+    }, env: {"HOME" => home})
+
+    result["failed"]?.try(&.as_bool).wont_equal(true)
+    File.read(dest).must_equal("export X=1\n")
+  end
+
+  it "copies a file named through an env-var src" do
+    home = PluginSpecHelper.tmp_path("copy-remote-expand-env/home")
+    Dir.mkdir_p(home)
+    File.write(File.join(home, ".bashrc"), "export Y=1\n")
+    dest = PluginSpecHelper.tmp_path("copy-remote-expand-env/dest/bashrc_copy")
+    Dir.mkdir_p(File.dirname(dest))
+
+    result = PluginSpecHelper.run("copy", {
+      "dest"       => dest,
+      "src"        => "$CRYSTAL_ANSIBLE_SPEC_COPY_HOME/.bashrc",
+      "remote_src" => "true",
+    }, env: {"CRYSTAL_ANSIBLE_SPEC_COPY_HOME" => home})
+
+    result["failed"]?.try(&.as_bool).wont_equal(true)
+    File.read(dest).must_equal("export Y=1\n")
+  end
+
+  it "names the expanded path in the missing-src message" do
+    home = PluginSpecHelper.tmp_path("copy-remote-expand-missing/home")
+
+    result = PluginSpecHelper.run("copy", {
+      "dest"       => PluginSpecHelper.tmp_path("copy-remote-expand-missing/dest/out"),
+      "src"        => "~/.local/share/solana/install/active_release/bin/",
+      "remote_src" => "true",
+    }, env: {"HOME" => home})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Source #{home}/.local/share/solana/install/active_release/bin/ not found")
+  end
+
+  it "leaves a local src literal" do
+    result = PluginSpecHelper.run("copy", {
+      "dest" => PluginSpecHelper.tmp_path("copy-remote-expand-local/out"),
+      "src"  => "~/.missing-literal",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Source file not found: ~/.missing-literal")
+  end
+end
