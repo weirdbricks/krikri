@@ -549,6 +549,8 @@ describe "divergence case invocation" do
         .must_equal(n.call(%(included: [localhost] => (item={'user': 'labros', 'home': '/x'})\n)))
       n.call(%(=> (item={"user": "crush"})\n)).must_equal(%(=> (item={"user": "<USER>"})\n))
       n.call(%(=> (item={'user': 'guest'})\n)).must_equal(%(=> (item={'user': 'guest'})\n))
+      n.call(%("msg": "{\\"item\\": {\\"user\\": \\"crush\\"}}"\n))
+        .must_equal(n.call(%("msg": "{\\"item\\": {\\"user\\": \\"labros\\"}}"\n)))
       # escaped JSON carrying the fqdn
       n.call(%(\\"ansible_fqdn\\": \\"crushworker01\\")).must_equal(n.call(%(\\"ansible_fqdn\\": \\"floridian-goat\\")))
       # banner padding follows the hostname's length

@@ -324,7 +324,7 @@ module Krikri
         # A loop item dict naming the user in a `user` field, as fact-derived
         # items print (`(item={'user': 'labros', ...})`): the field name is
         # the anchor, so other users' values keep comparing.
-        text = text.gsub(Regex.new(%((\\\\?['"]user\\\\?['"]: \\\\?['"])#{escaped}((?:'|")))), "\\1#{USER_LABEL}\\2")
+        text = text.gsub(Regex.new(%((\\\\?['"]user\\\\?['"]: \\\\?['"])#{escaped}(\\\\?(?:'|")))), "\\1#{USER_LABEL}\\2")
       end
       text
     end
