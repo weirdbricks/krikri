@@ -7,6 +7,7 @@ require "./tls_backend"
 require "./fetch_url_failure"
 require "./cookie_jar"
 require "./urllib_redirect"
+require "./http_response_compat"
 
 module Krikri
   module PluginHelpers
@@ -369,7 +370,7 @@ module Krikri
         jar : CookieJar,
         visited : Hash(String, Int32),
       ) : Result
-        client.exec(options.method, request_target, headers: headers) do |response|
+        client.exec_compat(options.method, request_target, headers: headers) do |response|
           # The processor harvests each response's Set-Cookie into the
           # one jar BEFORE the redirect/auth decisions, so the next
           # request - whichever branch takes it - already carries them.

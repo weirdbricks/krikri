@@ -50,6 +50,18 @@ private GET_URL_TEST_SERVER = HTTP::Server.new do |context|
       context.response.headers["Content-Length"] = FILE_CONTENT.bytesize.to_s
       context.response.print(FILE_CONTENT)
     end
+  when "/conditional-length.txt"
+    # haproxy.org-shaped 304: the not-modified answer still carries the
+    # resource's own non-zero Content-Length (issue #3277).
+    if context.request.headers["If-Modified-Since"]? == COND_HTTP_DATE
+      context.response.status_code = 304
+      context.response.headers["Content-Length"] = FILE_CONTENT.bytesize.to_s
+    else
+      context.response.status_code = 200
+      context.response.headers["Last-Modified"] = COND_HTTP_DATE
+      context.response.headers["Content-Length"] = FILE_CONTENT.bytesize.to_s
+      context.response.print(FILE_CONTENT)
+    end
   when "/echo-condition.txt"
     # Echoes which cache-control headers the plugin actually sent:
     # "cc=<value|none>:ims=<yes|no>".
@@ -757,6 +769,25 @@ describe "get_url plugin" do
     result["checksum_dest"]?.must_be_nil
     result["md5sum"]?.must_be_nil
     result["src"]?.must_be_nil
+    File.read(dest).must_equal(FILE_CONTENT)
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "treats a 304 carrying a non-zero Content-Length as not modified (issue #3277)" do
+    # Real haproxy.org answers a conditional GET with 304 AND the
+    # resource's Content-Length. Python's http.client ignores
+    # Content-Length on a bodyless status; Crystal's parser used to build
+    # a body for it and raise "Status 304 should not have a body".
+    dest = File.tempname("get-url-spec")
+    File.write(dest, FILE_CONTENT)
+    File.touch(dest, COND_TIME)
+
+    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/conditional-length.txt", "dest" => dest})
+
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("HTTP Error 304: Not Modified")
+    result["status_code"].as_i.must_equal(304)
     File.read(dest).must_equal(FILE_CONTENT)
   ensure
     File.delete(dest) if dest && File.exists?(dest)
