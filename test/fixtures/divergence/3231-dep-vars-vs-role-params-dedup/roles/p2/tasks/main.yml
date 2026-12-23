@@ -1,0 +1,4 @@
+---
+- name: p2 task
+  ansible.builtin.debug:
+    msg: p2

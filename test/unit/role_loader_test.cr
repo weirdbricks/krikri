@@ -671,6 +671,39 @@ describe Krikri::RoleLoader do
     shared_streams[1].role_vars.as(Hash(String, JSON::Any))["midvar"].as_s.must_equal("dos")
   end
 
+  # Ansible hashes an entry's `vars:` mapping and its top-level role params
+  # as separate Role attributes (Role#_get_hash_dict), so a dependency
+  # declared with the same values under `vars:` in one parent and as a
+  # top-level key in another is two distinct invocations that both run.
+  it "runs a shared dependency twice when one declaration uses vars: and the other a top-level param" do
+    build_role("shared_varsform") { |role| role.tasks(<<-YAML) }
+      - name: shared task
+        ansible.builtin.debug:
+          msg: "d={{ check_platform_distributions | default('none') }}"
+      YAML
+
+    build_role("mid_form1") do |role|
+      role.tasks("- name: mid1 task\n  ansible.builtin.debug:\n    msg: mid1\n")
+      role.meta("dependencies:\n  - role: shared_varsform\n    vars:\n      check_platform_distributions:\n        centos: 6\n")
+    end
+
+    build_role("mid_form2") do |role|
+      role.tasks("- name: mid2 task\n  ansible.builtin.debug:\n    msg: mid2\n")
+      role.meta("dependencies:\n  - role: shared_varsform\n    check_platform_distributions:\n      centos: 6\n")
+    end
+
+    build_role("top_form") do |role|
+      role.tasks("- name: top task\n  ansible.builtin.debug:\n    msg: top\n")
+      role.meta("dependencies:\n  - mid_form1\n  - mid_form2\n")
+    end
+
+    tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- top_form"), fresh_play, roles_root)
+
+    shared_streams = tasks.select(&.name.==("shared task"))
+    shared_streams.size.must_equal(2)
+    shared_streams[0].role_dedup_key.wont_equal(shared_streams[1].role_dedup_key)
+  end
+
   # Issue #2446 (naftulikay.vagrant-base): real turns every non-keyword key
   # of a role entry into a role PARAM and dedupes on the params, so
   # `- src: shared` and `- role: shared` - the same role, one entry

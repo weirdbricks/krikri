@@ -1,0 +1,5 @@
+---
+dependencies:
+  - role: leaf
+    check_platform_distributions:
+      centos: 6
