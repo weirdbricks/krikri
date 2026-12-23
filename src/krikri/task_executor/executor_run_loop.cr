@@ -1,4 +1,5 @@
 require "./executor"
+require "../keyword_message"
 require "../controller_python"
 require "../python_filter_runner"
 require "../plugin_helpers/ansible_splitlines"
@@ -3668,7 +3669,7 @@ module Krikri
       # Issue #735: ansible post-validates the diff:/check_mode: bool
       # keywords the same way, so a value boolean() refuses fails the
       # task with its own keyword error before any arg templating.
-      if error = boolean_keyword_invalid_error(task, host, vars_context)
+      if error = pre_environment_keyword_invalid_error(task, host, vars_context)
         return keyword_failure_json(error, task)
       end
 
@@ -3677,13 +3678,6 @@ module Krikri
       # instead of sending it to the remote code while masked.
       if no_log_error = no_log_keyword_error(task, vars_context)
         return no_log_keyword_failure_json(task, no_log_error)
-      end
-
-      # ignore_errors: is post-validated with the rest of the keywords and
-      # ahead of the args (issue #2471): an undefined name fails the
-      # member before its module runs rather than being ignored.
-      if error = ignore_errors_keyword_undefined_error(task, vars_context)
-        return keyword_failure_json(error, task)
       end
 
       # Same notify post-validation render as execute_task_once: the
@@ -3700,8 +3694,21 @@ module Krikri
         # the keyword's template renders here, after the become family and
         # immediately ahead of the args, exactly as real's does.
         render_task_remote_user(task, host, substitutor, late: true)
-        substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
+        # environment: sits ahead of run_once:/ignore_errors:/timeout: and
+        # the module args in real's Task fattribute order (Task.post_validate
+        # walks environment before no_log, run_once, ignore_errors, timeout,
+        # debugger, args) - an undefined environment wins over them.
         substituted_env = substitute_task_environment(task, substitutor)
+        if error = post_environment_keyword_invalid_error(task, host, vars_context)
+          return keyword_failure_json(error, task)
+        end
+        # ignore_errors: is post-validated with the rest of the keywords and
+        # ahead of the args (issue #2471): an undefined name fails the
+        # member before its module runs rather than being ignored.
+        if error = ignore_errors_keyword_undefined_error(task, vars_context)
+          return keyword_failure_json(error, task)
+        end
+        substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
       rescue ex : BlockNameKeywordError
         # A block name's strict-undefined failure is a KEYWORD failure in
         # ansible (the child fails at "Error processing keyword 'name'"),
@@ -3717,7 +3724,7 @@ module Krikri
         # have crashed the whole run instead of failing just this task.
         # Same [ERROR] chain block + changed: false as
         # execute_task_once's identical rescue (2.19.11 live-captured).
-        failed = finalization_failure_json(ex, task)
+        failed = ex.is_a?(TaskKeywordError) ? keyword_failure_json(ex, task) : finalization_failure_json(ex, task)
         # Stash, don't print: batch-build prepares every member up front,
         # BEFORE the earlier members' results display - an inline print
         # here put the block ahead of the previous task's changed: line
@@ -4600,7 +4607,7 @@ module Krikri
 
       # Issue #735: same diff:/check_mode: keyword post-validation as
       # prepare_batch_step.
-      if error = boolean_keyword_invalid_error(task, host, vars_context)
+      if error = pre_environment_keyword_invalid_error(task, host, vars_context)
         return keyword_failure_json(error, task)
       end
 
@@ -4611,14 +4618,6 @@ module Krikri
       # through.
       if no_log_error = no_log_keyword_error(task, vars_context)
         return no_log_keyword_failure_json(task, no_log_error)
-      end
-
-      # ignore_errors: is post-validated with the rest of the keywords,
-      # ahead of the args (issue #2471, live-verified vs 2.21.6: an
-      # undefined variable there wins over an undefined module arg, and
-      # loses to an undefined no_log:).
-      if error = ignore_errors_keyword_undefined_error(task, vars_context)
-        return keyword_failure_json(error, task)
       end
 
       # ansible 2.19.11 resolves an action:/local_action: directive's
@@ -4648,12 +4647,25 @@ module Krikri
 
       begin
         substitute_block_name_chain(task, substitutor)
-        task = resolve_templated_action(task, substitutor)
         # The task post-validate's own pass, for a host whose connection user
         # is a magic variable (see #render_task_remote_user's late paragraph).
         render_task_remote_user(task, host, substitutor, late: true)
-        substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
+        # environment: precedes run_once:/ignore_errors:/timeout:/debugger:,
+        # action resolution and the module args in real's Task fattribute
+        # order, so an undefined environment wins over all of them.
         substituted_env = substitute_task_environment(task, substitutor)
+        if error = post_environment_keyword_invalid_error(task, host, vars_context)
+          return keyword_failure_json(error, task)
+        end
+        # ignore_errors: is post-validated with the rest of the keywords,
+        # ahead of the args (issue #2471, live-verified vs 2.21.6: an
+        # undefined variable there wins over an undefined module arg, and
+        # loses to an undefined no_log:).
+        if error = ignore_errors_keyword_undefined_error(task, vars_context)
+          return keyword_failure_json(error, task)
+        end
+        task = resolve_templated_action(task, substitutor)
+        substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
       rescue ex : BlockNameKeywordError
         # Same keyword-level shape as prepare_batch_step's identical
         # rescue above: ansible fails the child at "Error processing
@@ -4677,7 +4689,7 @@ module Krikri
         # No "changed" key would match Ansible's pre-2.19 display;
         # 2.19.11 (live-captured) shows {"changed": false, "msg": ...},
         # so the failed result carries changed: false.
-        result = finalization_failure_json(ex, task)
+        result = ex.is_a?(TaskKeywordError) ? keyword_failure_json(ex, task) : finalization_failure_json(ex, task)
         # Stash, don't print: when this runs as a batch group's detour
         # member (execute_batch_group's fingerprint-mismatch path), the
         # call happens during batch-build, before the earlier members'
@@ -7103,8 +7115,8 @@ module Krikri
     # VALUE's own source position, exactly as real's does.
     private def task_timeout_conversion_failure(task : Task, rendered : String) : JSON::Any
       value_repr = "'" + rendered.gsub("\\", "\\\\\\\\").gsub("'", "\\\\'") + "'"
-      conversion = "The value #{value_repr} could not be converted to 'int'."
-      brief = "Task failed: Error processing keyword 'timeout': #{conversion}"
+      conversion = KeywordMessage.conversion(value_repr, "int")
+      brief = KeywordMessage.brief("timeout", conversion)
       result = JSON.parse({
         "changed"                     => false,
         "failed"                      => true,

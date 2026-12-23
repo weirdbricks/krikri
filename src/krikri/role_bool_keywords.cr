@@ -1,5 +1,6 @@
 require "json"
 require "yaml"
+require "./keyword_message"
 
 module Krikri
   # include_role:/import_role:'s own boolean keywords (`public:`,
@@ -63,18 +64,18 @@ module Krikri
       # Ansible's innermost cause link: "The value <repr> could not be
       # converted to 'bool'."
       def conversion_message : String
-        "The value #{@value_repr} could not be converted to 'bool'."
+        KeywordMessage.conversion(@value_repr, "bool")
       end
 
       # Ansible's middle cause link: "Error processing keyword '<kw>'."
       def keyword_message : String
-        "Error processing keyword '#{@keyword}'."
+        KeywordMessage.middle(@keyword)
       end
 
       # Ansible's collapsed brief - the whole chain joined with ": ", which
       # is what the "[ERROR]:" line shows and what a fatal dump carries.
       def brief : String
-        "#{keyword_message.chomp('.')}: #{conversion_message}"
+        KeywordMessage.bare(@keyword, conversion_message)
       end
     end
 

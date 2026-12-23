@@ -1,5 +1,6 @@
 require "json"
 require "colorize"
+require "../keyword_message"
 require "../host"
 require "../python_repr"
 require "../timing_profile"
@@ -114,18 +115,20 @@ module Krikri
   # templated ignore_errors:, because the keyword never became a real
   # boolean. Two shapes: the failure was raised BEFORE the task's
   # keywords were post-validated (see pre_keyword_failure_result?), or
-  # the post-validation is what failed - real's TaskContext._record_result
-  # only copies ignore_errors onto a result when it is already a bool,
-  # and a keyword template that failed was never converted, so the recap
-  # books failed=1 ignored=0 even though the parse-time guess was true
-  # (issue #2471: tcharl.kubernetes' `ignore_errors: "{{
-  # kubernetes_apt_ignore_key_error }}"` printed "...ignoring" and
-  # ignored=1 here while real stopped the play).
+  # ANY keyword post-validation failed - real's TaskContext._record_result
+  # only copies ignore_errors onto a result when it is already a bool, and
+  # a keyword post-validation stops at the first failure (environment,
+  # become, no_log, ignore_errors itself, ...), so a templated
+  # ignore_errors: was never converted and the recap books failed=1
+  # ignored=0 even though the parse-time guess was true (issue #2471:
+  # tcharl.kubernetes' `ignore_errors: "{{
+  # kubernetes_apt_ignore_key_error }}"`, and issue #3230: environment:
+  # failing ahead of an undefined ignore_errors:). A LITERAL boolean still
+  # applies - it already is a bool before post-validation.
   def self.unresolved_ignore_errors_result?(result : JSON::Any) : Bool
     return true if pre_keyword_failure_result?(result)
     hash = result.as_h? || return false
-    keyword = hash["_ansible_keyword_conversion"]?.try(&.as_h?).try(&.["keyword"]?).try(&.as_s?)
-    keyword == "ignore_errors"
+    !hash["_ansible_keyword_conversion"]?.try(&.as_h?).nil?
   end
 
   # ResultDisplay - Handles displaying task results and diffs
@@ -2230,7 +2233,7 @@ module Krikri
       # keyword 'environment': ...") rides the same stash and gets its own
       # keyword chain the same way (issue #625) - not this generic shape.
       return if msg.starts_with?("Task failed: Finalization of task args for") ||
-                msg.starts_with?("Task failed: Error processing keyword 'environment': ")
+                msg.starts_with?(KeywordMessage.brief_prefix("environment"))
       # Loop-source / loop-item templating failures get their chain block
       # straight from the executor (emit_loop_error_chain), whose cause
       # stanza points at the failing value's own defining site - not a
@@ -2365,10 +2368,8 @@ module Krikri
       # definition site - see the executor's own comment).
       if conversion = result["_ansible_timeout_conversion"]?.try(&.as_h?)
         if origin = error_origin_context(source_task)
-          keyword = ErrorBlock::Node.new("Error processing keyword 'timeout'.",
-            source_context: conversion["origin"]?.try(&.as_s?))
-          keyword.with_chain(ErrorBlock::DIRECT_CAUSE, true,
-            ErrorBlock::Node.new(conversion["conversion"]?.try(&.as_s?) || ""))
+          keyword = ErrorBlock.keyword_chain("timeout", conversion["conversion"]?.try(&.as_s?) || "",
+            conversion["origin"]?.try(&.as_s?), nil)
           ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
             .with_chain(ErrorBlock::DIRECT_CAUSE, true, keyword))
         end
@@ -2416,21 +2417,17 @@ module Krikri
           # its definition line (issue #209 / #420's role-default shape,
           # conversion_origin set and different) - keeps the three-link
           # chain with the bare middle.
+          keyword_name = kw["keyword"]?.try(&.as_s?) || ""
           conversion_origin = kw["conversion_origin"]?.try(&.as_s?)
           if conversion.ends_with?(" is undefined") && (conversion_origin.nil? || conversion_origin == origin_text)
             ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
               .with_chain(ErrorBlock::DIRECT_CAUSE, true,
-                ErrorBlock::Node.new("Error processing keyword '#{kw["keyword"]?.try(&.as_s?)}': #{conversion}",
-                  source_context: origin_text)))
+                ErrorBlock.keyword_brief_node(keyword_name, conversion, origin_text)))
             return
           end
-          keyword = ErrorBlock::Node.new("Error processing keyword '#{kw["keyword"]?.try(&.as_s?)}'.",
-            source_context: origin_text)
           # become_user's innermost link points at the variable definition
           # that failed, not at the keyword value (see keyword_failure_json).
-          conversion_origin = conversion_origin || origin_text
-          keyword.with_chain(ErrorBlock::DIRECT_CAUSE, true,
-            ErrorBlock::Node.new(conversion, source_context: conversion_origin))
+          keyword = ErrorBlock.keyword_chain(keyword_name, conversion, origin_text, conversion_origin || origin_text)
           ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
             .with_chain(ErrorBlock::DIRECT_CAUSE, true, keyword))
         end
@@ -3036,7 +3033,7 @@ module Krikri
 
     # Returns the keyword message the warning's cause link carries.
     def self.emit_no_log_undefined_warning(value_origin : String?, undefined : String) : String
-      cause_msg = "Error processing keyword 'no_log': " + undefined
+      cause_msg = KeywordMessage.bare("no_log", undefined)
       collapsed = "Invalid no_log value for task, output will be masked."
       warning = String.build do |io|
         io << "[WARNING]: " << ErrorBlock.concat_message(collapsed, cause_msg) << "\n\n"
@@ -3067,7 +3064,7 @@ module Krikri
 
     def self.emit_no_log_invalid_warning(value_origin : String?, conversion : String) : Nil
       collapsed = "Invalid no_log value for task, output will be masked."
-      cause_msg = "Error processing keyword 'no_log'."
+      cause_msg = KeywordMessage.middle("no_log")
       detail = ErrorBlock.concat_message(cause_msg, conversion)
       warning = String.build do |io|
         io << "[WARNING]: " << ErrorBlock.concat_message(collapsed, detail) << "\n\n"

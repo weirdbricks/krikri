@@ -1,4 +1,5 @@
 require "./executor"
+require "../keyword_message"
 
 module Krikri
   class TaskExecutor
@@ -290,9 +291,7 @@ module Krikri
             origin = @play_become_origin.try { |source| ErrorBlock.origin_context(source[0], source[1], source[2]) }
             ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
               .with_chain(ErrorBlock::DIRECT_CAUSE, true,
-                ErrorBlock::Node.new("Error processing keyword 'become'.", source_context: origin)
-                  .with_chain(ErrorBlock::DIRECT_CAUSE, true,
-                    ErrorBlock::Node.new("The value '#{@play_become_invalid}' could not be converted to 'bool'.", source_context: origin))))
+                ErrorBlock.keyword_chain("become", KeywordMessage.conversion("'#{@play_become_invalid}'", "bool"), origin, origin)))
             puts_gather_fatal(host, "#{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => play_become_failure}.to_json))}")
           elsif (keyword_failure = @facts_connection_keyword_failures[host.name]?) && keyword_failure.message == error_message
             # ansible's PlayContext post-validation failure: the implicit
@@ -302,19 +301,16 @@ module Krikri
             # (live-verified vs 2.21.6, issue #1419).
             ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
               .with_chain(ErrorBlock::DIRECT_CAUSE, true,
-                ErrorBlock::Node.new("Error processing keyword '#{keyword_failure.keyword}': #{keyword_failure.conversion}",
-                  source_context: keyword_failure.origin)))
+                ErrorBlock.keyword_brief_node(keyword_failure.keyword, keyword_failure.conversion, keyword_failure.origin)))
             puts_gather_fatal(host, "#{keyword_failure_message_json(keyword_failure)}")
-          elsif (port_failure = @facts_port_failures[host.name]?) && error_message && error_message == TaskKeywordError.message_for("port", "The value #{port_failure} could not be converted to 'int'.")
+          elsif (port_failure = @facts_port_failures[host.name]?) && error_message && error_message == KeywordMessage.brief("port", KeywordMessage.conversion(port_failure, "int"))
             # Like become:, the implicit task has no source position of its
             # own, so the outer "Task failed." link is bare and the keyword
             # and conversion links point at the play's `port:` value token.
             origin = @play_port_origin.try { |source| ErrorBlock.origin_context(source[0], source[1], source[2]) }
             ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
               .with_chain(ErrorBlock::DIRECT_CAUSE, true,
-                ErrorBlock::Node.new("Error processing keyword 'port'.", source_context: origin)
-                  .with_chain(ErrorBlock::DIRECT_CAUSE, true,
-                    ErrorBlock::Node.new("The value #{port_failure} could not be converted to 'int'.", source_context: origin))))
+                ErrorBlock.keyword_chain("port", KeywordMessage.conversion(port_failure, "int"), origin, origin)))
             puts_gather_fatal(host, "#{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => error_message}.to_json))}")
           elsif error_message && error_message.includes?(PluginManager::BECOME_METHOD_EMPTY)
             # The become-method failure dies in real's task executor
@@ -549,13 +545,10 @@ module Krikri
     # than chaining a conversion under the keyword.
     private def report_gather_keyword_failure(host : Host, error : TaskKeywordError, entry : InheritedKeyword) : Nil
       origin = entry.origin.try { |source| ErrorBlock.origin_context(source[0], source[1], source[2]) }
-      keyword_message = "Error processing keyword '#{error.keyword}'."
       cause = if error.is_a?(KeywordChoicesError)
-                ErrorBlock::Node.new("Error processing keyword '#{error.keyword}': #{error.conversion}", source_context: origin)
+                ErrorBlock.keyword_brief_node(error.keyword, error.conversion, origin)
               else
-                ErrorBlock::Node.new(keyword_message, source_context: origin)
-                  .with_chain(ErrorBlock::DIRECT_CAUSE, true,
-                    ErrorBlock::Node.new(error.conversion, source_context: origin))
+                ErrorBlock.keyword_chain(error.keyword, error.conversion, origin, origin)
               end
       result = {"changed" => false, "msg" => error.message}.to_json
       if error.is_a?(NoLogKeywordError)
@@ -574,7 +567,7 @@ module Krikri
     private def gather_play_become_failure_message : String?
       invalid = @play_become_invalid
       return nil unless invalid
-      TaskKeywordError.message_for("become", "The value '#{invalid}' could not be converted to 'bool'.")
+      TaskKeywordError.message_for("become", KeywordMessage.conversion("'#{invalid}'", "bool"))
     end
 
     # Resolves the become settings the implicit Gathering Facts task

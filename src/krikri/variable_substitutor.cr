@@ -1,4 +1,5 @@
 require "json"
+require "./keyword_message"
 require "./plugin_failure"
 require "./attribute_miss_wording"
 require "./variable_substitutor/templated_origin_span"
@@ -173,7 +174,7 @@ module Krikri
     end
 
     def self.message_for(keyword : String, conversion : String?) : String
-      "Task failed: Error processing keyword '#{keyword}': #{conversion}"
+      KeywordMessage.brief(keyword, conversion)
     end
   end
 
@@ -186,7 +187,7 @@ module Krikri
     getter rendered : String
 
     def initialize(@keyword : String, @rendered : String)
-      super(@keyword, "The value '#{@rendered}' could not be converted to 'bool'.")
+      super(@keyword, KeywordMessage.conversion("'#{@rendered}'", "bool"))
     end
   end
 
@@ -197,7 +198,7 @@ module Krikri
     getter rendered : String
 
     def initialize(@keyword : String, @rendered : String)
-      super(@keyword, "The value '#{@rendered}' could not be converted to 'int'.")
+      super(@keyword, KeywordMessage.conversion("'#{@rendered}'", "int"))
     end
   end
 
@@ -207,7 +208,7 @@ module Krikri
   # a refused string keeps its quotes, a float or list does not.
   class KeywordIntReprError < TaskKeywordError
     def initialize(keyword : String, value_repr : String)
-      super(keyword, "The value #{value_repr} could not be converted to 'int'.")
+      super(keyword, KeywordMessage.conversion(value_repr, "int"))
     end
   end
 
@@ -219,7 +220,7 @@ module Krikri
   # its quotes.
   class KeywordBoolReprError < TaskKeywordError
     def initialize(keyword : String, value_repr : String)
-      super(keyword, "The value #{value_repr} could not be converted to 'bool'.")
+      super(keyword, KeywordMessage.conversion(value_repr, "bool"))
     end
   end
 

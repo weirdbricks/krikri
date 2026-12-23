@@ -1,4 +1,5 @@
 require "yaml"
+require "./keyword_message"
 require "./needle_lookup"
 require "./unsafe_values"
 require "./python_yaml_time"
@@ -4388,7 +4389,7 @@ module Krikri
       begin
         VarSubstitutor.new(vars: vars).substitute(text, strict: true)
       rescue ex : UndefinedVariableError
-        message = "Error processing keyword 'import_playbook': #{ex.message}"
+        message = KeywordMessage.bare("import_playbook", ex.message)
         raise ImportPlaybookEntryError.new(message,
           origin_error_render_at(message, source_file, source_map, value_pos))
       end
@@ -10159,9 +10160,7 @@ module Krikri
       origin = if pos = failure.origin
                  source_file.try { |path| ErrorBlock.origin_context(path, pos[0], pos[1]) }
                end
-      conversion = ErrorBlock::Node.new(failure.conversion_message, source_context: origin)
-      keyword = ErrorBlock::Node.new(failure.keyword_message, source_context: origin)
-      keyword.with_chain(ErrorBlock::DIRECT_CAUSE, true, conversion)
+      keyword = ErrorBlock.keyword_chain(failure.keyword, failure.conversion_message, origin, origin)
       "[ERROR]: " + ErrorBlock.format_event(keyword)
     end
 
@@ -11429,7 +11428,7 @@ module Krikri
           "Origin: <unknown>"
         end
       end
-      outer = ErrorBlock::Node.new("Error processing keyword 'validate_argspec'.", outer_context)
+      outer = ErrorBlock::Node.new(KeywordMessage.middle("validate_argspec"), outer_context)
       inner = ErrorBlock::Node.new(message.strip, inner_context)
       play.validate_argspec_failure = outer.with_chain(ErrorBlock::DIRECT_CAUSE, true, inner)
     end

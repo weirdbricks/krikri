@@ -1,0 +1,45 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Scaling service << error 1 - 'service_fqdn' is undefined >>] *************
+[ERROR]: Task failed: Error processing keyword 'environment': 'rancher_api_key' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     rancher_master_url: "http://localhost:8080"
+ 9   tasks:
+10     - name: Scaling service {{ service_fqdn }}
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'RANCHER_URL': '{{rancher_master_url}}', 'RANCHER_ACCESS_KEY': '{{ rancher_api_key }}', 'RANCHER_SECRET_KEY': [...]
+
+<<< caused by >>>
+
+'rancher_api_key' is undefined
+Origin: <WORK>/playbook.yml:13:29
+
+11       environment:
+12         RANCHER_URL: "{{rancher_master_url}}"
+13         RANCHER_ACCESS_KEY: "{{ rancher_api_key }}"
+                               ^ column 29
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'rancher_api_key' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'service_fqdn' is undefined
+Origin: <WORK>/playbook.yml:10:13
+
+ 8     rancher_master_url: "http://localhost:8080"
+ 9   tasks:
+10     - name: Scaling service {{ service_fqdn }}
+               ^ column 13
+

@@ -1427,7 +1427,7 @@ module Krikri
 
       # Issue #735: same diff:/check_mode: keyword post-validation as
       # execute_task_once/prepare_batch_step.
-      if error = boolean_keyword_invalid_error(handler, host, vars_context)
+      if error = pre_environment_keyword_invalid_error(handler, host, vars_context)
         result = keyword_failure_json(error, handler)
         if register_name = handler.register
           register_result(host, register_name, result) unless register_name.empty?
@@ -1443,13 +1443,6 @@ module Krikri
         return no_log_keyword_failure_json(handler, no_log_error)
       end
 
-      # Same ignore_errors: post-validation as execute_task_once (issue
-      # #2471): the handler's keyword fails the handler before its module
-      # runs instead of being read as a boolean.
-      if error = ignore_errors_keyword_undefined_error(handler, vars_context)
-        return keyword_failure_json(error, handler)
-      end
-
       # Substitute variables in handler parameters. Same "finalization of
       # task args failed" rescue as execute_task_once/prepare_batch_step
       # (see there) - a handler has no equivalent before this, so a
@@ -1461,8 +1454,25 @@ module Krikri
       # from Ansible's stderr.
       begin
         render_task_remote_user(handler, host, substitutor, late: true)
-        substituted_params = expand_templated_args(substitute_task_params(handler.params, substitutor, native_containers: handler.module_name.ends_with?("set_fact"), module_name: handler.module_name, task: handler), substitutor, handler)
         substituted_env = substitute_task_environment(handler, substitutor)
+        if error = post_environment_keyword_invalid_error(handler, host, vars_context)
+          result = keyword_failure_json(error, handler)
+          if register_name = handler.register
+            register_result(host, register_name, result) unless register_name.empty?
+          end
+          return result
+        end
+        # Same ignore_errors: post-validation as execute_task_once (issue
+        # #2471): the handler's keyword fails the handler before its module
+        # runs instead of being read as a boolean.
+        if error = ignore_errors_keyword_undefined_error(handler, vars_context)
+          result = keyword_failure_json(error, handler)
+          if register_name = handler.register
+            register_result(host, register_name, result) unless register_name.empty?
+          end
+          return result
+        end
+        substituted_params = expand_templated_args(substitute_task_params(handler.params, substitutor, native_containers: handler.module_name.ends_with?("set_fact"), module_name: handler.module_name, task: handler), substitutor, handler)
       rescue ex
         # Real renders an undefined arg exactly as it does for a regular
         # task: the three-stanza [ERROR] chain under the RUNNING HANDLER
@@ -1475,7 +1485,7 @@ module Krikri
         if ex.is_a?(UndefinedVariableError)
           emit_finalization_error_block(handler, ex, host)
         end
-        result = finalization_failure_json(ex, handler)
+        result = ex.is_a?(UndefinedVariableError) ? keyword_failure_json(ex, handler) : finalization_failure_json(ex, handler)
         # Not routed through apply_changed_failed_when - failed_when:/
         # changed_when: only reinterpret a MODULE result, and arg
         # finalization failed before any module ran (same reasoning as

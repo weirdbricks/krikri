@@ -1,4 +1,5 @@
 require "../run_options"
+require "../keyword_message"
 require "../controller_python"
 require "../deprecation_hint"
 require "../value_origin_chain"
@@ -3391,7 +3392,7 @@ module Krikri
     # fallback the deferred resolvers above apply, rather than turning an
     # evaluator limitation into a conversion error real reports
     # differently.
-    private def boolean_keyword_invalid_error(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : UndefinedVariableError?
+    private def pre_environment_keyword_invalid_error(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : UndefinedVariableError?
       # A task with several unconvertible keywords reports the FIRST one
       # real validates: check_mode:/diff: run in PlayContext.post_validate
       # (check_mode before diff - its fattribute order), ahead of the
@@ -3446,6 +3447,19 @@ module Krikri
       if error = port_keyword_invalid_error(task, vars_context)
         return error
       end
+      nil
+    end
+
+    # Task keywords real post-validates AFTER environment: - Task's
+    # fattributes put environment ahead of no_log, run_once, ignore_errors,
+    # ignore_unreachable, check_mode, diff, any_errors_fatal, throttle,
+    # timeout and debugger. The PlayContext/early probes stay in
+    # pre_environment_keyword_invalid_error so the executor validates
+    # environment: between the two, matching ansible's precedence
+    # (live-verified vs 2.21.6: an undefined environment beats an undefined
+    # ignore_errors:/timeout:/run_once: and an undefined module arg).
+    private def post_environment_keyword_invalid_error(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : UndefinedVariableError?
+      inherited = task.inherited_invalid
       # The rest ride Task's OWN fattributes, which post_validate walks in
       # declaration order after the PlayContext ones above: run_once,
       # ignore_errors, any_errors_fatal, throttle, timeout, debugger
@@ -3484,6 +3498,15 @@ module Krikri
       # every keyword conversion and to a connection plugin that does not
       # resolve at all (issues #2877, #2878).
       connection_plugin_option_invalid_error(task, host, vars_context)
+    end
+
+    # The pre/post pair above for callers whose task has no environment:
+    # keyword (a synthetic validate_argument_spec task).
+    private def boolean_keyword_invalid_error(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : UndefinedVariableError?
+      if error = pre_environment_keyword_invalid_error(task, host, vars_context)
+        return error
+      end
+      post_environment_keyword_invalid_error(task, host, vars_context)
     end
 
     # The ansible_port/ansible_ssh_port and ansible_timeout/ansible_ssh_timeout
@@ -4316,11 +4339,14 @@ module Krikri
     # so it needs the same three probes a module task runs, not only the
     # literal-value one (issue #2962). Returns the statement's failed result.
     private def include_keyword_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any?
-      if error = boolean_keyword_invalid_error(task, host, vars_context)
+      if error = pre_environment_keyword_invalid_error(task, host, vars_context)
         return keyword_failure_json(error, task)
       end
       if error = no_log_keyword_error(task, vars_context)
         return no_log_keyword_failure_json(task, error)
+      end
+      if error = post_environment_keyword_invalid_error(task, host, vars_context)
+        return keyword_failure_json(error, task)
       end
       if error = ignore_errors_keyword_undefined_error(task, vars_context)
         keyword_failure_json(error, task)
@@ -5982,7 +6008,7 @@ module Krikri
     private def finalize_args_failure_message(ex : Exception, task : Task) : String
       msg = ex.message || "Failed to resolve task arguments"
       return msg unless ex.is_a?(UndefinedVariableError)
-      return msg if msg.starts_with?("Error processing keyword") || msg.starts_with?("Task failed:")
+      return msg if msg.starts_with?(KeywordMessage.middle_prefix) || msg.starts_with?("Task failed:")
       msg = msg.sub("Error while resolving value for 'cmd':", "Error while resolving value for '_raw_params':") if free_form_raw_command?(task)
       # include_vars's other args live under 'file' in krikri, but the
       # free-form path Ansible reports as '_raw_params' (issue #230).
@@ -6502,7 +6528,7 @@ module Krikri
       # #625, live-captured), NOT the "Finalization of task args" chain
       # below - a keyword failure is not a task-arg one, and the middle
       # link carries no Origin with the raw value's python repr instead.
-      env_prefix = "Task failed: Error processing keyword 'environment': "
+      env_prefix = KeywordMessage.brief_prefix("environment")
       if msg.starts_with?(env_prefix)
         env_name = msg[env_prefix.size..].match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/).try(&.[1])
         return nil unless env_name
@@ -6915,11 +6941,11 @@ module Krikri
              end
 
       String.build do |io|
-        io << "[ERROR]: Task failed: Error processing keyword 'environment': '" << undefined_name << "' is undefined\n"
+        io << "[ERROR]: " << KeywordMessage.brief("environment", "'#{undefined_name}' is undefined") << "\n"
         io << "\nTask failed.\n"
         io << origin_context_block(path, lines, name_line[0] + 1, name_line[1])
         io << "\n<<< caused by >>>\n\n"
-        io << "Error processing keyword 'environment'.\n"
+        io << KeywordMessage.middle("environment") << "\n"
         io << "Origin: <unknown>\n\n"
         io << repr << "\n"
         io << "\n<<< caused by >>>\n\n"
