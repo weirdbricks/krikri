@@ -183,6 +183,43 @@ describe "include_tasks: naming a file that doesn't exist" do
     FileUtils.rm_rf(src_dir)
   end
 
+  it "prints no fatal line for a looped include_tasks: whose file is missing" do
+    # Real 2.21.6 (live-verified): a looped include_tasks: whose file
+    # resolves nowhere prints only the "[ERROR]" block per item - no
+    # per-host fatal: line - while the recap still counts failed=1 and rc
+    # stays 2.
+    src_dir = File.tempname("include-tasks-missing-looped")
+    Dir.mkdir_p(File.join(src_dir, "roles", "role", "tasks"))
+    File.write(File.join(src_dir, "roles", "role", "tasks", "main.yml"), <<-YAML)
+      - include_tasks: "{{ item }}"
+        with_items:
+          - "missing.yml"
+      YAML
+    File.write(File.join(src_dir, "site.yml"), <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles: [role]
+      YAML
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "site.yml"], output: stdout, error: stderr, chdir: src_dir)
+    out = stdout.to_s
+
+    resolved = "#{src_dir}/missing.yml"
+    out.must_include("[ERROR]: Unable to retrieve file contents. Could not find or access '#{resolved}' on the Ansible Controller: " \
+                     "[Errno 2] No such file or directory: '#{resolved}' " \
+                     "If you are using a module and expect the file to exist on the remote, see the remote_src option.\n")
+    out.wont_include("fatal:")
+    out.wont_include("FAILED! =>")
+    out.must_match(/ok=0\s+changed=0\s+unreachable=0\s+failed=1\s+skipped=0\s+rescued=0\s+ignored=0/)
+    stderr.to_s.wont_include("[ERROR]:")
+    status.exit_code.must_equal(2)
+
+    FileUtils.rm_rf(src_dir)
+  end
+
   it "prints the missing-file error block on STDOUT, ahead of the fatal line" do
     # Issue #1093 (shifteoops.apache_role): the block belongs to the task
     # RESULT, so the callback writes it to stdout (display_failed_stderr

@@ -1,0 +1,6 @@
+# issue #3274: a looped include_tasks: whose file is missing prints only the
+# [ERROR] block per item in real ansible - no per-host fatal: result line.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles: [role]

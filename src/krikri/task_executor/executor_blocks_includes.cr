@@ -374,7 +374,7 @@ module Krikri
         resolved_path = PlaybookParser.resolve_include_path(file_rel, task.include_file_dir.as(String), File.expand_path(@playbook_dir))
 
         unless File.exists?(resolved_path)
-          fail_include_tasks_file_not_found(task, host, resolved_path)
+          fail_include_tasks_file_not_found(task, host, resolved_path, print_lines: !task_has_loop?(task))
           next
         end
 
@@ -4031,7 +4031,7 @@ module Krikri
 
       unless File.exists?(resolved_path)
         flush_deferred_includes_before_load_error(deferred, host)
-        fail_include_tasks_file_not_found(task, host, resolved_path)
+        fail_include_tasks_file_not_found(task, host, resolved_path, print_lines: !task_has_loop?(task))
         return :ok
       end
 
@@ -4324,7 +4324,11 @@ module Krikri
     # key. The task counts as failed only - ignore_errors: does NOT
     # apply (live-verified: failed=1 ignored=0 with ignore_errors: true)
     # - and the play halts for the host (rc=2).
-    private def fail_include_tasks_file_not_found(task : Task, host : Host, resolved_path : String) : Nil
+    # print_lines=false skips only the stdout fatal/FAILED! line: a LOOPED
+    # include_tasks: whose file is missing prints just the error block per
+    # item in Ansible (no fatal: line per item, live-verified vs 2.21.6),
+    # while the failed count and the unconditional halt are unchanged.
+    private def fail_include_tasks_file_not_found(task : Task, host : Host, resolved_path : String, print_lines : Bool = true) : Nil
       replay_include_statement_readings(host)
       node = ErrorBlock::Node.new(
         "Unable to retrieve file contents. #{NeedleLookup.not_found_message(resolved_path, [] of String)}",
@@ -4333,12 +4337,14 @@ module Krikri
       ErrorBlock.emit(node)
       message = ErrorBlock.brief_message(node)
       connection_host = host.name
-      if Krikri::Oneline.enabled?
-        puts "#{connection_host} | FAILED! => #{ResultDisplay.dump_oneline_json(JSON.parse({"changed" => false, "msg" => message}.to_json))}".colorize(:red)
-      else
-        delegate_target = delegate_display_target(task, host)
-        fatal_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : connection_host
-        puts "fatal: [#{fatal_host_label}]: FAILED! => {\"changed\": false, \"msg\": #{message.to_json}}".colorize(:red)
+      if print_lines
+        if Krikri::Oneline.enabled?
+          puts "#{connection_host} | FAILED! => #{ResultDisplay.dump_oneline_json(JSON.parse({"changed" => false, "msg" => message}.to_json))}".colorize(:red)
+        else
+          delegate_target = delegate_display_target(task, host)
+          fatal_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : connection_host
+          puts "fatal: [#{fatal_host_label}]: FAILED! => {\"changed\": false, \"msg\": #{message.to_json}}".colorize(:red)
+        end
       end
       # The include statement's own (successful) result is registered before
       # the loader's failure, so a surrounding block's rescue: can read it -
