@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "virtualbox_version": "<< error 1 - 'virtualbox_version' is undefined >>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'virtualbox_version' is undefined
+Origin: <WORK>/playbook.yml:9:14
+
+7   gather_facts: false
+8   tasks:
+9     - debug: var=virtualbox_version
+               ^ column 14
+

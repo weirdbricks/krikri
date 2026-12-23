@@ -156,6 +156,17 @@ BLOCK
     stderr_text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'nope_zzz' is undefined\nOrigin: PB:5:14")
   end
 
+  it "prints the template-error warning for the var= free-form spelling too" do
+    stdout_text, stderr_text = run_krikri(<<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - debug: var=nope_zzz
+      YAML
+    stdout_text.must_include(%("nope_zzz": "<< error 1 - 'nope_zzz' is undefined >>"))
+    stderr_text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'nope_zzz' is undefined\nOrigin: PB:4:14")
+  end
+
   it "keeps the loop var item key in a looped var: form dump" do
     stdout_text, _ = run_krikri(<<-YAML)
       - hosts: localhost

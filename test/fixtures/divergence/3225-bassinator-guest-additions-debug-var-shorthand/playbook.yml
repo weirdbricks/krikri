@@ -1,0 +1,9 @@
+---
+# bassinator.guest_additions' tasks/main.yml failing task, adapted to
+# localhost; the free-form var= spelling dropped its template-error warning
+# under --check (issue #3225).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - debug: var=virtualbox_version

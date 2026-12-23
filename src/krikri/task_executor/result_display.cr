@@ -2870,13 +2870,11 @@ module Krikri
         origin = loop_item_origin(path, lines, task.source_line - 1, item_text)
       end
       unless origin
-        ((task.source_line - 1)...Math.min(lines.size, task.source_line + 40)).each do |idx|
-          line = lines[idx]
-          next unless (at = line.index(/\bvar:\s*/))
-          rest = line[(at + 4)..]
-          origin = ErrorBlock.origin_context(path, idx + 1, at + 4 + (rest.size - rest.lstrip.size) + 1)
-          break
-        end
+        # The var: argument is also spelled as free-form `var=name`, whose
+        # Origin real places on the module directive's argument scalar (the
+        # `var` token) just like any other free-form param; share the
+        # general param scan so both spellings resolve to that token.
+        origin = param_value_origin(path, task.source_line, "var")
       end
       origin
     end
