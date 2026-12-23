@@ -1544,29 +1544,41 @@ module Krikri
             # the task's own source position, then the failed dump
             # (live-verified vs 2.19.11, issue #264) - not a one-line
             # status + Message pair.
-            item_results << include_vars_item_entry(
-              display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: #{falsy_candidate ? "falsy " : ""}file not found: #{candidate}", loop_index),
-              task, item, loop_index)
-            failed = true
+            result = display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: #{falsy_candidate ? "falsy " : ""}file not found: #{candidate}", loop_index)
+            unless Krikri.result_failed_flag(result)
+              executed = true
+            else
+              failed = true
+            end
+            any_changed = true if Krikri.result_changed_flag(result)
+            item_results << include_vars_item_entry(result, task, item, loop_index)
             next
           end
 
           loaded = begin
             RoleLoader.load_include_vars_file(path)
           rescue ex : RoleLoader::VarsFileNotDictError
-            item_results << include_vars_item_entry(
-              display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: not a dictionary: #{ex.message}", loop_index),
-              task, item, loop_index)
-            failed = true
+            result = display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: not a dictionary: #{ex.message}", loop_index)
+            unless Krikri.result_failed_flag(result)
+              executed = true
+            else
+              failed = true
+            end
+            any_changed = true if Krikri.result_changed_flag(result)
+            item_results << include_vars_item_entry(result, task, item, loop_index)
             next
           rescue ex
             # A file that exists but fails to parse is the same per-item
             # action-failure shape as the missing file above - the same
             # two failure classes the non-looped display treats alike.
-            item_results << include_vars_item_entry(
-              display_include_vars_item_failure(task, host, item_context, item, item_label, include_vars_parse_failure_message(path, ex), loop_index),
-              task, item, loop_index)
-            failed = true
+            result = display_include_vars_item_failure(task, host, item_context, item, item_label, include_vars_parse_failure_message(path, ex), loop_index)
+            unless Krikri.result_failed_flag(result)
+              executed = true
+            else
+              failed = true
+            end
+            any_changed = true if Krikri.result_changed_flag(result)
+            item_results << include_vars_item_entry(result, task, item, loop_index)
             next
           end
           # The reserved-name warning waits for the aggregate's success
@@ -2484,61 +2496,33 @@ module Krikri
       } of String => JSON::Any))
     end
 
-    # `included_files` carries the paths a dir: walk had already loaded when
-    # it rejected a later candidate - real's failure result lists them in
-    # ansible_included_var_files even though their values are discarded.
+    # Ansible evaluates the task's changed_when:/failed_when: clauses over
+    # the include_vars action's RETURNED failure result exactly as over any
+    # module result, so its verdicts ride the result and `failed_when:
+    # false` un-fails it into a plain ok result (live-verified vs 2.21.6:
+    # a missing file with `changed_when: False` carries
+    # changed_when_result: false on both the fatal dump and the register).
+    # A controller-side args-finalization failure is raised BEFORE that
+    # evaluation block, so its result never carries verdicts and neither
+    # clause can rescue it (live-verified: an undefined path still fails
+    # under failed_when: false).
     private def finish_include_vars_failure(task : Task, host : Host, message : String,
                                             included_files : Array(String) = [] of String) : Nil
-      # Ansible's own failed_when: override applies to include_vars:'s
-      # OWN file-not-found failure exactly as to any module result - the
-      # include_vars action's failure is an ordinary task result dict
-      # Ansible runs through the same failed_when: evaluation as everything
-      # else. Verified live against ansible-core 2.19: `include_vars: {file:
-      # definitely_does_not_exist.yml}, failed_when: false` shows the task as
-      # plain `ok` (recap ok+=1 - NOT `ignored`, unlike ignore_errors:),
-      # registers `{changed: false, failed: false, ansible_facts: {}, ...}`,
-      # defines the `name:` var as an empty hash, and the play continues;
-      # the same missing file with failed_when: true (or omitted) still
-      # halts as fatal. Found via round900991/900994 practical-ansible.
-      # nginx_docker/nginx_project: both roles' `include_vars: {file:
-      # package.json, name: npm}` + `failed_when: false` (the file belongs
-      # to the consumer project, not the role) halted this engine's play
-      # unconditionally where ansible-playbook sailed on.
-      # build_vars_context is re-run (not passed in) because this failure
-      # path is reached both after it succeeded (file-not-found) and from
-      # inside its own rescue (unknown filter in the vars: block) - a
-      # second raise here falls back to an empty context, where only a
-      # literal failed_when: can still suppress.
-      suppressed = begin
-        vars_context = build_vars_context(task, host)
-        result = apply_changed_failed_when(task, JSON::Any.new({
-          "changed"       => JSON::Any.new(false),
-          "failed"        => JSON::Any.new(true),
-          "msg"           => JSON::Any.new(message),
-          "ansible_facts" => JSON::Any.new({} of String => JSON::Any),
-        } of String => JSON::Any), vars_context, host)
-        !result["failed"].as_bool
-      rescue
-        false
+      action_failure = message == "include_vars: null file" || include_vars_action_failure?(message)
+      result = build_include_vars_failure_result(task, host, message, included_files)
+      if action_failure
+        result = apply_include_vars_changed_failed_when(task, host, result)
+        unless Krikri.result_failed_flag(result)
+          include_vars_suppressed_result_success(task, host, result)
+          return
+        end
       end
 
-      if suppressed
-        include_vars_suppressed_success(task, host, include_vars_failure_detail(task, message), included_files)
-        return
+      if register_name = task.register
+        register_result(host, register_name, result) unless register_name.empty?
       end
-
-      failure = display_include_vars_failure(task, host, message, included_files)
-      # ignore_errors: on a failed include_vars: - matching
-      # Ansible's own strategy/__init__.py, which counts this as `ok`
-      # AND `ignored`, never `failed`, and never halts the host. Found
-      # via CyVerse-Ansible.ez's own "include variables ..., if error,
-      # just ignore" task (`ignore_errors: yes` on a missing-file
-      # include_vars:): Ansible's recap showed `ok=10 failed=0
-      # ignored=1`, this engine's own unconditional `failed += 1` here
-      # (the only include_vars: failure path that never consulted
-      # ignore_errors: at all for its OWN stats, unlike every other
-      # failure path in this file) showed `ok=9 failed=1 ignored=0`.
-      include_vars_failure_stats(task, host, failure)
+      ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
+      include_vars_failure_stats(task, host, result)
     end
 
     # The include_vars action's own argument-validation failures ("X is
@@ -2692,6 +2676,71 @@ module Krikri
       @results[host.name]["ok"] += 1
     end
 
+    # A failed_when:-suppressed include_vars action failure, already
+    # evaluated and displayed as a result dict: the empty name: layer
+    # still commits like any ok include_vars, the registered shape keeps
+    # every verdict field the clauses added (and drops the controller's
+    # wrapped msg, which real never generates for a failure it un-fails),
+    # and the task counts as ok - not ignored, unlike ignore_errors:.
+    private def include_vars_suppressed_result_success(task : Task, host : Host, result : JSON::Any,
+                                                       already_displayed : Bool = false) : Nil
+      name_key, _ = include_vars_name_shape(task)
+      commit_include_vars_pending(host, task,
+        include_vars_pending_layer(task, name_key, Hash(String, JSON::Any).new),
+        [] of {String, Hash(String, JSON::Any)}, name_key)
+      warn_reserved_include_vars(task, [] of String, name_key)
+      if register_name = task.register
+        register_result(host, register_name, result) unless register_name.empty?
+      end
+      unless already_displayed
+        display_include_vars_verdict(task, host, result, Hash(String, JSON::Any).new)
+      end
+      @results[host.name]["ok"] += 1
+      @results[host.name]["changed"] += 1 if Krikri.result_changed_flag(result)
+    end
+
+    # Runs the include_vars action failure's changed_when:/failed_when:
+    # clauses. A raising build_vars_context (the vars: block itself failed
+    # to resolve) leaves the raw failure untouched, as before.
+    private def apply_include_vars_changed_failed_when(task : Task, host : Host, result : JSON::Any,
+                                                       vars_context : Hash(String, JSON::Any)? = nil,
+                                                       defer_block : Bool = false) : JSON::Any
+      context = vars_context || build_vars_context(task, host)
+      evaluated = apply_changed_failed_when(task, result, context, host, defer_block: defer_block)
+      finalize_include_vars_clause_result(evaluated)
+    rescue
+      result
+    end
+
+    # include_vars's action-level failure msg is controller-generated
+    # ("Task failed: Action failed: Unknown error."), so a failed_when:
+    # verdict or a raising clause REPLACES it with the replacement error's
+    # wording (live-verified vs 2.21.6); a suppressed failure carries no
+    # msg at all.
+    private def finalize_include_vars_clause_result(result : JSON::Any) : JSON::Any
+      hash = result.as_h?
+      return result unless hash
+      unless Krikri.result_failed_flag(result)
+        hash.delete("msg")
+        return result
+      end
+      return result unless hash["_ansible_action_level"]?.try(&.as_bool?) == true
+      if hash["failed_when_result"]?.try(&.as_bool?) == true
+        hash["msg"] = JSON::Any.new("Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.")
+      elsif (detail = clause_failure_detail(hash["failed_when_result"]?))
+        hash["msg"] = JSON::Any.new(conditional_clause_failure_text("failed_when", "Action", detail))
+      elsif (detail = clause_failure_detail(hash["changed_when_result"]?))
+        hash["msg"] = JSON::Any.new(conditional_clause_failure_text("changed_when", "Action", detail))
+      end
+      result
+    end
+
+    private def clause_failure_detail(value : JSON::Any?) : String?
+      return nil unless value
+      detail = value.as_s?
+      detail && !detail.empty? ? detail : nil
+    end
+
     # *result* is what rescue: reads as ansible_failed_result.
     private def include_vars_failure_stats(task : Task, host : Host, result : JSON::Any? = nil) : Nil
       if task.ignore_errors?
@@ -2730,73 +2779,65 @@ module Krikri
     # reaches this display (every load-failure path pre-empts it before
     # calling), and the undefined-var finalization path must keep its own
     # shape - Ansible's args templating fails before the action ever runs.
-    private def display_include_vars_failure(task : Task, host : Host, message : String,
-                                             included_files : Array(String) = [] of String) : JSON::Any
+    private def build_include_vars_failure_result(task : Task, host : Host, message : String,
+                                                  included_files : Array(String) = [] of String) : JSON::Any
+      if message == "include_vars: null file" || include_vars_action_failure?(message)
+        return include_vars_action_failure_result(task, message, included_files)
+      end
+      # Ansible wraps the undefined-arg failure with the param its args
+      # templating actually failed on: the dir: form reports 'dir'
+      # (live-verified vs 2.19.11, issue #405 - almaops.vars's
+      # `include_vars: {dir: "{{ vars_source }}"}` with vars_source
+      # undefined reads "Error while resolving value for 'dir': ...",
+      # with the innermost Origin at the dir: value, not the module
+      # key), the file: form 'file', and only the free-form path
+      # arrives as '_raw_params' (issue #230).
+      key = free_form_call?(task) ? "_raw_params" : (task.include_vars_dir ? "dir" : "file")
+      ex = UndefinedVariableError.new("Error while resolving value for '#{key}': #{message}")
+      emit_finalization_error_block(task, ex, host)
+      finalization_failure_json(ex, task)
+    end
+
+    # The action-level failure result shared by solo and looped include_vars
+    # load failures: {ansible_facts: {}, ansible_included_var_files: [],
+    # changed: false, message: <detail>, msg: "Task failed: Action failed:
+    # Unknown error."} in FAILED_KEY_ORDER_INCLUDE_VARS order. The
+    # ansible_facts dict carries the `name:` wrap (Ansible's scope
+    # assignment happens regardless of the load outcome - see
+    # include_vars_name_shape).
+    private def include_vars_action_failure_result(task : Task, message : String,
+                                                   included_files : Array(String) = [] of String) : JSON::Any
       name_key, _ = include_vars_name_shape(task)
       h = Hash(String, JSON::Any).new
+      h["failed"] = JSON::Any.new(true)
       if message == "include_vars: null file"
         # Ansible's _find_needle('vars', None) - the dataloader refuses a
         # null lookup value WITHOUT the quoted-name form the missing-
         # file case gets, and without the "remote_src option" hint that
         # only rides AnsibleFileNotFound's help text (live-verified vs
         # 2.21.6): "Could not find file on the Ansible Controller."
-        h["ansible_facts"] = include_vars_wrapped_facts(name_key, Hash(String, JSON::Any).new)
-        h["ansible_included_var_files"] = JSON::Any.new([] of JSON::Any)
-        h["changed"] = JSON::Any.new(false)
-        h["failed"] = JSON::Any.new(true)
         h["message"] = JSON::Any.new("Could not find file on the Ansible Controller.")
-        h["msg"] = JSON::Any.new("Task failed: Action failed: Unknown error.")
-        h["_ansible_action_level"] = JSON::Any.new(true)
-        h["_ansible_error_detail"] = JSON::Any.new("Action failed: Unknown error.")
+        h["ansible_included_var_files"] = JSON::Any.new([] of JSON::Any)
+        h["ansible_facts"] = include_vars_failure_facts(name_key)
+        h["changed"] = JSON::Any.new(false)
         # Ansible 2.19.11 carries a `warnings` entry LAST on THIS shape
         # only (live-verified: `include_vars: {name: a.yml}` with no
         # file/dir - the dataloader's "null lookup value" warning rides
         # the registered result but never the fatal dump).
         h["warnings"] = JSON::Any.new(["Invalid request to find a file that matches a \"null\" value"].map { |text| JSON::Any.new(text) })
-        Krikri.mark_failed_key_order(JSON::Any.new(h), FAILED_KEY_ORDER_INCLUDE_VARS)
-        result = JSON::Any.new(h)
-      elsif include_vars_action_failure?(message)
+      else
         detail = include_vars_failure_detail(task, message) || message
-        h["ansible_facts"] = include_vars_wrapped_facts(name_key, Hash(String, JSON::Any).new)
+        h["message"] = JSON::Any.new(detail)
         # A dir: walk keeps the paths it had already loaded, even though
         # their values are discarded with the rest of the failed load.
         h["ansible_included_var_files"] = JSON::Any.new(included_files.map { |path| JSON::Any.new(path) })
+        h["ansible_facts"] = include_vars_failure_facts(name_key)
         h["changed"] = JSON::Any.new(false)
-        h["failed"] = JSON::Any.new(true)
-        h["message"] = JSON::Any.new(detail)
-        h["msg"] = JSON::Any.new("Task failed: Action failed: Unknown error.")
-        h["_ansible_action_level"] = JSON::Any.new(true)
-        h["_ansible_error_detail"] = JSON::Any.new("Action failed: Unknown error.")
-        Krikri.mark_failed_key_order(JSON::Any.new(h), FAILED_KEY_ORDER_INCLUDE_VARS)
-        result = JSON::Any.new(h)
-      else
-        # Ansible wraps the undefined-arg failure with the param its args
-        # templating actually failed on: the dir: form reports 'dir'
-        # (live-verified vs 2.19.11, issue #405 - almaops.vars's
-        # `include_vars: {dir: "{{ vars_source }}"}` with vars_source
-        # undefined reads "Error while resolving value for 'dir': ...",
-        # with the innermost Origin at the dir: value, not the module
-        # key), the file: form 'file', and only the free-form path
-        # arrives as '_raw_params' (issue #230).
-        key = free_form_call?(task) ? "_raw_params" : (task.include_vars_dir ? "dir" : "file")
-        ex = UndefinedVariableError.new("Error while resolving value for '#{key}': #{message}")
-        emit_finalization_error_block(task, ex, host)
-        result = finalization_failure_json(ex, task)
       end
-      # real registers the failed result like any other task failure
-      # (live-verified vs 2.19.11: `include_vars: {file: missing.yml}`
-      # with register:+ignore_errors: leaves r DEFINED as
-      # {failed, message, ansible_included_var_files, ansible_facts,
-      # changed, exception, msg} - the action's own failure result, NOT
-      # the bare "task never ran" shape a plain controller-side
-      # failure registers). register_result dups the hash before
-      # reordering/stripping, so the display below still sees the
-      # private _ansible_* markers.
-      if register_name = task.register
-        register_result(host, register_name, result) unless register_name.empty?
-      end
-      ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
-      result
+      h["msg"] = JSON::Any.new("Task failed: Action failed: Unknown error.")
+      h["_ansible_action_level"] = JSON::Any.new(true)
+      h["_ansible_error_detail"] = JSON::Any.new("Action failed: Unknown error.")
+      Krikri.mark_failed_key_order(JSON::Any.new(h), FAILED_KEY_ORDER_INCLUDE_VARS)
     end
 
     # Which shape a missing/unparsable/faulty include_vars: file takes:
@@ -2810,13 +2851,17 @@ module Krikri
       if (fi = first_found_item) && (label = first_found_item_label)
         # The one candidate is that synthetic loop's only item, so its
         # index_var binding (when loop_control sets one) is 0.
-        display_include_vars_item_failure(task, host, vars_context, fi, label, message, 0)
-        # The trailing `...ignoring` is the aggregate's own (real's
-        # v2_runner_on_failed prints it after every item line - the
-        # per-item display carries none), exactly like the looped branch's
-        # own aggregate (live-verified vs 2.21.6).
-        puts "...ignoring".colorize(:red) if task.ignore_errors?
-        include_vars_failure_stats(task, host)
+        result = display_include_vars_item_failure(task, host, vars_context, fi, label, message, 0)
+        if Krikri.result_failed_flag(result)
+          # The trailing `...ignoring` is the aggregate's own (real's
+          # v2_runner_on_failed prints it after every item line - the
+          # per-item display carries none), exactly like the looped branch's
+          # own aggregate (live-verified vs 2.21.6).
+          puts "...ignoring".colorize(:red) if task.ignore_errors?
+          include_vars_failure_stats(task, host, result)
+        else
+          include_vars_suppressed_result_success(task, host, result, already_displayed: true)
+        end
       else
         finish_include_vars_failure(task, host, message)
       end
@@ -2832,21 +2877,16 @@ module Krikri
     # issue #264: a with_items: include_vars whose later item's file the
     # role does not ship). The loop bindings in the dump are ResultDisplay's
     # own per-item additions (ansible_loop_var + the item), not this dict's.
-    # Returns the displayed result so the caller can book it into the
-    # registered results[] entry (see #include_vars_item_entry).
+    # Ansible runs the item's changed_when:/failed_when: clauses too, so
+    # its verdicts ride the item result (and failed_when: false un-fails the
+    # item into ok). Returns the displayed result so the caller can book it
+    # into the registered results[] entry (see #include_vars_item_entry).
     private def display_include_vars_item_failure(task : Task, host : Host, item_context : Hash(String, JSON::Any), item : JSON::Any, item_label : String, message : String, loop_index : Int32? = nil) : JSON::Any
-      name_key, _ = include_vars_name_shape(task)
-      h = Hash(String, JSON::Any).new
-      h["ansible_facts"] = include_vars_failure_facts(name_key)
-      h["ansible_included_var_files"] = JSON::Any.new([] of JSON::Any)
-      h["changed"] = JSON::Any.new(false)
-      h["failed"] = JSON::Any.new(true)
-      h["message"] = JSON::Any.new(include_vars_failure_detail(task, message) || message)
-      h["msg"] = JSON::Any.new("Task failed: Action failed: Unknown error.")
-      h["_ansible_action_level"] = JSON::Any.new(true)
-      h["_ansible_error_detail"] = JSON::Any.new("Action failed: Unknown error.")
-      result = JSON::Any.new(h)
-      ResultDisplay.display_result(host, result, @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: task.loop_var, loop_index_var: task.index_var, loop_index: loop_index)
+      result = apply_include_vars_changed_failed_when(task, host,
+        include_vars_action_failure_result(task, message), item_context, defer_block: true)
+      display_include_vars_verdict(task, host, result, item_context, item_label: item_label,
+        loop_item: item, delegate_target: delegate_display_target(task, host, item_context),
+        loop_index: loop_index)
       result
     end
 

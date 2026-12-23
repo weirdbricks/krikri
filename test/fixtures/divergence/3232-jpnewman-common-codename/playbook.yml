@@ -1,0 +1,10 @@
+- hosts: local
+  gather_facts: false
+  vars:
+    ansible_lsb:
+      codename: Noble
+  tasks:
+    - name: Load OS Codename variables, if exists
+      include_vars: "{{ ansible_lsb.codename | lower }}.yml"
+      ignore_errors: True
+      changed_when: False
