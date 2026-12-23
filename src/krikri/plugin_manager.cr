@@ -1832,9 +1832,9 @@ module Krikri
         execute_remote_plugin(plugin_name, with_local_connection(config), host, vars, become, become_user, nil, become_flags, nil, become_method)
       elsif controller_only?(plugin_name)
         # See the other execute_plugin overload's own comment.
-        execute_local_plugin(plugin_name, Krikri.unquote_key_marker_json(config.to_json), host, false, nil, stderr_capture: stderr_capture)
+        execute_local_plugin(plugin_name, Krikri.plugin_config_json(config), host, false, nil, stderr_capture: stderr_capture)
       else
-        execute_local_plugin(plugin_name, Krikri.unquote_key_marker_json(config.to_json), host, become, become_user, Passwords.become(vars, host), nil, become_flags, nil,
+        execute_local_plugin(plugin_name, Krikri.plugin_config_json(config), host, become, become_user, Passwords.become(vars, host), nil, become_flags, nil,
           AdminUsers.resolve(vars, host.vars), stderr_capture: stderr_capture, become_method: become_method)
       end
     end
@@ -1849,7 +1849,7 @@ module Krikri
       else
         config_hash["vars"] = JSON::Any.new({"ansible_connection" => JSON::Any.new("local")})
       end
-      Krikri.unquote_key_marker_json(JSON::Any.new(config_hash).to_json)
+      Krikri.plugin_config_json(JSON::Any.new(config_hash))
     end
 
     # Execute plugin locally
