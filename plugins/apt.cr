@@ -851,7 +851,7 @@ module Krikri
         # backfill below was inserting cache_updated between msg and
         # changed). Suppress the backfill for the whole deb path.
         @omit_cache_updated = true
-        return handle_deb(deb_param, messages, changed, lock_timeout)
+        return handle_deb(deb_param, messages, lock_timeout)
       end
 
       raw_packages = name_param ? parse_apt_name_list(name_param) : [] of String

@@ -55,7 +55,7 @@ module Krikri
     # read the package's own name+version out of the .deb's control
     # metadata via `dpkg-deb -f`, and skip the install if that exact
     # name/version is already installed.
-    private def handle_deb(deb_source : String, messages : Array(String), _changed : Bool, lock_timeout : Int32) : PluginResult
+    private def handle_deb(deb_source : String, messages : Array(String), lock_timeout : Int32) : PluginResult
       path = deb_source
       downloaded_tmp : String? = nil
 
@@ -330,39 +330,39 @@ module Krikri
         return "E:read, still have #{AR_GLOBAL_HEADER_SIZE - size} to read but none left"
       end
       magic = Bytes.new(AR_GLOBAL_HEADER_SIZE)
-      File.open(path, "r") { |io| io.read_fully(magic) }
-      return "E:Invalid archive signature" unless magic == "!<arch>\n".to_slice
+      File.open(path, "r") do |io|
+        io.read_fully(magic)
+        return "E:Invalid archive signature" unless magic == "!<arch>\n".to_slice
 
-      offset = AR_GLOBAL_HEADER_SIZE.to_i64
-      control_found = false
-      while offset < size
-        if size - offset < AR_MEMBER_HEADER_SIZE
-          return "E:Invalid archive member header"
-        end
-        header = Bytes.new(AR_MEMBER_HEADER_SIZE)
-        File.open(path, "r") do |io|
+        offset = AR_GLOBAL_HEADER_SIZE.to_i64
+        control_found = false
+        while offset < size
+          if size - offset < AR_MEMBER_HEADER_SIZE
+            return "E:Invalid archive member header"
+          end
+          header = Bytes.new(AR_MEMBER_HEADER_SIZE)
           io.seek(offset)
           io.read_fully(header)
+          unless header[AR_MEMBER_HEADER_SIZE - 2] == '`'.ord && header[AR_MEMBER_HEADER_SIZE - 1] == '\n'.ord
+            return "E:Invalid archive member header"
+          end
+          member_size = String.new(header[AR_MEMBER_SIZE_OFFSET, AR_MEMBER_SIZE_FIELD]).strip.to_i64?
+          return "E:Invalid archive member header" unless member_size && member_size >= 0
+          member_name = String.new(header[0, AR_MEMBER_NAME_SIZE]).strip.chomp('/')
+          control_found = true if member_name.starts_with?("control.tar")
+          member_end = offset + AR_MEMBER_HEADER_SIZE + member_size
+          if member_end > size
+            return "E:read, still have #{member_end - size} to read but none left"
+          end
+          # ar pads each member's data to an even byte boundary with a newline
+          # byte, and apt's archive reader skips it; without the skip an odd-sized
+          # member (compressed control/data tarballs usually are) desyncs the
+          # next 60-byte header read, turning a valid deb into "Invalid archive
+          # member header".
+          offset = member_end + ar_padding(member_size)
         end
-        unless header[AR_MEMBER_HEADER_SIZE - 2] == '`'.ord && header[AR_MEMBER_HEADER_SIZE - 1] == '\n'.ord
-          return "E:Invalid archive member header"
-        end
-        member_size = String.new(header[AR_MEMBER_SIZE_OFFSET, AR_MEMBER_SIZE_FIELD]).strip.to_i64?
-        return "E:Invalid archive member header" unless member_size && member_size >= 0
-        member_name = String.new(header[0, AR_MEMBER_NAME_SIZE]).strip.chomp('/')
-        control_found = true if member_name.starts_with?("control.tar")
-        member_end = offset + AR_MEMBER_HEADER_SIZE + member_size
-        if member_end > size
-          return "E:read, still have #{member_end - size} to read but none left"
-        end
-        # ar pads each member's data to an even byte boundary with a newline
-        # byte, and apt's archive reader skips it; without the skip an odd-sized
-        # member (compressed control/data tarballs usually are) desyncs the
-        # next 60-byte header read, turning a valid deb into "Invalid archive
-        # member header".
-        offset = member_end + ar_padding(member_size)
+        return "E:Internal error, could not locate member control.tar.{zstlz4gzxzbz2lzma}" unless control_found
       end
-      return "E:Internal error, could not locate member control.tar.{zstlz4gzxzbz2lzma}" unless control_found
       nil
     end
 
