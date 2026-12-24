@@ -35,10 +35,7 @@ module Krikri
 
     # Ansible's host-pattern language: terms separated by `:` or
     # `,`, where a plain term is UNIONed, `!term` excludes and `&term`
-    # intersects, applied left to right. Previously only a single term
-    # was understood, so `web:db`, `!web`, `prod:!db` and `web:&prod` all
-    # matched NOTHING - and, being a pattern that matches no hosts rather
-    # than an error, the play was silently skipped.
+    # intersects, applied left to right.
     def get_hosts(pattern : String) : Array(Host)
       terms = split_pattern(pattern)
       return single_pattern_hosts(pattern) if terms.size <= 1 && !pattern.starts_with?('!') && !pattern.starts_with?('&')
@@ -131,11 +128,10 @@ module Krikri
       when "all", "*"
         all_group_hosts
       when "localhost"
-        # Special case for localhost
         if host = @hosts["localhost"]?
           [host]
         else
-          # Create implicit localhost
+          # Implicit localhost: local connection, controller's python.
           localhost = Host.new("localhost", ENV["USER"]? || "root", 22)
           localhost.vars["ansible_connection"] = JSON::Any.new("local")
           # Real's implicit localhost also carries its own sys.executable
@@ -147,29 +143,18 @@ module Krikri
           [localhost]
         end
       else
-        # Check if it's a group (children resolved transitively)
         if @groups.has_key?(pattern)
           hosts_in_group(pattern)
-          # Check if it's a host
         elsif host = @hosts[pattern]?
           [host]
-          # Pattern matching (simple wildcards)
         elsif pattern.includes?("*") || pattern.includes?("?") || pattern.includes?("[")
-          # fnmatch semantics, matching Ansible's own pattern
-          # matcher (`Inventory._match` = fnmatch.fnmatch): ONLY `*`,
-          # `?`, and `[seq]` are special, every other regex metacharacter
-          # is LITERAL. The old `gsub("*", ".*")` left `.`, `(`, `+` etc
-          # live as regex operators (`db1.example.com*` matched
-          # `db1examplecom*`-shaped strings via any-char dots; `srv(1)*`
-          # raised RegexError outright) while `[01]` happened to work
-          # because fnmatch treats it as a character class too. Escape
-          # everything, then re-substitute the three fnmatch specials.
-          # Crystal only caches non-interpolated regex literals - compile
-          # once here rather than once per host inside the select block.
+          # fnmatch semantics (`Inventory._match` = fnmatch.fnmatch):
+          # ONLY `*`, `?`, and `[seq]` are special; every other regex
+          # metacharacter is LITERAL. Escape everything, then
+          # re-substitute the three fnmatch specials (see fnmatch_to_regex).
           regex = /^#{Inventory.fnmatch_to_regex(pattern)}$/
           @hosts.select { |name, _| name =~ regex }.values
         else
-          # No match
           [] of Host
         end
       end
@@ -247,11 +232,11 @@ module Krikri
       end
 
       matched
-    rescue
-      # An invalid regex (`~(`) is not a host match. Real refuses the run
-      # with "Invalid host list pattern: ~("; treating it as no match
-      # keeps an unparseable pattern from crashing the whole inventory
-      # path, and the caller's own no-hosts handling still reports it.
+    rescue Regex::Error
+      # An invalid regex (`~(`) matches nothing. Real refuses the run
+      # with "Invalid host list pattern: ~(", but treating it as no match
+      # keeps it from crashing the inventory path; the caller's own
+      # no-hosts handling still reports it.
       [] of Host
     end
 
@@ -294,14 +279,10 @@ module Krikri
     # excluded (verified: a host in [web] under [prod:children] reports
     # exactly "prod, web").
     #
-    # "ungrouped" is NOT excluded, though it used to be: Ansible
-    # reports `group_names == ["ungrouped"]` for a host that belongs to
-    # no other group, and that is genuine membership rather than an
-    # internal artifact like "all" - a host listed above any [section]
-    # header reported no groups at all here. Found in a regression sweep
-    # while adding directory inventories (0.9.610). It only ever shows
-    # up for a host with no real group, since any grouped host is not in
-    # "ungrouped" to begin with.
+    # "ungrouped" is NOT excluded: Ansible reports
+    # `group_names == ["ungrouped"]` for a host in no other group. It
+    # only ever shows up for such a host, since any grouped host is not
+    # in "ungrouped" to begin with.
     def groups_for(host_name : String) : Array(String)
       # O(#groups) structural fingerprint - host count plus each group's
       # direct-host and child counts - instead of walking every group's
@@ -403,12 +384,6 @@ module Krikri
       @groups_by_host_cache = nil
     end
 
-    # Add a group
-    def add_group(group : HostGroup) : Nil
-      @groups[group.name] = group
-      @groups_by_host_cache = nil
-    end
-
     # Get or create group
     def get_or_create_group(name : String) : HostGroup
       @groups_by_host_cache = nil unless @groups.has_key?(name)
@@ -503,10 +478,7 @@ module Krikri
     # *playbook_dir* is the playbook's directory when known (nil for the
     # ad-hoc CLI). Ansible loads group_vars/host_vars from BOTH the
     # inventory's directory and the playbook's, with the playbook side
-    # winning a same-key conflict between the two file trees - the
-    # dirless-infra shape (ansible/inventory/backend_hosts.yml next to
-    # the Ansible module) silently lost every playbook-adjacent
-    # group_vars var before this parameter existed.
+    # winning a same-key conflict between the two file trees.
     def self.parse(path : String, playbook_dir : String? = nil) : Inventory
       inventory = parse_source(path, playbook_dir)
       # Custom vars plugins run once per top-level parse, after every
@@ -553,16 +525,11 @@ module Krikri
     # plugin's verify_file claimed it (a missing file, or a source only a
     # disabled plugin knows) - real then prints just its own "Unable to
     # parse" warning, with no per-plugin block above it.
-    record FailedInventorySource, path : String, attempts : Array(InventoryPluginFailure) do
-      def message : String
-        attempts.map(&.full_message).join("\n")
-      end
-    end
+    record FailedInventorySource, path : String, attempts : Array(InventoryPluginFailure)
 
     # Raised by #parse_source when no enabled plugin parsed the source;
-    # every plugin's rejection rides along for the caller to report. The
-    # message joins them so a direct #parse caller still sees the plugin
-    # texts it used to raise.
+    # every plugin's rejection rides along for the caller to report, and
+    # the message joins them for a direct #parse caller.
     class InventorySourceError < Exception
       getter path : String
       getter attempts : Array(InventoryPluginFailure)
@@ -981,9 +948,8 @@ module Krikri
         next if File.basename(source).starts_with?('.')
         next if IGNORED_INVENTORY_EXTENSIONS.any? { |extension| source.ends_with?(extension) }
 
-        # Parse each YAML source exactly once: the preload feeds the plugin
-        # dispatch, where a second File.read + YAML.parse used to happen
-        # (the yaml plugin's source map comes from it too). A YAML parse
+        # Parse each YAML source once: the preload feeds the plugin
+        # dispatch (and the yaml plugin's source map). A YAML parse
         # failure here is NOT fatal - it falls through to the plugin
         # dispatch, whose yaml attempt raises it.
         is_yaml_source = yaml_inventory_source?(source)
@@ -1033,8 +999,7 @@ module Krikri
     # host.get_groups() names, which mid-parse are the host's groups and
     # their explicit parents, never the implicit `all` - `all` has no
     # parent edge, so it only reaches the list when an earlier source
-    # declared the host under it (live-verified vs 2.21.6; krikri used to
-    # leak `[all:vars]` into these expressions, issue #2811).
+    # declared the host under it (live-verified vs 2.21.6, issue #2811).
     # use_vars_plugins: true additionally re-runs the configured vars
     # plugins over the sources processed so far, in real's order: the
     # plugins' group-tier values come after the inline group vars but under
@@ -1217,10 +1182,7 @@ module Krikri
         # file or directory to derive inventory_dir from, leaving it
         # None (live-verified vs 2.21.6) - issue #2792.
         host.inventory_source = path
-        if entry_port
-          host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
-          host.port = entry_port
-        end
+        seed_entry_port(host, entry_port) if entry_port
         inventory.add_host(host)
         inventory.get_or_create_group("ungrouped").add_host(host)
         inventory.get_or_create_group("all").add_host(host)
@@ -1326,6 +1288,14 @@ module Krikri
       inventory
     end
 
+    # Seeds a host's ansible_port var from a split `host:port` entry.
+    # Callers apply the entry's own vars afterwards, so an explicit
+    # `ansible_port=` assignment still wins (see parse_host_line).
+    private def self.seed_entry_port(host : Host, entry_port : Int32) : Nil
+      host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
+      host.port = entry_port
+    end
+
     # Apply one top-level group entry from a dynamic inventory's --list
     # output - either the shorthand bare-array form or the full
     # {hosts:, vars:, children:} hash form.
@@ -1411,7 +1381,7 @@ module Krikri
 
       begin
         json = JSON.parse(output.to_s)
-      rescue
+      rescue JSON::ParseException
         return
       end
 
@@ -1452,7 +1422,7 @@ module Krikri
       content = File.read(path)
 
       current_group : String? = nil
-      group_type = :hosts # Observed behavior: hosts or :vars or :children
+      group_type = :hosts # :hosts, :vars or :children, per the current section
 
       # Real resolves group references at the END of the file, in
       # insertion order, so a child or a [group:vars] section declared
@@ -1468,7 +1438,7 @@ module Krikri
         line = raw_line.strip
         line_no = line_idx + 1
 
-        # Skip empty lines and comments
+        # Empty lines and comments (`#`/`;`) carry no entries.
         next if line.empty? || line.starts_with?("#") || line.starts_with?(";")
 
         # Check for group header. The shape is ansible's own ini section
@@ -1497,7 +1467,6 @@ module Krikri
             pending_declarations[current_group] = PendingGroupDeclaration.new(line_no, :vars, current_group, [] of String)
           end
 
-          # Create group if it doesn't exist
           inventory.get_or_create_group(current_group)
 
           # A non-vars header DECLARES the group, resolving whatever the
@@ -1519,7 +1488,7 @@ module Krikri
           raise "Invalid section entry: '#{line}'. Please make sure that there are no spaces in the section entry, and that there are no other invalid characters"
         end
 
-        # Parse based on current context
+        # Dispatch on the current section's kind.
         if current_group
           case group_type
           when :hosts
@@ -1746,10 +1715,7 @@ module Krikri
                 host.inventory_source = File.expand_path(origin_path)
                 inventory.add_host(host)
               end
-              if entry_port
-                host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
-                host.port = entry_port
-              end
+              seed_entry_port(host, entry_port) if entry_port
               vars_data.each do |var_key, var_value|
                 host.vars[var_key.as_s? || var_key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true))
               end
@@ -1940,17 +1906,12 @@ module Krikri
       end
 
       # A host entry may be a RANGE standing for several hosts -
-      # `web[01:03]`, `n[1:3]`, `h[a:c]`, `x[01:10:3]`,
-      # `srv[1:2].ex.com`. Previously the whole thing was taken as one
-      # literal hostname, so an inventory using the ordinary
-      # `web[01:03]` form defined a single host actually NAMED
-      # "web[01:03]" and every real host in it was invisible.
+      # `web[01:03]`, `n[1:3]`, `h[a:c]`, `x[01:10:3]`, `srv[1:2].ex.com`.
       expand_host_range(host_pattern).each do |hostname|
         if hostname.strip == "---"
           raise "Invalid host pattern '#{host_pattern}' supplied, '---' is normally a sign this is a YAML file."
         end
 
-        # Get or create host
         host = inventory.hosts[hostname]?
         unless host
           host = Host.new(hostname)
@@ -1971,13 +1932,13 @@ module Krikri
         # The end-of-line ansible_port handling below then mirrors it
         # onto Host#port.
         if entry_port
-          host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
+          seed_entry_port(host, entry_port)
           if path
             host.var_origins["ansible_port"] = FileVarOrigin.new(File.expand_path(path), line_no, 0)
           end
         end
 
-        # Parse host variables
+        # Apply the line's key=value pairs.
         variables.each do |(key, value)|
           host.vars[key] = parse_value(value)
           # Origin of the inline value: the defining inventory line, no
@@ -1987,10 +1948,10 @@ module Krikri
           end
         end
 
-        # Special handling for ansible_host: don't modify host.name, but
-        # the connection will use ansible_host from host vars directly.
+        # ansible_host deliberately leaves host.name alone: the
+        # connection layer reads it from host vars directly.
 
-        # Special handling for ansible_user
+        # Mirror ansible_user/ansible_port onto the Host fields.
         if ansible_user = host.vars["ansible_user"]?.try(&.as_s?)
           host.user = ansible_user
         end
@@ -2004,7 +1965,6 @@ module Krikri
           end
         end
 
-        # Add host to group
         group = inventory.get_or_create_group(group_name)
         group.add_host(host)
       end
@@ -2097,7 +2057,6 @@ module Krikri
         end
       end
 
-      # Parse hosts
       if hosts_yaml = group_data[YAML::Any.new("hosts")]?.try(&.as_h?)
         hosts_yaml.each do |host_key, host_vars|
           # A non-string key (an unquoted `123:` or `true:`) is refused
@@ -2112,7 +2071,7 @@ module Krikri
           # vars", and anything else must be a mapping. A non-empty list
           # or a string is refused (issue #2717).
           vars_data = host_vars.raw
-          unless vars_data.is_a?(Hash) || vars_data.nil? || python_falsy?(host_vars)
+          unless vars_data.is_a?(Hash) || python_falsy?(host_vars)
             raise "Invalid data from file, expected dictionary and got:\n\n#{python_native_str(host_vars)}"
           end
 
@@ -2132,12 +2091,8 @@ module Krikri
               host.inventory_source = File.expand_path(origin_path) if origin_path
               inventory.add_host(host)
             end
-            if entry_port
-              host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
-              host.port = entry_port
-            end
+            seed_entry_port(host, entry_port) if entry_port
 
-            # Parse host vars
             if host_vars_hash = host_vars.as_h?
               host_vars_hash.each do |key, value|
                 host.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
@@ -2160,7 +2115,6 @@ module Krikri
         end
       end
 
-      # Parse group vars
       if vars_yaml = group_data[YAML::Any.new("vars")]?.try(&.as_h?)
         vars_yaml.each do |key, value|
           group.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
@@ -2170,7 +2124,6 @@ module Krikri
         end
       end
 
-      # Parse children
       if children_yaml = group_data[YAML::Any.new("children")]?.try(&.as_h?)
         children_yaml.each do |child_name, child_yaml|
           parse_yaml_group(child_name.to_s, child_yaml, inventory, origin_path, source_map, "#{prefix}/children/#{child_name}")
@@ -2210,8 +2163,10 @@ module Krikri
     # relies on exactly this set (live-verified on 2.21.6).
     private def self.python_falsy?(value : YAML::Any) : Bool
       case raw = value.raw
-      when Nil, Bool
-        raw == false
+      when Nil
+        true
+      when Bool
+        !raw
       when Int64
         raw == 0
       when Float64
@@ -2585,12 +2540,6 @@ module Krikri
       end
     end
 
-    # Parse a value (attempt to infer type). Matches Ansible's INI parser:
-    # - Quoted values are always strings (no type inference).
-    # - Unquoted `true`/`false`/`yes`/`no` → boolean.
-    # - Unquoted integers/floats → numeric.
-    # - Unquoted `null`/`None` (case-insensitive) or bare `~` → JSON null.
-    # - Everything else → string.
     # POSIX `shlex.split`, enough of it for an inventory host line:
     # whitespace separates tokens; single quotes take everything
     # literally up to the next single quote; double quotes do the same
@@ -2671,15 +2620,10 @@ module Krikri
     # (Verified value by value against ansible-core 2.21.6, for both
     # `[group:vars]` blocks and inline host-line vars.)
     #
-    # This engine previously treated `true`/`yes`/`no`/`false` as
-    # booleans and left `[1, 2]` as text, which broke two things
-    # silently. A `[all:vars] enabled=false` is the *string* "false" on
-    # Ansible - which is TRUTHY - so `when: enabled` there fails
-    # the task outright under 2.19's strict conditionals ("Conditional
-    # result (True) was derived from value of type 'str'"), where this
-    # engine quietly took the false branch and skipped it. And a
-    # list-valued inventory var was a string here, so `loop:` over it
-    # iterated characters or nothing rather than its elements.
+    # Note the consequences: a `[all:vars] enabled=false` is the
+    # *string* "false" on Ansible - which is TRUTHY - and a
+    # list-valued inventory var stays a list, so `loop:` iterates its
+    # elements.
     #
     # Because real uses literal_eval rather than a type-by-shape guess,
     # non-decimal ints, string ESCAPES and one-element tuples are typed
@@ -3148,6 +3092,15 @@ module Krikri
     end
 
     # Validate inventory
+    # Inventory statistics for the `-vvv` summary in krikri-playbook.cr.
+    def self.stats(inventory : Inventory) : Hash(String, Int32)
+      {
+        "hosts"  => inventory.hosts.size,
+        "groups" => inventory.groups.size - 2, # Exclude 'all' and 'ungrouped'
+        "vars"   => inventory.groups.sum { |_, group| group.vars.size },
+      }
+    end
+
     def self.validate(inventory : Inventory) : Array(String)
       warnings = [] of String
 
@@ -3156,15 +3109,6 @@ module Krikri
       end
 
       warnings
-    end
-
-    # Get inventory statistics
-    def self.stats(inventory : Inventory) : Hash(String, Int32)
-      {
-        "hosts"  => inventory.hosts.size,
-        "groups" => inventory.groups.size - 2, # Exclude 'all' and 'ungrouped'
-        "vars"   => inventory.groups.sum { |__blk, gval| gval.vars.size },
-      }
     end
   end
 end
