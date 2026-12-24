@@ -18,7 +18,7 @@ require "../../src/krikri/task_executor"
 # pattern as copy_binary_source_staging_spec.cr's InlineCopyProbeExecutor.
 private class UnarchiveStageProbeExecutor < Krikri::TaskExecutor
   def probe(task, params, host, vars_context)
-    stage_unarchive_remote_src(task, params, host, vars_context)
+    stage_unarchive_controller_src(task, params, host, vars_context)
   end
 end
 
