@@ -508,13 +508,13 @@ module Krikri
     # Byte-for-byte file equality without loading both files into memory.
     private def same_file_content?(a : String, b : String) : Bool
       return false unless File.size(a) == File.size(b)
-      File.open(a, "rb") do |fa|
-        File.open(b, "rb") do |fb|
+      File.open(a, "rb") do |file_a|
+        File.open(b, "rb") do |file_b|
           buf_a = Bytes.new(65536)
           buf_b = Bytes.new(65536)
           loop do
-            na = fa.read(buf_a)
-            nb = fb.read(buf_b)
+            na = file_a.read(buf_a)
+            nb = file_b.read(buf_b)
             return false if na != nb
             break if na == 0
             return false unless buf_a[0, na] == buf_b[0, nb]

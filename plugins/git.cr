@@ -1035,7 +1035,7 @@ module Krikri
     # lines from.
     private def attach_warnings(result : PluginResult) : PluginResult
       unless @warnings.empty?
-        result.extra["warnings"] = JSON::Any.new(@warnings.map { |w| JSON::Any.new(w) })
+        result.extra["warnings"] = JSON::Any.new(@warnings.map { |warning| JSON::Any.new(warning) })
       end
       result
     end

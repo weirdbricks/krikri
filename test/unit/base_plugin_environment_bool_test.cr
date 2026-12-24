@@ -97,7 +97,7 @@ describe "BasePlugin environment parsing and overlay" do
       ENV.delete(key)
       probe = env_bool_probe(%({"_environment": "{\\"#{key}\\": \\"should-not-apply\\", \\"BAD KEY\\": \\"x\\"}"}))
       error = assert_raises(ArgumentError) { probe.overlay }
-      error.message.not_nil!.must_include("Invalid environment variable name")
+      error.message.to_s.must_include("Invalid environment variable name")
       ENV[key]?.must_be_nil
     ensure
       if original
@@ -114,10 +114,10 @@ describe "BasePlugin environment parsing and overlay" do
 
     key = "KRIKRI_SPEC_ENV_PROBE"
     probe = env_bool_probe(%({"_environment": "{\\"#{key}\\": \\"task\\"}"}))
-    probe.task_env.not_nil![key].must_equal("task")
+    probe.task_env.try(&.[key]?).must_equal("task")
 
     bad = env_bool_probe(%({"_environment": "{\\"BAD KEY\\": \\"x\\"}"}))
     error = assert_raises(ArgumentError) { bad.task_env }
-    error.message.not_nil!.must_include("Invalid environment variable name")
+    error.message.to_s.must_include("Invalid environment variable name")
   end
 end

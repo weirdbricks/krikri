@@ -594,7 +594,7 @@ describe "undefined loop: source is strict" do
     output.must_include("[ERROR]: A 'when' expression failed: Error while evaluating conditional: 'item' is undefined")
     # The Origin belongs to the failing clause (`arch.archive in item.name`),
     # never the task's name key or the with_items keyword.
-    clause_line = playbook.lines.index(&.includes?("arch.archive in item.name")).not_nil! + 1
+    clause_line = playbook.lines.index!(&.includes?("arch.archive in item.name")) + 1
     output.must_include(":#{clause_line}:11\n")
     output.must_include("^ column 11")
     output.must_include(%({"msg": "Task failed: object of type 'dict' has no attribute 'json'"}))

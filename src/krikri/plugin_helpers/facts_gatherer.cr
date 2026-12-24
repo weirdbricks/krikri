@@ -479,7 +479,7 @@ module Krikri
       raw = vars.try(&.["ansible_interpreter_python_fallback"]?) || return nil
       if list = raw.as_a?
         entries = list.map(&.as_s?)
-        entries.all? { |entry| entry } ? entries.map(&.not_nil!) : nil
+        entries.all? ? entries.compact : nil
       elsif string = raw.as_s?
         string.split(',').map(&.strip)
       end
