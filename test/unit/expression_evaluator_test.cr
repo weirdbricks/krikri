@@ -2145,12 +2145,31 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # fallback on both origin/main and this branch, where `.as_i`
     # leaks a Crystal TypeCastError naming the cast site. Real
     # ansible-core 2.21.6 fails the task with "'str' object cannot be
-    # interpreted as an integer", so the narrowed rescue words it.
+    # interpreted as an integer", naming the argument's own type.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     assert_raises_message(Krikri::UndefinedVariableError,
       /'str' object cannot be interpreted as an integer/) do
       evaluator.evaluate("range('x')")
+    end
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'float' object cannot be interpreted as an integer/) do
+      evaluator.evaluate("range(1.5)")
+    end
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'NoneType' object cannot be interpreted as an integer/) do
+      evaluator.evaluate("range(none)")
+    end
+    v["f"] = JSON::Any.new(1.5)
+    v["l"] = JSON.parse("[1]")
+    tagged = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'_AnsibleTaggedFloat' object cannot be interpreted as an integer/) do
+      tagged.evaluate("range(f)")
+    end
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'_AnsibleLazyTemplateList' object cannot be interpreted as an integer/) do
+      tagged.evaluate("range(l)")
     end
   end
 
