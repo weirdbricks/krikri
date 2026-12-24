@@ -438,4 +438,33 @@ describe Krikri::CollectionIndex do
       Krikri::CollectionIndex.reset!
     end
   end
+
+  # A malformed meta/main.yml must not poison the per-role memo: the parse
+  # failure answers "no collections" for that call, and once the file is
+  # fixed the next call re-reads it (issue #3405). The good read IS
+  # memoized, so a later edit in the same process does not move it.
+  it "re-reads a role meta that was malformed on the first read (issue #3405)" do
+    root = PluginSpecHelper.tmp_path("collection-index-role-meta-retry")
+    role = File.join(root, "roles", "metarole")
+    FileUtils.mkdir_p(File.join(role, "meta"))
+    meta = File.join(role, "meta", "main.yml")
+    File.write(meta, "collections: [unclosed\n")
+    Krikri::CollectionIndex.reset!
+    Krikri::CollectionIndex.role_meta_collections(role).must_equal([] of String)
+
+    File.write(meta, "collections:\n  - community.crypto\n")
+    Krikri::CollectionIndex.role_meta_collections(role).must_equal(["community.crypto"])
+
+    File.write(meta, "collections:\n  - community.docker\n")
+    Krikri::CollectionIndex.role_meta_collections(role).must_equal(["community.crypto"])
+  end
+
+  # The module_versions fast path answers for the name AS WRITTEN, ahead of
+  # any redirect walking: `ec2_group` is pinned to amazon.aws 11.5.1 even
+  # though its redirect chain ends at ec2_security_group (issue #3405).
+  it "pins the provider version of a name as written, before its redirect chain (issue #3405)" do
+    Krikri::CollectionIndex.module_provider_collection("ec2_group").must_equal("amazon.aws")
+    Krikri::CollectionIndex.module_provider_version("ec2_group").must_equal("11.5.1")
+    Krikri::CollectionIndex.module_provider_version("amazon.aws.ec2_group").must_equal("11.5.1")
+  end
 end
