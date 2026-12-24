@@ -1,0 +1,38 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [e_empty : run] ***********************************************************
+ok: [localhost] => {
+    "msg": "ran e_empty"
+}
+
+TASK [e_dash : run] ************************************************************
+ok: [localhost] => {
+    "msg": "ran e_dash"
+}
+
+TASK [e_comment : run] *********************************************************
+ok: [localhost] => {
+    "msg": "ran e_comment"
+}
+
+TASK [e_depchild : run] ********************************************************
+ok: [localhost] => {
+    "msg": "ran e_depchild"
+}
+
+TASK [e_depparent : run] *******************************************************
+ok: [localhost] => {
+    "msg": "ran e_depparent"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [e_imp : run] *************************************************************
+ok: [localhost] => {
+    "msg": "ran e_imp"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

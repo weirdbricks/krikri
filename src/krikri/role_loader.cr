@@ -281,7 +281,9 @@ module Krikri
     private def self.dependency_dirs(role_dir : String, playbook_dir : String) : Array(String)
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return [] of String unless File.exists?(meta_path)
-      deps = cached_yaml(meta_path)["dependencies"]?.try(&.as_a?)
+      meta = meta_mapping(meta_path, role_dir)
+      return [] of String unless meta
+      deps = meta_dependencies(meta_path, meta)
       return [] of String unless deps
       dirs = [] of String
       deps.each do |dep|
@@ -1328,6 +1330,36 @@ module Krikri
       load_role_entry_vars(role_dir, "vars", vars_from)
     end
 
+    # The mapping a role's meta/main.yml holds, or nil when the file holds no
+    # document at all (empty, `---` or only comments): ansible loads such a
+    # role as if it had no meta. Any other non-mapping document is refused
+    # here, at load, before a reader can trust it.
+    private def self.meta_mapping(meta_path : String, role_dir : String) : YAML::Any?
+      meta = cached_yaml(meta_path)
+      return nil if meta.raw.nil?
+      return meta if meta.as_h?
+      # Raised as the generic RoleInclude refusal class: its constructor takes
+      # the rendered block, which is all these refusals carry (rc=4). A
+      # dedicated subclass would need RenderedError at this file's load time,
+      # and playbook_parser.cr requires this file before it defines that.
+      raise InvalidRoleDefinitionError.new(
+        "#{ERROR_PREFIX}the 'meta/main.yml' for role #{File.basename(role_dir)} is not a dictionary\n")
+    end
+
+    # The `dependencies:` list of a meta mapping. An absent or null value is
+    # no dependencies; any other non-list value is ansible's refusal, with
+    # its Origin at the key.
+    private def self.meta_dependencies(meta_path : String, meta : YAML::Any) : Array(YAML::Any)?
+      value = meta["dependencies"]?
+      return nil if value.nil? || value.raw.nil?
+      return value.as_a if value.as_a?
+      message = "Expected role dependencies to be a list."
+      lines = File.read_lines(meta_path)
+      line = lines.index(&.starts_with?("dependencies:"))
+      render = PlaybookParser.origin_error_render_at(message, meta_path, cached_source_map(meta_path), line ? {line + 1, 1} : nil)
+      raise InvalidRoleDefinitionError.new(render)
+    end
+
     # ansible-core's RoleMetadata field-attribute set (taken from the
     # installed core's RoleMetadata.fattributes, not from anything krikri
     # implements): Ansible refuses any top-level meta/main.yml key outside
@@ -1385,7 +1417,8 @@ module Krikri
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return collected unless File.exists?(meta_path)
 
-      meta_yaml = cached_yaml(meta_path)
+      meta_yaml = meta_mapping(meta_path, role_dir)
+      return collected unless meta_yaml
       # Ansible's DataLoader warns on duplicate mapping keys the moment it
       # LOADS a file, meta/main.yml included - a duplicate in galaxy_info
       # (mmagonde.ansible_jenkins_swarm_agent's double `license:`, issue
@@ -1401,7 +1434,7 @@ module Krikri
       # in document order - the same whole-run refusal rc=4 Ansible does.
       validate_role_metadata_keys!(meta_path, meta_yaml)
 
-      deps = meta_yaml["dependencies"]?.try(&.as_a?)
+      deps = meta_dependencies(meta_path, meta_yaml)
       return collected unless deps
 
       deps.each_with_index do |dep, dep_index|
@@ -1682,7 +1715,9 @@ module Krikri
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return false unless File.exists?(meta_path)
 
-      flag = cached_yaml(meta_path)["allow_duplicates"]?
+      meta = meta_mapping(meta_path, role_dir)
+      return false unless meta
+      flag = meta["allow_duplicates"]?
       (flag.try(&.as_bool?) || false)
     end
 
@@ -2248,6 +2283,9 @@ module Krikri
       return nil unless spec_path && File.exists?(spec_path)
 
       yaml = cached_yaml(spec_path)
+      # An empty argument_specs file declares no entry points (real runs the
+      # role without a validation task, live-verified vs 2.21.6).
+      return nil if yaml.raw.nil?
       main_spec = yaml["argument_specs"]?.try(&.["main"]?)
       return nil unless main_spec
 
@@ -2316,7 +2354,9 @@ module Krikri
     private def self.role_meta_collections(role_dir : String) : Array(String)?
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return nil unless File.exists?(meta_path)
-      list = cached_yaml(meta_path)["collections"]?.try(&.as_a?)
+      meta = meta_mapping(meta_path, role_dir)
+      return nil unless meta
+      list = meta["collections"]?.try(&.as_a?)
       return nil unless list && !list.empty?
       list.compact_map(&.as_s?)
     end
