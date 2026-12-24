@@ -404,6 +404,14 @@ module Krikri
       ""
     end
 
+    # `capture` with the exit status: {true, raw stdout} only when the
+    # process ran and succeeded, {false, ""} otherwise.
+    private def capture_with_status(command : String, args : Array(String) = [] of String) : {Bool, String}
+      output = IO::Memory.new
+      status = Process.run(command, args, output: output, error: Process::Redirect::Close) rescue nil
+      {!status.nil? && status.success?, output.to_s}
+    end
+
     # Ansible's INTERPRETER_PYTHON_FALLBACK default
     # (ansible/config/base.yml) - the ordered candidate list its
     # interpreter discovery probes. Discovery is deliberately dumb: one
@@ -1441,10 +1449,6 @@ module Krikri
       ]).present?
     end
 
-    # Detect whether we're running inside a container/VM, following the same
-    # heuristics Ansible's fact gathering uses. Returns the virtualization
-    # type name (e.g. "docker", "lxc", "kvm", "xen"), or "None" (the exact
-    # string Ansible uses) when running on bare metal / a plain host.
     # ansible_pkg_mgr / ansible_facts.pkg_mgr - which package manager
     # Ansible's own pkg_mgr.py fact module reports. The collector logic
     # lives once in PluginHelpers::PkgMgrFact, shared with the package:
@@ -1456,10 +1460,7 @@ module Krikri
 
     # Ansible's LinuxVirtual result: the type/role pair plus both tech sets,
     # built from the same signals in the same order as ansible-core 2.21.6's
-    # module_utils/facts/virtual/linux.py. Real never shells out to
-    # systemd-detect-virt; reading the same /proc, /sys and DMI files makes a
-    # bare-metal host with the kvm module loaded report kvm/host where the old
-    # probe answered "None" (issue #2435).
+    # module_utils/facts/virtual/linux.py (issue #2435).
     class VirtualizationFacts
       getter type = "NA"
       getter role = "NA"
@@ -1479,6 +1480,19 @@ module Krikri
       def assume_role(role_name : String) : Nil
         @role = role_name unless @found
       end
+
+      # Real's openvz block rewrites the type even when another signal
+      # already claimed it, while leaving the first role in place.
+      def override_type(kind : String) : Nil
+        @type = kind
+      end
+
+      # Sets the role only when nothing claimed it yet, then marks found
+      # (real's blocks that always end with `found_virt = True`).
+      def finish_claim(role_name : String) : Nil
+        @role = role_name unless @found
+        @found = true
+      end
     end
 
     def detect_virtualization : String
@@ -1490,9 +1504,9 @@ module Krikri
       virtual_cgroup_signals(facts)
       virtual_environ_signals(facts)
       virtual_openvz(facts)
-      virtual_systemd_container(facts)
+      systemd_container = virtual_systemd_container(facts)
       virtual_docker_markers(facts)
-      facts.guest_tech << "container" if facts.guest_tech.intersects?(CONTAINER_TECH) || facts.guest_tech.includes?("container")
+      facts.guest_tech << "container" if facts.guest_tech.intersects?(CONTAINER_TECH) || !systemd_container.nil?
       virtual_xen(facts)
       facts.assume_role("guest")
       virtual_dmi_signals(facts)
@@ -1552,20 +1566,22 @@ module Krikri
 
     private def virtual_openvz(facts : VirtualizationFacts) : Nil
       return unless File.exists?("/proc/vz") && !File.exists?("/proc/lve")
-      facts.claim("openvz", "guest")
+      facts.override_type("openvz")
       if File.exists?("/proc/bc")
         facts.host_tech << "openvz"
-        facts.claim("openvz", "host") unless facts.found?
+        facts.finish_claim("host")
       else
         facts.guest_tech << "openvz"
+        facts.finish_claim("guest")
       end
     end
 
-    private def virtual_systemd_container(facts : VirtualizationFacts) : Nil
+    private def virtual_systemd_container(facts : VirtualizationFacts) : String?
       container = read_trimmed("/run/systemd/container")
-      return unless container
+      return nil unless container
       facts.guest_tech << container
       facts.claim(container, "guest")
+      container
     end
 
     private def virtual_docker_markers(facts : VirtualizationFacts) : Nil
@@ -1665,17 +1681,34 @@ module Krikri
       end
     end
 
+    # Real's VxID-0 line means a host, any other VxID a guest. Returns nil
+    # on lines that are not vserver status entries.
+    def parse_vserver_line(line : String) : String?
+      return nil unless line.matches?(/\AVxID:\s+\d+/)
+      line.matches?(/\AVxID:\s+0/) ? "host" : "guest"
+    end
+
     private def virtual_vserver(facts : VirtualizationFacts) : Nil
       return unless File.exists?("/proc/self/status")
       virtual_lines("/proc/self/status") do |line|
-        next unless line.matches?(/\AVxID:\s+\d+/)
-        facts.claim("linux_vserver", "guest")
-        if line.matches?(/\AVxID:\s+0/)
+        role = parse_vserver_line(line)
+        next unless role
+        if role == "host"
           facts.host_tech << "linux_vserver"
-          facts.claim("linux_vserver", "host")
         else
           facts.guest_tech << "linux_vserver"
         end
+        facts.claim("linux_vserver", role)
+      end
+    end
+
+    # Real's lscpu scan keeps every Hypervisor value's tech and lets the
+    # last one name the type when nothing claimed it earlier.
+    def parse_lscpu_hypervisors(output : String) : Array(String)
+      output.lines.compact_map do |line|
+        key, sep, value = line.partition(':')
+        next nil if sep.empty? || key.strip != "Hypervisor"
+        value.strip
       end
     end
 
@@ -1695,8 +1728,36 @@ module Krikri
           facts.guest_tech << "powervm_lx86"
           facts.claim("powervm_lx86", "guest")
         elsif line.matches?(/^vendor_id.*IBM\/S390/)
-          facts.guest_tech << "PR/SM"
-          facts.claim("PR/SM", "guest")
+          virtual_pr_sm(facts)
+        end
+      end
+    end
+
+    private def virtual_pr_sm(facts : VirtualizationFacts) : Nil
+      facts.guest_tech << "PR/SM"
+      facts.override_type("PR/SM") unless facts.found?
+      if lscpu = find_fact_binary("lscpu")
+        ok, output = capture_with_status(lscpu, [] of String)
+        if ok
+          parse_lscpu_hypervisors(output).each do |tech|
+            facts.guest_tech << tech
+            facts.override_type(tech) unless facts.found?
+          end
+        end
+      else
+        facts.guest_tech << "ibm_systemz"
+        facts.override_type("ibm_systemz") unless facts.found?
+      end
+      facts.finish_claim(facts.type == "PR/SM" ? "LPAR" : "guest")
+    end
+
+    private def vdsm_running? : Bool
+      Dir.glob("/proc/[0-9]*/comm").any? do |path|
+        begin
+          comm = File.read(path).strip
+          comm == "vdsm" || comm == "vdsmd"
+        rescue
+          false
         end
       end
     end
@@ -1706,7 +1767,12 @@ module Krikri
       modules = virtual_file_lines("/proc/modules").map { |line| line.split(" ", 2).first }
       if modules.includes?("kvm")
         facts.host_tech << "kvm"
-        facts.claim("kvm", "host")
+        if Dir.exists?("/rhev/") && vdsm_running?
+          facts.host_tech << "RHEV"
+          facts.claim("RHEV", "host")
+        else
+          facts.claim("kvm", "host")
+        end
       end
       if modules.includes?("vboxdrv")
         facts.host_tech << "virtualbox"
@@ -1718,14 +1784,23 @@ module Krikri
       end
     end
 
+    # Real strips # comment lines from dmidecode's output, joins the rest,
+    # and only trusts a zero exit (issue #3411).
+    def parse_dmidecode_product(output : String) : String
+      output.lines.reject(&.starts_with?('#')).map(&.strip).join
+    end
+
     private def virtual_dmidecode_signals(facts : VirtualizationFacts) : Nil
-      product = capture("dmidecode", ["-s", "system-product-name"])
-      return if product.empty?
+      dmi = find_fact_binary("dmidecode")
+      return unless dmi
+      ok, output = capture_with_status(dmi, ["-s", "system-product-name"])
+      return unless ok
+      product = parse_dmidecode_product(output)
       if product.starts_with?("VMware")
         facts.guest_tech << "VMware"
         facts.claim("VMware", "guest")
       end
-      if product.includes?("BHYVE")
+      if output.includes?("BHYVE")
         facts.guest_tech << "bhyve"
         facts.claim("bhyve", "guest")
       end
@@ -1753,20 +1828,10 @@ module Krikri
       virtual_file_lines(path).each { |line| yield line }
     end
 
-    # Parses PID 1's `/proc/1/environ` content (NUL-separated key=value
-    # entries) for a `container=` marker, matching Ansible's own
-    # `container=lxc`/`container=podman`/generic-`container=.` priority
-    # order. Only `lxc` and
-    # `podman` get their own specific virtualization_type - EVERY other
-    # non-empty value (docker, oci, systemd-nspawn, ...) normalizes to
-    # the literal string "container", never the raw env value itself
-    # (`if re.search('^container=.', line): virtual_facts
-    # ['virtualization_type'] = 'container'` - it does not capture or
-    # reuse the matched value), so a PID 1 environ carrying a leftover
-    # `container=docker` (e.g. a base rootfs built via `podman build`)
-    # still reports the generic "container", never "docker". Pure
-    # function so it's testable without real `/proc` access. Returns
-    # nil when no `container=` entry is present at all (plain host).
+    # Parses PID 1's `/proc/1/environ` (NUL-separated entries) for a
+    # `container=` marker: lxc and podman keep their own name, every other
+    # non-empty value normalizes to the literal "container", and a plain
+    # host returns nil (issue #2435).
     def parse_container_env(environ : String) : String?
       entries = environ.split('\0')
       return "lxc" if entries.any? { |e| e == "container=lxc" }
@@ -3502,60 +3567,43 @@ module Krikri
     end
 
     # ansible_system_capabilities / _enforced - Ansible's
-    # SystemCapabilitiesFactCollector
-    # via `capsh --print`: its "Current:" line decides both - the bare
-    # "=ep" bounding set means unenforced, anything else means enforced
-    # with that capability list; no capsh binary (or a failing run)
-    # leaves both keys at Ansible's literal "N/A" defaults. Missing
-    # entirely before - podman-diff setup case (real W2 min carries
-    # both keys).
+    # SystemCapabilitiesFactCollector via `capsh --print`: a zero exit
+    # makes the "Current:" line decide both ("=ep" -> "False" + [],
+    # anything else -> "True" + its capability list, no Current line ->
+    # "NA" + []); a missing binary or failed run leaves both at "N/A".
+    # (issue #3411)
     def gather_system_capabilities_facts(facts)
       enforced = "N/A"
       capabilities : String | Array(String) = "N/A"
       if capsh = find_fact_binary("capsh")
-        output = capture(capsh, ["--print"])
-        output.each_line do |line|
-          next unless line.starts_with?("Current:")
-          current = line.split(":", 2)[1]?.try(&.strip) || ""
-          if current == "=ep"
-            enforced = "False"
-            capabilities = [] of String
-          else
-            enforced = "True"
-            raw = current.index!('=') ? current[(current.index!('=') + 1)..] : current
-            capabilities = raw.split(',').map(&.strip).reject(&.empty?)
-          end
+        ok, output = capture_with_status(capsh, ["--print"])
+        if ok
+          enforced, capabilities = parse_capsh_capabilities(output)
         end
       end
       facts["ansible_system_capabilities_enforced"] = enforced
       facts["ansible_system_capabilities"] = capabilities
     end
 
-    # virtualization facts - moved out of the min gatherers into their
-    # own family: Ansible's VirtualFactCollector runs under the
-    # 'virtual' subset, which `!all` (min only) never selects (real W2
-    # min output has NO virtualization facts, W5 all does - podman-diff
-    # setup case), so reporting them under min made this engine's `!all`
-    # result diverge by two keys. The tech_guest/tech_host lists
-    # Ansible also reports (as sets, serialized as lists) were missing
-    # entirely.
-    #
-    # virtualization_role ("guest"/"host"/"NA") - entirely missing
-    # before this, found benchmarking Ansible-Security-Compliance's
-    # rhel7-role-hipaa (round823): its own audit-rule tasks gate on
-    # `ansible_virtualization_role != "guest" or ansible_virtualization_
-    # type != "docker"` (skip certain host-only audit rules on a
-    # container/VM guest) - Ansible resolves this fine on a real
-    # cloud VM (role: "guest"), this engine raised "Error while
-    # evaluating conditional: 'ansible_virtualization_role' is
-    # undefined" and crashed the whole run outright instead of just
-    # this one task's when:. This engine's own #detect_virtualization
-    # never distinguishes hypervisor-host detection from guest
-    # detection (Ansible's own host-side checks - a populated
-    # /etc/xen/, a running libvirtd, etc - are rare in practice and not
-    # implemented here), so "host" is never reported; every detected
-    # type maps to "guest", matching the overwhelming common case (a
-    # real role's target is virtualized, not the hypervisor itself).
+    def parse_capsh_capabilities(output : String) : {String, Array(String)}
+      enforced = "NA"
+      capabilities = [] of String
+      output.each_line do |line|
+        next unless line.starts_with?("Current:")
+        current = line.split(":", 2)[1]?.try(&.strip) || ""
+        if current == "=ep"
+          enforced = "False"
+        else
+          enforced = "True"
+          raw = current.index('=').try { |eq| current[(eq + 1)..] } || current
+          capabilities = raw.split(',').map(&.strip).reject(&.empty?)
+        end
+      end
+      {enforced, capabilities}
+    end
+
+    # virtualization facts - Ansible's VirtualFactCollector runs under the
+    # 'virtual' subset, which `!all` (min only) never selects (issue #2290).
     def gather_virtualization_facts(facts)
       virtual = detect_virtualization_facts
       facts["ansible_virtualization_type"] = virtual.type
