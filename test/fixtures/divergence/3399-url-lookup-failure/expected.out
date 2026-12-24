@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file-url lookup of a missing file] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for file:///nonexistent/krikri-3399-missing.txt: <urlopen error [Errno 2] No such file or directory: '/nonexistent/krikri-3399-missing.txt'>
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: file-url lookup of a missing file
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - name: file-url lookup of a missing file
+5       ansible.builtin.debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for file:///nonexistent/krikri-3399-missing.txt
+Origin: <WORK>/playbook.yml:6:14
+
+4     - name: file-url lookup of a missing file
+5       ansible.builtin.debug:
+6         msg: "{{ lookup('url', 'file:///nonexistent/krikri-3399-missing.txt') }}"
+               ^ column 14
+
+<<< caused by >>>
+
+<urlopen error [Errno 2] No such file or directory: '/nonexistent/krikri-3399-missing.txt'>
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for file:///nonexistent/krikri-3399-missing.txt: <urlopen error [Errno 2] No such file or directory: '/nonexistent/krikri-3399-missing.txt'>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

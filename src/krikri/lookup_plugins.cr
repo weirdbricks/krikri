@@ -140,15 +140,13 @@ module Krikri
     # the option name repr, plus the plugin's name and type when the lookup
     # carried plugin_type/plugin_name kwargs. The unknown-option failure
     # names exactly this, so a plugin-scoped typo keeps real's wording.
+    # (When plugin_type is present, plugin_name necessarily is too - the
+    # half-identity refusal in ansible_config_typed_value ran first.)
     private def self.config_option_label(name : String, plugin_kwargs : Hash(String, String)) : String
-      label = "'#{name}'"
       plugin_type = plugin_kwargs["plugin_type"]?.try(&.strip).presence
-      return label unless plugin_type
-      label += " for"
-      if plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
-        label += " '#{plugin_name}'"
-      end
-      label + " #{plugin_type} plugin"
+      return "'#{name}'" unless plugin_type
+      plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
+      "'#{name}' for '#{plugin_name}' #{plugin_type} plugin"
     end
 
     # Ansible's file-family lookups run the term through os.path.expanduser
@@ -166,17 +164,12 @@ module Krikri
       path == "~" ? home : File.join(home, path[2..])
     end
 
-    # Real `file` lookup's find_file_in_search_path probe order, observed
-    # against ansible-playbook (pgvillage.linux, issue #308): the role's
-    # files/ dir, then the role ROOT, then the directory of the task file
-    # doing the lookup (roles/<r>/tasks/ for an ordinary role task). A
-    # role's `query('file', 'os-specifics-Debian.yml')` naming a file that
-    # lives in its own tasks/ dir returns the content in real, where
-    # files/-forced resolution missed it and handed the caller None (and
-    # `| length` then died: "object of type 'NoneType' has no len()"). files/ stays the
-    # no-candidate default so missing-file outcomes - and the password
-    # lookup's persist target - keep landing where they did before the
-    # search widened.
+    # Real `file` lookup's find_file_in_search_path probe order: the
+    # role's files/ dir, then the role ROOT, then the directory of the
+    # task file doing the lookup (roles/<r>/tasks/ for an ordinary role
+    # task). files/ stays the no-candidate default so missing-file
+    # outcomes - and the password lookup's persist target - keep landing
+    # where they did before the search widened (issues #52, #308).
     def self.resolve_lookup_path(path : String, role_path : String?) : String
       path = expand_home(path)
       return path if path.starts_with?('/')
@@ -193,12 +186,8 @@ module Krikri
     # variables, 'templates', term) - the role's templates/ directory
     # comes FIRST, then the rest of the role-relative search path
     # (files/, role root). resolve_lookup_path above only ever looked
-    # under files/, so a lookup('template', 'redis.conf.j2') inside a
-    # role never found the role's own template and its missing-file
-    # fallback got written straight into task targets (hifis.redis,
-    # round 1300014: blockinfile wrote the literal string "undefined"
-    # into /etc/redis/redis.conf, and redis-server then refused to
-    # start with "Bad directive or wrong number of arguments").
+    # under files/, so a role-local template term was missed (issue
+    # #308's sibling gap).
     def self.resolve_template_lookup_path(path : String, role_path : String?) : String
       path = expand_home(path)
       return path if path.starts_with?('/') || role_path.nil?
@@ -211,13 +200,9 @@ module Krikri
     end
 
     # A relative first_found `paths:` entry can resolve against either
-    # the role's own ROOT directory OR (buluma.confluence's own `paths:
-    # ['../vars']` idiom, Ansible resolves this relative to tasks/,
-    # not role_path itself) its tasks/ subdirectory - same two-root
-    # search ExpressionEvaluator's own #resolve_first_found_roots
-    # applies (see that method's comment for the full story and the
-    # round165 repro that found this gap independently on this,
-    # separate, Crinja-backed evaluator).
+    # the role's own ROOT directory or its tasks/ subdirectory (the
+    # `../vars` idiom buluma.confluence relies on). Same two-root search
+    # ExpressionEvaluator's own #resolve_first_found_roots applies.
     def self.resolve_first_found_roots(path : String, role_path : String?) : Array(String)
       return [path] if path.starts_with?('/')
       return [path] unless role_path
@@ -225,16 +210,19 @@ module Krikri
       [File.join(role_path, path), Path.new(role_path, "tasks", path).normalize.to_s]
     end
 
-    # Mirrors ExpressionEvaluator's own #fetch_url_lines (redirect-
-    # following GET, stripped/blank-rejected lines), returning a real
-    # Array(String)? here instead of JSON array text - nil on any
-    # failure (unreachable host, non-2xx, too many redirects).
+    # Raises a LookupError with real's wording when the fetch fails:
+    # a non-2xx response ("Received HTTP error for <url>: HTTP Error
+    # <code>: <reason>"), a connection failure or an unreadable file:
+    # URL ("Failed lookup url for <url>: <...>"), or a redirect loop.
+    # A nil return is reserved for a caller-supplied negative redirect
+    # budget (the recursion raises before the budget goes negative);
+    # callers treat nil as no value.
     # split_lines=False matches Ansible's url lookup's own option: the
     # WHOLE response body comes back as one untouched string (no strip,
     # no line splitting, newlines preserved) - diodonfrost.puppet_agent
     # feeds a PGP key through it into apt_key, and comma-joining the
     # armor lines breaks the key import.
-    def self.fetch_url_lines(url : String, redirects_left : Int32 = 5, split_lines : Bool = true) : Array(String)?
+    def self.fetch_url_lines(url : String, redirects_left : Int32 = 10, split_lines : Bool = true) : Array(String)?
       return nil if redirects_left < 0
 
       # urllib's file: handler decides this, not a scheme prefix strip:
@@ -252,18 +240,43 @@ module Krikri
         return split_lines ? body.lines.map(&.strip).reject(&.empty?) : [body]
       end
 
-      response = TLSBackend.get(url)
+      begin
+        response = TLSBackend.get(url)
+      rescue ex : Socket::Error | IO::Error
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'url' failed: Failed lookup url for #{url}: <urlopen error #{urlopen_errno(ex)}>")
+      end
 
       if response.status.redirection? && (location = response.headers["Location"]?)
+        if redirects_left <= 0
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'url' failed: Failed lookup url for #{url}: <urlopen error too many redirects>")
+        end
         resolved = URI.parse(location).absolute? ? location : URI.parse(url).resolve(location).to_s
         return fetch_url_lines(resolved, redirects_left - 1, split_lines)
       end
 
-      return nil unless response.success?
+      unless response.success?
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'url' failed: Received HTTP error for #{url}: HTTP Error #{response.status_code}: #{response.status.description}")
+      end
 
       split_lines ? response.body.lines.map(&.strip).reject(&.empty?) : [response.body]
-    rescue
-      nil
+    end
+
+    # urllib wraps connection failures as `<urlopen error [Errno N] ...>`;
+    # Crystal socket errors carry the errno and message separately.
+    private def self.urlopen_errno(ex : Exception) : String
+      message = ex.message.to_s
+      if ex.is_a?(Socket::Error) && (os_error = ex.os_error)
+        errno = os_error.value
+        # Crystal's connect wrapper says "Error connecting to 'host:port':
+        # <strerror>"; urllib's reason is the bare strerror text.
+        reason = message.split(": ", 2).last
+        "[Errno #{errno}] #{reason}".strip
+      else
+        message
+      end
     end
 
     # ansible-core 2.21's password lookup (`ansible/plugins/lookup/password.py`).
@@ -305,6 +318,10 @@ module Krikri
     # shapes match real (issue #2804).
     SEQUENCE_SHORTCUT = /\A((?:0?x?[0-9a-f]+)-)?(0?x?[0-9a-f]+)(?:\/(0?x?[0-9a-f]+))?(?::(.+))?\z/i
 
+    # Python Decimal's accepted grammar, as a regex over the text (see
+    # sequence_int_field).
+    DECIMAL_GRAMMAR = /\A[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?\z/
+
     # sequence.py's FIELDS: the only option names its key=value form reads.
     SEQUENCE_OPTION_FIELDS = %w[start end stride count format]
 
@@ -315,7 +332,8 @@ module Krikri
     end
 
     # The plugin's option values for one term, after its own config-layer
-    # integer coercion.
+    # integer coercion. (Named SequenceParams, not "Options":
+    # `sequence_options` below returns the raw term-level hash.)
     struct SequenceParams
       getter start : Int64
       getter stride : Int64
@@ -443,18 +461,17 @@ module Krikri
       raise PythonLookupRunner::LookupError.new("The lookup plugin 'sequence' failed: #{ex.message}")
     end
 
-    private def self.sequence_int_option(name : String, value : String?, default : Int64) : Int64
-      return default unless value
-      parsed = sequence_int_option(name, value)
-      # Unreachable: a present value either coerces or raises the config error.
-      parsed || default
-    end
-
     private def self.sequence_int_option(name : String, value : String?) : Int64?
       return nil unless value
       sequence_int_field(value) || raise SequenceSpecError.new(
         "Config '#{name}' for 'sequence' lookup plugin from 'Direct' has an invalid value: " \
         "Invalid value provided for 'integer': #{ThrottleValue.python_repr(value)}")
+    end
+
+    private def self.sequence_int_option(name : String, value : String?, default : Int64) : Int64
+      # Unreachable nil: a present value either coerces or raises the
+      # config error in the overload above, so the fallback never fires.
+      sequence_int_option(name, value) || default
     end
 
     # ensure_type's `integer` branch as the config layer applies it to a
@@ -465,7 +482,7 @@ module Krikri
     private def self.sequence_int_field(value : String) : Int64?
       body = value.strip
       return nil if body.empty?
-      return nil unless body.matches?(/\A[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?\z/)
+      return nil unless body.matches?(DECIMAL_GRAMMAR)
       number = BigDecimal.new(body.delete('_'))
       integral = number.to_big_i
       return nil unless number == BigDecimal.new(integral)
@@ -966,7 +983,8 @@ module Krikri
         io.chmod(0o600)
         io.write((content + "\n").to_slice)
       end
-    rescue
+    rescue ex
+      raise PasswordLookupError.new(ex.message || "Unable to write password file")
     end
 
     private def self.password_salt_size(algorithm : String) : Int32
@@ -995,8 +1013,6 @@ module Krikri
     private def self.password_encrypt(plaintext : String, algorithm : String,
                                       salt : String?, ident : String?) : String
       PluginHelpers::CryptHash.hash(plaintext, algorithm, salt: salt, ident: ident)
-    rescue ex : PasswordLookupError
-      raise ex
     rescue ex
       raise PasswordLookupError.new(ex.message || "Unable to encrypt nor hash")
     end
