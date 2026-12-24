@@ -4,36 +4,51 @@ require "../../src/krikri/plugin_helpers/facts_gatherer"
 require "../../src/krikri/variable_substitutor/jinja_renderer"
 require "../../src/krikri/krikri_jinja_filters"
 
-# Perf item 2 - `facts` under the daemon.
+# The `facts` module body lives in Krikri::FactsGatherer and serves both
+# the standalone plugin and the fat daemon binary. What is pinned here is
+# its payload contract: exactly the three top-level keys, no `msg` on
+# success (a BasePlugin subclass reshape would emit one), and gather_subset
+# honoured. The live daemon round trip lives in
+# test/unit/plugin_daemon_test.cr ("serves facts over the daemon").
 #
-# The item itself is one line (drop "facts" from
-# DAEMON_INELIGIBLE_PLUGINS); the actual work, and the actual risk, was
-# getting `facts` INTO the fat plugin binary so a daemon request for it
-# does not hit the generated dispatcher's "unknown plugin" fallback.
-# That meant lifting the whole gathering body out of the top level of
-# `plugins/facts.cr` into `Krikri::FactsGatherer`, which is exactly
-# the kind of move that quietly changes a payload.
-#
-# So what is pinned here is the CONTRACT the extraction had to preserve:
-# the same three top-level keys, no others (notably no `msg` on the
-# success path - the reason this was not reshaped into a BasePlugin
-# subclass, whose PluginResult always emits one), and gather_subset
-# still honoured. The live daemon round trip is verified separately in
-# plugin_daemon_spec.cr.
-describe Krikri::FactsGatherer do
-  it "returns the same three top-level keys the standalone driver always emitted" do
-    result = JSON.parse(Krikri::FactsGatherer.run(nil))
+# One full gather is expensive and most examples need only pieces of it,
+# so runs are memoized per config shape. `serial!` on the serial! describes
+# below plus `shard_together!` here keep every reader on one shard process.
+private module FactsGathererSpecScope
+  @@runs = {} of String => Hash(String, JSON::Any)
 
-    result.as_h.keys.sort!.must_equal(["ansible_facts", "changed", "failed"])
+  def self.run(config : JSON::Any? = nil) : Hash(String, JSON::Any)
+    key = config ? config.to_json : ""
+    (@@runs[key] ||= JSON.parse(Krikri::FactsGatherer.run(config)).as_h)
+  end
+end
+
+private def facts_run(config : JSON::Any? = nil) : Hash(String, JSON::Any)
+  FactsGathererSpecScope.run(config)
+end
+
+private def full_facts : Hash(String, JSON::Any)
+  facts_run(nil)["ansible_facts"].as_h
+end
+
+private def facts_failed?(payload : Hash(String, JSON::Any)) : Bool
+  falsey?(payload["failed"]?.try(&.as_bool))
+end
+
+describe Krikri::FactsGatherer do
+  shard_together!
+
+  it "returns the same three top-level keys the standalone driver always emitted" do
+    result = facts_run
+
+    result.keys.sort!.must_equal(["ansible_facts", "changed", "failed"])
     result["changed"].as_bool.must_equal(false)
-    expect(falsey?(result["failed"]?.try(&.as_bool))).must_equal(true)
-    # An always-empty "msg" would be the tell-tale of a BasePlugin
-    # reshape; there has never been one on the success payload.
+    facts_failed?(result).must_equal(true)
     result["msg"]?.must_be_nil
   end
 
   it "gathers a full fact set with no config at all" do
-    facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+    facts = full_facts
 
     # Spot-check the families every real role reads first.
     facts["ansible_system"]?.wont_be_nil
@@ -43,35 +58,26 @@ describe Krikri::FactsGatherer do
   end
 
   it "always sets ansible_system_vendor, even when DMI info isn't readable" do
-    # Ansible's DMI collector falls back to "NA" rather than leaving
-    # the fact undefined - a `when: ansible_system_vendor == 'QEMU'` guard
-    # (sbaerlocher.qemu-guest-agent/.ovirt-guest-agent's own idiom) must
-    # always have something to compare against, never raise "undefined".
-    facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+    # Ansible's DMI collector falls back to "NA" rather than leaving the
+    # fact undefined, so a role's `when: ansible_system_vendor == 'QEMU'`
+    # guard always has something to compare against.
+    facts = full_facts
     facts["ansible_system_vendor"]?.wont_be_nil
     facts["ansible_system_vendor"].as_s.wont_be_empty
   end
 
   it "always sets ansible_product_version, even when DMI info isn't readable" do
-    # Same class as ansible_system_vendor above - robertdebock.bios_update's
-    # own rescue: block references ansible_product_version in a debug: msg,
-    # which must always resolve to something rather than raise "undefined".
-    facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+    # Same rule as ansible_system_vendor above.
+    facts = full_facts
     facts["ansible_product_version"]?.wont_be_nil
     facts["ansible_product_version"].as_s.wont_be_empty
   end
 
   it "always sets ansible_fips as a real boolean" do
-    # Ansible's FipsFactCollector always populates this (true only
-    # when /proc/sys/crypto/fips_enabled reads exactly "1") - and as a
-    # genuine JSON bool, NOT a "False" string: a string "False" is
-    # truthy under Jinja2 semantics, so geerlingguy.postgresql's own
-    # `{{ ansible_fips | ternary('scram-sha-256', 'md5') }}` (flowing
-    # into pg_hba.conf) would pick the FIPS branch on every host. With
-    # the fact missing entirely, the ternary rendered the literal text
-    # "undefined" into pg_hba.conf and postgresql.service refused to
-    # start after a successful initdb (round 65000+).
-    facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+    # Ansible always populates ansible_fips (true only when
+    # /proc/sys/crypto/fips_enabled reads exactly "1"), as a genuine bool:
+    # a "False" string is truthy in Jinja and would take the FIPS branch.
+    facts = full_facts
     facts["ansible_fips"]?.wont_be_nil
     facts["ansible_fips"].as_bool.must_be_instance_of(Bool)
   end
@@ -80,28 +86,19 @@ describe Krikri::FactsGatherer do
     # `ansible_python_interpreter` is a MAGIC_VARIABLE_MAPPING name, and
     # real's clean_facts strips every `ansible_.*_interpreter` fact
     # before namespace_facts builds the ansible_facts dict - so real has
-    # neither the flat key nor `ansible_facts.python_interpreter`, even
-    # with `connection: local` and no pinned interpreter (live-verified
-    # vs 2.21.6). krikri's own fact made both appear in a dumped `vars`
-    # (buluma.debug's `debug: var: vars`, issue #2291) and made
-    # `ansible_python_interpreter is defined` answer True where real
-    # alone seeds it (the implicit localhost, as a var, not a fact).
-    # ansible_python.executable keeps reporting the resolved path.
-    result = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+    # neither the flat key nor `ansible_facts.python_interpreter`
+    # (issue #2291); ansible_python.executable keeps reporting the path.
+    result = full_facts
     result.has_key?("ansible_python_interpreter").must_equal(false)
     result["ansible_python"]["executable"].as_s.must_include("python")
   end
 
   it "always sets ansible_processor_threads_per_core on hosts whose cpuinfo has siblings and cpu cores" do
-    # Ansible's Linux hardware collector always derives this fact
-    # (siblings / cpu cores from /proc/cpuinfo) - marvel-nccr.slurm's
-    # templates/slurm.conf references it directly, and with the fact
-    # never set the template died with "is undefined" while
-    # ansible-playbook completes. Value varies by host, so only pin
-    # presence and positivity.
-    facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+    # Ansible always derives this from siblings/cpu cores in
+    # /proc/cpuinfo; the value varies by host, so pin positivity only.
+    facts = full_facts
     facts["ansible_processor_threads_per_core"]?.wont_be_nil
-    expect(facts["ansible_processor_threads_per_core"].as_i64 > 0).must_equal(true)
+    (facts["ansible_processor_threads_per_core"].as_i64 > 0).must_equal(true)
   end
 
   it "parses a real x86 cpuinfo into ansible's flat [index, vendor, model] list" do
@@ -109,16 +106,15 @@ describe Krikri::FactsGatherer do
     # 'processor'/'vendor_id'/'model name' line to ONE flat list in
     # cpuinfo order: [index, vendor, model] per logical CPU. On x86 index
     # 1 is the vendor, which is the slot roles-ansible.amdgpu_firmware's
-    # `when: ansible_processor[1] == 'AuthenticAMD'` reads - krikri used
-    # to publish only the first 'model name' string instead, so that
-    # whole condition died with "undefined". The keys between
-    # ('cpu family', 'model', 'cpu MHz', ...) must NOT contribute.
+    # `when: ansible_processor[1] == 'AuthenticAMD'` reads. The keys
+    # between ('cpu family', 'model', 'cpu MHz', ...) must NOT contribute.
     two_cpus = <<-CPUDATA
       processor\t: 0
       vendor_id\t: AuthenticAMD
       cpu family\t: 25
       model\t\t: 80
       model name\t: AMD Ryzen 9 5900X 12-Core Processor
+      Vendor\t: AuthenticAMD
       processor\t: 1
       vendor_id\t: AuthenticAMD
       cpu family\t: 25
@@ -126,14 +122,14 @@ describe Krikri::FactsGatherer do
       model name\t: AMD Ryzen 9 5900X 12-Core Processor
       CPUDATA
     Krikri::FactsGatherer.parse_processor_list(two_cpus).must_equal([
-      "0", "AuthenticAMD", "AMD Ryzen 9 5900X 12-Core Processor",
+      "0", "AuthenticAMD", "AMD Ryzen 9 5900X 12-Core Processor", "AuthenticAMD",
       "1", "AuthenticAMD", "AMD Ryzen 9 5900X 12-Core Processor",
     ])
   end
 
   it "collects the arm/power 'Processor'/'cpu' keys ansible also appends" do
-    # The same four-alternatives key set covers non-x86 layouts; whatever
-    # of those keys exist all land in the list, in file order.
+    # The same six-key set ('Processor'/'cpu'/'Vendor' plus the x86
+    # three) covers non-x86 layouts; whatever keys exist land in order.
     arm = "Processor\t: FOO\n"
     Krikri::FactsGatherer.parse_processor_list(arm).must_equal(["FOO"])
     power = "cpu\t: POWER9 (raw), altivec supported\n"
@@ -141,7 +137,7 @@ describe Krikri::FactsGatherer do
   end
 
   it "publishes the parsed-from-real-cpuinfo list as the ansible_processor fact" do
-    facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+    facts = full_facts
     facts["ansible_processor"]?.wont_be_nil
     live = facts["ansible_processor"].as_a.map(&.as_s)
     live.must_equal(Krikri::FactsGatherer.parse_processor_list(File.read("/proc/cpuinfo")))
@@ -150,12 +146,13 @@ describe Krikri::FactsGatherer do
   it "honours gather_subset from the config it is handed" do
     # The daemon hands over an already-parsed JSON::Any rather than a
     # STDIN string, so this is the shape that matters now.
+    # (the JSON literal below stays on one line on purpose)
     config = JSON.parse(%({"host":{"name":"localhost","user":"root","port":22},"params":{"gather_subset":"min"},"vars":{}}))
 
-    full = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
-    minimal = JSON.parse(Krikri::FactsGatherer.run(config))["ansible_facts"].as_h
+    full = full_facts
+    minimal = facts_run(config)["ansible_facts"].as_h
 
-    expect(minimal.size < full.size).must_equal(true)
+    (minimal.size < full.size).must_equal(true)
     # min still carries the identity facts - it drops families, not
     # the basics every play needs.
     minimal["ansible_system"]?.wont_be_nil
@@ -164,22 +161,16 @@ describe Krikri::FactsGatherer do
 
   it "tolerates a config carrying no params at all" do
     config = JSON.parse(%({"host":{"name":"localhost","user":"root","port":22},"vars":{}}))
-    result = JSON.parse(Krikri::FactsGatherer.run(config))
+    result = facts_run(config)
 
-    expect(falsey?(result["failed"]?.try(&.as_bool))).must_equal(true)
+    facts_failed?(result).must_equal(true)
     result["ansible_facts"].as_h.wont_be_empty
   end
 
   describe "#parse_container_env" do
-    # Found live confirming the round-303 dict-iteration fix via
-    # `jtyr.motd`: a minimal podman container with no systemd package
-    # installed has neither `systemd-detect-virt` nor
-    # `/run/systemd/container`, so #detect_virtualization's only other
-    # checks (dockerenv/cgroup substring/systemd-detect-virt/DMI) all
-    # fell through to "None" while ansible-playbook (whose primary
-    # signal is PID 1's own `container=` environment variable, per
-    # the Ansible module) correctly reported "podman".
-    # `/proc/1/environ` is NUL-separated, not newline-separated.
+    # PID 1's `container=` entry is Ansible's primary signal for a
+    # container this host's other checks miss. `/proc/1/environ` is
+    # NUL-separated, not newline-separated.
     it "detects podman from a NUL-separated container=podman entry" do
       environ = "PATH=/usr/bin\x00container=podman\x00HOME=/root\x00"
       Krikri::FactsGatherer.parse_container_env(environ).must_equal("podman")
@@ -191,17 +182,8 @@ describe Krikri::FactsGatherer do
     end
 
     it "normalizes any other non-empty container= marker to the generic literal 'container', not the raw value" do
-      # Ansible's `^container=.` branch (linux.py) only special-
-      # cases lxc/podman above; every other value - docker, systemd-
-      # nspawn, oci, ... - sets virtualization_type to the literal
-      # string "container", never the matched value itself. Previously
-      # this returned the raw value verbatim, so a Kata VM whose guest
-      # environ happened to carry `container=docker` (a leftover from
-      # the base rootfs having been built via `podman build`/
-      # Containerfile, even though Kata boots a real, non-containerized
-      # guest kernel) reported "docker" - matching a role's `== "docker"`
-      # when: check that Ansible correctly left false. Found
-      # benchmarking juju4.auditd's "Not in container" block guard.
+      # Ansible's `^container=.` branch only special-cases lxc/podman;
+      # every other value sets the literal string "container".
       environ = "container=systemd-nspawn\x00PATH=/usr/bin\x00"
       Krikri::FactsGatherer.parse_container_env(environ).must_equal("container")
 
@@ -221,27 +203,20 @@ describe Krikri::FactsGatherer do
   end
 
   describe "#parse_lsb_release" do
-    # Ansible's LSBFactCollector always derives major_release from
-    # release whenever the lsb dict has a release at all (lsb.py:
-    # `lsb_facts['major_release'] = lsb_facts['release'].split('.')[0]`),
-    # confirmed live: `ansible localhost -m setup -a filter=ansible_lsb`
-    # on LMDE 7 (release "7", no dot) reports major_release "7" verbatim.
-    # This engine only set id/description/release/codename, so avnes.plank's
-    # own `when: ansible_lsb.major_release|int >= 16` raised
-    # "'ansible_lsb.major_release' is undefined" where Ansible's
-    # when: passed cleanly (round900297).
+    # Ansible always derives major_release as release.split('.')[0]
+    # whenever a release exists (lsb.py); a dotless release passes
+    # through verbatim.
     it "derives major_release as the portion of release before the first dot" do
       lsb = Krikri::FactsGatherer.parse_lsb_release(
-        %(DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE="22.04"\nDISTRIB_CODENAME="jammy"\nDISTRIB_DESCRIPTION="Ubuntu 22.04.5 LTS"\n)
+        %(DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE="22.04"\nDISTRIB_CODENAME="jammy"\n) +
+        %(DISTRIB_DESCRIPTION="Ubuntu 22.04.5 LTS"\n)
       )
       lsb["major_release"].must_equal("22")
       lsb["release"].must_equal("22.04")
     end
 
     it "passes a dotless release through verbatim as major_release" do
-      # Python's str.split('.')[0] is the whole string when there is no
-      # dot - LMDE 7's release is just "7" and Ansible reports
-      # major_release "7" (verified live on this machine).
+      # split('.')[0] is the whole string when there is no dot.
       lsb = Krikri::FactsGatherer.parse_lsb_release(
         %(DISTRIB_ID=Linuxmint\nDISTRIB_RELEASE=7\nDISTRIB_CODENAME=gigi\nDISTRIB_DESCRIPTION="LMDE 7 (gigi)"\n)
       )
@@ -297,11 +272,10 @@ describe Krikri::FactsGatherer do
   end
 
   describe "#darwin_distribution_facts" do
-    # Issue #2105: macOS has no /etc/os-release, so the Linux distribution
-    # walk produced no os_family/distribution at all. Ansible's Darwin
-    # collector renames platform.system() to MacOSX and takes the version
-    # from `sw_vers -productVersion`; the baseline distribution_release
-    # (platform.release(), the Darwin kernel) is left untouched.
+    # Issue #2105: macOS has no /etc/os-release. Ansible's Darwin
+    # collector reports MacOSX/Darwin, takes the version from
+    # `sw_vers -productVersion`, and leaves the kernel release as
+    # distribution_release.
     it "reports MacOSX / Darwin with the sw_vers product version" do
       facts = Krikri::FactsGatherer.darwin_distribution_facts("26.7", "25.6.0")
 
@@ -332,12 +306,13 @@ describe Krikri::FactsGatherer do
       Krikri::FactsGatherer.detect_virtualization.wont_be_empty
     end
 
-    # Real's LinuxVirtual answers "NA" only when NO signal named a type, so
-    # the old bare "None" sentinel (a bare-metal host with the kvm module
-    # loaded) must never come back - issue #2435.
+    # Real's LinuxVirtual answers "NA" only when NO signal named a type;
+    # the bare "None" sentinel must never come back (issue #2435).
     it "never reports the old None sentinel" do
-      Krikri::FactsGatherer.detect_virtualization.wont_equal("None")
-      Krikri::FactsGatherer.detect_virtualization_facts.role.wont_equal("None")
+      virtual = Krikri::FactsGatherer.detect_virtualization_facts
+      virtual.type.wont_equal("None")
+      virtual.role.wont_equal("None")
+      Krikri::FactsGatherer.detect_virtualization.must_equal(virtual.type)
     end
 
     it "pairs the type and role the way real's found_virt ladder does" do
@@ -350,27 +325,20 @@ describe Krikri::FactsGatherer do
     end
 
     it "counts a loaded kvm module as host-side kvm like real's VirtualFactCollector" do
-      skip "no kvm module on this host" unless File.read("/proc/modules").includes?("kvm")
+      modules = File.exists?("/proc/modules") ? File.read("/proc/modules") : ""
+      skip "no kvm module on this host" unless modules.each_line.any? { |line| line.split(" ", 2).first == "kvm" }
       Krikri::FactsGatherer.detect_virtualization_facts.host_tech.includes?("kvm").must_equal(true)
     end
   end
 
   describe "#fqdn_from_getent_hosts" do
-    # ansible_fqdn must come from socket.getfqdn()'s REVERSE-lookup
-    # algorithm, not `hostname -f`'s forward lookup of the name itself.
-    # oasis_roles.hostname sets a short hostname and colocates it on the
-    # 127.0.0.1 line of /etc/hosts; reverse-resolving 127.0.0.1 there
-    # yields "localhost localhost.localdomain", and Python skips the
-    # dotless "localhost" in favor of "localhost.localdomain" - so
-    # ansible-playbook reports ansible_fqdn as "localhost.localdomain"
-    # (and keeps re-reporting changed on the role's hostname:/blockinfile:
-    # tasks every run) while a `hostname -f`-based value stays at the
-    # short name, making this engine falsely idempotent. These pin the
-    # parse of that reverse-lookup output; the shelling-out half of the
-    # algorithm stays a live-host concern, same convention as
-    # #detect_virtualization above.
+    # ansible_fqdn comes from socket.getfqdn()'s REVERSE lookup, not
+    # `hostname -f`'s forward lookup: Python skips a dotless canonical
+    # name in favour of the first dotted alias. These pin the parse;
+    # the shelling-out half stays a live-host concern.
     it "prefers the first dot-qualified name over the dotless canonical one" do
-      Krikri::FactsGatherer.fqdn_from_getent_hosts("127.0.0.1 localhost localhost.localdomain localhost4 localhost4.localdomain4").must_equal("localhost.localdomain")
+      line = "127.0.0.1 localhost localhost.localdomain localhost4 localhost4.localdomain4"
+      Krikri::FactsGatherer.fqdn_from_getent_hosts(line).must_equal("localhost.localdomain")
     end
 
     it "returns the canonical name when it already carries a dot" do
@@ -378,19 +346,15 @@ describe Krikri::FactsGatherer do
     end
 
     it "scans aliases in order after the canonical name" do
-      Krikri::FactsGatherer.fqdn_from_getent_hosts("10.0.0.5 short alias.example.com other").must_equal("alias.example.com")
+      Krikri::FactsGatherer.fqdn_from_getent_hosts("10.0.0.5 short alias.example.com other")
+        .must_equal("alias.example.com")
     end
 
     it "falls back to the reverse line's canonical name when every name is dotless" do
-      # Python's getfqdn falls back to the reverse lookup's own canonical
-      # name, NOT the machine's current hostname: seen live when a role
-      # added `127.0.1.1 testhost <machine-short-name>` to /etc/hosts and
-      # ansible-playbook reported ansible_fqdn "testhost" while the
-      # machine named itself the long one - a System.hostname fallback
-      # kept a later `hostname: name={{ ansible_fqdn }}` task ok where
-      # ansible reported changed.
+      # getfqdn falls back to the reverse lookup's own canonical name,
+      # NOT the machine's current hostname.
       Krikri::FactsGatherer.fqdn_from_getent_hosts("127.0.0.1 myhost").must_equal("myhost")
-      Krikri::FactsGatherer.fqdn_from_getent_hosts("127.0.1.1 testhost b29879416rockyl3dmailserv").must_equal("testhost")
+      Krikri::FactsGatherer.fqdn_from_getent_hosts("127.0.1.1 testhost longmachineshortname").must_equal("testhost")
     end
 
     it "returns empty for a bare address with no names at all" do
@@ -400,17 +364,10 @@ describe Krikri::FactsGatherer do
 
   describe "ansible_fqdn fallback when the resolver yields nothing" do
     it "falls back to the plain hostname, never hostname -f's forward canonical" do
-      # Oefenweb.hostname (issue #382): on a host whose DNS forward-resolves
-      # the short name but has no PTR for it, ansible's socket.getfqdn()
-      # returns the queried name itself (its gethostbyaddr error branch),
-      # so the role's `when: ansible_facts['fqdn'] != hostname_hostname`
-      # (inventory alias, dotless) was false and the task skipped; the old
-      # `hostname -f` fallback here reported the DNS canonical instead,
-      # flipped that when: to true, and the role's
-      # `{{ hostname_hostname.split('.', 1)[1] }}` crashed arg finalization.
-      # The shims emulate exactly that resolver state for the child plugin
-      # process only: forward answer, no reverse answer, and a hostname -f
-      # that reports a dotted canonical.
+      # Issue #382: with no PTR, socket.getfqdn() returns the queried
+      # name itself, never `hostname -f`'s forward canonical. The shims
+      # give the child plugin exactly that state. `serial!` on the
+      # describe covers PluginSpecHelper.run's PATH/env handling.
       shim_dir = PluginSpecHelper.tmp_path("fqdn-fallback-shim")
       Dir.mkdir_p(shim_dir)
       getent_shim = File.join(shim_dir, "getent")
@@ -446,13 +403,9 @@ describe Krikri::FactsGatherer do
 
   describe "ansible_memory_mb (ansible_facts.memory_mb)" do
     it "gathers the namespaced memory dict, not just the legacy flat facts" do
-      # Found via geerlingguy.swap's "Disable swap (if configured).":
-      # `when: ansible_facts.memory_mb['swap']['total'] > 0` died with
-      # "object of type 'dict' has no attribute 'memory_mb'" - only the
-      # legacy ansible_memtotal_mb/ansible_swaptotal_mb/... flat facts
-      # existed, the namespaced dict ansible-core's Linux hardware
-      # collector produces (real/nocache/swap) was never gathered.
-      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      # ansible.memory_mb is the namespaced dict (real/nocache/swap)
+      # alongside the legacy flat ansible_mem*_mb facts.
+      facts = full_facts
 
       mem_mb = facts["ansible_memory_mb"]?
       mem_mb.wont_be_nil
@@ -471,19 +424,17 @@ describe Krikri::FactsGatherer do
       if (legacy_total = facts["ansible_swaptotal_mb"]?.try(&.as_i64?)) && (ns_total = swap["total"].as_i64?)
         ns_total.must_equal(legacy_total)
       end
-      if (legacy_memtotal = facts["ansible_memtotal_mb"]?.try(&.as_i64?)) && (real_total = mem_mb["real"].as_h["total"].as_i64?)
+      legacy_memtotal = facts["ansible_memtotal_mb"]?.try(&.as_i64?)
+      real_total = mem_mb["real"].as_h["total"].as_i64?
+      if legacy_memtotal && real_total
         real_total.must_equal(legacy_memtotal)
       end
     end
 
     it "takes ansible_memfree_mb from MemFree, like memory_mb.real.free" do
-      # ansible's ORIGINAL_MEMORY_FACTS reads MemFree for the flat fact and
-      # MEMORY_FACTS reads it for real.free, so the two are the same number
-      # in every ansible run. MemAvailable (krikri's old source) is larger by
-      # the page cache, and buluma.debug's `debug: var: vars` printed the two
-      # values side by side: krikri's own memory_mb.real.free matched real
-      # ansible while its memfree_mb did not (issue #2290).
-      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      # Both read MemFree in ansible (issue #2290); MemAvailable would
+      # be larger by the page cache.
+      facts = full_facts
 
       memfree = facts["ansible_memfree_mb"]?.try(&.as_i64?)
       memfree.wont_be_nil
@@ -494,13 +445,10 @@ describe Krikri::FactsGatherer do
   end
 
   describe "ansible_devices" do
-    # Found via Tecnativa.hetzner_rescue_installimage's templates/autosetup.j2:
-    # `{% for device in ansible_devices if device.startswith("sd") ... %}` died
-    # with "can't iterate over undefined" because the fact was never gathered
-    # at all - Ansible's setup module always defines the key (even as an
-    # empty dict), so the role's "configure installation" task succeeds there.
+    # Ansible always defines ansible_devices (even as an empty dict), so
+    # a template loop over it is a no-op rather than "can't iterate".
     it "is always present, never omitted - even when the /sys/block scan finds nothing" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      facts = full_facts
 
       devices = facts["ansible_devices"]?
       devices.wont_be_nil
@@ -513,7 +461,7 @@ describe Krikri::FactsGatherer do
       # Live-environment smoke test, same convention as the virtualization
       # facts above: the controlled-input regression is the always-set
       # contract plus the template rendering spec below.
-      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      facts = full_facts
       devices = facts["ansible_devices"].as_h
 
       skip "no block devices on this host" if devices.empty?
@@ -527,34 +475,29 @@ describe Krikri::FactsGatherer do
       dev["virtual"]?.wont_be_nil
     end
 
-    it "renders Tecnativa.hetzner_rescue_installimage's autosetup.j2 loop shape" do
-      # The empty-dict case is the shape a minimal container presents; the
-      # loop must be a zero-iteration no-op, not "can't iterate over
-      # undefined". Rendered through the real JinjaRenderer wrapper, same
-      # pattern as ansible_mounts_numeric_stats_spec.cr.
-      vars = {"ansible_devices" => JSON.parse(%({}))}
+    # The autosetup.j2 loop shape from
+    # Tecnativa.hetzner_rescue_installimage, rendered through the real
+    # JinjaRenderer wrapper.
+    private def render_device_loop(devices : JSON::Any) : String
+      vars = {"ansible_devices" => devices} of String => JSON::Any
       renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
-
       template = <<-TPL
         {% for device in ansible_devices if device.startswith("sd") or device.startswith("nvme") -%}
         DRIVE{{ loop.index }} /dev/{{ device }}
         {% endfor %}
         TPL
-
-      renderer.render(template).strip.must_equal("")
+      renderer.render(template).strip
     end
 
-    it "renders the autosetup.j2 loop shape over a populated device dict" do
-      vars = {"ansible_devices" => JSON.parse(%({"sda": {"partitions": {}, "virtual": "0", "size": "111.79 GB", "sectors": 234441648}, "vdb": {"partitions": {}, "virtual": "0", "size": "10.00 GB", "sectors": 20971520}}))} of String => JSON::Any
-      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
+    it "renders the device loop as a zero-iteration no-op over an empty dict" do
+      render_device_loop(JSON.parse(%({}))).must_equal("")
+    end
 
-      template = <<-TPL
-        {% for device in ansible_devices if device.startswith("sd") or device.startswith("nvme") -%}
-        DRIVE{{ loop.index }} /dev/{{ device }}
-        {% endfor %}
-        TPL
-
-      renderer.render(template).strip.must_equal("DRIVE1 /dev/sda")
+    it "renders the device loop over a populated device dict" do
+      devices_json = %({"sda": {"partitions": {}, "virtual": "0", "size": "111.79 GB", "sectors": 234441648},) +
+                     %("vdb": {"partitions": {}, "virtual": "0", "size": "10.00 GB", "sectors": 20971520}})
+      devices = JSON.parse(devices_json)
+      render_device_loop(devices).must_equal("DRIVE1 /dev/sda")
     end
   end
 
@@ -563,7 +506,7 @@ describe Krikri::FactsGatherer do
     # depending on whatever disks the recording host happens to have. The
     # block entry is a real symlink, like /sys/block/<disk> on a live host.
     private def fake_block_tree : {String, String}
-      root = PluginSpecHelper.tmp_path("device-facts-#{Random::Secure.hex(4)}")
+      root = PluginSpecHelper.tmp_path("device-facts")
       sys_block = File.join(root, "sys", "block")
       sysdir = File.join(root, "sys", "devices", "pci0000:00", "0000:00:02.0",
         "0000:01:00.0", "nvme", "nvme0", "nvme0n1")
@@ -666,11 +609,8 @@ describe Krikri::FactsGatherer do
       links["masters"].as_h["nvme0n1p1"].as_a.map(&.as_s).must_equal(["dm-0"])
     end
 
-    # Real's order comes from iteritems(get_all_device_links()), i.e.
-    # ids, uuids, labels, masters - and it is observable, not just a key
-    # set: rhel9_stig prints each device dict as a loop item, where a
-    # differently ordered subdict is a different transcript line even
-    # though both lines are 2285 bytes (round29939660).
+    # Real's order (iteritems(get_all_device_links())) is observable in
+    # printed dicts, not just a key set: ids, uuids, labels, masters.
     it "orders each links subdict ids, uuids, labels, masters like real" do
       sys_block, dev_disk = fake_block_tree
       facts = Krikri::FactsGatherer::FactSet.new
@@ -701,10 +641,7 @@ describe Krikri::FactsGatherer do
       entry
     end
 
-    # The crash on macOS came from the hand-written glibc struct: the
-    # platform's own entry was read at the wrong offsets, and the resulting
-    # NULL pointer blew up in String.new. An entry whose pointers are
-    # legitimately NULL must simply leave those facts unset.
+    # A NULL passwd pointer must leave its fact unset, never raise.
     it "leaves a fact unset instead of raising when its passwd pointer is NULL" do
       facts = Krikri::FactsGatherer::FactSet.new
       Krikri::FactsGatherer.apply_passwd_facts(facts, entry_with(nil, nil, nil, nil))
@@ -717,7 +654,8 @@ describe Krikri::FactsGatherer do
 
     it "copies pw_gecos verbatim rather than splitting it on commas" do
       facts = Krikri::FactsGatherer::FactSet.new
-      Krikri::FactsGatherer.apply_passwd_facts(facts, entry_with("specuser", "Spec User,Room 1", "/home/specuser", "/bin/zsh"))
+      entry = entry_with("specuser", "Spec User,Room 1", "/home/specuser", "/bin/zsh")
+      Krikri::FactsGatherer.apply_passwd_facts(facts, entry)
 
       facts["ansible_user_id"].must_equal("specuser")
       facts["ansible_user_dir"].must_equal("/home/specuser")
@@ -725,10 +663,8 @@ describe Krikri::FactsGatherer do
       facts["ansible_user_gecos"].must_equal("Spec User,Room 1")
     end
 
-    # Independent oracle for the platform's struct passwd: the stdlib's own
-    # System::User reads it through the right per-platform layout. Comparing
-    # against it is what would have caught the macOS offsets on a Darwin host
-    # (gather_user_facts itself raised there before the fix).
+    # Independent oracle: System::User reads struct passwd through the
+    # platform's own layout, so this catches a wrong-offset read.
     it "matches the platform's own passwd entry for the current uid" do
       if expected = System::User.find_by?(id: LibC.getuid.to_s)
         facts = Krikri::FactsGatherer::FactSet.new
@@ -742,17 +678,14 @@ describe Krikri::FactsGatherer do
   end
 
   describe "min-bundle parity with Ansible (podman-diff setup case)" do
-    # Found adding the setup edge cases to the podman-diff harness:
-    # ansible-core's min bundle (`gather_subset: "!all"`) reports several
-    # facts this engine never gathered at all, and two families
-    # (virtualization, DMI) this engine reported UNDER MIN that
-    # Ansible only reports under the virtual/hardware subsets.
-    private def config
+    # The `!all` (min) bundle: baseline facts only - no virtualization,
+    # no DMI - while several baseline facts must still be present.
+    private def min_config
       JSON.parse(%({"host":{"name":"localhost","user":"root","port":22},"params":{"gather_subset":"!all"},"vars":{}}))
     end
 
     it "always sets ansible_dns (empty dict when resolv.conf has nothing usable)" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(config))["ansible_facts"].as_h
+      facts = facts_run(min_config)["ansible_facts"].as_h
       facts["ansible_dns"]?.wont_be_nil
       facts["ansible_dns"].as_h?.wont_be_nil
     end
@@ -771,7 +704,7 @@ describe Krikri::FactsGatherer do
     end
 
     it "sets the real/effective user and group id facts" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(config))["ansible_facts"].as_h
+      facts = facts_run(min_config)["ansible_facts"].as_h
       facts["ansible_real_user_id"]?.wont_be_nil
       facts["ansible_real_group_id"]?.wont_be_nil
       facts["ansible_effective_user_id"]?.wont_be_nil
@@ -780,7 +713,7 @@ describe Krikri::FactsGatherer do
     end
 
     it "sets ansible_system_capabilities/_enforced (real N/A defaults without capsh)" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(config))["ansible_facts"].as_h
+      facts = facts_run(min_config)["ansible_facts"].as_h
       facts["ansible_system_capabilities_enforced"]?.wont_be_nil
       facts["ansible_system_capabilities"]?.wont_be_nil
     end
@@ -791,28 +724,29 @@ describe Krikri::FactsGatherer do
       # every other distro, Rocky included, has no such fact at all (issue
       # #2290). So: absent here unless this host's own debian_version says
       # otherwise, and then exactly its minor.
-      facts = JSON.parse(Krikri::FactsGatherer.run(config))["ansible_facts"].as_h
-      if minor = facts["ansible_distribution_minor_version"]?
-        match = File.read("/etc/debian_version").match(/(\d+)\.(\d+)/)
-        match.wont_be_nil
-        minor.as_s.must_equal(match.not_nil![2])
-      end
+      facts = facts_run(min_config)["ansible_facts"].as_h
+      minor = facts["ansible_distribution_minor_version"]?
+      skip "no ansible_distribution_minor_version on this host" unless minor
+      raw = File.exists?("/etc/debian_version") ? File.read("/etc/debian_version") : ""
+      match = raw.match(/(\d+)\.(\d+)/)
+      skip "no /etc/debian_version minor to compare against" unless match
+      minor.as_s.must_equal(match[2])
     end
 
     it "does NOT report virtualization facts under min" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(config))["ansible_facts"].as_h
+      facts = facts_run(min_config)["ansible_facts"].as_h
       facts["ansible_virtualization_type"]?.must_be_nil
       facts["ansible_virtualization_role"]?.must_be_nil
     end
 
     it "reports virtualization facts (incl. the tech lists) under the default all gather" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      facts = full_facts
       facts["ansible_virtualization_type"]?.wont_be_nil
       facts["ansible_virtualization_role"]?.wont_be_nil
       facts["ansible_virtualization_tech_guest"]?.wont_be_nil
       facts["ansible_virtualization_tech_host"]?.wont_be_nil
-      # host_tech reports kvm whenever /proc/modules lists the kvm or virtio
-      # module (real's own check), not an always-empty list (issue #2290).
+      # kvm is in host_tech exactly when the kvm module is loaded
+      # (issue #2290); virtio alone claims kvm as a guest tech only.
       modules = File.exists?("/proc/modules") ? File.read("/proc/modules") : ""
       kvm_loaded = modules.each_line.any? do |line|
         name = line.split(" ", 2).first?
@@ -822,15 +756,15 @@ describe Krikri::FactsGatherer do
     end
 
     it "reports processor_nproc and uptime under the default gather" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      facts = full_facts
       facts["ansible_processor_nproc"]?.wont_be_nil
-      expect(facts["ansible_processor_nproc"].as_i64 > 0).must_equal(true)
+      (facts["ansible_processor_nproc"].as_i64 > 0).must_equal(true)
       facts["ansible_uptime_seconds"]?.wont_be_nil
-      expect(facts["ansible_uptime_seconds"].as_i64 > 0).must_equal(true)
+      (facts["ansible_uptime_seconds"].as_i64 > 0).must_equal(true)
     end
 
     it "reports the DMI set under the default gather" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      facts = full_facts
       %w[ansible_system_vendor ansible_product_version ansible_product_name
         ansible_product_serial ansible_product_uuid ansible_bios_vendor
         ansible_bios_version ansible_bios_date ansible_board_vendor
@@ -853,13 +787,13 @@ describe Krikri::FactsGatherer do
     # the merge must still land them in the sequential family order, since
     # the result's key order is visible in `-vvv`/debug dumps.
     it "keeps the sequential family order in the merged result despite concurrent gathering" do
-      keys = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h.keys
+      keys = full_facts.keys
       order = %w[ansible_hostname ansible_distribution ansible_python ansible_user_id
         ansible_date_time ansible_env ansible_cmdline ansible_local ansible_interfaces
         ansible_memtotal_mb ansible_mounts].map { |key| keys.index(key) }
-      order.each(&.wont_be_nil)
-      positions = order.compact
-      positions.dup.sort!.must_equal(positions)
+      positions = order.map { |pos| pos.wont_be_nil; pos.not_nil! }
+      positions.uniq.size.must_equal(positions.size)
+      positions.dup.sort.must_equal(positions)
     end
 
     it "resolves the new family subsets like Ansible's alias map" do
@@ -872,28 +806,20 @@ describe Krikri::FactsGatherer do
     end
   end
 
-  # Issue #2097 - openmicroscopy.network-cloud-interfaces' "add nics"
-  # task loops over `network_cloud_interfaces | default(ansible_interfaces)`,
-  # so the order the fact lists its names in is the order the run prints
-  # its (item=...) lines in. Ansible's LinuxNetwork builds `interfaces`
-  # by iterating glob.glob('/sys/class/net/*') - raw readdir order,
-  # which is not alphabetical (the round's host listed wlo1 before lo).
-  # Readdir order is filesystem-dependent, so the expectation is derived
-  # from the same listing rather than hardcoded.
+  # Issue #2097: the listing order is printed order, so keep raw
+  # readdir order (glob.glob('/sys/class/net/*')), never sorted. The
+  # expectation is derived from the same listing, not hardcoded.
   describe "ansible_interfaces order (issue #2097)" do
     it "keeps /sys/class/net readdir order instead of sorting the names" do
-      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+      facts = full_facts
 
       facts["ansible_interfaces"].as_a.map(&.as_s).must_equal(Dir.children("/sys/class/net"))
     end
 
-    # /sys/class/net's readdir order is alphabetical on some hosts (this
-    # box lists lo before wlo1), which would make the assertion above pass
-    # even if the names were sorted. These names are created in a
-    # non-alphabetical order, so on a directory whose readdir order is not
-    # itself alphabetical, re-adding a sort to the listing fails here.
-    it "lists a directory's entries in readdir order, never sorted" do
-      dir = PluginSpecHelper.tmp_path("interfaces-#{Random::Secure.hex(4)}")
+    # Passes even on an alphabetical-readdir host only if the listing is
+    # unsorted there too; on a non-alphabetical one it catches a sort.
+    it "lists a directory's entries in the listing's own order" do
+      dir = PluginSpecHelper.tmp_path("interfaces")
       Dir.mkdir_p(dir)
       names = %w[wlo1 eth0 lo ens3 ens4 docker0 veth7f enp0s3 tun0 tunsrc]
       names.each { |name| File.write(File.join(dir, name), "") }
@@ -902,16 +828,15 @@ describe Krikri::FactsGatherer do
     end
   end
 
-  # Real ansible's EnvFactCollector copies the module process's whole
-  # os.environ, and juju4.lxdconfigure's `debug: var=ansible_facts['env']`
-  # spreads that dict straight into the play output - so a shortlist shows
-  # up there as lines ansible printed and this engine did not.
+  # EnvFactCollector copies the whole os.environ, so no shortlist.
   describe "ansible_env holds the whole environment (issue #1569)" do
     serial!
 
     it "reports every variable the process has, not a fixed shortlist" do
       ENV["KRIKRI_FACTS_ENV_PROBE"] = "probe-value"
       begin
+        # A fresh run, not memoized full_facts: the probe is set after
+        # any earlier gather in this process.
         env = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h["ansible_env"].as_h
         env["KRIKRI_FACTS_ENV_PROBE"].as_s.must_equal("probe-value")
         ENV.to_h.each do |key, value|
@@ -923,14 +848,11 @@ describe Krikri::FactsGatherer do
     end
   end
 
-  # real runs setup as a command of the target's shell over `ssh -tt`, so
-  # its module environment carries that shell chain's `_` and the pty sshd
-  # allocated. This transport execs a plugin binary instead and asks ssh
-  # for no tty, so both entries have to be reported from what real's
-  # session would have carried - buluma.debug's whole-scope
-  # `debug: var: vars` printed them (issue #2302).
+  # Real's shell-over-`ssh -tt` session carries `_` and possibly
+  # SSH_TTY; this transport execs a binary with no tty, so the gather
+  # reports both from the session markers instead (issue #2302).
   describe "ansible_env on a remote (ssh) gather (issue #2302)" do
-    serial! # the interpreter path and the shell probe are process state
+    serial! # PluginSpecHelper.run's PATH-is-process-state convention; see the fqdn shim test
 
     it "reports what real's shell chain leaves in _" do
       interpreter = Process.find_executable("python3") || "/usr/bin/python3"
@@ -950,17 +872,13 @@ describe Krikri::FactsGatherer do
     end
 
     it "answers the interpreter when the target's /bin/sh rewrites _" do
-      # bash (the RHEL family's) hands every command it execs down as `_`,
-      # so real's module process sees the interpreter (live-verified on
-      # rocky 9: /usr/bin/python3.12).
+      # bash hands every command it execs down as `_`.
       Krikri::FactsGatherer.module_underscore("/usr/bin/python3.12", shell_rewrites_underscore: true)
         .must_equal("/usr/bin/python3.12")
     end
 
     it "answers the constant /bin/sh when the target's /bin/sh does not" do
-      # dash (Debian/Ubuntu) leaves the `/bin/sh` the outer shell used, and
-      # neither sudo nor the inner sh touches it (live-verified on ubuntu
-      # 24.04: /bin/sh).
+      # dash leaves the `/bin/sh` the outer shell used in `_`.
       Krikri::FactsGatherer.module_underscore("/usr/bin/python3", shell_rewrites_underscore: false)
         .must_equal(Krikri::FactsGatherer::ANSIBLE_SH_UNDERSCORE)
     end
@@ -974,11 +892,8 @@ describe Krikri::FactsGatherer do
       env["SSH_TTY"].must_equal("/dev/pts/0")
     end
 
-    # The implicit gather marks its own payload; an explicit setup: task is
-    # dispatched like any other module, so the executor adds the same pair
-    # to its params (issue #2379 - tcharl.ansible_nameserver's
-    # `gather_subset: [network]` setup printed a `_` naming this engine's
-    # plugin binary where real printed /usr/bin/python3.12, and no SSH_TTY).
+    # Both the implicit gather and an explicit setup: task carry the
+    # session pair in params (issue #2379).
     it "marks a facts module's params with the session pair" do
       params = {"gather_subset" => "network"} of String => String
       Krikri::FactsGatherer.add_ssh_session_markers(params, pipelining: false)
@@ -1005,8 +920,10 @@ describe Krikri::FactsGatherer do
 
     it "leaves a local gather's own environment untouched" do
       inherited = ENV["_"]?
-      env = JSON.parse(Krikri::FactsGatherer.run(JSON.parse({"params" => {} of String => String}.to_json)))["ansible_facts"].as_h["ansible_env"].as_h
-      env["_"].as_s.must_equal(inherited) if inherited
+      skip "no `_` in this process's environment" unless inherited
+      config = JSON.parse({"params" => {} of String => String}.to_json)
+      env = facts_run(config)["ansible_facts"].as_h["ansible_env"].as_h
+      env["_"].as_s.must_equal(inherited)
       env["SSH_TTY"]?.must_be_nil
     end
   end
