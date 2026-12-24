@@ -87,6 +87,10 @@ module Krikri
     # `attributes` is null unless `attributes:` was given.
     private SUCCESS_KEY_ORDER = %w[changed user msg password_changed attributes failed]
 
+    # The auth plugins `salt:` applies to: validate_salt rejects any other
+    # plugin, and salted_auth_hash only hashes these two.
+    private SALT_PLUGINS = %w[caching_sha2_password sha256_password]
+
     # What Ansible reports for whether the account's password was (re)set -
     # tracked through the run and attached to the result in #with_shape.
     @password_changed : JSON::Any? = JSON::Any.new(false)
@@ -115,7 +119,7 @@ module Krikri
     @server_version : String? = nil
     @server_implementation_checked : Bool = false
 
-    def execute : PluginResult
+    def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       # Ansible's `name:` param has NO `user:` alias (verified against the
       # installed ansible.mysql 5.2.0 module source, which
       # community.mysql's plugin_routing redirects to: Ansible rejects
@@ -188,6 +192,21 @@ module Krikri
       add_connection_warnings(PluginHelpers::MysqlConnection.connect_failed_result(@params, @vars, ex))
     rescue ex : MySql::Connection::PacketError
       add_connection_warnings(PluginHelpers::DbErrors.query_failed(ex, "MySQL"))
+    rescue ex : DB::ConnectionLost
+      # The socket dropped mid-session (a server restart, a killed
+      # connection, a network loss). The driver leaves its own message
+      # empty and keeps the server's text, or the IO error, as the cause;
+      # without this clause the engine's generic crash handler reports it
+      # with a backtrace instead of a module failure.
+      detail = ex.cause.try(&.message) || "lost connection to the MySQL server"
+      add_connection_warnings(PluginResult.new(changed: false, failed: true, msg: "MySQL error: #{detail}"))
+    rescue DB::PoolRetryAttemptsExceeded
+      # The driver's pool reruns a statement on a fresh connection when the
+      # socket drops (ConnectionLost), and raises this once those attempts
+      # fail - so a lost connection normally arrives here, not as
+      # ConnectionLost. It keeps no cause to quote.
+      add_connection_warnings(PluginResult.new(changed: false, failed: true,
+        msg: "MySQL error: lost connection to the MySQL server and could not reconnect"))
     end
 
     # mysql_connect's connector warn is recorded first, then the MariaDB
@@ -403,7 +422,7 @@ module Krikri
       if salt.size != 20
         return PluginResult.new(changed: false, failed: true, msg: "salt must be 20 characters long")
       end
-      unless ["caching_sha2_password", "sha256_password"].includes?(@params["plugin"]?)
+      unless SALT_PLUGINS.includes?(@params["plugin"]?)
         return PluginResult.new(changed: false, failed: true, msg: "salt requires caching_sha2_password or sha256_password plugin")
       end
       nil
@@ -571,76 +590,101 @@ module Krikri
       end
     end
 
+    # The single-host password branch (create_or_update_account's `password:`
+    # case). The change is decided and issued by #update_password_for, which
+    # host_all shares; this wrapper only keeps the single-host return shape.
+    # Check mode returns its own PluginResult, so ensure_present skips the
+    # privilege step there, as it always has.
     private def plugin_or_password_update(
       db : DB::Database, name : String, host : String, password : String, check_mode : Bool,
     ) : {PluginResult?, Bool, Bool, String?}
-      # Compute-then-compare idempotency: real hashes the password
-      # server-side (SELECT CONCAT('*', UCASE(SHA1(UNHEX(SHA1(...))))))
-      # and ALTERs only when it differs from the stored hash - an
-      # unconditional ALTER would report changed on every warm run.
-      # mysql_user.py user_mod's password branch. On a server without
-      # mysql_native_password (MySQL 9.7+) the hash cannot be compared, so
-      # real always re-issues ALTER USER ... IDENTIFIED BY <plaintext> - and
-      # an `encrypted:` value (a hash it cannot store) is refused outright.
-      unless server_supports_mysql_native_password?
-        return password_update_without_native_support(db, name, host, password, check_mode)
-      end
+      auth_msg = update_password_for(db, name, host, password, check_mode)
+      return {nil, false, false, nil} unless auth_msg
+      return {PluginResult.new(changed: true, failed: false, msg: auth_msg), false, false, nil} if check_mode
 
-      # With encrypted:, the password IS the storage hash and must look like
-      # one; real checks before comparing it with the account's current one.
-      if @encrypted && !native_hash_string?(password)
-        raise ModuleFailError.new(INVALID_ENCRYPTED_HASH_MSG)
-      end
-      hash = @encrypted ? password : native_password_hash(db, password)
-      if password_already_matches?(db, name, host, hash)
-        return {nil, false, false, nil}
-      end
-
-      if use_old_user_mgmt?
-        # MySQL < 5.7 / MariaDB < 10.2: real issues SET PASSWORD and words
-        # the change "(old style)".
-        auth_msg = check_mode ? "Password updated" : "Password updated (old style)"
-        if check_mode
-          @password_changed = JSON::Any.new(true)
-          return {PluginResult.new(changed: true, failed: false, msg: auth_msg), false, false, nil}
-        end
-        exec_auth_statement db, "SET PASSWORD FOR #{quote_str(name)}@#{quote_str(host)} = #{quote_str(hash)}"
-        @password_changed = JSON::Any.new(true)
-        return {nil, true, false, auth_msg}
-      end
-
-      # Real's wording for the ALTER it actually issues on a current
-      # server (old_user_mgmt false): "Password updated (new style)";
-      # in check mode nothing is issued and the branch's earlier
-      # "Password updated" stands (live-verified, MySQL 8.0).
-      auth_msg = check_mode ? "Password updated" : "Password updated (new style)"
-
-      if check_mode
-        @password_changed = JSON::Any.new(true)
-        return {PluginResult.new(changed: true, failed: false, msg: auth_msg), false, false, nil}
-      end
-
-      exec_auth_statement db, "ALTER USER #{quote_str(name)}@#{quote_str(host)} IDENTIFIED WITH mysql_native_password AS #{quote_str(hash)}"
-      @password_changed = JSON::Any.new(true)
       {nil, true, false, auth_msg}
     end
 
-    # user_mod's MySQL 9.7+ password branch, where mysql_native_password (and
-    # SHA1()) no longer exist so there is no hash to compare: plaintext
-    # passwords are re-issued through IDENTIFIED BY on every run, and an
-    # `encrypted:` hash is refused.
-    private def password_update_without_native_support(
-      db : DB::Database, name : String, host : String, password : String, check_mode : Bool,
-    ) : {PluginResult?, Bool, Bool, String?}
-      raise ModuleFailError.new(ENCRYPTED_UNSUPPORTED_UPDATE_MSG) if @encrypted
-      auth_msg = "Password updated"
-      if check_mode
+    # user_mod's password branch, shared by the single-host and host_all
+    # paths. Returns nil when the account's stored hash already matches (no
+    # change), otherwise the msg real's branch leaves behind. Check mode
+    # reports the change without issuing it; password_changed is set on a
+    # reported change either way, as real does before its check-mode gate.
+    private def update_password_for(db : DB::Database, name : String, host : String,
+                                    password : String, check_mode : Bool) : String?
+      account = "#{quote_str(name)}@#{quote_str(host)}"
+      unless server_supports_mysql_native_password?
+        # MySQL 9.7+: there is no hash to compare, so real re-issues a
+        # plaintext IDENTIFIED BY on every run and refuses `encrypted:`.
+        raise ModuleFailError.new(ENCRYPTED_UNSUPPORTED_UPDATE_MSG) if @encrypted
+        exec_auth_statement db, "ALTER USER #{account} IDENTIFIED BY #{quote_str(password)}" unless check_mode
         @password_changed = JSON::Any.new(true)
-        return {PluginResult.new(changed: true, failed: false, msg: auth_msg), false, false, nil}
+        return "Password updated"
       end
-      exec_auth_statement db, "ALTER USER #{quote_str(name)}@#{quote_str(host)} IDENTIFIED BY #{quote_str(password)}"
+
+      # Compute-then-compare idempotency: real hashes the password
+      # server-side (SELECT CONCAT('*', UCASE(SHA1(UNHEX(SHA1(...)))))) and
+      # ALTERs only when it differs from the stored hash - an unconditional
+      # ALTER would report changed on every warm run.
+      hash = password_storage_hash(db, password)
+      return nil if password_already_matches?(db, name, host, hash)
+
+      # MySQL < 5.7 / MariaDB < 10.2: real issues SET PASSWORD and words the
+      # change "(old style)". On a current server it is ALTER ... AS and
+      # "(new style)". In check mode nothing is issued and the branch's
+      # earlier "Password updated" stands (live-verified, MySQL 8.0).
+      if use_old_user_mgmt?
+        msg = check_mode ? "Password updated" : "Password updated (old style)"
+        statement = "SET PASSWORD FOR #{account} = #{quote_str(hash)}"
+      else
+        msg = check_mode ? "Password updated" : "Password updated (new style)"
+        statement = "ALTER USER #{account} IDENTIFIED WITH mysql_native_password AS #{quote_str(hash)}"
+      end
+      exec_auth_statement db, statement unless check_mode
       @password_changed = JSON::Any.new(true)
-      {nil, true, false, auth_msg}
+      msg
+    end
+
+    # host_all's plugin/auth branch for one host, the counterpart of
+    # #update_password_for. Returns false when the account already has the
+    # desired plugin (and authentication_string, when one was given).
+    # Otherwise it ALTERs (check mode only reports) and returns true.
+    private def update_plugin_for(db : DB::Database, name : String, host : String, plugin : String,
+                                  plugin_hash_string : String?, plugin_auth_string : String?,
+                                  check_mode : Bool) : Bool
+      return false if plugin_matches?(db, name, host, plugin, plugin_hash_string, plugin_auth_string)
+
+      # Real's user_mod sets password_changed=True in the branch before its
+      # check-mode gate, so a check-mode plugin change reports it too.
+      @password_changed = JSON::Any.new(true)
+      unless check_mode
+        clause = build_auth_clause(db, nil, plugin, plugin_hash_string, plugin_auth_string)
+        exec_auth_statement db, "ALTER USER #{quote_str(name)}@#{quote_str(host)}#{clause}"
+      end
+      true
+    end
+
+    # The storage hash a password change writes: the value itself under
+    # `encrypted:` (after the is-a-hash check), otherwise the server-computed
+    # mysql_native_password hash.
+    private def password_storage_hash(db : DB::Database, password : String) : String
+      validate_encrypted_hash(password)
+      @encrypted ? password : native_password_hash(db, password)
+    end
+
+    # real's is_hash check for `encrypted:`, which runs before any comparison
+    # or statement.
+    private def validate_encrypted_hash(password : String) : Nil
+      raise ModuleFailError.new(INVALID_ENCRYPTED_HASH_MSG) if @encrypted && !native_hash_string?(password)
+    end
+
+    # real validates an `encrypted:` hash per host inside its password branch;
+    # host_all does it once before its loop, which fails the same first host
+    # and does so even when update_password: leaves the accounts alone.
+    private def validate_host_all_hash(password : String?) : Nil
+      return unless password && server_supports_mysql_native_password?
+
+      validate_encrypted_hash(password)
     end
 
     # Builds the CREATE/ALTER USER auth clause, matching Ansible's
@@ -812,8 +856,20 @@ module Krikri
     private def salted_auth_hash(plugin : String, plugin_auth_string : String) : String?
       salt = @salt
       return nil unless salt
-      return nil unless ["caching_sha2_password", "sha256_password"].includes?(plugin)
+      return nil unless SALT_PLUGINS.includes?(plugin)
       PluginHelpers::MysqlSaltedHash.hash_hex(plugin_auth_string, salt)
+    end
+
+    # Runs one server-side comparison (`SELECT <expr> = ? ...` or a COUNT(*))
+    # and reads its single value as Int64. nil means the value could not be
+    # read as Int64 - the driver's ColumnTypeMismatchError, raised for a
+    # NULL result or a column that is not LONGLONG - and callers take that
+    # as "does not match", which is what the ALTER path wants. Every other
+    # error (a lost connection, a server refusal) propagates to #execute.
+    private def server_side_compare(db : DB::Database, sql : String, *values) : Int64?
+      db.query_all(sql, *values, as: Int64).first?
+    rescue DB::ColumnTypeMismatchError
+      nil
     end
 
     # True when the account's current plugin (and authentication_string,
@@ -832,10 +888,9 @@ module Krikri
       # on MySQL (MariaDB reports it as LONG, 0x03 - readable only as
       # Int32, which read(Int64) rejects); the COUNT(*) shape in
       # #password_already_matches? is LONGLONG on both servers.
-      matches = db.query_all(
+      matches = server_side_compare(db,
         "SELECT plugin = ? FROM mysql.user WHERE User = ? AND Host = ?",
-        plugin, name, host, as: Int64
-      ).first?
+        plugin, name, host)
       return false unless matches == 1
 
       # Bare plugin (auth_socket/unix_socket pattern): a matching plugin
@@ -855,13 +910,10 @@ module Krikri
              else
                plugin_auth_string
              end
-      auth_matches = db.query_all(
+      auth_matches = server_side_compare(db,
         "SELECT authentication_string = ? FROM mysql.user WHERE User = ? AND Host = ?",
-        want, name, host, as: Int64
-      ).first?
+        want, name, host)
       auth_matches == 1
-    rescue
-      false
     end
 
     # What the given plaintext password hashes to under
@@ -928,13 +980,10 @@ module Krikri
       # #plugin_matches? (issue #3382). A NULL authentication_string
       # matches no row (count 0), matching Ansible's comparison on an
       # unset password.
-      matches = db.query_one(
+      matches = server_side_compare(db,
         "SELECT COUNT(*) FROM mysql.user WHERE User = ? AND Host = ? AND authentication_string = ?",
-        name, host, hash, as: Int64
-      )
-      matches > 0
-    rescue
-      false
+        name, host, hash)
+      (matches || 0_i64) > 0
     end
 
     # Applies priv: (if given) when the account's current grants differ
@@ -1005,10 +1054,11 @@ module Krikri
     # instead of a single `host:`. mysql_user.py fails outright when no row
     # exists (`host_all parameter cannot be used when adding a user`) - it
     # never invents an account, even one.
-    private def ensure_present_all_hosts( # ameba:disable Metrics/CyclomaticComplexity
-db : DB::Database, name : String, existing_hosts : Array(String),
-                                         password : String?, update_password : String,
-                                         plugin : String?, plugin_hash_string : String?, plugin_auth_string : String?, check_mode : Bool) : PluginResult
+    private def ensure_present_all_hosts(
+      db : DB::Database, name : String, existing_hosts : Array(String),
+      password : String?, update_password : String,
+      plugin : String?, plugin_hash_string : String?, plugin_auth_string : String?, check_mode : Bool,
+    ) : PluginResult
       if existing_hosts.empty?
         return PluginResult.new(changed: false, failed: true,
           msg: "host_all parameter cannot be used when adding a user")
@@ -1016,87 +1066,34 @@ db : DB::Database, name : String, existing_hosts : Array(String),
 
       changed = false
       auth_msg = nil
-      # Real validates an `encrypted:` hash per host inside its password
-      # branch; doing it once before the loop fails the same first host.
-      if password && @encrypted && server_supports_mysql_native_password? && !native_hash_string?(password)
-        raise ModuleFailError.new(INVALID_ENCRYPTED_HASH_MSG)
-      end
-      hash = password ? (@encrypted ? password : native_password_hash(db, password)) : nil
+      validate_host_all_hash(password)
       existing_hosts.each do |host|
-        next unless needs_auth_update?(db, name, host, password, hash, update_password, plugin, plugin_hash_string, plugin_auth_string)
-        # Real's user_mod loops the account's hostnames and its password
-        # branch leaves "Password updated (new style)" behind on each
-        # ALTER it issues (check mode: "Password updated"); the
-        # plugin/auth branch leaves the "User unchanged" default even
-        # when it ALTERs - so only a password change contributes wording
-        # here, and the last changed host's wording wins. password_changed
-        # is set before the check-mode gate, so a check-mode change
-        # reports it too.
-        if check_mode
-          auth_msg = "Password updated" if password
-          @password_changed = JSON::Any.new(true)
-          return PluginResult.new(changed: true, failed: false, msg: auth_msg || "User unchanged")
-        end
+        # Only update_password: always touches an existing account.
+        next unless update_password == "always" && (password || plugin)
 
         if password
-          auth_msg = apply_password_change(db, name, host, password)
-        else
-          clause = build_auth_clause(db, nil, plugin, plugin_hash_string, plugin_auth_string)
-          exec_auth_statement db, "ALTER USER #{quote_str(name)}@#{quote_str(host)}#{clause}"
-          @password_changed = JSON::Any.new(true)
+          # Real's user_mod loops the account's hostnames and its password
+          # branch leaves "Password updated (new style)" behind on each
+          # ALTER it issues (check mode: "Password updated"); the
+          # plugin/auth branch leaves the "User unchanged" default even
+          # when it ALTERs - so only a password change contributes wording
+          # here, and the last changed host's wording wins.
+          host_msg = update_password_for(db, name, host, password, check_mode)
+          next unless host_msg
+          # Check mode stops at the first host that would change.
+          return PluginResult.new(changed: true, failed: false, msg: host_msg) if check_mode
+
+          auth_msg = host_msg
+        elsif plugin
+          next unless update_plugin_for(db, name, host, plugin, plugin_hash_string, plugin_auth_string, check_mode)
+          # Check mode stops at the first host that would change; the plugin
+          # branch never words a change, so the default msg stands.
+          return PluginResult.new(changed: true, failed: false, msg: "User unchanged") if check_mode
         end
         changed = true
       end
 
       PluginResult.new(changed: changed, failed: false, msg: auth_msg || "User unchanged")
-    end
-
-    # One account's password change, user_mod's shared branch (the single
-    # host and host_all loops run the same code in real). Returns the msg
-    # that branch leaves behind.
-    private def apply_password_change(db : DB::Database, name : String, host : String, password : String) : String
-      unless server_supports_mysql_native_password?
-        if @encrypted
-          raise ModuleFailError.new(ENCRYPTED_UNSUPPORTED_UPDATE_MSG)
-        end
-        exec_auth_statement db, "ALTER USER #{quote_str(name)}@#{quote_str(host)} IDENTIFIED BY #{quote_str(password)}"
-        @password_changed = JSON::Any.new(true)
-        return "Password updated"
-      end
-
-      if @encrypted && !native_hash_string?(password)
-        raise ModuleFailError.new(INVALID_ENCRYPTED_HASH_MSG)
-      end
-      hash = @encrypted ? password : native_password_hash(db, password)
-
-      if use_old_user_mgmt?
-        exec_auth_statement db, "SET PASSWORD FOR #{quote_str(name)}@#{quote_str(host)} = #{quote_str(hash)}"
-        @password_changed = JSON::Any.new(true)
-        return "Password updated (old style)"
-      end
-
-      exec_auth_statement db, "ALTER USER #{quote_str(name)}@#{quote_str(host)} IDENTIFIED WITH mysql_native_password AS #{quote_str(hash)}"
-      @password_changed = JSON::Any.new(true)
-      "Password updated (new style)"
-    end
-
-    private def needs_auth_update?(db : DB::Database, name : String, host : String,
-                                   password : String?, hash : String?, update_password : String, plugin : String?,
-                                   plugin_hash_string : String?, plugin_auth_string : String?) : Bool
-      return false unless update_password == "always" && (password || plugin)
-
-      # Diff the existing hash (or plugin column, for non-password auth)
-      # per host before deciding to ALTER, matching the per-host path's
-      # idempotency. Without mysql_native_password (MySQL 9.7+) real
-      # never compares - its branch always re-issues the ALTER.
-      if password
-        return true unless server_supports_mysql_native_password?
-        return false unless hash
-        !password_already_matches?(db, name, host, hash)
-      else
-        pl = plugin || return false
-        !plugin_matches?(db, name, host, pl, plugin_hash_string, plugin_auth_string)
-      end
     end
 
     private def ensure_absent_all_hosts(db : DB::Database, name : String, existing_hosts : Array(String), check_mode : Bool) : PluginResult
