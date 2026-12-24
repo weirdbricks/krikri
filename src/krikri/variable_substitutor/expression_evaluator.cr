@@ -52,7 +52,7 @@ module Krikri
       # already treats as a miss. Reset at every #evaluate_lookup entry,
       # like #lookup_list_form.
       property lookup_undef_default : String?
-      # When true this evaluator resolves its Crinja-delegated operands
+      # When true this evaluator resolves its engine-delegated operands
       # (method-call args like `.split('\n')`, `~` concat operands) against
       # the decoding environment instead of the inline verbatim one - set
       # only for the conditional/assert path by ConditionalEvaluator.
@@ -73,64 +73,51 @@ module Krikri
         @jinja_renderer ||= VariableSubstitutor::JinjaRenderer.new(@vars, @decode)
       end
 
-      # Guards the Crinja-first delegation branches below against
-      # genuine infinite recursion: `JinjaRenderer#prepare_crinja_vars`
+      # Guards the engine-first delegation branches below against
+      # genuine infinite recursion: `JinjaRenderer#prepare_var`
       # re-templates any variable whose OWN value still contains `{{` by
       # building a fresh `VarSubstitutor`/`ExpressionEvaluator` and
       # calling back into `#evaluate` - if THAT evaluation also delegates
-      # to Crinja (any of the branches below), it builds ANOTHER fresh
-      # `JinjaRenderer`, which calls `prepare_crinja_vars` again on the
+      # to the engine (any of the branches below), it builds ANOTHER fresh
+      # `JinjaRenderer`, which calls `prepare_var` again on the
       # same variables, which re-templates again, forever - each level
       # constructing entirely new objects, so no single instance's own
-      # state could ever detect the cycle. Real crash found by this
-      # session's own `crystal spec` run immediately after adding the
-      # comparison-operator delegation branch (a variable holding a
-      # still-templated comparison as its default value). Same shape of
-      # bug, and same fix (a process-wide depth counter, not a per-
-      # instance one, since every recursion level IS a new instance), as
+      # state could ever detect the cycle. A process-wide depth counter
+      # (not a per-instance one, since every recursion level IS a new
+      # instance), same shape as
       # `VarSubstitutor`'s own pre-existing `@@block_tag_escalation_
       # depth` guard - see that class's own comment for the fuller
       # rationale (cloudalchemy.grafana's `grafana_package:` stack
       # overflow, round 3).
-      @@crinja_delegation_depth = 0
-      MAX_CRINJA_DELEGATION_DEPTH = 20
+      @@jinja_delegation_depth = 0
+      MAX_JINJA_DELEGATION_DEPTH = 20
 
       private def render_via_jinja(expr : String) : String
-        raise "crinja delegation depth exceeded" if @@crinja_delegation_depth >= MAX_CRINJA_DELEGATION_DEPTH
-        @@crinja_delegation_depth += 1
-        begin
-          jinja_renderer.render!("{{ #{expr} }}")
-        ensure
-          @@crinja_delegation_depth -= 1
-        end
+        delegate_to_jinja { jinja_renderer.render!("{{ #{expr} }}") }
       end
 
       # Same delegation-depth guard as #render_via_jinja, but returns
-      # Crinja's RAW structured result (nil for undefined) instead of a
+      # the engine's RAW structured result (nil for undefined) instead of a
       # pre-stringified String - see `JinjaRenderer#evaluate_value!`'s
       # own comment for the full "why" (this codebase's internal
       # render-then-`JSON.parse`-back round trip breaks if a container-
-      # valued Crinja result is stringified via Crinja's own Python-repr
+      # valued engine result is stringified via the engine's Python-repr
       # `Finalizer` instead of this codebase's JSON-compact
       # `VariableLookup#format_value`). Any construct whose result might
       # be an Array/Hash (not just a scalar) must go through this, not
-      # #render_via_jinja directly - constructs 1-6 (boolean/and/or/is,
-      # ternary, comparisons, bare literals, `~`, `*`/`/`/`//`) don't
-      # need it, since every one of them is provably scalar-only
-      # (verified via extensive empirical probing during their own
-      # convergence - none produce a container result).
+      # #render_via_jinja directly.
       private def render_via_jinja_value(expr : String) : JSON::Any?
         delegate_to_jinja { jinja_renderer.evaluate_value!(expr) }
       end
 
       # The shared depth guard around one delegation into the Jinja engine.
       private def delegate_to_jinja(& : -> T) : T forall T
-        raise "crinja delegation depth exceeded" if @@crinja_delegation_depth >= MAX_CRINJA_DELEGATION_DEPTH
-        @@crinja_delegation_depth += 1
+        raise "jinja delegation depth exceeded" if @@jinja_delegation_depth >= MAX_JINJA_DELEGATION_DEPTH
+        @@jinja_delegation_depth += 1
         begin
           yield
         ensure
-          @@crinja_delegation_depth -= 1
+          @@jinja_delegation_depth -= 1
         end
       end
 
@@ -140,7 +127,7 @@ module Krikri
       # see a JSON-null result as a real None value, not as the
       # "undefined"-sentinel string the String-returning #evaluate collapses
       # it to. Deliberately does NOT rescue: the caller decides what a
-      # Crinja failure means on its own path.
+      # the engine failure means on its own path.
       def evaluate_structured(expr : String) : JSON::Any?
         render_via_jinja_value(expr)
       end
@@ -167,19 +154,9 @@ module Krikri
         delegate_to_jinja { jinja_renderer.evaluate_value_typed_preserving_cond_undefined!(expr) }
       end
 
-      # #render_via_jinja_value, formatted through this codebase's own
-      # `VariableLookup#format_value` (not Crinja's `Finalizer`) - the
-      # convenience form for a call site that ultimately wants a String
-      # (matching #render_via_jinja's signature) without losing the
-      # format-consistency fix that method exists for.
-      private def render_via_jinja_string(expr : String) : String
-        value = render_via_jinja_value(expr)
-        value ? @lookup.format_value(value) : "undefined"
-      end
-
       # #render_via_jinja, but re-routed through the JSON-compact
       # `#render_via_jinja_string` path ONLY when the result is
-      # actually a container - every other scalar case keeps
+      # actually a container; every other case keeps
       # #render_via_jinja's own stringification untouched. A ternary's
       # chosen branch can be an arbitrary sub-expression - a filter chain
       # producing a real Array (`x | regex_findall(...) if y else []`,
@@ -187,7 +164,7 @@ module Krikri
       # repo" loop source) is a real counter-example to this file's own
       # "ternary is provably scalar-only" claim near
       # #render_via_jinja_value. Plain #render_via_jinja alone stringifies
-      # a container result through Crinja's own Python-repr Finalizer
+      # a container result through the engine's own Python-repr Finalizer
       # (`[['a.repo', 'sec1'], ...]`, single-quoted, not valid JSON)
       # instead of this codebase's JSON-compact `VariableLookup#format_
       # value` - the internal render-then-`JSON.parse`-back round trip
@@ -217,6 +194,16 @@ module Krikri
         return @lookup.format_value(value.not_nil!) if raw.is_a?(Array) || raw.is_a?(Hash)
         return "undefined" if value.nil? && undefined_sentinel
         render_via_jinja(expr)
+      end
+
+      # Parses a rendered operand back into structured data, falling
+      # back to the raw text as a String when it is not JSON. The
+      # parenthesized rescue matters: `return X rescue Y` attaches the
+      # rescue to the whole statement in Crystal, discarding Y - every
+      # unparseable rendered operand ("local-modules" is not valid JSON)
+      # silently fell through instead of returning the String.
+      private def parse_rendered(text : String) : JSON::Any
+        BigJson.parse(text) rescue JSON::Any.new(text)
       end
 
       # #evaluate, but formatting a CONTAINER result the way Ansible
@@ -313,7 +300,7 @@ module Krikri
       # container apart from a STRING that merely looks like one (a var
       # holding the text `{"a": 1}` renders identically but must not be
       # reformatted). A plain reference is answered straight from the
-      # variable table; anything else goes back through Crinja, which
+      # variable table; anything else goes back through the engine, which
       # evaluates any expression structurally.
       #
       # Skipped entirely for an expression with a side effect
@@ -375,17 +362,6 @@ module Krikri
         nil
       end
 
-      # Evaluate any expression and return string result. A thin guard in
-      # front of #evaluate_expr for the inline ternary `TRUTHY if COND else
-      # FALSY` (Jinja2/Ansible syntax, used directly in default vars
-      # like konstruktoid-hardening's `sysctl_conf_dir: "{{
-      # '/usr/lib/sysctl.d' if usr_lib_sysctl_d_dir else '/etc/sysctl.d'
-      # }}"`) - split out from the main body (rather than added as another
-      # branch in it) purely to keep that method's already-high cyclomatic
-      # complexity from tipping over ameba's threshold. Checked before any
-      # of #evaluate_expr's own checks since COND itself commonly contains
-      # a comparison - splitting first keeps that comparison scoped to COND
-      # instead of being (wrongly) evaluated against the whole expression.
       # A plain variable reference: name, dotted path, bracket index.
       # No filters, operators, calls or literals - matching
       # REGEX_BARE_VAR_REF's spirit in variable_substitutor.cr.
@@ -399,6 +375,10 @@ module Krikri
       # apply_dotted_parts owns the Array-vs-Hash-key decision.
       REGEX_PLAIN_REFERENCE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\.[0-9]+|\[(?:-?\d+|'[^']*'|"[^"]*")\])*\z/
 
+      # Evaluate any expression and return its string result. #evaluate_text
+      # splits out the inline ternary first: its COND commonly contains a
+      # comparison, which must stay scoped to COND rather than being
+      # evaluated against the whole expression.
       def evaluate(expr : String) : String
         result = evaluate_text(expr)
         VarSubstitutor.taint_result(@vars, expr, JSON::Any.new(result))
@@ -409,7 +389,7 @@ module Krikri
         return evaluate_nested_test(expr) if nested_test?(expr)
 
         if ternary = split_ternary(expr)
-          # Crinja-first delegation, ternary construct (after boolean_logic?
+          # engine-first delegation, ternary construct (after boolean_logic?
           # below): Jinja2's inline ternary is right-associative
           # (`a if b else c if d else e` chains) and its condition can
           # itself be any expression, including one this hand-rolled
@@ -419,7 +399,7 @@ module Krikri
           # chaining work, but the split is still a string heuristic,
           # not a real parse). `omit` and the `is failed`/etc.
           # register-result tests - the two things that had to be ported
-          # to Crinja before the FIRST construct (boolean_logic? below)
+          # to the engine before the first construct (boolean_logic? below)
           # could safely swap - are already available here for free,
           # since they're bound in `JinjaRenderer`'s own shared vars
           # context, not specific to that branch. See
@@ -479,20 +459,20 @@ module Krikri
           # Dual-evaluator convergence: this branch is the first,
           # deliberately narrow, piece of that convergence
           # - `or`/`and`/`is` is the highest historical bug density part
-          # of this file (this very comment documents one), and Crinja's
+          # of this file (this very comment documents one), and the engine's
           # real recursive-descent parser gets precedence right BY
           # CONSTRUCTION, unlike the string-heuristic dispatch the rest
-          # of this class is built from. Tries Crinja first (`render!`,
-          # which raises instead of Crinja::JinjaRenderer#render's own
+          # of this class is built from. Tries the engine first (`render!`,
+          # which raises instead of `JinjaRenderer#render`'s own
           # "give back the original text" failure mode - actively wrong
           # here, since a caller of #evaluate always wants a real
           # value); falls back to the ORIGINAL hand-rolled path on ANY
-          # failure, so a construct Crinja doesn't yet support degrades
+          # failure, so a construct the engine doesn't yet support degrades
           # to exactly today's behavior rather than a regression.
           # `is failed`/`changed`/`skipped`/`succeeded`/`success` (Ansible register-result tests) and the `omit` magic variable
-          # both needed porting to Crinja's own registry/context first
+          # both needed porting to the engine's own registry/context first
           # (see jinja_filters.cr's `result_field` tests and
-          # JinjaRenderer#prepare_crinja_vars's own `omit` binding) -
+          # JinjaRenderer#prepare_var's own `omit` binding) -
           # without those this swap would have silently regressed both.
           begin
             render_via_jinja(expr)
@@ -515,42 +495,13 @@ module Krikri
       # not trip this at the outer level (ConditionalEvaluator's own
       # recursive descent already handles that correctly once the whole
       # expression is handed to it).
-      # SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #4: memoized by literal
-      # `expr` text, process-wide - the SAME `{{ var | filter }}` source
-      # commonly appears dozens-to-hundreds of times across a role, and
-      # #evaluate re-scans it from scratch on every single call (up to 6
-      # full character-by-character `top_level_keyword_index` passes -
-      # 2 from #split_ternary, 1 from #split_ternary_no_else, 3 from
-      # #boolean_logic? - before ever reaching #evaluate_expr for an
-      # expression that matches none of the 3 special shapes).
-      #
-      # Deliberately narrower than the item's original "memoize which
-      # dispatch path" framing, which a prior pass (0.9.485) investigated
-      # and did NOT implement: whether `render_via_jinja(expr)` itself
-      # raises depends on Crinja's runtime evaluation (a variable's
-      # actual TYPE, not just the expression's static text - `{{ x |
-      # first }}` can succeed or raise depending on whether `x` is
-      # empty), so caching "did Crinja end up handling this" by source
-      # text alone would be memoizing a RUNTIME-dependent outcome as if
-      # it were a pure function of the string - unsafe, per that
-      # investigation's own finding. What's cached here is narrower and
-      # provably safe: `#split_ternary`/`#split_ternary_no_else`/
-      # `#boolean_logic?` are pure string scans with no `@vars` access
-      # at all (verified by reading all 3 bodies directly - only
-      # `#top_level_keyword_index`, itself pure) - which of the 4
-      # dispatch SHAPES an expr's TEXT has is a genuine constant, and
-      # `render_via_jinja`/the hand-rolled fallback are still invoked
-      # completely fresh on every real call, exactly as before - only
-      # the shape CLASSIFICATION is reused, never the outcome of trying
-      # to render it.
-      #
-      # Differential-tested, not just spec-tested: ran all 3080 real
-      # "output"-kind `{{ }}` expressions scraped from `testing/roles` +
-      # 21 benchmarked Galaxy roles through `ExpressionEvaluator#evaluate`
-      # before and after this change - byte-identical output (or identical raised
-      # exception class) for all 3080, confirming the memoization is
-      # invisible to real-world dispatch behavior, not just this
-      # project's own spec suite.
+      # Memoized by literal `expr` text, process-wide: the ternary and
+      # boolean_logic? shape checks below are pure string scans (only
+      # #top_level_keyword_index) with no `@vars` access, so which of the
+      # dispatch shapes an expr's TEXT has is a constant - but the render
+      # outcome is not (whether the engine render raises depends on a
+      # variable's runtime TYPE), so only the classification is cached,
+      # never the render result; each call still renders fresh.
       @@split_ternary_cache = Hash(String, {String, String, String}?).new
       @@split_ternary_no_else_cache = Hash(String, {String, String}?).new
       @@boolean_logic_cache = Hash(String, Bool).new
@@ -689,8 +640,8 @@ module Krikri
         # so `| bool` downstream treated it as truthy regardless of the
         # actual condition).
         #
-        # Crinja-first delegation, "bare literals" construct (first
-        # #evaluate_expr sub-piece): tries Crinja first, same
+        # engine-first delegation, "bare literals" construct (first
+        # #evaluate_expr sub-piece): tries the engine first, same
         # render_via_jinja/rescue pattern as constructs 1-3. Found a
         # latent inconsistency doing this: the old unconditional
         # `expr.downcase` returned lowercase "true"/"false" here, at odds
@@ -698,11 +649,11 @@ module Krikri
         # (ConditionalEvaluator, ComparisonEvaluator's own construct-3
         # convergence, VariableLookup) which all produce capitalized
         # "True"/"False" (real Python/Jinja2 `str(bool)` convention) -
-        # this branch was simply never reached with Crinja unavailable
-        # for a bare literal, since Crinja renders `{{ true }}`/
+        # this branch was simply never reached with the engine unavailable
+        # for a bare literal, since the engine renders `{{ true }}`/
         # `{{ false }}` as "True"/"False" like Ansible does, so the
         # divergence never showed up in practice. Kept as the fallback
-        # (unchanged) for the case Crinja itself is ever unavailable.
+        # (unchanged) for the case the engine itself is ever unavailable.
         if expr == "true" || expr == "false" || expr == "True" || expr == "False"
           return begin
             render_via_jinja(expr)
@@ -724,12 +675,12 @@ module Krikri
         # piped straight into a filter with no variable or arithmetic
         # involved at all (`{{ 256.0 | int }}`) hit this same gap.
         if literal = numeric_literal(expr)
-          # Crinja-first delegation, "bare literals" construct: try-Crinja-first, same
-          # pattern as above. Crinja's own number-literal grammar is
+          # engine-first delegation, "bare literals" construct: try-engine-first, same
+          # pattern as above. the engine's own number-literal grammar is
           # stricter than Crystal's `to_i64?`/`to_f64?` (rejects
           # scientific notation like `1e10`, underscore separators like
           # `1_000`, hex like `0x1F` - all of which Crystal's own parse
-          # happily accepts) - a hard `Crinja::TemplateSyntaxError`, not
+          # happily accepts) - a hard template syntax error, not
           # a silent misrender, so those forms safely fall back to the
           # exact previous behavior via the rescue below.
           return begin
@@ -762,14 +713,14 @@ module Krikri
         # `lookup('url', 'https://...v' + prometheus_version + '/...',
         # wantlist=True)` - the URL argument is built exactly this way.
         if literal = sole_quoted_literal?(expr)
-          # Crinja-first delegation, "bare literals" construct: try-Crinja-first, same
+          # engine-first delegation, "bare literals" construct: try-engine-first, same
           # pattern as above. `sole_quoted_literal?` itself never
           # unescapes anything (a literal `\'` inside the string comes
-          # back with the backslash still attached) - Crinja's real
-          # string-literal parsing does unescape, so a successful Crinja
+          # back with the backslash still attached) - the engine's real
+          # string-literal parsing does unescape, so a successful engine
           # render is MORE correct than the fallback here, not just
           # equivalent; the fallback (this method's own raw extraction)
-          # only engages if Crinja itself fails on the literal.
+          # only engages if the engine itself fails on the literal.
           return begin
             render_via_jinja(expr)
           rescue
@@ -881,7 +832,7 @@ module Krikri
             raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
           end
         end
-        result = (BigJson.parse(lookup_rendered) rescue JSON::Any.new(lookup_rendered))
+        result = parse_rendered(lookup_rendered)
         result = @lookup.apply_method_suffix(result, suffix) || result
         result.raw.is_a?(String) ? result.as_s : result.to_json
       end
@@ -905,13 +856,12 @@ module Krikri
       # real candidate (`ubuntu-22.04.yml`) and continued; crystal
       # failed at the very first real task.
       private def evaluate_bare_query_call(expr : String) : String?
-        # The query()/q() path can leave the same provenance flag behind
-        # (evaluate_query delegates to evaluate_lookup for non-first_found
-        # types); drop it after the call so a list-form result never
-        # leaves a stale marker for a LATER filter chain in the same
-        # evaluator to trip over - the query form's own strict-undefined
-        # handling is a separate, older surface this fix deliberately
-        # does not retread.
+        # evaluate_query does not reset @lookup_list_form the way
+        # evaluate_lookup does (lookup_dispatch.cr), and its
+        # strict-undefined handling is a separate surface this method
+        # does not retread; it clears @lookup_undef_default after the
+        # call (below) so a later lookup in this evaluator never reads
+        # this call's provenance.
         # `q(...)` - Ansible's documented short alias for `query(...)`
         # (same lookup-plugin dispatch, always the list form). Previously
         # unrecognized - this fell through to a plain variable-name lookup
@@ -941,7 +891,7 @@ module Krikri
       private def evaluate_bare_range_call(expr : String) : String?
         return nil unless bare_call?(expr, "range(")
 
-        # Crinja-first delegation, general filter-chain-dispatch
+        # engine-first delegation, general filter-chain-dispatch
         # construct (continued): unlike `dict()` just below,
         # `range()`'s raw-value output matches
         # the hand-rolled path exactly (probed across positive/
@@ -970,17 +920,16 @@ module Krikri
       # variable lookup on the literal text "dict(...)", always
       # undefined). Only the single-positional-arg form is
       # implemented, the only one any real role seen so far uses;
-      # `dict(a=1, b=2)` keyword form is Crinja-only (jinja_filters.
-      # cr's own lib/function/dict.cr), reached only once escalated
-      # to the full Crinja renderer.
+      # `dict(a=1, b=2)` keyword form is engine-only (the engine's
+      # `dict` global), reached only once escalated to the full engine
+      # renderer.
       private def evaluate_bare_dict_call(expr : String) : String?
         return nil unless bare_call?(expr, "dict(")
 
         # Dual-evaluator convergence: converged 2026-08-14 (0.9.340). The blocker
-        # documented below (Crinja's own `dict()` reading only kwargs
+        # documented below (the engine's own `dict()` reading only kwargs
         # and silently producing an EMPTY dict for a positional arg)
-        # is fixed fork-side (`weirdbricks/crinja` `crystal-play-0.9.4`,
-        # `src/lib/function/dict.cr`): the single positional-iterable
+        # is fixed engine-side: the single positional-iterable
         # form (mapping, or list/tuple of 2-element pairs) now builds a
         # real dict and raises a clean `Arguments::Error` for anything
         # else - the same `render_via_jinja_value`/rescue pattern as
@@ -1025,16 +974,16 @@ module Krikri
 
       # True when *expr* is a top-level `==`/`!=`/`<`/`>`/`<=`/`>=`
       # comparison with at least one bare-indirected operand (see
-      # above) - the shape where Crinja's own (otherwise perfectly
+      # above) - the shape where the engine's own (otherwise perfectly
       # correct) comparison would silently disagree with
       # ComparisonEvaluator's own already-existing type-preserving
       # reparse (`rerender_if_templated`, blind `JSON.parse` on any
       # scalar - already used for `when:`/`assert:`, which is WHY
       # `when: java_version == 8` already worked correctly before this
       # fix while the identical comparison inside a `{{ }}` span, e.g.
-      # a `debug: msg:`, did not: #evaluate_expr_operator tries Crinja
-      # FIRST and only falls back to `@comparison` on a Crinja
-      # exception, but Crinja doesn't raise here - it just returns a
+      # a `debug: msg:`, did not: #evaluate_expr_operator tries the engine
+      # FIRST and only falls back to `@comparison` on an engine
+      # exception, but the engine doesn't raise here - it just returns a
       # plausible, wrong-typed answer).
       private def type_sensitive_comparison?(expr : String) : Bool
         ["==", "!=", "<=", ">=", ">", "<"].each do |op|
@@ -1063,7 +1012,7 @@ module Krikri
       private def evaluate_expr_operator(expr : String) : String?
         # Check for comparison operators FIRST (before filters)
         if has_comparison?(expr)
-          # Crinja-first delegation, comparison construct: same try-Crinja-first,
+          # engine-first delegation, comparison construct: same try-engine-first,
           # fall-back-to-the-exact-previous-code pattern as the
           # boolean_logic?/ternary swaps above. `@comparison.evaluate`
           # returns Crystal's own lowercase "true"/"false" (`Bool#to_s`)
@@ -1072,16 +1021,17 @@ module Krikri
           # above found and corrected elsewhere, so this is intentional,
           # not a regression. Confirmed safe before swapping: the one
           # in-class consumer of a rendered comparison result
-          # (#truthy_string?, a few lines below) already checks BOTH
-          # casings (`"false"`/`"False"`) defensively; no other call site
+          # (#truthy_string?, a few lines below) checks only the
+          # capitalized "False" (rendered booleans are capitalized);
+          # no other call site
           # in this codebase pattern-matches a bare lowercase "true"/
           # "false" against something this specific method could have
           # produced.
           #
-          # EXCEPT when type_sensitive_comparison? - there, Crinja is
+          # EXCEPT when type_sensitive_comparison? - there, the engine is
           # skipped entirely in favor of @comparison (ComparisonEvaluator),
           # since it's the one with the type-preserving reparse this
-          # exact shape needs and Crinja's own successful-but-wrong-
+          # exact shape needs and the engine's own successful-but-wrong-
           # typed answer would otherwise never be overridden by the
           # ordinary rescue-based fallback below.
           return begin
@@ -1141,19 +1091,19 @@ module Krikri
         # `-`, so each side may still carry its own filter chain
         # evaluated independently.
         #
-        # Crinja-first delegation, arithmetic `-` construct: same
-        # try-Crinja-first, fall-back-to-the-exact-previous-code pattern
+        # engine-first delegation, arithmetic `-` construct: same
+        # try-engine-first, fall-back-to-the-exact-previous-code pattern
         # as the other converged constructs (mult/div, `~`, filter
         # chains). Probed across numeric int/float/bool mixes, every
         # non-numeric operand class (strings, lists, null, undefined),
         # and bare datetime subtraction - every non-numeric class raises
-        # in Crinja and falls back identically, and undefined operands
+        # in the engine and falls back identically, and undefined operands
         # match. The one divergence (bare `(a | to_datetime) - (b |
         # to_datetime)` with no `.days` suffix) produces a real
         # structured timedelta where the hand-rolled path silently
-        # produced "" - see CRINJA_PHASE2_REPORT.md. Uses the raw-value
+        # produced "" - see issue #3318's sub-issues. Uses the raw-value
         # path, not #render_via_jinja: a datetime result converts back
-        # as a structured Hash, and #render_via_jinja's Crinja-side
+        # as a structured Hash, and #render_via_jinja's the engine-side
         # stringification would Python-repr it instead of going through
         # this codebase's own `format_value`.
         if minus = split_top_level_minus(expr)
@@ -1181,8 +1131,8 @@ module Krikri
         # which would otherwise misparse the whole expression as
         # `var[key]` off a literal array operand's own brackets.
         if segments = split_top_level_plus(expr)
-          # Strict operand-class gate, BEFORE the Crinja-first attempt:
-          # the vendored Crinja is lenient on every strict class (probe:
+          # Strict operand-class gate, BEFORE the engine-first attempt:
+          # the krikri-jinja engine is lenient on every strict class (probe:
           # undefined operand stringifies "", null renders its "None"
           # repr, an omit operand its sentinel text, list + int APPENDS)
           # and succeeds where Ansible hard-fails the task - so a
@@ -1191,13 +1141,13 @@ module Krikri
           # for validation only; only its OWN strict verdict propagates,
           # any other internal raise (a filter-chain operand this
           # evaluator can't resolve, say) means "cannot validate
-          # conservatively" and leaves the Crinja-first attempt
+          # conservatively" and leaves the engine-first attempt
           # untouched. lookup(...)/query(...) operands are skipped
           # entirely - same second-execution guard
           # Krikri.bracket_index_failure_message applies.
           validate_plus_operands_strictly(expr, segments)
-          # Crinja-first delegation, arithmetic `+` construct: same
-          # try-Crinja-first, fall-back-to-the-exact-previous-code
+          # engine-first delegation, arithmetic `+` construct: same
+          # try-engine-first, fall-back-to-the-exact-previous-code
           # pattern as the `-` swap above. Probed across string
           # concatenation (the dominant real-role shape), numeric
           # int/float/bool mixes, list concatenation, dict/array-literal
@@ -1209,7 +1159,7 @@ module Krikri
           # raw-value path (like the filter-chain construct, NOT the
           # scalar-only #render_via_jinja): a `+` chain can produce a
           # container (`list1 + list2`), whose result must format
-          # through `format_value`'s JSON-compact form, not Crinja's
+          # through `format_value`'s JSON-compact form, not the engine's
           # Python-repr Finalizer.
           return begin
             value = render_via_jinja_value(expr)
@@ -1253,10 +1203,10 @@ module Krikri
         # (re-)install was needed regardless of what was actually
         # installed.
         if segments = split_top_level_tilde(expr)
-          # Crinja-first delegation, general filter-chain-dispatch
-          # construct (tilde-concat): try-Crinja-first, same pattern
-          # as the other constructs. Crinja natively
-          # supports `~` (`src/lib/operator/tilde.cr`); probing it
+          # engine-first delegation, general filter-chain-dispatch
+          # construct (tilde-concat): try-engine-first, same pattern
+          # as the other constructs. the engine natively
+          # supports `~` ; probing it
           # against this hand-rolled path first (empirically, across
           # strings/numbers/undefined/multi-segment chains, all
           # matching) surfaced a REAL bug in the fork itself before this
@@ -1264,10 +1214,10 @@ module Krikri
           # branch's) string-fallback used `Value#to_s`, bypassing
           # `Finalizer` - a Bool operand rendered lowercase "true"/
           # "false" instead of Python-parity "True"/"False", and an
-          # Array/Hash operand leaked its raw `Crinja::Value<...>`
+          # Array/Hash operand leaked its raw value
           # wrapper inspect text instead of a real stringified list/dict.
-          # Fixed in the fork (`crystal-play-0.9.3`) before converging
-          # this construct, not worked around here.
+          # Fixed engine-side before converging this construct, not worked
+          # around here.
           return begin
             render_via_jinja(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -1307,8 +1257,8 @@ module Krikri
         # operator at all still reaches this unchanged, since split_top_
         # level_plus/minus return nil for those and fall through here.
         if paren = split_leading_paren(expr)
-          # Crinja-first delegation, final construct: leading-paren
-          # wrapper (`(expr).attr[idx] | filter`) - try Crinja first on
+          # engine-first delegation, final construct: leading-paren
+          # wrapper (`(expr).attr[idx] | filter`) - try the engine first on
           # the FULL original expr text via the raw-value path, same
           # pattern as the rest of `#evaluate_expr`. Probed matching
           # exactly across arithmetic/filter/dotted/indexed suffix
@@ -1316,7 +1266,7 @@ module Krikri
           # `#evaluate_leading_paren` (which itself already recurses
           # through `#evaluate`, so still benefits from every other
           # converged construct even on the fallback path).
-          return evaluate_leading_paren_crinja_first(expr, paren)
+          return evaluate_leading_paren_via_jinja(expr, paren)
         end
 
         # Check for filters (|) - depth-aware: a `|` nested inside a
@@ -1388,7 +1338,7 @@ module Krikri
           # when needed) so the fallback lookup below re-attempting the
           # same cycle cannot resurrect the hang.
           Rerender.re_raise_recursion(e)
-          # A leading unary minus whose Crinja evaluation failed: negate a
+          # A leading unary minus whose the engine evaluation failed: negate a
           # numeric operand, raise on a missing bare reference or a
           # non-numeric one - Jinja2/Ansible fails the task on both
           # (`- missing_var`, `- 'abc'`), while the plain-lookup fallback
@@ -1450,8 +1400,8 @@ module Krikri
       # #evaluate_expr_access purely to keep that method's own branch
       # count under ameba's cyclomatic-complexity threshold.
       private def evaluate_expr_dotted(expr : String) : String
-        # Crinja-first delegation, general filter-chain-dispatch
-        # construct (dotted variable/attribute access) - try Crinja first via the
+        # engine-first delegation, general filter-chain-dispatch
+        # construct (dotted variable/attribute access) - try the engine first via the
         # raw-value path, same pattern and rationale as the literal
         # array/dict and range() cases above. Probed extensively
         # (nested dict/array traversal, `.get(key, default)`, Python
@@ -1459,16 +1409,16 @@ module Krikri
         # all matched `@lookup.nested`'s own output exactly.
         value = render_via_jinja_value(expr)
         # A `nil` result here isn't necessarily a genuinely undefined
-        # value - Crinja's own vars are prepared once and never
+        # value - the engine's own vars are prepared once and never
         # re-templated, so a dotted base whose STORED value is
         # itself unrendered `{{ }}` text (a role default like
         # `spamassassin_service: "{{ _spamassassin_service[...] |
         # default(...) }}"`, robertdebock.spamassassin's own vars/
         # main.yml) fails attribute access on the raw string outright
-        # (Crinja's Undefined, not an exception) instead of first
+        # (the engine's Undefined, not an exception) instead of first
         # re-resolving it - `@lookup.nested` already has the
         # `rerender_if_templated` handling for exactly this, but
-        # previously only ran on an actual Crinja *exception*, never
+        # previously only ran on an actual the engine *exception*, never
         # on a quiet `nil`. Ansible resolves the var fully (via
         # its own vars_context) before evaluating `.name`.
         value ? @lookup.format_value(value) : @lookup.nested(expr)
@@ -1503,11 +1453,11 @@ module Krikri
       # can't misfire on real indexing/slicing.
       private def evaluate_bracket_expr(expr : String) : String
         if literal_array_expr?(expr)
-          # Crinja-first delegation, general filter-chain-dispatch
+          # engine-first delegation, general filter-chain-dispatch
           # construct (literal array/dict expressions) - try
-          # Crinja first via the raw-value path (#render_via_jinja_
+          # the engine first via the raw-value path (#render_via_jinja_
           # value), which preserves this codebase's own JSON-compact
-          # `format_value` output instead of Crinja's Python-repr
+          # `format_value` output instead of the engine's Python-repr
           # `Finalizer` style - see that method's own comment for why
           # the plain String-returning #render_via_jinja can't be used
           # here (it would break the render-then-reparse round trip
@@ -1530,7 +1480,7 @@ module Krikri
           end
         end
         # Real bug found probing whether this branch was safe to converge
-        # to Crinja-first as part of the general filter-chain-dispatch
+        # to engine-first as part of the general filter-chain-dispatch
         # construct: `expr.includes?("[:") || expr.includes?
         # (":]")` only catches a slice with an EMPTY start or end
         # (`items[:3]`, `items[2:]`) - a slice with BOTH bounds present
@@ -1542,10 +1492,9 @@ module Krikri
         # `ArraySlicer#slice` itself already implicitly requires via its
         # own `/^([^\[]+)\[([^:]*):([^\]]*)\]/` regex.
         if expr.matches?(/\[[^\[\]]*:[^\[\]]*\]/)
-          # Crinja-first delegation, general filter-chain-dispatch
+          # engine-first delegation, general filter-chain-dispatch
           # construct (Python slice syntax) - the fork already has real support for it
-          # (`PATCHES.md`'s "Python slice syntax" entry), verified
-          # matching `ArraySlicer#slice`'s own output across both-bounds/
+          # verified matching `ArraySlicer#slice`'s own output across both-bounds/
           # single-bound/negative-index slices via the raw-value path.
           return begin
             value = render_via_jinja_value(expr)
@@ -1557,7 +1506,7 @@ module Krikri
           end
         end
 
-        # Crinja-first delegation, general filter-chain-dispatch
+        # engine-first delegation, general filter-chain-dispatch
         # construct (general indexed access: `var[key]`, `var[0]`, `var[-1]`) - same
         # pattern as the dotted-access/simple-lookup cases above.
         #
@@ -1868,8 +1817,7 @@ module Krikri
       # than operand), or nil when there's no top-level one at all.
       # `%` shares this precedence level because it is Python/Jinja2's
       # modulo operator (`10 % 3`) as well as the `str % args` printf
-      # form - unimplemented here until issue #967, whose eirikns.apt
-      # assert gates on `apt_periodic_update_package_lists % 1 == 0`.
+      # form (issue #967: `apt_periodic_update_package_lists % 1 == 0`).
       private def split_top_level_mult_div(expr : String) : {Array(String), Array(String)}?
         state = MultDivSplitState.new
         chars = expr.chars
@@ -1907,7 +1855,7 @@ module Krikri
           # advanced only one character, so `10 // 0` split as
           # parts ["10", "", "0"], ops ["//", "/"] - the phantom empty
           # operand combined to JSON null, which silently papered over
-          # every `//` the Crinja-first attempt didn't handle (and, after
+          # every `//` the engine-first attempt didn't handle (and, after
           # combine_mult_div went strict, surfaced as a spurious
           # unsupported-operand error on the empty part).
           return split_mult_div_operator(state, chars, i, char)
@@ -1961,12 +1909,12 @@ module Krikri
       # `%` keeps int for an int pair (float if either side is float) and
       # floors like Python's own modulo rather than Crystal's remainder.
       private def evaluate_mult_div(expr : String, parts : Array(String), ops : Array(String)) : String
-        # Crinja-first delegation, general filter-chain-dispatch
-        # construct (mult/div): try-Crinja-first, same pattern as the
+        # engine-first delegation, general filter-chain-dispatch
+        # construct (mult/div): try-engine-first, same pattern as the
         # other constructs. Probed extensively
         # against the hand-rolled path below (int/float mixes, chained
         # `*`, both directions of negative floor division, division by
-        # zero) - matched in every case Crinja itself didn't cleanly
+        # zero) - matched in every case the engine itself didn't cleanly
         # raise (mismatched-type operands, `//` by zero), which the
         # fallback below already handles identically. One real crash bug
         # found along the way (not a convergence regression, pre-existing
@@ -2161,7 +2109,7 @@ module Krikri
       # expression, left to right - array+array concatenates, string+string
       # concatenates, number+number adds; anything else is a strict
       # operand-class failure (Ansible fails the task, see
-      # #python_type_name / CRINJA_PHASE2_REPORT.md's strictness section).
+      # #python_type_name).
       private def evaluate_plus(segments : Array(String)) : String
         values = resolve_plus_segments_deferring_bare(segments)
         @lookup.format_value(combine_plus_chain(segments, values))
@@ -2272,9 +2220,9 @@ module Krikri
         values
       end
 
-      # Strict `+` operand-class gate for the dispatch's Crinja-first
+      # Strict `+` operand-class gate for the dispatch's engine-first
       # branch - see the call site above for why it must run BEFORE
-      # Crinja. Re-runs the exact fallback resolution + combination
+      # the engine. Re-runs the exact fallback resolution + combination
       # (evaluate_plus's own code path, strict raise included); only
       # PlusMinusOperandError propagates, everything else is "this
       # shape can't be validated conservatively".
@@ -2355,7 +2303,7 @@ module Krikri
         # bare-reference shape the strict: substitution path uses
         # (REGEX_BARE_VAR_REF): an operand resolve can also come back nil
         # for a shape this evaluator simply can't resolve (a lookup(...)
-        # call, a crinja-only filter chain) - failing THOSE would turn an
+        # call, a engine-only filter chain) - failing THOSE would turn an
         # evaluator gap into a spurious task failure.
         # An out-of-range (or None-base) integer bracket index is a real
         # task failure in Ansible for EVERY construct, lenient or
@@ -2412,7 +2360,7 @@ module Krikri
         # on purpose for exactly this round trip.
         if literal_dict_expr?(expr)
           rendered = evaluate_dict_literal(expr)
-          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+          return parse_rendered(rendered)
         end
 
         nil
@@ -2436,7 +2384,7 @@ module Krikri
         if mult_div = split_top_level_mult_div(expr)
           parts, ops = mult_div
           rendered = evaluate_mult_div(expr, parts, ops)
-          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+          return parse_rendered(rendered)
         end
         nil
       end
@@ -2452,7 +2400,7 @@ module Krikri
         # here with "can only concatenate str (not NoneType)".
         if expr.includes?('|') || (expr.starts_with?('(') && expr.ends_with?(')')) ||
            expr.matches?(/\[[^\[\]]*:[^\[\]]*\]/)
-          # Crinja (krikri-jinja) FIRST, as a typed structured value: `|`
+          # the engine FIRST, as a typed structured value: `|`
           # binds tighter than `+`, so a filter-chain operand's own result
           # type is what `combine_plus` must see - `v|string` on a float
           # var is the STRING "4.0", not the float the old
@@ -2462,9 +2410,9 @@ module Krikri
           # (not "float") to str" where Ansible concatenated). A
           # stringly-typed re-parse cannot distinguish a str that merely
           # LOOKS numeric from a real number; only the structured engine
-          # result can. nil (Crinja-undefined) deliberately falls through
+          # result can. nil (engine-undefined) deliberately falls through
           # to the old path so strict-undefined operand handling is
-          # untouched. Side-effecting lookups skip the Crinja attempt:
+          # untouched. Side-effecting lookups skip the the engine attempt:
           # a failure here would fall back to #evaluate below and run
           # the lookup a second time.
           unless side_effecting_call?(expr)
@@ -2479,21 +2427,10 @@ module Krikri
             end
           end
           rendered = evaluate(expr)
-          # `return X rescue Y` is NOT `return (X rescue Y)` in Crystal -
-          # the rescue modifier attaches to the whole `return X` statement,
-          # so when X raises, the exception is caught but `return` never
-          # completed and Y's value is simply discarded, falling through
-          # to whatever comes after this `if` block instead of actually
-          # returning it. `rendered` is frequently plain unparseable text
-          # ("local-modules" is not valid JSON) - every such case silently
-          # fell through to @lookup.resolve(expr) below, which can't
-          # resolve raw pipe/paren text either, collapsing the whole `+`
-          # operand to undefined (found via linux-system-roles/logging's
-          # rsyslog subrole building a config filename: `(inner_item.name
-          # | d('rules')) + ...` inside a larger `+` chain silently
-          # dropped the name entirely). Parenthesizing forces the rescue
-          # to actually produce the value `return` sends back.
-          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+          # parse_rendered keeps unparseable text as a String operand;
+          # falling through to @lookup.resolve would collapse this `+`
+          # operand (e.g. `(inner_item.name | d('rules'))`) to undefined.
+          return parse_rendered(rendered)
         end
 
         nil
@@ -2513,7 +2450,7 @@ module Krikri
 
       # Re-renders a plain-lookup result whose own raw value is still
       # unrendered Jinja template text (`{%`/`{#` block tags need the
-      # full Crinja renderer; a `{{ }}`-span re-enters this evaluator) -
+      # full engine renderer; a `{{ }}`-span re-enters this evaluator) -
       # nil when the value isn't template text at all. *source_expr* is
       # the expression the value was resolved FROM: a root published as
       # execution-resolved (registered result / set_fact / fact / loop
@@ -2545,7 +2482,7 @@ module Krikri
         # An Array/Hash resolved value can hold nested String elements
         # that are STILL unrendered `{{ }}` text one level down - the
         # same class of gap `JinjaRenderer.rerender_nested_templates`
-        # exists for (already shared process-wide for the Crinja
+        # exists for (already shared process-wide for the the engine
         # context-conversion path), just never reached from THIS
         # plain-lookup fallback before. Found live via jtyr.motd's own
         # `motd_info: "{{ motd_info__default + motd_info__custom }}"`:
@@ -2556,7 +2493,7 @@ module Krikri
         # rendered MOTD showed literal `{{ ansible_facts.fqdn }}` text
         # instead of the real hostname (confirmed live against a real
         # host). Delegates to the exact same recursive helper the
-        # Crinja path already uses, rather than a second, separately-
+        # the engine path already uses, rather than a second, separately-
         # maintained copy.
         raw = resolved.raw
         if raw.is_a?(Array) || raw.is_a?(Hash)
@@ -2598,13 +2535,13 @@ module Krikri
         return nil unless raw.is_a?(String)
         return nil if VarSubstitutor.verbatim_value?(@vars, source_expr, raw)
         if raw.includes?("{%") || raw.includes?("{#")
-          # Block tags need the full Crinja renderer, not this plain
+          # Block tags need the full engine renderer, not this plain
           # `{{ }}`-only evaluator - see variable_lookup.cr's identical
           # fix for the full rationale (found via prometheus.prometheus's
           # own _common role's `_common_dependencies` default).
           rendered = JinjaRenderer.new(render_vars, @decode).render(raw)
           return Rerender.rendered_value(raw, rendered) if Rerender.zero_output_blank?(raw, rendered)
-          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+          return parse_rendered(rendered)
         end
 
         return nil unless raw.includes?("{{")
@@ -2628,7 +2565,7 @@ module Krikri
           if none = none_whole_span_value(render_vars, raw, rendered)
             return none
           end
-          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+          return parse_rendered(rendered)
         end
         if whole_span
           inner = VarSubstitutor.whole_span_expression(ws)
@@ -2636,7 +2573,7 @@ module Krikri
           if none = none_whole_span_value(render_vars, raw, rendered)
             return none
           end
-          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+          return parse_rendered(rendered)
         end
         # A value that is NOT one whole `{{ }}` span (literal text around
         # spans, or several spans) is TEMPLATE SOURCE, not an expression -
@@ -2652,7 +2589,7 @@ module Krikri
         # set_fact, where the operand var's own value is exactly this
         # multi-span shape).
         rendered = VarSubstitutor.new(vars: render_vars).substitute(raw)
-        (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+        parse_rendered(rendered)
       end
 
       # The None a whole-span variable value's own template evaluates to,
@@ -2948,11 +2885,6 @@ module Krikri
         @lookup.format_value(JSON::Any.new(h))
       end
 
-      # A literal Jinja list (`['/dev', '/dev/shm']`) is valid Python/Jinja
-      # syntax but not valid JSON on account of the single quotes - swapped
-      # for double quotes before parsing, which is good enough for the
-      # common case of a literal list of unquoted or simply-quoted string
-      # items (this codebase's only real use of `+ [...]`).
       # A literal Jinja list (`['/dev', '/dev/shm']`, or `[item]` - a
       # single-element array wrapping a *variable* reference, dev-sec
       # os_hardening's own `acc | default([]) + [item]` accumulator
@@ -3225,12 +3157,12 @@ module Krikri
           token[...-1].each_char.all?(&.ascii_number?)
       end
 
-      # The Crinja-first attempt for a leading-paren expression, split out
+      # The engine-first attempt for a leading-paren expression, split out
       # of #evaluate_expr_access so the strict bracket-index check below
       # sits OUTSIDE the blanket rescue (a raise from it must propagate as
       # a real task failure, not be swallowed into the hand-rolled
       # fallback and silently collapse to "undefined" again).
-      private def evaluate_leading_paren_crinja_first(expr : String, paren : {String, String}) : String
+      private def evaluate_leading_paren_via_jinja(expr : String, paren : {String, String}) : String
         begin
           value = render_via_jinja_value(expr)
         rescue e : KrikriJinja::TemplateError
@@ -3259,7 +3191,7 @@ module Krikri
           return evaluate_leading_paren(paren)
         end
 
-        # Crinja resolves a bracket index into Python None (or an
+        # the engine resolves a bracket index into Python None (or an
         # out-of-range index into a real list) to its own Undefined -
         # a Crystal nil here, indistinguishable from a genuinely-undefined
         # base - so the strict check runs on BOTH a nil result and a
@@ -3273,7 +3205,7 @@ module Krikri
       end
 
       # Krikri.bracket_index_failure_message for this expression, with any
-      # internal evaluation failure (unknown Crinja feature, depth guard)
+      # internal evaluation failure (unknown the engine feature, depth guard)
       # demoted to "no detectable failure" so the strict check can never
       # turn an evaluator gap into a spurious task failure.
       private def bracket_index_failure(expr : String) : String?
@@ -3295,16 +3227,16 @@ module Krikri
         rendered = evaluate(inner.strip)
         return rendered if suffix.empty?
 
-        parsed = BigJson.parse(rendered) rescue JSON::Any.new(rendered)
+        parsed = parse_rendered(rendered)
         walk_part, filter_part = split_suffix_walk_and_filters(suffix)
         # The split cuts at the `|` itself, so the walk-able prefix keeps
         # the blank before it (".versions | ..." -> ".versions ") -
         # `@lookup.walk` does no trimming of its own, so that trailing
         # blank made it look up the dict key "versions " and return nil,
         # collapsing the whole expression to "undefined". Same
-        # diodonfrost.vagrant shape as the Crinja-side unknown-filter
+        # diodonfrost.vagrant shape as the the engine-side unknown-filter
         # gate in `JinjaRenderer#evaluate_value!` - this is that
-        # branch's hand-rolled fallback path, which a non-Crinja filter
+        # branch's hand-rolled fallback path, which a non-the engine filter
         # name (one only FilterEngine implements) still reaches.
         walk_part = walk_part.strip
 
@@ -3411,11 +3343,13 @@ module Krikri
       # caller needs microseconds), and only for a non-negative delta -
       # every real use of this codebase's own `-` support subtracts an
       # earlier date from a later one.
+      SECONDS_PER_DAY = 86_400
+
       private def timedelta(diff_seconds : Int64) : JSON::Any
         JSON::Any.new({
           FilterEngine::TIMEDELTA_TAG => JSON::Any.new(true),
-          "days"                      => JSON::Any.new(diff_seconds // 86400),
-          "seconds"                   => JSON::Any.new(diff_seconds % 86400),
+          "days"                      => JSON::Any.new(diff_seconds // SECONDS_PER_DAY),
+          "seconds"                   => JSON::Any.new(diff_seconds % SECONDS_PER_DAY),
         })
       end
 
@@ -3475,12 +3409,12 @@ module Krikri
       # into `join`, not a JSON-encoded string `sort` had no choice but to
       # return before.
       private def evaluate_with_filter(expr : String) : String
-        # Crinja-first delegation, filter-chain construct: `|`-filter chains -
-        # try Crinja first via the raw-value path, same pattern as the
+        # engine-first delegation, filter-chain construct: `|`-filter chains -
+        # try the engine first via the raw-value path, same pattern as the
         # rest of #evaluate_expr's now-converged constructs. Safe because
         # of (a) a filter-coverage audit that already established every
         # `FilterEngine` filter/test has a
-        # Crinja/`jinja_filters.cr` equivalent bar `to_datetime`, and
+        # the engine/`jinja_filters.cr` equivalent bar `to_datetime`, and
         # (b) extensive empirical probing across real chain shapes used
         # throughout this codebase's own history (`combine`, `selectattr`
         # + `list` + `first`, nested `(...)` heads, `default()`,
@@ -3488,13 +3422,13 @@ module Krikri
         # `password_hash`, register-result tests like `is changed`,
         # recursive re-templating via a `{{`/`{%`-containing head value) -
         # all matched exactly. `lookup(...)`-headed chains correctly fall
-        # back (Crinja has no `lookup()` equivalent, so it raises
+        # back (the engine has no `lookup()` equivalent, so it raises
         # cleanly rather than silently misrendering); a `to_datetime`
         # head falls back the same way. Also found (not a regression -
-        # Crinja is MORE correct here): the hand-rolled `FilterEngine`
+        # the engine is MORE correct here): the hand-rolled `FilterEngine`
         # has no `round` filter at all (silently passes the value through
         # unchanged rather than rounding) - a real, pre-existing gap this
-        # convergence fixes for free on the Crinja-success path, and
+        # convergence fixes for free on the engine-success path, and
         # leaves exactly as broken as before on the (should-be-rare)
         # fallback path.
         value = render_via_jinja_value(expr)
@@ -3584,7 +3518,7 @@ module Krikri
         end
         # A filter's OWN runtime TypeError (Python's len(None) ->
         # "object of type ... has no length") is the CORRECT semantic
-        # failure, not a Crinja capability gap - falling back to the
+        # failure, not a the engine capability gap - falling back to the
         # hand-rolled chain there re-resolves the head leniently (a
         # first_found errors='ignore' no-match renders as "") and
         # silently answers 0, skipping a task real ansible fails
@@ -3813,7 +3747,7 @@ module Krikri
         return nil unless var_expr.starts_with?('(') && var_expr.ends_with?(')')
 
         rendered = evaluate(var_expr[1..-2].strip)
-        (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+        parse_rendered(rendered)
       end
 
       # `range(1, 11) | list` / `range(1, 11) | ...` - same
@@ -3866,7 +3800,7 @@ module Krikri
         return nil unless close_idx = matching_close_paren_index(var_expr, 6)
 
         lookup_rendered = evaluate_lookup(var_expr[7...close_idx])
-        result = (BigJson.parse(lookup_rendered) rescue JSON::Any.new(lookup_rendered))
+        result = parse_rendered(lookup_rendered)
         suffix = var_expr[(close_idx + 1)..]
         result = @lookup.apply_method_suffix(result, suffix) || result unless suffix.empty?
         result
@@ -3919,7 +3853,7 @@ module Krikri
           # argument instead of merging (and reporting the merge's own
           # validation failure, issue #2732).
           rendered = evaluate_dict_literal(var_expr)
-          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+          return parse_rendered(rendered)
         end
         if var_expr.includes?("[")
           # Array slicing (`list[0:2]`) and plain indexing
@@ -3930,7 +3864,7 @@ module Krikri
           # than duplicating that logic. "undefined" isn't valid
           # JSON, so it maps to a real JSON null.
           rendered = evaluate(var_expr)
-          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
+          return parse_rendered(rendered)
         end
 
         nil
