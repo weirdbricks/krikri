@@ -7,7 +7,7 @@ private def root : String
 end
 
 private def build_pattern_inventory
-  write(File.join(root, "inventory.ini"), <<-INI)
+  parse_ini(<<-INI)
     [web]
     web1.example.com
     web2.example.com
@@ -16,12 +16,16 @@ private def build_pattern_inventory
     [db]
     db1
     INI
-  Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 end
 
 private def write(path : String, content : String)
   Dir.mkdir_p(File.dirname(path))
   File.write(path, content)
+end
+
+private def parse_ini(content : String)
+  write(File.join(root, "inventory.ini"), content)
+  Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 end
 
 private def write_script(path : String, content : String)
@@ -37,136 +41,108 @@ describe Krikri::InventoryParser do
 
   describe "INI value parsing" do
     it "parses an unquoted integer as a number" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 port=8080
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["port"].must_equal(JSON::Any.new(8080_i64))
     end
 
     it "parses an unquoted float as a number" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 version=2.5
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["version"].must_equal(JSON::Any.new(2.5))
     end
 
-    # These four used to assert that `true`/`yes`/`false`/`no` become
-    # booleans, on the stated (but never checked) assumption that this
-    # matches Ansible's INI parser. It does not: Ansible runs
-    # the value through Python's `ast.literal_eval`, which knows `True`
-    # and `False` and nothing else - a live differential against
-    # ansible-core 2.19.4 over 27 values (0.9.611) has `true`, `false`,
-    # `TRUE`, `yes`, `no` and `on` all coming back as plain strings.
+    # Ansible runs INI values through Python's `ast.literal_eval`, which
+    # knows only `True`/`False` and `None`: `true`, `false`, `TRUE`, `yes`,
+    # `no` and `on` all stay plain strings (issue #2852).
     it "keeps lowercase true/yes as strings, the way literal_eval does" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 active=true enabled=yes switched=on
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["active"].must_equal(JSON::Any.new("true"))
       inventory.hosts["web1"].vars["enabled"].must_equal(JSON::Any.new("yes"))
       inventory.hosts["web1"].vars["switched"].must_equal(JSON::Any.new("on"))
     end
 
     it "keeps lowercase false/no as strings, the way literal_eval does" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 active=false enabled=no
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["active"].must_equal(JSON::Any.new("false"))
       inventory.hosts["web1"].vars["enabled"].must_equal(JSON::Any.new("no"))
     end
 
     # Python's own spelling, and the ONLY spelling that yields a bool.
     it "parses capitalized True/False as booleans" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 active=True enabled=False
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["active"].must_equal(JSON::Any.new(true))
       inventory.hosts["web1"].vars["enabled"].must_equal(JSON::Any.new(false))
     end
 
     it "keeps a quoted integer as a string (preserving leading zeros)" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 version="0123"
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["version"].must_equal(JSON::Any.new("0123"))
     end
 
     it "keeps a quoted boolean as a string" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 flag="true"
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["flag"].must_equal(JSON::Any.new("true"))
     end
 
     it "keeps a single-quoted integer as a string" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 code='007'
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["code"].must_equal(JSON::Any.new("007"))
     end
 
     it "keeps unquoted null as a string - only Python's None is null" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 myvar=null
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["myvar"].must_equal(JSON::Any.new("null"))
     end
 
     it "parses unquoted None as JSON null" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 myvar=None
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["myvar"].must_equal(JSON::Any.new(nil))
     end
 
     # `~` is YAML's null alias, and an INI inventory is not YAML -
     # Ansible leaves it as the one-character string.
     it "keeps a bare ~ as a string" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 myvar=~
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["myvar"].must_equal(JSON::Any.new("~"))
     end
 
     it "is case-SENSITIVE for None: only Python's own spelling is null" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 a=NULL b=Null c=none d=NONE e=None
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["a"].must_equal(JSON::Any.new("NULL"))
       inventory.hosts["web1"].vars["b"].must_equal(JSON::Any.new("Null"))
       inventory.hosts["web1"].vars["c"].must_equal(JSON::Any.new("none"))
@@ -174,14 +150,12 @@ describe Krikri::InventoryParser do
       inventory.hosts["web1"].vars["e"].must_equal(JSON::Any.new(nil))
     end
 
-    # A list-valued inventory var was previously left as text, so a
-    # `loop:` over it iterated nothing useful.
-    # In a [group:vars] block, where the whole line is one value - a
-    # host LINE is split on whitespace first (Ansible shlex-splits
-    # it), so a literal with a space in it never survives there on
-    # either engine.
+    # Container literals parse via `ast.literal_eval` (issue #2852). In a
+    # [group:vars] block the whole line is one value; a host LINE is split
+    # on whitespace first (Ansible shlex-splits it), so a literal with a
+    # space in it never survives there on either engine.
     it "parses Python list and dict literals into real containers" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1
 
@@ -191,8 +165,6 @@ describe Krikri::InventoryParser do
         mapping={'k': 'v'}
         mixed=[True, None, 'x']
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       vars = inventory.groups["web"].vars
       vars["nums"].as_a.map(&.as_i).must_equal([1, 2])
       vars["names"].as_a.map(&.as_s).must_equal(["a", "b"])
@@ -206,7 +178,7 @@ describe Krikri::InventoryParser do
     # by a colon, and real's ini plugin coerces every set to a list - so
     # `{1,2}` is [1, 2] there, not the raw text (issue #2852).
     it "parses Python set literals into lists, the way real coerces them" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1
 
@@ -215,8 +187,6 @@ describe Krikri::InventoryParser do
         single={7}
         empty=set()
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       vars = inventory.groups["web"].vars
       vars["pair"].as_a.map(&.as_i).must_equal([1, 2])
       vars["single"].as_a.map(&.as_i).must_equal([7])
@@ -224,52 +194,44 @@ describe Krikri::InventoryParser do
     end
 
     it "keeps an empty brace literal as the empty dict, not the empty set" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1
 
         [web:vars]
         nothing={}
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.groups["web"].vars["nothing"].as_h.must_be_empty
     end
 
     # literal_eval raises for anything it cannot parse, and Ansible
     # keeps the raw string when it does.
     it "keeps a malformed container literal as a string" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1
 
         [web:vars]
         broken=[1, oops]
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.groups["web"].vars["broken"].must_equal(JSON::Any.new("[1, oops]"))
     end
 
     it "keeps an unquoted plain string as a string" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 env=staging
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["web1"].vars["env"].must_equal(JSON::Any.new("staging"))
     end
   end
 
   describe "basic INI parsing" do
     it "parses hosts, inline vars, and group membership" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1 ansible_user=deploy ansible_port=2222
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       host = inventory.hosts["web1"]
       host.user.must_equal("deploy")
@@ -278,12 +240,10 @@ describe Krikri::InventoryParser do
     end
 
     it "applies ansible_user/ansible_port to every host of a range entry" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web[01:03] ansible_user=deploy ansible_port=2222
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       ["web01", "web02", "web03"].each do |name|
         host = inventory.hosts[name]
@@ -295,13 +255,11 @@ describe Krikri::InventoryParser do
 
   describe "host:port entries (issue #1067)" do
     it "splits a host:port entry into the hostname and an ansible_port var" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [g]
         127.0.0.1:2202 ansible_user=root
         web[01:02]:2200
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       # Ansible names the host WITHOUT the port and sets ansible_port as
       # an int var (verified with `ansible-inventory --list`).
@@ -321,12 +279,10 @@ describe Krikri::InventoryParser do
     end
 
     it "lets an inline ansible_port= override the entry's :port suffix" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [g]
         127.0.0.1:2202 ansible_port=2223
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       host = inventory.hosts["127.0.0.1"]
       host.port.must_equal(2223)
@@ -334,13 +290,11 @@ describe Krikri::InventoryParser do
     end
 
     it "splits only the bracketed form of a colonful host, keeping other colons literal" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [g]
         [::1]:2202
         foo:22:33
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       inventory.hosts.has_key?("[::1]").must_equal(false)
       inventory.hosts["::1"].port.must_equal(2202)
@@ -607,11 +561,10 @@ describe Krikri::InventoryParser do
       # invalidated when group membership changes (e.g. meta:
       # refresh_inventory replacing hosts/groups in place), not served
       # stale.
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [web]
         web1
         INI
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       inventory.groups_for("web1").must_equal(["web"])
 
@@ -659,12 +612,8 @@ describe Krikri::InventoryParser do
       inventory.hosts["db1"].vars.has_key?("role").must_equal(false)
     end
 
-    # Real infra repro (2026-09-20): a two-play playbook targeting a
-    # parent group failed with "'ops_probe_pubkey' is undefined" in krikri
-    # while ansible-playbook resolved it - the inventory declared the
-    # target group purely as a [group:children] parent, so the parent's
-    # own group_vars file applied to nobody here. The delegate_to: +
-    # delegate_facts: loop in the earlier play was coincidence, not cause.
+    # A parent group declared purely as a [group:children] parent must still
+    # apply its own group_vars file to hosts living in its child groups.
     it "applies a parent group's group_vars file to hosts living in its :children" do
       write(File.join(root, "inventory.ini"), <<-INI)
         [backend_nodes:children]
@@ -756,8 +705,8 @@ describe Krikri::InventoryParser do
       inventory.hosts["web1"].vars["env"].as_s.must_equal("production")
     end
 
-    # Real 2.21.6 ranks a host_vars file above the inventory file's inline
-    # host line (issue #2711); this used to assert the reverse.
+    # A host_vars file ranks above the inventory file's inline host line
+    # (issue #2711).
     it "lets a host_vars file win over the same key on an inline host line" do
       write(File.join(root, "inventory.ini"), <<-INI)
         web1 ansible_user=inline_user
@@ -772,8 +721,8 @@ describe Krikri::InventoryParser do
       inventory.hosts["web1"].vars["ansible_user"].as_s.must_equal("file_user")
     end
 
-    # Inline host vars do outrank every group_vars layer, just not a
-    # host_vars file: keep that half of the old relationship pinned.
+    # Inline host vars outrank every group_vars layer, just not a host_vars
+    # file (issue #2711).
     it "lets an inline host var win over the same key in group_vars/" do
       write(File.join(root, "inventory.ini"), <<-INI)
         [web]
@@ -805,11 +754,9 @@ describe Krikri::InventoryParser do
     end
 
     it "does nothing when no group_vars/host_vars directories exist" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         web1
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       inventory.hosts["web1"].vars.empty?.must_equal(true)
     end
@@ -901,12 +848,10 @@ describe Krikri::InventoryParser do
   # declared under an explicit [all] read as no groups at all.
   describe "ungrouped membership" do
     it "reports ungrouped for a host declared only under an explicit [all]" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [all]
         h1
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       inventory.groups_for("h1").must_equal(["ungrouped"])
       inventory.hosts_in_group("ungrouped").map(&.name).must_equal(["h1"])
@@ -925,7 +870,7 @@ describe Krikri::InventoryParser do
     end
 
     it "keeps a child group's name instead of ungrouped" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [all:children]
         web
 
@@ -933,21 +878,17 @@ describe Krikri::InventoryParser do
         w1
         INI
 
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
-
       inventory.groups_for("w1").must_equal(["web"])
     end
 
     it "does not put a host with a named group into ungrouped" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [all]
         h1
 
         [web]
         h1
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
 
       inventory.groups_for("h1").must_equal(["web"])
       inventory.hosts_in_group("ungrouped").must_be_empty
@@ -1089,11 +1030,9 @@ describe Krikri::InventoryParser do
 
   describe ".validate" do
     it "does not warn about a host with no explicit user - ansible-playbook never emits this warning" do
-      # Found round 300-303: this engine printed a spurious "Host 'x' has
-      # no user specified" inventory warning that ansible-playbook
-      # never shows for the identical inventory (SSH falls back to the
-      # local OS user, or the host is localhost/local-connection and
-      # needs no user at all).
+      # ansible-playbook emits no "no user specified" inventory warning
+      # (SSH falls back to the local OS user, and localhost/local connections
+      # need no user at all).
       write(File.join(root, "hosts.ini"), "node ansible_connection=local\n")
       inventory = Krikri::InventoryParser.parse(File.join(root, "hosts.ini"))
 
@@ -1110,7 +1049,7 @@ describe Krikri::InventoryParser do
 
   describe "inline group var precedence and reach" do
     it "lets a child group's inline vars beat its parent's" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [prod:children]
         web
 
@@ -1123,13 +1062,11 @@ describe Krikri::InventoryParser do
         [web:vars]
         tier=web
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["w1"].vars["tier"].as_s.must_equal("web")
     end
 
     it "reaches a grandchild group's hosts with a parent group's inline vars" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [prod:children]
         web
 
@@ -1142,13 +1079,11 @@ describe Krikri::InventoryParser do
         [prod:vars]
         region=eu
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["w8"].vars["region"].as_s.must_equal("eu")
     end
 
     it "applies [all:vars] below every named group" do
-      write(File.join(root, "inventory.ini"), <<-INI)
+      inventory = parse_ini(<<-INI)
         [all:vars]
         tier=all
 
@@ -1158,8 +1093,6 @@ describe Krikri::InventoryParser do
         [web:vars]
         tier=web
         INI
-
-      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
       inventory.hosts["w1"].vars["tier"].as_s.must_equal("web")
     end
   end
