@@ -199,14 +199,6 @@ module Krikri
     FUNCTION_REPR = /(<function [A-Za-z_][A-Za-z0-9_]* at )0x[0-9a-f]+(>)/
     FUNCTION_ADDR = "<ADDR>"
 
-    # The capturing host's cryptography build warns once per process that
-    # DSA support is deprecated; whether it fires depends on that host's
-    # library versions, not on the playbook, and krikri (no Python) never
-    # prints it - so a recording made where it fires could only replay
-    # there. Only these two warning lines are dropped; every other byte
-    # of the transcript still compares (issue #3279).
-    CRYPTO_DSA_WARNING = /^[^\n]*CryptographyDeprecationWarning: DSA is deprecated[^\n]*\n[^\n]*from cryptography[^\n]*\n/m
-
     # A connect to a blackholed TEST-NET-1 address (RFC 5737) fails one of
     # two ways on the same host: the SYN goes unanswered until the bounded
     # connect expires, which PyMySQL words as str(TimeoutError('timed out')),
@@ -413,7 +405,6 @@ module Krikri
       text = text.gsub(FUNCTION_REPR) do |_match, captures|
         "#{captures[1]}#{FUNCTION_ADDR}#{captures[2]}"
       end
-      text = text.gsub(CRYPTO_DSA_WARNING, "")
       text = text.gsub(STAGED_CONTENT_TEMPFILE, STAGED_CONTENT_RND)
       text = text.gsub(STAGED_VALIDATE_ANSIBLE, STAGED_VALIDATE_PATH)
       text = text.gsub(STAGED_VALIDATE_KRIKRI, STAGED_VALIDATE_PATH)

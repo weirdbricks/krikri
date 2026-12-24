@@ -6487,10 +6487,8 @@ module Krikri
           source_file, source_map, source_prefix, index)
         unless include_tasks_file
           # As above: a container file: value crashes real's path_dwim at
-          # run time (issue #3279, pre_tasks/tasks only; a handler is
-          # never reached there), so record it natively and let the
-          # executor counterfeit it; an uncovered shape keeps the old
-          # soft-skip via a nil file through parse_include_tasks.
+          # run time (issue #3279), so record it natively and let the
+          # executor counterfeit it.
           if (native = include_file_native_value(include_tasks_args)) && !handler
             task = parse_include_tasks(name || include_tasks_written, task_hash, "", play, file_dir,
               native, source_file, source_map, source_prefix, index, handler,
@@ -6499,6 +6497,9 @@ module Krikri
             task.written_action = include_tasks_written
             return task
           end
+          # Real resolves a handler's include only when it is notified, so an
+          # unnotified one must not refuse the run; degrade it instead.
+          raise "include_tasks: missing a file path" if handler
           raise StaticImportMissingFileError.new(static_import_missing_file_render(""))
         end
         include_tasks_task = parse_include_tasks(name || include_tasks_written, task_hash, include_tasks_file, play, file_dir,
