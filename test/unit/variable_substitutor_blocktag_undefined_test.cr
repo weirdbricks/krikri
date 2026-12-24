@@ -402,3 +402,98 @@ describe "Krikri::VarSubstitutor (variable_substitutor_blocktag_undefined_test.c
     end
   end
 end
+
+describe "Krikri::VarSubstitutor strict short-circuit precedence (3449 review)" do
+  def precedence_vars
+    {
+      "t" => JSON::Any.new(true),
+      "f" => JSON::Any.new(false),
+      "a" => JSON::Any.new(1_i64),
+      "b" => JSON::Any.new(1_i64),
+    } of String => JSON::Any
+  end
+
+  it "fails f and t or missing (and binds tighter than or)" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if f and t or missing %}yes{% else %}no{% endif %}", strict: true)
+    end
+  end
+
+  it "renders t or missing and f without evaluating missing" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    sub.substitute("{% if t or missing and f %}yes{% else %}no{% endif %}", strict: true).must_equal("yes")
+  end
+
+  it "renders f and missing or t without evaluating missing" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    sub.substitute("{% if f and missing or t %}yes{% else %}no{% endif %}", strict: true).must_equal("yes")
+  end
+
+  it "fails t and missing or t" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if t and missing or t %}yes{% else %}no{% endif %}", strict: true)
+    end
+  end
+
+  it "fails f or t and missing" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if f or t and missing %}yes{% else %}no{% endif %}", strict: true)
+    end
+  end
+
+  it "renders (f or t) or missing without evaluating missing" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    sub.substitute("{% if (f or t) or missing %}yes{% else %}no{% endif %}", strict: true).must_equal("yes")
+  end
+
+  it "renders not (f and missing) without evaluating missing" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    sub.substitute("{% if not (f and missing) %}yes{% else %}no{% endif %}", strict: true).must_equal("yes")
+  end
+
+  it "fails not t or missing" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if not t or missing %}yes{% else %}no{% endif %}", strict: true)
+    end
+  end
+
+  it "renders (f) and (missing) without evaluating missing" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    sub.substitute("{% if (f) and (missing) %}yes{% else %}no{% endif %}", strict: true).must_equal("no")
+  end
+
+  it "renders (a) == (b) where parens do not form one group" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    sub.substitute("{% if (a) == (b) %}yes{% else %}no{% endif %}", strict: true).must_equal("yes")
+  end
+end
+
+describe "Krikri::VarSubstitutor.deprecation_site_names? template file (3449 rescue regression)" do
+  serial!
+
+  it "returns true for a name present in the current template file" do
+    path = PluginSpecHelper.tmp_path("3449-deprecation-site.j2")
+    File.write(path, "value is {{ ansible_hostname }}\n")
+    Krikri::VarSubstitutor.push_current_template_file(path)
+    begin
+      Krikri::VarSubstitutor.deprecation_site_names?("ansible_hostname").must_equal(true)
+    ensure
+      Krikri::VarSubstitutor.pop_current_template_file
+    end
+  end
+
+  it "returns false for a name absent from the current template file" do
+    path = PluginSpecHelper.tmp_path("3449-deprecation-site.j2")
+    File.write(path, "value is {{ ansible_hostname }}\n")
+    Krikri::VarSubstitutor.push_current_template_file(path)
+    begin
+      Krikri::VarSubstitutor.deprecation_site_names?("ansible_os_family").must_equal(false)
+    ensure
+      Krikri::VarSubstitutor.pop_current_template_file
+    end
+  end
+end

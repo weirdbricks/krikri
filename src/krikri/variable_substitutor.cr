@@ -1093,8 +1093,16 @@ module Krikri
   # here instead of a real bool, so the role's own `_bts_install_full_
   # python is boolean` assert always failed regardless of the real
   # (correct) underlying value.
+  def self.try_parse_json(text : String) : JSON::Any?
+    begin
+      JSON.parse(text)
+    rescue JSON::ParseException
+      nil
+    end
+  end
+
   def self.parse_json_or_python_literal(rendered : String) : JSON::Any
-    if parsed = (JSON.parse(rendered) rescue JSON::ParseException; nil)
+    if parsed = try_parse_json(rendered)
       return parsed
     end
 
@@ -1109,7 +1117,7 @@ module Krikri
       # ordinary string value containing a stray apostrophe is never
       # misinterpreted as almost-JSON and mangled.
       if (rendered.starts_with?('{') || rendered.starts_with?('[')) &&
-         (repaired = (JSON.parse(rendered.gsub('\'', '"')) rescue JSON::ParseException; nil))
+         (repaired = try_parse_json(rendered.gsub('\'', '"')))
         repaired
       else
         JSON::Any.new(rendered)
@@ -3651,12 +3659,9 @@ module Krikri
           text = preparing.text
           next unless text && vars_dict_named_in_text?(text)
           if preparing.leaf
-            scoped = access_subtree(preparing.container, preparing.access)
-            components = leaf_components(scoped, text) ||
-                         (whole_container_first_leaf_components(preparing, scoped, "vars") if preparing.access.empty?) ||
-                         vars_leaf_components(scoped)
+            components = leaf_components(preparing.container, text)
             return nil unless components
-            return published_var_origin(preparing.host_name, preparing.name, preparing.access + components)
+            return published_var_origin(preparing.host_name, preparing.name, components)
           end
           return published_var_origin(preparing.host_name, preparing.name)
         end
@@ -3875,7 +3880,7 @@ module Krikri
     def self.vars_leaf_components(container : JSON::Any?) : Array(String)?
       found = [] of Array(String)
       collect_vars_leaf_components(container, [] of String, found)
-      found.first?
+      found.size == 1 ? found[0] : nil
     end
 
     # Whether *text* READS the internal `vars` dict - the bare `vars` token
@@ -4228,9 +4233,17 @@ module Krikri
     # clause, a task param, a template file). A read reached only through
     # another variable's value is attributed to that value's declaration
     # instead (see #fact_read_origin).
+    def self.try_read_file(path : String) : String?
+      begin
+        File.read(path)
+      rescue File::Error
+        nil
+      end
+    end
+
     def self.deprecation_site_names?(name : String) : Bool
       if path = current_template_file
-        content = (File.read(path) rescue File::Error; nil)
+        content = try_read_file(path)
         return content.try(&.includes?(name)) || false
       end
       if site = current_when_site
@@ -7746,39 +7759,86 @@ module Krikri
     end
 
     private def short_circuit_level(text : String, from : Int32, stop : Int32, spans : Array({Int32, Int32})) : Nil
-      segments, operators = split_logical_level(text, from, stop)
-      if segments.size < 2
-        # A lone parenthesized operand's inner level still decides spans.
-        segments.each do |(seg_from, seg_stop)|
-          inner = text[seg_from...seg_stop]
-          trimmed_from = seg_from + (inner.size - inner.lstrip.size)
-          trimmed_stop = seg_stop - (inner.size - inner.rstrip.size)
-          short_circuit_level(text, trimmed_from + 1, trimmed_stop - 1, spans) if text[trimmed_from]? == '(' && text[trimmed_stop - 1]? == ')'
+      seg = text[from...stop]
+      trimmed_from = from + (seg.size - seg.lstrip.size)
+      trimmed_stop = stop - (seg.size - seg.rstrip.size)
+      return if trimmed_from >= trimmed_stop
+      if fully_parenthesized_span?(text, trimmed_from, trimmed_stop)
+        short_circuit_level(text, trimmed_from + 1, trimmed_stop - 1, spans)
+        return
+      end
+      or_parts = split_top_level(text, trimmed_from, trimmed_stop, " or ")
+      if or_parts.size > 1
+        or_parts.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans) }
+        or_parts.each_with_index do |(seg_from, seg_stop), index|
+          outcome = static_logical_outcome(text, seg_from, seg_stop)
+          break if outcome.nil?
+          next unless outcome == true
+          or_parts[(index + 1)..].each { |(later_from, later_stop)| spans << {later_from, later_stop} }
+          break
         end
         return
       end
-      # Recurse first: a parenthesized operand's own inner level decides
-      # spans inside it regardless of this level's outcome.
-      segments.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans) }
-      decided = false
-      segments.each_with_index do |(seg_from, seg_stop), index|
-        if decided
-          spans << {seg_from, seg_stop}
-          next
+      and_parts = split_top_level(text, trimmed_from, trimmed_stop, " and ")
+      if and_parts.size > 1
+        and_parts.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans) }
+        decided = false
+        and_parts.each do |(seg_from, seg_stop)|
+          if decided
+            spans << {seg_from, seg_stop}
+            next
+          end
+          decided = true if static_logical_outcome(text, seg_from, seg_stop) == false
         end
-        outcome = static_logical_outcome(text, seg_from, seg_stop)
-        next if outcome.nil?
-        operator = operators[index]?
-        decided = ((!outcome && operator == " and ") || (outcome && operator == " or "))
+        return
+      end
+      recurse_parenthesized_groups(text, trimmed_from, trimmed_stop, spans)
+    end
+
+    # True when text[from...stop].strip is ONE parenthesized group: it
+    # starts with '(' and that group's matching ')' is the last char.
+    # `(a) == (b)` starts and ends with parens but is not one group.
+    private def fully_parenthesized_span?(text : String, from : Int32, stop : Int32) : Bool
+      fully_parenthesized?(text[from...stop].strip)
+    end
+
+    private def fully_parenthesized?(segment : String) : Bool
+      return false if segment.size < 2 || segment[0] != '(' || segment[-1] != ')'
+      depth = 0
+      segment.each_char_with_index do |ch, idx|
+        depth += 1 if ch == '('
+        depth -= 1 if ch == ')'
+        return false if depth == 0 && idx < segment.size - 1
+        return false if depth < 0
+      end
+      depth == 0
+    end
+
+    private def recurse_parenthesized_groups(text : String, from : Int32, stop : Int32, spans : Array({Int32, Int32})) : Nil
+      i = from
+      while i < stop
+        if text[i] == '('
+          depth = 0
+          j = i
+          while j < stop
+            depth += 1 if text[j] == '('
+            depth -= 1 if text[j] == ')'
+            break if depth == 0
+            j += 1
+          end
+          short_circuit_level(text, i + 1, j, spans) if j < stop && depth == 0
+          i = j
+        end
+        i += 1
       end
     end
 
-    # Splits text[from...stop] on top-level ` and `/` or ` (paren/bracket
-    # depth 0, string literals already stripped by the caller), returning
-    # the operand spans and the operator FOLLOWING each operand.
-    private def split_logical_level(text : String, from : Int32, stop : Int32) : {Array({Int32, Int32}), Array(String)}
+    # Splits text[from...stop] on top-level occurrences of *wanted*
+    # (paren/bracket depth 0, string literals already stripped), returning
+    # the operand spans in order. Jinja `and` binds tighter than `or`, so
+    # callers split on ` or ` first, then on ` and ` inside each part.
+    private def split_top_level(text : String, from : Int32, stop : Int32, wanted : String) : Array({Int32, Int32})
       segments = [] of {Int32, Int32}
-      operators = [] of String
       depth = 0
       start = from
       i = from
@@ -7789,11 +7849,9 @@ module Krikri
         when ')', ']', '}'
           depth -= 1 if depth > 0
         else
-          if depth == 0 && (text[i, 5]? == " and " || text[i, 4]? == " or ")
-            width = text[i, 5]? == " and " ? 5 : 4
+          if depth == 0 && text[i, wanted.size]? == wanted
             segments << {start, i}
-            operators << (width == 5 ? " and " : " or ")
-            i += width
+            i += wanted.size
             start = i
             next
           end
@@ -7801,7 +7859,7 @@ module Krikri
         i += 1
       end
       segments << {start, stop}
-      {segments, operators}
+      segments
     end
 
     # The static truthiness of one operand, or nil when this scan cannot
@@ -7813,28 +7871,19 @@ module Krikri
       segment = text[from...stop].strip
       return nil if segment.empty?
       negated = false
-      while segment.starts_with?("not ")
-        negated = !negated
-        segment = segment[4..].strip
-      end
-      outcome = nil
-      while segment.starts_with?('(') && segment.ends_with?(')')
-        inner = segment[1...-1].strip
-        return nil if inner.empty?
-        segment = inner
+      loop do
         while segment.starts_with?("not ")
           negated = !negated
           segment = segment[4..].strip
         end
+        break unless fully_parenthesized?(segment)
+        segment = segment[1...-1].strip
+        return nil if segment.empty?
       end
-      if segment.starts_with?('(') && segment.ends_with?(')')
-        inner_spans = [] of {Int32, Int32}
-        short_circuit_level(segment, 1, segment.size - 1, inner_spans)
-        # A parenthesized single operand still decides as that operand
-        # (a guard test or bare variable), not only as a whole level.
-        inner = segment[1...-1].strip
-        outcome = static_logical_outcome(inner, 0, inner.size)
-        outcome = static_logical_level_outcome(segment, 1, segment.size - 1) if outcome.nil?
+      outcome = nil
+      if split_top_level(segment, 0, segment.size, " or ").size > 1 ||
+         split_top_level(segment, 0, segment.size, " and ").size > 1
+        outcome = static_logical_level_outcome(segment, 0, segment.size)
       elsif (m = segment.match(TERNARY_DEFINED_GUARD))
         outcome = @vars.has_key?(block_tag_ref_root(m[1])) && Krikri.dict_attribute_miss_name(m[1], @vars).nil?
       elsif (m = segment.match(TERNARY_UNDEFINED_GUARD))
@@ -7862,20 +7911,30 @@ module Krikri
       end
     end
 
-    # The decided outcome of a parenthesized level: its first deciding
-    # operand under left-to-right `and`/`or` evaluation (an `or` group
-    # inside an `and` level still short-circuits per-operator, but only a
-    # uniform level proves the whole level, so mixed levels decline).
+    # The decided outcome of a logical level, `or` parts first (each an
+    # `and` chain): an `or` part proven true decides true without
+    # evaluating later parts, an `and` operand proven false decides its
+    # chain false without evaluating later operands. An operand whose
+    # outcome is unprovable (nil) proves nothing past itself, unless an
+    # earlier operand already decided its level.
     private def static_logical_level_outcome(text : String, from : Int32, stop : Int32) : Bool?
-      segments, operators = split_logical_level(text, from, stop)
-      return static_logical_outcome(text, segments[0][0], segments[0][1]) if segments.size == 1
-      return nil unless operators.all? { |op| op == operators[0] }
-      segments.each_with_index do |(seg_from, seg_stop), index|
-        outcome = static_logical_outcome(text, seg_from, seg_stop)
-        return nil if outcome.nil?
-        operator = operators[index]?
-        return outcome if ((!outcome && operator == " and ") || (outcome && operator == " or "))
-        return !outcome if index == segments.size - 1
+      or_parts = split_top_level(text, from, stop, " or ")
+      if or_parts.size > 1
+        or_parts.each do |(seg_from, seg_stop)|
+          outcome = static_logical_outcome(text, seg_from, seg_stop)
+          return true if outcome == true
+          return nil if outcome.nil?
+        end
+        return false
+      end
+      and_parts = split_top_level(text, from, stop, " and ")
+      if and_parts.size > 1
+        and_parts.each do |(seg_from, seg_stop)|
+          outcome = static_logical_outcome(text, seg_from, seg_stop)
+          return false if outcome == false
+          return nil if outcome.nil?
+        end
+        return true
       end
       nil
     end
@@ -8417,7 +8476,6 @@ module Krikri
     # first so a `== "jre"` RHS is not flagged, and skips a `for X in Y`
     # loop variable via the `loop_var` carve-out. Runs before Crinja so the
     # lenient renderer never silently treats an undefined as false.
-
     private def scan_strict_block_tags_for_undefined(text : String) : Nil
       stack = [] of BlockTagFrame
       # Names bound by a {% set %} seen SO FAR in this text. ansible-core

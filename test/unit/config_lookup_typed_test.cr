@@ -153,3 +153,25 @@ describe "lookup('config', ...) typed values" do
     out.must_include("\"msg\": [\n        \"~/.ansible/tmp\"\n    ]")
   end
 end
+
+describe "Krikri.parse_json_or_python_literal (3449 rescue regression)" do
+  it "parses a JSON object" do
+    Krikri.parse_json_or_python_literal(%({"a": 1})).as_h.must_equal({"a" => JSON::Any.new(1_i64)})
+  end
+
+  it "parses a JSON array" do
+    Krikri.parse_json_or_python_literal("[1, 2]").as_a.map(&.as_i64).must_equal([1_i64, 2_i64])
+  end
+
+  it "parses a single-quoted Python dict literal" do
+    Krikri.parse_json_or_python_literal("{'a': 1}").as_h.must_equal({"a" => JSON::Any.new(1_i64)})
+  end
+
+  it "parses Python True as bool true" do
+    Krikri.parse_json_or_python_literal("True").as_bool.must_equal(true)
+  end
+
+  it "leaves plain text as a string" do
+    Krikri.parse_json_or_python_literal("plain text").as_s.must_equal("plain text")
+  end
+end
