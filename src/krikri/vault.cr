@@ -21,6 +21,14 @@ module Krikri
   # plaintext is PKCS7-padded to a 16-byte boundary before AES-256-CTR
   # encryption; the HMAC is computed over the ciphertext (encrypt-then-MAC)
   # using the derived HMAC key.
+  # Marker for a parse-time refusal real ansible makes (defined here
+  # because this file loads before playbook_parser): the parser rescues
+  # re-raise these instead of degrading the play/task/import to a
+  # warning. A bare `raise "msg"` is a plain Exception and stays on the
+  # swallow path, so a refusal must carry this marker (issue #3279).
+  module TypedRefusal
+  end
+
   module Vault
     HEADER_PREFIX = "$ANSIBLE_VAULT;"
     PBKDF2_ROUNDS = 10_000
@@ -372,6 +380,7 @@ module Krikri
   # valid plays found in playbook", rc=4) this engine used to degrade
   # into when the raw Vault::Error reached the per-play rescue.
   class VaultFileError < Exception
+    include TypedRefusal
     getter path : String
 
     def initialize(@path : String, message : String)
@@ -393,6 +402,7 @@ module Krikri
   # load is NOT wrapped: just the bare reason line after the PLAY banner,
   # rc=4 (also live-verified) - the `deferred` shape below.
   class VarsFilesVaultError < Exception
+    include TypedRefusal
     getter path : String
     getter detail : String
 

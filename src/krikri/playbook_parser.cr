@@ -1901,6 +1901,7 @@ module Krikri
   # the message is the block's first line without ERROR_PREFIX unless the
   # subclass supplies one explicitly.
   abstract class RenderedError < Exception
+    include TypedRefusal
     getter render : String
     getter exit_code : Int32
 
@@ -1912,6 +1913,7 @@ module Krikri
 
   # Shared base for exceptions carrying an optional pre-built stderr block.
   abstract class OptionalRenderError < Exception
+    include TypedRefusal
     property render : String?
 
     def initialize(message : String, @render : String? = nil)
@@ -1925,6 +1927,7 @@ module Krikri
   # Previously this was a bare `raise "Invalid YAML in ..."`, which lost
   # the position and printed nothing like Ansible's output.
   class YamlSyntaxError < Exception
+    include TypedRefusal
     getter path : String
     getter line : Int32
     getter column : Int32
@@ -2161,6 +2164,7 @@ module Krikri
   # An unknown `strategy:`. Ansible reports it and exits 1, not the
   # parser-error 4 it uses for a malformed playbook.
   class InvalidStrategyError < Exception
+    include TypedRefusal
   end
 
   # A third-party strategy plugin that Ansible's loader would find but
@@ -2173,6 +2177,8 @@ module Krikri
   # the retry fallback, whose env setting is the only opt-in to the
   # linear run.
   class UnexecutableStrategyPluginError < Exception
+    include TypedRefusal
+
     def initialize(name : String, source : String)
       super("Strategy plugin '#{name}' (#{source}) cannot be executed by krikri-playbook; " \
             "set #{StrategyRetryFallback::RETRIES_ENV}=<n> to run this play as linear with each failed task retried <n> times, " \
@@ -2255,6 +2261,7 @@ module Krikri
   # (live-verified vs 2.19.11). Carries the fully rendered stderr block
   # for krikri-playbook.cr to print verbatim.
   class PlaybookNotListError < Exception
+    include TypedRefusal
     getter render : String
 
     def initialize(message : String, @render : String)
@@ -2269,6 +2276,7 @@ module Krikri
   # rc=1 (live-verified vs 2.21.6). The render is that release's single
   # collapsed line, cause and remote_src hint included.
   class ImportedPlaybookFileNotFoundError < Exception
+    include TypedRefusal
     getter render : String
 
     def initialize(path : String)
@@ -2321,6 +2329,7 @@ module Krikri
   # (live-verified vs 2.21.6). This applies to the top-level playbook and
   # to one reached through import_playbook: alike.
   class EmptyPlaybookError < Exception
+    include TypedRefusal
     getter render : String
 
     def initialize(path : String)
@@ -2353,6 +2362,7 @@ module Krikri
   # Carries the fully rendered stderr block for krikri-playbook.cr to
   # print verbatim.
   class ImportPlaybookEntryError < Exception
+    include TypedRefusal
     getter render : String
     getter exit_code : Int32
 
@@ -2370,6 +2380,7 @@ module Krikri
   # line and the exit code, not the frames; the plain regression test
   # (test/integration/import_playbook_recursion_test.cr) pins both.
   class ImportPlaybookRecursionError < Exception
+    include TypedRefusal
     getter render : String
     getter exit_code : Int32
 
@@ -2628,6 +2639,7 @@ module Krikri
   # class so krikri-playbook.cr can render the plain no-Origin shape
   # instead of an Origin block or the import_tasks:-path rc=1 render.
   class RoleTasksFromFileError < Exception
+    include TypedRefusal
   end
 
   # The same missing-<subdir>_from: failure for a DYNAMIC include_role:,
@@ -2864,6 +2876,7 @@ module Krikri
   # dependency chain defines - Ansible aborts, this engine ran the
   # role to completion).
   class HandlerNotFoundError < Exception
+    include TypedRefusal
   end
 
   # A tombstoned-removed module name (REMOVED_MODULE_TOMBSTONES) - the
@@ -3862,99 +3875,11 @@ module Krikri
             apply_import_playbook_entry(imported, entry_vars, entry_tags, entry_when, entry_when_list,
               path, source_map, index)
             playbook.plays.concat(imported.plays)
-          rescue ex : ImportPlaybookEntryError | ImportPlaybookRecursionError
-            # Same bypass - the entry's own PlaybookInclude load refusal
-            # (and the recursion abort) takes the whole run down, however
-            # deeply the offending line is nested.
+          rescue ex : TypedRefusal
+            # Bypasses the graceful degradation below: a parse-time refusal
+            # real ansible makes (see TypedRefusal), not a soft warning.
             raise ex
-          rescue ex : RemovedActionError
-            raise ex
-          rescue ex : UnresolvedModuleError
-            # Same bypass - an imported playbook's unresolvable module
-            # name aborts the whole run, not just that import.
-            raise ex
-          rescue ex : ConflictingActionStatementsError
-            raise ex
-          rescue ex : InvalidTaskAttributeError
-            # Same bypass - an invalid task attribute is Ansible's own
-            # playbook-load refusal (rc=4), not a per-task degradation.
-            raise ex
-          rescue ex : InvalidReservedParamError
-            raise ex
-          rescue ex : InvalidPlayAttributeError
-            # Same bypass - an unknown play key is Ansible's own
-            # playbook-load refusal (rc=4), not a per-import warning.
-            raise ex
-          rescue ex : PlayHostsRequiredError
-            # Same bypass - an imported play with no hosts: is
-            # Play.post_validate's required-field refusal, which aborts
-            # the whole run (rc=4, issue #2781).
-            raise ex
-          rescue ex : HandlerNotFoundError
-            raise ex
-          rescue ex : StaticImportRoleUndefinedError
-            raise ex
-          rescue ex : StaticImportUndefinedError
-            raise ex
-          rescue ex : StaticImportMissingFileError
-            # Same bypass - a missing import target is fatal the way
-            # Ansible is, not a soft warning. See that class's own comment.
-            raise ex
-          rescue ex : Krikri::StaticImportUnreadableFileError
-            # Same bypass - an import target that exists but cannot be read
-            # is real's parser-error refusal, not a per-task warning.
-            raise ex
-          rescue ex : YamlSyntaxError
-            # Same bypass - a syntax error in the imported file is real's
-            # whole-run YAML parsing refusal.
-            raise ex
-          rescue ex : ImportedPlaybookFileNotFoundError | ImportedPlaybookUnreadableError | EmptyPlaybookError | PlaybookNotListError | VaultFileError
-            # Same bypass - a loader refusal for the imported file itself
-            # is Ansible's whole-run load error (each class's own comment
-            # carries its rc and stream), never a per-import warning plus
-            # the generic "No valid plays found" block (issue #2759).
-            raise ex
-          rescue ex : StaticImportNonStringFileError
-            # Same bypass - see that class's own comment.
-            raise ex
-          rescue ex : RoleTasksFromFileError
-            # Same bypass - a static import_role: whose tasks_from: points
-            # at a file the role does not have refuses the WHOLE playbook
-            # (role/__init__.py, rc=4), not a soft warning. See that
-            # class's own comment.
-            raise ex
-          rescue ex : InvalidRegisterError
-            # Same bypass - Ansible refuses the whole run for an
-            # invalid register: at load time. See that class's own comment.
-            raise ex
-          rescue ex : RoleNotFoundError
-            raise ex
-          rescue ex : RoleDependencyCycleError
-            # Same bypass - an imported playbook whose static
-            # import_role: re-enters a role already being expanded is
-            # Ansible's whole-run recursion refusal (rc=1, issue #2912),
-            # never a per-import warning.
-            raise ex
-          rescue ex : LoopPreprocessError | StaticImportLoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
-            raise ex
-          rescue ex : IncludeDirectiveError
-            # Same bypass - bad include/include-role directive arguments
-            # are Ansible's own playbook-load refusal (rc=4).
-            raise ex
-          rescue ex : NonDictVarsError
-            # Same bypass - a non-mapping `vars:` on the imported play or
-            # the import line itself is Ansible's own load refusal (rc=4,
-            # issue #815).
-            raise ex
-          rescue ex : LoopControlError
-            # Same bypass - an invalid `loop_control:` on any task of the
-            # imported play (or on the import line itself) is
-            # ansible-core's load refusal (rc=4, issue #1768).
-            raise ex
-          rescue ex : RoleVarsNotDictError
-            # Same bypass - a statically imported role whose vars/ or
-            # defaults/ entry point is not a mapping is ansible-core's
-            # own role-load refusal (rc=4, issue #1129).
+          rescue ex : TypeCastError
             raise ex
           rescue ex
             puts "Warning: Failed to import playbook '#{import_path}': #{ex.message}".colorize(:yellow)
@@ -3965,163 +3890,11 @@ module Krikri
         begin
           play = parse_play(play_yaml, index, playbook_dir, File.expand_path(path), source_map, default_become, default_become_user, default_collection)
           playbook.plays << play
-        rescue ex : RemovedActionError
-          # Bypasses the graceful per-play degradation below - see its
-          # own comment. Propagates to the top-level "Error parsing
-          # playbook:" handler, matching Ansible's whole-run abort.
+        rescue ex : TypedRefusal
+          # Bypasses the graceful degradation below: a parse-time refusal
+          # real ansible makes (see TypedRefusal), not a soft warning.
           raise ex
-        rescue ex : UnresolvedModuleError
-          # Same bypass, same reason - see UnresolvedModuleError's own
-          # comment.
-          raise ex
-        rescue ex : ConflictingActionStatementsError
-          # Same bypass, same reason - see that class's own comment.
-          raise ex
-        rescue ex : InvalidTaskAttributeError
-          # Same bypass - an invalid task attribute is Ansible's own
-          # playbook-load refusal (rc=4), not a per-task degradation.
-          raise ex
-        rescue ex : InvalidReservedParamError
-          raise ex
-        rescue ex : InvalidPlayAttributeError
-          # Same bypass - an unknown play key refuses the whole playbook
-          # (rc=4), not a per-play soft-skip into "Warning: Failed to
-          # parse play N" (issue #2694).
-          raise ex
-        rescue ex : PlayHostsRequiredError
-          # Same bypass - Play.post_validate's required-field refusal ends
-          # the run (rc=4, issue #2781), not a per-play soft-skip into
-          # "Warning: Failed to parse play N" + "No valid plays found".
-          raise ex
-        rescue ex : HandlerNotFoundError
-          # Same bypass as RemovedActionError above - see that class's
-          # own comment and HandlerNotFoundError's own comment.
-          raise ex
-        rescue ex : InvalidStrategyError
-          # Same bypass: Ansible refuses the whole run for an
-          # unknown strategy rather than degrading this one play.
-          raise ex
-        rescue ex : UnexecutableStrategyPluginError
-          # Same bypass: a play whose third-party strategy plugin this
-          # engine cannot execute must stop the run, not degrade this
-          # one play into a linear run that reports results the plugin
-          # never produced (issue #1657).
-          raise ex
-        rescue ex : StaticImportRoleUndefinedError
-          raise ex
-        rescue ex : StaticImportUndefinedError
-          # Same bypass, same reason - see StaticImportUndefinedError's
-          # own comment.
-          raise ex
-        rescue ex : StaticImportMissingFileError
-          # Same bypass, same reason - see that class's own comment.
-          raise ex
-        rescue ex : Krikri::StaticImportUnreadableFileError
-          # Same bypass - an import target that exists but cannot be read
-          # is real's parser-error refusal, not a per-play soft-skip.
-          raise ex
-        rescue ex : StaticImportNonStringFileError
-          # Same bypass, same reason - see that class's own comment.
-          raise ex
-        rescue ex : RoleTasksFromFileError
-          # Same bypass, same reason - a static import_role:'s missing
-          # tasks_from: target is ansible-core's own playbook-load refusal
-          # (rc=4), not a per-play soft-skip. See that class's own comment.
-          raise ex
-        rescue ex : YamlSyntaxError
-          # Same bypass - a YAML error inside ANY file the play loads
-          # (including a role's own task file, via RoleLoader's cache)
-          # is Ansible's playbook-load refusal (rc=4), not a per-play
-          # soft-skip; the top-level rescue renders it with its Origin
-          # block. The error may have originated in this very play's
-          # parse, so the per-play rescue below would otherwise degrade
-          # it into "Warning: Failed to parse play N" with the Origin
-          # block lost.
-          raise ex
-        rescue ex : VaultFileError
-          # Same bypass - a vault-encrypted role file (fogartyp.oraswdb-
-          # install's own vault-encrypted vars/main.yml, issue #873) that
-          # no supplied vault secret can open is Ansible's DataLoader
-          # AnsibleVaultError: the whole run refuses with the [ERROR] +
-          # Origin block on STDERR and rc=1 before any play output, not a
-          # per-play soft-skip into "Warning: Failed to parse play N" +
-          # "No valid plays found in playbook" (rc=4). See VaultFileError's
-          # own comment.
-          raise ex
-        rescue ex : Krikri::VarsFilesVaultError
-          # Same bypass - a vault-encrypted vars_files entry that no
-          # supplied secret can open is ansible's whole-run refusal
-          # (rc=1), not a per-play soft-skip into "Warning: Failed to
-          # parse play N". See VarsFilesVaultError's own comment.
-          raise ex
-        rescue ex : Krikri::VarsFilesUnreadableError
-          # Same bypass - a vars_files entry the loader found but cannot
-          # read as a file is ansible's whole-run refusal (rc=4), not a
-          # per-play soft-skip into "Warning: Failed to parse play N".
-          # See VarsFilesUnreadableError's own comment.
-          raise ex
-        rescue ex : InvalidRegisterError
-          # Same bypass - Ansible refuses the whole run for an
-          # invalid register: at load time. See that class's own comment.
-          raise ex
-        rescue ex : RoleNotFoundError
-          # Same bypass, same reason - see RoleNotFoundError's own
-          # comment: Ansible refuses the whole run for a missing
-          # role (play-level or a role's own meta/main.yml dependency),
-          # not a per-play soft-skip.
-          raise ex
-        rescue ex : RoleDependencyCycleError
-          # Same bypass, same reason - Ansible refuses the whole run
-          # when a role's meta dependencies form a cycle (rc=1), not a
-          # per-play soft-skip. See that class's own comment.
-          raise ex
-        rescue ex : InvalidIncludeAttributeError
-          # Same bypass as RoleNotFoundError above -
-          # ansible-core's AnsibleParserError for an include_tasks:/
-          # include_role: with a disallowed attribute (e.g. become:/
-          # become_user:) aborts the whole playbook run (rc=4),
-          # not a per-play soft-skip into a "Warning: Failed to
-          # parse play N". Without this bypass, the play-level
-          # rescue below would convert the parse error into a
-          # warning, the play would be silently dropped, and
-          # #parse_string's own "No valid plays found in playbook"
-          # check (line just below) would fire with the original
-          # InvalidIncludeAttributeError message lost.
-          raise ex
-        rescue ex : MetaActionTypeError
-          # Same bypass - a non-string free-form meta: value (an int, a
-          # float, a bool, a list) is Ansible's own playbook-load
-          # refusal (rc=4, see that class's own comment), not a per-play
-          # soft-skip.
-          raise ex
-        rescue ex : LoopPreprocessError | StaticImportLoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
-          raise ex
-        rescue ex : IncludeDirectiveError
-          # Same bypass - bad arguments on an include/include-role
-          # directive are Ansible's own playbook-load refusal
-          # (TaskInclude.check_options / IncludeRole.load run at load
-          # time, rc=4, see that class's own comment).
-          raise ex
-        rescue ex : NonDictVarsError
-          # Same bypass - a non-mapping `vars:` on the play, a task, a
-          # block, a handler or a roles: entry is Ansible's own
-          # playbook-load refusal (rc=4, issue #815), not a per-play
-          # soft-skip.
-          raise ex
-        rescue ex : LoopControlError
-          # Same bypass - an invalid `loop_control:` on any of the play's
-          # tasks is ansible-core's load refusal (rc=4, issue #1768), not
-          # a per-play soft-skip.
-          raise ex
-        rescue ex : RoleVarsNotDictError
-          # Same bypass - a role (play-level, a meta dependency, or a
-          # statically imported one) whose vars/ or defaults/ entry
-          # point is not a mapping is ansible-core's own role-load
-          # refusal (rc=4, issue #1129), not a per-play soft-skip.
-          raise ex
-        rescue ex : KeywordValueTypeError
-          # Same bypass - a play-level tags:/name: value of the wrong type
-          # is ansible-core's own load refusal (issue #2922).
+        rescue ex : TypeCastError
           raise ex
         rescue ex
           puts "Warning: Failed to parse play #{index + 1}: #{ex.message}".colorize(:yellow)
@@ -5278,114 +5051,11 @@ module Krikri
             stamp_task_source(task, source_file, source_map, source_prefix, index)
             tasks << task
           end
-        rescue ex : RemovedActionError
-          # Bypasses the graceful per-task degradation below - see its
-          # own comment. Propagates all the way up to abort the whole
-          # playbook, matching Ansible.
+        rescue ex : TypedRefusal
+          # Bypasses the graceful degradation below: a parse-time refusal
+          # real ansible makes (see TypedRefusal), not a soft warning.
           raise ex
-        rescue ex : UnresolvedModuleError
-          # Same bypass, same reason - Ansible's playbook-load
-          # module-resolution check refuses the whole run (rc=4) for a
-          # name it can't resolve anywhere, including a task behind a
-          # `when:` (verified against ansible-core 2.19.4). Since
-          # 0.9.1050 only the tombstoned names still raise here - a
-          # plain unimplemented name flows through with
-          # unavailable_module set and is handled lazily at runtime
-          # (see the parse_task call site).
-          raise ex
-        rescue ex : ConflictingActionStatementsError
-          # Same bypass, same reason - see that class's own comment.
-          raise ex
-        rescue ex : InvalidTaskAttributeError
-          # Same bypass - an invalid task attribute is Ansible's own
-          # playbook-load refusal (rc=4), not a per-task degradation.
-          raise ex
-        rescue ex : InvalidReservedParamError
-          raise ex
-        rescue ex : StaticImportRoleUndefinedError
-          raise ex
-        rescue ex : StaticImportUndefinedError
-          # Same bypass as RemovedActionError above, same reason - see
-          # that class's own comment and StaticImportUndefinedError's.
-          raise ex
-        rescue ex : StaticImportMissingFileError
-          # Same bypass - see that class's own comment.
-          raise ex
-        rescue ex : Krikri::StaticImportUnreadableFileError
-          # Same bypass - an import target that exists but cannot be read
-          # is real's parser-error refusal, not a per-task warning.
-          raise ex
-        rescue ex : YamlSyntaxError
-          # Same bypass - a syntax error in the imported file is real's
-          # whole-run YAML parsing refusal.
-          raise ex
-        rescue ex : StaticImportNonStringFileError
-          # Same bypass - see that class's own comment.
-          raise ex
-        rescue ex : RoleTasksFromFileError
-          # Same bypass - a static import_role:'s missing tasks_from:
-          # target is ansible-core's own playbook-load refusal (rc=4),
-          # not a per-task degradation. See that class's own comment.
-          raise ex
-        rescue ex : InvalidRegisterError
-          # Same bypass - Ansible refuses the whole run for an
-          # invalid register: at load time. See that class's own comment.
-          raise ex
-        rescue ex : RoleNotFoundError
-          # Same bypass, same reason - see RoleNotFoundError's own
-          # comment. Newly reachable from here (not just #load_role
-          # directly) since a task-level `import_role:` referencing a
-          # never-installed role now checks existence at this same
-          # parse_task call site - without this bypass it would fall
-          # through to the generic per-task warning below instead of
-          # refusing the whole playbook the way Ansible does.
-          raise ex
-        rescue ex : RoleDependencyCycleError
-          # Same bypass - a static import_role: that statically re-enters
-          # a role already being expanded is Ansible's whole-run
-          # recursion refusal (rc=1, before any play output, issue
-          # #2912), not a per-task graceful skip.
-          raise ex
-        rescue ex : InvalidIncludeAttributeError
-          # Same bypass as the others above - ansible-core's
-          # AnsibleParserError for `become:` / `become_user:` /
-          # other attrs not on TaskInclude/IncludeRole's allowlist
-          # aborts the whole playbook (rc=4) rather than
-          # degrading to a "Warning: Skipping task" the way a bare
-          # Exception would. The TypedException class is what
-          # tells the rescue chain to propagate instead of swallow.
-          # See InvalidIncludeAttributeError's own comment and the
-          # round-194 writeup for the divergence history.
-          raise ex
-        rescue ex : MetaActionTypeError
-          # Same bypass - a non-string free-form meta: value (an int, a
-          # float, a bool, a list) is Ansible's own playbook-load
-          # refusal (rc=4, see that class's own comment), not a per-task
-          # graceful skip.
-          raise ex
-        rescue ex : LoopPreprocessError | StaticImportLoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
-          raise ex
-        rescue ex : IncludeDirectiveError
-          # Same bypass - bad arguments on an include/include-role
-          # directive are Ansible's own playbook-load refusal
-          # (TaskInclude.check_options / IncludeRole.load run at load
-          # time, rc=4, see that class's own comment), not a per-task
-          # graceful skip.
-          raise ex
-        rescue ex : NonDictVarsError
-          # Same bypass - a non-mapping `vars:` is ansible-core's
-          # Base._load_vars playbook-load refusal (rc=4, issue #815),
-          # not a per-task graceful skip.
-          raise ex
-        rescue ex : LoopControlError
-          # Same bypass - an invalid `loop_control:` is ansible-core's
-          # LoopControl load/validate refusal (rc=4, issue #1768), not a
-          # per-task graceful skip.
-          raise ex
-        rescue ex : KeywordValueTypeError
-          # Same bypass - a tags:/name: value of the wrong type is
-          # ansible-core's own load refusal (issue #2922), not a per-task
-          # graceful skip.
+        rescue ex : TypeCastError
           raise ex
         rescue ex
           puts "Warning: Skipping #{context} #{index + 1}: #{ex.message}".colorize(:yellow)
@@ -5654,7 +5324,25 @@ module Krikri
         written_directive_key(hash, "import_tasks"), import_value,
         include_merged_args(import_value, hash, source_file, source_map, source_prefix, source_index),
         source_file, source_map, source_prefix, source_index)
-      raise "import_tasks: missing a file path" unless file_rel
+      unless file_rel
+        # validate returned nil only for a container file: value (list or
+        # mapping), which reaches real's path_dwim and crashes there
+        # (issue #3279) - but the loop refusal below still wins over
+        # that crash, as it does over a scalar's. Without a covered
+        # section the missing-file refusal keeps the load fatal
+        # instead of the old swallowed warning.
+        if import_loop_value(hash)
+          raise StaticImportLoopError.new(
+            origin_error_render_at(
+              "You cannot use loops on 'import_tasks' statements. You should use 'include_tasks' instead.",
+              source_file, source_map,
+              source_map.try(&.at?(task_source_prefix(source_prefix, source_index)))))
+        end
+        if crash_render = static_import_non_string_file_crash(import_value, source_prefix, role_path, handler)
+          raise StaticImportNonStringFileError.new(crash_render)
+        end
+        raise StaticImportMissingFileError.new(static_import_missing_file_render(""))
+      end
 
       # loops are checked AFTER check_options (helpers.py) and BEFORE the
       # path is templated/resolved: a looped import_tasks: is a whole-run
@@ -6797,7 +6485,22 @@ module Krikri
         include_tasks_file = validate_task_include_options(
           include_tasks_written, include_tasks_value, include_tasks_args,
           source_file, source_map, source_prefix, index)
-        raise "include_tasks: missing a file path" unless include_tasks_file
+        unless include_tasks_file
+          # As above: a container file: value crashes real's path_dwim at
+          # run time (issue #3279, pre_tasks/tasks only; a handler is
+          # never reached there), so record it natively and let the
+          # executor counterfeit it; an uncovered shape keeps the old
+          # soft-skip via a nil file through parse_include_tasks.
+          if (native = include_file_native_value(include_tasks_args)) && !handler
+            task = parse_include_tasks(name || include_tasks_written, task_hash, "", play, file_dir,
+              native, source_file, source_map, source_prefix, index, handler,
+              include_tasks_args)
+            task.has_explicit_name = !name.nil?
+            task.written_action = include_tasks_written
+            return task
+          end
+          raise StaticImportMissingFileError.new(static_import_missing_file_render(""))
+        end
         include_tasks_task = parse_include_tasks(name || include_tasks_written, task_hash, include_tasks_file, play, file_dir,
           include_file_native_value(include_tasks_args), source_file, source_map, source_prefix, index, handler,
           include_tasks_args)
@@ -10353,11 +10056,17 @@ module Krikri
                 else
                   return nil
                 end
-      return nil unless (dict = import_value.as_h?) && (file_yaml = dict["file"]?)
+      file_yaml = nil
+      if dict = import_value.as_h?
+        file_yaml = dict["file"]? || dict["_raw_params"]?
+      end
+      return nil unless file_yaml
       type_name = case file_yaml.raw
                   when Int64   then "_AnsibleTaggedInt"
                   when Float64 then "_AnsibleTaggedFloat"
                   when Bool    then "bool"
+                  when Array   then "_AnsibleTaggedList"
+                  when Hash    then "_AnsibleTaggedDict"
                   else              return nil
                   end
       static_import_non_string_file_crash_render(type_name, section)
@@ -10379,8 +10088,12 @@ module Krikri
     # caret runs are Python 3.13's PEP 657 anchors, captured per line.
     private def self.static_import_non_string_file_crash_render(type_name : String, section : Symbol) : String
       pkg = "/usr/local/lib/python3.13/dist-packages/ansible"
+      # A scalar has no len(); a container reaches path_dwim's startswith
+      # check instead and dies with AttributeError there (issue #3279).
+      container = type_name.ends_with?("List") || type_name.ends_with?("Dict")
       len_event = "object of type '#{type_name}' has no len()"
-      event = "Unexpected Exception, this is probably a bug: #{len_event}"
+      startswith_event = "'#{type_name}' object has no attribute 'startswith'"
+      event = "Unexpected Exception, this is probably a bug: #{container ? startswith_event : len_event}"
       section_frames = case section
                        when :handlers
                          "  File \"#{pkg}/playbook/play.py\", line 205, in _load_handlers\n" \
@@ -10435,12 +10148,18 @@ module Krikri
         io << "        use_handlers=self._use_handlers,\n"
         io << "    )\n"
         io << trace_frame(pkg, "playbook/helpers.py", 207, "load_list_of_tasks", "include_file = loader.path_dwim(include_target)")
-        io << trace_frame(pkg, "parsing/dataloader.py", 237, "path_dwim", "given = unquote(given)")
-        io << trace_frame(pkg, "parsing/quoting.py", 27, "unquote", "if is_quoted(data):")
-        io << trace_marks(7, 9, 6)
-        io << trace_frame(pkg, "parsing/quoting.py", 22, "is_quoted", "return len(data) > 1 and data[0] == data[-1] and data[0] in ('\"', \"'\") and data[-2] != '\\\\'")
-        io << trace_marks(11, 3, 6)
-        io << "TypeError: " << len_event << "\n\n"
+        if container
+          io << trace_frame(pkg, "parsing/dataloader.py", 239, "path_dwim", "if given.startswith(os.path.sep) or given.startswith('~'):")
+          io << trace_marks(7, 0, 16)
+          io << "AttributeError: " << startswith_event << "\n\n"
+        else
+          io << trace_frame(pkg, "parsing/dataloader.py", 237, "path_dwim", "given = unquote(given)")
+          io << trace_frame(pkg, "parsing/quoting.py", 27, "unquote", "if is_quoted(data):")
+          io << trace_marks(7, 9, 6)
+          io << trace_frame(pkg, "parsing/quoting.py", 22, "is_quoted", "return len(data) > 1 and data[0] == data[-1] and data[0] in ('\"', \"'\") and data[-2] != '\\\\'")
+          io << trace_marks(11, 3, 6)
+          io << "TypeError: " << len_event << "\n\n"
+        end
         io << "The above exception was the direct cause of the following exception:\n\n"
         io << "Traceback (most recent call last):\n"
         io << trace_frame(pkg, "cli/__init__.py", 672, "cli_executor", "raise AnsibleError(\"Unexpected Exception, this is probably a bug.\") from ex")
@@ -10481,8 +10200,10 @@ module Krikri
     # ANSIBLE_STRATEGY=free printed (issue #1783).
     def self.include_tasks_non_string_file_crash_render(type_name : String, free_strategy : Bool = false) : String
       pkg = "/usr/local/lib/python3.13/dist-packages/ansible"
+      container = type_name.ends_with?("List") || type_name.ends_with?("Dict")
       len_event = "object of type '#{type_name}' has no len()"
-      event = "Unexpected Exception, this is probably a bug: #{len_event}"
+      startswith_event = "'#{type_name}' object has no attribute 'startswith'"
+      event = "Unexpected Exception, this is probably a bug: #{container ? startswith_event : len_event}"
       String.build do |io|
         io << "[ERROR]: " << event << "\n\n"
         io << "Traceback (most recent call last):\n"
@@ -10496,12 +10217,18 @@ module Krikri
           io << trace_frame(pkg, "plugins/strategy/linear.py", 241, "run", "included_files = IncludedFile.process_include_results(\n        results,\n    ...<2 lines>...\n        variable_manager=self._variable_manager\n    )")
         end
         io << trace_frame(pkg, "playbook/included_file.py", 196, "process_include_results", "include_file = loader.path_dwim(include_utr.include_file)")
-        io << trace_frame(pkg, "parsing/dataloader.py", 237, "path_dwim", "given = unquote(given)")
-        io << trace_frame(pkg, "parsing/quoting.py", 27, "unquote", "if is_quoted(data):")
-        io << trace_marks(7, 9, 6)
-        io << trace_frame(pkg, "parsing/quoting.py", 22, "is_quoted", "return len(data) > 1 and data[0] == data[-1] and data[0] in ('\"', \"'\") and data[-2] != '\\\\'")
-        io << trace_marks(11, 3, 6)
-        io << "TypeError: " << len_event << "\n\n"
+        if container
+          io << trace_frame(pkg, "parsing/dataloader.py", 239, "path_dwim", "if given.startswith(os.path.sep) or given.startswith('~'):")
+          io << trace_marks(7, 0, 16)
+          io << "AttributeError: " << startswith_event << "\n\n"
+        else
+          io << trace_frame(pkg, "parsing/dataloader.py", 237, "path_dwim", "given = unquote(given)")
+          io << trace_frame(pkg, "parsing/quoting.py", 27, "unquote", "if is_quoted(data):")
+          io << trace_marks(7, 9, 6)
+          io << trace_frame(pkg, "parsing/quoting.py", 22, "is_quoted", "return len(data) > 1 and data[0] == data[-1] and data[0] in ('\"', \"'\") and data[-2] != '\\\\'")
+          io << trace_marks(11, 3, 6)
+          io << "TypeError: " << len_event << "\n\n"
+        end
         io << "The above exception was the direct cause of the following exception:\n\n"
         io << "Traceback (most recent call last):\n"
         io << trace_frame(pkg, "cli/__init__.py", 672, "cli_executor", "raise AnsibleError(\"Unexpected Exception, this is probably a bug.\") from ex")
@@ -10521,6 +10248,8 @@ module Krikri
       return nil unless file_yaml
       case file_yaml.raw
       when Int64, Float64, Bool then JSON::Any.new(file_yaml.raw.as(Int64 | Float64 | Bool))
+      when Array                then JSON::Any.new(JSON.parse(file_yaml.to_json).as_a)
+      when Hash                 then JSON::Any.new(JSON.parse(file_yaml.to_json).as_h)
       end
     end
 
