@@ -361,6 +361,52 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.action_plugin_in_scope?("nosuchaction", [] of String).must_equal(false)
   end
 
+  # Issue #3407: ansible.netcommon and community.okd are tree-less captured
+  # collections (routing/version data only), so the action chain used to
+  # give up before following their own plugin_routing.action redirects -
+  # grpc_config -> grpc lands on netcommon's OWN action-plugin inventory,
+  # and okd's k8s -> kubernetes.core.k8s_info lands on kubernetes.core's.
+  # Real ansible-core 2.21.6 settles both hops (grpc_config runs grpc's
+  # action plugin, community.okd.k8s runs k8s_info's), so the names resolve
+  # through the hop instead of staying undecidable.
+  it "follows a tree-less collection's action redirect hop (issue #3407)" do
+    Krikri::CollectionIndex.reference_resolves?("community.okd.k8s")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("dellemc.enterprise_sonic.sonic_command")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("dellemc.enterprise_sonic.sonic_vlans")[:resolves].must_equal(true)
+  end
+
+  # The hop settles the other way too, through the builtin ACTION routing
+  # tables real's loader consults: bare `eos:`/`ios:` and the
+  # `ansible.builtin.`/`ansible.legacy.` spellings have an action-plugin
+  # hop only (no module routing), and their targets sit in the captured
+  # action-plugin inventory (live-verified vs 2.21.6: `eos:` and
+  # `ansible.builtin.ios:` both run their collection's action plugin,
+  # failing only on the connection type).
+  it "settles action-only builtin-ride hops against the inventory (issue #3407)" do
+    Krikri::CollectionIndex.reference_resolves?("eos")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("ios")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("net_put")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("ansible.builtin.ios")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("ansible.legacy.net_put")[:resolves].must_equal(true)
+  end
+
+  # A tree-less hop the inventory and the collection's own redirects
+  # cannot prove stays undecidable, never a miss: ibm.qradar's action
+  # redirects dead-end at `qradar`, which the inventory does not carry,
+  # yet real runs `ibm.qradar.rule:` through the module the release ships
+  # (live-verified vs 2.21.6). The dead bare `net_base:` redirect settles
+  # by the same token: nothing proves it, so it stays undecidable in the
+  # chain (its load refusal is the parser's separate unknown-collection
+  # gate, live-verified vs 2.21.6). ansible.netcommon is the deliberate
+  # exception that predates this fix: a legacy-core collection whose
+  # names resolve unconditionally in #chain_resolves? (pinned misses
+  # aside), so even a bogus leaf there reads true - unchanged here.
+  it "keeps an unprovable tree-less action hop undecidable (issue #3407)" do
+    Krikri::CollectionIndex.reference_resolves?("ibm.qradar.rule")[:resolves].must_be_nil
+    Krikri::CollectionIndex.reference_resolves?("splunk.es.correlation_searches")[:resolves].must_be_nil
+    Krikri::CollectionIndex.reference_resolves?("net_base")[:resolves].must_be_nil
+  end
+
   # ------------------------------------------------------------------
   # Role-private sources (files beside the playbook are NOT reference data
   # from an installation - they are executed as python).

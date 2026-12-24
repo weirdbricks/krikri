@@ -498,6 +498,30 @@ module Krikri
     end
 
     # One hop of an ACTION routing target, nil when undecidable.
+    #
+    # A collection whose file tree WAS captured settles the hop here: a
+    # plugin file (or an action-plugin inventory entry) proves it, and
+    # its own plugin_routing.action redirect passes it on. A tree-LESS
+    # collection (routing/version data only, 91 of the 102 captured) used
+    # to return nil before either could be consulted, so a hop only it
+    # could settle stayed undecidable - the module chain settles the
+    # same shape (#chain_resolves? follows a tree-less collection's own
+    # redirect), and the action chain now does too (issue #3407): the
+    # captured action-plugin inventory covers every captured collection
+    # even without a file tree, so an inventory hit proves the hop, and
+    # the collection's own captured action redirect passes it on -
+    # ansible.netcommon's grpc_config -> ansible.netcommon.grpc and
+    # community.okd's k8s -> kubernetes.core.k8s_info both land on
+    # inventory entries (live-verified vs ansible-core 2.21.6:
+    # `ansible.netcommon.grpc_config:` runs grpc's action plugin, failing
+    # only on the connection type, and `community.okd.k8s:` runs
+    # kubernetes.core's, reporting its deprecation warnings and parameter
+    # list). A tree-less hop the inventory and redirects cannot prove
+    # stays undecidable: its module files may still ship the leaf
+    # (ibm.qradar.rule's action redirect dead-ends at `qradar`, which the
+    # inventory lacks, yet real runs the name through the collection's
+    # module), never a definite miss - callers gate that on a collection
+    # the capture never saw at all (#bare_redirect_resolution).
     private def self.action_chain_resolves?(fqcn : String, seen : Set(String)) : Bool?
       return nil if seen.includes?(fqcn) || seen.size > MAX_REDIRECT_HOPS
       seen << fqcn
@@ -505,20 +529,33 @@ module Krikri
       return nil if parts.size < 3
       return true if parts[0] == "ansible" && parts[1] == "builtin" && builtin_action_plugin?(parts[2..].join('.'))
       leaf = parts[2..].join('.')
-      result = collection_has_action_plugin?(parts[0], parts[1], leaf)
-      return result unless result == false
       record = CollectionRuntimeData.collection("#{parts[0]}.#{parts[1]}")
-      if target = record.try(&.redirects["action"]?.try(&.[leaf]?))
+      return nil unless record
+      if (paths = record.paths)
+        return action_chain_treed_resolves?(fqcn, parts[0], parts[1], leaf, paths, record, seen)
+      end
+      return true if action_plugin_events_key?(parts[0], parts[1], leaf)
+      if target = record.redirects["action"]?.try(&.[leaf]?)
         return action_chain_resolves?(target, seen)
       end
-      # An empty captured tree proves nothing (issue #2014): the release
-      # real's loader imports ships action plugins the baked tree does not
-      # carry (amazon.aws's `aws_s3` -> `s3_object`, issue #3087). A name
-      # probed absent stays a miss.
-      if record.try(&.paths).try(&.empty?)
-        return false if CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
-        return nil
+      nil
+    end
+
+    # The tree-captured half of #action_chain_resolves?: a plugin file (or
+    # an inventory entry) proves the hop, the collection's own action
+    # redirect passes it on, and a populated tree that carries neither is
+    # a definite miss. An empty captured tree proves nothing (issue
+    # #2014): the release real's loader imports ships action plugins the
+    # baked tree does not carry (amazon.aws's `aws_s3` -> `s3_object`,
+    # issue #3087) - a name probed absent stays a miss, the rest nil.
+    private def self.action_chain_treed_resolves?(fqcn : String, namespace : String, collection : String,
+                                                  leaf : String, paths : Set(String), record,
+                                                  seen : Set(String)) : Bool?
+      return true if collection_has_action_plugin?(namespace, collection, leaf)
+      if target = record.redirects["action"]?.try(&.[leaf]?)
+        return action_chain_resolves?(target, seen)
       end
+      return nil if paths.empty? && !CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
       false
     end
 
@@ -581,11 +618,19 @@ module Krikri
       return {resolves: false} if PINNED_RELEASE_ABSENT_NAMES.includes?(fq)
       result = chain_resolves?("modules", fq, Set(String).new)
       return {resolves: true} if result[:resolves] == true
-      # Module routing definitively dead: real still consults the action
-      # routing before refusing (bare `ios:` resolves only through
-      # cisco.ios's action plugin, live-verified vs 2.19.11).
-      return unsure unless result[:resolves] == false
+      # Module routing undecided: real still consults the action routing
+      # before refusing (bare `ios:` resolves only through cisco.ios's
+      # action plugin, live-verified vs 2.19.11), and a tree-less
+      # collection's action hop settles the name exactly like its module
+      # hop does (community.okd.k8s -> kubernetes.core.k8s_info, whose
+      # action plugin the inventory carries - issue #3407). A proven
+      # action hit resolves; every other action verdict keeps the module
+      # chain's: a definite module miss needs its own dead action chain
+      # before it reads false, and an undecidable module chain stays
+      # undecidable.
       action = action_chain_resolves?(fq, Set(String).new)
+      return {resolves: true} if action == true
+      return unsure unless result[:resolves] == false
       action.nil? ? unsure : {resolves: action}
     end
 

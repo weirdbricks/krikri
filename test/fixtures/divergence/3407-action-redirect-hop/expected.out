@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [netcommon grpc_config hop] ***********************************************
+skipping: [localhost]
+
+TASK [builtin ios hop] *********************************************************
+skipping: [localhost]
+
+TASK [bare eos hop] ************************************************************
+skipping: [localhost]
+
+TASK [marker] ******************************************************************
+ok: [localhost] => {
+    "msg": "ran anyway"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0   
+

@@ -1,0 +1,27 @@
+# Issue #3407: a tree-less captured collection's own
+# plugin_routing.action redirect settles the name - ansible.netcommon's
+# grpc_config -> grpc lands on a captured action plugin, and the
+# builtin.action-only
+# spellings (ansible.builtin.ios / bare eos:) settle the same way through
+# the action-plugin inventory. Real ansible-core 2.21.6 loads every task
+# (each is when:-skipped) where krikri's action chain gave up at the
+# tree-less collection and left the names undecidable.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: netcommon grpc_config hop
+      ansible.netcommon.grpc_config:
+        config: x
+      when: false
+    - name: builtin ios hop
+      ansible.builtin.ios:
+        commands: ["show version"]
+      when: false
+    - name: bare eos hop
+      eos:
+        commands: ["show version"]
+      when: false
+    - name: marker
+      ansible.builtin.debug:
+        msg: ran anyway
