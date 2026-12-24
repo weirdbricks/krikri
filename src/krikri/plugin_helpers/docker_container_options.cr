@@ -15,7 +15,7 @@ module Krikri
       VOLUME_PERMISSIONS = %w[rw ro z Z consistent delegated cached rprivate private rshared shared rslave slave nocopy].to_set
 
       # `value_type` records are the (comparison_type, default mode,
-      # updatable?) triple from real's Option table.
+      # updatable?) triple from community.docker 5.2.1's Option table.
       record FieldSpec, comparison_type : String, default_mode : String, updatable : Bool
 
       FIELDS = {
@@ -108,8 +108,8 @@ module Krikri
         "oom_kill_disable" => "oom_killer",
       }
 
-      # Real OPTIONS group order (community.docker 5.2.1
-      # _module_container/base.py): create payload keys, comparison
+      # community.docker 5.2.1 OPTIONS group order
+      # (_module_container/base.py): create payload keys, comparison
       # order and update_parameters keys all follow this order, not
       # alphabetical option names.
       OPTIONS_ORDER = %w[
@@ -205,14 +205,14 @@ module Krikri
       class Fail < Exception
       end
 
-      # An uncaught exception inside real's module body (an option
-      # preprocess ValueError, filesystem error, ...), which Ansible's
-      # module wrapper turns into ModuleCrashWording.
+      # An uncaught exception inside community.docker's module body (an
+      # option preprocess ValueError, filesystem error, ...), which
+      # Ansible's module wrapper turns into ModuleCrashWording.
       class Crash < Exception
       end
 
-      # An error that real raises as DockerException, caught by
-      # DockerAPIEngineDriver.run and reported with its prefix.
+      # An error that community.docker raises as DockerException, caught
+      # by DockerAPIEngineDriver.run and reported with its prefix.
       class DockerError < Exception
       end
 
@@ -233,13 +233,6 @@ module Krikri
         return items if items
         return [] of String if raw.empty?
         raw.split(',').map(&.strip)
-      end
-
-      def self.items_for(raw : String?, field : String) : Array(String)?
-        # DockerContainerOptions has no access to plugin params; the
-        # plugin passes already-decoded lists for dict-shaped params.
-        _ = field
-        list_param(raw)
       end
 
       def self.literal_items(raw : String) : Array(String)?
@@ -265,15 +258,11 @@ module Krikri
         h ? h.transform_values { |value_entry| value_entry.as_s? || value_entry.raw.to_s } : Hash(String, String).new
       end
 
-      def self.dict_list_json(raw : String?) : Array(JSON::Any)?
+      def self.raw_list_json(raw : String?) : Array(JSON::Any)?
         return nil unless raw
         return nil unless raw.starts_with?('[')
         parsed = JSON.parse(raw) rescue nil
         parsed.try(&.as_a?)
-      end
-
-      def self.raw_list_json(raw : String?) : Array(JSON::Any)?
-        dict_list_json(raw)
       end
 
       def self.bytes(value : String, name : String, unlimited : Bool = false) : Int64
@@ -341,21 +330,16 @@ module Krikri
       def self.preprocess_devices(items : Array(String)) : Array(JSON::Any)
         items.map do |device|
           parts = device.split(':')
-          json = {} of String => JSON::Any
-          if parts.size == 1
-            json["CgroupPermissions"] = JSON::Any.new("rwm")
-            json["PathInContainer"] = JSON::Any.new(parts[0])
-            json["PathOnHost"] = JSON::Any.new(parts[0])
-          elsif parts.size == 2
-            json["CgroupPermissions"] = JSON::Any.new("rwm")
-            json["PathInContainer"] = JSON::Any.new(parts[1])
-            json["PathOnHost"] = JSON::Any.new(parts[0])
-          else
-            json["CgroupPermissions"] = JSON::Any.new(parts[2])
-            json["PathInContainer"] = JSON::Any.new(parts[1])
-            json["PathOnHost"] = JSON::Any.new(parts[0])
-          end
-          JSON::Any.new(json)
+          permissions, path_in_container = case parts.size
+                                           when 1 then {"rwm", parts[0]}
+                                           when 2 then {"rwm", parts[1]}
+                                           else        {parts[2], parts[1]}
+                                           end
+          JSON::Any.new({
+            "CgroupPermissions" => JSON::Any.new(permissions),
+            "PathInContainer"   => JSON::Any.new(path_in_container),
+            "PathOnHost"        => JSON::Any.new(parts[0]),
+          })
         end
       end
 
@@ -425,10 +409,6 @@ module Krikri
         end
       end
 
-      def self.preprocess_etc_hosts(dict : Hash(String, String)) : Array(String)
-        dict.map { |key_entry, value_entry| "#{key_entry}:#{value_entry}" }
-      end
-
       def self.preprocess_links(items : Array(String), container_name : String) : Array(String)
         items.map do |link|
           parts = link.split(':', 2)
@@ -471,8 +451,9 @@ module Krikri
       DEFAULT_IP_SENTINEL = "[[DEFAULT_IP:iewahhaeB4Sae6Aen8IeShairoh4zeph7xaekoh8Geingunaesaeweiy3ooleiwi]]"
 
       record PortResult, exposed : Array(String), bindings : Hash(String, Array(JSON::Any)) do
-        # real's create payload iterates values["ports"], a sorted list of
-        # (int port, proto) tuples, so numeric port order wins there.
+        # community.docker's create payload iterates values["ports"], a
+        # sorted list of (int port, proto) tuples, so numeric port order
+        # wins there.
         def exposed_for_payload : Array(String)
           exposed.sort_by do |entry|
             port_part, proto = entry.split('/', 2)
@@ -518,26 +499,22 @@ module Krikri
       def self.parse_port_range(text : String) : Array(Int32)
         if text.includes?('-')
           parts = text.split('-')
-          begin
-            start_port = parts[0].to_i
-            end_port = parts[1].to_i
-          rescue
+          start_port = parts[0]?.try(&.to_i?)
+          end_port = parts[1]?.try(&.to_i?)
+          unless start_port && end_port && end_port >= start_port && parts.size == 2
             raise Fail.new(%(Invalid port range: "#{text}"))
           end
-          raise Fail.new(%(Invalid port range: "#{text}")) if end_port < start_port || parts.size != 2
           (start_port..end_port).to_a
         else
-          begin
-            [text.to_i]
-          rescue
-            raise Fail.new(%(Invalid port: "#{text}"))
-          end
+          port = text.to_i?
+          raise Fail.new(%(Invalid port: "#{text}")) unless port
+          [port]
         end
       end
 
       def self.preprocess_ports(published : Array(String), exposed_items : Array(String)) : PortResult # ameba:disable Metrics/CyclomaticComplexity
         binds = Hash(String, Array(JSON::Any)).new
-        if published.any? { |port_entry| port_entry == "all" }
+        if published.includes?("all")
           raise Fail.new(%(Specifying "all" in published_ports is no longer allowed. Set publish_all_ports to "true" instead to randomly assign port mappings for those not specified by published_ports.))
         end
         published.each do |port|
@@ -626,16 +603,28 @@ module Krikri
         key.includes?('/') ? key : "#{key}/tcp"
       end
 
-      # The mounts operand (the set(dict) comparison value) plus the three
-      # create-payload fragments. `combined` is the real create dict for one
-      # mount (links normalised), `expected` is the comparison operand.
+      # The mounts operand (the set(dict) comparison value) plus the create
+      # payload fragments: `mounts` is the create-payload list, `volumes` is
+      # the named-volume map, and `binds` are the volume-bind strings.
       record MountsResult, expected : Array(JSON::Any), mounts : Array(JSON::Any), volumes : Hash(String, JSON::Any), binds : Array(String)
 
       MOUNT_TYPES_WITH_SOURCE_OPTIONAL = %w[tmpfs volume image cluster]
 
-      def self.mount_error(target : String, name : String) : String
-        %(The mount point "#{target}" appears twice in the #{name} option)
-      end
+      MOUNT_OPTION_TYPES = {
+        "create_mountpoint"         => %w[bind],
+        "labels"                    => %w[volume],
+        "no_copy"                   => %w[volume],
+        "non_recursive"             => %w[bind],
+        "propagation"               => %w[bind],
+        "read_only_force_recursive" => %w[bind],
+        "read_only_non_recursive"   => %w[bind],
+        "subpath"                   => %w[volume image],
+        "tmpfs_size"                => %w[tmpfs],
+        "tmpfs_mode"                => %w[tmpfs],
+        "tmpfs_options"             => %w[tmpfs],
+        "volume_driver"             => %w[volume],
+        "volume_options"            => %w[volume],
+      }
 
       def self.preprocess_mounts(mount_items : Array(JSON::Any), volume_items : Array(String), home : String, cwd : String) : MountsResult # ameba:disable Metrics/CyclomaticComplexity
         seen = Hash(String, String).new
@@ -661,22 +650,8 @@ module Krikri
           if source.nil? && !MOUNT_TYPES_WITH_SOURCE_OPTIONAL.includes?(mount_type)
             raise Fail.new(%(source must be specified for mount "#{target}" of type "#{mount_type}"))
           end
-          # Type-restricted suboptions (real's _MOUNT_OPTION_TYPES gate).
-          {
-            "create_mountpoint"         => %w[bind],
-            "labels"                    => %w[volume],
-            "no_copy"                   => %w[volume],
-            "non_recursive"             => %w[bind],
-            "propagation"               => %w[bind],
-            "read_only_force_recursive" => %w[bind],
-            "read_only_non_recursive"   => %w[bind],
-            "subpath"                   => %w[volume image],
-            "tmpfs_size"                => %w[tmpfs],
-            "tmpfs_mode"                => %w[tmpfs],
-            "tmpfs_options"             => %w[tmpfs],
-            "volume_driver"             => %w[volume],
-            "volume_options"            => %w[volume],
-          }.each do |opt, types|
+          # Type-restricted suboptions (community.docker's _MOUNT_OPTION_TYPES gate).
+          MOUNT_OPTION_TYPES.each do |opt, types|
             v = h[opt]?
             if v && !v.raw.nil? && !types.includes?(mount_type)
               type_plural = types.size == 1 ? "" : "s"
@@ -685,7 +660,7 @@ module Krikri
             end
           end
 
-          # Streamline options the way real's _preprocess_mounts does.
+          # Streamline options the way community.docker's _preprocess_mounts does.
           tmpfs_size_val : JSON::Any? = nil
           if (v = h["tmpfs_size"]?) && !v.raw.nil?
             begin
@@ -724,7 +699,7 @@ module Krikri
           volume_options_val : JSON::Any? = nil
           if (v = h["volume_options"]?) && !v.raw.nil?
             vd = h["volume_driver"]?.try(&.as_s?)
-            if vd && !v.raw.nil? && !(v.as_h?.try(&.empty?))
+            if vd && !(v.as_h?.try(&.empty?))
               volume_options_val = stringify_dict(v)
             end
           end
@@ -764,7 +739,7 @@ module Krikri
           exp["type"] = JSON::Any.new(mount_type) unless exp.has_key?("type")
           expected << JSON::Any.new(exp)
 
-          # Create fragment (real's _set_values_mounts).
+          # Create fragment (community.docker's _set_values_mounts).
           res = {} of String => JSON::Any
           res["Target"] = JSON::Any.new(target)
           res["Source"] = (v = h["source"]?) && !v.raw.nil? ? v : JSON::Any.new(nil)
@@ -864,32 +839,14 @@ module Krikri
         binds = [] of String
         volumes_map = Hash(String, JSON::Any).new
         new_vols.each do |vol|
-          host : String? = nil
-          container_path = vol
-          mode = "rw"
-          if vol.includes?(':')
-            parts = vol.split(':')
-            if parts.size == 3
-              host, container_path, mode = parts
-              unless valid_volume_permissions?(mode)
-                raise Fail.new("Found invalid volumes mode: #{mode}")
-              end
-            elsif parts.size == 2 && !valid_volume_permissions?(parts[1])
-              host, container_path, mode = parts[0], parts[1], "rw"
-            end
-          end
-          binds << "#{host}:#{container_path}:#{mode}" if host
-          unless host
-            next if vol.includes?(':') && vol.split(':').size == 3
-            volumes_map[vol] = JSON.parse("{}") unless vol.includes?(':') && vol.split(':').size == 2 && !valid_volume_permissions?(vol.split(':')[1])
-          end
-        end
-        volumes_map = Hash(String, JSON::Any).new
-        new_vols.each do |vol|
           parts = vol.split(':')
-          next if parts.size == 3
-          next if parts.size == 2 && !valid_volume_permissions?(parts[1])
-          volumes_map[vol] = JSON.parse("{}")
+          if parts.size == 3
+            binds << vol
+          elsif parts.size == 2 && !valid_volume_permissions?(parts[1])
+            binds << "#{parts[0]}:#{parts[1]}:rw"
+          else
+            volumes_map[vol] = JSON::Any.new({} of String => JSON::Any)
+          end
         end
 
         MountsResult.new(expected, mounts, volumes_map, binds)
@@ -961,23 +918,15 @@ module Krikri
         result
       end
 
-      # The comparison operand for healthcheck (real's get_value
-      # postprocess means an absent container healthcheck compares as
-      # {"Test": ["NONE"]}).
-      def self.healthcheck_expected(raw : String?) : Hash(String, JSON::Any)?
-        create = healthcheck_create_dict(raw)
-        return nil unless create
-        create
-      end
-
       def self.healthcheck_actual(container_hc : JSON::Any?) : Hash(String, JSON::Any)
         if container_hc.nil? || container_hc.raw.nil? || container_hc.as_h?.try { |hash_entry| hash_entry["Test"]? }.try { |test_entry| test_entry.as_a? && test_entry.as_a.map(&.as_s?) == ["NONE"] }
           return {"Test" => JSON::Any.new([JSON::Any.new("NONE")])}
         end
-        container_hc.as_h.transform_values { |value_entry| value_entry }
+        container_hc.as_h
       end
 
-      # compare_generic port: a = expected (param), b = container value.
+      # Crystal port of community.docker's compare_generic: a = expected
+      # (param), b = container value.
       def self.compare_generic(a : JSON::Any, b : JSON::Any, mode : String, datatype : String) : Bool # ameba:disable Metrics/CyclomaticComplexity
         return true if mode == "ignore"
         if a.raw.nil? || b.raw.nil?
@@ -1044,10 +993,6 @@ module Krikri
           return a.raw.as(Number).to_f == b.raw.as(Number).to_f
         end
         false
-      end
-
-      def self.json_s(value : JSON::Any) : JSON::Any
-        JSON::Any.new(value.as_s? || value.raw.to_s)
       end
 
       def self.jstr(values : Array(String)) : JSON::Any
