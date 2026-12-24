@@ -197,6 +197,37 @@ describe Krikri::JMESPath do
       Krikri::JMESPath.evaluate("foo..", j(%({"foo": 1})))
     end
   end
+
+  it "raises JMESPath::Error (not a crash) on a non-integer index or slice number" do
+    # jmespath.py rejects `[1.5]` at parse time ("Expecting: rbracket, got:
+    # dot"); the tokenizer accepts dots, so the old `.to_i64` here escaped
+    # as an uncaught ArgumentError instead of a json_query task failure.
+    error = assert_raises(Krikri::JMESPath::QueryError) do
+      Krikri::JMESPath.evaluate_json_query("foo[1.5]", j(%({"foo": [1, 2]})))
+    end
+    (error.message || "").must_include("Invalid jmespath expression: invalid number '1.5'")
+  end
+
+  it "raises JMESPath::Error (not a crash) on a non-string function argument" do
+    # jmespath.py raises JMESPathTypeError ("invalid type for value: 1,
+    # expected one of: ['string']"); the old `as_s` here escaped as an
+    # uncaught JSON::Any::TypeCastError.
+    [%(starts_with(@, 'he')), %(ends_with(@, 'he')), %(join(',', `1`))].each do |expr|
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query(expr, j(%(1)))
+      end
+      (error.message || "").must_include("JMESPathError in json_query filter plugin:")
+      (error.message || "").must_include("requires")
+    end
+  end
+
+  it "rejects a bare multi-select list after an expression, like jmespath.py" do
+    # `foo[a, b]` is a parse error in jmespath.py; only `.` puts a
+    # multi-select list after an expression (foo.[a, b]).
+    assert_raises(Krikri::JMESPath::Error) do
+      Krikri::JMESPath.evaluate("foo[a, b]", j(%({"a": 1, "b": 2})))
+    end
+  end
 end
 
 describe "json_query filter (FilterEngine / Crinja)" do
@@ -243,6 +274,10 @@ describe "json_query filter (FilterEngine / Crinja)" do
       Krikri::JMESPath.evaluate_json_query("[", JSON.parse("{}"))
     end
     err.message.must_equal(%(JMESPathError in json_query filter plugin:\nInvalid jmespath expression: Incomplete expression:\n"["\n  ^))
+    dot = assert_raises(Krikri::JMESPath::QueryError) do
+      Krikri::JMESPath.evaluate_json_query("foo.", JSON.parse("{}"))
+    end
+    dot.message.must_equal(%(JMESPathError in json_query filter plugin:\nInvalid jmespath expression: Incomplete expression:\n"foo."\n     ^))
     empty = assert_raises(Krikri::JMESPath::QueryError) do
       Krikri::JMESPath.evaluate_json_query("", JSON.parse("{}"))
     end

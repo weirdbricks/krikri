@@ -29,6 +29,12 @@ module Krikri
   module JMESPath
     class Error < Exception; end
 
+    # An expression that ends mid-way (the parser hit EOF where another
+    # token was required). Raised as its own type so the wrapper can apply
+    # jmespath.py's canned incomplete-expression shape instead of callers
+    # sniffing the EOF token's empty text out of the message (UF-004).
+    class IncompleteExpressionError < Error; end
+
     # A json_query filter failure whose message is already worded the way
     # community.general's plugin wrapper prints it (JMESPathError in
     # json_query filter plugin: ...). Callers wrap this with the
@@ -52,7 +58,7 @@ module Krikri
     # is the single shared wrapper both dispatch paths go through - the
     # hand-rolled FilterEngine calls it directly on its own JSON::Any
     # values (zero conversion), and the native `Crinja.filter(:json_query)`
-    # registration (src/krikri/jinja_filters.cr) calls it after bridging
+    # registration (src/krikri/krikri_jinja_filters.cr) calls it after bridging
     # its Crinja::Value target in, so the wrapped error text has exactly
     # one source.
     def self.evaluate_json_query(expression : String, data : JSON::Any) : JSON::Any
@@ -60,21 +66,24 @@ module Krikri
         raise QueryError.new("JMESPathError in json_query filter plugin:\nInvalid JMESPath expression: cannot be empty.")
       end
       evaluate(expression, data)
-    rescue ex : QueryError
-      raise ex
+    rescue ex : IncompleteExpressionError
+      raise QueryError.new("JMESPathError in json_query filter plugin:\n#{incomplete_expression_detail(expression)}")
     rescue ex : Error
-      raise QueryError.new("JMESPathError in json_query filter plugin:\n#{ansible_error_detail(expression, ex.message || "")}")
+      raise QueryError.new("JMESPathError in json_query filter plugin:\n#{ansible_error_detail(ex.message || "")}")
     end
 
-    # jmespath.py's exception text for a parse/evaluation failure. The
-    # incomplete-expression shape truncates the expression and underlines
-    # the end position (verified vs jmespath 1.0.1 + ansible-core 2.21.6,
-    # UF-004): "Invalid jmespath expression: Incomplete expression:\n\"[\"\n  ^".
-    def self.ansible_error_detail(expression : String, message : String) : String
-      if message.includes?("unexpected token ''") || message.includes?("got ''")
-        return "Invalid jmespath expression: Incomplete expression:\n" \
-               "#{expression.inspect}\n#{" " * (expression.size + 1)}^"
-      end
+    # jmespath.py's text for an expression that ends mid-way (verified vs
+    # jmespath 1.0.1 + ansible-core 2.21.6, UF-004): the expression is
+    # truncated-inspected and a caret underlines its end position -
+    # "Invalid jmespath expression: Incomplete expression:\n\"[\"\n  ^".
+    def self.incomplete_expression_detail(expression : String) : String
+      "Invalid jmespath expression: Incomplete expression:\n" \
+      "#{expression.inspect}\n#{" " * (expression.size + 1)}^"
+    end
+
+    # Prefixes an engine error message with jmespath.py's wording unless it
+    # already carries it (parse errors raise with the prefix in place).
+    def self.ansible_error_detail(message : String) : String
       return message if message.starts_with?("Invalid jmespath expression:") ||
                         message.starts_with?("Invalid JMESPath expression:")
       "Invalid jmespath expression: #{message}"
@@ -342,8 +351,6 @@ module Krikri
     class Parser
       def initialize(@tokens : Array(Token), @source : String); end
 
-      getter tokens
-
       def parse_expression : Node
         parse_pipe
       end
@@ -371,10 +378,22 @@ module Krikri
       private def expect(kind : TokenKind, what : String) : Token
         token = peek
         unless token.kind == kind
-          raise Error.new("Invalid jmespath expression: expected #{what}, got '#{token.text || token.kind}' in #{@source.inspect}")
+          raise_unexpected("expected #{what}, got '#{token.text}'")
         end
         advance
         token
+      end
+
+      # The EOF token's text is the empty string, so a message naming ''
+      # means the expression ended mid-way - jmespath.py reports those as
+      # an incomplete expression (see incomplete_expression_detail), which
+      # gets its own type rather than a text sniff.
+      private def raise_unexpected(message : String) : NoReturn
+        message = "Invalid jmespath expression: #{message} in #{@source.inspect}"
+        if peek.kind == TokenKind::Eof
+          raise IncompleteExpressionError.new(message)
+        end
+        raise Error.new(message)
       end
 
       private def parse_pipe : Node
@@ -453,16 +472,7 @@ module Krikri
                 # supplies the value the function's `@` sees (ansible's
                 # json_query accepts this form; the JMESPath spec does
                 # not cover it).
-                advance
-                args = [] of Node
-                unless peek.kind == TokenKind::RParen
-                  args << parse_expression
-                  while accept(TokenKind::Comma)
-                    args << parse_expression
-                  end
-                end
-                expect(TokenKind::RParen, "')'")
-                node = SubExpression.new(node, FunctionCall.new(token.text, args))
+                node = SubExpression.new(node, FunctionCall.new(token.text, parse_function_args))
               else
                 node = SubExpression.new(node, Field.new(token.text))
               end
@@ -527,16 +537,7 @@ module Krikri
         when TokenKind::Identifier
           name = advance.text
           if peek.kind == TokenKind::LParen
-            advance
-            args = [] of Node
-            unless peek.kind == TokenKind::RParen
-              args << parse_expression
-              while accept(TokenKind::Comma)
-                args << parse_expression
-              end
-            end
-            expect(TokenKind::RParen, "')'")
-            FunctionCall.new(name, args)
+            FunctionCall.new(name, parse_function_args)
           else
             Field.new(name)
           end
@@ -550,7 +551,7 @@ module Krikri
         when TokenKind::Number
           Literal.new(JSON.parse(advance.text))
         else
-          raise Error.new("Invalid jmespath expression: unexpected token '#{peek.text}' in #{@source.inspect}")
+          raise_unexpected("unexpected token '#{peek.text}'")
         end
       end
 
@@ -573,7 +574,10 @@ module Krikri
         when TokenKind::Number, TokenKind::Colon
           parse_slice_or_index(left)
         else
-          parse_multiselect_list(left)
+          # jmespath.py rejects a bare multi-select list here (`foo[a, b]`
+          # is a parse error); only a dot puts one after an expression -
+          # see parse_multiselect_list.
+          raise_unexpected("expected index, slice, wildcard, flatten or filter after '[', got '#{peek.text}'")
         end
       end
 
@@ -594,6 +598,21 @@ module Krikri
         MultiSelectHash.new(left, entries)
       end
 
+      # Parses `(expr, expr, ...)` after a function name - shared by the
+      # expression-initial and chained (`expr.join('/', @)`) forms.
+      private def parse_function_args : Array(Node)
+        expect(TokenKind::LParen, "'('")
+        args = [] of Node
+        unless peek.kind == TokenKind::RParen
+          args << parse_expression
+          while accept(TokenKind::Comma)
+            args << parse_expression
+          end
+        end
+        expect(TokenKind::RParen, "')'")
+        args
+      end
+
       # After a dot only a comma-separated multiselect list is valid
       # (`foo.[a, b]`); jmespath.py rejects `.[]`, `.[0]` and `.[?...]`
       # there - those need a field between the dot and the bracket.
@@ -612,15 +631,15 @@ module Krikri
         step : Int64? = nil
 
         if token = accept(TokenKind::Number)
-          start = token.text.to_i64
+          start = parse_number(token)
         end
 
         if accept(TokenKind::Colon)
-          stop = accept(TokenKind::Number).try(&.text.to_i64)
+          stop = accept(TokenKind::Number).try { |token| parse_number(token) }
           if accept(TokenKind::Colon)
             step_token = accept(TokenKind::Number)
             raise Error.new("Invalid jmespath expression: slice step is required after second ':'") unless step_token
-            step = step_token.text.to_i64
+            step = parse_number(step_token)
           end
           expect(TokenKind::RBracket, "']'")
           Slice.new(left, start, stop, step || 1i64)
@@ -631,12 +650,19 @@ module Krikri
         end
       end
 
+      # A number token's text can still be no integer (`[1.5]` - the
+      # tokenizer accepts dots); jmespath.py rejects that at parse time.
+      private def parse_number(token : Token) : Int64
+        token.text.to_i64? ||
+          raise Error.new("Invalid jmespath expression: invalid number '#{token.text}' in #{@source.inspect}")
+      end
+
       private def expect_ident_or_string(what : String) : Token
         case peek.kind
         when TokenKind::Identifier, TokenKind::QuotedIdent
           advance
         else
-          raise Error.new("Invalid jmespath expression: expected #{what}, got '#{peek.text}' in #{@source.inspect}")
+          raise_unexpected("expected #{what}, got '#{peek.text}'")
         end
       end
 
@@ -946,10 +972,6 @@ module Krikri
         raise Error.new("Invalid jmespath expression: cannot order #{describe(l)} and #{describe(r)}")
       end
 
-      private def numeric?(raw) : Bool
-        raw.is_a?(Int64) || raw.is_a?(Float64)
-      end
-
       private def describe(raw) : String
         case raw
         when Nil            then "null"
@@ -1050,7 +1072,7 @@ module Krikri
                 when "join"
                   array = args[1]?.try(&.as_a?)
                   raise Error.new("Invalid jmespath expression: join() requires a separator and an array") unless array
-                  JSON::Any.new(array.map(&.as_s).join(args[0].as_s))
+                  JSON::Any.new(array.map { |item| string_arg(item, "join") }.join(string_arg(args[0]?, "join")))
                 when "reverse"
                   case raw = args[0]?.try(&.raw)
                   when String then JSON::Any.new(raw.reverse)
@@ -1070,9 +1092,9 @@ module Krikri
                   else             raise Error.new("Invalid jmespath expression: contains() requires a string or array")
                   end
                 when "starts_with"
-                  JSON::Any.new(args[0].as_s.starts_with?(args[1].as_s))
+                  JSON::Any.new(string_arg(args[0]?, "starts_with").starts_with?(string_arg(args[1]?, "starts_with")))
                 when "ends_with"
-                  JSON::Any.new(args[0].as_s.ends_with?(args[1].as_s))
+                  JSON::Any.new(string_arg(args[0]?, "ends_with").ends_with?(string_arg(args[1]?, "ends_with")))
                 when "merge"
                   merged = Hash(String, JSON::Any).new
                   args.each do |arg|
@@ -1146,6 +1168,14 @@ module Krikri
         else
           raise Error.new("Invalid jmespath expression: #{what}() requires a number")
         end
+      end
+
+      # jmespath.py's string-argument type check: a non-string argument is
+      # a task-failing JMESPathTypeError, never a silent coercion or a
+      # cast crash.
+      private def string_arg(value : JSON::Any?, what : String) : String
+        raise Error.new("Invalid jmespath expression: #{what}() requires strings") unless (string = value.try(&.as_s?))
+        string
       end
     end
   end
