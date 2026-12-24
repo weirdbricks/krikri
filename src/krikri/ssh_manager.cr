@@ -26,59 +26,22 @@ end
 module Krikri
   class SSHManager
     # Default per-command execution timeout for #exec/#exec_script/
-    # #daemon_send. Ansible has NO default command-duration limit
-    # at all - a foreground task runs until it completes, however long
-    # that takes (only `async:` tasks get an explicit max duration);
-    # what actually detects a genuinely dead/unreachable host is the SSH
-    # connection's own keepalive (ServerAliveInterval=60 x
-    # ServerAliveCountMax=3 below, ~180s to a hard disconnect), which
-    # this timeout duplicates and undercuts. Previously 300s (5 minutes)
-    # - too short for entirely ordinary, legitimately slow real-world
-    # tasks: found live re-benchmarking buluma.netdata (round 163
-    # regression check) - its own installer genuinely compiles from
-    # source and took a confirmed 1536s (~25.6 minutes) on the
-    # ansible-playbook side; crystal's identical task was killed at
-    # exactly 300s ("SSH command timed out... did not exit even after
-    # being killed") despite the remote command still actively running
-    # and eventually would have succeeded. The same 300s cap likely also
-    # explains 2 earlier "flaky"-looking incidents this session
-    # (robertdebock.luks, geerlingguy.java - both ordinary `dnf install`
-    # calls that occasionally took a bit over 300s on a slow mirror/cold
-    # host, not a genuine hang) that were chased down as one-off infra
-    # flakiness via isolated re-tests rather than recognized as this
-    # same root cause at the time. Raised to a generous but still-bounded
-    # 1 hour - long enough for realistic compile-from-source/large-
-    # package-install tasks, while the SSH keepalive above still catches
-    # a truly dead connection in ~3 minutes regardless of this value.
+    # #daemon_send. Ansible has no default command-duration limit at all
+    # (only `async:` tasks set an explicit max duration); a generous
+    # bound still protects against a wedged command while leaving room
+    # for compile-from-source/large-package-install tasks.
     DEFAULT_EXEC_TIMEOUT_SECONDS = 3600
 
-    # Control socket directory - STABLE across processes (no pid suffix),
-    # with per-(user, host, port) socket names below it, mirroring
-    # Ansible's own ssh.py connection plugin (a fixed ~/.ansible/cp dir,
-    # one hashed socket per target). Cross-PROCESS master reuse is
-    # Ansible behavior: a second `ansible-playbook` invocation minutes
-    # after the first rides the first run's still-alive ControlPersist
-    # master instead of dialing a fresh incoming TCP connection - which
-    # is the ONLY thing that kept f500.ufw's warm rerun reachable (the
-    # role leaves `ufw default deny incoming` + `ufw --force enable`
-    # with no allow rules; any NEW incoming connection - krikri's warm
-    # run included - times out, and Ansible's own warm rerun fails
-    # identically once its master socket is moved away, verified live on
-    # fresh Atlantic.net hosts). The per-process (pid-suffixed) layout
-    # this replaced (0.9.770) traded that reuse away to fix a concurrent-
-    # process mux race; the pid-scoped dir meant a new process could
-    # never find a previous run's master even when one was alive, so
-    # every krikri invocation dialed fresh. Socket names here are already
-    # per-target (get_control_path), so concurrent processes on DIFFERENT
-    # hosts never share a socket; concurrent clients on the SAME host's
-    # mux socket are exactly what Ansible does and what the ssh mux
-    # protocol itself is designed for.
+    # Control socket directory - stable across processes (no pid suffix),
+    # mirroring Ansible's ~/.ansible/cp so a later invocation can reuse a
+    # still-alive ControlPersist master. Socket names under it are
+    # per-target (get_control_path), so concurrent processes on different
+    # hosts never share a socket; concurrent clients on the same target's
+    # mux socket are exactly what Ansible does.
     @@control_path_dir = File.join(ENV["HOME"]? || Path.home.to_s, ".ansible", "cp")
 
-    # Read-only accessor for diagnostics/specs - the stable control-socket
-    # directory itself carries no secrets, and the spec suite pins its
-    # pid-independence (the exact property f500.ufw's warm-rerun lockout
-    # hinged on).
+    # Read-only accessor for diagnostics/specs (the spec suite pins the
+    # pid-independent directory).
     def self.control_path_dir : String
       @@control_path_dir
     end
@@ -92,11 +55,9 @@ module Krikri
       "files_downloaded"    => 0,
     }
 
-    # Initialize - ensure control directory exists.
-    # Called from exec/exec_script/upload/download/rsync_upload/
-    # rsync_upload_batch, i.e. once per SSH operation, for a directory
-    # that only ever needs creating once - so the Dir.exists? stat is
-    # guarded by a flag rather than re-run every time.
+    # Initialize - ensure the control directory exists and is safe to use.
+    # Called from every SSH operation; the directory only needs creating
+    # once, so the Dir.exists? stat is guarded by a flag.
     @@control_dir_ready = false
 
     def self.init : Nil
@@ -104,19 +65,14 @@ module Krikri
       Dir.mkdir_p(@@control_path_dir) unless Dir.exists?(@@control_path_dir)
       # Control sockets live here; the directory must never be
       # group/world-readable (0700 also blocks another local user
-      # pre-creating the dir before we do and hijacking the sockets).
-      # Both this chmod and the ownership check below run even when the
-      # directory ALREADY existed (the mkdir_p above is then a no-op) -
-      # so a foreign-owned or world-readable pre-existing directory is
-      # caught here, not bypassed: chmod by a non-owner fails loudly and
-      # the owner check raises. There is no window where a pre-existing
-      # wrong directory is used without being verified.
+      # pre-creating it to hijack the sockets). Both this chmod and the
+      # ownership check below run even when the directory already existed,
+      # so a pre-existing wrong directory is never used unverified.
       File.chmod(@@control_path_dir, 0o700)
-      # Close the mkdir->chmod window: verify the directory we now own is
-      # actually OURS and not a foreign-owned dir planted (or left) at
-      # this predictable path - same exit condition the batch dir's
-      # parent check uses. Better to hard-fail than multiplex over
-      # sockets a third party can read.
+      # Close the mkdir->chmod window: verify the directory is actually
+      # ours and not a foreign-owned dir planted (or left) at this
+      # predictable path. Better to hard-fail than multiplex over sockets
+      # a third party can read.
       if File.info(@@control_path_dir).owner_id.to_s != LibC.getuid.to_s
         raise "SSH control path dir #{@@control_path_dir} is not owned by the current user - refusing to use it"
       end
@@ -130,18 +86,16 @@ module Krikri
 
     # --- connection password (sshpass) support ---------------------------
     #
-    # `-k`/`--ask-pass`/`--connection-password-file` and an inventory
-    # `ansible_password`/`ansible_ssh_pass` land as host vars; the entry
-    # points register them here against the exact (host, user, port)
-    # triple every ssh/scp/rsync call in this file is keyed on, so all of
-    # them pick the password up without threading it through ~15 call
-    # sites. The password itself is handed to sshpass ONLY through the
-    # SSHPASS environment variable (`sshpass -e`) - never on argv, where
-    # any local user's `ps` could read it.
+    # `-k`/`--ask-pass`/`--connection-password-file` and inventory
+    # `ansible_password`/`ansible_ssh_pass` register a password here
+    # against the exact (host, user, port) triple every ssh/scp/rsync call
+    # is keyed on. It is handed to sshpass ONLY through the SSHPASS
+    # environment variable (`sshpass -e`), never on argv where `ps` could
+    # read it.
     @@connection_passwords = Hash({String, String, Int32?}, String).new
 
-    # sshpass presence, resolved once per process (same reasoning as
-    # @@rsync_available - availability cannot change mid-run).
+    # sshpass presence, resolved once per process (availability cannot
+    # change mid-run).
     @@sshpass_available : Bool? = nil
 
     def self.sshpass_available? : Bool
@@ -149,11 +103,8 @@ module Krikri
       return cached unless cached.nil?
 
       # A PATH search, not a spawned `which`: this probe runs from the
-      # synchronize action plugin, and a task whose PATH is minimal (the
-      # role that found issue #1643 ran with no rsync at all) crashed the
-      # whole playbook with File::NotFoundError when `which` itself was
-      # missing. Presence on PATH is all the caller needs, and every
-      # launch site resolves sshpass the same way.
+      # synchronize action plugin, and a minimal PATH without `which`
+      # crashed the whole playbook with File::NotFoundError (issue #1643).
       @@sshpass_available = !Process.find_executable("sshpass").nil?
     end
 
@@ -164,24 +115,17 @@ module Krikri
       @@sshpass_available = available
     end
 
-    # A registered connection password is delivered to ssh by one of two
-    # mechanisms, mirroring ansible-core 2.19's connection plugin (whose
-    # default password_mechanism is ssh_askpass): `sshpass -e` when the
-    # sshpass program is installed, and OpenSSH's own SSH_ASKPASS
-    # mechanism when it is not. Registration therefore never raises - a
-    # password without sshpass is not an error (ansible-core succeeds in
-    # exactly this situation), the askpass fallback covers it.
+    # A registered password is delivered via `sshpass -e` when sshpass is
+    # installed, or OpenSSH's SSH_ASKPASS fallback when it is not
+    # (ansible-core's default password_mechanism=ssh_askpass).
+    # Registration therefore never raises.
     def self.register_connection_password(host : String, user : String, port : Int32?, password : String?) : Nil
       return unless password
       @@connection_passwords[{host, user, port}] = password
     end
 
-    # Resolves the connection password for one target. A nil password is
-    # the only no-op (never erases a password registered elsewhere for
-    # the same triple); a found password is delivered by whichever
-    # mechanism the spawn sites pick - `sshpass -e` when sshpass is
-    # available, the askpass env overlay otherwise (see #sshpass_prefix
-    # and #sshpass_env).
+    # Resolves the connection password for one target; a nil password never
+    # erases a password registered elsewhere for the same triple.
     def self.password_for(host : String, user : String, port : Int32?) : String?
       @@connection_passwords[{host, user, port}]?
     end
@@ -193,11 +137,9 @@ module Krikri
     end
 
     # argv prefix for ssh/scp when a password is set. With sshpass
-    # installed the password travels only in SSHPASS (`sshpass -e` reads
-    # it from its own environment) - never on argv, where any local
-    # user's `ps` could read it. Without sshpass the argv stays
-    # unwrapped and the askpass overlay in #sshpass_env carries the
-    # password instead (also env-only).
+    # installed the password travels only in SSHPASS (`sshpass -e`), never
+    # on argv. Without sshpass the argv stays unwrapped and the askpass
+    # overlay in #sshpass_env carries the password (also env-only).
     def self.sshpass_prefix(password : String?) : Array(String)
       return [] of String unless password
       sshpass_available? ? ["sshpass", "-e"] : [] of String
@@ -225,12 +167,9 @@ module Krikri
     end
 
     # The extra ssh option ansible-core emits on every ssh/scp invocation
-    # under its default password_mechanism=ssh_askpass (ssh.py's
-    # `if password_mechanism == "ssh_askpass"` block), regardless of whether
-    # a connection password is configured: bounding the password prompts to
-    # one makes a wrong password fail fast instead of cycling through the
-    # helper. Kept as a spec seam with the historical password argument.
-    def self.askpass_args(_password : String? = nil) : Array(String)
+    # under its default password_mechanism=ssh_askpass (ssh.py), bounding
+    # password prompts to one so a wrong password fails fast.
+    def self.askpass_args : Array(String)
       ["-o", "NumberOfPasswordPrompts=1"]
     end
 
@@ -254,11 +193,9 @@ module Krikri
 
     # The SSH_ASKPASS helper for the no-sshpass fallback: a tiny shell
     # script that answers ssh's password prompt with SSHPASS from the
-    # environment - the same env-only channel `sshpass -e` uses, so the
-    # password never lands on argv or in a world-readable file. Written
-    # once per process (owner-executable only, staged through a private
-    # temp name + atomic rename so concurrent ssh spawns never see a
-    # half-written file) and removed at exit.
+    # environment - the same env-only channel `sshpass -e` uses. Created
+    # once per process in a fresh owner-only (0700) temp dir and removed
+    # at exit.
     @@askpass_helper : String? = nil
     @@askpass_cleanup_registered = false
 
@@ -269,9 +206,7 @@ module Krikri
       # A fresh, unpredictable, owner-only (0700) directory created with
       # mkdir (which fails if the name exists): the helper receives the
       # connection password in its environment, so another local user must
-      # not be able to pre-create the path (a predictable /tmp name that is
-      # skipped when it already exists would let them run their own script
-      # with the password) or swap the file.
+      # not be able to pre-create the path or swap the file.
       dir = File.join(Dir.tempdir, "krikri-askpass-#{Random::Secure.hex(12)}")
       Dir.mkdir(dir, 0o700)
       path = File.join(dir, "askpass.sh")
@@ -289,45 +224,20 @@ module Krikri
       path
     end
 
-    # Runs *block* (given the just-spawned *process*) on a separate fiber
-    # and bounds it to *timeout_seconds* wall-clock time - both `exec`
-    # and `exec_script` accepted a `timeout:` parameter that was never
-    # actually enforced anywhere, leaving every blocking Process call
-    # (`#wait`, and for exec_script, the write of a potentially large
-    # script into the process's own stdin pipe) able to hang forever
-    # with no escape hatch at all. `-o ServerAliveInterval=`/
-    # `ServerAliveCountMax=` only bound an *established* SSH session
-    # going idle - they do nothing for a local pipe write blocking
-    # because nothing is reading the other end (the remote host went
-    # unreachable mid-handshake, before ssh itself even started
-    # forwarding stdin), which is a local blocking syscall the SSH
-    # protocol's own keepalive machinery never sees. Found running
-    # konstruktoid-hardening's newly-batched (0.9.155) 411-item "Find
-    # possible suid binaries" step: the whole krikri-playbook process
-    # sat silent, producing no further output and no error, until an
-    # *external* `timeout` wrapper eventually killed it - a real host/
-    # network hang, not a task bug, and previously nothing inside
-    # krikri-playbook itself could ever recover from it.
+    # Runs *block* (given the spawned *process*) on a separate fiber and
+    # bounds it to *timeout_seconds* wall-clock time. SSH keepalives only
+    # bound an established session, not a local blocking Process#wait or
+    # a stdin pipe write blocked because nothing is reading the other
+    # end.
     #
-    # On timeout, SIGKILLs the process and gives it a further 5s to
-    # actually exit and report a status before giving up entirely (a
-    # hard bound of its own, in case even the kill signal doesn't
-    # unblock the fiber - e.g. if it's wedged in kernel-level uninter-
-    # ruptible I/O, vanishingly rare but not impossible).
+    # On timeout, SIGKILLs the process and gives it a 5s grace to actually
+    # exit and report a status before returning a synthesized timeout
+    # failure. The spawned fiber is left to finish on its own (a killed
+    # child unblocks wait / fails pipe writes), so nothing leaks
+    # permanently.
     #
-    # Fiber lifecycle on the timeout path (audited, not assumed): the
-    # SIGKILL guarantees the child dies, which unblocks the spawned
-    # fiber's `#wait` (or errors its stdin pipe write with EPIPE), so
-    # the fiber completes and its result lands in the capacity-1
-    # channel - either received within the 5s grace (the killed
-    # process's real exit status is then returned, e.g. 137) or, if
-    # even that doesn't arrive in time, discarded when this method
-    # returns and the channel is garbage. Either way the fiber
-    # terminates on its own; nothing leaks permanently.
-    #
-    # Public (not private) so the timeout semantics can be spec'd
-    # directly against a real local process - see
-    # test/unit/ssh_manager_timeout_test.cr.
+    # Public (not private) so the timeout semantics can be spec'd directly
+    # against a real local process - see test/unit/ssh_manager_timeout_test.cr.
     def self.run_with_timeout(
       process : Process,
       timeout_seconds : Int32,
@@ -362,10 +272,8 @@ module Krikri
     end
 
     # Process::Status#exit_code raises RuntimeError for a signal-killed
-    # process - the run_with_timeout SIGKILL path is exactly that case,
-    # so a killed child used to blow up the result block instead of
-    # reporting a status. Map a signal death to the conventional
-    # 128+signal value; anything else passes through unchanged.
+    # process (the run_with_timeout SIGKILL path). Map a signal death to
+    # the conventional 128+signal value; anything else passes through.
     private def self.signal_safe_exit_code(status : Process::Status) : Int32
       if status.normal_exit?
         status.exit_code
@@ -426,25 +334,12 @@ module Krikri
     # itself failed - no command ever ran on the remote - as opposed to
     # a remote plugin crashing after a successful connection.
     #
-    # The rule is ansible's own, not a list of wordings: ssh(1) reserves
-    # exit 255 for its own failures, and ansible's ssh connection plugin
-    # books EVERY 255 as AnsibleConnectionFailure (UNREACHABLE) apart
-    # from the NOT_SSH_ERROR_SIGNATURES above
-    # (plugins/connection/ssh.py's _handle_error). Matching only the
-    # ssh messages this engine had seen instead left every other
-    # silent-or-differently-worded death - a different ssh build's
-    # ProxyCommand failure, "Connection to <host> closed by remote
-    # host.", a server that vanishes without printing anything - booked
-    # as a generic FAILED task with exit 2. Issue #1663 is the third
-    # report of exactly that (macOS arm64 ssh wording vs this list's
-    # Linux-observed shapes: ansible-playbook said UNREACHABLE with
-    # recap unreachable=1, exit 4, this engine FAILED with failed=1,
-    # exit 2), so stop growing the wording list: a 255 exit that no
-    # other program explains IS the transport failing.
-    #
-    # A remote plugin's own exit status arrives THROUGH sshd (a normal
-    # nonzero exit, or 128+N for a signal death), never as ssh's 255 -
-    # the same collision ansible documents and accepts.
+    # The rule is ansible's own: ssh(1) reserves exit 255 for its own
+    # failures, and ansible's ssh connection plugin books EVERY 255 as
+    # AnsibleConnectionFailure (UNREACHABLE) apart from
+    # NOT_SSH_ERROR_SIGNATURES (ssh.py's _handle_error). A remote plugin's
+    # own exit status arrives through sshd (a normal nonzero exit or
+    # 128+N), never as ssh's 255 (issue #1663).
     def self.connection_level_failure?(exit_code : Int32, stderr : String, stdout : String = "") : Bool
       return false if exit_code == 0
       if exit_code == 255
@@ -487,17 +382,13 @@ module Krikri
         !NOT_SSH_ERROR_SIGNATURES.any? { |signature| stdout.includes?(signature) || stderr.includes?(signature) }
     end
 
-    # WHY: ansible-core's ssh plugin decorates every exec and file transfer
-    # with _ssh_retry (plugins/connection/ssh.py), so one operation makes
-    # `reconnection_retries + 1` attempts at the transport. A failed attempt
-    # that real would retry pauses 2**attempt - 1 seconds (capped at 30) and
-    # narrates one `ssh_retry:` line at display.vv before dialling again.
-    # Without that, a flapping endpoint real survives with
-    # `ansible_ssh_retries: 3` went UNREACHABLE here on the first refused
-    # dial (issue #2880). Exceptions are deliberately not retried: krikri
-    # only raises them for a controller-side spawn failure, which cannot
-    # recover within a run (real burns its remaining attempts on it and
-    # reports the identical failure).
+    # WHY: ansible-core's ssh plugin decorates every exec and file
+    # transfer with _ssh_retry (plugins/connection/ssh.py), so one
+    # operation makes `reconnection_retries + 1` attempts at the
+    # transport, pausing 2**attempt - 1 seconds (capped at 30) and
+    # narrating one `ssh_retry:` line at display.vv before dialling again
+    # (issue #2880). Exceptions are deliberately not retried: krikri only
+    # raises them for a controller-side spawn failure.
     private def self.with_ssh_retries(host : String, retries : Int32, ssh_cmd : Array(String), & : -> NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       total = retries < 0 ? 1 : retries + 1
       attempt = 1
@@ -562,9 +453,7 @@ module Krikri
     # Real's ActionBase wraps every low-level remote command as
     # `<executable> -c <shlex.quote(command)>` using the connection's shell
     # executable (C.DEFAULT_EXECUTABLE = /bin/sh unless
-    # ansible_shell_executable overrides it). Using /bin/sh rather than
-    # the old hardcoded /bin/bash keeps the shell family real runs and
-    # honors ansible_shell_executable (issue #3048).
+    # ansible_shell_executable overrides it - issue #3048).
     def self.wrap_remote_command(command : String, shell_executable : String? = nil) : String
       executable = shell_executable || ShellTypeSetting.default_executable
       "#{executable} -c #{shell_quote(command)}"
@@ -572,6 +461,24 @@ module Krikri
 
     private def self.resolved_shell_executable(connection : ConnectionSettings?, shell_executable : String?) : String
       shell_executable || connection.try(&.shell_executable) || ShellTypeSetting.default_executable
+    end
+
+    # Shared spawn-failure classification for #exec and #exec_script: an
+    # un-spawnable ssh binary is ansible's FAILED-task controller error
+    # (issue #1683); other spawn failures synthesize 255, or raise
+    # SpawnError when the caller asked.
+    private def self.spawn_failure_result(ssh_cmd : Array(String), ex : Exception, spawned : Bool, raise_spawn_errors : Bool, message_prefix : String) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+      if !spawned && ex.is_a?(File::Error)
+        raise SshCommandNotExecutableError.from_spawn_failure(ssh_cmd[0], ex)
+      end
+      if raise_spawn_errors && !spawned
+        raise SpawnError.new("Failed to spawn process: #{ex.message}")
+      end
+      {
+        exit_code: 255,
+        stdout:    "",
+        stderr:    "#{message_prefix}: #{ex.message}",
+      }
     end
 
     # Execute command on remote host
@@ -652,23 +559,7 @@ module Krikri
             }
           end
         rescue ex
-          # The ssh process itself failed to exec (the binary named by
-          # ansible_ssh_executable is missing/unspawnable): ansible's ssh
-          # plugin reports that a CONTROLLER error - AnsibleError chained on
-          # the Popen OSError - and the task FAILS, it never books a 255
-          # connection failure (issue #1683). Pipe-setup and other
-          # non-File::Error spawn failures keep the old 255 synthesis.
-          if !spawned && ex.is_a?(File::Error)
-            raise SshCommandNotExecutableError.from_spawn_failure(ssh_cmd[0], ex)
-          end
-          if raise_spawn_errors && !spawned
-            raise SpawnError.new("Failed to spawn process: #{ex.message}")
-          end
-          {
-            exit_code: 255,
-            stdout:    "",
-            stderr:    "SSH execution failed: #{ex.message}",
-          }
+          spawn_failure_result(ssh_cmd, ex, spawned, raise_spawn_errors, "SSH execution failed")
         ensure
           close_stdin_pty(stdin_pty)
         end
@@ -825,20 +716,7 @@ module Krikri
             }
           end
         rescue ex
-          # Same controller-error classification as #exec's rescue: an
-          # un-spawnable ssh command line is ansible's FAILED-task
-          # AnsibleError, never a 255 connection failure (issue #1683).
-          if !spawned && ex.is_a?(File::Error)
-            raise SshCommandNotExecutableError.from_spawn_failure(ssh_cmd[0], ex)
-          end
-          if raise_spawn_errors && !spawned
-            raise SpawnError.new("Failed to spawn process: #{ex.message}")
-          end
-          {
-            exit_code: 255,
-            stdout:    "",
-            stderr:    "SSH script execution failed: #{ex.message}",
-          }
+          spawn_failure_result(ssh_cmd, ex, spawned, raise_spawn_errors, "SSH script execution failed")
         end
       }
       retries = retries_for(connection)
@@ -847,59 +725,35 @@ module Krikri
       end
     end
 
-    # Perf items 1-3 (formerly
-    # SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #15, a doc since
-    # deleted) - the persistent
-    # remote executor's controller half. `exec`/`exec_script` above pay
-    # a fresh local `ssh` fork + remote process spawn on EVERY call,
-    # multiplexed over the same ControlMaster TCP session but never
-    # reusing the actual spawned processes. This instead keeps ONE
-    # `ssh ... -- <fat-plugin> --daemon` `Process` alive per (host,
-    # user, port) and speaks the length-prefixed protocol
-    # `plugin_daemon.cr` implements on the remote end directly over that
-    # process's own stdin/stdout pipes - every subsequent call is a
-    # plain write+read on an already-open pipe, no new process on
+    # Persistent remote executor's controller half: keeps ONE
+    # `ssh ... -- <fat-plugin> --daemon` Process alive per daemon key and
+    # speaks the length-prefixed protocol plugin_daemon.cr implements on
+    # the remote end directly over its stdin/stdout pipes - subsequent
+    # calls are a write+read on an already-open pipe, no new process on
     # either side.
     #
-    # Deliberately opt-in (only reached when `PluginManager.
-    # daemon_enabled?` is true) and only used for the SOLO, non-become
-    # remote-dispatch path - see `PluginManager.daemon_eligible?`'s own
-    # comment for exactly what's excluded and why. Keyed identically to
-    # `@@control_path_cache` above, same one-fiber-per-host safety
-    # argument `executor.cr`'s own `run_task_for_hosts_in_parallel`
-    # comment already documents - a given host's daemon connection is
-    # never touched by two fibers at once, so no correlation ID or lock
-    # is needed on top of this Hash.
-    # Perf item 1: keyed on the become_user
-    # too, not just (host, user, port). A daemon is one resident process
-    # running as one fixed user, so `become: true` tasks cannot share
-    # the unprivileged host connection's daemon - but they can have
-    # their own, spawned as `sudo -H -n -u <become_user> -- <binary>
-    # --daemon`. A play mixing privileged and unprivileged tasks holds
-    # two resident daemons per host, which is fine. `nil` in the last
-    # slot is the no-become daemon.
+    # Deliberately opt-in (only when PluginManager.daemon_enabled? is
+    # true) and only for the SOLO, non-become remote-dispatch path - see
+    # PluginManager.daemon_eligible?. Safety rests on one fiber per host
+    # (executor.cr's run_task_for_hosts_in_parallel), so a given daemon
+    # is never touched by two fibers at once.
+    #
+    # Keyed on (host, user, port, become_user, connection signature): a
+    # daemon runs as one fixed user, so become tasks get their own daemon
+    # (`sudo -H -n -u <become_user> -- <binary> --daemon`); nil in the
+    # become slot is the no-become daemon.
     alias DaemonKey = {String, String, Int32?, String?, String}
 
     @@daemon_processes = Hash(DaemonKey, Process).new
 
-    # Consecutive daemon failures per key. A daemon that cannot be
-    # started at all - `sudo -n` refused because this host wants a
-    # password, `requiretty` in sudoers, a NOPASSWD rule that covers
-    # the one-shot command but not this one - would otherwise cost a
-    # wasted ssh spawn on EVERY task for the rest of the run before
-    # falling back, turning item 1 into a net slowdown on exactly the
-    # hosts where it doesn't apply. After MAX_DAEMON_FAILURES in a row
-    # the key stops being tried and every task for it takes the
-    # per-task path directly.
-    #
-    # Consecutive, not cumulative, and reset by any success: a daemon
-    # dying once because `ansible.builtin.reboot` killed the SSH
-    # session mid-play must still be lazily respawned afterwards (see
-    # #daemon_send's own comment - that is the whole reconnect story),
-    # and a threshold of 3 leaves ample room for that while still
-    # bounding a hard failure to three wasted attempts.
+    # Consecutive daemon failures per key: a daemon that cannot start at
+    # all (sudo password refused, requiretty, etc.) would otherwise cost
+    # a wasted ssh spawn on every task. After MAX_DAEMON_FAILURES in a row
+    # the key stops being tried; any success resets it, so a daemon killed
+    # by a reboot is lazily respawned afterwards.
     @@daemon_failures = Hash(DaemonKey, Int32).new(0)
-    MAX_DAEMON_FAILURES = 3
+    MAX_DAEMON_FAILURES        =  3
+    SUDO_PROBE_TIMEOUT_SECONDS = 60
 
     # Whether a daemon for this key is worth attempting at all. Public
     # so PluginManager can skip the attempt before building a request,
@@ -938,23 +792,12 @@ module Krikri
       @@daemon_failures.delete({host, user, port, become_user, sig})
     end
 
-    # Drop the failure stamps of EVERY daemon key on one connection (all
-    # become_user variants share the underlying ssh session and the same
-    # target-side plugin staging dir, so one stamp on any of them is the
-    # same "this connection's daemon cannot start" belief). Used when
-    # that belief turns out to be STALE: issue #1158, where a /var/tmp
-    # sweep on the target removed the plugin binaries, the daemon spawn
-    # handshake failed on the missing binary and #spawn_daemon stamped
-    # the key permanently unavailable, and the whole run then paid the
-    # per-task ssh path for every remaining task - about 2x slower on a
-    # real host - even after the missing-binary recovery had re-uploaded
-    # the binary and the daemon would have started fine. PluginManager's
-    # #drop_stale_plugin_beliefs calls this alongside dropping the stale
-    # "the binary is there" records the same wrong belief produced.
-    # Deliberately NOT #clear_daemon_for_spec: no resident daemon exists
-    # to kill (the handshake that stamped the failure never produced
-    # one), and a daemon that IS running serves from its own already-
-    # loaded binary and must keep running.
+    # Drops the failure stamps of EVERY daemon key on one connection (all
+    # become_user variants share the ssh session and target-side plugin
+    # staging dir). Used when the "daemon cannot start" belief turns out
+    # stale after missing-binary recovery re-uploaded the binary (issue
+    # #1158). Does not kill a running daemon, which serves from its own
+    # already-loaded binary.
     def self.clear_daemon_failures(host : String, user : String, port : Int32?, sig : String = "") : Nil
       @@daemon_failures.reject! do |key, _|
         key[0] == host && key[1] == user && key[2] == port && key[4] == sig
@@ -1016,35 +859,17 @@ module Krikri
     end
 
     # Sends one request and returns the plugin's own JSON result,
-    # unwrapped - unlike `exec`/`exec_script`, there is no exit-code-vs-
-    # stdout arbitration to do here (that was a one-shot-process
-    # concept; `interpret_remote_result` doesn't apply to a persistent
-    # pipe), the daemon's response IS the plugin's real output.
+    # unwrapped - the daemon's response IS the plugin's output.
     #
-    # Failure classification is deliberately split by HOW FAR the request
-    # got, because the caller's fallback re-EXECUTES the module:
-    #
+    # Failure classification is split by how far the request got, because
+    # the caller's fallback re-EXECUTES the module:
     # - spawn/write failures mean the frame never went out in full, so
-    #   nothing dispatched and a fresh run cannot double-execute. The
-    #   exception propagates raw (this is also the entire reconnect
-    #   story: a stale daemon - e.g. after `ansible.builtin.reboot`
-    #   killed the SSH session mid-play - fails exactly once as a broken
-    #   pipe on the write, falls back safely for that one task, and a
-    #   fresh daemon gets lazily spawned next time). A daemon that never
-    #   came up at all (refused connection, missing remote binary,
-    #   failed sudo) raises out of #spawn_daemon's handshake check and
-    #   lands in this same class.
+    #   nothing dispatched and the exception propagates raw (a stale
+    #   daemon fails once as a broken pipe, then lazily respawns).
     # - a lost/unusable RESPONSE after a successful write raises
-    #   DaemonDispatchUnknownError, whichever call spawned the daemon:
-    #   the handshake it passed and the accepted request both prove the
-    #   remote process was alive at that moment, so "it ran and we can't
-    #   tell" is real, and re-executing could double-apply the module.
-    #   The caller fails the task instead.
-    # *term* rides into the daemon spawn's own environment (see
-    # #daemon_remote_command). It is a per-RUN value, not part of the
-    # daemon key: ansible's pty TERM is constant for a given controller
-    # session, so the first task to spawn a given (host, user,
-    # become_user) daemon settles it for the rest.
+    #   DaemonDispatchUnknownError, since the module may already have run.
+    # *term* rides into the daemon spawn's environment; it is per-run and
+    # not part of the daemon key.
     def self.daemon_send(
       host : String,
       user : String,
@@ -1122,26 +947,16 @@ module Krikri
       ex.is_a?(IO::Error) || ex.message.to_s.includes?("timed out")
     end
 
-    # Perf item 3: send a whole batch of
-    # steps as ONE daemon request. Same connection and same framing as
-    # #daemon_send above, and the same failure split: a request that never
-    # went out raises raw (the caller may safely re-send the group as a
-    # script, since nothing ran), while a lost or unparseable RESPONSE after
-    # a successful write raises DaemonDispatchUnknownError - the daemon
-    # passed its handshake and accepted the request, so the steps may have
-    # run and re-sending them as a script could double-apply a
-    # non-idempotent module. Only the payload shape differs.
+    # Sends a whole batch of steps as ONE daemon request, with the same
+    # connection/framing and failure split as #daemon_send: a request that
+    # never went out raises raw (the caller may safely re-send the group
+    # as a script), while a lost or unparseable response after a
+    # successful write raises DaemonDispatchUnknownError.
     #
-    # Returns the plugin results keyed by the step's index in *steps*. An
-    # index that is ABSENT never ran - the daemon stopped at an earlier
-    # failing step, exactly as `BatchScript.parse` reports a script that
-    # halted. Callers must honour that the same way they already do for
-    # the script transport.
-    #
-    # Every step here must agree on become_user, because that is what
-    # selects which resident daemon (and therefore which user) serves
-    # them - see TaskExecutor#run_batch_steps, which does the
-    # partitioning.
+    # Returns plugin results keyed by step index; an ABSENT index never
+    # ran (the daemon stopped at an earlier failing step). Every step must
+    # agree on become_user, which selects the resident daemon - see
+    # TaskExecutor#run_batch_steps.
     def self.daemon_send_batch(
       host : String,
       user : String,
@@ -1221,32 +1036,17 @@ module Krikri
     end
 
     # *become_user* non-nil spawns the daemon under `sudo -H -n -u <user>
-    # --` (the `-H` ansible's sudo become itself uses - issue #536), the
-    # same wrapper `PluginManager.remote_plugin_target`
-    # already builds for the one-shot path - deliberately the same
-    # escalation, so a host where the one-shot become path works has a
-    # daemon that works too, and one where it doesn't fails the same
-    # way (loudly, at spawn, then falls back).
+    # --` (matching PluginManager.remote_plugin_target - issue #536).
     #
-    # With *become_password* set the one thing that must NOT change is
-    # the framed stdin protocol: the password can only be prepended to
-    # that stream when sudo will actually consume it (a `sudo -S` that
-    # never prompts - NOOPASSWD - would leave the password line sitting
-    # in front of the first frame and desynchronize every read). So the
-    # decision is probed ONCE here, over a throwaway `sudo -n ... true`
-    # round trip on the same connection (never with a wrong password -
-    # that would feed PAM failure counters): `-n` succeeding means
-    # NOOPASSWD and the daemon stays `sudo -n` with a clean stream;
-    # otherwise it spawns `sudo -S -p ''` and the password line is
-    # written into this process's stdin pipe BEFORE any frame, where
-    # sudo reads it and nothing else ever sees it.
-
-    # WHY: this dial is the persistent path's version of real ansible's
-    # exec_command, so it makes the same 1 + reconnection_retries attempts
-    # (ssh.py's _ssh_retry) before the host is booked UNREACHABLE. Its
-    # narration comes from the same helper the one-shot path uses; a first
-    # attempt that was refused (issue #2880's flapping endpoint) gets its
-    # second dial here instead of failing the task.
+    # With *become_password* set, the framed stdin protocol must stay
+    # clean: if sudo never prompts (NOPASSWD), prepending the password
+    # would desynchronize every frame. Probe once with a throwaway
+    # `sudo -n ... true` over the same connection: success keeps `sudo -n`,
+    # otherwise spawn `sudo -S -p ''` and write the password line before
+    # any frame.
+    #
+    # WHY: this dial mirrors real ansible's exec_command and makes the
+    # same 1 + reconnection_retries attempts (issue #2880).
     private def self.spawn_daemon(host : String, user : String, port : Int32?, remote_binary_path : String, identity_file : String?, become_user : String? = nil, become_password : String? = nil, extra_args : Array(String) = [] of String, sig : String = "", ssh_executable : String? = nil, term : String? = nil, connection : ConnectionSettings? = nil, shell_executable : String? = nil) : Process
       control_path = get_control_path(host, user, port, sig, connection_option_user(user, connection))
       password = password_for(host, user, port)
@@ -1258,7 +1058,7 @@ module Krikri
           host, user,
           "sudo -n -u #{shell_quote(become_user)} -- true",
           port,
-          timeout: 60,
+          timeout: SUDO_PROBE_TIMEOUT_SECONDS,
           identity_file: identity_file,
           extra_args: extra_args,
           ssh_executable: ssh_executable,
@@ -1336,12 +1136,10 @@ module Krikri
         @@daemon_failures[{host, user, port, become_user, sig}] = MAX_DAEMON_FAILURES
         # The daemon's ssh died before the handshake: when its stderr is
         # a transport failure, report THAT (Ansible's own unreachable
-        # detail) and stop here. Falling through to the one-shot path
-        # used to dial over the master socket the failed daemon left
-        # behind and report "Shared connection ... closed." instead of
-        # the real "Connection refused"/"Host key verification failed"
+        # detail) and drop the failed master's socket so a fallback did
+        # not mask the real error with "Shared connection ... closed."
         # (issue #1697). Any other handshake failure (a missing plugin
-        # binary, a failed sudo) keeps the old fallback.
+        # binary, a failed sudo) falls back to the one-shot path.
         stderr_text = collected_daemon_stderr(daemon_stderr_drained, daemon_stderr)
         if !stderr_text.empty? && connection_level_exception?(IO::Error.new(stderr_text))
           File.delete(control_path) if File.exists?(control_path)
@@ -1460,18 +1258,11 @@ module Krikri
       String.new(bytes)
     end
 
-    # Same "bound a blocking local pipe op to a wall-clock timeout on a
-    # separate fiber" shape as `run_with_timeout` above (see that
-    # method's own comment for why `ServerAliveInterval`/
-    # `ServerAliveCountMax` can't cover this - a local pipe read/write
-    # with nothing on the other end is invisible to SSH's own keepalive
-    # machinery), generalized over the return type since a daemon
-    # request returns a plain `String`, not the `exec`/`exec_script`-
-    # specific `NamedTuple`. No SIGKILL escalation here - unlike a
-    # one-shot process, a daemon `Process` is meant to outlive this one
-    # call, so a timeout just raises and lets the `rescue` in
-    # `#daemon_send` tear the connection down through the normal
-    # `#kill_daemon` path instead of a bespoke kill sequence here.
+    # Bounds a blocking local pipe op (a daemon request) to a wall-clock
+    # timeout on a separate fiber - the same need as #run_with_timeout
+    # (SSH keepalives do not see a blocked local pipe), generalized over
+    # the return type. A daemon Process must outlive this call, so a
+    # timeout raises and lets the caller's #kill_daemon tear it down.
     private def self.run_io_with_timeout(timeout_seconds : Int32, &block : -> T) : T forall T
       result_channel = Channel(T).new(1)
       error_channel = Channel(Exception).new(1)
@@ -1530,15 +1321,11 @@ module Krikri
       matching = @@daemon_processes.keys.select { |(host, _, _, _, _)| host == host_name }
       matching.each do |key|
         kill_daemon(*key)
-        host, user, port, _, sig = key
-        control_path = get_control_path(host, user, port, sig)
-        Process.run("ssh", ["-O", "exit", "-o", "ControlPath=#{control_path}", "#{user}@#{host}"],
-          output: Process::Redirect::Close, error: Process::Redirect::Close)
       end
       # Every ControlMaster ever opened for this host - including the
-      # one-shot (non-daemon) sockets, which no daemon key tracks. A
-      # master established under one option set must not survive a
-      # meta: reset_connection for tasks that connect differently.
+      # daemon keys just dropped and the one-shot sockets no daemon key
+      # tracks. A master established under one option set must not survive
+      # a meta: reset_connection for tasks that connect differently.
       @@control_specs.select { |(key_host, _, _), _| key_host == host_name }.each do |(host, user, port), sigs|
         sigs.each do |sig|
           control_path = get_control_path(host, user, port, sig)
@@ -1549,10 +1336,9 @@ module Krikri
     end
 
     # Graceful shutdown for every still-open daemon connection, called
-    # once at the end of a run. Closes every daemon's stdin first (each
-    # one sees EOF and exits cleanly via `plugin_daemon.cr`'s own
-    # `rescue IO::EOFError` - no explicit "goodbye" message needed) and
-    # returns without waiting for the ssh clients to exit.
+    # once at the end of a run. Closes each daemon's stdin (it sees EOF
+    # and exits cleanly via plugin_daemon.cr) and returns without waiting
+    # for the ssh clients to exit.
     def self.close_all_daemons : Nil
       SsmRegistry.close_all
 
@@ -1568,15 +1354,10 @@ module Krikri
       end
 
       # Do NOT wait for the ssh clients to exit. Each daemon saw EOF on
-      # stdin and shuts itself down; the ssh client then exits once the
-      # remote side closes the channel, which takes a network round trip
-      # or two - and there is nothing left to read back. Waiting for it
-      # (this used to poll up to a second, then SIGKILL) was a measured
-      # ~0.15s of pure latency at the end of every run against a remote
-      # host (the "unaccounted" row of --timing-profile). The clients do not
-      # inherit our stdout (theirs is a pipe to us, stderr is closed), so
-      # they cannot hold up a caller capturing our output, and
-      # ServerAliveInterval bounds a wedged one.
+      # stdin and shuts itself down; the clients exit once the remote side
+      # closes the channel, and there is nothing left to read back. They
+      # do not inherit our stdout (stderr is closed), so they cannot hold
+      # up a caller capturing our output.
     end
 
     # Upload file to remote host via SCP
@@ -1608,8 +1389,8 @@ module Krikri
         raise "Local file not found: #{local_path}"
       end
 
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), connection_option_user(user, connection))
       password = password_for(host, user, port)
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
 
       # Use scp with ControlMaster to reuse SSH connection
       scp_cmd = scp_argv(control_path, identity_file, port, connection_option_user(user, connection), host,
@@ -1623,17 +1404,7 @@ module Krikri
       end
 
       unless result[:exit_code] == 0
-        detail = (result[:stderr] + result[:stdout]).strip
-        detail = detail.empty? ? "no output" : detail
-        # scp relays its child ssh's own exec failure ("<path>: <strerror>"
-        # before any protocol runs) - the transfer can never succeed when
-        # the ssh command line itself is un-spawnable, and ansible books
-        # that a controller error (FAILED), not a connection failure
-        # (issue #1683).
-        if transfer_ssh_spawn_failure?(detail, ssh_executable)
-          raise SshCommandNotExecutableError.from_transfer_report(ssh_executable || "ssh")
-        end
-        raise "Failed to upload #{local_path} to #{host}:#{remote_path}: #{detail}"
+        raise_transfer_failure("Failed to upload #{local_path} to #{host}:#{remote_path}", result, ssh_executable)
       end
 
       # Set permissions if different from default. Pass `mode: nil` to
@@ -1669,8 +1440,8 @@ module Krikri
       init
       @@stats["files_downloaded"] += 1
 
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), connection_option_user(user, connection))
       password = password_for(host, user, port)
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
 
       # Use scp with ControlMaster to reuse SSH connection
       scp_cmd = scp_argv(control_path, identity_file, port, connection_option_user(user, connection), host,
@@ -1683,12 +1454,7 @@ module Krikri
       end
 
       unless result[:exit_code] == 0
-        detail = (result[:stderr] + result[:stdout]).strip
-        detail = detail.empty? ? "no output" : detail
-        if transfer_ssh_spawn_failure?(detail, ssh_executable)
-          raise SshCommandNotExecutableError.from_transfer_report(ssh_executable || "ssh")
-        end
-        raise "Failed to download #{host}:#{remote_path} to #{local_path}: #{detail}"
+        raise_transfer_failure("Failed to download #{host}:#{remote_path} to #{local_path}", result, ssh_executable)
       end
     end
 
@@ -1707,6 +1473,18 @@ module Krikri
         )
       end
       {exit_code: status.exit_code? || 255, stdout: out_io.to_s, stderr: err_io.to_s}
+    end
+
+    # Raises the failure for a nonzero scp transfer, turning a relayed
+    # child-ssh exec failure into the controller-error type ansible uses
+    # (issue #1683).
+    private def self.raise_transfer_failure(message : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), ssh_executable : String?) : Nil
+      detail = (result[:stderr] + result[:stdout]).strip
+      detail = "no output" if detail.empty?
+      if transfer_ssh_spawn_failure?(detail, ssh_executable)
+        raise SshCommandNotExecutableError.from_transfer_report(ssh_executable || "ssh")
+      end
+      raise "#{message}: #{detail}"
     end
 
     # The child ssh a transfer spawns (scp's `-S` binary, else scp's own
@@ -1765,8 +1543,8 @@ module Krikri
 
       return false unless rsync_available?
 
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), connection_option_user(user, connection))
       password = password_for(host, user, port)
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
 
       # Use rsync with SSH control master
       rsync_cmd = [
@@ -1799,15 +1577,10 @@ module Krikri
     end
 
     # The argv for a batched plugin upload. --no-o/--no-g countermand
-    # -a's -o/-g: when the connecting user is root, rsync would otherwise
-    # recreate the CONTROLLER's uid/gid on the target, and that pair
-    # usually has no passwd/group entry there (issue #729:
-    # guidugli.fspart's `find -nouser`/`-nogroup` scans then reported
-    # krikri's own staged plugin binaries as unowned/ungrouped files,
-    # where the same role run under ansible-playbook reported nothing -
-    # ansible's module payloads go over SFTP, which can only ever be
-    # owned by the connecting user). Kept separate from the Process.run
-    # so command construction is testable without spawning rsync.
+    # -a's -o/-g: when connecting as root, rsync would otherwise recreate
+    # the controller's uid/gid on the target (issue #729). Kept separate
+    # from the Process.run so command construction is testable without
+    # spawning rsync.
     def self.rsync_upload_argv(
       control_path : String,
       identity_file : String?,
@@ -1853,8 +1626,8 @@ module Krikri
       return false if local_files.empty?
       return false unless rsync_available?
 
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), connection_option_user(user, connection))
       password = password_for(host, user, port)
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
 
       # rsync accepts multiple sources for one destination directory
       # natively - one process spawn (and one SSH session) for the whole
@@ -1917,9 +1690,9 @@ module Krikri
       end
     end
 
-    # Memoized per (host, user, port, options signature) - the
-    # gsub-over-a-regex result never changes for the same key, and every
-    # exec/upload/download/rsync call on a host recomputes it.
+    # Memoized per (host, user, port, options signature) - the sha1 digest
+    # and path never change for the same key, and every transport call on
+    # a host would otherwise recompute them.
     @@control_path_cache = Hash({String, String, Int32?, String}, String).new
 
     # Every options signature ever opened per (host, user, port), so the
@@ -1932,18 +1705,11 @@ module Krikri
     # The connection-options fingerprint a ControlMaster socket (and a
     # resident daemon, which owns one) is keyed on: identity file, ssh
     # extra args, whether a password is in play, the ssh binary itself
-    # (ansible_ssh_executable: two differently-wrapped clients are two
-    # different connection paths), and the transport options the
-    # inventory cannot see - `[ssh_connection] ssh_args` (or
-    # ANSIBLE_SSH_ARGS) and the CLI's --ssh-common-args/--ssh-extra-args.
-    # Real ansible-playbook hashes its ssh connection options into its own
-    # ControlPath for the same reason: two runs connecting to the same
-    # (host, user, port) with different options must not silently share
-    # one authenticated master - a task-level `-o BatchMode=yes`, a
-    # different private key, or a whole-run `-o ProxyCommand=false`
-    # (issue #1543) would otherwise be swallowed by a socket established
-    # under other options, and the mux would answer for a transport that
-    # was never dialed.
+    # (ansible_ssh_executable), and the transport options the inventory
+    # cannot see - `[ssh_connection] ssh_args` (or ANSIBLE_SSH_ARGS) and
+    # the CLI's --ssh-common-args/--ssh-extra-args. Two runs connecting
+    # to the same (host, user, port) with different options must not share
+    # one authenticated master (issue #1543).
     def self.connection_sig(identity_file : String?, extra_args : Array(String), password : String?, ssh_executable : String? = nil) : String
       scoped_extra = connection_scope_args(extra_args)
       scoped_global = connection_scope_args(configured_ssh_args)
@@ -1963,9 +1729,9 @@ module Krikri
     end
 
     # ansible's ssh.py ControlPath: `~/.ansible/cp/<sha1(host-port-user)[:10]>`
-    # where a nil port/user formats as Python's "None". *user* stays the real
-    # identity for this process's bookkeeping; *identity_user* is the
-    # connection's remote_user option (nil when nothing set it) for the hash.
+    # where a nil port or remote user formats as Python's "None". *user*
+    # stays the real identity for bookkeeping; *identity_user* is the
+    # connection's remote_user option for the hash.
     private def self.get_control_path(host : String, user : String, port : Int32?, sig : String = "") : String
       get_control_path(host, user, port, sig, user)
     end
@@ -1980,24 +1746,15 @@ module Krikri
       end
     end
 
-    # `-i <path>` args for ssh/scp when the inventory specifies
-    # ansible_ssh_private_key_file - omitted entirely so ssh falls back to
-    # its own default identities/agent, matching Ansible/OpenSSH
-    # behavior when no key is given.
-    # Also carries --ssh-common-args/--ssh-extra-args, because every ssh
-    # (and scp) invocation in this file already routes through here -
-    # making this the one place a CLI-supplied ssh argument has to be
-    # added, rather than five.
     # StrictHostKeyChecking value for every ssh/rsync invocation in this
-    # file - resolved per dial by #strict_host_key_checking below. The
-    # variable layer of ansible's host_key_checking option (the ssh
-    # plugin's vars entries ansible_host_key_checking /
+    # file - resolved per dial by #strict_host_key_args below. The
+    # variable layer (ansible_host_key_checking /
     # ansible_ssh_host_key_checking, resolved by ConnectionSettings) is
-    # registered here by every transport call that carries a resolved
-    # ConnectionSettings - the same flow that registers connection
-    # passwords - so connection-less later calls for the same triple (the
-    # daemon spawner) reuse it. Missing entry = no variable set anywhere;
-    # env, ansible.cfg and the True default then decide (issue #1682).
+    # registered here by every transport call carrying a resolved
+    # ConnectionSettings so connection-less later calls for the same
+    # triple (the daemon spawner) reuse it. Missing entry = no variable
+    # set anywhere; env, ansible.cfg and the True default decide (issue
+    # #1682).
     @@host_key_checkings = Hash({String, String, Int32?}, Bool?).new
 
     def self.register_host_key_checking(host : String, user : String, port : Int32?, value : Bool?) : Nil
@@ -2030,9 +1787,7 @@ module Krikri
     # NOTHING, so ssh's own default (`ask`) governs - which
     # non-interactively refuses an unknown AND a changed host key ("Host
     # key verification failed", exit 255 -> UNREACHABLE) and writes
-    # nothing to known_hosts. krikri used to always dial with accept-new
-    # here, silently auto-trusting NEW keys where ansible refuses them
-    # (issue #1682).
+    # nothing to known_hosts (issue #1682).
     private def self.strict_host_key_args(host_setting : Bool?) : Array(String)
       if host_key_checking_disabled?(host_setting)
         ["-o", "StrictHostKeyChecking=no"]
@@ -2067,6 +1822,10 @@ module Krikri
       path == "~" ? home : File.join(home, path[2..])
     end
 
+    # `-o IdentityFile="<path>"` args for ssh/scp when the inventory
+    # specifies ansible_ssh_private_key_file - omitted entirely so ssh
+    # falls back to its own default identities/agent, matching
+    # Ansible/OpenSSH behavior when no key is given.
     private def self.identity_option(identity_file : String?) : Array(String)
       return [] of String unless identity_file
       ["-o", %(IdentityFile="#{expand_user_path(identity_file)}")]
@@ -2151,16 +1910,10 @@ module Krikri
     # connection, or nil when ssh would send its own TERM env (the
     # caller's fallback).
     #
-    # ssh(1) fills the pty request's TERM from an effective
-    # `SetEnv TERM=` when the ssh_config chain sets one - a controller
-    # with a `Host *` block carrying `SetEnv TERM=xterm-256color`
-    # presents that value to every session ssh opens, outranking the
-    # client's own TERM - and from its TERM env otherwise (live-verified
-    # against OpenSSH 9.6: `SetEnv TERM=xterm-probe-abc` reached a real
-    # `ssh -tt` session as TERM=xterm-probe-abc while the client's env
-    # said xterm-ghostty). Asking ssh itself is the only way to resolve
-    # that precedence without re-implementing ssh_config, and -G never
-    # connects, so the cost is one local process per connection.
+    # ssh(1) fills the pty request's TERM from an effective `SetEnv TERM=`
+    # in the ssh_config chain when set, else its own TERM env; asking ssh
+    # itself (-G never connects) resolves that precedence without
+    # re-implementing ssh_config.
     def self.pty_request_term(identity_file : String?, port : Int32?, user : String, host : String,
                               extra_args : Array(String) = [] of String,
                               ssh_executable : String? = nil) : String?
@@ -2213,7 +1966,7 @@ module Krikri
       args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"]
       args += CliOptions.extra_ssh_args + extra_options
       args += persistence_control_args(args, control_path)
-      args += askpass_args(password)
+      args += askpass_args
       args += caller_args
       args + [host] + remote_args
     end
@@ -2253,7 +2006,7 @@ module Krikri
       args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"] if connect_timeout
       args += CliOptions.extra_scp_args + extra_options
       args += persistence_control_args(args, control_path)
-      args += askpass_args(password)
+      args += askpass_args
       args += ["-r"] if recursive
       args + local_args
     end
@@ -2280,7 +2033,7 @@ module Krikri
       args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"]
       args += CliOptions.extra_ssh_args + extra_args
       args += persistence_control_args(args, control_path)
-      args += askpass_args(password)
+      args += askpass_args
       command = [ssh_executable ? shell_quote(ssh_executable) : "ssh"] +
                 args.map { |arg| Shell.quote_if_needed(arg) }
       command = ["sshpass", "-e"] + command if password && sshpass_available?
