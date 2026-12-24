@@ -9,6 +9,16 @@ describe Krikri::PluginHelpers::PodmanContainer do
     Krikri::PluginHelpers::PodmanContainer.python_shlex_quote("").must_equal("''")
   end
 
+  it "treats an absent value and a JSON null as equal, like Python's None" do
+    null = JSON::Any.new(nil)
+    empty = JSON::Any.new("")
+    assert Krikri::PluginHelpers::PodmanContainer.json_equal?(nil, null)
+    assert Krikri::PluginHelpers::PodmanContainer.json_equal?(null, nil)
+    assert Krikri::PluginHelpers::PodmanContainer.json_equal?(nil, nil)
+    refute Krikri::PluginHelpers::PodmanContainer.json_equal?(nil, empty)
+    refute Krikri::PluginHelpers::PodmanContainer.json_equal?(empty, null)
+  end
+
   it "compares loose versions as podman version gates expect" do
     assert Krikri::PluginHelpers::PodmanContainer.loose_version_compare("4.9.4", "4.0.0") > 0
     assert Krikri::PluginHelpers::PodmanContainer.loose_version_compare("3.4.4", "4.0.0") < 0
