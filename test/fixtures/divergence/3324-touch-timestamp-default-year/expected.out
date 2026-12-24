@@ -1,0 +1,23 @@
+
+PLAY [file touch timestamp default year] ***************************************
+
+TASK [Seed the file with a fixed mtime] ****************************************
+changed: [localhost]
+
+TASK [Touch the file using a format with no year directive] ********************
+--- before
++++ after
+@@ -1,5 +1,5 @@
+ {
+-    "mtime": 0.0,
++    "mtime": -2206483200.0,
+     "path": "timestamp_default_year.txt",
+-    "state": "file"
++    "state": "touch"
+ }
+
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

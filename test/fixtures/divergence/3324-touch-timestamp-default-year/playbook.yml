@@ -1,0 +1,14 @@
+- name: file touch timestamp default year
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Seed the file with a fixed mtime
+      command: touch -d @0 timestamp_default_year.txt
+
+    - name: Touch the file using a format with no year directive
+      file:
+        path: timestamp_default_year.txt
+        state: touch
+        modification_time: "0130"
+        modification_time_format: "%m%d"
+        access_time: preserve
