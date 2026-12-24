@@ -2,29 +2,18 @@ require "../minitest_helper"
 require "file_utils"
 require "http/server"
 
-# Regression spec for `apt`'s `deb:` handling (round900223,
-# j91321.sysmon's "(Ubuntu) Download and install Microsoft repository
-# from deb package" task): a deb: URL must be downloaded to a temp file
-# first and the DOWNLOADED path (never the raw URL string) handed to the
-# dpkg metadata read and the install - and the downloaded temp must live
-# until that whole install finished. The old code's ensure-scoped delete
-# around just the download removed the file before the very next
-# `dpkg-deb -f`, failing every URL deb: with "dpkg-deb: error: failed to
-# read archive ... No such file or directory". Ansible's own apt
-# module (apt.py's `if '://' in p['deb']: fetch_file(...)`) downloads to
-# a module-tmpdir temp registered with add_cleanup_file, i.e. removed
-# only at module exit. The local-path deb: case must be completely
-# untouched: no download step at all.
+# Regression spec for `apt`'s `deb:` handling: a deb: URL must be
+# downloaded to a temp file first and that downloaded path (never the raw
+# URL string) handed to the dpkg metadata read and the install, with the
+# temp living until the whole install finishes (Ansible apt.py's
+# `if '://' in p['deb']: fetch_file(...)` plus add_cleanup_file). A
+# local-path deb: gets no download step at all.
 #
-# Result-value pins come from the Ansible 2.19.11 podman-container oracle
-# captures (apt_check_deb / apt_real_deb / apt_real_deb_again /
-# apt_fail_deb_*): real install_deb runs `dpkg <options> -i <deb>`, its
-# success exit is exit_json(changed=True, stdout=out, stderr=err,
-# diff=parse_diff(out)) with NO diff-mode guard and NO msg, its
-# already-installed exit is the bare (changed=False, stdout='',
-# stderr='', diff='') with diff the EMPTY STRING, and its
-# DebPackage-construction failures register "Unable to install package:
-# <python-apt error>".
+# Result values follow Ansible's install_deb(): `dpkg <options> -i <deb>`
+# succeeds with changed=True, stdout/stderr, diff=parse_diff(out), no msg;
+# an already-installed deb exits with changed=False, stdout='', stderr=''
+# and diff=''; any DebPackage-construction failure reports "Unable to
+# install package: <python-apt error>".
 
 # Builds a real minimal .deb (real dpkg-deb control metadata, so the
 # plugin's `dpkg-deb -f` read is genuinely executed, not shape-matched)
@@ -38,11 +27,11 @@ require "http/server"
 # "Candidate: 1.0" line for a configurable name list (nothing for any
 # other name = an unknown name), "Candidate: (none)" for a configurable
 # purely-virtual name list, and `showpkg <name>` with a Reverse Provides
-# list ("name:provider1,provider2" entries) for the provider walks; `apt-get` logs, prints optional
-# stdout/stderr and exits with a configurable code. Real /usr/bin
-# binaries stay reachable behind the shim dir, so `dpkg-deb -f` runs
-# for real against the fixture. Yields the `_environment` JSON param,
-# the fixture path, the dpkg call log and the
+# list ("name:provider1,provider2" entries) for the provider walks;
+# `apt-get` logs, prints optional stdout/stderr and exits with a
+# configurable code. Real /usr/bin binaries stay reachable behind the
+# shim dir, so `dpkg-deb -f` runs for real against the fixture. Yields the
+# `_environment` JSON param, the fixture path, the dpkg call log and the
 # apt-get call log.
 private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
                                    depends : String? = nil, recommends : String? = nil,
@@ -53,7 +42,7 @@ private def with_deb_fixture_shims(dpkg_install_exit : Int32 = 0,
                                    replaces : String? = nil, provides : String? = nil, breaks : String? = nil,
                                    dpkg_status_db : String? = nil, dpkg_native_arch : String? = nil,
                                    dpkg_foreign_archs : String? = nil, &)
-  dir = File.join(Dir.tempdir, "krikri-apt-deb-#{Random.rand(1_000_000)}")
+  dir = PluginSpecHelper.tmp_path("apt-deb")
   shims = File.join(dir, "shims")
   FileUtils.mkdir_p(File.join(dir, "pkg", "DEBIAN"))
   FileUtils.mkdir_p(shims)
@@ -213,9 +202,9 @@ end
 
 # Stands in for the network on 127.0.0.1: serves the fixture .deb bytes
 # for the success path, or a caller-chosen HTTP status for the failure
-# path. The download runs inside the plugin's own process (no curl shim
-# involved anymore), so a real local HTTP server is the only faithful
-# stand-in - yields the URL to fetch and the request counter.
+# path. The download runs inside the plugin's own process, so a real local
+# HTTP server is the only faithful stand-in - yields the URL to fetch and
+# the request counter.
 private def with_local_deb_server(fixture : String, status_code : Int32 = 200, &)
   requests = DebServerRequestCounter.new
   server = HTTP::Server.new do |context|
@@ -230,8 +219,11 @@ private def with_local_deb_server(fixture : String, status_code : Int32 = 200, &
   address = server.bind_tcp("127.0.0.1", 0)
   done = Channel(Nil).new
   spawn do
-    server.listen
-    done.send(nil)
+    begin
+      server.listen
+    ensure
+      done.send(nil)
+    end
   end
   begin
     yield "http://127.0.0.1:#{address.port}/krikri-spec-deb_1.0_all.deb", requests
@@ -241,21 +233,35 @@ private def with_local_deb_server(fixture : String, status_code : Int32 = 200, &
   end
 end
 
+private def read_log_lines(path : String) : Array(String)
+  File.exists?(path) ? File.read_lines(path) : [] of String
+end
+
+private def dpkg_install_calls(dpkg_log : String) : Array(String)
+  read_log_lines(dpkg_log).select(&.includes?(" -i "))
+end
+
+private def run_apt_deb(env : String, fixture : String, deb : String = fixture,
+                        extra : Hash(String, String) = {} of String => String) : JSON::Any
+  params = {
+    "deb"               => deb,
+    "state"             => "present",
+    "_environment"      => env,
+    "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
+  }
+  params.merge!(extra)
+  PluginSpecHelper.run("apt", params)
+end
+
 describe "apt plugin deb: URL download-then-install" do
   it "downloads a deb: URL first and installs the downloaded temp path via dpkg -i" do
     with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
       with_local_deb_server(fixture) do |url, requests|
-        result = PluginSpecHelper.run("apt", {
-          "deb"               => url,
-          "state"             => "present",
-          "_environment"      => env,
-          "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-        })
+        result = run_apt_deb(env, fixture, deb: url)
 
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
         result["changed"].as_bool.must_equal(true)
-        # Ansible's deb exits carry NO msg key (the old "Installed ..." msg
-        # was this engine's invention).
+        # Ansible's deb exits carry no msg key.
         result["msg"]?.must_be_nil
         result["stdout"].as_s.must_include("Setting up krikri-spec-deb (1.0)")
         # Real install_deb applies parse_diff with NO diff-mode guard.
@@ -264,24 +270,20 @@ describe "apt plugin deb: URL download-then-install" do
         # The download step ran, against the URL, exactly once.
         requests.count.must_equal(1)
 
-        # The install consumed a private /tmp staging file, not the URL -
-        # and one that still existed when dpkg-deb -f read it (the old
-        # ensure-scoped delete removed it before that read, which is the
-        # exact regression here). Real dpkg-deb -f succeeded above (the
-        # fixture's Package: krikri-spec-deb metadata drove the idempotency
-        # probe), and the install itself went through Ansible's
-        # `dpkg <options> -i <deb>` shape.
-        dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-        install_calls = dpkg_calls.select(&.includes?(" -i "))
+        # The install consumed a private /tmp staging file, not the URL,
+        # and one that still existed when dpkg-deb -f read it. The real
+        # dpkg-deb -f succeeded above (the fixture's Package:
+        # krikri-spec-deb metadata drove the idempotency probe), and the
+        # install went through Ansible's `dpkg <options> -i <deb>` shape.
+        install_calls = dpkg_install_calls(dpkg_log)
         install_calls.size.must_equal(1)
         install_line = install_calls.first
         install_line.must_include("--force-confdef --force-confold")
         install_line.wont_include(url)
         temp_path = install_line.split(" ").last
         temp_path.starts_with?(File.join(Dir.tempdir, "krikri-spec-deb_1.0_all")).must_equal(true)
-        # Command-line apt-get/dpkg refuse non-.deb files with "Unsupported
-        # file ... given on commandline" (python-apt, which Ansible
-        # uses, never sees the filename, so only our own path was broken).
+        # Command-line dpkg refuses non-.deb files with "Unsupported file
+        # ... given on commandline", so the temp path keeps the suffix.
         temp_path.ends_with?(".deb").must_equal(true)
         # Ansible's add_cleanup_file semantics: the temp is removed
         # at module exit, not before the install.
@@ -295,20 +297,14 @@ describe "apt plugin deb: URL download-then-install" do
   it "copies a file:// deb: URL before installing, like fetch_file (issue #3050)" do
     with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
       url = "file://#{fixture}"
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => url,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, deb: url)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
       result["msg"]?.must_be_nil
       result["stdout"].as_s.must_include("Setting up krikri-spec-deb (1.0)")
 
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      install_calls = dpkg_calls.select(&.includes?(" -i "))
+      install_calls = dpkg_install_calls(dpkg_log)
       install_calls.size.must_equal(1)
       install_calls.first.wont_include(url)
       install_calls.first.split(" ").last.ends_with?(".deb").must_equal(true)
@@ -331,28 +327,16 @@ describe "apt plugin deb: URL download-then-install" do
   it "downloads a deb: URL in check mode too, then installs it with dpkg --simulate (issue #1434)" do
     # Ansible's main() fetches the deb URL before install_deb with no
     # check_mode guard, so a --check run reads the downloaded control
-    # metadata and gets as far as `dpkg --simulate -i`. The old engine
-    # skipped the fetch under --check and handed the raw URL to the
-    # metadata read, failing every check-mode deb: URL with
-    # "Unable to install package: E:Could not open file <url> - open (2:
-    # No such file or directory)" while Ansible reported its --simulate
-    # result (mahdi22.puppet_agent's "Install Repo for Puppet 6" task).
+    # metadata and gets as far as `dpkg --simulate -i`.
     with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
       with_local_deb_server(fixture) do |url, requests|
-        result = PluginSpecHelper.run("apt", {
-          "deb"                 => url,
-          "state"               => "present",
-          "_environment"        => env,
-          "_ansible_check_mode" => "true",
-          "_policy_rc_d_path"   => File.join(File.dirname(fixture), "policy-rc.d"),
-        })
+        result = run_apt_deb(env, fixture, url, {"_ansible_check_mode" => "true"})
 
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
         result["changed"].as_bool.must_equal(true)
         requests.count.must_equal(1)
 
-        dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-        install_calls = dpkg_calls.select(&.includes?(" -i "))
+        install_calls = dpkg_install_calls(dpkg_log)
         install_calls.size.must_equal(1)
         install_calls.first.must_include("--simulate")
         install_calls.first.wont_include(url)
@@ -364,20 +348,13 @@ describe "apt plugin deb: URL download-then-install" do
   it "reports ok in check mode when the URL deb's package is already installed (issue #1434)" do
     with_deb_fixture_shims(dpkg_query_lines: "ii 1.0 krikri-spec-deb") do |env, fixture, dpkg_log, _apt_log|
       with_local_deb_server(fixture) do |url, requests|
-        result = PluginSpecHelper.run("apt", {
-          "deb"                 => url,
-          "state"               => "present",
-          "_environment"        => env,
-          "_ansible_check_mode" => "true",
-          "_policy_rc_d_path"   => File.join(File.dirname(fixture), "policy-rc.d"),
-        })
+        result = run_apt_deb(env, fixture, url, {"_ansible_check_mode" => "true"})
 
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
         result["changed"].as_bool.must_equal(false)
         result["msg"]?.must_be_nil
         requests.count.must_equal(1)
-        dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-        dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+        dpkg_install_calls(dpkg_log).empty?.must_equal(true)
       end
     end
   end
@@ -385,17 +362,11 @@ describe "apt plugin deb: URL download-then-install" do
   it "fails with the download error when the URL fetch fails" do
     with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
       with_local_deb_server(fixture, status_code: 404) do |url, requests|
-        result = PluginSpecHelper.run("apt", {
-          "deb"               => url,
-          "state"             => "present",
-          "_environment"      => env,
-          "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-        })
+        result = run_apt_deb(env, fixture, deb: url)
 
         result["failed"].as_bool.must_equal(true)
         # fetch_url's HTTPError text, interpolated by fetch_file into
-        # "Failure downloading <url>, <msg>" - the old engine surfaced
-        # curl's own "The requested URL returned error: 404" wording here.
+        # "Failure downloading <url>, <msg>".
         result["msg"].as_s.must_equal("Failure downloading #{url}, HTTP Error 404: Not Found")
         requests.count.must_equal(1)
         # Nothing reached dpkg.
@@ -407,12 +378,7 @@ describe "apt plugin deb: URL download-then-install" do
 
   it "installs a local-path deb: unchanged, with no download step" do
     with_deb_fixture_shims do |env, fixture, dpkg_log, _apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
@@ -420,8 +386,7 @@ describe "apt plugin deb: URL download-then-install" do
 
       # No download for a local file: the install consumes the given
       # path verbatim through dpkg -i.
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      install_calls = dpkg_calls.select(&.includes?(" -i "))
+      install_calls = dpkg_install_calls(dpkg_log)
       install_calls.size.must_equal(1)
       install_calls.first.must_include(fixture)
     end
@@ -429,12 +394,7 @@ describe "apt plugin deb: URL download-then-install" do
 
   it "skips the install when the deb's own name/version is already installed" do
     with_deb_fixture_shims(dpkg_query_lines: "ii 1.0 krikri-spec-deb") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(false)
@@ -446,30 +406,18 @@ describe "apt plugin deb: URL download-then-install" do
       result["diff"].as_s.must_equal("")
       # Only the metadata + idempotency probes ran - no install, no
       # apt-get fallback.
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
       File.exists?(apt_log).must_equal(false)
     end
   end
 
   it "skips the install when the deb's package is installed under a hold selection (issue #413)" do
-    # `dpkg --set-selections '<pkg> hold'` - what dpkg_selections does, and
-    # what andrewmackett.splunk_common's "pin splunk version" task runs
-    # right after its "install splunk from deb" - leaves dpkg's
-    # Status-Abbrev "hi": DESIRED hold, STATE installed. Ansible asks
-    # python-apt's `Package.installed`, which reads only the STATE, so its
-    # warm rerun of the deb task is changed=False. Reading the whole "ii"
-    # pair instead made every rerun of a pinned package reinstall it: the
-    # changed then also un-pinned it for the following task, satisfied a
-    # `when: <task>.changed` touch, and fired a restart handler real
-    # ansible never notified (the #413 round's exit 2 vs ansible's 0).
+    # `dpkg --set-selections '<pkg> hold'` leaves dpkg's Status-Abbrev
+    # "hi": DESIRED hold, STATE installed. Ansible asks python-apt's
+    # Package.installed, which reads only the STATE, so a warm rerun of
+    # this deb task is changed=False (issue #413).
     with_deb_fixture_shims(dpkg_query_lines: "hi 1.0 krikri-spec-deb") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(false)
@@ -477,8 +425,7 @@ describe "apt plugin deb: URL download-then-install" do
       result["stdout"].as_s.must_equal("")
       result["stderr"].as_s.must_equal("")
       result["diff"].as_s.must_equal("")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
       File.exists?(apt_log).must_equal(false)
     end
   end
@@ -489,36 +436,23 @@ describe "apt plugin deb: URL download-then-install" do
     # so a deb with no dependency fields whose dpkg -i fails (e.g. a
     # failing preinst script) fails with the dpkg failure shape directly.
     with_deb_fixture_shims(dpkg_install_exit: 1) do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("dpkg --force-confdef --force-confold -i #{fixture} failed")
       # dpkg -i ran exactly once and apt-get never ran - the dependency
       # pre-install has nothing to do when the deb declares no Depends.
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
       File.exists?(apt_log).must_equal(false)
     end
   end
 
   it "carries stdout_lines/stderr_lines on the dpkg failure result like Ansible's fail_json" do
     # basic.py's _return_formatted derives the <key>_lines companions for
-    # every fail_json that carries stdout/stderr, so real ansible's fatal
-    # dump for a failing `dpkg -i` shows them (dimMaryanto93.opensearch,
-    # issue #861: krikri's fatal line lacked both keys entirely - the
-    # registered var was fine, the fatal dump renders the raw result).
+    # every fail_json that carries stdout/stderr, so the fatal dump for a
+    # failing `dpkg -i` shows them (issue #861).
     with_deb_fixture_shims(dpkg_install_exit: 1) do |env, fixture, _, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["stdout_lines"].as_a.map(&.as_s).must_equal([
@@ -545,7 +479,7 @@ describe "apt plugin deb: URL download-then-install" do
   end
 
   it "registers Ansible's DebPackage-construction failure wording for a non-archive file" do
-    dir = File.join(Dir.tempdir, "krikri-apt-deb-bad-#{Random.rand(1_000_000)}")
+    dir = PluginSpecHelper.tmp_path("apt-deb-bad")
     FileUtils.mkdir_p(dir)
     begin
       bad = File.join(dir, "not-a-deb.deb")
@@ -563,27 +497,16 @@ describe "apt plugin deb: URL download-then-install" do
   end
 end
 
-# Regression spec for the round-1200xxx divergence (appsilon.r_language,
-# JonasPammer/kso512.checkmk_server, Oefenweb.rstudio_server): real
-# install_deb resolves the .deb's own Depends/Pre-Depends FIRST -
-# missing dependencies go through install()'s apt-get machinery - and
-# only then runs `dpkg <options> -i`. A bare dpkg -i cannot resolve
-# dependencies and dies with "dependency problems prevent
-# configuration", which is exactly what the old engine registered (the
-# real roles' missing deps: libbz2-dev/traceroute/libssl-dev et al).
-# The old `apt-get install <deb>` dpkg-failure fallback is gone - real
-# install_deb has no such second chance.
+# Regression spec for dependency pre-install: real install_deb resolves
+# the .deb's own Depends/Pre-Depends first - missing dependencies go
+# through install()'s apt-get machinery - and only then runs
+# `dpkg <options> -i`, which cannot resolve dependencies itself.
 describe "apt plugin deb: dependency pre-install" do
   it "pre-installs the deb's missing dependencies via apt-get, then runs dpkg -i" do
     with_deb_fixture_shims(depends: "dep-a, dep-b",
       dpkg_query_lines: "", apt_candidate_names: "dep-a dep-b",
       apt_get_stdout: "Setting up dep-a (1.0) ...") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
@@ -591,7 +514,7 @@ describe "apt plugin deb: dependency pre-install" do
 
       # One apt-get install for BOTH missing deps in one shot, each spec
       # carrying install()'s resolved-candidate pin, before dpkg runs.
-      apt_calls = File.exists?(apt_log) ? File.read_lines(apt_log) : [] of String
+      apt_calls = read_log_lines(apt_log)
       apt_calls.size.must_equal(1)
       apt_calls.first.must_include("install")
       apt_calls.first.must_include("dep-a=1.0")
@@ -599,8 +522,7 @@ describe "apt plugin deb: dependency pre-install" do
       apt_calls.first.wont_include(fixture)
 
       # dpkg -i ran once, AFTER the deps install.
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
 
       # install_deb's merge: deps stdout first, dpkg stdout after.
       stdout = result["stdout"].as_s
@@ -617,21 +539,16 @@ describe "apt plugin deb: dependency pre-install" do
   it "satisfies a versioned dependency from the already-installed package without touching apt-get" do
     with_deb_fixture_shims(depends: "dep-a (>= 1.0)",
       dpkg_query_lines: "ii 1.0 dep-a") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
       result["stdout"].as_s.must_include("Setting up krikri-spec-deb (1.0)")
       File.exists?(apt_log).must_equal(false)
       # The satisfaction decision went through dpkg's own version ordering.
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
+      dpkg_calls = read_log_lines(dpkg_log)
       dpkg_calls.any?(&.includes?("--compare-versions")).must_equal(true)
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
@@ -642,33 +559,22 @@ describe "apt plugin deb: dependency pre-install" do
     # ("hi") does - so it never lands in missing_deps and no apt-get runs.
     with_deb_fixture_shims(depends: "dep-a (>= 1.0)",
       dpkg_query_lines: "hi 1.0 dep-a") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
       File.exists?(apt_log).must_equal(false)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
   it "picks the first installable alternative of an or-group dependency" do
     with_deb_fixture_shims(depends: "dep-a | dep-b",
       apt_candidate_names: "dep-a dep-b") do |env, fixture, _, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-      apt_calls = File.exists?(apt_log) ? File.read_lines(apt_log) : [] of String
+      apt_calls = read_log_lines(apt_log)
       apt_calls.size.must_equal(1)
       apt_calls.first.must_include("dep-a=1.0")
       apt_calls.first.wont_include("dep-b")
@@ -676,24 +582,14 @@ describe "apt plugin deb: dependency pre-install" do
   end
 
   it "satisfies a purely virtual dependency through the installed provider (checkmk libffi8ubuntu1)" do
-    # round-1300024/1300039 checkmk_server: jammy's check-mk-raw Depends:
-    # "libffi8ubuntu1" is purely virtual on the archive (only libffi8
-    # (= 3.4.2-4) exists, Provides: libffi8ubuntu1) and libffi8 is
-    # already installed on the base image. python-apt's
-    # _is_or_group_satisfied answers satisfied through the installed
-    # provider; the old engine (which only consulted installed names and
-    # apt candidates) failed "Dependency is not satisfiable:
-    # libffi8ubuntu1" while real ansible succeeded on the same host.
+    # A purely virtual dependency whose provider is installed is satisfied
+    # through that installed provider, like python-apt's
+    # _is_or_group_satisfied.
     with_deb_fixture_shims(depends: "libffi8ubuntu1",
       dpkg_query_lines: "ii 3.4.2-4 libffi8",
       apt_virtual_names: "libffi8ubuntu1",
       apt_provides: "libffi8ubuntu1:libffi8") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
@@ -701,8 +597,7 @@ describe "apt plugin deb: dependency pre-install" do
       # The group is satisfied by the installed provider, so NOTHING is
       # pre-installed and the dpkg -i run goes straight through.
       File.exists?(apt_log).must_equal(false)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
@@ -714,21 +609,15 @@ describe "apt plugin deb: dependency pre-install" do
       apt_virtual_names: "kra-virt-a",
       apt_provides: "kra-virt-a:kra-provider",
       apt_candidate_names: "kra-provider") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      apt_calls = File.exists?(apt_log) ? File.read_lines(apt_log) : [] of String
+      apt_calls = read_log_lines(apt_log)
       apt_calls.size.must_equal(1)
       apt_calls.first.must_include("kra-provider=1.0")
       apt_calls.first.wont_include("kra-virt-a")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
@@ -739,37 +628,25 @@ describe "apt plugin deb: dependency pre-install" do
     with_deb_fixture_shims(depends: "kra-virt-b",
       apt_virtual_names: "kra-virt-b",
       apt_provides: "kra-virt-b:kra-provider-1,kra-provider-2") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("Dependency is not satisfiable: kra-virt-b\n")
       File.exists?(apt_log).must_equal(false)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "fails with DebPackage's unsatisfiable-dependency wording before any install runs" do
     with_deb_fixture_shims(depends: "dep-x (>= 2.0)") do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       # python-apt's gettext string, trailing "\n" included; no
       # alternative has an apt candidate, so the group is unsatisfiable.
       result["msg"].as_s.must_equal("Dependency is not satisfiable: dep-x (>= 2.0)\n")
       File.exists?(apt_log).must_equal(false)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
@@ -777,12 +654,7 @@ describe "apt plugin deb: dependency pre-install" do
     with_deb_fixture_shims(depends: "dep-a",
       apt_candidate_names: "dep-a",
       apt_get_exit: 100, apt_get_stderr: "E: Unable to locate package dep-a") do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       # install()'s own failure msg shape, re-failed by install_deb
@@ -795,41 +667,27 @@ describe "apt plugin deb: dependency pre-install" do
       result["stdout_lines"]?.try(&.as_a).wont_be_nil
       result["stderr_lines"]?.try(&.as_a).wont_be_nil
       # The dpkg run never happened - the deps install short-circuits it.
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "fails with DebPackage's later-version wording when the installed version is newer" do
     with_deb_fixture_shims(dpkg_query_lines: "ii 2.0 krikri-spec-deb") do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("A later version is already installed")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "proceeds with the dpkg downgrade when force: releases the later-version gate" do
     with_deb_fixture_shims(dpkg_query_lines: "ii 2.0 krikri-spec-deb") do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "force"             => "true",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, extra: {"force" => "true"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      install_calls = dpkg_calls.select(&.includes?(" -i "))
+      install_calls = dpkg_install_calls(dpkg_log)
       install_calls.size.must_equal(1)
       install_calls.first.must_include("--force-all")
     end
@@ -839,13 +697,7 @@ describe "apt plugin deb: dependency pre-install" do
     with_deb_fixture_shims(depends: "dep-a",
       apt_candidate_names: "dep-a",
       apt_get_stdout: "Reading state information...\n1 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.\n") do |env, fixture, _, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_ansible_diff"     => "true",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, extra: {"_ansible_diff" => "true"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       prepared = result["diff"].as_h["prepared"].as_s
@@ -862,17 +714,11 @@ end
 describe "apt plugin deb: byte-parity fixes (issue 3202)" do
   it "splits a comma-separated deb list and runs one dpkg -i over every deb" do
     with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => "#{fixture},#{fixture}",
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, deb: "#{fixture},#{fixture}")
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      install_calls = dpkg_calls.select(&.includes?(" -i "))
+      install_calls = dpkg_install_calls(dpkg_log)
       install_calls.size.must_equal(1)
       install_calls.first.scan(fixture).size.must_equal(2)
       File.exists?(apt_log).must_equal(false)
@@ -883,23 +729,17 @@ describe "apt plugin deb: byte-parity fixes (issue 3202)" do
     with_deb_fixture_shims(recommends: "rec-a (>= 1.0), rec-b",
       dpkg_query_lines: "", apt_candidate_names: "rec-a rec-b",
       apt_get_stdout: "Setting up rec-a (1.0) ...") do |env, fixture, _, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"                => fixture,
-        "state"              => "present",
-        "install_recommends" => "true",
-        "_environment"       => env,
-        "_policy_rc_d_path"  => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, extra: {"install_recommends" => "true"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-      apt_calls = File.exists?(apt_log) ? File.read_lines(apt_log) : [] of String
+      apt_calls = read_log_lines(apt_log)
       apt_calls.size.must_equal(1)
       apt_calls.first.must_include("rec-a=1.0")
       apt_calls.first.must_include("rec-b=1.0")
       apt_calls.first.wont_include("rec-a,")
 
       mark_log = File.join(File.dirname(fixture), "apt-mark.log")
-      marks = File.exists?(mark_log) ? File.read_lines(mark_log) : [] of String
+      marks = read_log_lines(mark_log)
       marks.any? { |line| line.starts_with?("manual ") }.must_equal(true)
       marks.any? { |line| line.starts_with?("auto ") }.must_equal(true)
     end
@@ -909,12 +749,7 @@ describe "apt plugin deb: byte-parity fixes (issue 3202)" do
     with_deb_fixture_shims do |env, fixture, _, _|
       bad = File.join(File.dirname(fixture), "magic-only.deb")
       File.write(bad, "!<arch>\n")
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => bad,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, deb: bad)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("Unable to install package: E:Internal error, could not locate member control.tar.{zstlz4gzxzbz2lzma}")
@@ -925,12 +760,7 @@ describe "apt plugin deb: byte-parity fixes (issue 3202)" do
     with_deb_fixture_shims do |env, fixture, _, _|
       empty = File.join(File.dirname(fixture), "empty.deb")
       File.write(empty, "")
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => empty,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, deb: empty)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("Unable to install package: E:read, still have 8 to read but none left")
@@ -954,64 +784,40 @@ describe "apt plugin deb: byte-parity fixes (issue 3202)" do
         io.write(extra_header.to_slice)
         io << "x\n"
       end
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => padded,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, deb: padded)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
   it "rejects a foreign-architecture deb with DebPackage.check()'s wording" do
     with_deb_fixture_shims(architecture: "mips64el") do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("Wrong architecture 'mips64el' -- Run dpkg --add-architecture to add it and update afterwards")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "fails a deb that conflicts with an installed package with DebPackage's wording" do
     with_deb_fixture_shims(conflicts: "hello", dpkg_query_lines: "ii 1.0 hello") do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("Conflicts with the installed package 'hello'")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "allows a conflict the deb replaces" do
     with_deb_fixture_shims(conflicts: "hello", replaces: "hello", dpkg_query_lines: "ii 1.0 hello") do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 end
@@ -1019,136 +825,89 @@ end
 describe "apt plugin deb: ordering against cleanup (issue 3202)" do
   it "installs the deb before autoclean can exit the task" do
     with_deb_fixture_shims do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "autoclean"         => "true",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, extra: {"autoclean" => "true"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
       File.exists?(apt_log).must_equal(false)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 end
 
 # Issue #3215: apt.py's install_deb() runs python-apt's
-# DebPackage.check() on every deb:, whose check_breaks_existing_packages()
-# half had no counterpart here - a deb that would break an already
-# installed package sailed through to dpkg -i and reported changed where
-# real ansible fails the task first. Wording below is pinned against
-# Debian 13's python3-apt driven over a synthetic dpkg status database
-# (apt.debfile.DebPackage(...).check() with Dir pointed at a fake root):
-# relations print apt's normalized single-character spellings, an
-# unversioned Conflicts prints a bare "( )", the conflicts-against-the-deb
-# direction only fires for a deb built for the native architecture
-# (python-apt matches the target's per-arch cache instance, which for a
-# plain name is the native arch), and the deb's own Breaks: field is
-# never consulted at all - dpkg enforces it at -i time, so that failure
-# keeps the "dpkg ... failed" shape instead.
+# DebPackage.check() on every deb:, including
+# check_breaks_existing_packages(). Wording is pinned against Debian 13's
+# python3-apt with a synthetic dpkg status database: relations print
+# apt's normalized single-character spellings, an unversioned Conflicts
+# prints a bare "( )", the conflicts-against-the-deb direction only
+# fires for a deb built for the native architecture, and the deb's own
+# Breaks: field is never consulted - dpkg enforces it at -i time, so that
+# failure keeps the "dpkg ... failed" shape instead.
 describe "apt plugin deb: existing-package breaks guard (issue 3215)" do
   it "fails a deb that breaks an installed package's versioned dependency" do
     status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb (= 0.9)\t"
     with_deb_fixture_shims(dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Breaks existing package 'krikri-spec-smc' dependency krikri-spec-deb (= 0.9)")
       result.as_h.keys.must_equal(["failed", "msg", "changed", "exception"])
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "prints apt's normalized single-character relation in the dependency break" do
     status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb (<< 0.5)\t"
     with_deb_fixture_shims(dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Breaks existing package 'krikri-spec-smc' dependency krikri-spec-deb (< 0.5)")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "does not trip the breaks guard on an unversioned dependency" do
     status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb\t"
     with_deb_fixture_shims(dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
   it "fails a deb an installed package conflicts with, for a native-arch deb" do
     status_db = "ii\tkrikri-spec-mail\t\t\tkrikri-spec-deb (<< 2.0)"
     with_deb_fixture_shims(architecture: "amd64", dpkg_native_arch: "amd64", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Breaks existing package 'krikri-spec-mail' conflict: krikri-spec-deb (< 2.0)")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "never trips the conflicts break for an Architecture: all deb" do
     status_db = "ii\tkrikri-spec-mail\t\t\tkrikri-spec-deb (<< 2.0)"
     with_deb_fixture_shims(dpkg_native_arch: "amd64", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
   it "prints a bare ( ) for an unversioned conflicts break" do
     status_db = "ii\tkrikri-spec-mail\t\t\tkrikri-spec-deb"
     with_deb_fixture_shims(architecture: "amd64", dpkg_native_arch: "amd64", dpkg_status_db: status_db) do |env, fixture, _dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
@@ -1159,49 +918,31 @@ describe "apt plugin deb: existing-package breaks guard (issue 3215)" do
   it "fails a deb whose Provides an installed package conflicts with" do
     status_db = "ii\tkrikri-prov-consumer\t\t\tkrikri-spec-virt"
     with_deb_fixture_shims(provides: "krikri-spec-virt", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Breaks existing package 'krikri-prov-consumer' that conflict: 'krikri-spec-virt'. " +
         "But the '#{fixture}' provides it via: 'krikri-spec-virt'")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 
   it "ignores the deb's own Breaks field like python-apt does" do
     status_db = "ii\tkrikri-spec-victim\t\t\t"
     with_deb_fixture_shims(breaks: "krikri-spec-victim (<< 9.0)", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
   it "force: passes a breaks failure straight to dpkg without the dependency pre-install" do
     status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb (= 0.9)\t"
     with_deb_fixture_shims(depends: "dep-a", apt_candidate_names: "dep-a", dpkg_status_db: status_db) do |env, fixture, dpkg_log, apt_log|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "force"             => "true",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture, extra: {"force" => "true"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
@@ -1209,8 +950,7 @@ describe "apt plugin deb: existing-package breaks guard (issue 3215)" do
       # missing_deps stays empty and install_deb's force: pass hands the
       # deb straight to dpkg -i: no apt dependency pre-install runs.
       File.exists?(apt_log).must_equal(false)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      install_calls = dpkg_calls.select(&.includes?(" -i "))
+      install_calls = dpkg_install_calls(dpkg_log)
       install_calls.size.must_equal(1)
       install_calls.first.must_include("--force-all")
     end
@@ -1224,17 +964,11 @@ describe "apt plugin deb: existing-package breaks guard (issue 3215)" do
     status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb (>= 2.0)\t"
     with_deb_fixture_shims(architecture: "i386", dpkg_native_arch: "amd64",
       dpkg_foreign_archs: "i386", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.count(&.includes?(" -i ")).must_equal(1)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
     end
   end
 
@@ -1244,18 +978,12 @@ describe "apt plugin deb: existing-package breaks guard (issue 3215)" do
     status_db = "ii\tkrikri-spec-smc\t\tkrikri-spec-deb:i386 (>= 2.0)\t"
     with_deb_fixture_shims(architecture: "i386", dpkg_native_arch: "amd64",
       dpkg_foreign_archs: "i386", dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
-      result = PluginSpecHelper.run("apt", {
-        "deb"               => fixture,
-        "state"             => "present",
-        "_environment"      => env,
-        "_policy_rc_d_path" => File.join(File.dirname(fixture), "policy-rc.d"),
-      })
+      result = run_apt_deb(env, fixture)
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Breaks existing package 'krikri-spec-smc' dependency krikri-spec-deb:i386 (>= 2.0)")
-      dpkg_calls = File.exists?(dpkg_log) ? File.read_lines(dpkg_log) : [] of String
-      dpkg_calls.select(&.includes?(" -i ")).empty?.must_equal(true)
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
 end
