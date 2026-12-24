@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Fetch a key from a URL with an empty password] ***************************
+[ERROR]: Task failed: Module failed: failed to fetch key at http://user:@127.0.0.1:1/k.asc , error was: Request failed: <urlopen error [Errno 111] Connection refused>
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: Fetch a key from a URL with an empty password
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "failed to fetch key at http://user:@127.0.0.1:1/k.asc , error was: Request failed: <urlopen error [Errno 111] Connection refused>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -10,33 +10,22 @@ require "digest/sha256"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/fetch_url_failure"
 require "../src/krikri/plugin_helpers/socket_connect"
+require "../src/krikri/plugin_helpers/url_mask"
 
 module Krikri
   # Rpm_key plugin - imports/removes a GPG key into the target's RPM
   # database via `rpm --import`/`rpm --erase` (or `rpmkeys --delete` on
   # rpm 6+). Compatible with Ansible's ansible.builtin.rpm_key module.
-  # Control flow mirrors ansible-core 2.21.6's rpm_key.py branch for
-  # branch: get_bin_path('rpm') then get_bin_path('rpmkeys') before
-  # anything else, fingerprint param normalized into a set, librpm
-  # loaded (here: the packet parser below, which needs no librpm),
-  # key resolved as URL -> bare key ID -> existing file (anything else
-  # "Not a valid key <key>"), installed keys enumerated from
+  # Control flow mirrors ansible-core 2.21.6's rpm_key.py: get_bin_path('rpm')
+  # then get_bin_path('rpmkeys') before anything else, fingerprint param
+  # normalized into a set, key resolved as URL -> bare key ID -> existing file
+  # (anything else "Not a valid key <key>"), installed keys enumerated from
   # `rpm -q gpg-pubkey --qf "%{description}"`, then the present/absent
   # branches.
   #
-  # The old implementation shelled out to `gpg --with-colons` to derive
-  # key IDs/fingerprints and enumerated installed keys via the
-  # `%{version}` short-ID field. Both diverged: gpg parses binary key
-  # material ansible's module rejects (its open(..., 'r') decode path),
-  # short-ID-only enumeration cannot tell a subkey apart from its
-  # primary (ansible's is_key_imported matches a supplied ID against
-  # EVERY installed key's full keyid tail and fingerprint, and rpm 6
-  # deletion needs each matching key's own fingerprint), and the
-  # ~/.gnupg side effect of a bare gpg call needed a throwaway homedir
-  # workaround. This plugin instead ports LibRPM's packet walk
-  # (identify_keys/_parse_packet_header, pgpParsePkts' ASCII-armor
-  # decode included) so key material is read in-process exactly where
-  # librpm reads it module-side, no gpg binary involved at all.
+  # Key material is read in-process through a port of LibRPM's packet walk
+  # (identify_keys/_parse_packet_header, pgpParsePkts' armor decode) rather
+  # than a gpg binary; see issue #2548 for the armor-framing rules.
   class RpmKeyPlugin < BasePlugin
     # ansible.builtin.rpm_key's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.rpm_key). Validated at
@@ -46,14 +35,9 @@ module Krikri
       %w[validate_certs]
     end
 
-    # One installed key packet (primary or subkey) from
-    # `rpm -q gpg-pubkey --qf "%{description}"` armor: the 16-hex key ID
-    # (last 16 of a v4 fingerprint, first 16 of a v6 one) and the full
-    # fingerprint, both uppercase - LibRPM.identify_keys' output shape.
-    record InstalledKey, keyid : String, fingerprint : String
-
-    # One key packet from a key file / installed description: the 16-hex
-    # key ID and the full fingerprint, both uppercase.
+    # One key packet from a key file or an installed key's description:
+    # the 16-hex key ID (last 16 of a v4 fingerprint, first 16 of a v6 one)
+    # and the full fingerprint, both uppercase - LibRPM.identify_keys' shape.
     record KeyPacket, keyid : String, fingerprint : String
 
     # The outcome of resolving `key:` module-side.
@@ -64,20 +48,17 @@ module Krikri
       Invalid
     end
 
-    # The failure get_keyid stashed when it returned nil.
-    property keyid_failure : PluginResult? = nil
+    @rpm6 : Bool? = nil
 
     def execute : PluginResult
       validate_bool_params!
 
-      # AnsibleModule validates `state` choices before the module body
-      # runs (argument_spec choices=['absent', 'present']): a value
-      # outside the set fails with this wording whatever the case - the
-      # old plugin downcased, so `state: Present` imported the key where
-      # ansible fails the task (live-verified vs ansible-playbook
-      # 2.21.6: "value of state must be one of: absent, present, got:
-      # Present"). The argspec validator does not reach plugins, so the
-      # check lives here, before the missing-key check as in setup.
+      # AnsibleModule validates `state` choices before the module body runs:
+      # a value outside the set fails with this wording whatever the case
+      # (live-verified vs ansible-playbook 2.21.6: "value of state must be
+      # one of: absent, present, got: Present"). The argspec validator does
+      # not reach plugins, so the check lives here, before the missing-key
+      # check as in setup.
       state = @params["state"]? || "present"
       unless state == "absent" || state == "present"
         # argspec_validator.cr's choices wording (same shape ansible
@@ -102,14 +83,9 @@ module Krikri
 
       # RpmKey.__init__ resolves BOTH binaries before anything touches
       # the key, in this order: get_bin_path('rpm', True) then
-      # get_bin_path('rpmkeys', True). The old plugin checked only rpm,
-      # so a host with rpm but no rpmkeys (rpm < 4.14 ships no rpmkeys
-      # binary) proceeded where ansible fails with
-      # 'Failed to find required executable "rpmkeys" ...' - and the
-      # rpmkeys precondition fires even before a garbage `key:` is
-      # judged (live-verified on a Rocky 9 container, ansible 2.21.6:
-      # renaming /usr/bin/rpmkeys away makes an otherwise-invalid key
-      # report the rpmkeys failure, not "Not a valid key").
+      # get_bin_path('rpmkeys', True). The rpmkeys precondition fires even
+      # before a garbage `key:` is judged (live-verified on Rocky 9 /
+      # ansible 2.21.6).
       unless remote_exec("command -v rpm >/dev/null 2>&1")[:exit_code] == 0
         return PluginResult.new(changed: false, failed: true, msg: missing_executable_message("rpm"))
       end
@@ -141,35 +117,35 @@ module Krikri
 
       # RpmKey.__init__ resolves a `key:` URL to a downloaded temp file
       # BEFORE it branches on state, so state=absent derives the key ID
-      # from the fetched key exactly as state=present does - and a fetch
-      # failure or a non-public-key body fails the task identically in
-      # both states (issue #1438's shape). Yields the target-side path
-      # of the key material.
+      # from the fetched key exactly as state=present does (issue #1438).
       with_key_material(key, resolution) do |keyfile|
-        # getkeyid(keyfile) for the URL/file resolutions; the bare-ID
-        # resolution carries the user's own string. normalize_keyid:
-        # strip, uppercase, drop a leading 0x - INTERNAL spaces are NOT
-        # removed here (is_keyid matched on the space-stripped string,
-        # but the ID that flows on keeps them: a `key: "dead beef"`
-        # normalizes to "DEAD BEEF" and then matches nothing).
+        # Parsed once here and reused by the fingerprint subset check;
+        # normalize_keyid strips, uppercases and drops a leading 0x -
+        # INTERNAL spaces are NOT removed here (is_keyid matched on the
+        # space-stripped string, but the ID that flows on keeps them: a
+        # `key: "dead beef"` normalizes to "DEAD BEEF" and matches nothing).
+        packets = [] of KeyPacket
         raw_keyid = if resolution.bare_key_id?
                       key
                     else
-                      kid = get_keyid(keyfile)
-                      unless kid
-                        failure = keyid_failure
-                        return failure if failure
+                      outcome = identify_keys_in_file(keyfile)
+                      if failure = outcome.failure
+                        return failure
+                      end
+                      if outcome.packets.empty?
                         return PluginResult.new(changed: false, failed: true, msg: "Failed to get keyid")
                       end
-                      kid
+                      packets = outcome.packets
+                      packets.first.keyid
                     end
         keyid = normalize_keyid(raw_keyid)
 
         installed = installed_keys
+        return installed if installed.is_a?(PluginResult)
         imported = key_imported?(keyid, installed)
 
         if state == "present"
-          present_result(keyfile, resolution, fingerprints, check_mode, imported)
+          present_result(keyfile, resolution, fingerprints, packets, check_mode, imported)
         else
           absent_result(keyid, installed, check_mode, imported)
         end
@@ -182,7 +158,7 @@ module Krikri
     # changed=False); a bare ID that is not installed cannot be
     # imported from nothing; then the fingerprint subset check;
     # then `rpm --import` (skipped in check mode, still changed).
-    private def present_result(keyfile : String, resolution : Resolution, fingerprints : Array(String), check_mode : Bool, imported : Bool) : PluginResult
+    private def present_result(keyfile : String, resolution : Resolution, fingerprints : Array(String), packets : Array(KeyPacket), check_mode : Bool, imported : Bool) : PluginResult
       return PluginResult.new(changed: false, failed: false, key_order: %w[changed]) if imported
 
       # "When importing a key, a valid file must be given".
@@ -190,7 +166,7 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "When importing a key, a valid file must be given")
       end
 
-      if failure = fingerprint_failure(keyfile, fingerprints)
+      if failure = fingerprint_failure(packets, fingerprints)
         return failure
       end
 
@@ -205,7 +181,7 @@ module Krikri
     # state=absent: not imported exits unchanged; imported drops the
     # key (drop_key itself honors check mode - reports changed
     # without erasing, issue #1508's shape).
-    private def absent_result(keyid : String, installed : Array(InstalledKey), check_mode : Bool, imported : Bool) : PluginResult
+    private def absent_result(keyid : String, installed : Array(KeyPacket), check_mode : Bool, imported : Bool) : PluginResult
       return PluginResult.new(changed: false, failed: false, key_order: %w[changed]) unless imported
 
       drop_key(keyid, installed, check_mode)
@@ -214,17 +190,12 @@ module Krikri
     # The fingerprint subset check's failure, or nil when every
     # supplied fingerprint is in the key material. `if not
     # fingerprints.issubset(keyfile_fingerprints)` - EVERY supplied
-    # fingerprint must be present, not any one of them. The old
-    # plugin accepted a match on any one, so a list mixing the key's
-    # real fingerprint with a wrong one imported where ansible fails
-    # with "The specified fingerprint, ..., does not match any key
-    # fingerprints ..." (live-verified on Rocky 9 / ansible 2.21.6).
-    private def fingerprint_failure(keyfile : String, fingerprints : Array(String)) : PluginResult?
+    # fingerprint must be present, not any one of them (live-verified
+    # on Rocky 9 / ansible 2.21.6).
+    private def fingerprint_failure(packets : Array(KeyPacket), fingerprints : Array(String)) : PluginResult?
       return nil if fingerprints.empty?
 
-      keyfile_fingerprints, fp_error = get_fingerprints(keyfile)
-      return PluginResult.new(changed: false, failed: true, msg: fp_error) if fp_error
-
+      keyfile_fingerprints = packets.map(&.fingerprint)
       missing = fingerprints.reject { |wanted| keyfile_fingerprints.includes?(wanted) }
       return nil if missing.empty?
 
@@ -237,7 +208,7 @@ module Krikri
     # are enough, trailing junk and all, so `deadbeefXYZ` is still a key ID
     # to Ansible while a shorter `67` is not.
     private def bare_keyid?(key : String) : Bool
-      stripped = key.strip.gsub(" ", "")
+      stripped = key.gsub(" ", "")
       stripped.matches?(/\A(?:0[xX])?[0-9a-fA-F]{8}/)
     end
 
@@ -253,10 +224,9 @@ module Krikri
 
     # Result of reading+parsing one key file the way
     # LibRPM.get_key_ids_from_armor(identify_keys(open(keyfile,'r').read()))
-    # would: the (keyid, fingerprint) pairs, or the exact result the
-    # task must fail with - a module-crash brief for the LibRPM
-    # exceptions and the decode error, a fail_json msg for the
-    # empty-result case.
+    # would: the (keyid, fingerprint) pairs, or the module-crash brief for
+    # the LibRPM exceptions / decode error. Empty packets are a successful
+    # parse; the keyid check turns that into its fail_json afterwards.
     record ParseOutcome, packets : Array(KeyPacket), failure : PluginResult?
 
     private def crash_outcome(detail : String) : ParseOutcome
@@ -265,13 +235,10 @@ module Krikri
 
     private def identify_keys_in_file(path : String) : ParseOutcome
       text = read_key_text(path)
-      case text
-      when String
+      if text.is_a?(String)
         identify_keys(text)
-      when PluginResult
-        ParseOutcome.new([] of KeyPacket, text)
       else
-        crash_outcome("Unable to parse PGP key armor")
+        ParseOutcome.new([] of KeyPacket, text)
       end
     end
 
@@ -287,31 +254,30 @@ module Krikri
       rescue ex : File::Error
         return PluginResult.module_crash(python_io_error_msg(path, ex))
       end
-      unless String.new(bytes).valid_encoding?
-        return PluginResult.module_crash(python_decode_error(bytes))
+      if error = python_decode_error(bytes)
+        return PluginResult.module_crash(error)
       end
       String.new(bytes)
     end
 
     # Python's str(OSError) for open(keyfile, 'r') failures: ansible
     # surfaces it verbatim inside the module-crash brief.
-    private def python_io_error_msg(path : String, ex : Exception) : String
-      errno_name = ex.class.name
-      detail = case errno_name
-               when "File::AccessDeniedError", "File::PermissionError"
-                 "[Errno 13] Permission denied: '#{path}'"
-               when "File::NotFoundError"
-                 "[Errno 2] No such file or directory: '#{path}'"
-               else
-                 "#{ex.message}: '#{path}'"
-               end
-      detail
+    private def python_io_error_msg(path : String, ex : File::Error) : String
+      case ex
+      when File::AccessDeniedError
+        "[Errno 13] Permission denied: '#{path}'"
+      when File::NotFoundError
+        "[Errno 2] No such file or directory: '#{path}'"
+      else
+        "#{ex.message}: '#{path}'"
+      end
     end
 
     # Python's UnicodeDecodeError str() for the first undecodable byte
-    # of *bytes*: "'utf-8' codec can't decode byte 0xXX in position N:
-    # <reason>", the reason following CPython's utf-8 decoder.
-    private def python_decode_error(bytes : Bytes) : String
+    # of *bytes*, or nil when *bytes* is valid UTF-8: "'utf-8' codec
+    # can't decode byte 0xXX in position N: <reason>", the reason
+    # following CPython's utf-8 decoder.
+    private def python_decode_error(bytes : Bytes) : String?
       i = 0
       while i < bytes.size
         b = bytes[i]
@@ -341,17 +307,18 @@ module Krikri
         end
         i += len
       end
-      "'utf-8' codec can't decode byte 0x00 in position 0: invalid start byte"
+      nil
     end
 
     # Overlong / surrogate / out-of-range lead-second-byte checks,
     # worded as CPython words them (invalid continuation byte at the
-    # lead byte's position).
+    # lead byte's position). (lead byte, sequence length) -> tightest
+    # legal second byte CPython accepts.
+    UTF8_SECOND_BYTE_BOUNDS = {0xE0_u8 => {3, 0xA0_u8}, 0xED_u8 => {3, 0x9F_u8}, 0xF0_u8 => {4, 0x90_u8}, 0xF4_u8 => {4, 0x8F_u8}}
+
     private def invalid_continuation_second?(bytes : Bytes, i : Int32, b : UInt8, len : Int32) : Bool
       second = bytes[i + 1]
-      # (lead byte, sequence length) -> the tightest legal second byte CPython accepts.
-      bounds = {0xE0_u8 => {3, 0xA0_u8}, 0xED_u8 => {3, 0x9F_u8}, 0xF0_u8 => {4, 0x90_u8}, 0xF4_u8 => {4, 0x8F_u8}}
-      if bound = bounds[b]?
+      if bound = UTF8_SECOND_BYTE_BOUNDS[b]?
         bound_len, bound_byte = bound
         violates = bound_len == len && ((b == 0xED_u8 || b == 0xF4_u8) ? second > bound_byte : second < bound_byte)
         return true if violates
@@ -366,8 +333,8 @@ module Krikri
     # LibRPM.identify_keys over one armor text: pgpParsePkts decode,
     # packet walk, per-packet fingerprint. Unparseable armor and an
     # unknown key version RAISE in librpm's port - module-crash briefs
-    # here; zero key packets is an empty success (getkeyid's
-    # fail_json("Failed to get keyid") / getfingerprints' twin).
+    # here; zero key packets is an empty success (resolve_and_run's
+    # fail_json("Failed to get keyid")).
     #
     # The per-packet branch is librpm's own, quirks included (every rule
     # here was live-verified against rpm 4.19's librpm through
@@ -439,8 +406,7 @@ module Krikri
     ARMOR_CRC_RE = /\A=[A-Za-z0-9+\/]{4}\z/
 
     # pgpParsePkts' ASCII-armor decode, ported to the framing rules
-    # librpm actually enforces (each live-verified; the old decoder
-    # failed several of them, which is issue #2548's divergence):
+    # librpm actually enforces (each live-verified; issue #2548):
     #  * the block is closed by an END marker of the SAME armor type -
     #    "-----BEGIN PGP MESSAGE----- ... -----END PGP PUBLIC KEY BLOCK-----"
     #    does not parse, and a missing END never does;
@@ -495,8 +461,8 @@ module Krikri
         line = lines[idx].strip
         idx += 1
         next if line.empty?
-        if (end_match = line.match(ARMOR_END_RE)) && end_match[1] == armor_type
-          return body.to_s
+        if end_match = line.match(ARMOR_END_RE)
+          return end_match[1] == armor_type ? body.to_s : nil
         end
         if line.starts_with?('=')
           return nil unless line.matches?(ARMOR_CRC_RE)
@@ -522,7 +488,7 @@ module Krikri
         return nil unless quantum.matches?(/\A[A-Za-z0-9+\/]{2}(?:[A-Za-z0-9+\/]{2}|[A-Za-z0-9+\/]=|==)\z/)
         begin
           decoded.write(Base64.decode(quantum))
-        rescue
+        rescue Base64::Error
           return nil
         end
         idx += 4
@@ -601,7 +567,7 @@ module Krikri
     # RFC 4880 - nil where librpm returns None (body past the buffer, a
     # body whose first byte is not 0x04).
     private def v4_fingerprint(bytes : Bytes, body_off : Int64, body_len : Int64) : String?
-      return nil if body_len < 0 || body_off + body_len > bytes.size
+      return nil if body_off + body_len > bytes.size
       return nil unless bytes[body_off.to_i]? == 0x04
       data = IO::Memory.new
       data.write_byte(0x99_u8)
@@ -614,7 +580,7 @@ module Krikri
     # _compute_v6_fingerprint: SHA-256(0x9B || 4-byte body length ||
     # body), RFC 9580 - same None conditions as v4.
     private def v6_fingerprint(bytes : Bytes, body_off : Int64, body_len : Int64) : String?
-      return nil if body_len < 0 || body_off + body_len > bytes.size
+      return nil if body_off + body_len > bytes.size
       return nil unless bytes[body_off.to_i]? == 0x06
       data = IO::Memory.new
       data.write_byte(0x9B_u8)
@@ -623,69 +589,32 @@ module Krikri
       Digest::SHA256.hexdigest(data.to_slice).upcase
     end
 
-    # getkeyid: first key's ID, with ansible's two failure shapes -
-    # module-crash brief for the LibRPM exceptions and the decode
-    # error, fail_json("Failed to get keyid") when the armor parses to
-    # zero key packets.
-    private def get_keyid(keyfile : String) : String?
-      outcome = identify_keys_in_file(keyfile)
-      if failure = outcome.failure
-        @keyid_failure = failure
-        return nil
-      end
-      if outcome.packets.empty?
-        @keyid_failure = PluginResult.new(changed: false, failed: true, msg: "Failed to get keyid")
-        return nil
-      end
-      outcome.packets.first.keyid
-    end
-
-    # getfingerprints: frozenset of every key packet's fingerprint, or
-    # the same failure shapes (fail_json "Failed to get fingerprint"
-    # when empty - unreachable after a successful getkeyid on the same
-    # file, kept for parity).
-    private def get_fingerprints(keyfile : String) : {Array(String), String?}
-      outcome = identify_keys_in_file(keyfile)
-      if failure = outcome.failure
-        # Module crashes and fail_jsons both surface as that msg.
-        return {[] of String, failure.msg}
-      end
-      if outcome.packets.empty?
-        return {[] of String, "Failed to get fingerprint"}
-      end
-      {outcome.packets.map(&.fingerprint), nil}
-    end
-
     # ----------------------------------------------------------------
     # Installed keys (get_installed_keys / is_key_imported)
     # ----------------------------------------------------------------
 
     # `rpm -q gpg-pubkey` failing (rc != 0) means no key is installed -
-    # an empty list, NOT an error (ansible returns [] there). Otherwise
-    # every %{description} armor block is parsed with the same
-    # identify_keys walk, subkeys included - the old plugin's
-    # `%{version}` enumeration only ever saw each primary's short ID, so
-    # a subkey ID (or a full fingerprint) given as `key:` never matched
-    # an installed key. A block librpm cannot parse raises in ansible;
+    # an empty list, NOT an error (ansible returns [] there); a failure
+    # of the --qf query itself is execute_command's fail_json(msg=stderr).
+    # Otherwise every %{description} armor block is parsed with the same
+    # identify_keys walk, subkeys included - not just each primary's
+    # %{version} short ID. A block librpm cannot parse raises in ansible;
     # an installed garbage block cannot exist in a real rpmdb, so here
     # it simply contributes no keys.
-    private def installed_keys : Array(InstalledKey)
+    private def installed_keys : Array(KeyPacket) | PluginResult
       result = remote_exec("rpm -q gpg-pubkey")
-      return [] of InstalledKey unless result[:exit_code] == 0
+      return [] of KeyPacket unless result[:exit_code] == 0
 
       described = remote_exec(%(rpm -q gpg-pubkey --qf '%{description}'))
-      return [] of InstalledKey unless described[:exit_code] == 0
+      unless described[:exit_code] == 0
+        return PluginResult.new(changed: false, failed: true, msg: described[:stderr])
+      end
 
-      keys = [] of InstalledKey
+      keys = [] of KeyPacket
       split_key_blocks(described[:stdout]).each do |armor|
-        outcome = identify_keys(armor)
-        outcome.packets.each do |pkt|
-          keys << InstalledKey.new(pkt.keyid, pkt.fingerprint)
-        end
+        keys.concat(identify_keys(armor).packets)
       end
       keys
-    rescue
-      [] of InstalledKey
     end
 
     # get_installed_keys' block splitter: BEGIN..END PUBLIC KEY BLOCK
@@ -712,21 +641,22 @@ module Krikri
 
     # is_key_imported: the (normalized) supplied keyid - of ANY length -
     # matches the tail of an installed key's full 16-hex keyid, or an
-    # installed key's full fingerprint. The old plugin only ever
-    # compared the last 8 hex chars (the %{version} short ID), so a
-    # full fingerprint given as `key:` for deletion, or a 12-char ID,
-    # never matched a key that was installed.
-    private def key_imported?(keyid : String, installed : Array(InstalledKey)) : Bool
+    # installed key's full fingerprint.
+    private def installed_key_matches?(installed : KeyPacket, keyid : String, keyid_len : Int32) : Bool
+      (keyid_len > 0 && keyid_len <= installed.keyid.size && installed.keyid[-keyid_len..] == keyid) ||
+        installed.fingerprint == keyid
+    end
+
+    private def key_imported?(keyid : String, installed : Array(KeyPacket)) : Bool
       len = keyid.size
-      return true if len > 0 && installed.any? { |k| len <= k.keyid.size && k.keyid[-len..] == keyid }
-      installed.any? { |k| k.fingerprint == keyid }
+      installed.any? { |k| installed_key_matches?(k, keyid, len) }
     end
 
     # ----------------------------------------------------------------
     # drop_key (rpm 4 / rpm 6)
     # ----------------------------------------------------------------
 
-    private def drop_key(keyid : String, installed : Array(InstalledKey), check_mode : Bool) : PluginResult
+    private def drop_key(keyid : String, installed : Array(KeyPacket), check_mode : Bool) : PluginResult
       return PluginResult.new(changed: true, failed: false, key_order: %w[changed]) if check_mode
 
       if rpm6?
@@ -740,33 +670,25 @@ module Krikri
     # compared with LooseVersion >= '6.0.0'. `rpm --version` reports
     # the same library's version ("RPM version 4.16.1.3") on every
     # rpm/rpmkeys split; a capture that does not parse reads as < 6
-    # (the old path), never as a failure - LooseVersion('') < '6.0.0'
+    # (the rpm4 path), never as a failure - LooseVersion('') < '6.0.0'
     # is the same fallthrough.
     private def rpm6? : Bool
-      if cached = @rpm6
-        return cached
-      end
+      return @rpm6.as(Bool) unless @rpm6.nil?
       result = remote_exec("rpm --version")
       match = result[:stdout].match(/(\d+)\.(\d+)(?:\.(\d+))?/)
-      @rpm6 = !!(match && match[1].to_i >= 6)
+      value = match ? match[1].to_i >= 6 : false
+      @rpm6 = value
+      value
     end
 
     # _drop_key_rpm6: collect the fingerprint of every installed key
     # whose keyid tail (or full fingerprint) matches; exactly one ->
     # `rpmkeys --delete <fingerprint>`; none or several -> ansible's two
-    # fail_json wordings. (The none case is unreachable through
-    # drop_key - is_key_imported already matched - but a key installed
-    # between the two enumerations could still land here.)
-    private def drop_key_rpm6(keyid : String, installed : Array(InstalledKey)) : PluginResult
+    # fail_json wordings. (The none case cannot be reached after
+    # is_key_imported matched the same list; kept for parity.)
+    private def drop_key_rpm6(keyid : String, installed : Array(KeyPacket)) : PluginResult
       len = keyid.size
-      fingerprints = [] of String
-      installed.each do |k|
-        if len > 0 && len <= k.keyid.size && k.keyid[-len..] == keyid
-          fingerprints << k.fingerprint
-        elsif k.fingerprint == keyid
-          fingerprints << k.fingerprint
-        end
-      end
+      fingerprints = installed.select { |k| installed_key_matches?(k, keyid, len) }.map(&.fingerprint)
 
       if fingerprints.empty?
         PluginResult.new(changed: false, failed: true, msg: "Supplied key ID #{keyid} is not installed.")
@@ -781,7 +703,7 @@ module Krikri
 
     # _drop_key_rpm4: a full-fingerprint `key:` resolves to that key's
     # 16-hex ID first, then `rpm --erase --allmatches gpg-pubkey-<last8>`.
-    private def drop_key_rpm4(keyid : String, installed : Array(InstalledKey)) : PluginResult
+    private def drop_key_rpm4(keyid : String, installed : Array(KeyPacket)) : PluginResult
       resolved = keyid
       installed.each do |k|
         if k.fingerprint == keyid
@@ -801,16 +723,12 @@ module Krikri
     # RpmKey.__init__ resolves a `key:` URL to a downloaded temp file
     # BEFORE it branches on state, so state=absent derives the key ID
     # from the fetched key exactly as state=present does (issue #1438).
-    # Yields the target-side path of the key material; a fetch failure
-    # or a non-public-key body becomes the task's failed result.
+    # Yields the target-side path of the key material.
     private def with_key_material(key : String, resolution : Resolution, & : String -> PluginResult) : PluginResult
       return yield key unless resolution.url?
 
-      # File.tempfile (unguessable name + O_EXCL + 0600), not
-      # Random.rand: the old guessable name let a local user plant a
-      # symlink that curl -o then wrote through as root. (Ansible's own
-      # mkstemp name is what the RPM_KEY_TMP tester mask expects on the
-      # ansible side; the krikri-side name is masked too.)
+      # File.tempfile (unguessable name + O_EXCL + 0600) rather than a
+      # predictable path a local user could pre-plant as a symlink.
       tmp = File.tempfile(".krikri-playbook-rpm-key-", nil)
       tmp_path = tmp.path
       tmp.close
@@ -819,13 +737,12 @@ module Krikri
           return PluginResult.new(changed: false, failed: true, msg: error)
         end
         # is_pubkey gate (fetch_key): the fetched bytes must contain a
-        # PUBLIC KEY BLOCK armor span. A 200 with any other body -
-        # an HTML error page, a binary .gpg export - fails here with
-        # "Not a public key: <masked url>" where the old plugin went on
-        # to parse it (live-verified: a binary key over http fails
-        # exactly this way in ansible 2.21.6).
+        # PUBLIC KEY BLOCK armor span; a 200 with any other body - an
+        # HTML error page, a binary .gpg export - fails here with
+        # "Not a public key: <masked url>" (live-verified with ansible
+        # 2.21.6).
         unless pubkey_body?(tmp_path)
-          return PluginResult.new(changed: false, failed: true, msg: "Not a public key: #{mask_url(key)}")
+          return PluginResult.new(changed: false, failed: true, msg: "Not a public key: #{PluginHelpers::UrlMask.mask(key)}")
         end
         yield tmp_path
       ensure
@@ -845,52 +762,17 @@ module Krikri
       return false unless begin_idx
       end_idx = bytes.index("-----END PGP PUBLIC KEY BLOCK-----", begin_idx)
       !end_idx.nil?
-    rescue
+    rescue File::Error
       false
-    end
-
-    # mask_url (urls.py): a URL without credentials passes through
-    # untouched; userinfo becomes **** (password) or ****@ (username
-    # only). Every fetch-failure and not-a-public-key message carries
-    # the MASKED url - the old plugin interpolated the raw `key:`, so a
-    # credentialed key URL leaked its password into the transcript
-    # (live-verified: "http://user:secret@host/nope" reports as
-    # "http://****:****@host/nope" in ansible 2.21.6).
-    private def mask_url(url : String) : String
-      uri = URI.parse(url)
-      username = uri.user
-      return url unless username
-      password = uri.password
-      hostport = uri.host.to_s
-      hostport += ":#{uri.port}" if uri.port
-      masked_netloc = password ? "****:****@#{hostport}" : "****@#{hostport}"
-      out = String.build do |io|
-        io << uri.scheme << "://" << masked_netloc << uri.path
-      end
-      if query = uri.query
-        out += "?#{query}" unless query.empty?
-      end
-      if fragment = uri.fragment
-        out += "##{fragment}" unless fragment.empty?
-      end
-      out
-    rescue URI::Error
-      mask_url_fallback(url)
-    end
-
-    # mask_url's own fallback shape for an unparseable URL: replace the
-    # userinfo span textually. (urlparse rarely raises; this only keeps
-    # a credentialed-but-malformed key: from leaking.)
-    private def mask_url_fallback(url : String) : String
-      url.sub(/(\/\/)[^\/@]*@/, "\\1****@")
     end
 
     private def download_key(key : String, tmp_path : String) : String?
       insecure_flag = true?(@params["validate_certs"]?, default: true) ? "" : "--insecure "
-      displayed = mask_url(key)
+      displayed = PluginHelpers::UrlMask.mask(key)
       result = remote_exec("curl --fail --silent --show-error --location #{PluginHelpers::FetchUrlFailure.curl_timeout_args} #{insecure_flag}-w '%{http_code} #{PluginHelpers::FetchUrlFailure::CURL_TIME_CONNECT_FIELD}' -o #{Shell.quote_arg(tmp_path)} #{shell_single_quote(key)}")
       write_out = PluginHelpers::FetchUrlFailure.parse_write_out(result[:stdout])
       code = write_out.code
+      prefix = "failed to fetch key at #{displayed} , error was: "
 
       # fetch_url's `if info['status'] != 200` gate: ANY non-200 status
       # fails the fetch - a 201 Created or a 204 No Content carries the
@@ -903,7 +785,7 @@ module Krikri
       # of the body curl wrote is the same number when present).
       if code && code != 200 && code >= 200 && code < 300
         size = File.exists?(tmp_path) ? File.size(tmp_path) : 0
-        return "failed to fetch key at #{displayed} , error was: OK (#{size} bytes)"
+        return "#{prefix}OK (#{size} bytes)"
       end
 
       # A bare 3xx (no Location to follow) surfaces in urllib as
@@ -911,7 +793,7 @@ module Krikri
       # live-verified); curl exits 0 with the (empty) body, so the -w
       # code is the only witness.
       if code && code >= 300 && code < 400
-        return "failed to fetch key at #{displayed} , error was: HTTP Error #{code}: #{HTTP::Status.new(code).description}"
+        return "#{prefix}HTTP Error #{code}: #{HTTP::Status.new(code).description}"
       end
 
       return nil if result[:exit_code] == 0
@@ -924,40 +806,36 @@ module Krikri
     # prefix - the branches the status gate above does not cover.
     private def curl_failure_msg(key : String, displayed : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), write_out : PluginHelpers::FetchUrlFailure::CurlWriteOut) : String
       code = write_out.code
+      prefix = "failed to fetch key at #{displayed} , error was: "
 
       # Real rpm_key fetches through fetch_url, whose HTTPError's str() is
-      # urllib's "HTTP Error <code>: <reason phrase>" - NOT curl's own stderr
-      # text, which is what a bare `curl: (22) The requested URL returned
-      # error: 404` gave this message. -w '%{http_code}' recovers codes curl
-      # exits 22 for (the same trick apt_key.cr's url branch uses).
+      # urllib's "HTTP Error <code>: <reason phrase>" - not curl's own
+      # stderr; -w '%{http_code}' recovers codes curl exits 22 for (the
+      # same trick apt_key.cr's url branch uses).
       if result[:exit_code] == 22 && code && code >= 400
-        return "failed to fetch key at #{displayed} , error was: HTTP Error #{code}: #{HTTP::Status.new(code).description}"
+        return "#{prefix}HTTP Error #{code}: #{HTTP::Status.new(code).description}"
       end
 
-      # urlopen gives up after fetch_url's 10 seconds (see
-      # FetchUrlFailure::TIMEOUT_SECONDS); curl does the same under --timeout
-      # args and reports it as exit 28, whose message depends on whether the
-      # transfer had connected - the URLError branch's "<urlopen error timed
-      # out>" or the OSError branch's scheme-specific read timeout. Without
-      # this bound a key server that answered at ~24s let krikri import the
-      # key and run the rest of the role while real ansible had already
-      # failed the task (issue #2375, deekayen.alremote).
+      # fetch_url gives up after 10 seconds
+      # (FetchUrlFailure::TIMEOUT_SECONDS); curl does the same under
+      # --timeout args and reports it as exit 28, worded under the
+      # URLError branch or the OSError branch depending on whether the
+      # transfer had connected (issue #2375).
       if msg = PluginHelpers::FetchUrlFailure.curl_timeout_info_msg(result[:exit_code], write_out.time_connect, url_scheme(key))
-        return "failed to fetch key at #{displayed} , error was: #{msg}"
+        return prefix + msg
       end
 
       # Transport-level failures (unresolvable name, refused/unreachable
       # connect) are fetch_url's separate URLError branch, formatted as
       # "Request failed: <urlopen error ...>" with Python's str(OSError)
       # inside - not curl's stderr, whose wording varies by curl version
-      # ("port 80: Connection refused" vs "after 0 ms: Could not connect to
-      # server") and whose text never carries the errno itself
-      # (alvistack.mitmproxy, issue #821). The plugin binary runs target-side,
-      # the same place ansible's urllib runs, so the failed step is re-done
-      # in-process to read the kernel's real errno; apt_key.cr's static map
-      # is the fallback when the probe cannot reproduce the failure.
+      # and never carries the errno. The plugin binary runs target-side, the
+      # same place ansible's urllib runs, so the failed step is re-done
+      # in-process to read the kernel's real errno; apt_key.cr's static text
+      # is the fallback when the probe cannot reproduce the failure
+      # (issue #821).
       if detail = urllib_failure_detail(result[:exit_code], key)
-        return "failed to fetch key at #{displayed} , error was: Request failed: #{detail}"
+        return "#{prefix}Request failed: #{detail}"
       end
 
       # A peer resetting or closing during the TLS handshake (curl 35)
@@ -966,7 +844,7 @@ module Krikri
       # curl's own "(35) Recv failure" stderr. The shared helper re-runs the
       # failed fetch under the target's python for the exact wording.
       if detail = curl_tls_connect_error(result[:exit_code], key, result[:stderr])
-        return "failed to fetch key at #{displayed} , error was: Request failed: #{detail}"
+        return "#{prefix}Request failed: #{detail}"
       end
 
       # A TLS rejection (curl 60 - bad chain, expired cert, wrong name)
@@ -977,10 +855,10 @@ module Krikri
       # shape when no python can be probed.
       if result[:exit_code] == 60
         if text = python_urlopen_error_text(key)
-          return "failed to fetch key at #{displayed} , error was: Request failed: #{text}"
+          return "#{prefix}Request failed: #{text}"
         end
         if reason = PluginHelpers::FetchUrlFailure.curl_ssl_problem_reason(result[:stderr])
-          return "failed to fetch key at #{displayed} , error was: Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>"
+          return "#{prefix}Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>"
         end
       end
 
@@ -991,11 +869,11 @@ module Krikri
       # RemoteDisconnected text (FetchUrlFailure.info_msg's mapping).
       if result[:exit_code] == 56
         if msg = PluginHelpers::FetchUrlFailure.info_msg(Exception.new(result[:stderr]))
-          return "failed to fetch key at #{displayed} , error was: #{msg}"
+          return prefix + msg
         end
       end
 
-      "failed to fetch key at #{displayed} , error was: #{result[:stderr].strip}"
+      "#{prefix}#{result[:stderr].strip}"
     end
 
     # The scheme of a `key:` URL, for the one timeout message that words
@@ -1028,25 +906,22 @@ module Krikri
           nil
         rescue ex : Socket::Addrinfo::Error
           PluginHelpers::SocketConnect.urlopen_dns_error_text(ex)
-        rescue
+        rescue Socket::Error
           nil
         end
       else
         if errno = PluginHelpers::SocketConnect.probe_errno(host, port)
           "<urlopen error #{PluginHelpers::SocketConnect.python_error_text(errno)}>"
         else
-          URLOPEN_FALLBACK_TEXT[exit_code]?
+          CONNECTION_REFUSED_URLOPEN_ERROR
         end
       end
     end
 
-    # The errno text apt_key.cr's url branch assumes for the same curl exit
-    # codes - the fallback when the in-process probe cannot reproduce the
-    # original failure (e.g. the port came back up between attempts).
-    URLOPEN_FALLBACK_TEXT = {
-      6 => "<urlopen error [Errno -2] Name or service not known>",
-      7 => "<urlopen error [Errno 111] Connection refused>",
-    }
+    # The errno text apt_key.cr's url branch assumes for a refused connect,
+    # used when the in-process probe cannot reproduce the original failure
+    # (e.g. the port came back up between attempts).
+    CONNECTION_REFUSED_URLOPEN_ERROR = "<urlopen error [Errno 111] Connection refused>"
 
     # Delegates to FetchUrlFailure's shared probe with this plugin's
     # remote_exec and the task's pinned interpreter.
@@ -1074,20 +949,24 @@ module Krikri
     # argument_spec types it as list) - a real YAML list arrives here as
     # a JSON-array-shaped string after task-param substitution, so parse
     # it with the same convention as unarchive.cr's parse_list_param:
-    # JSON array first, then comma-split for a plain scalar (Ansible's check_type_list also accepts a comma-separated string
-    # for backward compat). ONLY valid JSON - never a Python-repr repair
-    # pass: a value that merely LOOKS like a container is a plain STRING
-    # in ansible-core (live-verified vs ansible-playbook 2.19.11,
-    # see apt.cr's parse_package_names); a whole-value `{{ list_var }}`
-    # container arg arrives as the double-quoted JSON the wire
-    # serialized it to (see substitute_task_params's whole-single-span
-    # comment).
+    # JSON array first, then Ansible's check_type_list comma split for a
+    # plain scalar (which preserves empty elements and whitespace). ONLY
+    # valid JSON - never a Python-repr repair pass: a value that merely
+    # LOOKS like a container is a plain STRING in ansible-core
+    # (live-verified vs ansible-playbook 2.19.11, see apt.cr's
+    # parse_package_names); a whole-value `{{ list_var }}` container arg
+    # arrives as the double-quoted JSON the wire serialized it to (see
+    # substitute_task_params's whole-single-span comment).
     private def parse_list_param(raw : String?) : Array(String)
       return [] of String unless raw
       if raw.starts_with?('[')
-        (Array(String).from_json(raw) rescue nil).try { |parsed| return parsed }
+        begin
+          return Array(String).from_json(raw)
+        rescue JSON::ParseException
+          # Not a JSON array: fall through to Ansible's comma split.
+        end
       end
-      raw.split(",").map(&.strip).reject(&.empty?)
+      raw.split(",")
     end
 
     # ansible interpolates both containers with %s, so the message carries each

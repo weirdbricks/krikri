@@ -202,6 +202,24 @@ describe "rpm_key plugin fingerprint param" do
     end
   end
 
+  it "treats an empty fingerprint string as the one empty fingerprint Ansible's check_type_list yields" do
+    # Ansible's check_type_list splits "" into [""], and RpmKey keeps the
+    # empty string in its fingerprint set, so the subset check fails with
+    # that set's repr; it is not "no fingerprint given".
+    with_rpm_key_shims do
+      with_key_file do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {
+          "key"         => key_path,
+          "fingerprint" => "",
+        })
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal(
+          "The specified fingerprint, '{''}', does not match any key fingerprints in 'frozenset({'#{RPM_KEY_FPR}'})'"
+        )
+      end
+    end
+  end
+
   it "fails and does not import when a JSON-array fingerprint list matches no key" do
     with_rpm_key_shims do |log|
       with_key_file do |key_path|

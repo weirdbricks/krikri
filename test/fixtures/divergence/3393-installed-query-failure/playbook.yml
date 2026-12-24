@@ -1,0 +1,9 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Remove a key whose installed-key query fails
+      ansible.builtin.rpm_key:
+        key: "DEADB33F"
+        state: absent

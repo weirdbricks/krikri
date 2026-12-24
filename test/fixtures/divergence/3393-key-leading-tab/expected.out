@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Reject a key ID with leading whitespace] *********************************
+[ERROR]: Task failed: Module failed: Not a valid key 	DEADB33F
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: Reject a key ID with leading whitespace
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Not a valid key \tDEADB33F"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

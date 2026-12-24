@@ -1,0 +1,9 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Fetch a key from a URL with an empty password
+      ansible.builtin.rpm_key:
+        key: "http://user:@127.0.0.1:1/k.asc"
+        state: present

@@ -1,0 +1,9 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Reject a key ID with leading whitespace
+      ansible.builtin.rpm_key:
+        key: "\tDEADB33F"
+        state: absent
