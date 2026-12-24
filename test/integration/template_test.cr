@@ -1,46 +1,37 @@
-require "file_utils"
 require "../minitest_helper"
 
-# Param-coverage pass for template:'s remaining documented parameters,
-# mirroring test/integration/file_test.cr's conventions for the
-# file-common args (SELinux context parts, attributes:/unsafe_writes:,
-# follow:/force:) and the template-only rendering params (trim_blocks:,
-# lstrip_blocks:, newline_sequence:, output_encoding:).
+# Param-coverage tests for template:'s file-common args (SELinux context
+# parts, attributes:/unsafe_writes:, follow:/force:) and template-only
+# rendering params (trim_blocks:, lstrip_blocks:, newline_sequence:,
+# output_encoding:, delimiter strings), mirroring
+# test/integration/file_test.cr's conventions.
 #
-# Everything asserted here was live-verified against the locally
-# installed ansible-core 2.19.4 first (see the per-section
-# comments for what was verified); the six delimiter-string params
-# (block_start_string/block_end_string/variable_start_string/
-# variable_end_string/comment_start_string/comment_end_string) are
-# covered in their own section below (implemented in the vendored
-# Crinja fork, crystal-play-0.9.31).
-#
-# Rendering params (trim_blocks:/lstrip_blocks:/newline_sequence:) live
-# in the controller-side action plugin (src/krikri/
-# template_action_plugin.cr), so those specs run the compiled binary
-# against a real playbook - a direct plugin invocation never renders.
-# The file-common args live in plugins/template.cr itself, so those
-# use PluginSpecHelper.run like file_spec.cr does.
+# Rendering params live in the controller-side action plugin (src/krikri/
+# template_action_plugin.cr), so those specs run the compiled binary against
+# a real playbook. The file-common args live in plugins/template.cr itself,
+# so those use PluginSpecHelper.run like file_test.cr does.
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-# The classic suite pre-created a shared spec/tmp/template in before_suite
-# (rm_rf + mkdir); the minitest suite gives every test its own tmp_path
-# subtree instead.
+# Each test gets its own temp subtree through PluginSpecHelper.tmp_path.
 private def tmp_path(name : String) : String
   PluginSpecHelper.tmp_path(name)
 end
 
+private def delete_files(*paths : String?) : Nil
+  paths.each { |path| File.delete?(path) if path }
+end
+
 # Runs the compiled binary against a real playbook and returns the raw
-# output (for asserting task failures/message text).
+# output (stdout and stderr, for asserting task failures/message text).
 private def run_playbook(playbook : String) : String
   output = IO::Memory.new
   Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
   output.to_s
 end
 
-# A playbook rendering src: to dest: with extra task args appended.
+# A playbook rendering src: to dest: with an optional extra task arg appended.
 private def render_playbook(src : String, dest : String, extra_args : String = "") : String
   File.tempname("template-param-spec", ".yml").tap do |playbook|
     File.write(playbook, <<-YAML)
@@ -52,14 +43,14 @@ private def render_playbook(src : String, dest : String, extra_args : String = "
             ansible.builtin.template:
               src: #{src}
               dest: #{dest}
-      #{extra_args.empty? ? "" : "              " + extra_args}
+      #{extra_args.empty? ? "" : "        " + extra_args}
       YAML
   end
 end
 
 # Renders *body* as a `.j2` at *name*, runs it through the compiled
 # template path, and returns the rendered file contents. Used by the
-# Python-%-formatting examples at the bottom of this file.
+# Python-%-formatting specs below.
 private def render_pct(name : String, body : String) : String
   src = tmp_path(name + ".j2")
   dest = tmp_path(name + ".out")
@@ -68,9 +59,7 @@ private def render_pct(name : String, body : String) : String
   run_playbook(playbook)
   File.read(dest)
 ensure
-  File.delete(src) if src && File.exists?(src)
-  File.delete(dest) if dest && File.exists?(dest)
-  File.delete(playbook) if playbook && File.exists?(playbook)
+  delete_files(src, dest, playbook)
 end
 
 describe "template plugin param coverage" do
@@ -89,9 +78,7 @@ describe "template plugin param coverage" do
 
       File.read(dest).must_equal("A\nB\nC\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "keeps the newline after a block tag with trim_blocks: false" do
@@ -99,26 +86,13 @@ describe "template plugin param coverage" do
       dest = tmp_path("trim_off.out")
       File.write(src, "A\n{% if true %}\nB\n{% endif %}\nC\n")
 
-      playbook = File.tempname("template-param-spec", ".yml")
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          tasks:
-            - name: render
-              ansible.builtin.template:
-                src: #{src}
-                dest: #{dest}
-                trim_blocks: false
-        YAML
+      playbook = render_playbook(src, dest, "trim_blocks: false")
 
       run_playbook(playbook)
 
       File.read(dest).must_equal("A\n\nB\n\nC\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
   end
 
@@ -137,9 +111,7 @@ describe "template plugin param coverage" do
 
       File.read(dest).must_equal("A\n    B\n    C\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "strips indentation before block tags with lstrip_blocks: true" do
@@ -147,26 +119,13 @@ describe "template plugin param coverage" do
       dest = tmp_path("lstrip_on.out")
       File.write(src, "A\n    {% if true %}\nB\n    {% endif %}\nC\n")
 
-      playbook = File.tempname("template-param-spec", ".yml")
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          tasks:
-            - name: render
-              ansible.builtin.template:
-                src: #{src}
-                dest: #{dest}
-                lstrip_blocks: true
-        YAML
+      playbook = render_playbook(src, dest, "lstrip_blocks: true")
 
       run_playbook(playbook)
 
       File.read(dest).must_equal("A\nB\nC\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "honors a #jinja2: directive override over the task param" do
@@ -177,31 +136,18 @@ describe "template plugin param coverage" do
       dest = tmp_path("lstrip_directive.out")
       File.write(src, "#jinja2: lstrip_blocks: False\nA\n    {% if true %}\nB\n    {% endif %}\nC\n")
 
-      playbook = File.tempname("template-param-spec", ".yml")
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          tasks:
-            - name: render
-              ansible.builtin.template:
-                src: #{src}
-                dest: #{dest}
-                lstrip_blocks: true
-        YAML
+      playbook = render_playbook(src, dest, "lstrip_blocks: true")
 
       run_playbook(playbook)
 
       File.read(dest).must_equal("A\n    B\n    C\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
   end
 
-  # minitest interpolates nested describe names into generated code, so the
-  # literal backslash-escape here (spec: (default "\n")) had to become text.
+  # Minitest interpolates describe names into generated code, so name LF
+  # as text rather than embedding a backslash escape.
   describe "newline_sequence: (default LF)" do
     # Real behavior live-verified against ansible-core 2.19.4 (byte
     # level): newline_sequence="\r\n" turns the ENTIRE rendered output
@@ -218,9 +164,7 @@ describe "template plugin param coverage" do
 
       File.read(dest).must_equal("A\nB\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "converts the whole rendered output to CRLF with newline_sequence: \"\\r\\n\"" do
@@ -228,26 +172,13 @@ describe "template plugin param coverage" do
       dest = tmp_path("nl_crlf.out")
       File.write(src, "A\n{% if true %}\nB\n{% endif %}\nC\n")
 
-      playbook = File.tempname("template-param-spec", ".yml")
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          tasks:
-            - name: render
-              ansible.builtin.template:
-                src: #{src}
-                dest: #{dest}
-                newline_sequence: "\\r\\n"
-        YAML
+      playbook = render_playbook(src, dest, "newline_sequence: \"\\r\\n\"")
 
       run_playbook(playbook)
 
       File.read(dest).must_equal("A\r\nB\r\nC\r\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "converts the whole rendered output to CR with newline_sequence: \"\\r\"" do
@@ -258,58 +189,31 @@ describe "template plugin param coverage" do
       # normalization) - see the marker-free spec below.
       File.write(src, "A\nB {{ 1 }}\n")
 
-      playbook = File.tempname("template-param-spec", ".yml")
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          tasks:
-            - name: render
-              ansible.builtin.template:
-                src: #{src}
-                dest: #{dest}
-                newline_sequence: "\\r"
-        YAML
+      playbook = render_playbook(src, dest, "newline_sequence: \"\\r\"")
 
       run_playbook(playbook)
 
       File.read(dest).must_equal("A\rB 1\r")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "leaves a source with no template syntax untouched (issue #1072)" do
-      # Live-verified vs ansible-core 2.21.6: `newline_sequence: "\r"` on
-      # a body holding neither a `#jinja2:` header nor a variable/block/
-      # comment start marker writes the LF bytes verbatim. The copy
-      # delegation then reports the SOURCE's own checksum, which is where
-      # kpg's unarchive-chaos playbook showed the divergence.
+      # Verified against ansible-core 2.21.6 (issue #1072): a source with
+      # neither a `#jinja2:` header nor a variable/block/comment marker is
+      # copied verbatim, so newline_sequence does not apply and the result
+      # reports the source's own checksum.
       src = tmp_path("nl_plain.j2")
       dest = tmp_path("nl_plain.out")
       File.write(src, "A\nB\n")
 
-      playbook = File.tempname("template-param-spec", ".yml")
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          tasks:
-            - name: render
-              ansible.builtin.template:
-                src: #{src}
-                dest: #{dest}
-                newline_sequence: "\\r"
-        YAML
+      playbook = render_playbook(src, dest, "newline_sequence: \"\\r\"")
 
       run_playbook(playbook)
 
       File.read(dest).must_equal("A\nB\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "accepts the YAML-escaped literal \"\\n\" form" do
@@ -320,31 +224,14 @@ describe "template plugin param coverage" do
       dest = tmp_path("nl_escaped.out")
       File.write(src, "A\nB\n")
 
-      playbook = File.tempname("template-param-spec", ".yml")
-      # Doubled backslash: a Crystal heredoc processes escapes like a
-      # double-quoted string, so the YAML gets '\n' - single-quoted, i.e.
-      # the LITERAL two-character backslash-n sequence. A single '\n'
-      # here would put a real line break inside a single-quoted YAML
-      # scalar and the generated playbook wouldn't even parse.
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          tasks:
-            - name: render
-              ansible.builtin.template:
-                src: #{src}
-                dest: #{dest}
-                newline_sequence: '\\n'
-        YAML
-
+      # Single-quoted so YAML keeps the literal two-character backslash-n
+      # instead of turning it into a literal newline.
+      playbook = render_playbook(src, dest, "newline_sequence: '\\n'")
       run_playbook(playbook)
 
       File.read(dest).must_equal("A\nB\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "fails the task with Ansible's message on an invalid value" do
@@ -352,27 +239,14 @@ describe "template plugin param coverage" do
       dest = tmp_path("nl_bad.out")
       File.write(src, "A\nB\n")
 
-      playbook = File.tempname("template-param-spec", ".yml")
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          tasks:
-            - name: render
-              ansible.builtin.template:
-                src: #{src}
-                dest: #{dest}
-                newline_sequence: "bogus"
-        YAML
+      playbook = render_playbook(src, dest, "newline_sequence: \"bogus\"")
 
       output = run_playbook(playbook)
 
       output.must_include("newline_sequence needs to be one of")
       File.exists?(dest).must_equal(false)
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
   end
 
@@ -542,19 +416,11 @@ describe "template plugin param coverage" do
       File.read(dest).must_equal("OLD\n")
     end
 
-    it "still creates a brand-new dest with force: false (round 811059/812xxx, cchurch.uwsgi)" do
-      # force: false only guards an OVERWRITE of an EXISTING file -
-      # Ansible's copy.py only takes the force-skip branch inside its own
-      # `if os.path.exists(dest)` check, so a dest that doesn't exist yet
-      # is always created regardless of force:. This engine's own
-      # `changed` starts true unconditionally and only flips to false
-      # when dest exists with matching content - missing a
-      # `File.exists?(dest)` guard on the force check meant `changed &&
-      # !force` fired for a nonexistent dest too, wrongly reporting
-      # "File already exists" (cchurch.uwsgi's own `uwsgi_conf_force:
-      # false` default) for a file that had never been written.
+    it "still creates a brand-new dest with force: false" do
+      # force: false only guards overwriting an existing file -
+      # Ansible's copy.py takes its force-skip branch only inside an
+      # `os.path.exists(dest)` check, so a missing dest is still created.
       dest = tmp_path("force_off_new_file.txt")
-      File.delete(dest) if File.exists?(dest)
 
       result = PluginSpecHelper.run("template", {
         "content" => "NEW\n",
@@ -610,7 +476,6 @@ describe "template plugin param coverage" do
       dest = File.join(dir, "f.txt")
       File.write(dest, "BEFORE\n")
       hardlink = tmp_path("unsafe_hardlink.txt")
-      File.delete(hardlink) if File.exists?(hardlink)
       File.link(dest, hardlink)
       File.chmod(dir, 0o555)
 
@@ -633,12 +498,10 @@ describe "template plugin param coverage" do
   end
 
   describe "seuser:/serole:/setype:/selevel: (SELinux context params)" do
-    # Identical semantics to file.cr's merged implementation (see
-    # test/integration/file_test.cr's matching section, and the full
-    # the Ansible module grounding in file.cr's comments):
-    # Ansible accepts the params on every host but only acts when
-    # SELinux is actually enabled - a graceful no-op here (this spec
-    # machine is non-SELinux).
+    # Same semantics as file_test.cr's matching section (see plugins/file.cr
+    # for the Ansible module grounding): Ansible accepts these params on
+    # every host but only acts when SELinux is enabled, so a non-SELinux
+    # host is a graceful no-op.
     it "accepts all four params as a graceful no-op on a non-SELinux host" do
       dest = tmp_path("se_nop.txt")
 
@@ -673,13 +536,11 @@ describe "template plugin param coverage" do
   end
 
   describe "attributes: (chattr flags)" do
-    # Mirrors file.cr's merged implementation (Ansible's
-    # set_attributes_if_different, applied via the real chattr binary,
-    # failing the task when chattr does). Applying flags like +i needs
-    # CAP_LINUX_IMMUTABLE, i.e. root - which this spec environment
-    # deliberately doesn't have - so the pinned behavior is the
-    # non-root failure propagation, deterministic everywhere chattr
-    # exists; root environments skip.
+    # Mirrors file_test.cr's chattr coverage (Ansible's
+    # set_attributes_if_different, applied via the real chattr binary and
+    # failing the task when chattr does). Flags like +i need
+    # CAP_LINUX_IMMUTABLE (root), so non-root hosts pin failure
+    # propagation; root environments skip.
     it "fails the task when chattr cannot apply the requested flags (non-root)" do
       skip "needs a non-root environment" if `id -u`.strip == "0"
       chattr_path = `/bin/sh -c 'command -v chattr'`.strip
@@ -697,7 +558,7 @@ describe "template plugin param coverage" do
       result["msg"].as_s.must_include("chattr failed")
     end
 
-    it "leaves the file untouched and the task failed when chattr rejects the flags" do
+    it "fails the task without reporting changed when chattr rejects the flags" do
       skip "needs a non-root environment" if `id -u`.strip == "0"
       chattr_path = `/bin/sh -c 'command -v chattr'`.strip
       skip "no chattr binary on this host" if chattr_path.empty?
@@ -719,20 +580,14 @@ describe "template plugin param coverage" do
   end
 
   describe "delimiter-string params (block/variable/comment start+end strings)" do
-    # Implemented in the vendored Crinja fork (crystal-play-0.9.31:
-    # Config grew the six delimiter-string properties, the template
-    # lexer matches configured strings instead of hard-coded
-    # `{%`/`%}`/`{{`/`}}`/`{#`/`#}` char constants); the action plugin
+    # krikri-jinja matches the six configured delimiter strings instead of
+    # hard-coded `{%`/`%}`/`{{`/`}}`/`{#`/`#}` tokens, and the action plugin
     # reads the six task params into the render environment.
     #
-    # Real behavior live-verified against ansible-core 2.19.4 (the
-    # exact templates/assertions below):
-    # - a template using `<%`/`%>` blocks, `<<`/`>>` variables and
-    #   `<#`/`#>` comments renders the loop and leaves the classic
-    #   `{{ }}`/`{% %}` shapes as literal text;
-    # - the params are independent - overriding only the variable pair
-    #   (`<<` start, `}}` end) leaves block/comment delimiters at their
-    #   defaults.
+    # Verified against ansible-core 2.19.4: customized `<%`/`%>` blocks,
+    # `<<`/`>>` variables and `<#`/`#>` comments render while classic
+    # `{{ }}`/`{% %}` shapes stay literal, and the delimiter pairs are
+    # independent.
     it "renders a template end-to-end with all six delimiters customized" do
       src = tmp_path("delimiters_all.j2")
       dest = tmp_path("delimiters_all.out")
@@ -770,9 +625,7 @@ describe "template plugin param coverage" do
         "b {{ also_literal }} {% if also_literal %}X{% endif %}\n"
       )
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
 
     it "honors a partial override (only the variable delimiter pair) independently" do
@@ -800,18 +653,14 @@ describe "template plugin param coverage" do
 
       File.read(dest).must_equal("GREETING = hello\nserver {{ also_literal }}\n")
     ensure
-      File.delete(src) if src && File.exists?(src)
-      File.delete(dest) if dest && File.exists?(dest)
-      File.delete(playbook) if playbook && File.exists?(playbook)
+      delete_files(src, dest, playbook)
     end
   end
 
   describe "mode: (read-only, as the non-root run user)" do
-    # ansible-core 2.21.5 writes the staged bytes first and only then
-    # applies mode: (atomic_move), so a 0440 template is createable by a
-    # plain non-root user. Applying the mode to the staging temp BEFORE
-    # the write made that open fail EACCES and left a read-only .tmp
-    # behind (issue #1385), live-verified as the reported failure.
+    # Ansible writes the staged bytes first and only then applies mode:
+    # (atomic_move), so a 0440 template is createable by a non-root user
+    # without leaving a read-only temp file behind (issue #1385).
     it "renders a 0440 dest and leaves no temp file behind" do
       dest = tmp_path("readonly.conf")
       result = PluginSpecHelper.run("template", {
@@ -829,13 +678,10 @@ describe "template plugin param coverage" do
   end
 end
 
-describe "Python %-formatting in the Crinja engine (the `str % args` operator)" do
-  # Jinja2 overloads `%` by left-operand type: a str is printf-style
-  # formatting, a number is modulo. The vendored Crinja fork only did
-  # numeric modulo, so `' -dns.port=%d' % (coredns_listen_port)` - verbatim
-  # in rolehippie.coredns's `service.j2` (round900235) - raised "Both
-  # operators need to be numeric". All expected values below were
-  # live-verified against ansible-core 2.19.4 on the same template.
+describe "Python %-formatting in krikri-jinja (the `str % args` operator)" do
+  # Jinja2 overloads `%` by left-operand type: a string is printf-style
+  # formatting and a number is modulo. Expected values below were verified
+  # against ansible-core 2.19.4 on the same templates.
   it "renders the coredns service.j2 idiom (' -dns.port=%d' % port)" do
     render_pct("pct_dnsport", %({{ " -dns.port=%d" % (53) }}\n)).must_equal(" -dns.port=53\n")
   end
@@ -868,11 +714,13 @@ describe "Python %-formatting in the Crinja engine (the `str % args` operator)" 
     render_pct("pct_battery", tpl).rstrip.must_equal(expected.rstrip)
   end
 
-  it "collapses %% and leaves numeric modulo unchanged" do
-    render_pct("pct_lit", %(percent: {{ "100%% done" }}\nmod: {{ 10 % 3 }}\n))
-      .must_equal("percent: 100%% done\nmod: 1\n")
+  it "collapses %% in %-formatting and leaves numeric modulo unchanged" do
+    render_pct("pct_lit", %(percent: {{ "100%% done" % () }}\nmod: {{ 10 % 3 }}\n))
+      .must_equal("percent: 100% done\nmod: 1\n")
   end
+end
 
+describe "template plugin final rename failure" do
   it "crashes like atomic_move when the final rename onto dest fails" do
     dest = tmp_path("rename_busy_dir")
     Dir.mkdir_p(File.join(dest, "child"))
@@ -885,12 +733,10 @@ describe "Python %-formatting in the Crinja engine (the `str % args` operator)" 
 end
 
 describe "template source that is not valid UTF-8" do
-  # Live-verified against ansible-core 2.21.6 (kpg issue #1531): the
-  # DataLoader read behind the template action decodes strictly, falls
-  # back to surrogateescape with a deprecation, and the rendered result
-  # is written with to_bytes(errors='surrogate_or_replace'), which on
-  # py3 resolves to surrogateescape - so the undecodable bytes reach
-  # dest unchanged and the task reports changed, never failed.
+  # Verified against ansible-core 2.21.6 (issue #1531): the template action's
+  # DataLoader read decodes strictly, falls back to surrogateescape with a
+  # deprecation, and the result is written with surrogateescape, so the
+  # undecodable bytes reach dest unchanged and the task reports changed.
   it "renders the file and writes the undecodable bytes back verbatim" do
     src = tmp_path("binary_src.j2")
     dest = tmp_path("binary_dest.out")
@@ -910,17 +756,14 @@ describe "template source that is not valid UTF-8" do
       "This feature will be removed from ansible-core version 2.23. This file must be UTF-8 encoded."
     )
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, playbook)
   end
 end
 
 describe "template vars with an unresolvable lookup" do
-  # Live-verified against ansible-core 2.21.6 (kpg issue #1531):
-  # ansible templates a variable's value only at its use, so a
-  # play-level var naming a lookup this host cannot find must not fail a
-  # render that never reads it.
+  # Verified against ansible-core 2.21.6 (issue #1531): variables are
+  # templated only at use, so a play-level var naming a lookup this host
+  # cannot find must not fail a render that never reads it.
   it "ignores the lookup in a variable the template never reads" do
     src = tmp_path("lazy_unused.j2")
     dest = tmp_path("lazy_unused.out")
@@ -945,9 +788,7 @@ describe "template vars with an unresolvable lookup" do
     output.must_include("changed: [localhost]")
     output.wont_include("kpg_list")
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, playbook)
   end
 
   it "fails with real's crash shape when the template does read the variable" do
@@ -975,17 +816,14 @@ describe "template vars with an unresolvable lookup" do
     output.must_include("Origin: #{src}")
     output.wont_include("Failed to render template")
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, playbook)
   end
 end
 
 describe "template vars holding a side-effecting lookup" do
-  # Live-verified against ansible-core 2.21.6 (kpg issue #2049): the lookup
-  # runs where the template reads its variable, so a play var this render
-  # never reads must not run it either - the kpg probe wrote a file from such
-  # a var beside a plain template and only krikri's host had it.
+  # Verified against ansible-core 2.21.6 (issue #2049): a lookup runs where
+  # the template reads its variable, so a play var this render never reads
+  # must not run it either.
   it "does not run a lookup held by a variable the template never reads" do
     src = tmp_path("side_effect_unread.j2")
     dest = tmp_path("side_effect_unread.out")
@@ -1011,10 +849,7 @@ describe "template vars holding a side-effecting lookup" do
     output.must_include("changed: [localhost]")
     File.exists?(marker).must_equal(false)
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(marker) if marker && File.exists?(marker)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, marker, playbook)
   end
 
   it "runs the lookup of a variable the template reads" do
@@ -1039,14 +874,12 @@ describe "template vars holding a side-effecting lookup" do
 
     File.read(dest).must_equal("value=read\n")
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, playbook)
   end
 end
 
 describe "template vars a lookup reads by name" do
-  # Live-verified against ansible-core 2.21.6 (issue #2945): a lookup in the
+  # Verified against ansible-core 2.21.6 (issue #2945): a lookup in the
   # template makes the render reach stored names by STRING, but real still
   # templates only the name that lookup actually reads - every other variable
   # stays lazy, so a lookup held by one of them never runs.
@@ -1075,10 +908,7 @@ describe "template vars a lookup reads by name" do
     output.must_include("changed: [localhost]")
     File.exists?(marker).must_equal(false)
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(marker) if marker && File.exists?(marker)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, marker, playbook)
   end
 
   it "renders the stored value the lookup reads by name" do
@@ -1103,9 +933,7 @@ describe "template vars a lookup reads by name" do
 
     File.read(dest).must_equal("ab\n")
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, playbook)
   end
 
   it "templates the value again on a second read, like real" do
@@ -1133,10 +961,7 @@ describe "template vars a lookup reads by name" do
     File.read(dest).must_equal("val-val\n")
     File.read(marker).must_equal("xx")
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(marker) if marker && File.exists?(marker)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, marker, playbook)
   end
 end
 
@@ -1166,8 +991,6 @@ describe "template file that does not compile" do
     output.must_include(%("msg": "Task failed: Syntax error in template: expected token ',', got 'default_ipv4'"))
     output.wont_include("Failed to render template")
   ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    delete_files(src, dest, playbook)
   end
 end
