@@ -5,13 +5,14 @@ require "../py_set"
 require "base64"
 
 module Krikri
-  # Shared X.509 certificate parsing for the community.crypto info
-  # modules (`x509_certificate_info`, `get_certificate`). Both plugins
-  # need the same field set - subject/issuer dicts, validity, extensions,
-  # fingerprints, public key data - so it lives here once, driven by the
-  # `openssl` CLI (the same backend choice every other crypto plugin in
-  # this tree makes; there is no Python cryptography library to lean on
-  # on the target host).
+  # Shared X.509 parsing for the community.crypto modules: certificates
+  # (`x509_certificate_info`, `get_certificate`, `x509_certificate`), CSRs
+  # (`openssl_csr_info`, `openssl_csr`) and the public/private key modules.
+  # They need the same field set - subject/issuer dicts, validity,
+  # extensions, fingerprints, public key data - so it lives here once,
+  # driven by the `openssl` CLI (the same backend choice every other
+  # crypto plugin in this tree makes; there is no Python cryptography
+  # library to lean on on the target host).
   #
   # Field vocabularies were matched against the Ansible module
   # (community.crypto 3.1.1, ansible-core 2.19.4), whose own output comes
@@ -37,8 +38,9 @@ module Krikri
     # XOF length knob - live-verified: it errors on both), so the SHAKE
     # pair goes through the `openssl dgst -shakeN -xoflen 32` CLI
     # instead (OpenSSL 3.0+, jammy's 3.0.2 included). On an older
-    # openssl the CLI call fails and the two entries are omitted - the
-    # same graceful degradation the hash loop's rescue already applies.
+    # CLI call fails and the two entries are omitted - the same degradation
+    # fingerprints' method-level rescue applies (any single unavailable
+    # digest drops all of them, not just its own entry).
     # Everything else is emitted under the Ansible module's Python
     # algorithm names.
     FINGERPRINT_ALGORITHMS = {
@@ -118,15 +120,21 @@ module Krikri
       sha3_224 sha3_256 sha3_384 sha3_512 shake_128 shake_256
     ]
 
+    # "aabbcc" -> "aa:bb:cc", the colon-hex shape Ansible's fingerprint
+    # fields (and cryptography's otherName hexlify) print.
+    private def self.colon_hex(hex : String) : String
+      hex.chars.each_slice(2).map(&.join).join(":")
+    end
+
     def self.fingerprints(data : Bytes) : Hash(String, JSON::Any)
       computed = {} of String => JSON::Any
       FINGERPRINT_ALGORITHMS.each do |py_name, ossl_name|
         hex = OpenSSL::Digest.new(ossl_name).update(data).final.hexstring
-        computed[py_name] = JSON::Any.new(hex.chars.each_slice(2).map(&.join).join(":"))
+        computed[py_name] = JSON::Any.new(colon_hex(hex))
       end
       SHAKE_ALGORITHMS.each do |py_name, ossl_name|
         hex = shake_hexstring(ossl_name, data)
-        computed[py_name] = JSON::Any.new(hex.chars.each_slice(2).map(&.join).join(":")) if hex
+        computed[py_name] = JSON::Any.new(colon_hex(hex)) if hex
       end
       # The module iterates a Python set, so its dict order is that set's
       # hash-table order. It is only reproducible under PYTHONHASHSEED=0 (the
@@ -160,7 +168,7 @@ module Krikri
     end
 
     def self.fingerprints_any(data : Bytes) : JSON::Any
-      JSON::Any.new(fingerprints(data).to_h { |k, v| {k, v} })
+      JSON::Any.new(fingerprints(data))
     end
 
     # The main entry point: *cert_pem* is the PEM text of one
@@ -190,11 +198,12 @@ module Krikri
         end
 
         result = {} of String => JSON::Any
+        ext_by_oid = parse_extensions_by_oid(cert_pem)
         parse_version_and_signature(text, result)
         parse_names(names, result)
         parse_validity(dates, now, result)
         parse_serial(serial, result)
-        parse_extensions(text, result, other_name_san_entries(cert_pem))
+        parse_extensions(text, result, other_name_san_entries(ext_by_oid))
         parse_public_key(pubkey_pem, spki_der, result)
 
         # The cert get_info has no name-constraints getter (only csr_info's
@@ -203,22 +212,14 @@ module Krikri
         {"name_constraints_permitted", "name_constraints_excluded",
          "name_constraints_critical"}.each { |key| result.delete(key) }
 
-        # The real module's extension getters return (None, False) for
-        # every extension the certificate does not carry - the keys are
-        # ALWAYS present, the values None (observed against
-        # community.crypto 3.1.1; the CSR half applies the same rule).
-        {"basic_constraints", "key_usage", "extended_key_usage",
-         "ocsp_must_staple", "subject_alt_name"}.each do |key|
-          result[key] = JSON::Any.new(nil) unless result.has_key?(key)
-          result["#{key}_critical"] = JSON::Any.new(false) unless result.has_key?("#{key}_critical")
-        end
-        {"subject_key_identifier", "authority_key_identifier", "authority_cert_issuer",
-         "authority_cert_serial_number", "ocsp_uri", "issuer_uri"}.each do |key|
-          result[key] = JSON::Any.new(nil) unless result.has_key?(key)
-        end
-        # The same asn1parse walk as the CSR half: in a certificate an OBJECT followed by a
-        # sibling OCTET STRING only occurs inside the extensions SEQUENCE.
-        result["extensions_by_oid"] = JSON::Any.new(parse_extensions_by_oid(cert_pem))
+        backfill_extension_presence(result)
+        backfill_absent(result, ["subject_key_identifier", "authority_key_identifier",
+                                 "authority_cert_issuer", "authority_cert_serial_number",
+                                 "ocsp_uri", "issuer_uri"])
+        # In a certificate an OBJECT followed by a sibling OCTET STRING only
+        # occurs inside the extensions SEQUENCE, so the shared asn1parse walk
+        # serves certificates and CSRs alike.
+        result["extensions_by_oid"] = JSON::Any.new(ext_by_oid)
 
         result["fingerprints"] = fingerprints_any(der) if der
         result["public_key_fingerprints"] = fingerprints_any(spki_der) if spki_der
@@ -226,6 +227,21 @@ module Krikri
       ensure
         File.delete(pem_file) if File.exists?(pem_file)
       end
+    end
+
+    # The real module's extension getters return (None, False) for every
+    # extension the input does not carry - the keys are ALWAYS present,
+    # the values None (observed against community.crypto 3.1.1).
+    private def self.backfill_extension_presence(result : Hash(String, JSON::Any))
+      {"basic_constraints", "key_usage", "extended_key_usage",
+       "ocsp_must_staple", "subject_alt_name"}.each do |key|
+        result[key] = JSON::Any.new(nil) unless result.has_key?(key)
+        result["#{key}_critical"] = JSON::Any.new(false) unless result.has_key?("#{key}_critical")
+      end
+    end
+
+    private def self.backfill_absent(result : Hash(String, JSON::Any), keys : Array(String))
+      keys.each { |key| result[key] = JSON::Any.new(nil) unless result.has_key?(key) }
     end
 
     # cryptography's fixed prefix for every PEM-loading failure, followed by
@@ -292,9 +308,9 @@ module Krikri
       blocks
     end
 
-    # nil for anything the Rust base64 engine would reject; the caller keeps
-    # the generic text then, rather than guessing InvalidPadding/InvalidByte
-    # positions.
+    # A section body's PEM headers ("Proc-Type: 4,ENCRYPTED" and
+    # friends): everything before the body's first blank line, "" when
+    # there are none.
     private def self.pem_header_block(payload : String) : String
       if index = payload.byte_index("\n\n")
         payload.byte_slice(0, index)
@@ -305,6 +321,9 @@ module Krikri
       end
     end
 
+    # nil for anything the Rust base64 engine would reject; the caller keeps
+    # the generic text then, rather than guessing InvalidPadding/InvalidByte
+    # positions.
     private def self.decode_pem_body(body : String) : Bytes?
       # Byte-oriented: a file the user pointed at may not be UTF-8 at all,
       # and String#each_char would raise on it before any check runs.
@@ -575,13 +594,15 @@ module Krikri
         return "InvalidData(InvalidByte(#{pos}, #{body_byte.to_i32}))" unless valid
         pos += 1
       end
-      # A padding '=' may only appear in the final two positions and the
-      # total data length must be a multiple of 4.
+      # The total data length must be a multiple of 4 after stripping
+      # whitespace. A misplaced '=' passes here and is rejected by
+      # decode_pem_body's stricter alphabet check instead.
       return "InvalidData(InvalidLength(#{cleaned.size}))" if cleaned.size % 4 != 0
       nil
     end
 
-    def self.parse_csr(csr_pem : String, name_encoding : String = "ignore") : Hash(String, JSON::Any)?
+    def self.parse_csr(csr_pem : String, name_encoding : String = "ignore",
+                       ext_by_oid : Hash(String, JSON::Any)? = nil) : Hash(String, JSON::Any)?
       pem_file = File.tempname("csrinfo")
       File.write(pem_file, csr_pem)
       begin
@@ -607,7 +628,8 @@ module Krikri
         # the real csr_info has no issuer fields (a CSR carries none)
         result.delete("issuer")
         result.delete("issuer_ordered")
-        parse_extensions(text, result, other_name_san_entries(csr_pem), name_encoding)
+        extensions_by_oid = ext_by_oid || parse_extensions_by_oid(csr_pem)
+        parse_extensions(text, result, other_name_san_entries(extensions_by_oid), name_encoding)
         # csr_info's backend has no OCSP/issuer URI getters (only
         # x509_certificate_info does); the shared AIA parser must not leak
         # those keys into a CSR result.
@@ -617,21 +639,11 @@ module Krikri
         result["public_key_fingerprints"] = fingerprints_any(spki_der) if spki_der
         result["signature_valid"] = JSON::Any.new(signature_valid?(pem_file))
 
-        # the real backend's extension getters return (None, False) for
-        # every extension the request does not carry - the keys are
-        # ALWAYS present, the values None
-        {"basic_constraints", "key_usage", "extended_key_usage",
-         "ocsp_must_staple", "subject_alt_name"}.each do |key|
-          result[key] = JSON::Any.new(nil) unless result.has_key?(key)
-          result["#{key}_critical"] = JSON::Any.new(false) unless result.has_key?("#{key}_critical")
-        end
-        result["name_constraints_permitted"] = JSON::Any.new(nil) unless result.has_key?("name_constraints_permitted")
-        result["name_constraints_excluded"] = JSON::Any.new(nil) unless result.has_key?("name_constraints_excluded")
+        backfill_extension_presence(result)
+        backfill_absent(result, ["name_constraints_permitted", "name_constraints_excluded"])
         result["name_constraints_critical"] = JSON::Any.new(false) unless result.has_key?("name_constraints_critical")
-        result["subject_key_identifier"] = JSON::Any.new(nil) unless result.has_key?("subject_key_identifier")
-        result["authority_key_identifier"] = JSON::Any.new(nil) unless result.has_key?("authority_key_identifier")
-        result["authority_cert_issuer"] = JSON::Any.new(nil) unless result.has_key?("authority_cert_issuer")
-        result["authority_cert_serial_number"] = JSON::Any.new(nil) unless result.has_key?("authority_cert_serial_number")
+        backfill_absent(result, ["subject_key_identifier", "authority_key_identifier",
+                                 "authority_cert_issuer", "authority_cert_serial_number"])
 
         result
       ensure
@@ -658,9 +670,10 @@ module Krikri
     # task result) and openssl_csr (as its diff's before/after payload)
     # must reproduce.
     def self.csr_info_ordered(csr_pem : String, name_encoding : String = "ignore") : Hash(String, JSON::Any)?
-      info = parse_csr(csr_pem, name_encoding)
+      ext_by_oid = parse_extensions_by_oid(csr_pem)
+      info = parse_csr(csr_pem, name_encoding, ext_by_oid)
       return nil unless info
-      info["extensions_by_oid"] = JSON::Any.new(parse_extensions_by_oid(csr_pem))
+      info["extensions_by_oid"] = JSON::Any.new(ext_by_oid)
       ordered = {} of String => JSON::Any
       CSR_INFO_KEY_ORDER.each do |key|
         ordered[key] = info[key] if info.has_key?(key)
@@ -724,9 +737,9 @@ module Krikri
       "1.2.840.113549.1.9.26", # unstructuredName (pkcs9)
     ]
 
-    def self.parse_extensions_by_oid(csr_pem : String) : Hash(String, JSON::Any)
+    def self.parse_extensions_by_oid(pem : String) : Hash(String, JSON::Any)
       pem_file = File.tempname("csrext")
-      File.write(pem_file, csr_pem)
+      File.write(pem_file, pem)
       begin
         text = run_openssl(["asn1parse", "-in", pem_file]) || ""
       ensure
@@ -765,7 +778,7 @@ module Krikri
             result[oid] = JSON::Any.new({
               "critical" => JSON::Any.new(critical),
               "value"    => JSON::Any.new(Base64.strict_encode(der)),
-            }.to_h { |k, v| {k, v} })
+            })
           end
           last_oid = nil
           critical = false
@@ -819,10 +832,7 @@ module Krikri
     end
 
     def self.der_bytes(args : Array(String)) : Bytes?
-      stdout_io = IO::Memory.new
-      err = IO::Memory.new
-      status = Process.run("openssl", args, output: stdout_io, error: err)
-      status.success? ? stdout_io.to_slice : nil
+      run_openssl(args).try(&.to_slice)
     end
 
     private def self.parse_version_and_signature(text : String, result : Hash(String, JSON::Any))
@@ -855,9 +865,9 @@ module Krikri
           target[key] = JSON::Any.new(value)
         end
       end
-      result["subject"] = JSON::Any.new(subject.to_h { |k, v| {k, v} })
+      result["subject"] = JSON::Any.new(subject)
       result["subject_ordered"] = JSON::Any.new(subject_ordered)
-      result["issuer"] = JSON::Any.new(issuer.to_h { |k, v| {k, v} })
+      result["issuer"] = JSON::Any.new(issuer)
       result["issuer_ordered"] = JSON::Any.new(issuer_ordered)
     end
 
@@ -919,8 +929,7 @@ module Krikri
         result["serial_number"] = json_int(decimal)
       end
     rescue
-      # A serial wider than hex arithmetic here can handle stays absent
-      # rather than wrong.
+      # A malformed serial stays absent rather than wrong.
     end
 
     private def self.parse_extensions(text : String, result : Hash(String, JSON::Any),
@@ -932,8 +941,8 @@ module Krikri
           name = header.sub(/:\s*critical\s*$/, "").sub(/:\s*$/, "").strip
           case name
           when "X509v3 Basic Constraints"
-            list = body.split(",").map(&.strip).reject(&.empty?)
-            result["basic_constraints"] = JSON::Any.new(list.sort.map { |e| JSON::Any.new(e) })
+            list = body.split(",").map(&.strip).reject(&.empty?).sort!
+            result["basic_constraints"] = JSON::Any.new(list.map { |e| JSON::Any.new(e) })
             result["basic_constraints_critical"] = JSON::Any.new(critical)
           when "X509v3 Key Usage"
             list = body.split(",").map(&.strip).reject(&.empty?).sort!
@@ -975,8 +984,7 @@ module Krikri
           when "X509v3 Subject Key Identifier"
             # ansible reports this as lowercase colon-hex, whatever case
             # the openssl text shows
-            result["subject_key_identifier"] = JSON::Any.new(body.split("
-").first.to_s.strip.downcase)
+            result["subject_key_identifier"] = JSON::Any.new(body.split('\n').first.strip.downcase)
           when "X509v3 Authority Key Identifier"
             # openssl 3.x prints the key id as the value on the line
             # after the header, with no "keyid:" prefix (older openssl
@@ -984,8 +992,7 @@ module Krikri
             # The same text block also carries authorityCertIssuer
             # GeneralNames ("DirName:...", "DNS:...") and the
             # authorityCertSerialNumber ("serial:<colon hex bytes>").
-            lines = body.split("
-").map(&.strip).reject(&.empty?)
+            lines = body.split('\n').map(&.strip).reject(&.empty?)
             keyid = lines.find(&.starts_with?("keyid:"))
             hex_line = lines.find(&.matches?(/\A[0-9a-fA-F]{2}(:[0-9a-fA-F]{2})+\z/))
             aki = keyid ? keyid.lchop("keyid:").strip.downcase : hex_line.try(&.downcase)
@@ -1010,8 +1017,7 @@ module Krikri
             permitted = [] of JSON::Any
             excluded = [] of JSON::Any
             target = nil
-            body.split("
-").map(&.strip).each do |line|
+            body.split('\n').map(&.strip).each do |line|
               target = permitted if line == "Permitted:"
               target = excluded if line == "Excluded:"
               next if line.empty? || line == "Permitted:" || line == "Excluded:"
@@ -1266,9 +1272,9 @@ module Krikri
     # to hexlify. Read from the SAN extension's own DER (the same
     # asn1parse-derived base64 extensions_by_oid carries) rather than the
     # decoded text openssl prints.
-    private def self.other_name_san_entries(cert_pem : String) : Array(String)
+    private def self.other_name_san_entries(ext_by_oid : Hash(String, JSON::Any)) : Array(String)
       entries = [] of String
-      san = parse_extensions_by_oid(cert_pem)["2.5.29.17"]?.try(&.as_h?)
+      san = ext_by_oid["2.5.29.17"]?.try(&.as_h?)
       encoded = san.try(&.["value"]?).try(&.as_s?)
       return entries unless encoded
       outer = read_der(Base64.decode(encoded), 0)
@@ -1282,7 +1288,7 @@ module Krikri
           if type_id && type_id[0] == 0x06_u8 && (oid = dotted_oid(type_id[1]))
             explicit = read_der(general_name[1], type_id[2])
             if explicit && explicit[0] == 0xa0_u8
-              hex = explicit[1].hexstring.chars.each_slice(2).map(&.join).join(":")
+              hex = colon_hex(explicit[1].hexstring)
               entries << "otherName:#{oid};#{hex}"
             end
           end
@@ -1345,11 +1351,13 @@ module Krikri
     private def self.extension_section(text : String) : Array(Tuple(String, String))?
       # certificates carry the section header "X509v3 extensions:";
       # a CSR's `openssl req -text` spells it "Requested Extensions:"
-      idx = text.index("X509v3 extensions:") || text.index("Requested Extensions:")
+      cert_marker = "X509v3 extensions:"
+      csr_marker = "Requested Extensions:"
+      idx = text.index(cert_marker) || text.index(csr_marker)
       return nil unless idx
       section_line_start = text.rindex('\n', idx).try { |pos| pos + 1 } || 0
       name_indent = (idx - section_line_start) + 4
-      marker = text.index("X509v3 extensions:") == idx ? "X509v3 extensions:" : "Requested Extensions:"
+      marker = text.index(cert_marker) == idx ? cert_marker : csr_marker
       section = text[(idx + marker.size)..]
       entries = [] of Tuple(String, String)
       current_name = nil
@@ -1398,7 +1406,7 @@ module Krikri
       end
       key_type, key_data = classify_public_key(key_text || "")
       result["public_key_type"] = JSON::Any.new(key_type)
-      result["public_key_data"] = JSON::Any.new(key_data.to_h { |k, v| {k, v} })
+      result["public_key_data"] = JSON::Any.new(key_data)
     end
 
     # openssl's ASN1 OID short names where cryptography names the curve differently (the X9.62
