@@ -5968,8 +5968,8 @@ module Krikri
       _, column = free_form_value_position(lines, mod_idx, task.action_name || task.module_name)
       line_num = mod_idx
       line = lines[mod_idx]
-      rest = line[(line.index(':') || 0)..].to_s.lstrip
-      column += 1 if rest.starts_with?("'") || rest.starts_with?("\"")
+      colon = line.index(':') || 0
+      rest = line[(colon + 1)..].to_s
       if block_value_only_after_colon?(rest)
         next_idx = (mod_idx + 1...lines.size).find { |idx| !lines[idx].strip.empty? }
         if next_idx
@@ -5987,10 +5987,12 @@ module Krikri
     end
 
     # A block-style scalar value: the module key's line ends at the colon
-    # (apart from a YAML comment), so the string args start on the next
-    # content line instead of inline after `<module>:`.
+    # or at a trailing YAML comment (a `#` only opens a comment after
+    # whitespace), so the string args start on the next content line
+    # instead of inline after `<module>:`.
     private def block_value_only_after_colon?(after_colon : String) : Bool
-      after_colon.size <= 1 || after_colon[1, 1] == "#"
+      stripped = after_colon.lstrip
+      stripped.empty? || (stripped.size < after_colon.size && stripped.starts_with?("#"))
     end
 
     # ansible-core 2.19's task-arg undefined-variable failure

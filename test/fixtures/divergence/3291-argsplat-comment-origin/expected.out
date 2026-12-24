@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [comment after colon] *****************************************************
+changed: [localhost]
+
+TASK [quoted inline] ***********************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:16:9
+
+14     - name: comment after colon
+15       ansible.builtin.copy: # YAML comment
+16         "{{ some_dict }}"
+           ^ column 9
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:18:29
+
+16         "{{ some_dict }}"
+17     - name: quoted inline
+18       ansible.builtin.copy: "{{ some_dict }}"
+                               ^ column 29
+

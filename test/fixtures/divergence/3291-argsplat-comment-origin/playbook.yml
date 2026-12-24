@@ -1,0 +1,18 @@
+---
+# Issue #3291: a YAML comment after the module key colon (`copy: # comment`)
+# leaves the string args scalar on the next line, and a quoted inline scalar
+# keeps the Origin on the opening quote's column; real ansible reports both
+# argsplat Origins at the scalar itself.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    some_dict:
+      content: hello
+      dest: "{{ playbook_dir }}/argsplat-comment-out.txt"
+  tasks:
+    - name: comment after colon
+      ansible.builtin.copy: # YAML comment
+        "{{ some_dict }}"
+    - name: quoted inline
+      ansible.builtin.copy: "{{ some_dict }}"

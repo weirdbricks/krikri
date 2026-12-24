@@ -144,6 +144,23 @@ describe "argsplat warning" do
     output.includes?("changed: [localhost]").must_equal(true)
   end
 
+  # A YAML comment after the module key colon leaves the scalar on the
+  # next line (a `#` needs whitespace before it to start a comment), so
+  # the Origin is on the value line, not the module key line.
+  it "points the Origin at the block-style value line after a trailing comment on the module key" do
+    success, output = run_play([
+      "    - name: comment after key",
+      "      ansible.builtin.copy: # comment",
+      "        \"{{ some_dict }}\"",
+    ], dict_vars_for("keycomment"))
+    success.must_equal(true, output)
+    warning_count(output).must_equal(1)
+
+    origin = warning_origin(output)
+    origin.not_nil!.must_equal({"11", "9"})
+    output.includes?("^ column 9").must_equal(true)
+  end
+
   it "skips a blank line when locating the block-style value line for an Origin" do
     success, output = run_play([
       "    - name: blank between",
