@@ -51,11 +51,9 @@ module Krikri
         track_submodules update verify_commit]
     end
 
-    # git.py's argument_spec declares repo: with aliases=['name'], and
-    # AnsibleModule's _handle_aliases copies a `name:` spelling over the
-    # canonical key before the module body reads a single param - so a task
-    # that spells it `name:` clones (live-verified vs 2.21.6; krikri
-    # answered "Missing required parameter: repo").
+    # git.py declares repo: with aliases=['name']; AnsibleModule copies a
+    # `name:` spelling over the canonical key before the module body reads
+    # any param (live-verified vs 2.21.6).
     PARAM_ALIASES = {"repo" => ["name"]}
 
     def initialize(config : JSON::Any)
@@ -82,15 +80,10 @@ module Krikri
     @clone_relocated_from : String? = nil
     @clone_relocated_to : String? = nil
     @gpg_allowlist : Array(String) = [] of String
-    # git.py's clone() module.warn()s (BEFORE running the clone) when a
-    # depth: comes with a version only a full fetch can reach (commit
-    # sha), and AnsibleModule appends collected warnings to whichever
-    # payload the module finally exits with - a failure included (issue
-    # #279, baztian.git: real ansible prints the [WARNING] line, krikri
-    # printed nothing). git.py's fetch() itself warns nothing under
-    # depth: - it just falls back to a full fetch - so the update path
-    # must never add it, leaving the second run silent. The
-    # accept_newhostkey warning below is collected the same way.
+    # Warnings collected by clone()/main(); AnsibleModule appends them to
+    # whichever payload the module exits with, failures included (#279).
+    # clone() warns when depth: meets a non-fetchable version (commit
+    # sha) and fetch() does not, so the update path stays silent.
     @warnings : Array(String) = [] of String
     # ssh_supports_acceptnewhostkey()'s answer, probed once in main()'s
     # order (see #preflight_ssh).
@@ -107,15 +100,10 @@ module Krikri
       end
     end
 
-    # git.py's get_head_branch() ends with `branch.startswith('-')` on
-    # head_splitter()'s return, which is None whenever the head ref file
-    # is missing or empty. A `git clone --depth 1 --branch <tag>` leaves
-    # a detached HEAD and no refs/remotes/<remote>/HEAD, so the module's
-    # next run over that checkout dies inside the uncaught AttributeError
-    # - before the fetch/checkout it was computing the refspec for.
-    # Issue #1828 (tobias_richter.netdata, mrlesmithjr.netdata
-    # install.yml's clone task on the warm re-run) had krikri skip the
-    # refspec and report "Already up to date" where ansible failed.
+    # git.py's get_head_branch() calls head_splitter() then
+    # `branch.startswith('-')`; head_splitter() is None when the head ref
+    # file is missing or empty (e.g. a depth 1 tag clone's warm re-run),
+    # so real dies with an uncaught AttributeError (#1828).
     class HeadBranchUnreadable < Exception
     end
 
@@ -137,9 +125,7 @@ module Krikri
 
     # get_repo_path()'s ValueError, which both main() and get_head_branch()
     # turn into this fail_json: a dest whose .git is a pointer file that
-    # does not name an existing directory. krikri used to fall through to a
-    # clone, so the task failed with git's own "destination path already
-    # exists" instead (live-verified vs 2.21.6).
+    # does not name an existing directory (live-verified vs 2.21.6).
     class RepoPathInvalid < Exception
       getter details : String
 
@@ -222,8 +208,8 @@ module Krikri
       clean.map { |arg| python_quote(arg) }.join(" ")
     end
 
-    # basic.py's heuristic_log_sanitize: mask user:pass@/scheme://user:pass@
-    # spans in log-facing text.
+    # basic.py's heuristic_log_sanitize: mask embedded credentials in
+    # log-facing text (the userinfo password in URLs becomes ********).
     private def heuristic_log_sanitize(data : String) : String
       bytes = data.to_slice
       output = [] of String
@@ -419,7 +405,7 @@ module Krikri
       value.downcase.split(/[._+\-]/).reject(&.empty?)
     end
 
-    private def presence_nonblank(value : String?) : String?
+    private def presence_nonempty(value : String?) : String?
       return nil if value.nil? || value.empty?
       value
     end
@@ -547,7 +533,7 @@ module Krikri
         bd = BigDecimal.new(cleaned)
         bi = bd.to_big_i
         return bi.to_i64 if bd == BigDecimal.new(bi.to_s)
-      rescue
+      rescue ArgumentError | OverflowError
       end
       nil
     end
@@ -562,14 +548,9 @@ module Krikri
     end
 
     # PATH entries get_bin_path searches, in its own order: PATH first,
-    # then the sbin dirs (only those that exist).
-    #
-    # The PATH is the MODULE process's, which a task's `environment:`
-    # replaces before the module starts (issue #1992, the same reading
-    # BasePlugin#missing_executable_search_paths does): the plugin process's
-    # own ENV is the pre-environment one, so a task that prepends a directory
-    # - lfit.python-install's `PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'`
-    # - must report that directory too (issue #2249).
+    # then the sbin dirs (only those that exist). The PATH is the MODULE
+    # process's, including a task's `environment:` override (#1992, #2249),
+    # matching BasePlugin#missing_executable_search_paths.
     private def search_paths : Array(String)
       paths = (task_environment.try(&.["PATH"]?) || ENV["PATH"]? || "").split(':').reject(&.empty?)
       ["/sbin", "/usr/sbin", "/usr/local/sbin"].each do |dir|
@@ -640,10 +621,10 @@ module Krikri
       verify_commit = true?(@params["verify_commit"]?)
       check_mode = true?(@params["_ansible_check_mode"]?)
       @depth = normalized_depth
-      @refspec = presence_nonblank(git_param("refspec"))
-      @reference = presence_nonblank(git_param("reference"))
-      @separate_git_dir = presence_nonblank(git_param("separate_git_dir")).try { |path| python_realpath(path_param(path)) }
-      archive_raw = presence_nonblank(git_param("archive"))
+      @refspec = presence_nonempty(git_param("refspec"))
+      @reference = presence_nonempty(git_param("reference"))
+      @separate_git_dir = presence_nonempty(git_param("separate_git_dir")).try { |path| python_realpath(path_param(path)) }
+      archive_raw = presence_nonempty(git_param("archive"))
       @archive = archive_raw.try { |path| path_param(path) }
       @archive_prefix = git_param("archive_prefix")
       @gpg_allowlist = parse_string_list(git_param("gpg_allowlist"))
@@ -674,8 +655,7 @@ module Krikri
         end
         # Check mode still books changed=True here, though the later
         # check-mode update branch recomputes it; the move itself only
-        # happens in a real run, and the module carries on either way
-        # (krikri used to exit with a "Would relocate" result).
+        # happens in a real run and the module carries on either way.
         relocation_needed = true
         unless check_mode
           parent = File.dirname(sep)
@@ -843,9 +823,8 @@ module Krikri
         changed = ar.changed?
       end
 
-      # git.py's success result carries no msg at all except the one main()
-      # books on a local-modifications reset - krikri used to append its
-      # own "Cloned repository"/"Repository updated"/"Already up to date".
+      # git.py's success result carries no msg except the one main() books
+      # on a local-modifications reset.
       result = PluginResult.new(changed: changed, failed: false, msg: local_mods_msg || "",
         before: before, after: after, key_order: RESULT_KEY_ORDER)
       if ru = remote_url_changed_json
@@ -949,9 +928,7 @@ module Krikri
     end
 
     # git.py reads depth: as an int and tests `if depth:`, so a literal 0
-    # (or -0) is Python-falsy: no --depth is passed anywhere and the clone
-    # is a full one. krikri used to hand git "--depth 0", which git
-    # rejects ("depth 0 is not a positive number") where real succeeds.
+    # (or -0) is Python-falsy: no --depth is passed and the clone is full.
     private def normalized_depth : String?
       raw = git_param("depth")
       return nil unless raw
@@ -974,24 +951,10 @@ module Krikri
 
       ssh_opts = git_param("ssh_opts")
       if accept_hostkey
-        if ssh_opts
-          unless ssh_opts.includes?("-o StrictHostKeyChecking=no") ||
-                 ssh_opts.includes?("-o StrictHostKeyChecking=accept-new")
-            ssh_opts = "#{ssh_opts} -o StrictHostKeyChecking=no"
-          end
-        else
-          ssh_opts = "-o StrictHostKeyChecking=no"
-        end
+        ssh_opts = add_ssh_option(ssh_opts, "-o StrictHostKeyChecking=no")
       end
       if accept_newhostkey && @ssh_acceptnew
-        if ssh_opts
-          unless ssh_opts.includes?("-o StrictHostKeyChecking=no") ||
-                 ssh_opts.includes?("-o StrictHostKeyChecking=accept-new")
-            ssh_opts = "#{ssh_opts} -o StrictHostKeyChecking=accept-new"
-          end
-        else
-          ssh_opts = "-o StrictHostKeyChecking=accept-new"
-        end
+        ssh_opts = add_ssh_option(ssh_opts, "-o StrictHostKeyChecking=accept-new")
       end
 
       env_opts = ENV["GIT_SSH_OPTS"]?
@@ -1031,6 +994,13 @@ module Krikri
       "#{prefix}export GIT_SSH_COMMAND=#{sq(full_cmd)}; "
     end
 
+    private def add_ssh_option(ssh_opts : String?, option : String) : String?
+      return option unless ssh_opts
+      return ssh_opts if ssh_opts.includes?("-o StrictHostKeyChecking=no") ||
+                         ssh_opts.includes?("-o StrictHostKeyChecking=accept-new")
+      "#{ssh_opts} #{option}"
+    end
+
     # Ansible proves `ssh -o StrictHostKeyChecking=accept-new -V` before
     # using accept_newhostkey (warns and skips it on old ssh clients).
     private def ssh_supports_acceptnew? : Bool
@@ -1065,7 +1035,7 @@ module Krikri
     # lines from.
     private def attach_warnings(result : PluginResult) : PluginResult
       unless @warnings.empty?
-        result.extra["warnings"] = JSON.parse(@warnings.to_json)
+        result.extra["warnings"] = JSON::Any.new(@warnings.map { |w| JSON::Any.new(w) })
       end
       result
     end
@@ -1181,29 +1151,27 @@ module Krikri
     end
 
     # Ansible's fetch(): a minimal targeted refspec set under depth:,
-    # a full --tags fetch otherwise.
-    private def fetch_repo(d : String) : PluginResult?
+    # a full --tags fetch otherwise. Returns the shell args and the argv
+    # reported on failure (git.py passes the argv as a LIST).
+    private def build_fetch(d : String, version : String) : NamedTuple(args: String, cmd_argv: Array(String))
       refspecs = [] of String
       depth_flag = ""
       if dep = @depth
         # fetch() is the one get_head_branch() call site that never passes
-        # bare=, so a bare checkout makes it read <dest>/.git/HEAD, which a
-        # bare clone never creates: the module dies on head_splitter()'s
-        # None instead of fetching (#2084 - the warm re-run over a bare
-        # clone with depth: failed in ansible where krikri read the bare
-        # HEAD at <dest>/HEAD and reported "Already up to date").
+        # bare=: a bare checkout then reads <dest>/.git/HEAD, which a bare
+        # clone never creates, so head_splitter() returns None (#2084).
         currenthead = get_head_branch(d, bare: false)
         if rs = @refspec
           refspecs << rs
-        elsif @version == "HEAD"
+        elsif version == "HEAD"
           refspecs << currenthead if currenthead
-        elsif remote_branch?(d, @repo, @version)
-          if currenthead != @version
-            refspecs << "+refs/heads/#{@version}:refs/heads/#{@version}"
+        elsif remote_branch?(d, @repo, version)
+          if currenthead != version
+            refspecs << "+refs/heads/#{version}:refs/heads/#{version}"
           end
-          refspecs << "+refs/heads/#{@version}:refs/remotes/#{@remote}/#{@version}"
-        elsif remote_tag?(d, @repo, @version)
-          refspecs << "+refs/tags/#{@version}:refs/tags/#{@version}"
+          refspecs << "+refs/heads/#{version}:refs/remotes/#{@remote}/#{version}"
+        elsif remote_tag?(d, @repo, version)
+          refspecs << "+refs/tags/#{version}:refs/tags/#{version}"
         end
         depth_flag = "--depth #{Shell.quote_arg(dep)} " unless refspecs.empty?
       end
@@ -1225,18 +1193,18 @@ module Krikri
       args = "fetch #{depth_flag}#{tags_flag}#{force_flag}#{sq(@remote)}"
       refspecs.each { |refspec| args += " #{sq(refspec)}" }
 
-      r = run_git(args, d)
-      return nil if r[:exit_code] == 0
-
-      # fetch()'s own failure: msg is "Failed to <label>: <out> <err>" with
-      # the command as a LIST (git.py passes the argv, not a joined string)
-      # and no rc/stdout/stderr siblings.
       cmd_argv = [git_bin, "fetch"]
       cmd_argv.concat(depth_flag.split(' ').reject(&.empty?)) unless depth_flag.empty?
       cmd_argv << "--tags" unless tags_flag.empty?
       cmd_argv << "--force" if @force
       cmd_argv << @remote
       cmd_argv.concat(refspecs)
+      {args: args, cmd_argv: cmd_argv}
+    end
+
+    # fetch()'s own failure: msg is "Failed to <label>: <out> <err>" with
+    # the command as a LIST and no rc/stdout/stderr siblings.
+    private def fetch_failure(cmd_argv : Array(String), r) : PluginResult
       result = PluginResult.new(changed: false, failed: true,
         msg: "Failed to download remote objects and refs: #{r[:stdout]} #{r[:stderr]}",
         key_order: ["msg", "cmd"])
@@ -1244,13 +1212,16 @@ module Krikri
       result
     end
 
-    # git.py's get_diff(): the module builds its own diff payload and hands
-    # it back under `prepared`, which Ansible's default callback prints
-    # verbatim - no ---/+++ headers. Live-verified against 2.21.6 for issue
-    # #2083: a --diff check-mode clone prints ">> Newly checked out <sha>"
-    # between the TASK banner and the changed: line, and an update prints the
-    # `git diff` text there. git.py only builds it in --diff mode, and an
-    # unchanged before/after pair yields no diff key at all.
+    private def fetch_repo(d : String) : PluginResult?
+      fetch = build_fetch(d, @version)
+      r = run_git(fetch[:args], d)
+      return nil if r[:exit_code] == 0
+      fetch_failure(fetch[:cmd_argv], r)
+    end
+
+    # git.py's get_diff(): the module builds its own diff payload under
+    # `prepared`, printed verbatim - no ---/+++ headers (#2083). A clone
+    # prints ">> Newly checked out <sha>"; an unchanged pair yields no key.
     private def get_diff(before : String?, after : String?, dest : String?) : JSON::Any?
       return nil unless @diff_mode
       return nil unless after
@@ -1278,64 +1249,19 @@ module Krikri
       ">> Failed to get proper diff between #{before} and #{after}:\n>> #{r[:stderr]}"
     end
 
-    # git.py's get_diff fetches the target commit first ("Ensure we have the
-    # object we are referring to during git diff") - a real fetch even in
-    # check mode, which is how a check-mode update can print a diff of a
-    # commit the destination does not have yet.
+    # git.py's get_diff fetches the target commit first - a real fetch even
+    # in check mode, so a check-mode update can diff a commit the
+    # destination does not have yet.
     private def fetch_for_diff(dest : String, version : String) : Nil
       sur = set_remote_url(dest)
       if fail = sur[:fail]
         raise CheckRcFailure.new(fail)
       end
 
-      refspecs = [] of String
-      depth_flag = ""
-      if dep = @depth
-        currenthead = get_head_branch(dest, bare: false)
-        if rs = @refspec
-          refspecs << rs
-        elsif version == "HEAD"
-          refspecs << currenthead if currenthead
-        elsif remote_branch?(dest, @repo, version)
-          if currenthead != version
-            refspecs << "+refs/heads/#{version}:refs/heads/#{version}"
-          end
-          refspecs << "+refs/heads/#{version}:refs/remotes/#{@remote}/#{version}"
-        elsif remote_tag?(dest, @repo, version)
-          refspecs << "+refs/tags/#{version}:refs/tags/#{version}"
-        end
-        depth_flag = "--depth #{dep} " unless refspecs.empty?
-      end
-
-      tags_flag = ""
-      if depth_flag.empty?
-        if @bare
-          refspecs = ["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]
-        else
-          tags_flag = "--tags "
-        end
-        if rs = @refspec
-          refspecs << rs
-        end
-      end
-
-      force_flag = @force ? "--force " : ""
-      args = "fetch #{depth_flag}#{tags_flag}#{force_flag}#{sq(@remote)}"
-      refspecs.each { |refspec| args += " #{sq(refspec)}" }
-      r = run_git(args, dest)
+      fetch = build_fetch(dest, version)
+      r = run_git(fetch[:args], dest)
       return if r[:exit_code] == 0
-
-      cmd_argv = [git_bin, "fetch"]
-      cmd_argv.concat(depth_flag.split(' ').reject(&.empty?)) unless depth_flag.empty?
-      cmd_argv << "--tags" unless tags_flag.empty?
-      cmd_argv << "--force" if @force
-      cmd_argv << @remote
-      cmd_argv.concat(refspecs)
-      result = PluginResult.new(changed: false, failed: true,
-        msg: "Failed to download remote objects and refs: #{r[:stdout]} #{r[:stderr]}",
-        key_order: ["msg", "cmd"])
-      result.extra["cmd"] = JSON::Any.new(cmd_argv.map { |a| JSON::Any.new(a) })
-      raise CheckRcFailure.new(result)
+      raise CheckRcFailure.new(fetch_failure(fetch[:cmd_argv], r))
     end
 
     # Ansible's git_path as it appears in a reported cmd: git.py runs
@@ -1355,12 +1281,10 @@ module Krikri
         return git_failure("determine HEAD branch",
           {exit_code: 1, stdout: "", stderr: "could not determine HEAD branch"}) unless branch
 
-        # switch_version()'s per-command failures: the message is git.py's
-        # own wording and the command output rides in stdout/stderr/rc.
-        # Only the checkout's own fail_json carries the " HEAD" suffix
-        # ("Failed to checkout branch {branch} HEAD", live-verified); the
-        # reset goes through the shared tail, whose 2.21 wording drops it
-        # ("Failed to checkout branch {branch}") and reports the argv list.
+        # switch_version()'s per-command failures: msg is git.py's own
+        # wording and the command output rides in stdout/stderr/rc. Only
+        # the checkout carries the " HEAD" suffix; the reset goes through
+        # the shared tail, which drops it and reports the argv list.
         r = run_git("checkout --force #{sq(branch)}", d)
         unless r[:exit_code] == 0
           return fail_with_output("Failed to checkout branch #{branch} HEAD", r)
@@ -1432,18 +1356,16 @@ module Krikri
       raw_flag = @gpg_allowlist.empty? ? "" : " --raw"
       r = run_git("#{sub} #{sq(@version)}#{raw_flag}", d)
       # Both fail_json sites pass stdout=/stderr=/rc= alongside the msg, so
-      # the registered result carries the verify command's whole output (a
-      # plain fail_json here dropped rc/stdout/stderr; live-verified vs
-      # 2.21.6 on an unsigned commit and on a non-allowlisted signature).
+      # the result carries the verify command's whole output.
       if r[:exit_code] != 0
-        return plain_fail("Failed to verify GPG signature of commit/tag \"#{@version}\"", r)
+        return fail_with_output("Failed to verify GPG signature of commit/tag \"#{@version}\"", r)
       end
       unless @gpg_allowlist.empty?
         fingerprint = gpg_fingerprint(r[:stderr])
         if fingerprint.nil? || !@gpg_allowlist.includes?(fingerprint)
           # git.py interpolates a missing fingerprint with %s, so a verify
           # that exits 0 without a VALIDSIG line reports the literal None.
-          return plain_fail("The gpg_allowlist does not include the public key \"#{fingerprint || "None"}\" for this commit", r)
+          return fail_with_output("The gpg_allowlist does not include the public key \"#{fingerprint || "None"}\" for this commit", r)
         end
       end
       nil
@@ -1489,7 +1411,7 @@ module Krikri
       before = submodule_versions(d, "HEAD")
       if before.nil?
         r = run_git("submodule foreach #{@git_path} rev-parse HEAD", d)
-        return {false, plain_fail("Unable to determine hashes of submodules", r)}
+        return {false, fail_with_output("Unable to determine hashes of submodules", r)}
       end
       r = run_git("submodule foreach #{@git_path} fetch", d)
       # git.py runs these with check_rc=True, so the failure is basic.py's
@@ -1497,16 +1419,15 @@ module Krikri
       return {false, check_rc_result(["submodule", "foreach", @git_path, "fetch"], r)} unless r[:exit_code] == 0
 
       if track_submodules
-        # 2.21 delta: each submodule is compared against its own
-        # configured remote branch (from .gitmodules, falling back to the
-        # remote's HEAD) instead of a hardcoded 'master' ref.
+        # Each submodule is compared against its own configured remote
+        # branch (from .gitmodules, falling back to the remote's HEAD).
         after = {} of String => String
         before.each_key do |submodule|
           branch = submodule_branch(d, submodule)
           version_ref = branch == "HEAD" ? "HEAD" : python_quote("#{@remote}/#{branch}")
           r2 = run_git("rev-parse #{sq(version_ref)}", File.join(d, submodule))
           if r2[:exit_code] != 0
-            return {false, plain_fail("Unable to determine hash of submodule #{submodule} at #{version_ref}", r2)}
+            return {false, fail_with_output("Unable to determine hash of submodule #{submodule} at #{version_ref}", r2)}
           end
           after[submodule] = r2[:stdout].strip
         end
@@ -1519,11 +1440,6 @@ module Krikri
         !line.empty? && line[0] != ' '
       end
       {moved, nil}
-    end
-
-    private def submodule_revs(d : String, ref : String) : String
-      r = run_git("submodule foreach #{@git_path} rev-parse #{sq(ref)}", d)
-      r[:exit_code] == 0 ? r[:stdout] : ""
     end
 
     # get_submodule_versions: name→rev map parsed from the
@@ -1564,14 +1480,6 @@ module Krikri
       "HEAD"
     end
 
-    # fail_json(msg=..., stdout=..., stderr=..., rc=...) without a cmd.
-    private def plain_fail(msg : String, r) : PluginResult
-      PluginResult.new(changed: false, failed: true, msg: msg,
-        stdout: r[:stdout], stdout_lines: r[:stdout].lines.map(&.chomp),
-        stderr: r[:stderr], stderr_lines: r[:stderr].lines.map(&.chomp),
-        rc: r[:exit_code], key_order: output_failure_key_order(false))
-    end
-
     # git.py's get_submodule_update_params: git's own usage line decides
     # whether this git accepts `submodule update --remote`, so a git that
     # lacks the flag still gets track_submodules' change detection without
@@ -1608,12 +1516,9 @@ module Krikri
         msg: "Failed to init/update submodules: #{r[:stdout]}#{r[:stderr]}")
     end
 
-    # Ansible's create_archive: idempotent via byte comparison against
-    # the existing archive when one is already present. It books no msg at
-    # all - only result.update(changed=...) - and its two failure sites are
-    # fail_json(msg=..., details=...) (krikri used to fold the details into
-    # the msg and to invent "Archive created"/"Archive up to date" texts;
-    # live-verified vs 2.21.6).
+    # Ansible's create_archive: idempotent via byte comparison against the
+    # existing archive. It books no msg (only result.update(changed=...))
+    # and its failures are fail_json(msg=..., details=...).
     private def create_archive(d : String, archive : String, archive_prefix : String?) : PluginResult
       fmt = {".zip" => "zip", ".gz" => "tar.gz", ".tar" => "tar", ".tgz" => "tgz"}[File.extname(archive)]?
       unless fmt
@@ -1699,11 +1604,8 @@ module Krikri
     # without any local clone. target is the repo URL when cloning, the
     # remote name otherwise; dest is nil in the cloning case.
     #
-    # Every ls-remote here runs with check_rc=True in git.py, so an
-    # unreachable remote fails the task with basic.py's own
-    # cmd/rc/stdout/stderr payload instead of a "Could not determine"
-    # message (#1431: check-mode cloning of an ssh repo whose host key
-    # is unknown reported only the latter).
+    # Every ls-remote here runs with check_rc=True, so an unreachable
+    # remote fails with basic.py's cmd/rc/stdout/stderr payload (#1431).
     private def get_remote_head(dest : String?, target : String, version : String) : String
       tag = false
       if version == "HEAD"
@@ -1725,12 +1627,10 @@ module Krikri
         r = run_git("ls-remote #{sq(target)} -t refs/tags/#{sq(version)}*", dest)
         raise_check_rc(["ls-remote", target, "-t", "refs/tags/#{version}*"], r) unless r[:exit_code] == 0
       else
-        # 2.21 delta: a value that is neither branch nor tag is no longer
-        # returned as-is - it is validated against the remote with a
-        # `git fetch --dry-run` (check_rc=True), which fails the task
-        # with git's own stderr when the revision does not exist there.
-        # When there is no usable cwd (cloning), real prepares a
-        # throwaway repo under the module tmpdir to run the fetch in.
+        # A value that is neither branch nor tag is validated against the
+        # remote with `git fetch --dry-run` (check_rc=True), failing with
+        # git's own stderr when the revision does not exist there. With no
+        # usable cwd (cloning), the fetch runs in a throwaway repo.
         validate_sha_on_remote(dest, target, version)
         return version
       end
@@ -1763,16 +1663,21 @@ module Krikri
     # remote; the version is returned unchanged either way.
     private def validate_sha_on_remote(dest : String?, target : String, version : String) : Nil
       workdir = dest
-      if workdir.nil? || !Dir.exists?(workdir)
-        base = "#{Dir.tempdir}/krikri-git-tmp_repo-#{Random::Secure.hex(4)}"
-        Dir.mkdir_p(base)
-        workdir = "#{base}/tmp_repo"
-        Dir.mkdir_p(workdir)
-        run_git("init", workdir)
-        run_git("remote add origin #{sq(target)}", workdir)
+      base : String? = nil
+      begin
+        if workdir.nil? || !Dir.exists?(workdir)
+          base = File.join(Dir.tempdir, "krikri-git-tmp_repo-#{Random::Secure.hex(4)}")
+          Dir.mkdir_p(base)
+          workdir = File.join(base, "tmp_repo")
+          Dir.mkdir_p(workdir)
+          run_git("init", workdir)
+          run_git("remote add origin #{sq(target)}", workdir)
+        end
+        r = run_git("fetch --dry-run #{sq(target)} #{sq(version)}", workdir)
+        raise_check_rc(["fetch", "--dry-run", target, version], r) unless r[:exit_code] == 0
+      ensure
+        FileUtils.rm_rf(base) if base
       end
-      r = run_git("fetch --dry-run #{sq(target)} #{sq(version)}", workdir)
-      raise_check_rc(["fetch", "--dry-run", target, version], r) unless r[:exit_code] == 0
     end
 
     private def remote_branch?(dest : String?, target : String, version : String) : Bool
@@ -1833,7 +1738,7 @@ module Krikri
       rp = repo_path_of(d, bare) || return nil
       head_file = File.join(rp, "HEAD")
       head_file = File.join(rp, "refs", "remotes", @remote, "HEAD") if detached_head?(d)
-      raise HeadBranchUnreadable.new unless File.exists?(head_file)
+      raise HeadBranchUnreadable.new unless path_exists?(head_file)
 
       content = begin
         File.read(head_file)
@@ -1960,10 +1865,9 @@ module Krikri
       v.split(",").map(&.strip).reject(&.empty?)
     end
 
-    # get_version(): `git rev-parse HEAD`'s stdout rstripped, whatever the
-    # exit code - real ignores rc here, so an empty repository's before/
-    # after is the literal "HEAD" git prints before failing (live-verified
-    # vs 2.21.6; krikri answered null).
+    # get_version(): `git rev-parse HEAD`'s stdout rstripped regardless of
+    # rc - an empty repository's before/after is the literal "HEAD" git
+    # prints before failing.
     private def current_commit(dest : String) : String
       run_git("rev-parse HEAD", dest)[:stdout].rstrip('\n')
     end
