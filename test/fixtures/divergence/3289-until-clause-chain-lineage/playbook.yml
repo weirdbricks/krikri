@@ -1,0 +1,13 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: probe
+      ansible.builtin.command:
+        cmd: echo hi
+      register: r
+      until: inventory_hostname
+      retries: 1
+      delay: 0
+      ignore_errors: true
