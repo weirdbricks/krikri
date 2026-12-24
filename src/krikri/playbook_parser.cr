@@ -63,6 +63,13 @@ module Krikri
     members : Array(String)? = nil,
     container : Bool = false
 
+  # One boolean/choice keyword as a task sees it through the parent chain
+  # (play, block, import line, its own mapping): *value* is the refused
+  # text, or nil when the nearest writer's value is fine and so shadows an
+  # unconvertible one further out. *origin* is the writer's value token,
+  # nil when the task wrote it itself.
+  record InheritedKeyword, value : String?, origin : {String, Int32, Int32}?
+
   # Represents a single task in a playbook
   class Task
     property name : String
@@ -1876,6 +1883,30 @@ module Krikri
     end
   end
 
+  ERROR_PREFIX = "[ERROR]: "
+
+  # Shared base for exceptions whose raise site built a full stderr block:
+  # the message is the block's first line without ERROR_PREFIX unless the
+  # subclass supplies one explicitly.
+  abstract class RenderedError < Exception
+    getter render : String
+    getter exit_code : Int32
+
+    def initialize(@render : String, message : String? = nil, *,
+                   fallback : String? = nil, @exit_code : Int32 = 4)
+      super(message || render.lines.first?.try(&.lchop(ERROR_PREFIX)) || fallback || render)
+    end
+  end
+
+  # Shared base for exceptions carrying an optional pre-built stderr block.
+  abstract class OptionalRenderError < Exception
+    property render : String?
+
+    def initialize(message : String, @render : String? = nil)
+      super(message)
+    end
+  end
+
   # Represents an entire playbook
   # A YAML syntax error in a playbook, carrying enough structure to be
   # rendered the way ansible-playbook renders one (see #render).
@@ -1937,23 +1968,31 @@ module Krikri
         # ("while parsing a flow sequence at line 2, column 10") -
         # Ansible shows the context without it.
         context = match[2].sub(/ at line \d+, column \d+\z/, "")
-        "#{context[0].upcase}#{context[1..]} #{problem}."
+        "#{capitalize_first(context)} #{problem}."
       else
         stripped = message.sub(/ at line \d+, column \d+\z/, "")
         # Ansible upper-cases the first byte of the joined message and
         # leaves the rest alone (String#capitalize would lower-case it),
         # so libyaml's context-less problems ("did not find expected
         # <document start>") read capitalized too.
-        capitalized = stripped.empty? ? stripped : "#{stripped[0].upcase}#{stripped[1..]}"
+        capitalized = capitalize_first(stripped)
         capitalized.ends_with?(".") ? capitalized : "#{capitalized}."
       end
+    end
+
+    def self.capitalize_first(text : String) : String
+      text.empty? ? text : "#{text[0].upcase}#{text[1..]}"
+    end
+
+    private def invalid_yaml_message : String
+      "Invalid YAML in #{@path}: #{@detail} at line #{@line}, column #{@column}"
     end
 
     def initialize(@path : String, @content : String, cause : YAML::ParseException)
       @line = cause.line_number.to_i
       @column = cause.column_number.to_i
       @detail = self.class.normalize(cause.message || "invalid YAML")
-      super("Invalid YAML in #{@path}: #{@detail} at line #{@line}, column #{@column}")
+      super(invalid_yaml_message)
     end
 
     # The quoting refusal has no libyaml cause at all: the file parses
@@ -1963,7 +2002,7 @@ module Krikri
     def initialize(@path : String, @content : String, line : Int32, column : Int32, @detail : String)
       @line = line
       @column = column
-      super("Invalid YAML in #{@path}: #{@detail} at line #{@line}, column #{@column}")
+      super(invalid_yaml_message)
     end
 
     # Ansible echoes a tab in the offending source line as a single
@@ -2018,7 +2057,7 @@ module Krikri
       return COLON_MESSAGE if unquoted_colon_column
       return TAB_MESSAGE if tab_error?
       return QUOTING_MESSAGE if quoting_error?
-      return "#{detail[0].upcase}#{detail[1..]}" if bare_colon_error?
+      return self.class.capitalize_first(detail) if bare_colon_error?
       detail
     end
 
@@ -2041,7 +2080,7 @@ module Krikri
       lines = @content.lines
 
       String.build do |io|
-        io << "[ERROR]: YAML parsing failed: " << message << "\n"
+        io << ERROR_PREFIX << "YAML parsing failed: " << message << "\n"
         io << "Origin: " << File.expand_path(@path) << ":" << @line << ":" << column << "\n"
         io << "\n"
 
@@ -2141,11 +2180,9 @@ module Krikri
   # type in action: <class ...>", rc=4, with the task's Origin block
   # (live-verified vs 2.19.11). Strings, mappings and nulls parse fine
   # there and fail later, at strategy time (see TaskExecutor#execute_meta).
-  class MetaActionTypeError < Exception
-    getter render : String
-
-    def initialize(@render : String)
-      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "unexpected parameter type in action")
+  class MetaActionTypeError < RenderedError
+    def initialize(render : String)
+      super(render, fallback: "unexpected parameter type in action")
     end
   end
 
@@ -2184,12 +2221,7 @@ module Krikri
   # executing every task after it, one of which then failed for a
   # completely different, real reason (insufficient host resources) -
   # visibly different final state, not just a cosmetic message mismatch.
-  class RemovedActionError < Exception
-    getter render : String?
-
-    def initialize(message : String, @render : String? = nil)
-      super(message)
-    end
+  class RemovedActionError < OptionalRenderError
   end
 
   # A pre-2.0 legacy top-level task attribute (`sudo`/`su`/`always_run`/
@@ -2201,12 +2233,7 @@ module Krikri
   # jdauphant.ssh-config's own `shell: ... always_run: true` task exits
   # 4, not 1 - this used to raise RemovedActionError and got the wrong
   # exit code because of it).
-  class ConflictingActionStatementsError < Exception
-    getter render : String?
-
-    def initialize(message : String, @render : String? = nil)
-      super(message)
-    end
+  class ConflictingActionStatementsError < OptionalRenderError
   end
 
   # A playbook document that is not a list of plays (a bare string, a
@@ -2238,7 +2265,29 @@ module Krikri
                 "[Errno 2] No such file or directory: '#{expanded}' " \
                 "If you are using a module and expect the file to exist on the remote, see the remote_src option."
       super(message)
-      @render = "[ERROR]: #{message}\n"
+      @render = "#{ERROR_PREFIX}#{message}\n"
+    end
+  end
+
+  # Shared base for a path the loader found but could not read as a file.
+  class UnreadableFileError < RenderedError
+    def initialize(path : String, error : IO::Error, *,
+                   unknown_fallback : String = "Unknown error",
+                   path_after_unknown : Bool = true)
+      detail = io_error_detail(error, path, unknown_fallback, path_after_unknown)
+      message = "An error occurred while trying to read the file '#{path}': #{detail}"
+      super("#{ERROR_PREFIX}#{message}\n", message)
+    end
+
+    private def io_error_detail(error : IO::Error, path : String,
+                                unknown_fallback : String, path_after_unknown : Bool) : String
+      if errno = error.os_error
+        "[Errno #{errno.value}] #{errno.message || "Unknown error"}: '#{path}'"
+      elsif path_after_unknown
+        "#{error.message || unknown_fallback}: '#{path}'"
+      else
+        error.message || unknown_fallback
+      end
     end
   end
 
@@ -2247,20 +2296,10 @@ module Krikri
   # "An error occurred while trying to read the file '<path>': [Errno N]
   # <strerror>: '<path>'", on STDERR with no Origin and parser-error rc=4
   # (live-verified vs 2.21.6).
-  class ImportedPlaybookUnreadableError < Exception
-    getter render : String
-
+  class ImportedPlaybookUnreadableError < UnreadableFileError
     def initialize(path : String, error : IO::Error)
-      expanded = File.expand_path(path)
-      detail = case os_error = error.os_error
-               when Errno
-                 "[Errno #{os_error.value}] #{os_error.message}: '#{expanded}'"
-               else
-                 error.message || "unknown error"
-               end
-      message = "An error occurred while trying to read the file '#{expanded}': #{detail}"
-      super(message)
-      @render = "[ERROR]: #{message}\n"
+      super(File.expand_path(path), error,
+        unknown_fallback: "unknown error", path_after_unknown: false)
     end
   end
 
@@ -2276,7 +2315,7 @@ module Krikri
       path = File.expand_path(path)
       message = "Empty playbook, nothing to do: #{path}"
       super(message)
-      @render = "[ERROR]: #{message}\n"
+      @render = "#{ERROR_PREFIX}#{message}\n"
     end
   end
 
@@ -2325,7 +2364,7 @@ module Krikri
     def initialize
       message = "Unexpected Exception, this is probably a bug: maximum recursion depth exceeded"
       super(message)
-      @render = "[ERROR]: #{message}\n"
+      @render = "#{ERROR_PREFIX}#{message}\n"
       @exit_code = 250
     end
   end
@@ -2344,18 +2383,9 @@ module Krikri
   #   "invalid_task_attribute_failed" configuration
   # with the Origin at the `static:` key itself. Carries the rendered
   # stderr block for krikri-playbook.cr to print verbatim.
-  # One boolean/choice keyword as a task sees it through the parent chain
-  # (play, block, import line, its own mapping): *value* is the refused
-  # text, or nil when the nearest writer's value is fine and so shadows an
-  # unconvertible one further out. *origin* is the writer's value token,
-  # nil when the task wrote it itself.
-  record InheritedKeyword, value : String?, origin : {String, Int32, Int32}?
-
-  class InvalidTaskAttributeError < Exception
-    getter render : String
-
-    def initialize(message : String, @render : String)
-      super(message)
+  class InvalidTaskAttributeError < RenderedError
+    def initialize(message : String, render : String)
+      super(render, message)
     end
   end
 
@@ -2367,24 +2397,18 @@ module Krikri
   #  * Base._load_tags' "tags must be specified as a list" is a plain
   #    AnsibleError - rc=1 (live-verified vs 2.21.6).
   # The render was built at the raise site, where the source map lives.
-  class KeywordValueTypeError < Exception
-    getter render : String
-    getter exit_code : Int32
-
-    def initialize(@render : String, @exit_code : Int32 = 4)
-      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "invalid keyword value")
+  class KeywordValueTypeError < RenderedError
+    def initialize(render : String, exit_code : Int32 = 4)
+      super(render, fallback: "invalid keyword value", exit_code: exit_code)
     end
   end
 
   # mod_args.parse's reserved-namespace refusal: a user task arg starting
   # `_ansible_` (other than a free-form action's) aborts the playbook load
   # with this bare [ERROR] line and rc=1 before any play banner.
-  class InvalidReservedParamError < Exception
-    getter render : String
-    getter exit_code : Int32
-
-    def initialize(@render : String, @exit_code : Int32 = 1)
-      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "invalid reserved parameter")
+  class InvalidReservedParamError < RenderedError
+    def initialize(render : String, exit_code : Int32 = 1)
+      super(render, fallback: "invalid reserved parameter", exit_code: exit_code)
     end
   end
 
@@ -2394,12 +2418,7 @@ module Krikri
   # at the key (live-verified vs 2.21.6, issue #2694 for `become_pass:`).
   # Carries the rendered stderr block for krikri-playbook.cr to print
   # verbatim.
-  class InvalidPlayAttributeError < Exception
-    getter render : String?
-
-    def initialize(message : String, @render : String? = nil)
-      super(message)
-    end
+  class InvalidPlayAttributeError < OptionalRenderError
   end
 
   # A play with no `hosts:` key. Ansible's Play.post_validate refuses it as
@@ -2409,12 +2428,7 @@ module Krikri
   # deeply the play is nested (a top-level play and one an import_playbook:
   # brings in alike, live-verified vs 2.21.6, issue #2781). Carries the
   # rendered stderr block for WholeRunLoadRefusal to print verbatim.
-  class PlayHostsRequiredError < Exception
-    getter render : String?
-
-    def initialize(message : String, @render : String? = nil)
-      super(message)
-    end
+  class PlayHostsRequiredError < OptionalRenderError
   end
 
   # A bad argument on an include/include-role directive (`include_role:`,
@@ -2450,22 +2464,18 @@ module Krikri
   # Carries the fully rendered stderr block (built at the raise site,
   # which is where the source map lives) for krikri-playbook.cr to print
   # verbatim, the way MetaActionTypeError does.
-  class IncludeDirectiveError < Exception
-    getter render : String
-
-    def initialize(@render : String)
-      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "invalid include directive arguments")
+  class IncludeDirectiveError < RenderedError
+    def initialize(render : String)
+      super(render, fallback: "invalid include directive arguments")
     end
   end
 
   # Task.preprocess_data's loop rewrite refusals (duplicate loop /
   # valueless with_*) - AnsibleError rc=1 with the task's Origin, NOT
   # the parser-error 4 the directive refusals above carry.
-  class LoopPreprocessError < Exception
-    getter render : String
-
-    def initialize(@render : String)
-      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "invalid loop")
+  class LoopPreprocessError < RenderedError
+    def initialize(render : String)
+      super(render, fallback: "invalid loop", exit_code: 1)
     end
   end
 
@@ -2474,11 +2484,9 @@ module Krikri
   # meta/main.yml dependency mapping) with no usable role:/name: value - an
   # AnsibleError (rc=1, no play banner), not the parser-error 4 of the
   # scalar "Invalid role definition".
-  class DictRoleDefinitionError < Exception
-    getter render : String
-
-    def initialize(@render : String)
-      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "role definitions must contain a role name")
+  class DictRoleDefinitionError < RenderedError
+    def initialize(render : String)
+      super(render, fallback: "role definitions must contain a role name", exit_code: 1)
     end
   end
 
@@ -2491,11 +2499,9 @@ module Krikri
   # "Origin: <unknown>" plus its Python repr, and a null value renders the
   # [ERROR] line alone (SourceContext.from_value returns None for None) -
   # live-verified vs 2.21.6 for int, bool, list and null entries.
-  class InvalidRoleDefinitionError < Exception
-    getter render : String
-
-    def initialize(@render : String)
-      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "Invalid role definition.")
+  class InvalidRoleDefinitionError < RenderedError
+    def initialize(render : String)
+      super(render, fallback: "Invalid role definition.")
     end
   end
 
@@ -2513,12 +2519,9 @@ module Krikri
   # 4 - not Ansible's immediate, specific rc=1. Found benchmarking
   # weareinteractive.sftp (round 178), whose own meta/main.yml depends
   # on franklinkim.ssh, a role no longer published anywhere.
-  class RoleNotFoundError < Exception
-    # Fully rendered stderr block when the raise site had a source
-    # position (task-level import_role:, play-level roles: entries);
-    # nil for raises from deeper in the role loader (meta dependencies),
-    # which render message-only.
-    property render : String?
+  class RoleNotFoundError < OptionalRenderError
+    # The fully rendered stderr block is nil for raises from deeper in the
+    # role loader (meta dependencies), which render message-only.
 
     # The declaring role's own dir, set only when this raise came from a
     # meta/main.yml DEPENDENCY load. #load_meta_dependencies reads it back to
@@ -2526,8 +2529,8 @@ module Krikri
     # dependency's own, already rendered one, instead of parsing the wording.
     property dependency_declaring_dir : String?
 
-    def initialize(message : String, @render : String? = nil, @dependency_declaring_dir : String? = nil)
-      super(message)
+    def initialize(message : String, render : String? = nil, @dependency_declaring_dir : String? = nil)
+      super(message, render)
     end
   end
 
@@ -2541,15 +2544,10 @@ module Krikri
   # class from RoleNotFoundError because the executor's include-role
   # rescue chain reroutes that one per task; a cycle is a load-time
   # refusal in Ansible, never a per-task skip.
-  class RoleDependencyCycleError < Exception
-    # Attached by #load_meta_dependencies, which owns the declaring
-    # role's meta/main.yml source map - the loader raise site itself has
-    # no source context.
-    property render : String?
-
-    def initialize(message : String, @render : String? = nil)
-      super(message)
-    end
+  class RoleDependencyCycleError < OptionalRenderError
+    # The render is attached by #load_meta_dependencies, which owns the
+    # declaring role's meta/main.yml source map - the loader raise site
+    # itself has no source context.
   end
 
   # A role's vars/main.yml or defaults/main.yml whose parsed top level is
@@ -2566,11 +2564,9 @@ module Krikri
   # <subdir>/main.yml wording is hardcoded in ansible-core even when the
   # actual file is main.yaml or a main/ directory of files. Carries the
   # rendered stderr line for krikri-playbook.cr to print verbatim.
-  class RoleVarsNotDictError < Exception
-    getter render : String
-
-    def initialize(@render : String)
-      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "role vars file must contain a dictionary of variables")
+  class RoleVarsNotDictError < RenderedError
+    def initialize(render : String)
+      super(render, fallback: "role vars file must contain a dictionary of variables")
     end
   end
 
@@ -2604,12 +2600,7 @@ module Krikri
   # parser-error 4 it uses for an import_tasks: PATH (verified against
   # ansible-core 2.19.4). Separate class so krikri-playbook.cr can honor
   # that difference.
-  class StaticImportRoleUndefinedError < Exception
-    getter render : String?
-
-    def initialize(message : String, @render : String? = nil)
-      super(message)
-    end
+  class StaticImportRoleUndefinedError < OptionalRenderError
   end
 
   # Raised at PARSE time when a STATIC import_role:'s tasks_from: (or
@@ -2652,29 +2643,24 @@ module Krikri
   # directory), and a MISSING candidate is a separate, tolerated failure:
   # the vars manager catches that AnsibleFileNotFound and keeps looking,
   # so only the OSError below refuses the run.
-  class VarsFilesUnreadableError < Exception
-    getter render : String
-
-    def initialize(path : String, ex : IO::Error)
-      errno = ex.os_error
-      reason = errno.try(&.message) || "Unknown error"
-      code = errno.try(&.value)
-      detail = code ? "[Errno #{code}] #{reason}: '#{path}'" : "#{reason}: '#{path}'"
-      message = "An error occurred while trying to read the file '#{path}': #{detail}"
-      @render = "[ERROR]: #{message}\n"
-      super(message)
-    end
+  class VarsFilesUnreadableError < UnreadableFileError
   end
 
-  class StaticImportUndefinedError < Exception
-    # The full [ERROR] block Ansible prints for this refusal, built at the
-    # raise site (it needs the source map). Nil when no source position is
-    # known - krikri-playbook.cr then falls back to the generic parse-error
-    # print. The message stays the plain text other rescue sites display.
-    getter render : String?
+  class StaticImportUndefinedError < OptionalRenderError
+    # The full [ERROR] block is nil when no source position is known -
+    # krikri-playbook.cr then falls back to the generic parse-error print.
+    # The message stays the plain text other rescue sites display.
+  end
 
-    def initialize(message : String, @render : String? = nil)
-      super(message)
+  abstract class StaticImportRefusalError < RenderedError
+    def initialize(render : String)
+      super(render, message_line(render), exit_code: 1)
+    end
+
+    # Single-line blocks use the whole render; a multi-line block keeps its
+    # second line as the message, preserving the previous inherited shape.
+    private def message_line(render : String) : String
+      render.lines[1]? || render
     end
   end
 
@@ -2706,13 +2692,7 @@ module Krikri
   #     module and expect the file to exist on the remote, see the
   #     remote_src option.
   #
-  class StaticImportMissingFileError < Exception
-    getter render : String
-
-    def initialize(render : String)
-      @render = render
-      super(render.lines[1]? || render)
-    end
+  class StaticImportMissingFileError < StaticImportRefusalError
   end
 
   # A static import whose target EXISTS but cannot be read as a file (a
@@ -2721,10 +2701,15 @@ module Krikri
   # to read the file '<path>': [Errno 21] Is a directory: '<path>'" line
   # on stderr with parser-error rc=4, before any play output. Krikri's
   # generic per-task rescue used to degrade the IO error into a
-  # "Warning: Skipping task" and run on with exit 0.
-  # VarsFilesUnreadableError already renders that exact line for the
-  # vars_files loader, so this reuses it and its top-level rescue.
-  class StaticImportUnreadableFileError < VarsFilesUnreadableError
+  # "Warning: Skipping task" and run on with exit 0. Shares the
+  # vars_files loader's UnreadableFileError render and rc=4 refusal.
+  class StaticImportUnreadableFileError < UnreadableFileError
+  end
+
+  abstract class NonStringFileCrashError < RenderedError
+    def initialize(render : String)
+      super(render, render.lines[0], exit_code: 250)
+    end
   end
 
   # Raised at PARSE time when a play-level `import_tasks:` (task or
@@ -2743,13 +2728,7 @@ module Krikri
   # stringified path the way the string form's missing-file error does.
   # Role tasks, blocks and nested imports load through different
   # helpers.py frames and keep the old missing-file render.
-  class StaticImportNonStringFileError < Exception
-    getter render : String
-
-    def initialize(render : String)
-      @render = render
-      super(render.lines[0])
-    end
+  class StaticImportNonStringFileError < NonStringFileCrashError
   end
 
   # A static import whose statement itself carries a `loop:`/`with_*:`
@@ -2761,17 +2740,17 @@ module Krikri
   # built at the raise site where the source map lives.
   class StaticImportLoopError < IncludeDirectiveError
     def initialize(render : String? = nil)
-      super(render || "[ERROR]: You cannot use loops on 'import_tasks' statements. You should use 'include_tasks' instead.\n")
+      super(render || "#{ERROR_PREFIX}You cannot use loops on 'import_tasks' statements. You should use 'include_tasks' instead.\n")
     end
   end
 
   # ansible-core's Task._preprocess_with_loop raises plain AnsibleError
   # (rc=1, not the parser-error 4) for a with_*: lookup keyword that has
   # no value or that repeats a loop already assigned in the same
-  # statement. Subclassing StaticImportMissingFileError reuses its
-  # top-level print-and-exit-1 rescue and its parse-layer re-raises; the
-  # render is the [ERROR] + Origin block real prints.
-  class StaticImportLoopPreprocessError < StaticImportMissingFileError
+  # statement. Shares StaticImportMissingFileError's rc=1 render/exit
+  # contract through StaticImportRefusalError; the render is the
+  # [ERROR] + Origin block real prints.
+  class StaticImportLoopPreprocessError < StaticImportRefusalError
   end
 
   # A static import whose target file does not contain a task list. Real's
@@ -2821,13 +2800,7 @@ module Krikri
   # (StaticImportNonStringFileError) but a different strategy/run-time
   # frame stack, so it counterfeits its own render
   # (include_tasks_non_string_file_crash_render).
-  class IncludeTasksNonStringFileError < Exception
-    getter render : String
-
-    def initialize(render : String)
-      @render = render
-      super(render.lines[0])
-    end
+  class IncludeTasksNonStringFileError < NonStringFileCrashError
   end
 
   # Raised at PARSE time when a task's `register:` value is not a legal
@@ -2846,18 +2819,10 @@ module Krikri
   # generic per-task rescue (same mechanism as StaticImportUndefinedError)
   # so it propagates to the top-level parse-error handler like
   # Ansible's own hard stop.
-  class InvalidRegisterError < Exception
-    # The rendered [ERROR] + Origin block for the task-load refusal whose
-    # source position is known (built at the raise site, where the source
-    # map lives) - ansible-core prints the Origin of the register VALUE
-    # itself (the opening quote) with a caused-by chain, so the
-    # byte-for-byte match needs it (probed live vs 2.19.11). nil renders
-    # message-only, as the source-less raise sites always did.
-    getter render : String?
-
-    def initialize(message : String, @render : String? = nil)
-      super(message)
-    end
+  class InvalidRegisterError < OptionalRenderError
+    # ansible-core prints the Origin of the register VALUE itself (the
+    # opening quote) with a caused-by chain; nil renders message-only, as
+    # the source-less raise sites always did.
   end
 
   # Raised at RUN time - from `TaskExecutor#notify_handlers`, at the
@@ -2917,20 +2882,10 @@ module Krikri
   # (PythonModuleRunner). Role-private `filter_plugins/*.py` custom
   # filters are a separate mechanism entirely (PythonFilterRunner) and
   # were never affected.
-  class UnresolvedModuleError < Exception
-    # The rendered [ERROR] + Origin block for a parse-time refusal whose
-    # source position is known (built at the raise site, where the source
-    # map lives) - ansible-core prints the Origin block for its own
-    # couldn't-resolve load refusal, so the byte-for-byte match needs it
-    # (probed live vs 2.19.11: missing-collection FQCNs and bare names
-    # real cannot resolve render the same [ERROR] line plus Origin as the
-    # tombstone-removed refusals do). nil renders message-only, as the
+  class UnresolvedModuleError < OptionalRenderError
+    # ansible-core renders the couldn't-resolve refusal with an Origin block
+    # when the source position is known; nil renders message-only, as the
     # source-less raise sites always did.
-    getter render : String?
-
-    def initialize(message : String, @render : String? = nil)
-      super(message)
-    end
   end
 
   # A tombstoned-removed module name whose tombstone carries its OWN
@@ -3968,7 +3923,7 @@ module Krikri
             # Ansible's whole-run recursion refusal (rc=1, issue #2912),
             # never a per-import warning.
             raise ex
-          rescue ex : LoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
+          rescue ex : LoopPreprocessError | StaticImportLoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
             raise ex
           rescue ex : IncludeDirectiveError
             # Same bypass - bad include/include-role directive arguments
@@ -4127,7 +4082,7 @@ module Krikri
           # refusal (rc=4, see that class's own comment), not a per-play
           # soft-skip.
           raise ex
-        rescue ex : LoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
+        rescue ex : LoopPreprocessError | StaticImportLoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
           raise ex
         rescue ex : IncludeDirectiveError
           # Same bypass - bad arguments on an include/include-role
@@ -5394,7 +5349,7 @@ module Krikri
           # refusal (rc=4, see that class's own comment), not a per-task
           # graceful skip.
           raise ex
-        rescue ex : LoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
+        rescue ex : LoopPreprocessError | StaticImportLoopPreprocessError | DictRoleDefinitionError | InvalidRoleDefinitionError
           raise ex
         rescue ex : IncludeDirectiveError
           # Same bypass - bad arguments on an include/include-role
@@ -11828,13 +11783,12 @@ module Krikri
     # include's `loop_with:` (issue #2893) raises the same
     # AnsibleParserError family at the same load step, so it rides this
     # exception's whole-run refusal wiring too.
-    class InvalidIncludeAttributeError < Exception
+    class InvalidIncludeAttributeError < OptionalRenderError
       getter key : String
       getter kind : String
-      getter render : String?
 
-      def initialize(@key : String, @kind : String, @render : String? = nil, message : String? = nil)
-        super(message || "'#{@key}' is not a valid attribute for a #{@kind}")
+      def initialize(@key : String, @kind : String, render : String? = nil, message : String? = nil)
+        super(message || "'#{@key}' is not a valid attribute for a #{@kind}", render)
       end
     end
 
@@ -11856,11 +11810,9 @@ module Krikri
     # (silently running a playbook Ansible refuses - the round-298963492
     # exit-code divergence on lullis.certbot_nginx). Carries the rendered
     # stderr block for krikri-playbook.cr to print verbatim.
-    class NonDictVarsError < Exception
-      getter render : String
-
-      def initialize(@render : String)
-        super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "vars must be a dictionary")
+    class NonDictVarsError < RenderedError
+      def initialize(render : String)
+        super(render, fallback: "vars must be a dictionary")
       end
     end
 
@@ -11877,11 +11829,9 @@ module Krikri
     # one aborts the whole run with rc=4 before any play banner (live-
     # verified vs 2.21.6, issue #1768). Carries the rendered stderr block
     # for krikri-playbook.cr to print verbatim.
-    class LoopControlError < Exception
-      getter render : String
-
-      def initialize(@render : String)
-        super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "invalid loop_control")
+    class LoopControlError < RenderedError
+      def initialize(render : String)
+        super(render, fallback: "invalid loop_control")
       end
     end
 

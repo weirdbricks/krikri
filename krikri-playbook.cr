@@ -1362,6 +1362,10 @@ module Krikri
           puts "  #{ex.message}".colorize(:red)
         end
         exit 4
+      rescue ex : Krikri::RenderedError
+        # Every rendered refusal carries the block to print and its exit
+        # code, independent of the rescue-site class hierarchy.
+        exit_load_refusal(ex.render, ex.message, ex.exit_code)
       rescue ex
         # The parse-time half of real's parser-error refusals - a task-key
         # conflict, an invalid attribute, a bad vars:/loop_control:, an
