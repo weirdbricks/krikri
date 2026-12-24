@@ -28,6 +28,18 @@ require "./python_lib_gate"
 require "./sql_quoting"
 require "./postgresql_errors"
 
+# Compatibility shim for crystal-pg 0.32.0: PQ::Connection#initialize still
+# compares its SSLMode enum against the old Symbol `:disable` that the
+# enum replaced in that release, so the check is always true and
+# sslmode=disable sends an SSLRequest anyway. Restore the old comparison so
+# disable really skips SSL negotiation; drop this when a crystal-pg release
+# carries the fix.
+enum PQ::SSLMode
+  def ==(other : Symbol) : Bool
+    to_s.downcase == other.to_s
+  end
+end
+
 module Krikri
   module PluginHelpers
     # PostgresqlConnection - pure logic for building a postgres://
@@ -312,9 +324,8 @@ module Krikri
 
       # community.postgresql's own params_map: ssl_mode/sslmode,
       # ca_cert/sslrootcert, ssl_cert/sslcert, ssl_key/sslkey. crystal-pg's
-      # ConnInfo reads all four out of the URI query (`handle_sslparam`).
-      # Its verify-ca/verify-full modes do not actually verify the chain yet
-      # (its TLS context is VerifyMode::NONE); see KNOWN_MISSING.md.
+      # ConnInfo reads all four out of the URI query (`handle_sslparam`),
+      # and its 0.32 release verifies verify-ca/verify-full like libpq.
       record TlsOptions,
         sslmode : String? = nil,
         ca_cert : String? = nil,

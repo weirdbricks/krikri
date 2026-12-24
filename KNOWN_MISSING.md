@@ -369,25 +369,21 @@ live in `docs/external-plugins.md`. The deliberate v1 limits:
   Python's, so the mask can be written against a fixed-width shape - is pinned by
   `test/unit/docker_connect_error_test.cr`.
 
-### Both SQL drivers wire TLS but cannot enforce every verification mode
+### mysql shard's `VerifyCA` mode also verifies the hostname
 
-The mysql/pg helpers now pass each module's real TLS parameters through
+The mysql/pg helpers pass each module's real TLS parameters through
 (`client_cert`/`client_key`/`ca_cert`/`check_hostname` for mysql,
-`ssl_mode`/`ca_cert`/`ssl_cert`/`ssl_key` for postgresql). Two verification
-details remain the vendored drivers' limits:
+`ssl_mode`/`ca_cert`/`ssl_cert`/`ssl_key` for postgresql). One
+verification detail remains a vendored driver's limit:
 
-- `crystal-pg` (`will/crystal-pg` 0.30/0.31) builds its client TLS context with
-  `VerifyMode::NONE`, so `sslmode=verify-ca`/`verify-full` currently encrypt
-  but do not verify the chain. Passing `ca_cert` still reaches the driver as
-  `sslrootcert`.
 - The mysql shard's `VerifyCA` mode also verifies the hostname, because
   Crystal's `OpenSSL::SSL::Socket::Client(hostname:)` always installs an
   X509 host check when verification is on. So `ca_cert` + `check_hostname:
   false` (PyMySQL: chain-only) is stricter here than in real Ansible.
 
-Both require driver changes (a fork release for mysql, an upstream patch for
-pg). Decided 2026-11-11: wire what the drivers support, do not silently
-pretend to verify.
+This requires a driver change (a fork release for mysql). Decided
+2026-11-11: wire what the drivers support, do not silently pretend to
+verify.
 
 ### mysql `connect_timeout` bounds only the TCP connect, never the handshake read (issue #1961)
 

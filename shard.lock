@@ -46,7 +46,7 @@ shards:
 
   pg:
     git: https://github.com/will/crystal-pg.git
-    version: 0.31.0
+    version: 0.32.0
 
   ssm-pipe-bridge:
     git: https://github.com/weirdbricks/ssm-pipe-bridge.git

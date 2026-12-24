@@ -1,5 +1,5 @@
 name: krikri
-version: 0.9.4081
+version: 0.9.4082
 
 description: |
   Fast, Ansible-compatible automation tool written in Crystal
@@ -19,7 +19,7 @@ dependencies:
     tag: crystal-ansible-0.9.344
   pg:
     github: will/crystal-pg
-    version: 0.31.0
+    version: 0.32.0
   crystar:
     github: naqvis/crystar
     version: 0.4.0
