@@ -2,7 +2,9 @@ require "http/client"
 require "uri"
 require "digest/sha1"
 require "base64"
+require "big"
 require "./ansible_config"
+require "./local_tmp"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
 require "./plugin_helpers/tls_backend"
@@ -27,10 +29,10 @@ module Krikri
     # DEFAULT_REMOTE_USER, DEFAULT_VAULT_IDENTITY and DEFAULT_LOCAL_TMP with
     # "No config definition exists" (issue #2860).
     #
-    # The env layer is still resolved at run time, as real does: the first
-    # PRESENT env var the definition names wins over the default, cast
-    # through the declared type (an env value is a string, so a pathspec
-    # splits on ':' into home-expanded paths, a boolean casts, ...).
+    # The env layer is still resolved at run time, as real does: the LAST
+    # set env var the definition names wins over the default (even when it
+    # is empty), cast through the declared type (an env value is a string,
+    # so a pathspec splits on ':' into resolved paths, a boolean casts, ...).
     # *plugin_kwargs carries the call's `key=value` keyword arguments
     # (strings already unquoted) - `remote_tmp` is only resolvable as a
     # plugin-scoped option (plugin_type/plugin_name), so a bare
@@ -75,59 +77,149 @@ module Krikri
           "The lookup plugin 'config' failed: No config definition exists for #{config_option_label(name, plugin_kwargs)}."
         )
       end
-      config_definition_value(definition)
+      config_definition_value(name, definition)
     end
 
-    # One baked definition's value: the first present env var it names
-    # overrides the baked default, and either one is cast through the
-    # declared type the way ansible/config/manager.py's ensure_type does.
-    private def self.config_definition_value(definition : JSON::Any) : JSON::Any
+    # One baked definition's value (config/manager.py's _loop_entries and
+    # get_config_value_and_origin): the LAST env var the definition names
+    # that is set wins, even when it is empty - EDITOR outranks ANSIBLE_EDITOR
+    # because it is listed after it. The value is cast through the declared
+    # type. An empty value that does not cast (an empty integer or float)
+    # falls back to the default, as real does; any other uncastable value is
+    # an error, the one real's config manager raises for it.
+    private def self.config_definition_value(name : String, definition : JSON::Any) : JSON::Any
       type = definition["type"]?.try(&.as_s?)
-      if raw = definition["env"].as_a.compact_map(&.as_s?).find { |env_name| ENV[env_name]? }
-        config_env_value(raw, type)
-      else
-        config_default_value(definition["default"]?, type)
+      env_names = definition["env"].as_a.compact_map(&.as_s?)
+      if env_name = env_names.reverse_each.find { |env| ENV[env]? }
+        raw = ENV[env_name]
+        if value = config_env_value(raw, type)
+          return value
+        end
+        unless raw.empty?
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'config' failed: Config '#{name}' from 'env: #{env_name}' has an invalid value: " \
+            "Invalid value provided for '#{type.try(&.downcase)}': #{python_str_repr(raw)}"
+          )
+        end
       end
+      config_default_value(definition["default"]?, type)
     end
 
     # A baked default is already cast by real's own config manager; only the
-    # path-typed ones still need this run's HOME (the table stores them with
-    # the generating process's home written back as `~`).
+    # path-typed ones still need this run's HOME and working directory (the
+    # table stores them with the generating process's home written back as
+    # `~`), and real's ensure_type resolves them the same way it resolves an
+    # env value.
     private def self.config_default_value(value : JSON::Any?, type : String?) : JSON::Any
       return JSON::Any.new(nil) unless value
       case type.try(&.downcase)
       when "path", "tmppath", "temppath", "tmp"
-        JSON::Any.new(expand_home(value.as_s? || value.to_s))
+        config_path_value(value.as_s? || value.to_s, type)
       when "pathspec", "pathlist"
-        JSON::Any.new((value.as_a? || [] of JSON::Any).map { |entry| JSON::Any.new(expand_home(entry.as_s? || entry.to_s)) })
+        JSON::Any.new((value.as_a? || [] of JSON::Any).map { |entry| JSON::Any.new(resolve_config_path(entry.as_s? || entry.to_s)) })
       else
         value
       end
     end
 
-    # An env-var layer value (always a string in the environment) cast
-    # through the definition's declared type.
-    private def self.config_env_value(raw : String, type : String?) : JSON::Any
+    # ensure_type(raw, type) for an env value (always a string), or nil when
+    # ensure_type raises ValueError for it.
+    private def self.config_env_value(raw : String, type : String?) : JSON::Any?
       case type.try(&.downcase)
       when "boolean", "bool"
         JSON::Any.new(AnsibleConfig.boolean(raw))
       when "integer", "int"
-        raw.strip.to_i64?.try { |int| JSON::Any.new(int) } || JSON::Any.new(raw)
+        python_int(raw).try { |int| JSON::Any.new(int) }
       when "float"
-        raw.strip.to_f64?.try { |float| JSON::Any.new(float) } || JSON::Any.new(raw)
+        python_float(raw).try { |float| JSON::Any.new(float) }
       when "list"
         JSON::Any.new(raw.split(',').map { |item| JSON::Any.new(AnsibleSplitter.unquote(item.strip)) })
       when "path", "tmppath", "temppath", "tmp"
-        JSON::Any.new(expand_home(raw))
+        config_path_value(raw, type)
       when "pathspec"
-        JSON::Any.new(raw.split(':').reject(&.empty?).map { |part| JSON::Any.new(expand_home(part.strip)) })
+        JSON::Any.new(raw.split(':').map { |part| JSON::Any.new(resolve_config_path(part)) })
       when "pathlist"
-        JSON::Any.new(raw.split(',').reject(&.empty?).map { |part| JSON::Any.new(expand_home(part.strip)) })
+        JSON::Any.new(raw.split(',').map { |part| JSON::Any.new(resolve_config_path(part.strip)) })
       when "none"
-        JSON::Any.new(nil)
+        raw == "None" ? JSON::Any.new(nil) : nil
+      when "dict", "dictionary"
+        nil
       else
         JSON::Any.new(raw)
       end
+    end
+
+    # The path types' value. A temp-dir type (ensure_type's tmppath) answers
+    # the `ansible-local-<pid><random>` directory tempfile.mkdtemp makes
+    # inside the resolved path. Only that shape is synthesized, as LocalTmp
+    # does for DEFAULT_LOCAL_TMP: the random part never matches across runs,
+    # and krikri creates no controller temp directory.
+    private def self.config_path_value(path : String, type : String?) : JSON::Any
+      resolved = resolve_config_path(path)
+      case type.try(&.downcase)
+      when "tmppath", "temppath", "tmp"
+        resolved = File.join(resolved, "ansible-local-#{Process.pid}#{LocalTmp.suffix}")
+      end
+      JSON::Any.new(resolved)
+    end
+
+    # ansible's resolve_path with no basedir (config/manager.py): {{CWD}} is
+    # the working directory, then unfrackpath(follow=False) expands $VAR and
+    # ${VAR} (an unset name stays as written) and ~, makes a relative path
+    # absolute against the working directory and normalizes it.
+    private def self.resolve_config_path(path : String) : String
+      path = path.gsub("{{CWD}}", Dir.current)
+      path = path.gsub(/\$(\w+|\{[^}]*\})/) do
+        name = $1.starts_with?('{') ? $1[1..-2] : $1
+        ENV[name]? || $~[0]
+      end
+      path = expand_home(path)
+      path = File.join(Dir.current, path) unless path.starts_with?('/')
+      # normpath drops a trailing slash (but not the root's); expand_path keeps it.
+      resolved = File.expand_path(path)
+      resolved.size > 1 ? resolved.rchop('/') : resolved
+    end
+
+    # Number literals as Python's Decimal and float accept them: an underscore
+    # only between digits, an optional fraction and exponent.
+    DECIMAL_TEXT = /\A[+-]?(\d(_?\d)*(\.(\d(_?\d)*)?)?|\.\d(_?\d)*)([eE][+-]?\d(_?\d)*)?\z/
+
+    # int(Decimal(value)) as ensure_type's integer branch casts it: the
+    # surrounding whitespace is ignored and a fraction or exponent is fine
+    # when the value is a whole number ("7.0" and "1e1" are 7 and 10).
+    private def self.python_int(raw : String) : Int64?
+      text = raw.strip
+      return nil unless text.matches?(DECIMAL_TEXT)
+      number = text.delete('_')
+      if int = number.to_i64?
+        return int
+      end
+      whole = begin
+        BigDecimal.new(number)
+      rescue InvalidBigDecimalException
+        return nil
+      end
+      return nil unless whole.round(0) == whole
+      begin
+        whole.to_i64
+      rescue OverflowError
+        nil
+      end
+    end
+
+    # float(value): the same literal forms, whitespace ignored.
+    private def self.python_float(raw : String) : Float64?
+      text = raw.strip
+      return nil unless text.matches?(DECIMAL_TEXT)
+      text.delete('_').to_f64?
+    end
+
+    # Python's repr() of a str, which ensure_type's error message quotes the
+    # value with: single quotes unless the value holds one and no double quote.
+    private def self.python_str_repr(text : String) : String
+      quote = text.includes?('\'') && !text.includes?('"') ? '"' : '\''
+      body = text.gsub("\\", "\\\\").gsub("\n", "\\n").gsub("\r", "\\r").gsub("\t", "\\t")
+      "#{quote}#{body.gsub(quote.to_s, "\\#{quote}")}#{quote}"
     end
 
     # ansible-core's own config label (config/manager.py's _get_config_label):

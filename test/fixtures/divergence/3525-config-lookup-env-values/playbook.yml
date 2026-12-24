@@ -1,0 +1,16 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    probe:
+      editor: "{{ lookup('config', 'EDITOR') }}"
+      forks: "{{ lookup('config', 'DEFAULT_FORKS') }}"
+      diff_always: "{{ lookup('config', 'DIFF_ALWAYS') }}"
+      poll: "{{ lookup('config', 'GALAXY_COLLECTION_IMPORT_POLL_INTERVAL') }}"
+      cow_accept: "{{ lookup('config', 'ANSIBLE_COW_ACCEPTLIST') }}"
+      agent_exe: "{{ lookup('config', 'SSH_AGENT_EXECUTABLE') }}"
+      roles: "{{ lookup('config', 'DEFAULT_ROLES_PATH') }}"
+      home: "{{ lookup('config', 'ANSIBLE_HOME') }}"
+  tasks:
+    - name: config lookups answer with the values of their env vars
+      ansible.builtin.debug:
+        var: probe
