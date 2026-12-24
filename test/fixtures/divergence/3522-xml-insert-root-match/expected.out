@@ -1,0 +1,106 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [insertafter on the root element] *****************************************
+[ERROR]: Task failed: Module failed: 'NoneType' object has no attribute 'index'
+Origin: <WORK>/playbook.yml:14:7
+
+12   gather_facts: false
+13   tasks:
+14     - name: insertafter on the root element
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'NoneType' object has no attribute 'index'"}
+...ignoring
+
+TASK [insertbefore on the root element] ****************************************
+[ERROR]: Task failed: Module failed: 'NoneType' object has no attribute 'index'
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23
+24     - name: insertbefore on the root element
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'NoneType' object has no attribute 'index'"}
+...ignoring
+
+TASK [insertafter on the root element in check mode] ***************************
+[ERROR]: Task failed: Module failed: 'NoneType' object has no attribute 'index'
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33
+34     - name: insertafter on the root element in check mode
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'NoneType' object has no attribute 'index'"}
+...ignoring
+
+TASK [insertafter on the root of a file with backup] ***************************
+[ERROR]: Task failed: Module failed: 'NoneType' object has no attribute 'index'
+Origin: <WORK>/playbook.yml:45:7
+
+43       ignore_errors: true
+44
+45     - name: insertafter on the root of a file with backup
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'NoneType' object has no attribute 'index'"}
+...ignoring
+
+TASK [read the file back after the failed insert] ******************************
+ok: [localhost]
+
+TASK [look for a backup file after the failed insert] **************************
+ok: [localhost]
+
+TASK [insertafter last match is nested (first match is the root)] **************
+[ERROR]: Task failed: Module failed: 'NoneType' object has no attribute 'insert'
+Origin: <WORK>/playbook.yml:67:7
+
+65       register: found_after
+66
+67     - name: insertafter last match is nested (first match is the root)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'NoneType' object has no attribute 'insert'"}
+...ignoring
+
+TASK [insertbefore first match is the root] ************************************
+[ERROR]: Task failed: Module failed: 'NoneType' object has no attribute 'index'
+Origin: <WORK>/playbook.yml:77:7
+
+75       ignore_errors: true
+76
+77     - name: insertbefore first match is the root
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'NoneType' object has no attribute 'index'"}
+...ignoring
+
+TASK [insertafter with an xpath that matches nothing] **************************
+ok: [localhost]
+
+TASK [insertafter with an empty children list on the root] *********************
+ok: [localhost]
+
+TASK [show results] ************************************************************
+ok: [localhost] => {
+    "msg": [
+        "after_root: Task failed: Module failed: 'NoneType' object has no attribute 'index'",
+        "before_root: Task failed: Module failed: 'NoneType' object has no attribute 'index'",
+        "after_root_check: Task failed: Module failed: 'NoneType' object has no attribute 'index'",
+        "after_root_file: Task failed: Module failed: 'NoneType' object has no attribute 'index'",
+        "target: <root><p>x</p></root>\n",
+        "backups: 1",
+        "after_nested: Task failed: Module failed: 'NoneType' object has no attribute 'insert'",
+        "before_nested: Task failed: Module failed: 'NoneType' object has no attribute 'index'",
+        "after_none: False",
+        "after_empty: False"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+
