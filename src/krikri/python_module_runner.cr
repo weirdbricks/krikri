@@ -10,25 +10,17 @@ require "./plugin_helpers/internal_params"
 
 # Runner for role-private custom modules - a role's own `library/*.py`,
 # outside the plugin set this engine ships as native binaries.
-# Ansible executes these as ordinary Python on the target; the previous
-# scope cut skipped them with a parse-time "uses unimplemented plugin"
-# warning (exit 4 via reachable_unavailable_modules since 0.9.558),
-# which diverged on every role leaning on its own library/ - seen
-# repeatedly benchmarking linux-system-roles (sr_fingerprint,
-# timesync_provider, kernel_settings_get_config, blivet).
+# Ansible executes these as ordinary Python on the target; the runner
+# delegates to the TARGET's own python3 (no Python is embedded or
+# reimplemented here). The module source is uploaded and executed
+# through the same plugin-binary transport everything else uses (see
+# plugins/py_module.cr), so local and SSH connections both work.
 #
-# The runner delegates to the TARGET's own python3, the same way
-# Ansible does - no Python is embedded or reimplemented here. The
-# module source is uploaded and executed through the same plugin-binary
-# transport everything else uses (see plugins/py_module.cr), so local
-# and SSH connections both work without any new plumbing.
-#
-# Deliberately scoped to role-private `library/` directories and the
-# playbook-adjacent `library/` (Ansible's two most common search
-# roots); third-party COLLECTION modules (bodsch.*, community.*) are
-# still the unchanged scope cut - those live inside installed
-# collections on the comparison side, not in the playbook tree this
-# runner can see.
+# Scoped to role-private `library/` directories, the playbook-adjacent
+# `library/`, and collection plugins shipped in the playbook-adjacent
+# `collections/ansible_collections/` tree (Ansible's most common search
+# roots); collection modules installed only on the controller outside
+# that tree remain a scope cut.
 module Krikri
   module PythonModuleRunner
     extend self
@@ -48,6 +40,13 @@ module Krikri
       "Could not find imported module support code for #{module_fqn}. Looked for ([#{looked_for}])"
     end
 
+    # Extensions Ansible's legacy module finder never matches a
+    # module name against (ansible-core's MODULE_IGNORE_EXTS). A role
+    # shipping a DOCUMENTATION stub next to its script -
+    # linux-system-roles.timesync's library/timesync_provider.yml beside
+    # timesync_provider.sh - must resolve to the script, never the stub.
+    MODULE_IGNORE_EXTS = %w[.pyc .pyo .swp .bak ~ .rpm .md .txt .rst .yaml .yml .ini]
+
     # Finds a role-private module source for *module_name*, or nil.
     # Search roots mirror Ansible's two most-used locations: the
     # current role's own `library/` and the playbook-adjacent
@@ -56,21 +55,9 @@ module Krikri
     #
     # Takes the role's ROOT directory directly (`task.role_path`, always
     # set - see role_loader.cr's `task.role_path = role_dir`), not
-    # `role_files_dir` (only set when the role actually ships a `files/`
-    # subdirectory - `existing_dir` returns nil otherwise). A role with
-    # no `files/` dir at all (linux-system-roles.storage/.logging/
-    # .timesync, none of them ship one) could never resolve its own
-    # `library/*.py` modules through the old files/-derived path, so
-    # `sr_fingerprint`/`blivet`/`timesync_provider` fell straight back
-    # to "unavailable modules" - the exact scope cut 0.9.819 was
-    # supposed to have already closed for role-private modules. Found
-    # re-testing linux-system-roles.storage/logging/timesync.
-    # Extensions Ansible's legacy module finder never matches a
-    # module name against (ansible-core's MODULE_IGNORE_EXTS). A role
-    # shipping a DOCUMENTATION stub next to its script -
-    # linux-system-roles.timesync's library/timesync_provider.yml beside
-    # timesync_provider.sh - must resolve to the script, never the stub.
-    MODULE_IGNORE_EXTS = %w[.pyc .pyo .swp .bak ~ .rpm .md .txt .rst .yaml .yml .ini]
+    # `role_files_dir` (only set when the role ships a `files/`
+    # subdirectory, so a role without one could never resolve its own
+    # `library/*.py` modules).
 
     # The plugin-config keys older module-arg builders also stripped; the
     # rest of the engine-internal namespace lives in InternalParams.
@@ -110,11 +97,7 @@ module Krikri
         # every file in the search dir by its basename-minus-extension,
         # excluding only MODULE_IGNORE_EXTS (ansible-core loader.py
         # _find_plugin) - so library/timesync_provider.sh IS the
-        # timesync_provider module. Round 970350: ansible-playbook
-        # ran linux-system-roles.timesync's shell module fine while this
-        # engine - matching only .py or extensionless - found no source
-        # and skipped the task ("Determine current NTP provider": ok on
-        # the real side, skipped here, cold and warm).
+        # timesync_provider module.
         Dir.glob(File.join(root, "#{short}.*")).sort.each do |other|
           next if MODULE_IGNORE_EXTS.any? { |ext| other.ends_with?(ext) }
           return other
@@ -177,22 +160,20 @@ module Krikri
     end
 
     # A role (or the playbook tree) shipping its OWN custom module_utils
-    # packages - e.g. linux-system-roles.storage's the Ansible module
-    # beside its library/blivet.py, which does `from
+    # packages - e.g. linux-system-roles.storage's storage module beside
+    # its library/blivet.py, which does `from
     # ansible.module_utils.storage_lsr.argument_validator import
     # validate_parameters`. Ansible's AnsiballZ wrapper bundles the
     # role's own module_utils tree into the zipapp alongside the module
-    # source so the import resolves; this runner previously uploaded only
-    # the ONE module source file, so the import died with a plain Python
-    # ModuleNotFoundError. The convention mirrors find_source's own two
-    # search roots: `<role_root>/module_utils/` (sibling of the role's
-    # `library/`) and the playbook-adjacent `module_utils/`, nearest-first
-    # - a relative path found under an earlier root shadows the same
-    # relative path under a later one. Collections are NOT part of this
-    # surface: a collection module importing its own utils uses the
-    # `ansible_collections.<ns>.<coll>.plugins.module_utils.*` namespace
-    # (not `ansible.module_utils.*`), and third-party collection modules
-    # remain the unchanged scope cut above.
+    # source so the import resolves. The convention mirrors find_source's
+    # own two search roots: `<role_root>/module_utils/` (sibling of the
+    # role's `library/`) and the playbook-adjacent `module_utils/`,
+    # nearest-first - a relative path found under an earlier root shadows
+    # the same relative path under a later one. Collections are NOT part
+    # of this surface: a collection module importing its own utils uses
+    # the `ansible_collections.<ns>.<coll>.plugins.module_utils.*`
+    # namespace (not `ansible.module_utils.*`) and travels through
+    # collect_collection_module_utils_files instead.
     #
     # Returns RELATIVE path (under module_utils/) -> absolute source path,
     # empty when neither root exists (the common case - zero overhead, the
@@ -242,11 +223,10 @@ module Krikri
     # adding each module_utils file and the relative imports inside them -
     # into the zipapp it ships, so a custom module built on amazon.aws'
     # AnsibleAWSModule runs on a host with no collections installed at
-    # all. This runner used to rely on PYTHONPATH pointing at the
-    # CONTROLLER's install (see collection_import_roots), which is fine
-    # for ansible_connection=local but fails over SSH: the target has no
-    # such roots, so the import died with "No module named
-    # 'ansible_collections'" (issue #1476).
+    # all. PYTHONPATH pointing at the CONTROLLER's install (see
+    # collection_import_roots) is fine for ansible_connection=local but
+    # fails over SSH: the target has no such roots, so the payload must
+    # carry the module_utils files (issue #1476).
     #
     # Returns target-relative path (already under the module's work dir)
     # -> absolute controller source path. Empty when the module imports no
@@ -283,10 +263,9 @@ module Krikri
     # anything: "Could not find imported module support code for
     # <module>. Looked for ([...])" (module_common.py's
     # _find_module_utils). That build-time failure is the whole point of
-    # the `missing` half: this runner used to stage what it found and
-    # let the target's python raise ModuleNotFoundError instead, so a
-    # role library module built on a community collection printed a
-    # different message entirely (issue #2172).
+    # the `missing` half: otherwise a role library module built on a
+    # community collection would print the target's ModuleNotFoundError
+    # instead of ansible's controller-side error (issue #2172).
     #
     # A collection whose own meta/runtime.yml moves a module_utils
     # elsewhere (community.general's `docker.common:
@@ -595,10 +574,7 @@ module Krikri
     # new-style - such a module (a custom `library/` module built on
     # amazon.aws' AnsibleAWSModule, which wraps AnsibleModule) gets its
     # args on stdin JSON like any module_utils importer, because ansible
-    # bundles the collection's module_utils into the AnsiballZ payload.
-    # Missing this form classified the module old-style, and the shim
-    # AnsibleModule (argv is never read) then saw no args at all:
-    # "missing required arguments: tags" for a dict arg the task passed
+    # bundles the collection's module_utils into the AnsiballZ payload
     # (issue #955).
     COLLECTION_MODULE_UTILS_IMPORT =
       /\b(?:from|import)\s+ansible_collections\.[^.\s]+\.[^.\s]+\.plugins\.module_utils\b/
@@ -889,12 +865,8 @@ module Krikri
     # "module (name) is missing interpreter line" as a controller-side
     # AnsibleError (failed task, nothing executed on the target).
     # New-style modules are exempt in practice - the AnsiballZ wrapper
-    # embeds its own shebang. This engine runs the raw script with the
-    # target's python3 instead of honoring the file's own line, so
-    # without this guard a shebangless old-style module - which
-    # ansible-playbook FAILS - silently succeeded (found by the
-    # py_module podman-diff edge cases: only the new-style fixture
-    # survived the real side without a shebang).
+    # embeds its own shebang. Without this guard a shebangless old-style
+    # module - which ansible-playbook FAILS - would silently succeed.
     def missing_interpreter_line?(source : String, new_style : Bool) : Bool
       !new_style && !source.lines.first?.try(&.starts_with?("#!"))
     end
@@ -914,8 +886,7 @@ module Krikri
       # = display.verbosity"), and real basic.py promotes it into the
       # self._verbosity attribute (PASS_VARS 'verbosity', default 0) -
       # a custom module reads the play's -v level back as
-      # module._verbosity (issue #1108), so it must be the REAL level,
-      # never the hardcoded 0 this used to ship.
+      # module._verbosity (issue #1108).
       args["_ansible_verbosity"] = JSON::Any.new(verbosity.to_i64)
       # Ansible's action base adds the invoked module's short name to the
       # args (plugins/action/__init__.py: "module_args['_ansible_module_name']
@@ -967,19 +938,14 @@ module Krikri
 
     # A parser comma-joined list param carrying NON_STRING_MEMBER_PREFIX-
     # marked members (see param_sentinels.cr) reconstructs to a real JSON
-    # array here: real Ansible hands a module a YAML list arg as a list
-    # whose members keep their types (live-verified vs 2.19.11 -
-    # `r: ["{{ x }}", 1]` with an int x reaches a role-local module as
-    # [5, 1], r_type "list"), where this engine used to ship the
-    # comma-joined wire TEXT with the sentinel still inside it
-    # (issue #696: the module saw the string "5,\u{E000}nonmember:1").
-    # Marked members decode to their native YAML scalar; unmarked ones
-    # re-infer from text exactly the way typed_value re-infers a whole
-    # value - the engine's established py-module convention. nil when the
-    # value carries no member marker at all: a plain string arg (a list
-    # of only-string members is indistinguishable from one on the
-    # strings-only wire and stays a string, as before) or a whole-value
-    # JSON container, both unchanged.
+    # array here, so a YAML list arg reaches the module as a list whose
+    # members keep their types (live-verified vs 2.19.11: `r: ["{{ x }}",
+    # 1]` with an int x reaches a role-local module as [5, 1], r_type
+    # "list"; issue #696). Marked members decode to their native YAML
+    # scalar; unmarked ones re-infer from text exactly the way typed_value
+    # re-infers a whole value. nil when the value carries no member marker
+    # at all: a plain string arg (a list of only-string members stays a
+    # string, as before) or a whole-value JSON container, both unchanged.
     def typed_member_list(value : String) : JSON::Any?
       return nil unless value.includes?(Krikri::NON_STRING_MEMBER_PREFIX)
       members = value.split(',').map do |part|
@@ -1008,7 +974,7 @@ module Krikri
         # whole parse raising and the whole arg degrading to a string.
         parsed = begin
           Krikri::BigJson.parse(stripped)
-        rescue
+        rescue JSON::ParseException
           nil
         end
         return parsed if parsed
@@ -1035,24 +1001,15 @@ module Krikri
 
     # The `ansible/module_utils` bundle a new-style module's
     # `from ansible.module_utils.basic import AnsibleModule` import needs.
-    # Ansible never relies on ansible-core being installed on the
-    # target - the AnsiballZ wrapper bundles module_utils INTO the module
-    # payload it ships - so every new-style role-private module runs on
-    # any target with a python3. This engine runs the raw module script
-    # instead, so on a target with no ansible-core installed the import
-    # died with ModuleNotFoundError and the module printed no result JSON
-    # ("MODULE FAILURE") - hard-FAILING the task where Ansible ran
-    # it successfully (found via newrelic.newrelic-infra's own
-    # "Setup agent config *NIX" task: the role ships its own
-    # library/merge_yaml.py, which took the py_module path and failed on
-    # every fresh target while ansible-playbook succeeded). The shim
-    # covers what corpus role-private modules actually use - params
-    # parsing/validation against argument_spec (with type coercion,
-    # defaults, aliases, required), check_mode, exit_json/fail_json,
-    # warn/run_command, log, get_bin_path - plus the
-    # ansible/module_utils/_text helpers modules import directly; not
-    # the whole real basic.py surface; anything beyond that fails
-    # exactly as before this shim existed.
+    # Ansible's AnsiballZ wrapper bundles module_utils INTO the module
+    # payload it ships, so every new-style role-private module runs on
+    # any target with a python3; this engine runs the raw module script
+    # instead, so the shim supplies the subset corpus role-private modules
+    # actually use - params parsing/validation against argument_spec
+    # (with type coercion, defaults, aliases, required), check_mode,
+    # exit_json/fail_json, warn/run_command, log, get_bin_path - plus the
+    # ansible/module_utils/_text helpers modules import directly. Anything
+    # beyond that fails exactly as it does against real basic.py.
     BASIC_PY_SHIM = <<-PYTHON
       import ast
       import collections.abc
@@ -1259,9 +1216,7 @@ module Krikri
               # placed AFTER argument validation: a module that never
               # declared supports_check_mode must never reach its own body
               # under --check - a check-mode run must not make real
-              # changes, and this shim previously let the body run
-              # (issue #693: the module's side effects happened during a
-              # dry run).
+              # changes (issue #693: side effects during a dry run).
               if self.check_mode and not self.supports_check_mode:
                   self.exit_json(skipped=True, msg='remote module (%s) does not support check mode' % self._name)
 
@@ -1358,11 +1313,9 @@ module Krikri
               # templating None->empty str equivalency"), and anything else
               # - a real int included, which is exactly what a wide-int
               # param arrives as after the args' bigint marker unquoting -
-              # is to_native()'d into its str(). Returning the value
-              # unchanged instead left a str-typed param holding the int
-              # the caller sent, diverging from real's coerced echo
-              # (issue #915: this shim now serves targets that used to
-              # reach their own real basic.py, where the coercion ran).
+              # is to_native()'d into its str(). The shim shadows any
+              # installed ansible-core (issue #915), so every target gets
+              # this coercion.
               # 'raw' deliberately falls through to the unchanged value -
               # real's raw type never converts.
               if kind == 'str':
@@ -1541,9 +1494,8 @@ module Krikri
           # (containers, sandboxed exec contexts) python's syslog module
           # itself silently no-ops. Real basic.py only raises when *msg*
           # isn't a string; the actual syslog write never fails the module
-          # - so here a swallowed exception is the documented worst case,
-          # never an AttributeError like before (sr_fingerprint via
-          # linux-system-roles.firewall/.kdump).
+          # - so here a swallowed exception is the documented worst case
+          # (sr_fingerprint via linux-system-roles.firewall/.kdump).
           def log(self, msg, log_args=None):
               if isinstance(msg, bytes):
                   msg = msg.decode('utf-8', 'replace')
@@ -2035,11 +1987,11 @@ module Krikri
     # (`from ansible.module_utils.six import string_types`, and amazon.aws'
     # own module_utils do the same, issue #903), so it resolves under
     # ansible-playbook on a target that has no ansible-core installed at
-    # all. This bundle is written both for an ansible-core-less target and
-    # unconditionally whenever a role ships its own module_utils tree - and
-    # in that second case it SHADOWS an installed ansible-core (the module
-    # file's own directory is sys.path[0]), which made the import fail
-    # exactly where ansible-playbook succeeded. six ships as a PACKAGE
+    # all. The bundle is written for every new-style python module run
+    # (write_module_utils_bundle), so it SHADOWS an installed ansible-core
+    # (the module file's own directory is sys.path[0]), deliberately like
+    # real's AnsiballZ payload bundling the controller's module_utils.
+    # six ships as a PACKAGE
     # (`six/__init__.py`), the same shape ansible-core uses, because
     # modules also import its `six.moves` submodules
     # (`from ansible.module_utils.six.moves import ...`,
@@ -2393,20 +2345,16 @@ module Krikri
       PYTHON
 
     # In modern ansible-core the real text-conversion implementation
-    # moved from `the Ansible module` to
-    # `the Ansible module` - `_text` remains
+    # moved from `ansible.module_utils._text` to
+    # `ansible.module_utils.common.text.converters` - `_text` remains
     # only as a deprecated re-export shim - and newer roles import the
-    # new path directly. bodsch.users' own library/multi_users.py does
-    # exactly that (`from ansible.module_utils.common.text.converters
-    # import to_native`, round 813275) and died with
-    # ModuleNotFoundError: No module named 'ansible.module_utils.common'
-    # on a target without ansible-core, while Ansible - which ships
-    # both paths - succeeded on the same task. So this file ships
-    # alongside _text.py, self-contained rather than importing from it,
-    # since role code may import either path (or both) and Ansible
-    # keeps both importable. Same to_bytes/to_text/to_native surface and
-    # the same surrogateescape mapping of the Ansible error-handler
-    # spellings as the _text shim above.
+    # new path directly (e.g. bodsch.users' own library/multi_users.py
+    # does `from ansible.module_utils.common.text.converters import
+    # to_native`). This file ships alongside _text.py, self-contained
+    # rather than importing from it, since role code may import either
+    # path (or both) and Ansible keeps both importable. Same
+    # to_bytes/to_text/to_native surface and the same surrogateescape
+    # mapping of the Ansible error-handler spellings as the _text shim.
     CONVERTERS_PY_SHIM = <<-PYTHON
       def to_bytes(value, errors='surrogate_or_strict', encoding='utf-8'):
           if isinstance(value, bytes):
@@ -2726,7 +2674,12 @@ module Krikri
         # became nil. The bigint-aware parse marks those literals instead
         # (see Krikri::BigJson), and everything downstream already
         # understands the marker.
-        if parsed = (Krikri::BigJson.parse(stdout[pos..]) rescue nil)
+        parsed = begin
+          Krikri::BigJson.parse(stdout[pos..])
+        rescue JSON::ParseException
+          nil
+        end
+        if parsed
           return parsed if parsed.as_h?
         end
         idx = pos
@@ -2771,10 +2724,9 @@ module Krikri
     # handling of the above exception, another exception occurred")
     # contributes nothing, keeping only the final traceback's message.
     def uncaught_exception_detail(stderr : String) : String?
-      marker = "Traceback (most recent call last):"
-      final_idx = stderr.rindex(marker)
+      final_idx = stderr.rindex(TRACEBACK_HEADER)
       return nil unless final_idx
-      pair = traceback_message(stderr[(final_idx + marker.size)..])
+      pair = traceback_message(stderr[(final_idx + TRACEBACK_HEADER.size)..])
       return nil unless pair
       detail, exc_class = pair
       return nil if exc_class.in?("SystemExit", "KeyboardInterrupt", "GeneratorExit")
@@ -2801,7 +2753,19 @@ module Krikri
       messages.join(": ")
     end
 
+    TRACEBACK_HEADER       = "Traceback (most recent call last):"
     DIRECT_CAUSE_SEPARATOR = "The above exception was the direct cause of the following exception:"
+
+    # Parses an exception line's "<Class>: <message>" into its message and
+    # class name; a bare class line yields "". nil when the line does not
+    # open like a Python exception.
+    private def parse_exception_line(line : String) : {String, String}?
+      match = line.match(/\A[A-Za-z_][\w.]*/) || return nil
+      rest = line[match[0].size..]
+      return nil unless rest.empty? || rest.starts_with?(": ")
+      detail = rest.empty? ? "" : rest[2..]
+      {detail, match[0]}
+    end
 
     # The cause section's message and the index of its own traceback header
     # (nil for a cause constructed inline - `raise X from ValueError("msg")`
@@ -2809,9 +2773,8 @@ module Krikri
     # nothing can chain further back). nil when no parseable cause message
     # precedes the separator.
     private def cause_message(text : String) : {String, Int32?}?
-      marker = "Traceback (most recent call last):"
-      if idx = text.rindex(marker)
-        pair = traceback_message(text[(idx + marker.size)..]) || return nil
+      if idx = text.rindex(TRACEBACK_HEADER)
+        pair = traceback_message(text[(idx + TRACEBACK_HEADER.size)..]) || return nil
         return {pair[0], idx}
       end
       lines = text.lines
@@ -2823,18 +2786,15 @@ module Krikri
       while i >= 0
         line = lines[i]
         break if line.empty? || line.starts_with?(' ') || line.starts_with?('\t') ||
-                 line.starts_with?(marker) ||
+                 line.starts_with?(TRACEBACK_HEADER) ||
                  line.starts_with?("During handling of the above exception")
         msg_lines << line
         i -= 1
       end
       return nil if msg_lines.empty?
       msg_lines.reverse!
-      first = msg_lines.first
-      match = first.match(/\A[A-Za-z_][\w.]*/) || return nil
-      rest = first[match[0].size..]
-      return nil unless rest.empty? || rest.starts_with?(": ")
-      detail = rest.empty? ? "" : rest[2..]
+      pair = parse_exception_line(msg_lines.first) || return nil
+      detail = pair[0]
       unless msg_lines.size == 1
         detail = "#{detail}\n#{msg_lines[1..].join("\n")}"
       end
@@ -2850,24 +2810,20 @@ module Krikri
       msg_lines = [] of String
       section.each_line do |line|
         next if line.empty? || line.starts_with?(' ') || line.starts_with?('\t')
-        break if line.starts_with?("Traceback (most recent call last):") ||
+        break if line.starts_with?(TRACEBACK_HEADER) ||
                  line.starts_with?("During handling of the above exception") ||
                  line.starts_with?(DIRECT_CAUSE_SEPARATOR)
         msg_lines << line
       end
       first = msg_lines.first?
       return nil unless first
-      # An exception line starts with the class name (possibly dotted);
-      # anything else means this isn't a parseable Python traceback.
-      match = first.match(/\A[A-Za-z_][\w.]*/)
-      return nil unless match
-      rest = first[match[0].size..]
-      return nil unless rest.empty? || rest.starts_with?(": ")
-      detail = rest.empty? ? "" : rest[2..]
+      pair = parse_exception_line(first) || return nil
+      detail = pair[0]
+      exc_class = pair[1]
       if extra = msg_lines[1..]?
         detail = "#{detail}\n#{extra.join("\n")}" unless extra.empty?
       end
-      {detail, match[0]}
+      {detail, exc_class}
     end
   end
 end
