@@ -250,6 +250,13 @@ describe Krikri::HandlerRunner do
     Krikri::HandlerRunner.name_matches_notification?(role_handler, "restart svc", "wrong : restart svc").must_equal(false)
     Krikri::HandlerRunner.name_matches_notification?(role_handler, "restart svc", "ns.col.myrole : restart svc").must_equal(false)
 
+    collection_handler = make_handler("restart svc")
+    collection_handler.role_name = "ns.col.myrole"
+    collection_handler.ansible_collection_name = "ns.col"
+    Krikri::HandlerRunner.name_matches_notification?(collection_handler, "restart svc", "ns.col.myrole : restart svc").must_equal(true)
+    Krikri::HandlerRunner.name_matches_notification?(collection_handler, "restart svc", "myrole : restart svc").must_equal(true)
+    Krikri::HandlerRunner.name_matches_notification?(collection_handler, "restart svc", "col.myrole : restart svc").must_equal(false)
+
     literal = make_handler("myrole : restart svc")
     Krikri::HandlerRunner.name_matches_notification?(literal, "myrole : restart svc", "myrole : restart svc").must_equal(true)
     Krikri::HandlerRunner.name_matches_notification?(literal, "myrole : restart svc", "restart svc").must_equal(false)

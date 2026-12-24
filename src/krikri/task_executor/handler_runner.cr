@@ -586,8 +586,14 @@ module Krikri
     # literally named "role : name").
     def self.name_matches_notification?(handler : Task, rendered_name : String, notification : String) : Bool
       return true if notification == rendered_name
-      role_name = handler.role_name
-      !role_name.nil? && notification == "#{role_name} : #{rendered_name}"
+      return false unless role_name = handler.role_name
+      return true if notification == "#{role_name} : #{rendered_name}"
+
+      # A collection role answers to its short name too:
+      # get_name(include_role_fqcn=False) drops the collection.
+      collection = handler.ansible_collection_name
+      return false unless collection && role_name.starts_with?("#{collection}.")
+      notification == "#{role_name[(collection.size + 1)..]} : #{rendered_name}"
     end
 
     private def name_matches_notification?(handler : Task, rendered_name : String, notification : String) : Bool

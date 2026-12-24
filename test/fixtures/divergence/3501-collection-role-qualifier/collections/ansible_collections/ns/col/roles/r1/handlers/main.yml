@@ -1,0 +1,3 @@
+- name: restart svc
+  ansible.builtin.debug:
+    msg: ran

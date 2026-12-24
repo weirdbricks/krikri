@@ -1,0 +1,10 @@
+- name: notify by the role's short name
+  ansible.builtin.command: "true"
+  notify: "r1 : restart svc"
+
+- name: flush the first notification
+  ansible.builtin.meta: flush_handlers
+
+- name: notify by the role's full collection name
+  ansible.builtin.command: "true"
+  notify: "ns.col.r1 : restart svc"
