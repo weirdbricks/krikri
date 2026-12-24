@@ -1403,6 +1403,43 @@ describe Krikri::PythonModuleRunner do
     parsed["roundtrip"].as_s.must_equal("café")
   end
 
+  it "shim records AnsibleModule.deprecate as a structured deprecation, not a warning (issue #3333)" do
+    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    # Real 2.21.6 AnsibleModule.deprecate(msg, version=..., help_text=...)
+    # records a structured deprecation (surfaced as a `deprecations`
+    # entry plus the engine-internal console text), never a
+    # `DEPRECATED: ` warnings string. Live-verified against 2.21.6's
+    # raw fail_json/exit_json dumps.
+    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
+    Dir.mkdir_p(work_dir)
+    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
+    module_path = File.join(work_dir, "deprecate_spec.py")
+    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
+                            "module = AnsibleModule(argument_spec={})\n" \
+                            "module.deprecate('widget is old', version='2.30', help_text='Use widget2.')\n" \
+                            "module.exit_json(changed=False, stdout='out', stderr='')\n")
+    stdout_io = IO::Memory.new
+    err = IO::Memory.new
+    status = Process.run("/usr/bin/python3", [module_path],
+      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
+      output: stdout_io, error: err)
+    FileUtils.rm_r(work_dir)
+    status.success?.must_equal(true)
+    err.to_s.must_equal("")
+    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    parsed.as_h.has_key?("warnings").must_equal(false)
+    parsed["deprecations"].as_a.must_equal([
+      JSON.parse({
+        "msg"             => "widget is old",
+        "collection_name" => "ansible.legacy",
+        "version"         => "2.30",
+      }.to_json),
+    ])
+    parsed["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
+      "widget is old. This feature will be removed from module 'deprecate_spec' in collection 'ansible.legacy' version 2.30. Use widget2.",
+    ])
+  end
+
   it "shim deprecates the ansible.module_utils._text imports like ansible-core 2.21" do
     skip("python3 not available") unless File.exists?("/usr/bin/python3")
     # ansible-core 2.21 answers each name imported from the `_text` shim
@@ -1443,13 +1480,11 @@ describe Krikri::PythonModuleRunner do
         "msg"             => "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated.",
         "collection_name" => "ansible.builtin",
         "version"         => "2.24",
-        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
       }.to_json),
       JSON.parse({
         "msg"             => "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
         "collection_name" => "ansible.builtin",
         "version"         => "2.24",
-        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
       }.to_json),
     ])
     # Real prints these on the controller, not from the module's own stderr.
@@ -1493,7 +1528,6 @@ describe Krikri::PythonModuleRunner do
         "msg"             => "The `ansible.module_utils.common._collections_compat` module is deprecated.",
         "collection_name" => "ansible.builtin",
         "version"         => "2.24",
-        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
       }.to_json),
     ])
   end

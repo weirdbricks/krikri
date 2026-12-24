@@ -8,30 +8,30 @@ require "./version"
 require "./plugin_helpers/python_lib_gate"
 require "./plugin_helpers/internal_params"
 
-# Runner for role-private custom modules - a role's own `library/*.py`,
-# outside the plugin set this engine ships as native binaries.
-# Ansible executes these as ordinary Python on the target; the previous
-# scope cut skipped them with a parse-time "uses unimplemented plugin"
-# warning (exit 4 via reachable_unavailable_modules since 0.9.558),
-# which diverged on every role leaning on its own library/ - seen
-# repeatedly benchmarking linux-system-roles (sr_fingerprint,
-# timesync_provider, kernel_settings_get_config, blivet).
-#
-# The runner delegates to the TARGET's own python3, the same way
-# Ansible does - no Python is embedded or reimplemented here. The
-# module source is uploaded and executed through the same plugin-binary
-# transport everything else uses (see plugins/py_module.cr), so local
-# and SSH connections both work without any new plumbing.
-#
-# Deliberately scoped to role-private `library/` directories and the
-# playbook-adjacent `library/` (Ansible's two most common search
-# roots); third-party COLLECTION modules (bodsch.*, community.*) are
-# still the unchanged scope cut - those live inside installed
-# collections on the comparison side, not in the playbook tree this
-# runner can see.
+# Runner for `library/*.py` modules: a role's own `library/`, the
+# playbook-adjacent `library/`, a module file a playbook-adjacent
+# collection tree ships, and the unported-family import gates below.
+# Ansible executes these as ordinary Python on the target; this runner
+# delegates to the target's own python3 (no Python is embedded or
+# reimplemented here) and ships the source - plus what its
+# ansible.module_utils / collection module_utils imports need - through
+# the same plugin-binary transport everything else uses (see
+# plugins/py_module.cr), so local and SSH connections both work.
 module Krikri
   module PythonModuleRunner
     extend self
+
+    # Extensions Ansible's legacy module finder never matches a
+    # module name against (ansible-core's MODULE_IGNORE_EXTS) - a
+    # DOCUMENTATION stub beside a script of the same name must never
+    # win over the script.
+    MODULE_IGNORE_EXTS = %w[.pyc .pyo .swp .bak ~ .rpm .md .txt .rst .yaml .yml .ini]
+
+    # The plugin-config keys older module-arg builders also stripped; the
+    # rest of the engine-internal namespace lives in InternalParams.
+    private def internal_param_key?(key : String) : Bool
+      key.in?("check_mode", "diff_mode") || PluginHelpers::InternalParams.engine_key?(key)
+    end
 
     # Short module name for the FQCN spellings a task can write
     # (`sr_fingerprint`, `linux_system_roles.sr_fingerprint`, ...).
@@ -49,40 +49,17 @@ module Krikri
     end
 
     # Finds a role-private module source for *module_name*, or nil.
-    # Search roots mirror Ansible's two most-used locations: the
-    # current role's own `library/` and the playbook-adjacent
-    # `library/`. First match wins (Ansible's own nearest-first
-    # order).
+    # Search order, first match wins (Ansible's own nearest-first
+    # order): the current role's own `library/`, then the `library/`
+    # dir of every role loaded so far (ansible adds a role's library/
+    # to the module path at Role.load and keeps it for the rest of the
+    # run), then the playbook-adjacent `library/`, then the configured
+    # module path (ansible.cfg `[defaults] library` / ANSIBLE_LIBRARY,
+    # issue #1478).
     #
     # Takes the role's ROOT directory directly (`task.role_path`, always
-    # set - see role_loader.cr's `task.role_path = role_dir`), not
-    # `role_files_dir` (only set when the role actually ships a `files/`
-    # subdirectory - `existing_dir` returns nil otherwise). A role with
-    # no `files/` dir at all (linux-system-roles.storage/.logging/
-    # .timesync, none of them ship one) could never resolve its own
-    # `library/*.py` modules through the old files/-derived path, so
-    # `sr_fingerprint`/`blivet`/`timesync_provider` fell straight back
-    # to "unavailable modules" - the exact scope cut 0.9.819 was
-    # supposed to have already closed for role-private modules. Found
-    # re-testing linux-system-roles.storage/logging/timesync.
-    # Extensions Ansible's legacy module finder never matches a
-    # module name against (ansible-core's MODULE_IGNORE_EXTS). A role
-    # shipping a DOCUMENTATION stub next to its script -
-    # linux-system-roles.timesync's library/timesync_provider.yml beside
-    # timesync_provider.sh - must resolve to the script, never the stub.
-    MODULE_IGNORE_EXTS = %w[.pyc .pyo .swp .bak ~ .rpm .md .txt .rst .yaml .yml .ini]
-
-    # The plugin-config keys older module-arg builders also stripped; the
-    # rest of the engine-internal namespace lives in InternalParams.
-    private def internal_param_key?(key : String) : Bool
-      key.in?("check_mode", "diff_mode") || PluginHelpers::InternalParams.engine_key?(key)
-    end
-
-    # Between the role's own library/ and the playbook's sit the
-    # library/ dirs of every role loaded so far: ansible adds a role's
-    # library/ to the module path at Role.load and keeps it for the rest
-    # of the run, so a role pulled in through include_role: still sees
-    # its ancestors' custom modules.
+    # set - see role_loader.cr), not `role_files_dir` (only set when the
+    # role actually ships a `files/` subdirectory).
     def find_source(module_name : String, role_path : String?, playbook_dir : String?) : String?
       short = short_name(module_name)
       return nil if short.empty?
@@ -110,11 +87,7 @@ module Krikri
         # every file in the search dir by its basename-minus-extension,
         # excluding only MODULE_IGNORE_EXTS (ansible-core loader.py
         # _find_plugin) - so library/timesync_provider.sh IS the
-        # timesync_provider module. Round 970350: ansible-playbook
-        # ran linux-system-roles.timesync's shell module fine while this
-        # engine - matching only .py or extensionless - found no source
-        # and skipped the task ("Determine current NTP provider": ok on
-        # the real side, skipped here, cold and warm).
+        # timesync_provider module.
         Dir.glob(File.join(root, "#{short}.*")).sort.each do |other|
           next if MODULE_IGNORE_EXTS.any? { |ext| other.ends_with?(ext) }
           return other
@@ -177,22 +150,16 @@ module Krikri
     end
 
     # A role (or the playbook tree) shipping its OWN custom module_utils
-    # packages - e.g. linux-system-roles.storage's the Ansible module
-    # beside its library/blivet.py, which does `from
-    # ansible.module_utils.storage_lsr.argument_validator import
-    # validate_parameters`. Ansible's AnsiballZ wrapper bundles the
-    # role's own module_utils tree into the zipapp alongside the module
-    # source so the import resolves; this runner previously uploaded only
-    # the ONE module source file, so the import died with a plain Python
-    # ModuleNotFoundError. The convention mirrors find_source's own two
-    # search roots: `<role_root>/module_utils/` (sibling of the role's
-    # `library/`) and the playbook-adjacent `module_utils/`, nearest-first
-    # - a relative path found under an earlier root shadows the same
-    # relative path under a later one. Collections are NOT part of this
-    # surface: a collection module importing its own utils uses the
+    # packages - e.g. linux-system-roles.storage's beside its
+    # library/blivet.py. Ansible's AnsiballZ wrapper bundles the role's
+    # own module_utils tree into the zipapp alongside the module source
+    # so the import resolves. Roots mirror find_source's: nearest-first
+    # (`<role_root>/module_utils/`, then playbook-adjacent); a relative
+    # path found under an earlier root shadows the same path under a
+    # later one. Collections are NOT part of this surface: a collection
+    # module importing its own utils uses the
     # `ansible_collections.<ns>.<coll>.plugins.module_utils.*` namespace
-    # (not `ansible.module_utils.*`), and third-party collection modules
-    # remain the unchanged scope cut above.
+    # (resolve_collection_module_utils below).
     #
     # Returns RELATIVE path (under module_utils/) -> absolute source path,
     # empty when neither root exists (the common case - zero overhead, the
@@ -237,16 +204,9 @@ module Krikri
     # Collection module_utils a module's `ansible_collections.*` imports
     # need ON THE TARGET. Real ansible's AnsiballZ wrapper never requires
     # the collection to be installed where the module runs: its
-    # recursive_finder follows every
-    # `ansible_collections.<ns>.<coll>.plugins.module_utils.*` import -
-    # adding each module_utils file and the relative imports inside them -
-    # into the zipapp it ships, so a custom module built on amazon.aws'
-    # AnsibleAWSModule runs on a host with no collections installed at
-    # all. This runner used to rely on PYTHONPATH pointing at the
-    # CONTROLLER's install (see collection_import_roots), which is fine
-    # for ansible_connection=local but fails over SSH: the target has no
-    # such roots, so the import died with "No module named
-    # 'ansible_collections'" (issue #1476).
+    # recursive_finder follows every import into the zipapp it ships, so
+    # a custom module built on amazon.aws' AnsibleAWSModule runs on a
+    # host with no collections installed at all (issue #1476).
     #
     # Returns target-relative path (already under the module's work dir)
     # -> absolute controller source path. Empty when the module imports no
@@ -283,10 +243,7 @@ module Krikri
     # anything: "Could not find imported module support code for
     # <module>. Looked for ([...])" (module_common.py's
     # _find_module_utils). That build-time failure is the whole point of
-    # the `missing` half: this runner used to stage what it found and
-    # let the target's python raise ModuleNotFoundError instead, so a
-    # role library module built on a community collection printed a
-    # different message entirely (issue #2172).
+    # the `missing` half (issue #2172).
     #
     # A collection whose own meta/runtime.yml moves a module_utils
     # elsewhere (community.general's `docker.common:
@@ -376,8 +333,8 @@ module Krikri
             # The target is installed, so ansible's sys.modules shim makes
             # the import work. That shim is controller-generated payload
             # this runner does not stage yet, so no file travels here -
-            # but the import is NOT the unstaged-module_utils failure the
-            # message below reports.
+            # but the import is NOT unresolved, so it must not fail the
+            # build below.
             target_dir = module_utils_dir.call(target.join('.'))
             resolved = !(target_dir && collection_module_file(target_dir, target[5..])).nil?
             break
@@ -531,25 +488,14 @@ module Krikri
     # `ansible_collections.*` import resolves the way real ansible's
     # module payload provides it. Real ansible never needs the
     # collections importable on the target: its AnsiballZ wrapper
-    # bundles every ansible.module_utils.* AND
-    # ansible_collections.<ns>.<coll>.plugins.module_utils.* import INTO
-    # the zipapp it ships (ansible-core remaps collection module_utils
-    # into the payload), so a module doing `from
+    # bundles every ansible_collections import INTO the zipapp it ships,
+    # so a module doing `from
     # ansible_collections.amazon.aws.plugins.module_utils.retries
     # import AWSRetry` runs on a python that cannot import the
     # collection at all. This runner executes the raw script with the
-    # target's python instead, so when that python is not the one the
-    # collections were installed into (Homebrew's isolated Cellar
-    # interpreter, issue #692; an ansible-galaxy user install under
-    # ~/.ansible/collections, which no python has on sys.path) the
-    # import died with ModuleNotFoundError where ansible-playbook ran
-    # the module fine. This is PLUGIN EXECUTION, not reference data: the
-    # roots are where an EXECUTED python module's own
-    # `ansible_collections...` / `ansible.module_utils` imports can be
-    # resolved from this controller (ANSIBLE_COLLECTIONS_PATH, the default
-    # install locations, the python package dirs - CollectionIndex.roots),
-    # never a source of krikri's own name-resolution or deprecation
-    # answers. A root may name either a collections
+    # target's python instead, so the controller's collection roots
+    # (CollectionIndex.roots) must ride the PYTHONPATH for local runs
+    # (issue #692). A root may name either a collections
     # ROOT (a directory CONTAINING an ansible_collections/ tree) or a
     # path pointing directly AT an ansible_collections dir - Python
     # needs the PARENT of ansible_collections on sys.path either way.
@@ -570,15 +516,10 @@ module Krikri
 
     # The legacy module-boilerplate marker: a module leaving
     # `#<<INCLUDE_ANSIBLE_MODULE_COMMON>>` in its source expects the
-    # controller to splice the module_utils bundle in at that spot.
-    # Real ansible-core's modularizer (executor/module_common.py
-    # _find_module_utils) replaces the marker with
+    # controller to splice the module_utils bundle in at that spot;
+    # ansible-core's modularizer replaces it with
     # `from ansible.module_utils.basic import *` and then classifies
-    # the module as NEW-style - so kunik.deploy-metadata's
-    # library/deployment_facts (which calls AnsibleModule(argument_spec
-    # = dict()) without ever importing it) ran fine under
-    # ansible-playbook while this engine - shipping the raw source -
-    # died with "name 'AnsibleModule' is not defined" (issue #543).
+    # the module as NEW-style (issue #543).
     MODULE_COMMON_MARKER = "#<<INCLUDE_ANSIBLE_MODULE_COMMON>>"
 
     # Ansible's own new-style detection (module_common.py
@@ -592,14 +533,10 @@ module Krikri
     # NEW_STYLE_PYTHON_MODULE_RE in the same file ALSO counts a
     # collection module_utils import (`from|import
     # ansible_collections.<ns>.<coll>.plugins.module_utils...`) as
-    # new-style - such a module (a custom `library/` module built on
-    # amazon.aws' AnsibleAWSModule, which wraps AnsibleModule) gets its
-    # args on stdin JSON like any module_utils importer, because ansible
-    # bundles the collection's module_utils into the AnsiballZ payload.
-    # Missing this form classified the module old-style, and the shim
-    # AnsibleModule (argv is never read) then saw no args at all:
-    # "missing required arguments: tags" for a dict arg the task passed
-    # (issue #955).
+    # new-style - such a module (built on amazon.aws' AnsibleAWSModule,
+    # which wraps AnsibleModule) gets its args on stdin JSON like any
+    # module_utils importer. Classifying it old-style starved the shim
+    # AnsibleModule of its args (issue #955).
     COLLECTION_MODULE_UTILS_IMPORT =
       /\b(?:from|import)\s+ansible_collections\.[^.\s]+\.[^.\s]+\.plugins\.module_utils\b/
 
@@ -632,23 +569,18 @@ module Krikri
     GATE_LIBS_PRESENT = "_krikri_gate_libs_present"
 
     # The synthesized gate module for an unported `k8s` reference
-    # (kubernetes.core.k8s and its renames - real roles overwhelmingly write
-    # the bare short name). The module family imports the `kubernetes`
-    # client library at MODULE level, so on a target without it real
-    # ansible fails the task with basic.py's missing_required_lib text
-    # before the module ever looks at its arguments or a cluster - a
-    # failure that has nothing to do with the cluster it would talk to
-    # afterwards. Running this gate on the TARGET (through the same
-    # py_module transport a role-private library/ module takes) reproduces
-    # that failure with the target's OWN hostname and interpreter - the two
-    # values the message embeds - instead of the unavailable-module skip
-    # (thoth-station.external_janusgraph_service, issue #1155). Its imports
-    # of the deprecated ansible.module_utils._text helpers are the
-    # collection's own, so the shim's per-name __getattr__ deprecations
-    # (issue #1000) reproduce the run's [DEPRECATION WARNING] lines. When
-    # the library IS importable the gate reports a sentinel instead: the
-    # module would then go on to talk to a cluster, which this engine does
-    # not implement, so the caller falls back to the designed
+    # (kubernetes.core.k8s and its renames). The module family imports the
+    # `kubernetes` client library at MODULE level, so on a target without
+    # it real ansible fails the task with basic.py's missing_required_lib
+    # text before the module ever looks at its arguments or a cluster.
+    # Running this gate on the TARGET (through the same py_module
+    # transport a role-private library/ module takes) reproduces that
+    # failure with the target's OWN hostname and interpreter (issue
+    # #1155). Its imports of the deprecated _text helpers are the
+    # collection's own, so the run's [DEPRECATION WARNING] lines reproduce
+    # too. When the library IS importable the gate reports the sentinel:
+    # the module would then go on to talk to a cluster, which this engine
+    # does not implement, so the caller falls back to the
     # unavailable-module skip.
     def self.k8s_import_gate_source : String
       <<-PYTHON
@@ -681,20 +613,14 @@ module Krikri
     end
 
     # The same gate for `community.libvirt.virt`. The module imports
-    # `libvirt` (then `lxml`) at MODULE level and fails the task with its
-    # own "<library> module is not importable" text before it touches a
+    # `libvirt` (then `lxml`) at MODULE level and fails with its own
+    # "<library> module is not importable" text before it touches a
     # domain, under --check too because it declares
-    # supports_check_mode=True (siavashoutadi.virt_guest, issue #1742:
-    # real failed its define task with that message and halted the play,
-    # this engine skipped it as an unported module, ran on to skip the
-    # next virt task and exited 4 where real exited 2). The checks run in
-    # virt.py's own order (libvirt before lxml, each with its own text),
-    # and the deprecated `to_native` import that closes the module's
-    # import block is reproduced so the run prints real's
-    # [DEPRECATION WARNING] line. When both libraries import, the module
-    # would go on to talk to a libvirt daemon this engine does not
-    # implement, so the caller falls back to the designed
-    # unavailable-module skip.
+    # supports_check_mode=True (issue #1742). The checks run in virt.py's
+    # own order (libvirt before lxml), and the deprecated `to_native`
+    # import that closes the module's import block is reproduced so the
+    # run prints real's [DEPRECATION WARNING] line. When both libraries
+    # import, the caller falls back to the unavailable-module skip.
     def self.libvirt_import_gate_source : String
       <<-PYTHON
         #!/usr/bin/python3
@@ -735,21 +661,14 @@ module Krikri
         PYTHON
     end
 
-    # The gate for the openstack.cloud family, which ansible-core's builtin
-    # runtime reaches from the legacy bare `os_*` spellings roles still write
-    # (`os_keypair:`, `os_server:`, ...). Every module in the collection
-    # builds on the collection's OpenStackModule (config.py on a plain
-    # AnsibleModule), whose __init__ asks the module_utils for the sdk and
-    # fails the task with this same text when `openstack` does not import -
-    # before any OpenStack work, so the failure decides the task even on a
-    # role that only wanted a keypair. krikri ports none of those modules, so
-    # the task took the unavailable-module skip and the run went on to
-    # `skipping:` the rest of the block and exit 4 where real failed the task
-    # and halted the host with 2 (opentelekomcloud.keypair, issue #2401).
-    #
-    # Only the sdk's import is reproduced: the collection's own argument
-    # validation, its sdk-version floor and the OpenStack API work behind
-    # them are the module's, and this engine has no spec for them.
+    # The gate for the openstack.cloud family, which ansible-core's
+    # builtin runtime reaches from the legacy bare `os_*` spellings.
+    # Every module in the collection builds on the collection's
+    # OpenStackModule, whose __init__ fails the task when `openstack`
+    # does not import - before any OpenStack work (issue #2401). Only
+    # the sdk's import is reproduced: the collection's own argument
+    # validation, its sdk-version floor and the OpenStack API work
+    # behind them are the module's, and this engine has no spec for them.
     def self.openstack_cloud_import_gate_source : String
       <<-PYTHON
         #!/usr/bin/python3
@@ -776,9 +695,8 @@ module Krikri
         PYTHON
     end
 
-    # The spellings of `kubernetes.core.k8s` an unported task can carry: the
-    # bare short name real roles overwhelmingly write, plus the collection's
-    # own and pre-rename FQCNs.
+    # The spellings of `kubernetes.core.k8s` an unported task can carry:
+    # the bare short name and the collection's own and pre-rename FQCNs.
     K8S_IMPORT_GATE_MODULES = Set{"k8s", "kubernetes.core.k8s", "community.kubernetes.k8s"}
 
     # The same for `community.libvirt.virt`. Only `virt` is listed:
@@ -889,12 +807,7 @@ module Krikri
     # "module (name) is missing interpreter line" as a controller-side
     # AnsibleError (failed task, nothing executed on the target).
     # New-style modules are exempt in practice - the AnsiballZ wrapper
-    # embeds its own shebang. This engine runs the raw script with the
-    # target's python3 instead of honoring the file's own line, so
-    # without this guard a shebangless old-style module - which
-    # ansible-playbook FAILS - silently succeeded (found by the
-    # py_module podman-diff edge cases: only the new-style fixture
-    # survived the real side without a shebang).
+    # embeds its own shebang.
     def missing_interpreter_line?(source : String, new_style : Bool) : Bool
       !new_style && !source.lines.first?.try(&.starts_with?("#!"))
     end
@@ -914,16 +827,14 @@ module Krikri
       # = display.verbosity"), and real basic.py promotes it into the
       # self._verbosity attribute (PASS_VARS 'verbosity', default 0) -
       # a custom module reads the play's -v level back as
-      # module._verbosity (issue #1108), so it must be the REAL level,
-      # never the hardcoded 0 this used to ship.
+      # module._verbosity (issue #1108).
       args["_ansible_verbosity"] = JSON::Any.new(verbosity.to_i64)
       # Ansible's action base adds the invoked module's short name to the
       # args (plugins/action/__init__.py: "module_args['_ansible_module_name']
       # = module_name"), and real basic.py promotes it into self._name
       # (PASS_VARS 'module_name') - the name its own messages, including
       # the "remote module (name) does not support check mode" skip,
-      # carry. Without it, a target WITH ansible-core reported the literal
-      # "(basic.py)" where real named the module.
+      # carry.
       args["_ansible_module_name"] = JSON::Any.new(module_name)
       params.each do |key, value|
         next if internal_param_key?(key)
@@ -1008,7 +919,7 @@ module Krikri
         # whole parse raising and the whole arg degrading to a string.
         parsed = begin
           Krikri::BigJson.parse(stripped)
-        rescue
+        rescue JSON::ParseException
           nil
         end
         return parsed if parsed
@@ -1036,23 +947,10 @@ module Krikri
     # The `ansible/module_utils` bundle a new-style module's
     # `from ansible.module_utils.basic import AnsibleModule` import needs.
     # Ansible never relies on ansible-core being installed on the
-    # target - the AnsiballZ wrapper bundles module_utils INTO the module
-    # payload it ships - so every new-style role-private module runs on
-    # any target with a python3. This engine runs the raw module script
-    # instead, so on a target with no ansible-core installed the import
-    # died with ModuleNotFoundError and the module printed no result JSON
-    # ("MODULE FAILURE") - hard-FAILING the task where Ansible ran
-    # it successfully (found via newrelic.newrelic-infra's own
-    # "Setup agent config *NIX" task: the role ships its own
-    # library/merge_yaml.py, which took the py_module path and failed on
-    # every fresh target while ansible-playbook succeeded). The shim
-    # covers what corpus role-private modules actually use - params
-    # parsing/validation against argument_spec (with type coercion,
-    # defaults, aliases, required), check_mode, exit_json/fail_json,
-    # warn/run_command, log, get_bin_path - plus the
-    # ansible/module_utils/_text helpers modules import directly; not
-    # the whole real basic.py surface; anything beyond that fails
-    # exactly as before this shim existed.
+    # target - its AnsiballZ wrapper bundles module_utils INTO the
+    # payload it ships. This engine runs the raw module script instead,
+    # so write_module_utils_bundle stages this shim (plus the other
+    # module_utils shims below) next to it in the work dir.
     BASIC_PY_SHIM = <<-PYTHON
       import ast
       import collections.abc
@@ -1065,16 +963,11 @@ module Krikri
       import tempfile
 
 
-      # Real basic.py ships this import-gate helper beside AnsibleModule,
-      # and role-private modules import both names in one line
-      # (linux-system-roles.selinux's library/selinux_modules_facts.py on
-      # a target without python3-libsemanage, issue #557): without it
-      # here the import itself raised ImportError, the module printed no
-      # result JSON and the task died as MODULE FAILURE where real's
-      # bundled basic.py lets the module fail through fail_json. Verbatim
-      # from ansible-core 2.19's basic.py so the composed text - library,
-      # hostname, interpreter path, fixed advice - matches the [ERROR]
-      # block real prints for the same failure.
+      # Real basic.py ships this helper beside AnsibleModule, and
+      # role-private modules import both names in one line
+      # (linux-system-roles.selinux's library/selinux_modules_facts.py,
+      # issue #557). Verbatim from ansible-core 2.19's basic.py so the
+      # composed text matches real's [ERROR] block.
       def missing_required_lib(library, reason=None, url=None):
           hostname = platform.node()
           msg = "Failed to import the required Python library (%s) on %s's Python %s." % (library, hostname, sys.executable)
@@ -1237,31 +1130,22 @@ module Krikri
               # instead of the pre-2.21 always-inject.
               self._inject_invocation = bool(raw_args.pop('_ansible_inject_invocation', False))
               # Real basic.py's PASS_VARS always exposes `_diff` (from
-              # `_ansible_diff`, default False) on the instance, and
-              # amazon.aws' AnsibleAWSModule copies `self._module._diff`
-              # right after constructing its AnsibleModule - without the
-              # attribute a collection-backed custom module died with
-              # "'AnsibleModule' object has no attribute '_diff'" before
-              # it ever looked at its params (issue #955).
+              # `_ansible_diff`, default False) on the instance, for
+              # wrappers like amazon.aws' AnsibleAWSModule that copy it
+              # (issue #955).
               self._diff = bool(raw_args.pop('_ansible_diff', False))
               # Real basic.py's PASS_VARS always exposes `_verbosity`
               # (from `_ansible_verbosity`, default 0) on the instance -
-              # assigned raw, 'verbosity' is not in PASS_BOOLS - and
-              # modules read the play's -v level back as
-              # module._verbosity. Without the attribute a custom module
-              # reading it died with "'AnsibleModule' object has no
-              # attribute '_verbosity'" (issue #1108).
+              # assigned raw, 'verbosity' is not in PASS_BOOLS (issue
+              # #1108).
               self._verbosity = raw_args.pop('_ansible_verbosity', 0)
               self._apply_argument_spec(raw_args)
               # Real basic.py closes __init__ with this same gate
               # (basic.py: "if self.check_mode and not
               # self.supports_check_mode: self.exit_json(skipped=True, ...)"),
               # placed AFTER argument validation: a module that never
-              # declared supports_check_mode must never reach its own body
-              # under --check - a check-mode run must not make real
-              # changes, and this shim previously let the body run
-              # (issue #693: the module's side effects happened during a
-              # dry run).
+              # declared supports_check_mode must never reach its own
+              # body under --check (issue #693).
               if self.check_mode and not self.supports_check_mode:
                   self.exit_json(skipped=True, msg='remote module (%s) does not support check mode' % self._name)
 
@@ -1359,10 +1243,6 @@ module Krikri
               # - a real int included, which is exactly what a wide-int
               # param arrives as after the args' bigint marker unquoting -
               # is to_native()'d into its str(). Returning the value
-              # unchanged instead left a str-typed param holding the int
-              # the caller sent, diverging from real's coerced echo
-              # (issue #915: this shim now serves targets that used to
-              # reach their own real basic.py, where the coercion ran).
               # 'raw' deliberately falls through to the unchanged value -
               # real's raw type never converts.
               if kind == 'str':
@@ -1532,18 +1412,39 @@ module Krikri
           def warn(self, message):
               self._warnings.append(str(message))
 
-          def deprecate(self, message, **kwargs):
-              self._warnings.append('DEPRECATED: %s' % message)
+          def deprecate(self, msg, version=None, date=None, collection_name=None, *, deprecator=None, help_text=None, obj=None):
+              # Real AnsibleModule.deprecate records a structured
+              # deprecation (the global warnings accumulator), never a
+              # `DEPRECATED: ` entry in warnings. Route through the
+              # common.warnings shim; if that import is unavailable (a
+              # bare basic.py without the rest of the bundle), record
+              # nothing rather than fabricate a warning.
+              try:
+                  from ansible.module_utils.common.warnings import deprecate as _global_deprecate
+                  if deprecator is None and collection_name is None:
+                      # Real get_best_deprecator resolves the calling
+                      # module from its path (AnsibleModule.deprecate):
+                      # a bare library/role module is ansible.legacy.<name>,
+                      # an FQCN module is its own name. An explicit
+                      # deprecator/collection_name passes through untouched.
+                      _mod_name = self._name or ''
+                      if _mod_name.count('.') >= 2:
+                          deprecator = {'resolved_name': _mod_name, 'type': 'module'}
+                      elif _mod_name:
+                          deprecator = {'resolved_name': 'ansible.legacy.' + _mod_name.split('.')[-1], 'type': 'module'}
+                      else:
+                          deprecator = {'resolved_name': None, 'type': None}
+                  _global_deprecate(msg, version=version, date=date,
+                                    collection_name=collection_name,
+                                    deprecator=deprecator, help_text=help_text)
+              except Exception:
+                  pass
 
           # Real basic.py logs to the systemd journal (when the target has
           # python-systemd) or syslog with the ident
           # 'ansible-<module_name>' at LOG_INFO; where neither is reachable
-          # (containers, sandboxed exec contexts) python's syslog module
-          # itself silently no-ops. Real basic.py only raises when *msg*
-          # isn't a string; the actual syslog write never fails the module
-          # - so here a swallowed exception is the documented worst case,
-          # never an AttributeError like before (sr_fingerprint via
-          # linux-system-roles.firewall/.kdump).
+          # python's syslog module itself silently no-ops. The write never
+          # fails the module, so a swallowed exception is the worst case.
           def log(self, msg, log_args=None):
               if isinstance(msg, bytes):
                   msg = msg.decode('utf-8', 'replace')
@@ -1569,9 +1470,7 @@ module Krikri
                   env.update({k: str(v) for k, v in environ_update.items()})
               # Real basic.py runs with ignore_invalid_cwd=True: a cwd that
               # is not an existing directory is silently dropped (effectively
-              # cwd=None) instead of killing Popen - the manageiq role calls
-              # run_command(['rails', ...], cwd='/var/www/miq/vmdb') before
-              # that checkout exists (issue #384).
+              # cwd=None) instead of killing Popen (issue #384).
               if cwd and os.path.isdir(cwd):
                   cwd = os.path.abspath(cwd)
               else:
@@ -1603,10 +1502,7 @@ module Krikri
           # (delegate to module_utils.common.process.get_bin_path):
           # absolute paths pass through, then opt_dirs, then PATH. Not
           # found + required fails via fail_json like real basic.py;
-          # not required raises ValueError for the caller to catch
-          # (systemd_units via linux-system-roles.systemd calls it
-          # with neither, and ansible-playbook still succeeds
-          # there because systemctl is found).
+          # not required raises ValueError for the caller to catch.
           def get_bin_path(self, arg, required=False, opt_dirs=None):
               paths = []
               if os.path.isabs(arg):
@@ -1624,40 +1520,46 @@ module Krikri
                   self.fail_json(msg=msg)
               raise ValueError(msg)
 
-          def exit_json(self, **kwargs):
+          def _return_formatted(self, kwargs, failed=False, msg=None):
+              # Real _return_formatted (2.21) injects `invocation` only
+              # when the action layer passed `_ansible_inject_invocation`,
+              # and pops it otherwise - before the derived *_lines and
+              # warnings keys are added, so `invocation` sits before
+              # those in the dumped dict when present. Real
+              # _return_formatted also adds the <key>_lines companions
+              # for stdout/stderr whenever those keys exist (empty list
+              # for an empty string), and appends failed/msg after the
+              # caller's kwargs.
               self._pull_global_warnings()
               self._pull_global_deprecations()
               result = dict(kwargs)
-              result.setdefault('changed', False)
-              # Real _return_formatted (2.21) injects `invocation` only when
-              # the action layer passed `_ansible_inject_invocation`, and
-              # pops it otherwise - before the derived *_lines and warnings
-              # keys are added, so `invocation` sits before those in the
-              # dumped dict when present.
               if self._inject_invocation:
                   if 'invocation' not in result:
                       result['invocation'] = {'module_args': self.params}
               else:
                   result.pop('invocation', None)
-              # Real _return_formatted adds the <key>_lines companions for
-              # stdout/stderr whenever those keys exist (empty list for an
-              # empty string) - a result carrying stdout without them
-              # diverges from real's dumped result shape.
               if 'stdout' in result:
                   result['stdout_lines'] = str(result['stdout']).splitlines()
               if 'stderr' in result:
                   result['stderr_lines'] = str(result['stderr']).splitlines()
+              if failed:
+                  result['failed'] = True
+                  result['msg'] = msg
+              else:
+                  result.setdefault('changed', False)
               if self._warnings:
                   result['warnings'] = self._warnings
               if self._deprecations:
                   result['deprecations'] = self._deprecations
                   result['_ansible_core_deprecations'] = self._deprecation_console_texts
+              return result
+
+          def exit_json(self, **kwargs):
+              result = self._return_formatted(kwargs)
               sys.stdout.write(json.dumps(result) + '\\n')
               sys.exit(0)
 
           def fail_json(self, msg='Module failed', **kwargs):
-              self._pull_global_warnings()
-              self._pull_global_deprecations()
               # Real fail_json accepts an exception kwarg (run_command's
               # Popen OSError, issue #384): ansible-core 2.19 composes the
               # task error header as "<msg>: <exception str>" from the
@@ -1667,30 +1569,12 @@ module Krikri
               # the py_module runner forwards _ansible_* keys and the
               # controller composes from it without ever dumping it.
               exception = kwargs.pop('exception', None)
-              result = dict(kwargs)
-              result['failed'] = True
-              result['msg'] = msg
-              # Same inject-or-pop gate as exit_json above (real
-              # _return_formatted runs for both exits).
-              if self._inject_invocation:
-                  if 'invocation' not in result:
-                      result['invocation'] = {'module_args': self.params}
-              else:
-                  result.pop('invocation', None)
+              result = self._return_formatted(kwargs, failed=True, msg=msg)
               # Only a real exception object builds an ErrorSummary chain in
               # real fail_json; a plain-string traceback is just hidden
               # (issue #557) and must not reach the error header.
               if isinstance(exception, BaseException):
                   result['_ansible_error_exception'] = str(exception)
-              if 'stdout' in result:
-                  result['stdout_lines'] = str(result['stdout']).splitlines()
-              if 'stderr' in result:
-                  result['stderr_lines'] = str(result['stderr']).splitlines()
-              if self._warnings:
-                  result['warnings'] = self._warnings
-              if self._deprecations:
-                  result['deprecations'] = self._deprecations
-                  result['_ansible_core_deprecations'] = self._deprecation_console_texts
               sys.stdout.write(json.dumps(result) + '\\n')
               sys.exit(1)
       PYTHON
@@ -1699,64 +1583,45 @@ module Krikri
     # ansible/module_utils package tree. The module script itself sits in
     # work_dir too, and Python puts the script's own directory first on
     # sys.path - so the shim shadows any installed ansible-core exactly
-    # when it's written, and the import resolves to it instead of dying
-    # with ModuleNotFoundError. Written for EVERY new-style python
-    # module run (see py_module.cr): shadowing the target's own
-    # ansible-core unconditionally is what real's AnsiballZ payload
-    # does (it bundles the controller's module_utils), and it keeps the
-    # invocation echo independent of which ansible-core version the
-    # target happens to carry (issue #915).
+    # when it's written. Written for EVERY new-style python module run
+    # (see py_module.cr), mirroring real's AnsiballZ payload, which
+    # bundles the controller's module_utils (issue #915).
     def self.write_module_utils_bundle(work_dir : String) : Nil
-      package_init = File.join(work_dir, "ansible", "__init__.py")
-      module_utils_init = File.join(work_dir, "ansible", "module_utils", "__init__.py")
-      basic_py = File.join(work_dir, "ansible", "module_utils", "basic.py")
-      Dir.mkdir_p(File.dirname(package_init))
-      Dir.mkdir_p(File.dirname(module_utils_init))
-      File.write(package_init, "")
-      File.write(module_utils_init, "")
-      File.write(basic_py, BASIC_PY_SHIM)
-      File.write(File.join(work_dir, "ansible", "module_utils", "distro.py"), DISTRO_PY_SHIM)
-      File.write(File.join(work_dir, "ansible", "module_utils", "_text.py"), TEXT_PY_SHIM)
-      File.write(File.join(work_dir, "ansible", "module_utils", "urls.py"), URLS_PY_SHIM)
-      common_init = File.join(work_dir, "ansible", "module_utils", "common", "__init__.py")
-      text_init = File.join(work_dir, "ansible", "module_utils", "common", "text", "__init__.py")
-      Dir.mkdir_p(File.dirname(common_init))
-      Dir.mkdir_p(File.dirname(text_init))
-      File.write(common_init, "")
-      File.write(text_init, "")
-      six_init = File.join(work_dir, "ansible", "module_utils", "six", "__init__.py")
-      Dir.mkdir_p(File.dirname(six_init))
-      File.write(six_init, SIX_PY_SHIM)
-      File.write(File.join(work_dir, "ansible", "module_utils", "common", "text", "converters.py"), CONVERTERS_PY_SHIM)
-      File.write(File.join(work_dir, "ansible", "module_utils", "common", "dict_transformations.py"), DICT_TRANSFORMATIONS_PY_SHIM)
-      File.write(File.join(work_dir, "ansible", "module_utils", "common", "warnings.py"), WARNINGS_PY_SHIM)
-      File.write(File.join(work_dir, "ansible", "module_utils", "common", "_collections_compat.py"), COLLECTIONS_COMPAT_PY_SHIM)
-      parsing_init = File.join(work_dir, "ansible", "module_utils", "parsing", "__init__.py")
-      Dir.mkdir_p(File.dirname(parsing_init))
-      File.write(parsing_init, "")
-      File.write(File.join(work_dir, "ansible", "module_utils", "parsing", "convert_bool.py"), CONVERT_BOOL_PY_SHIM)
-      File.write(File.join(work_dir, "ansible", "module_utils", "ansible_release.py"), ANSIBLE_RELEASE_PY_SHIM)
+      # Every shim file the bundle stages, relative to work_dir.
+      shims = {
+        "ansible/module_utils/basic.py"                       => BASIC_PY_SHIM,
+        "ansible/module_utils/distro.py"                      => DISTRO_PY_SHIM,
+        "ansible/module_utils/_text.py"                       => TEXT_PY_SHIM,
+        "ansible/module_utils/urls.py"                        => URLS_PY_SHIM,
+        "ansible/module_utils/six/__init__.py"                => SIX_PY_SHIM,
+        "ansible/module_utils/common/text/converters.py"      => CONVERTERS_PY_SHIM,
+        "ansible/module_utils/common/dict_transformations.py" => DICT_TRANSFORMATIONS_PY_SHIM,
+        "ansible/module_utils/common/warnings.py"             => WARNINGS_PY_SHIM,
+        "ansible/module_utils/common/_collections_compat.py"  => COLLECTIONS_COMPAT_PY_SHIM,
+        "ansible/module_utils/parsing/convert_bool.py"        => CONVERT_BOOL_PY_SHIM,
+        "ansible/module_utils/ansible_release.py"             => ANSIBLE_RELEASE_PY_SHIM,
+        "ansible/__init__.py"                                 => "",
+        "ansible/module_utils/__init__.py"                    => "",
+        "ansible/module_utils/common/__init__.py"             => "",
+        "ansible/module_utils/common/text/__init__.py"        => "",
+        "ansible/module_utils/parsing/__init__.py"            => "",
+      }
+      shims.each do |rel_path, body|
+        dest = File.join(work_dir, rel_path)
+        Dir.mkdir_p(File.dirname(dest))
+        File.write(dest, body)
+      end
     end
 
     # ansible-core vendors the python-distro project inside module_utils
     # (`ansible/module_utils/distro/`) and ships it in every module
     # payload, so role-private modules detect the target distribution
-    # without python3-distro being installed on it. This engine runs the
-    # raw module script instead, so on a target without ansible-core the
-    # `from ansible.module_utils import distro` import died with
-    # "cannot import name 'distro' from 'ansible.module_utils'" and the
-    # module printed no result JSON - hard-FAILING the task where
-    # ansible ran it successfully (found via bodsch.php: both of its own
-    # library/php_version.py and library/php_modules.py import distro and
-    # gate their package-manager search on the returned distribution id,
-    # so the role died at its very first custom-module task). The shim
-    # covers python-distro's documented surface over the same files
-    # upstream python-distro reads - /etc/os-release, then
-    # /usr/lib/os-release, then /etc/lsb-release - including the
-    # `linux_distribution(full_distribution_name=...)` compatibility
-    # tuple both bodsch modules call - the shim always wins over the
-    # target's own ansible-core now (issue #915), so this surface is
-    # what every target sees.
+    # without python3-distro installed. The shim covers python-distro's
+    # documented surface over the same files upstream reads -
+    # /etc/os-release, then /usr/lib/os-release, then /etc/lsb-release -
+    # including the `linux_distribution(full_distribution_name=...)`
+    # compatibility tuple. The shim always wins over the target's own
+    # ansible-core (issue #915).
     DISTRO_PY_SHIM = <<-PYTHON
       def _os_release():
           for path in ("/etc/os-release", "/usr/lib/os-release"):
@@ -1884,24 +1749,20 @@ module Krikri
       PYTHON
 
     # The `ansible/module_utils/_text` helpers a new-style module can
-    # import DIRECTLY alongside basic (nbde_server_tang via
-    # linux-system-roles.nbde_server does
-    # `from ansible.module_utils._text import to_native`) - without
-    # this file the import dies with ModuleNotFoundError at module top
-    # level, before AnsibleModule is ever constructed. Only the
+    # import DIRECTLY alongside basic. Only the
     # to_bytes/to_text/to_native surface modules actually import; the
     # error-handler spellings real _text.py maps (surrogate_or_strict
     # et al) become surrogateescape on py3 like the real code.
     #
     # ansible-core 2.21 serves `_text` as a shim whose module-level
-    # __getattr__ deprecates each imported name on first access, so a module
-    # importing from this path prints one [DEPRECATION WARNING] per name (and
-    # carries one `deprecations` entry per name) while ansible-playbook runs
-    # it. This file reproduces that: the implementations sit behind
-    # __getattr__, which records the same deprecation the real
-    # ansible/module_utils/_text.py does (msg + version "2.24" + help_text)
-    # and only then hands the helper out, so an unknown name still raises
-    # AttributeError like real and each name deprecates once (issue #1000).
+    # __getattr__ deprecates each imported name on first access, so a
+    # module importing from this path prints one [DEPRECATION WARNING]
+    # per name. This file reproduces that: the implementations sit
+    # behind __getattr__, which records the same deprecation the real
+    # ansible/module_utils/_text.py does (msg + version "2.24" +
+    # help_text) and only then hands the helper out, so an unknown name
+    # still raises AttributeError like real and each name deprecates
+    # once (issue #1000).
     TEXT_PY_SHIM = <<-PYTHON
       def _to_bytes(value, errors='surrogate_or_strict', encoding='utf-8'):
           if isinstance(value, bytes):
@@ -1957,13 +1818,11 @@ module Krikri
           return helper
       PYTHON
 
-    # `ansible/module_utils/common/_collections_compat` - the collections-ABC
-    # shim collection modules still import MutableSequence and friends from.
-    # Real ships it and deprecates the whole module on import; the shim bundle
-    # lacked the file entirely, so such a module died here with "No module
-    # named 'ansible.module_utils.common._collections_compat'" and its task
-    # FAILED where ansible-playbook ran it (issue #1000). The re-exports and
-    # the module-level deprecation are ansible-core 2.21's own.
+    # `ansible/module_utils/common/_collections_compat` - the
+    # collections-ABC shim collection modules still import
+    # MutableSequence and friends from. Real ships it and deprecates
+    # the whole module on import; the re-exports and the module-level
+    # deprecation are ansible-core 2.21's own (issue #1000).
     COLLECTIONS_COMPAT_PY_SHIM = <<-PYTHON
       from collections.abc import (
           MappingView,
@@ -1992,19 +1851,12 @@ module Krikri
       PYTHON
 
     # `ansible.module_utils.urls` - role-private modules fetch URLs with
-    # `open_url` (kazoo-ansible.common's own library/publicip.py does
-    # `from ansible.module_utils.urls import *` and then open_url, issue
-    # #826: on a target without ansible-core the import died with
-    # "No module named 'ansible.module_utils.urls'", hard-failing the
-    # task where ansible - whose AnsiballZ payload bundles the real
-    # urls.py - ran the same module past the import, into its own
-    # bytes-JSON failure). Only the open_url surface such modules call
-    # is covered, over python's own urllib: the real call signature and
-    # defaults (timeout=10, validate_certs=True), a .read() that returns
-    # bytes like the real response, and 'urllib2' redirect semantics
-    # that are urllib's own. Client certificates, cookies and
-    # unix-socket transports stay uncovered - no shim-covered module
-    # uses them, and a wrong guess would mask real behavior.
+    # `open_url` (issue #826). Only the open_url surface such modules
+    # call is covered, over python's own urllib: the real call signature
+    # and defaults (timeout=10, validate_certs=True), a .read() that
+    # returns bytes like the real response, and 'urllib2' redirect
+    # semantics that are urllib's own. Client certificates and
+    # unix-socket transports stay uncovered.
     URLS_PY_SHIM = <<-PYTHON
       import urllib.request as _urllib_request
       import ssl as _ssl
@@ -2029,25 +1881,13 @@ module Krikri
           return _urllib_request.urlopen(req, timeout=timeout, context=context)
       PYTHON
 
-    # `ansible.module_utils.six` - ansible-core's own vendored copy of the
-    # six compatibility library, bundled into every AnsiballZ module
-    # payload. Custom modules and collections import it directly
-    # (`from ansible.module_utils.six import string_types`, and amazon.aws'
-    # own module_utils do the same, issue #903), so it resolves under
-    # ansible-playbook on a target that has no ansible-core installed at
-    # all. This bundle is written both for an ansible-core-less target and
-    # unconditionally whenever a role ships its own module_utils tree - and
-    # in that second case it SHADOWS an installed ansible-core (the module
-    # file's own directory is sys.path[0]), which made the import fail
-    # exactly where ansible-playbook succeeded. six ships as a PACKAGE
-    # (`six/__init__.py`), the same shape ansible-core uses, because
-    # modules also import its `six.moves` submodules
-    # (`from ansible.module_utils.six.moves import ...`,
-    # `...six.moves.urllib.parse`). Python-3 targets are all this shim has
-    # to cover - the py2 branches of six 1.16 are dead code there - but
-    # the public surface (type aliases, iterator/view helpers, moves,
-    # with_metaclass/add_metaclass, ensure_*, reraise/raise_from) is
-    # complete so a module behaves exactly as it does against the real one.
+    # `ansible/module_utils/six` - ansible-core's own vendored copy of
+    # the six compatibility library, bundled into every AnsiballZ
+    # module payload (issue #903). Six ships as a PACKAGE
+    # (`six/__init__.py`), because modules also import its `six.moves`
+    # submodules. Python-3 targets are all this shim has to cover - the
+    # py2 branches of six 1.16 are dead code there - but the public
+    # surface is complete.
     SIX_PY_SHIM = <<-PYTHON
       """Vendored `six` (its Python 3 surface, six 1.16 API)."""
 
@@ -2393,20 +2233,14 @@ module Krikri
       PYTHON
 
     # In modern ansible-core the real text-conversion implementation
-    # moved from `the Ansible module` to
-    # `the Ansible module` - `_text` remains
+    # moved from `ansible.module_utils._text` to
+    # `ansible.module_utils.common.text.converters` - `_text` remains
     # only as a deprecated re-export shim - and newer roles import the
-    # new path directly. bodsch.users' own library/multi_users.py does
-    # exactly that (`from ansible.module_utils.common.text.converters
-    # import to_native`, round 813275) and died with
-    # ModuleNotFoundError: No module named 'ansible.module_utils.common'
-    # on a target without ansible-core, while Ansible - which ships
-    # both paths - succeeded on the same task. So this file ships
-    # alongside _text.py, self-contained rather than importing from it,
-    # since role code may import either path (or both) and Ansible
-    # keeps both importable. Same to_bytes/to_text/to_native surface and
-    # the same surrogateescape mapping of the Ansible error-handler
-    # spellings as the _text shim above.
+    # new path directly. This file ships alongside _text.py,
+    # self-contained rather than importing from it, since role code
+    # may import either path (or both). Same to_bytes/to_text/to_native
+    # surface and the same surrogateescape mapping of the Ansible
+    # error-handler spellings as the _text shim above.
     CONVERTERS_PY_SHIM = <<-PYTHON
       def to_bytes(value, errors='surrogate_or_strict', encoding='utf-8'):
           if isinstance(value, bytes):
@@ -2440,18 +2274,11 @@ module Krikri
       PYTHON
 
     # The dict-conversion helpers ansible-core ships at
-    # ansible/module_utils/common/dict_transformations - the camel/snake
-    # dict converters most amazon.aws-style modules run their facts
-    # through. A custom module importing it at top level (issue #779)
-    # died with ModuleNotFoundError: No module named
-    # 'ansible.module_utils.common.dict_transformations' on a target
-    # where the shim bundle stood in for ansible-core, while Ansible -
-    # which bundles every module_utils import into the AnsiballZ
-    # payload - ran the module fine. Adopted from ansible-core's own
-    # file (same GPL-3.0 family) so the conversion semantics - the
-    # ARNs-pluralization case in _camel_to_snake, the reversible flag,
-    # recursive_diff's TypeError shape - match exactly rather than
-    # approximately.
+    # ansible/module_utils/common/dict_transformations - the
+    # camel/snake dict converters most amazon.aws-style modules run
+    # their facts through (issue #779). Adopted from ansible-core's own
+    # file (same GPL-3.0 family) so the conversion semantics match
+    # exactly rather than approximately.
     DICT_TRANSFORMATIONS_PY_SHIM = <<-PYTHON
       import re
       from collections.abc import MutableMapping
@@ -2564,13 +2391,11 @@ module Krikri
       PYTHON
 
     # ansible.module_utils.parsing.convert_bool - the BOOLEANS_TRUE/
-    # BOOLEANS_FALSE tables and boolean() converter, which custom modules
-    # import directly when they parse a loose boolean themselves (the
-    # same tables this engine's own argspec validator emulates). Surveyed
-    # beside issue #779 as the other small pure module_utils file a
-    # role-private module most often imports that the shim bundle lacked;
-    # adopted from ansible-core's own file minus the _no_six deprecation
-    # hook (a py2-compat remnant no py3 module path exercises).
+    # BOOLEANS_FALSE tables and boolean() converter, which custom
+    # modules import directly when they parse a loose boolean
+    # themselves. Adopted from ansible-core's own file minus the
+    # _no_six deprecation hook (a py2-compat remnant no py3 module path
+    # exercises).
     CONVERT_BOOL_PY_SHIM = <<-PYTHON
       import collections.abc
 
@@ -2604,13 +2429,10 @@ module Krikri
 
     # ansible-core's ansible/module_utils/ansible_release.py is the
     # running release's own metadata, and modules read `__version__` out
-    # of it (a module built on amazon.aws' module_utils, which import it,
-    # failed with "No module named 'ansible.module_utils.ansible_release'"
-    # under the shim bundle - issue #843 - while ansible-playbook, whose
-    # AnsiballZ payload bundles the file, ran it). The version is the
-    # ansible-core release this engine reproduces (ANSIBLE_TARGET_VERSION,
-    # the same value the `ansible_version` magic variable reports) rather
-    # than a second literal, so it tracks a compatibility-target bump.
+    # of it (issue #843). The version is the ansible-core release this
+    # engine reproduces (ANSIBLE_TARGET_VERSION, the same value the
+    # `ansible_version` magic variable reports) rather than a second
+    # literal, so it tracks a compatibility-target bump.
     ANSIBLE_RELEASE_PY_SHIM = <<-python
       __version__ = '#{ANSIBLE_TARGET_VERSION}'
       __author__ = 'Ansible, Inc.'
@@ -2618,13 +2440,8 @@ module Krikri
       python
 
     # ansible.module_utils.common.warnings - the global warning and
-    # deprecation accumulators real basic.py merges into the module result
-    # (kwargs['warnings'] = get_warnings(), kwargs['deprecations'] =
-    # get_deprecations()). Modules importing warn or deprecate directly
-    # (issue #908: a custom module importing warn, the same import
-    # amazon.aws' AnsibleAWSModule tree uses) died with ModuleNotFoundError
-    # under the shim bundle, which lacked the file, while ansible-playbook's
-    # AnsiballZ payload ran it. The shim carries the same
+    # deprecation accumulators real basic.py merges into the module
+    # result (issue #908). The shim carries the same
     # warn/deprecate/get_warning_messages/get_deprecation_messages/
     # get_warnings/get_deprecations/error_as_warning surface.
     #
@@ -2656,14 +2473,56 @@ module Krikri
           _record_warning(msg or str(exception))
 
 
-      def _deprecation_console_text(msg, version, date, collection_name, help_text):
-          if collection_name == 'ansible.builtin':
-              collection_fragment = 'from ansible-core'
-          elif collection_name:
-              collection_fragment = "from collection '%s'" % collection_name
+      def _join_sentences(first, second):
+          first = (first or '').strip()
+          second = (second or '').strip()
+          if first and first[-1] not in ('!', '?', '.'):
+              first += '.'
+          if second and second[-1] not in ('!', '?', '.'):
+              second += '.'
+          if first and not second:
+              return first
+          if not first and second:
+              return second
+          return ' '.join((first, second))
+
+
+      def _plugin_type_name(plugin_type):
+          if plugin_type is None:
+              return None
+          return str(plugin_type)
+
+
+      def _deprecation_console_text(msg, version, date, resolved_name, plugin_type, help_text):
+          # Mirrors Display's get_deprecation_message_with_plugin_info
+          # (ansible-core 2.21): the removal sentence names the plugin
+          # and collection the deprecator resolved to, and an
+          # indeterminate deprecator (no type) contributes neither.
+          if not plugin_type:
+              collection = resolved_name
+              plugin_fragment = ''
+          elif resolved_name == 'ansible.builtin':
+              plugin_type_name = _plugin_type_name(plugin_type) if _plugin_type_name(plugin_type) == 'module' else '%s plugin' % _plugin_type_name(plugin_type)
+              collection = resolved_name
+              plugin_fragment = 'the %s API' % plugin_type_name
           else:
-              collection_fragment = 'from'
-          if not collection_name:
+              parts = (resolved_name or '').split('.')
+              plugin_name = parts[-1] if parts else ''
+              plugin_type_name = _plugin_type_name(plugin_type) if _plugin_type_name(plugin_type) == 'module' else '%s plugin' % _plugin_type_name(plugin_type)
+              collection = '.'.join(parts[:2]) if len(parts) > 2 else None
+              plugin_fragment = '%s %r' % (plugin_type_name, plugin_name)
+
+          if collection and plugin_fragment:
+              plugin_fragment += ' in'
+
+          if collection == 'ansible.builtin':
+              collection_fragment = 'ansible-core'
+          elif collection:
+              collection_fragment = 'collection %r' % collection
+          else:
+              collection_fragment = ''
+
+          if not collection:
               when_fragment = 'in the future'
           elif date:
               when_fragment = 'in a release after %s' % date
@@ -2671,25 +2530,34 @@ module Krikri
               when_fragment = 'version %s' % version
           else:
               when_fragment = 'in a future release'
-          text = '%s This feature will be removed %s %s.' % (msg, collection_fragment, when_fragment)
+
+          from_fragment = 'from' if (plugin_fragment or collection_fragment) else ''
+          deprecation_msg = ' '.join(f for f in ['This feature will be removed', from_fragment, plugin_fragment, collection_fragment, when_fragment] if f) + '.'
+          text = _join_sentences(msg, deprecation_msg)
           if help_text:
-              text = '%s %s' % (text, help_text)
+              text = _join_sentences(text, help_text)
           return text
 
 
       def deprecate(msg, version=None, date=None, collection_name=None, *, deprecator=None, help_text=None, obj=None):
           resolved_name = None
+          plugin_type = None
           if isinstance(deprecator, dict):
               resolved_name = deprecator.get('resolved_name')
+              plugin_type = deprecator.get('type')
           elif collection_name:
               resolved_name = collection_name
-          text = _deprecation_console_text(msg, version, date, resolved_name, help_text)
-          _global_deprecations[text] = {
-              'msg': msg,
-              'collection_name': resolved_name,
-              'version': version,
-              'deprecator': {'resolved_name': resolved_name, 'type': None},
-          }
+          # Real deprecation_as_dict: the wire collection_name is the
+          # deprecator's first two dotted parts, or null only when the
+          # deprecator is indeterminate (no resolved_name).
+          wire_collection = '.'.join(resolved_name.split('.')[:2]) if resolved_name else None
+          text = _deprecation_console_text(msg, version, date, resolved_name, plugin_type, help_text)
+          record = {'msg': msg, 'collection_name': wire_collection}
+          if date:
+              record['date'] = date
+          else:
+              record['version'] = version
+          _global_deprecations[text] = record
 
 
       def get_warning_messages():
@@ -2726,7 +2594,12 @@ module Krikri
         # became nil. The bigint-aware parse marks those literals instead
         # (see Krikri::BigJson), and everything downstream already
         # understands the marker.
-        if parsed = (Krikri::BigJson.parse(stdout[pos..]) rescue nil)
+        parsed = begin
+          Krikri::BigJson.parse(stdout[pos..])
+        rescue JSON::ParseException
+          nil
+        end
+        if parsed
           return parsed if parsed.as_h?
         end
         idx = pos
