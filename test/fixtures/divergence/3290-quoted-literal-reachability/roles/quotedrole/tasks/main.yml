@@ -1,0 +1,2 @@
+- debug:
+    msg: "{{ real_var }} {{ ['sibling_var'] | select('search', 'sibling_var') | list | first }}"

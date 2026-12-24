@@ -132,4 +132,42 @@ describe "task-arg undef-chain stanza with multiple failing vars" do
   ensure
     FileUtils.rm_rf(tempdir) if tempdir
   end
+
+  # Issue #3290 - the reachability BFS used by the origin-candidate scan
+  # did not strip quoted literals, so a sibling var named only inside a
+  # quoted string/filter argument (here `select('search', 'sibling_var')`
+  # and the list literal `['sibling_var']`) looked reachable; with both
+  # candidates surviving, the exactly-one-match filter dropped the
+  # innermost stanza real ansible prints.
+  it "emits the stanza when a sibling var is named only inside a quoted literal in the failing arg" do
+    tempdir = File.tempname("undef-chain-quoted").tap { |dir| Dir.mkdir(dir) }
+    role = File.join(tempdir, "roles", "quotedrole")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+    playbook = File.join(tempdir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        roles:
+          - quotedrole
+      YAML
+    defaults_file = File.join(role, "defaults", "main.yml")
+    File.write(defaults_file, <<-YAML)
+      real_var: '{{ missing_3290 }}'
+      sibling_var: '{{ missing_3290 }}'
+      YAML
+    tasks_file = File.join(role, "tasks", "main.yml")
+    File.write(tasks_file, <<-YAML)
+      - debug:
+          msg: "{{ real_var }} {{ ['sibling_var'] | select('search', 'sibling_var') | list | first }}"
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    stanza = "'missing_3290' is undefined\nOrigin: #{File.expand_path(defaults_file)}:1:11"
+    text.scan(stanza).size.must_equal(1, text)
+  ensure
+    FileUtils.rm_rf(tempdir) if tempdir
+  end
 end
