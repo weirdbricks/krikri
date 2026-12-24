@@ -2101,6 +2101,45 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     err.template_text.must_equal("Error rendering template: integer division or modulo by zero")
   end
 
+  it "keeps the hand-rolled value for a numeric literal the engine rejects" do
+    # Issue #3460: the engine-first fallback is narrowed to TemplateError,
+    # so a form the engine's stricter number grammar rejects (scientific
+    # notation, verified vs ansible-core 2.21.6: `{{ 1e10 }}` renders
+    # 10000000000.0 and `{{ 1_000 }}` renders 1000) still reaches the
+    # hand-rolled literal with the same value it had before.
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    evaluator.evaluate("1e10").must_equal("10000000000.0")
+    evaluator.evaluate("1_000").must_equal("1000")
+  end
+
+  it "reports a string minus int as an operand error instead of answering from the fallback" do
+    # Issue #3460: a real template error must surface, not degrade to a
+    # hand-rolled answer. Verified vs ansible-core 2.21.6: `{{ 'a' - 1 }}`
+    # fails the task with "unsupported operand type(s) for -: 'str' and
+    # 'int'".
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::PlusMinusOperandError,
+      /unsupported operand type\(s\) for -: 'str' and 'int'/) do
+      evaluator.evaluate("'a' - 1")
+    end
+  end
+
+  it "does not swallow a non-template programming error into the fallback" do
+    # Issue #3460: only TemplateError (and the already-carved-out plugin
+    # errors) may engage the hand-rolled fallback. A pattern that is not
+    # valid UTF-8 makes Regex.new raise ArgumentError in the engine path;
+    # that programming error must propagate, not be answered as if the
+    # engine merely could not handle the construct.
+    v = Hash(String, JSON::Any).new
+    v["bad"] = JSON::Any.new("\xff".dup)
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError) do
+      evaluator.evaluate("bad | regex_replace('\\xff', 'x')")
+    end
+  end
+
   it "evaluates a full boolean expression (is test, or, comparison) inside a plain {{ }} span" do
     # Real bug found benchmarking ansible-community.ansible-vault's own
     # `installation_required: "{{ vault_installation is failed or
