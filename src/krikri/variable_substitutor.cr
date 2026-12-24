@@ -1074,6 +1074,12 @@ module Krikri
     root
   end
 
+  private def self.try_parse_json(text : String) : JSON::Any?
+    JSON.parse(text)
+  rescue JSON::ParseException
+    nil
+  end
+
   # Parses *rendered* (text an evaluator's own `.evaluate`/`.evaluate_output`
   # already rendered, from a whole-value `{{ }}` template being
   # re-rendered to recover its real type - see every `rerender_if_
@@ -1093,14 +1099,6 @@ module Krikri
   # here instead of a real bool, so the role's own `_bts_install_full_
   # python is boolean` assert always failed regardless of the real
   # (correct) underlying value.
-  def self.try_parse_json(text : String) : JSON::Any?
-    begin
-      JSON.parse(text)
-    rescue JSON::ParseException
-      nil
-    end
-  end
-
   def self.parse_json_or_python_literal(rendered : String) : JSON::Any
     if parsed = try_parse_json(rendered)
       return parsed
@@ -4227,20 +4225,18 @@ module Krikri
       block.try(&.call(name))
     end
 
+    private def self.try_read_file(path : String) : String?
+      File.read(path)
+    rescue IO::Error
+      nil
+    end
+
     # Whether the template being rendered by the CURRENT fiber site names
     # *name* - the guard that ties a fact read to the template text that
     # named it, for the reads no variable value accounts for (a `when:`
     # clause, a task param, a template file). A read reached only through
     # another variable's value is attributed to that value's declaration
     # instead (see #fact_read_origin).
-    def self.try_read_file(path : String) : String?
-      begin
-        File.read(path)
-      rescue File::Error
-        nil
-      end
-    end
-
     def self.deprecation_site_names?(name : String) : Bool
       if path = current_template_file
         content = try_read_file(path)
@@ -7740,6 +7736,8 @@ module Krikri
       end
     end
 
+    SHORT_CIRCUIT_UNREADABLE = /\s(?:if|else)\s|[)\]}](?:and|or)\b|\b(?:and|or|not)[(\[{]/
+
     # Char spans of *cond* (string literals already stripped) that Jinja's
     # `and`/`or` short-circuiting never evaluates: once an operand's static
     # outcome decides the whole conjunction/disjunction, every later
@@ -7751,10 +7749,14 @@ module Krikri
     # Only outcomes this scan can prove without evaluating are used: a
     # defined-test guard on an absent/present root, a bare defined
     # variable's own truthiness, and `not` around either. Anything else
-    # leaves its level fully scannable, exactly as before.
+    # leaves its level fully scannable, exactly as before. So does a shape
+    # the operand split below cannot read: an inline `x if y else z`, which
+    # binds looser than `or`, and an operator with no space beside it.
     private def short_circuited_ref_spans(cond : String) : Array({Int32, Int32})
       spans = [] of {Int32, Int32}
-      short_circuit_level(cond, 0, cond.size, spans)
+      return spans if cond.matches?(SHORT_CIRCUIT_UNREADABLE)
+      # One space per whitespace character keeps every offset valid.
+      short_circuit_level(cond.gsub(/\s/, ' '), 0, cond.size, spans)
       spans
     end
 
@@ -7805,9 +7807,9 @@ module Krikri
     private def fully_parenthesized?(segment : String) : Bool
       return false if segment.size < 2 || segment[0] != '(' || segment[-1] != ')'
       depth = 0
-      segment.each_char_with_index do |ch, idx|
-        depth += 1 if ch == '('
-        depth -= 1 if ch == ')'
+      segment.each_char_with_index do |char, idx|
+        depth += 1 if char == '('
+        depth -= 1 if char == ')'
         return false if depth == 0 && idx < segment.size - 1
         return false if depth < 0
       end

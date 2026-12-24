@@ -466,6 +466,27 @@ describe "Krikri::VarSubstitutor strict short-circuit precedence (3449 review)" 
     sub.substitute("{% if (f) and (missing) %}yes{% else %}no{% endif %}", strict: true).must_equal("no")
   end
 
+  it "fails a reached undefined name after an operator before a line break" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if f and t or\nmissing %}yes{% else %}no{% endif %}", strict: true)
+    end
+  end
+
+  it "fails a reached undefined name after an operator with no space beside it" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if f and t or(missing) %}yes{% else %}no{% endif %}", strict: true)
+    end
+  end
+
+  it "fails a reached undefined name after an inline if whose else is reached" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if f and t if f else missing %}yes{% else %}no{% endif %}", strict: true)
+    end
+  end
+
   it "renders (a) == (b) where parens do not form one group" do
     sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
     sub.substitute("{% if (a) == (b) %}yes{% else %}no{% endif %}", strict: true).must_equal("yes")
