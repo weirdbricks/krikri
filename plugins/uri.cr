@@ -69,6 +69,10 @@ module Krikri
 
     MAX_REDIRECTS = 10
 
+    # real uri.py's timeout: argument default, from the module's own
+    # argument spec (the connect and read timeouts are both set from it).
+    DEFAULT_TIMEOUT_SECONDS = 30
+
     # ansible.builtin.uri's NO_MODIFY_KEYS: the top-level (and nested) keys
     # sanitize_keys leaves NAMED as they are. Their VALUES are still run
     # through remove_values (live-verified vs 2.21.6: content_type keeps its
@@ -259,7 +263,9 @@ module Krikri
       last_mod_time = nil
       if dest_param = @params["dest"]?
         dest_path = expand_tilde(dest_param)
-        last_mod_time = File.info(dest_path).modification_time if File.file?(dest_path)
+        if dest_info = File.info?(dest_path)
+          last_mod_time = dest_info.modification_time if dest_info.file?
+        end
       end
       # Ansible's fetch_url builds the SSL context and resolves the
       # gssapi handler BEFORE urllib parses the URL, so a bad ciphers:
@@ -314,21 +320,16 @@ module Krikri
           # with that message, and no url/status/elapsed/redirected at all).
           # ftp(s) keeps its krikri-side failure: Ansible would attempt the FTP
           # protocol itself, which this engine does not implement.
-          scheme = begin
-            URI.parse(url).scheme.try(&.downcase) || ""
+          parsed_url = begin
+            URI.parse(url)
           rescue
-            ""
+            nil
           end
-          if TLSBackend.certificate_error?(ex)
-            uri = begin
-              URI.parse(url)
-            rescue
-              nil
-            end
-            if uri && (reason = TLSBackend.certificate_verify_reason(uri))
-              return failed_request_result(
-                "Status code was -1 and not #{status_codes}: Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>", url, start)
-            end
+          scheme = parsed_url.try { |u| u.scheme.try(&.downcase) } || ""
+          if TLSBackend.certificate_error?(ex) && parsed_url &&
+             (reason = TLSBackend.certificate_verify_reason(parsed_url))
+            return failed_request_result(
+              "Status code was -1 and not #{status_codes}: Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>", url, start)
           end
           case scheme
           when "file", "data"
@@ -525,16 +526,15 @@ module Krikri
       # "application/json" into "********pplic********tion/json", the url
       # value into "htt********://..." and the json body key "a" into
       # VALUE_SPECIFIED_IN_NO_LOG_PARAMETER).
-      unless no_log_secrets.empty?
-        msg = sanitize_no_log!(result, msg)
-        result.msg = msg
+      unless (secrets = no_log_secrets).empty?
+        result.msg = sanitize_no_log!(result, result.msg, secrets)
       end
       # ansible-core 2.21 refuses to deserialize a module result string that
       # still carries surrogateescape's lone surrogates. The two emitters are
       # the return_content body and the HTTPError leg's stored `body`, whose
       # raw bytes to_text()s into surrogates (live-verified vs 2.21.6). The
       # refusal replaces the whole result, but only after dest: was written.
-      refusal_body = return_content || (http_error_leg && !maybe_output) ? body : nil
+      refusal_body = (return_content || (http_error_leg && !maybe_output)) ? body : nil
       if (raw = refusal_body) && !raw.valid_encoding?
         if refusal = PluginHelpers::StrictUtf8Response.refusal_result(raw.to_slice)
           return refusal
@@ -643,8 +643,8 @@ module Krikri
       reference
     end
 
-    # Returns the FINAL (post-redirect) URL as its 5th element -
-    # Ansible's own `uri:` result `url` field is this final URL, not the
+    # The 5th element of #request's return tuple is the FINAL (post-redirect)
+    # URL - Ansible's own `uri:` result `url` field is this final URL, not the
     # originally-requested one (verified live against ansible-core
     # 2.19.12: `uri: {url: .../releases/latest}`'s own result.url comes
     # back as `.../releases/tag/2.42.0`, the actual GitHub redirect
@@ -677,6 +677,12 @@ module Krikri
       end
     end
 
+    # unix_socket: (uri.py's own param) - nil when absent or blank.
+    private def unix_socket_path : String?
+      path = @params["unix_socket"]?
+      path.nil? || path.empty? ? nil : path
+    end
+
     private def request(url : String, method : String, username : String? = nil, password : String = "", src_body : String? = nil, redirects_left : Int32 = MAX_REDIRECTS, redirected : Bool = false, last_mod_time : Time? = nil, cookie_acc : Array(Tuple(String, String))? = nil, carry_body : Bool = true) : {Int32, HTTP::Headers, String, Bool, String, String}
       uri = URI.parse(url)
       # urllib's http.client raises InvalidURL("no host given") for an
@@ -686,8 +692,8 @@ module Krikri
       # (live-verified vs 2.19.11, Actifio.appaware_mount issue #846).
       # unix_socket: bypasses host resolution entirely, so the URL's host
       # being absent is not an error there.
-      socket_path = @params["unix_socket"]?
-      if !(socket_path && !socket_path.empty?) && (uri.host.nil? || uri.host.try(&.empty?)) && ["http", "https"].includes?((uri.scheme || "").downcase)
+      socket_path = unix_socket_path
+      if socket_path.nil? && (uri.host.nil? || uri.host.try(&.empty?)) && ["http", "https"].includes?((uri.scheme || "").downcase)
         raise Exception.new("<urlopen error no host given>")
       end
       client = begin
@@ -698,8 +704,8 @@ module Krikri
         # turns that OSError into urllib's URLError - so the task reports it
         # through the "Request failed: <urlopen error ...>" branch
         # (live-verified vs 2.21.6 on a nonexistent unix_socket:).
-        if socket_path && !socket_path.empty?
-          raise Exception.new(unix_socket_error_text(socket_path, ex))
+        if sp = unix_socket_path
+          raise Exception.new(unix_socket_error_text(sp, ex))
         end
         raise ex
       end
@@ -909,12 +915,13 @@ module Krikri
     # fail_json(content=..., **uresp), so content leads the whole dict.
     private def failed_request_result(msg : String, url : String, start : Time::Instant? = nil) : PluginResult
       elapsed = start ? (Time.instant - start).total_seconds.to_i : 0
+      with_content = true?(@params["return_content"]?)
       result = PluginResult.new(changed: false, failed: true, msg: msg, url: url, status: -1, elapsed: elapsed, redirected: false)
       order = [] of String
-      order << "content" if true?(@params["return_content"]?)
+      order << "content" if with_content
       order += ["redirected", "url", "status", "elapsed", "changed", "failed", "msg", "exception"]
       result.key_order = order
-      result.extra["content"] = JSON::Any.new("") if true?(@params["return_content"]?)
+      result.extra["content"] = JSON::Any.new("") if with_content
       result
     end
 
@@ -949,8 +956,7 @@ module Krikri
     # grafts them back untouched). Both are needed for byte parity: with
     # url_password: a, real registers "st********tus", a masked url, a
     # sentinel for the json key "a" and a sanitized content string.
-    private def sanitize_no_log!(result : PluginResult, msg : String) : String
-      secrets = no_log_secrets
+    private def sanitize_no_log!(result : PluginResult, msg : String, secrets : Array(String)) : String
       sanitized = {} of String => JSON::Any
       result.extra.each do |key, value|
         new_key = NO_MODIFY_KEYS.includes?(key) || key.starts_with?("_ansible") ? key : redact_no_log(key, secrets)
@@ -1093,8 +1099,8 @@ module Krikri
       # unix_socket: Ansible connects to that socket and ignores the URL's
       # host for resolution (it is only the Host header), so a URL like
       # http://docker/version never hits DNS.
-      socket_path = @params["unix_socket"]?
-      context = if uri.scheme.try(&.downcase) == "https" && (socket_path.nil? || socket_path.empty?)
+      socket_path = unix_socket_path
+      context = if uri.scheme.try(&.downcase) == "https" && socket_path.nil?
                   TLSBackend.configure(
                     TLSBackend.new_context,
                     verify_tls: true?(@params["validate_certs"]?, default: true),
@@ -1104,13 +1110,13 @@ module Krikri
                     ciphers: tls_ciphers,
                   )
                 end
-      client = if socket_path && !socket_path.empty?
-                 HTTP::Client.new(UNIXSocket.new(socket_path), uri.host || "localhost")
+      client = if sp = socket_path
+                 HTTP::Client.new(UNIXSocket.new(sp), uri.host || "localhost")
                else
                  HTTP::Client.new(uri, tls: context)
                end
 
-      timeout = decimal_int((@params["timeout"]? || "30")).seconds
+      timeout = decimal_int((@params["timeout"]? || DEFAULT_TIMEOUT_SECONDS.to_s)).seconds
       client.connect_timeout = timeout
       client.read_timeout = timeout
 
@@ -1131,6 +1137,7 @@ module Krikri
 
     private def request_headers_and_body(src_body : String? = nil, redirected : Bool = false, last_mod_time : Time? = nil, carry_body : Bool = true) : {HTTP::Headers, String?}
       headers = HTTP::Headers.new
+      # real urls.py's default user agent (http_agent: overrides it).
       headers["User-Agent"] = @params["http_agent"]? || "ansible-httpget"
 
       # urllib's AbstractHTTPHandler.do_open always sends 'Connection:
@@ -1180,7 +1187,7 @@ module Krikri
 
       case body_format
       when "json"
-        headers["Content-Type"] = "application/json" unless !carry_body || headers.has_key?("Content-Type")
+        headers["Content-Type"] = "application/json" if carry_body && !headers.has_key?("Content-Type")
         # uri.py json.dumps's any NON-str body and takes a str verbatim
         # ("Encode the body unless its a string, then assume it is
         # pre-formatted JSON"), so a mapping/list body is re-serialized
@@ -1188,7 +1195,7 @@ module Krikri
         # compact JSON text the strings-only wire carries (issue #1489).
         body = json_body_wire(body, src_body)
       when "form-urlencoded"
-        headers["Content-Type"] = "application/x-www-form-urlencoded" unless !carry_body || headers.has_key?("Content-Type")
+        headers["Content-Type"] = "application/x-www-form-urlencoded" if carry_body && !headers.has_key?("Content-Type")
         # form_urlencoded returns a str body untouched; only a container
         # (marked by the executor/parser, see BasePlugin#non_string_param)
         # goes through kv_list. A literal "[[\"a\", \"b\"]]" STRING is
@@ -1372,7 +1379,6 @@ module Krikri
       info = File.info?(dest)
       return unless info
 
-      result.extra["path"] = JSON::Any.new(dest)
       result.extra["state"] = JSON::Any.new("file")
       result.extra["size"] = JSON::Any.new(info.size.to_i64)
       result.extra["mode"] = JSON::Any.new("0#{(info.permissions.value & 0o7777).to_s(8)}")
@@ -1391,9 +1397,10 @@ module Krikri
     # split, native chown via System::User/Group lookups, best-effort
     # on permission failures). Attributes (chattr) and the SELinux
     # context params are accepted silently, like they are pre-pass.
-    private def apply_file_attributes(path : String) : Bool
-      before = File.info?(path, follow_symlinks: false)
-
+    # (copy.cr's copy also reports whether anything changed; here
+    # execute: ignores the result, so the before/after stat pair is
+    # not needed.)
+    private def apply_file_attributes(path : String) : Nil
       if mode = @params["mode"]?
         begin
           if mode =~ /\A0?[0-7]{3,4}\z/
@@ -1423,16 +1430,10 @@ module Krikri
       end
 
       File.chown(path, uid: uid, gid: gid) if uid != -1 || gid != -1
-
-      after = File.info?(path, follow_symlinks: false)
-      return false unless before && after
-      before.permissions != after.permissions ||
-        before.owner_id != after.owner_id ||
-        before.group_id != after.group_id
     rescue File::Error
       # A chown/chmod failure (e.g. not running as root/owner) shouldn't
       # fail the whole task - matches copy.cr/file.cr's own rescue.
-      false
+      nil
     end
   end
 end
