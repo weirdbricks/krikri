@@ -332,9 +332,7 @@ module Krikri
   # string is still looked up and fails the task with exactly
   # "chown failed: failed to look up user <name>" (basic.py:789) or
   # "chgrp failed: failed to look up group <name>" (basic.py:830),
-  # trailing space included when <name> is empty. Found benchmarking
-  # kilip.chezmoi (round900811): owner: "" was silently treated as "no
-  # ownership change requested" instead of failing like this.
+  # trailing space included when <name> is empty.
   class OwnerLookupFailure < Exception; end
 
   # A mode: string that is neither octal nor a well-formed symbolic mode -
@@ -600,7 +598,7 @@ module Krikri
 
     # One wire param value as the plugin process should see it, recording
     # the native forms the plugins that mirror Ansible's type checking ask
-    # about (see #non_string_param and #non_string_param_members).
+    # about (see #non_string_param and #non_string_member_list).
     private def demote_wire_param(key : String, value : JSON::Any) : String # ameba:disable Metrics/CyclomaticComplexity
       # An explicit JSON null on the wire (or the executor's NONE_SENTINEL
       # for a template that natively resolved to Python None) records as a
@@ -1165,6 +1163,17 @@ module Krikri
       json.valid_encoding? ? json : Krikri::SurrogateEscape.decode(json.to_slice)
     end
 
+    # Wraps a rescued failure in the module-init warning and deprecation
+    # footer every fail_json exit takes.
+    private def rescued_failure_json(msg : String, remote_tmp_warning : String?, detail : String? = nil) : String
+      result = if detail
+                 PluginResult.new(changed: false, failed: true, msg: msg, _ansible_error_detail: detail)
+               else
+                 PluginResult.new(changed: false, failed: true, msg: msg)
+               end
+      finalize_result(attach_remote_tmp_warning(result, remote_tmp_warning)).to_json
+    end
+
     # Every failure exit below still runs through #finalize_result: real
     # collects the payload's deprecated module_utils imports BEFORE the
     # module body (or its argument validation) runs, so those console
@@ -1192,7 +1201,7 @@ module Krikri
       # instead of the generic "Plugin execution failed: " wrapper real
       # never produces, same reasoning as the OwnerLookupFailure rescue
       # below.
-      finalize_result(attach_remote_tmp_warning(PluginResult.new(changed: false, failed: true, msg: ex.message || "invalid boolean parameter"), remote_tmp_warning)).to_json
+      rescued_failure_json(ex.message || "invalid boolean parameter", remote_tmp_warning)
     rescue ex : OwnerLookupFailure
       # The message is already the exact user-facing failure
       # Ansible produces ("chown failed: failed to look up user <name>"
@@ -1203,7 +1212,7 @@ module Krikri
       # rather than return PluginResult so every plugin applying
       # file-common owner:/group: args gets Ansible's failure shape
       # without each one hand-rolling it.
-      finalize_result(attach_remote_tmp_warning(PluginResult.new(changed: false, failed: true, msg: ex.message || "owner lookup failed"), remote_tmp_warning)).to_json
+      rescued_failure_json(ex.message || "owner lookup failed", remote_tmp_warning)
     rescue ex : SdkImportGateError
       # The Docker SDK import gate (docker_client.cr's sdk_import_gate)
       # raises rather than returning a PluginResult so every SDK-based
@@ -1211,13 +1220,13 @@ module Krikri
       # shared DockerClient.build - the message is real's own
       # missing_required_lib wording, the detail belongs in the [ERROR]
       # block only, like the OwnerLookupFailure reasoning above.
-      finalize_result(attach_remote_tmp_warning(PluginResult.new(changed: false, failed: true, msg: ex.message || "", _ansible_error_detail: ex.detail), remote_tmp_warning)).to_json
+      rescued_failure_json(ex.message || "", remote_tmp_warning, detail: ex.detail)
     rescue ex : DockerClientConfigError
       # The Docker client-construction checks (api_version parse/minimum)
       # produce real's fail_json msg with no exception argument, so the
       # result carries the bare message and the [ERROR] block stays the
       # generic "Task failed: Module failed: <msg>" chain.
-      finalize_result(attach_remote_tmp_warning(PluginResult.new(changed: false, failed: true, msg: ex.message || ""), remote_tmp_warning)).to_json
+      rescued_failure_json(ex.message || "", remote_tmp_warning)
     rescue ex : SpawnError
       # #704: a process that could not be spawned at all (fd exhaustion,
       # fork failure, pipe setup failure - a bad target executable stays a
@@ -1228,7 +1237,7 @@ module Krikri
       # failure). Echo to STDERR so a full-suite shard log shows the cause
       # even when the result JSON is consumed silently.
       STDERR.puts ex.message.to_s
-      finalize_result(attach_remote_tmp_warning(PluginResult.new(changed: false, failed: true, msg: ex.message || "Failed to spawn process"), remote_tmp_warning)).to_json
+      rescued_failure_json(ex.message || "Failed to spawn process", remote_tmp_warning)
     rescue ex : Exception
       # The engine-internal crash shape ("Plugin execution failed: ")
       # deliberately does NOT carry the init warning: real's module crash
@@ -1253,17 +1262,13 @@ module Krikri
       # @vars: on a delegate_to: localhost task, the config's vars belong
       # to the ORIGIN host (build_vars_context injects
       # ansible_connection="ssh" for every non-local origin host), and
-      # the old vars-first order saw that "ssh" and made the plugin's own
-      # file/remote helpers SSH back to localhost:22 - connection refused
-      # on any controller without sshd. Found via cloudalchemy.
-      # mysqld_exporter (round 195): its `delegate_to: localhost`
-      # unarchive task failed with "Source ... failed to transfer" after
-      # the executor-side fix correctly routed the task to a local plugin
-      # spawn but the plugin's internals still misread the connection.
-      # (An explicit inventory localhost with ansible_connection=ssh is
-      # not distinguishable here - config["host"] carries only name/user/
-      # port - and stays unsupported; Ansible's IMPLICIT localhost
-      # is always local, which is the case this models.)
+      # checking vars first makes the plugin's own file/remote helpers
+      # SSH back to localhost:22 - connection refused on any controller
+      # without sshd. (An explicit inventory localhost with
+      # ansible_connection=ssh is not distinguishable here -
+      # config["host"] carries only name/user/port - and stays
+      # unsupported; Ansible's IMPLICIT localhost is always local, which
+      # is the case this models.)
       return true if @host.name == "localhost" || @host.name == "127.0.0.1"
 
       # Check if ansible_connection is set to local
@@ -1532,6 +1537,12 @@ module Krikri
       (s.st_mode & 0o7777).to_i32
     end
 
+    # basic.py's '0%03o' permission mode rendering (see #add_path_info's
+    # comment for why it is not the stat module's "%04o").
+    private def file_mode_string(bits : Int32) : String
+      "0#{bits.to_s(8).rjust(3, '0')}"
+    end
+
     # The mode a staging temp should be settled at once its content lands:
     # the task's own numeric `mode:` (the authoritative final
     # mode - re-applying it post-write is a no-op, so final-state
@@ -1782,18 +1793,8 @@ module Krikri
     # AVAILABLE_HASH_ALGORITHMS[algorithm]: hashlib does case-fold
     # (hashlib.new('SHA1') works), the dict does not, and get_url.py
     # never lowercases the name it split out of `checksum:` - so
-    # "SHA1:..." fails on real and must fail here too, which is why
-    # this helper no longer downcases. Every algorithm other than
-    # md5/sha256 used to silently fall through to the `else` branch
-    # (SHA1) regardless of what was asked for - get_url's own
-    # `checksum: "sha384:..."` (geerlingguy.composer's "Download
-    # Composer installer." task, verifying against the officially
-    # published installer signature) computed a 40-hex-char SHA1
-    # digest against a 96-hex-char SHA384 expected value, always
-    # reporting "checksum mismatch" regardless of whether the
-    # download was genuinely correct - and since the else folded
-    # unknown names onto SHA1 too, `checksum: "sha257:<sha1>"`
-    # verified where real fails (issue #2665).
+    # "SHA1:..." fails on real and must fail here too, and an unknown
+    # name never falls back to another digest (issue #2665).
     #
     # Callers pass either a literal ("sha1"/"md5" - always valid) or
     # a validated name: stat/find gate checksum_algorithm against
@@ -1881,7 +1882,7 @@ module Krikri
       # native_stat's "mode" is the stat module's own "%04o" rendering;
       # re-format it as basic.py's '0%03o' (see this method's comment).
       mode_bits = stat_hash["mode"].as_s.to_i(8)
-      result.extra["mode"] = JSON::Any.new("0#{mode_bits.to_s(8).rjust(3, '0')}")
+      result.extra["mode"] = JSON::Any.new(file_mode_string(mode_bits))
       result.extra["state"] = JSON::Any.new(
         if stat_hash["islnk"].as_bool
           "link"
@@ -1938,8 +1939,7 @@ module Krikri
     # `dest.conf`, `.hidden` for `kpg3108-.hidden`). remote_tmp defaults to
     # ~/.ansible/tmp of the remote user - the user the plugin process runs
     # as. Krikri's write flow stages wherever it needs to, but the ECHO is
-    # reported in Ansible's shape (round 995005
-    # deploy_helper_helper_block). The `~` MUST go through
+    # reported in Ansible's shape. The `~` MUST go through
     # BasePlugin#expand_tilde ($HOME first, then the passwd entry - the
     # same order Python's os.path.expanduser uses for it): Crystal's own
     # File.expand_path does NOT expand a leading tilde at all.
@@ -2215,10 +2215,8 @@ module Krikri
     # adjust_recursive_directory_permissions applies the task's
     # owner:/group: (and `directory_mode:` when given) to every
     # directory that call created, not just the leaf. Shared by copy
-    # (content-inlined-src and src paths) and template, whose
-    # dest-signaled branches previously created the directory bare,
-    # leaving owner:/group: unapplied to it (round 5210220
-    # Azulinho.azulinho-yum-repo-epel, dest=/etc/yum.repos.d/).
+    # (content-inlined-src and src paths) and template, so the
+    # dest-signaled branches apply owner:/group: to the directory too.
     protected def create_missing_dest_dir(dest_dir : String, owner : String?, group : String?, directory_mode : String?) : Nil
       created = [] of String
       dir = dest_dir
@@ -2595,7 +2593,7 @@ module Krikri
       {before: before, after: after}
     end
 
-    # See update_attributes_if_needed above for why this exists. Supports
+    # See file.cr's #update_attributes_if_needed for why this exists. Supports
     # the common u/g/o/a scopes, +/-/= ops, and r/w/x/X/s/t perm chars,
     # comma-separated clauses applied left to right - not every POSIX
     # corner case, but every shape real playbooks (and this project's own
@@ -2887,14 +2885,22 @@ module Krikri
       end
 
       if mode = (mode_override || file_attr_param("mode"))
-        current_bits = lstat_mode_bits(path) || (info.permissions.value.to_i & 0o7777)
-        target_bits = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(current_bits, mode)
+        current_bits, target_bits = current_and_target_mode_bits(path, info, mode)
         changed = true if current_bits != target_bits
       end
 
       changed = true if attr_changed?(path)
       changed = true if pending_secontext_change(path)
       changed
+    end
+
+    # The current permission bits plus the task's mode: resolved against
+    # them (octal literal or symbolic) the way basic.py's
+    # set_mode_if_different does.
+    private def current_and_target_mode_bits(path : String, info : File::Info, mode : String) : {Int32, Int32}
+      current_bits = lstat_mode_bits(path) || (info.permissions.value.to_i & 0o7777)
+      target_bits = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(current_bits, mode)
+      {current_bits, target_bits}
     end
 
     # set_owner_if_different / set_group_if_different: the raw numeric
@@ -2922,12 +2928,11 @@ module Krikri
     private def add_mode_diff(before : Hash(String, JSON::Any), after : Hash(String, JSON::Any), info : File::Info, path : String) : Nil
       return unless mode = file_attr_param("mode")
 
-      current_bits = lstat_mode_bits(path) || (info.permissions.value.to_i & 0o7777)
-      target_bits = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(current_bits, mode)
+      current_bits, target_bits = current_and_target_mode_bits(path, info, mode)
       return if current_bits == target_bits
 
-      before["mode"] = JSON::Any.new("0#{current_bits.to_s(8).rjust(3, '0')}")
-      after["mode"] = JSON::Any.new("0#{target_bits.to_s(8).rjust(3, '0')}")
+      before["mode"] = JSON::Any.new(file_mode_string(current_bits))
+      after["mode"] = JSON::Any.new(file_mode_string(target_bits))
     end
 
     # set_attributes_if_different: the current lsattr flags against the RAW
@@ -2948,19 +2953,11 @@ module Krikri
       after["attributes"] = JSON::Any.new(mod == '=' ? flags : "#{mod}#{flags}")
     end
 
-    # Generate attribute diff
-    protected def generate_attribute_diff(before : Hash(String, String), after : Hash(String, String)) : JSON::Any
-      JSON.parse({
-        "before" => before,
-        "after"  => after,
-      }.to_json)
-    end
-
-    # Same shape as the String overload, for diffs whose per-attribute
-    # values mix types the way Ansible's do (file.py's initial_diff seeds
+    # Generate attribute diff. Values may be Strings or JSON::Any: Ansible's
+    # per-attribute diffs mix types the way file.py's initial_diff seeds
     # path as a string while basic.py's set_owner_if_different records
-    # the raw numeric uid/gid as an int).
-    protected def generate_attribute_diff(before : Hash(String, JSON::Any), after : Hash(String, JSON::Any)) : JSON::Any
+    # the raw numeric uid/gid as an int.
+    protected def generate_attribute_diff(before : Hash(String, V), after : Hash(String, V)) : JSON::Any forall V
       JSON.parse({
         "before" => before,
         "after"  => after,
