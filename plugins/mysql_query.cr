@@ -54,31 +54,19 @@ module Krikri
   # - rowcount: one integer per statement - the row count for a read,
   #   rows_affected for a write.
   #
-  # changed: for a DML statement (INSERT/UPDATE/DELETE/REPLACE), true only
-  # if rows_affected > 0 - matches real community.mysql.mysql_query's own
-  # `cursor.rowcount > 0` check (mysql_query.py's DML_QUERY_KEYWORDS loop),
-  # not an unconditional true. A DDL statement (CREATE/DROP/ALTER/RENAME/
-  # TRUNCATE) or anything else still reports changed unconditionally - the
-  # Ansible module's DDL branch does its own already-exists detection that
-  # isn't replicated here, so unconditional-true is the safe default for
-  # the DDL/unrecognized case. Real bug found benchmarking
-  # devsec.hardening.mysql_hardening (round 25 live-reverify): the role's
-  # `Ensure that root can only login from localhost` task runs `DELETE
-  # FROM mysql.user WHERE ... HOST NOT IN (...)` on every run; on a fresh
-  # install this matches 0 rows, and Ansible correctly reports `ok`
-  # (idempotent), but this plugin reported `changed` unconditionally.
-  #
   # changed: matches real community.mysql.mysql_query's own keyword
-  # scan (mysql_query.py's DML_QUERY_KEYWORDS/DML_QUERY_KEYWORDS loop):
+  # scan (mysql_query.py's DML_QUERY_KEYWORDS/DDL_QUERY_KEYWORDS loop):
   # each statement's leading characters (lstripped, uppercased, first 8
   # chars - len("TRUNCATE")) are scanned for a SUBSTRING match of a DML
   # keyword (INSERT/UPDATE/DELETE/REPLACE), which only marks changed when
-  # that statement's rowcount > 0, or a DDL keyword (CREATE/DROP/ALTER/
-  # RENAME/TRUNCATE), which marks changed unconditionally. Any other
-  # statement (SELECT/SHOW/FLUSH/...) leaves changed at its default
-  # false. A DDL statement whose "already exists" server warning fired
-  # (IF NOT EXISTS on PyMySQL < 0.10) is the Ansible module's only
-  # changed=False carve-out; PyMySQL 1.x never raises it.
+  # that statement's rowcount > 0 (so a DELETE matching 0 rows reports
+  # ok - idempotent), or a DDL keyword (CREATE/DROP/ALTER/RENAME/
+  # TRUNCATE), which marks changed unconditionally (real's DDL branch has
+  # its own already-exists detection that is not replicated here). Any
+  # other statement (SELECT/SHOW/FLUSH/...) leaves changed at its default
+  # false; the module's only changed=False carve-out is an "IF NOT EXISTS
+  # already exists" server warning on PyMySQL < 0.10, which PyMySQL 1.x
+  # never raises.
   #
   # Result also carries executed_queries (the statements as executed,
   # one per statement - Ansible's cursor._last_executed, which is the
@@ -154,8 +142,9 @@ module Krikri
       changed : Bool
 
     # Everything real runs before it has a statement to parse or bind: the
-    # argument-spec checks, the check-mode skip, and mysql_query.py's own
-    # query presence/type gates. Returns the query text on success.
+    # argument-spec checks (the "missing required arguments: query" gate
+    # included), the check-mode skip, and mysql_query.py's own query type
+    # gate. Returns the query text on success.
     private def preflight_query : String | PluginResult
       if err = validate_arguments
         return err
@@ -167,11 +156,7 @@ module Krikri
           msg: "remote module (#{invoked}) does not support check mode", skipped: true)
       end
 
-      raw_query = @params["query"]?
-      unless raw_query
-        return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: query")
-      end
-
+      raw_query = @params["query"].not_nil! # ameba:disable Lint/NotNil
       if err = query_type_error(raw_query)
         return err
       end
@@ -195,9 +180,7 @@ module Krikri
       return result unless secret
 
       result.msg = censor_text(result.msg, secret)
-      result.extra.each do |key, value|
-        result.extra[key] = censor_json_value(value, secret)
-      end
+      result.extra.transform_values! { |value| censor_json_value(value, secret) }
       result
     end
 
@@ -306,7 +289,7 @@ module Krikri
       # fail_json) sits downstream of the connector warn inside
       # mysql_connect, so even a refused connection's result carries it.
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result)
-      PluginHelpers::MysqlConnection.add_mariadb_warning(result, server_version)
+      PluginHelpers::MysqlConnection.add_mariadb_warning(result, server_version || "")
     rescue ex : StatementFailure
       # mysql_query.py's per-statement fail_json: both warns real recorded
       # before the statement ran (mysql_connect's connector warn and
@@ -363,18 +346,14 @@ module Krikri
               raise StatementFailure.new(statement_failure_message(stmt, arguments, ex.message || ""))
             end
 
-          started = Time.monotonic
+          started = Time.instant
           begin
             if read_statement?(stmt)
               rows, count = run_read(connection, interpolated)
               query_results << rows
-              rowcounts << JSON::Any.new(count)
-              changed = dml_or_ddl_changed?(stmt, changed, count)
             else
               count = exec_statement(connection, interpolated).rows_affected
               query_results << JSON::Any.new([] of JSON::Any)
-              rowcounts << JSON::Any.new(count)
-              changed = dml_or_ddl_changed?(stmt, changed, count)
             end
           rescue ex : MySql::Connection::PacketError
             # mysql_query.py fails the task with the failing statement, the
@@ -382,11 +361,13 @@ module Krikri
             raise StatementFailure.new(
               statement_failure_message(stmt, arguments, driver_failure_detail(ex)))
           end
+          rowcounts << JSON::Any.new(count)
+          changed = dml_or_ddl_changed?(stmt, changed, count)
           executed_queries << JSON::Any.new(interpolated)
           # Real times each statement's round trip in milliseconds,
           # rounded to 4 decimal places, and reports the list as
           # `execution_time_ms`.
-          execution_times << JSON::Any.new(((Time.monotonic - started).total_seconds * 1000).round(4))
+          execution_times << JSON::Any.new((started.elapsed.total_seconds * 1000).round(4))
         end
 
         # mysql_query.py commits once, after the loop, when autocommit is off.
@@ -478,20 +459,14 @@ module Krikri
         when Nil
           return nil
         else
-          kind = python_type_name(native)
-          return PluginResult.new(changed: false, failed: true,
-            msg: "argument '#{key}' is of type #{kind} and we were unable to convert to list: " \
-                 "<class '#{kind}'> cannot be converted to a list")
+          return cannot_convert_error(key, python_type_name(native), "list")
         end
       end
 
       text = @params[key]
       if json = parse_wire_container(text)
         return json.as_a if json.as_a?
-        kind = python_type_name(json)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{key}' is of type #{kind} and we were unable to convert to list: " \
-               "<class '#{kind}'> cannot be converted to a list")
+        return cannot_convert_error(key, python_type_name(json), "list")
       end
       text.split(",").map { |part| JSON::Any.new(part) }
     end
@@ -508,24 +483,27 @@ module Krikri
           return hash
         end
         kind = python_type_name(native)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{key}' is of type #{kind} and we were unable to convert to dict: " \
-               "<class '#{kind}'> cannot be converted to a dict")
+        return cannot_convert_error(key, kind, "dict")
       end
 
       text = @params[key]
       if json = parse_wire_container(text)
         return json.as_h if json.as_h?
-        kind = python_type_name(json)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{key}' is of type #{kind} and we were unable to convert to dict: " \
-               "<class '#{kind}'> cannot be converted to a dict")
+        return cannot_convert_error(key, python_type_name(json), "dict")
       end
       if message = check_type_dict_error(text)
         return PluginResult.new(changed: false, failed: true,
           msg: "argument '#{key}' is of type str and we were unable to convert to dict: #{message}")
       end
       parse_key_value_dict(text) || {} of String => JSON::Any
+    end
+
+    # Ansible's "unable to convert to list/dict" rejection, shared by the
+    # native-value and wire-decoded branches of the two converters.
+    private def cannot_convert_error(key : String, kind : String, target : String) : PluginResult
+      PluginResult.new(changed: false, failed: true,
+        msg: "argument '#{key}' is of type #{kind} and we were unable to convert to #{target}: " \
+             "<class '#{kind}'> cannot be converted to a #{target}")
     end
 
     # The JSON-encoded list/dict wire (PlaybookParser's mysql_query branch
@@ -1003,10 +981,9 @@ module Krikri
       connection.as(MySql::Connection).build_unprepared_statement(sql).exec
     end
 
-    # A row-returning statement is read through the shard's result-set path
-    # and everything else through exec, as before. Column metadata comes
-    # along so each value can be coerced the way real's
-    # json.dumps(default=str) over pymysql's DictCursor coerces it.
+    # A row-returning statement is read through the shard's result-set path.
+    # Column metadata comes along so each value can be coerced the way
+    # real's json.dumps(default=str) over pymysql's DictCursor coerces it.
     private def run_read(db : DB::Connection, stmt : String) : {JSON::Any, Int64}
       rows = [] of JSON::Any
       db.query(stmt) do |result_set|
@@ -1094,8 +1071,8 @@ module Krikri
       sprintf("%.*f", scale.to_i32, value)
     end
 
-    # A shard value without column metadata (an untyped result set): the
-    # pre-metadata coercion, kept so no row value is ever lost.
+    # The coercion for a row value when the result set carries no MySql
+    # column metadata (an untyped result set).
     private def basic_value(value) : JSON::Any
       case raw = value
       when Nil          then JSON::Any.new(nil)
@@ -1252,7 +1229,7 @@ module Krikri
     # counts.
     private def dml_or_ddl_changed?(stmt : String, changed_so_far : Bool, count : Int64) : Bool
       return changed_so_far if changed_so_far
-      prefix = stmt.strip.upcase[0, KEYWORD_SCAN_LEN]
+      prefix = stmt.lstrip.upcase[0, KEYWORD_SCAN_LEN]
       if DML_QUERY_KEYWORDS.any? { |keyword| prefix.includes?(keyword) }
         return count > 0
       end
