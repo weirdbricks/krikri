@@ -1,4 +1,5 @@
 require "big"
+require "../positioned_yaml"
 require "../arg_specs"
 require "../../krikri/python_literal"
 
@@ -18,13 +19,17 @@ module Krikri
       # membership is stable).
       VALID_BOOLEANS = %w[0 1 'no' 'on' 'yes' '1' 'false' 'n' '0' 'y' 'f' 't' 'off' 'true']
 
-      # PyYAML's YAML 1.1 plain-scalar resolution: a plain scalar is a
-      # bool/int/float/null only for these exact spellings, so `y`, `n`
-      # and `tRue` stay strings and `0755` is the octal int 493.
-      NULL_WORDS    = {"", "~", "null", "Null", "NULL"}
-      BOOL_WORDS    = {"yes", "Yes", "YES", "no", "No", "NO", "true", "True", "TRUE", "false", "False", "FALSE", "on", "On", "ON", "off", "Off", "OFF"}
-      INT_PATTERN   = /\A(?:[-+]?0b[0-1_]+|[-+]?0o?[0-7_]+|[-+]?(?:0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+)\z/
-      FLOAT_PATTERN = /\A(?:[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9_]+(?:[eE][-+][0-9]+)?|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))\z/
+      # convert_bool.BOOLEANS' string members, lowercased and stripped
+      # before the membership test.
+      BOOLEAN_TRUE_WORDS  = Set{"y", "yes", "on", "1", "true", "t"}
+      BOOLEAN_FALSE_WORDS = Set{"n", "no", "off", "0", "false", "f"}
+
+      # NodeUtil's shared PyYAML YAML 1.1 plain-scalar resolver tables
+      # (deprecated_bare_vars.cr reads these aliases as well).
+      NULL_WORDS    = NodeUtil::PY_NULL_SCALARS
+      BOOL_WORDS    = NodeUtil::PY_BOOL_SCALARS
+      INT_PATTERN   = NodeUtil::PY_INT_SCALAR
+      FLOAT_PATTERN = NodeUtil::PY_FLOAT_SCALAR
 
       # ansiblelint.text.RE_HAS_JINJA: any {{...}}, {%...%} or {#...#}
       # span (its closing class is loose, and a span may cross lines).
@@ -183,8 +188,8 @@ module Krikri
         params
       end
 
-      # split_args' quote-aware whitespace split, with jinja blocks kept
-      # whole (their inner spaces never split a token).
+      # split_args' quote-aware whitespace split, with `{{ }}` blocks
+      # kept whole (their inner spaces never split a token).
       private def tokenize(text : String) : Array(String)
         tokens = [] of String
         current = String::Builder.new
@@ -276,7 +281,7 @@ module Krikri
       rescue ex : File::Error
         os_error = ex.os_error
         !(os_error && IGNORED_STAT_ERRNOS.includes?(os_error))
-      rescue
+      rescue ArgumentError
         # an embedded NUL byte: Path.is_file() swallows the ValueError
         false
       end
@@ -298,7 +303,7 @@ module Krikri
         case arg.kind
         when :none        then io << "null"
         when :bool        then io << (arg.truthy ? "true" : "false")
-        when :int, :float then io << arg.number.to_s
+        when :int, :float then io << (arg.number || arg.text).to_s
         when :seq
           io << '['
           arg.members.each_with_index do |member, index|
@@ -354,10 +359,12 @@ module Krikri
         aliases = ArgSpecs.alias_map(options)
 
         # _handle_aliases: an alias's value copies to its canonical
-        # name (both keys stay visible to the presence checks).
-        provided = {} of String => Arg
+        # name, with both keys left visible to the presence checks.
+        provided = params.dup
         params.each do |key, value|
-          provided[aliases[key]? || key] = value
+          if canonical = aliases[key]?
+            provided[canonical] = value
+          end
         end
         parameters = provided.dup
         ArgSpecs.defaults(options).each do |name, default|
@@ -367,27 +374,48 @@ module Krikri
         if message = no_log_walk_error(options, provided)
           return message
         end
-        if message = mutually_exclusive_error(entry, provided, nil)
+        if message = validate_parameters(entry, options, provided, parameters, nil)
           return message
-        end
-        if message = required_error(options, parameters, nil)
-          return message
-        end
-        if message = types_error(options, parameters, nil)
-          return message
-        end
-        if message = choices_error(options, parameters, nil)
-          return message
-        end
-        %w[required_together required_one_of required_if required_by].each do |kind|
-          if message = group_error(kind, entry, parameters, nil)
-            return message
-          end
         end
         if message = sub_spec_error(options, parameters)
           return message
         end
         unsupported_message(options, params, provided)
+      end
+
+      # One argument-spec level's checks in parameters.py's order.
+      private def validate_parameters(entry : JSON::Any,
+                                      options : Array(Tuple(String, JSON::Any)),
+                                      provided : Hash(String, Arg),
+                                      parameters : Hash(String, Arg),
+                                      context : String?) : String?
+        if message = mutually_exclusive_error(entry, provided, context)
+          return message
+        end
+        if message = required_error(options, parameters, context)
+          return message
+        end
+        if message = types_error(options, parameters, context)
+          return message
+        end
+        if message = choices_error(options, parameters, context)
+          return message
+        end
+        %w[required_together required_one_of required_if required_by].each do |kind|
+          if message = group_error(kind, entry, parameters, context)
+            return message
+          end
+        end
+        nil
+      end
+
+      # Whether an option spec declares a dict or list-of-dicts shape
+      # whose suboptions _validate_sub_spec and the no-log walk descend
+      # into.
+      private def dict_valued?(spec : JSON::Any) : Bool
+        wanted = ArgSpecs.wanted_type(spec)
+        wanted == "dict" ||
+          (wanted == "list" && spec["elements"]?.try(&.as_s?) == "dict")
       end
 
       # _list_no_log_values' element walk: a string element of a
@@ -396,9 +424,9 @@ module Krikri
       # every other non-mapping element is its own error.
       private def no_log_walk_error(options : Array(Tuple(String, JSON::Any)), provided : Hash(String, Arg)) : String?
         options.each do |name, spec|
+          next unless dict_valued?(spec)
           sub_spec = spec["options"]?.try(&.as_h?) || next
           wanted = ArgSpecs.wanted_type(spec)
-          next unless wanted == "dict" || (wanted == "list" && spec["elements"]?.try(&.as_s?) == "dict")
           value = provided[name]? || next
           each_element(value) do |element|
             if message = no_log_element_error(sub_spec, element, name, wanted)
@@ -420,21 +448,21 @@ module Krikri
         "Value '#{element.repr}' in the sub parameter field '#{field}' must be a #{wanted}, not '#{element.type_name}'"
       end
 
+      # _list_no_log_values' recursive walk into a dict/list-of-dicts
+      # suboption: alias keys canonicalize like _handle_aliases, and only
+      # an option that itself declares suboptions is descended into.
       private def nested_no_log_error(sub_spec : Hash(String, JSON::Any), value : Arg) : String?
-        value.entries.each do |name, sub_value|
-          sub = sub_spec[name]?.try(&.as_h?) || next
-          wanted = sub["type"]?.try(&.as_s?) || "str"
-          next unless wanted == "dict" || (wanted == "list" && sub["elements"]?.try(&.as_s?) == "dict")
+        sub_aliases = ArgSpecs.alias_map(sub_spec.to_a)
+        value.entries.each do |raw_name, sub_value|
+          name = sub_aliases[raw_name]? || raw_name
+          spec = sub_spec[name]? || next
+          next unless dict_valued?(spec)
+          nested_spec = spec["options"]?.try(&.as_h?) || next
+          wanted = ArgSpecs.wanted_type(spec)
           next if sub_value.kind == :none
           each_element(sub_value) do |element|
-            if element.str?
-              if error = dict_parse_error(element.text)
-                return error
-              end
-            elsif element.map?
-              return nested_no_log_error(sub, element)
-            else
-              return "Value '#{element.repr}' in the sub parameter field '#{name}' must be a #{wanted}, not '#{element.type_name}'"
+            if message = no_log_element_error(nested_spec, element, name, wanted)
+              return message
             end
           end
         end
@@ -453,7 +481,11 @@ module Krikri
       end
 
       private def parseable_dict?(text : String) : Bool
-        json = JSON.parse(text) rescue nil
+        json = begin
+          JSON.parse(text)
+        rescue JSON::ParseException
+          nil
+        end
         return true if json && json.as_h?
         # check_type_dict's literal_eval fallback accepts a single-quoted
         # Python dict literal too.
@@ -476,7 +508,7 @@ module Krikri
           names.count { |name| provided.has_key?(name) } > 1 ? names.join("|") : nil
         end
         return nil if failing.empty?
-        suffix = context ? " found in '#{context}'" : ""
+        suffix = context ? " found in #{context}" : ""
         "parameters are mutually exclusive: #{failing.join(", ")}#{suffix}"
       end
 
@@ -486,7 +518,7 @@ module Krikri
           parameters.has_key?(name) ? nil : name
         end
         return nil if missing.empty?
-        suffix = context ? " found in '#{context}'." : ""
+        suffix = context ? " found in #{context}" : ""
         "missing required arguments: #{missing.sort.join(", ")}#{suffix}"
       end
 
@@ -519,10 +551,10 @@ module Krikri
         default.nil? || default.raw.nil?
       end
 
-      # validation.py's check_type_* errors, as "argument 'x' is of type
-      # ... and we were unable to convert to ...: ..." (with the " found
-      # in 'y'." clause _validate_argument_types splices in mid-message
-      # for sub-specs).
+      # validation.py's check_type_* errors, wrapped the way
+      # parameters.py _validate_argument_types splices them into
+      # "argument 'x' is of type ... and we were unable to convert to
+      # ...: ..." (with its " found in 'y'." clause for sub-specs).
       private def type_error(name : String, wanted : String, value : Arg, context : String?) : String?
         tail = conversion_error(wanted, value)
         return nil unless tail
@@ -545,9 +577,11 @@ module Krikri
           nil
         when "bool"
           case value.kind
-          when :bool              then nil
-          when :str, :int, :float then boolean_valid?(value) ? nil : boolean_error(value)
-          else                         "<class '#{value.type_name}'> cannot be converted to a bool"
+          when :bool then nil
+          when :str, :int, :float
+            value.boolean_value.nil? ? boolean_error(value) : nil
+          else
+            "<class '#{value.type_name}'> cannot be converted to a bool"
           end
         when "int"
           return nil if value.kind == :int || value.kind == :bool
@@ -558,7 +592,8 @@ module Krikri
           return nil if value.kind == :str && float_like?(value.text)
           "<class '#{value.type_name}'> cannot be converted to a float"
         when "list"
-          return nil if value.kind == :seq || value.kind == :str || value.kind == :int || value.kind == :float
+          return nil if value.kind == :seq || value.kind == :str || value.kind == :int ||
+                        value.kind == :float || value.kind == :bool
           "<class '#{value.type_name}'> cannot be converted to a list"
         when "dict"
           return nil if value.map?
@@ -570,50 +605,36 @@ module Krikri
         end
       end
 
-      # convert_bool.boolean(): a string matches BOOLEANS lowercased and
-      # stripped; the ints/floats 0 and 1 count as well.
-      private def boolean_valid?(value : Arg) : Bool
-        case value.kind
-        when :bool then true
-        when :int, :float
-          number = value.number
-          !!number && (number == 0 || number == 1)
-        when :str
-          {"y", "yes", "on", "1", "true", "t", "n", "no", "off", "0", "false", "f"}.includes?(value.text.downcase.strip)
-        else
-          false
-        end
-      end
-
       # convert_bool's error text (the valid-booleans tail is a set
       # iteration upstream, so the fixed order above is one of many).
       private def boolean_error(value : Arg) : String
-        "The value '#{value.text}' is not a valid boolean. " \
+        "The value '#{value.converted_text("str")}' is not a valid boolean. " \
         "Valid booleans include: #{VALID_BOOLEANS.join(", ")}"
       end
 
-      # check_type_int's decimal-compatibility: the value must equal its
+      # check_type_int's Decimal-compatibility: the value must equal its
       # own integer truncation ("1.0" passes, "1.5" and "abc" fail).
       private def int_like?(value : Arg) : Bool
         case value.kind
-        when :int then true
         when :float
           number = value.number
-          !!number && number == number.to_i
-        else
-          text = value.text
-          return false if text.strip.empty?
+          number.is_a?(Float64) && number.finite? && number == number.trunc
+        when :str
+          text = value.text.strip
+          return false if text.empty?
           decimal = BigDecimal.new(text)
-          (decimal - BigDecimal.new(decimal.to_i)) == BigDecimal.new(0)
+          (decimal - BigDecimal.new(decimal.to_big_i)) == BigDecimal.new(0)
+        else
+          false
         end
-      rescue
+      rescue InvalidBigDecimalException
         false
       end
 
       private def float_like?(text : String) : Bool
         stripped = text.strip
         return false if stripped.empty?
-        !!stripped.to_f64?
+        !!stripped.tr("_", "").to_f64?
       end
 
       # _validate_argument_values, walking the spec's declaration order
@@ -624,25 +645,31 @@ module Krikri
           value = parameters[name]? || next
           allowed = ArgSpecs.choice_strings(choices)
           wanted = ArgSpecs.wanted_type(spec)
-          suffix = context ? " found in '#{context}'" : ""
+          suffix = context ? " found in #{context}" : ""
           # Allow one or more when type='list' param with choices: the
           # check is per member (and a scalar is what check_type_list
           # comma-split it into by then).
           if wanted == "list" || (wanted == "raw" && value.seq?)
             members = elements_of(value, wanted)
-            missing = members.reject { |member| allowed.includes?(member.text) }
+            missing = members.reject do |member|
+              allowed.includes?(member.converted_text("str"))
+            end
             next if missing.empty?
             return "value of #{name} must be one or more of: #{allowed.join(", ")}. " \
-                   "Got no match for: #{missing.map(&.text).join(", ")}#{suffix}"
+                   "Got no match for: #{missing.map { |member| member.converted_text("str") }.join(", ")}#{suffix}"
           end
           text = value.kind == :none && skipped_none?(spec, value) ? "None" : value.converted_text(wanted)
           next if allowed.includes?(text)
-          # PyYaml converts certain strings to bools; a value that
+          # PyYAML converts certain strings to bools; a value that
           # stringified to exactly 'True'/'False' rewrites to the choice
           # when the choices overlap the boolean sets in exactly one
           # member (parameters.py), and the rewritten value is what the
-          # later group checks see.
-          if (text == "True" || text == "False") && (rewritten = bool_choice_rewrite(text, allowed))
+          # later group checks see. Only str/path conversion (or an
+          # untouched raw string) leaves a Python str to compare.
+          string_typed = wanted == "str" || wanted == "path" ||
+                         (wanted == "raw" && value.kind == :str)
+          if string_typed && (text == "True" || text == "False") &&
+             (rewritten = bool_choice_rewrite(text, allowed))
             parameters[name] = Arg.new(rewritten)
             next
           end
@@ -663,7 +690,7 @@ module Krikri
       # check_required_together / check_required_one_of /
       # check_required_if / check_required_by - the first failing group.
       private def group_error(kind : String, entry : JSON::Any, parameters : Hash(String, Arg), context : String?) : String?
-        suffix = context ? " found in '#{context}'" : ""
+        suffix = context ? " found in #{context}" : ""
         case kind
         when "required_together"
           groups = entry["required_together"]?.try(&.as_a?) || return nil
@@ -716,16 +743,40 @@ module Krikri
       end
 
       # required_if compares parameters[key] == val after type
-      # conversion: a bool trigger only matches a bool-typed option, a
-      # string trigger only the converted string.
+      # conversion: only the converted native value's own type can equal
+      # the trigger (a bool-typed option converts quoted/string booleans
+      # before the check; strings only equal string/native-str triggers).
       private def trigger_matches?(value : Arg, trigger : JSON::Any, wanted : String?) : Bool
-        text = value.converted_text(wanted || "str")
+        type = wanted || "str"
         case raw = trigger.raw
-        when Bool   then wanted == "bool" && value.kind == :bool && value.truthy == raw
-        when String then text == raw
-        when Int    then text == raw.to_s
-        when Float  then text == raw.to_s
-        else             false
+        when Bool
+          case type
+          when "bool"
+            converted = value.boolean_value
+            !converted.nil? && converted == raw
+          when "raw"
+            value.kind == :bool && value.truthy == raw
+          else
+            false
+          end
+        when String
+          case type
+          when "str", "path"
+            value.converted_text(type) == raw
+          when "raw"
+            value.kind == :str && value.text == raw
+          else
+            false
+          end
+        when Int, Float
+          case type
+          when "int", "float", "raw"
+            value.converted_text(type) == raw.to_s
+          else
+            false
+          end
+        else
+          false
         end
       end
 
@@ -740,42 +791,32 @@ module Krikri
       # order, each carrying the parent name as context).
       private def sub_spec_error(options : Array(Tuple(String, JSON::Any)), parameters : Hash(String, Arg)) : String?
         options.each do |name, spec|
+          next unless dict_valued?(spec)
           sub_spec = spec["options"]?.try(&.as_h?) || next
-          wanted = ArgSpecs.wanted_type(spec)
-          next unless wanted == "dict" || (wanted == "list" && spec["elements"]?.try(&.as_s?) == "dict")
           value = parameters[name]? || next
           next if value.kind == :none
+          sub_options = sub_spec.to_a
+          sub_aliases = ArgSpecs.alias_map(sub_options)
+          sub_defaults = ArgSpecs.defaults(sub_options)
           each_element(value) do |element|
             unless element.map?
               return "value of '#{name}' must be of type dict or list of dicts"
             end
-            sub_options = sub_spec.to_a
-            sub_aliases = ArgSpecs.alias_map(sub_options)
             sub_provided = {} of String => Arg
+            element.entries.each { |key, sub_value| sub_provided[key] = sub_value }
             element.entries.each do |key, sub_value|
-              sub_provided[sub_aliases[key]? || key] = sub_value
+              if canonical = sub_aliases[key]?
+                sub_provided[canonical] = sub_value
+              end
             end
             sub_parameters = sub_provided.dup
-            ArgSpecs.defaults(sub_options).each do |sub_name, default|
+            sub_defaults.each do |sub_name, default|
               sub_parameters[sub_name] = Arg.new(default) unless sub_parameters.has_key?(sub_name)
             end
-            sub_entry = JSON::Any.new({"options" => JSON::Any.new(sub_spec)})
-            if message = mutually_exclusive_error(sub_entry, sub_provided, name)
+            # The group checks read the parent option spec, not the options
+            # map: _validate_sub_spec calls them with value.get(attr).
+            if message = validate_parameters(spec, sub_options, sub_provided, sub_parameters, name)
               return message
-            end
-            if message = required_error(sub_options, sub_parameters, name)
-              return message
-            end
-            if message = types_error(sub_options, sub_parameters, name)
-              return message
-            end
-            if message = choices_error(sub_options, sub_parameters, name)
-              return message
-            end
-            %w[required_together required_one_of required_if required_by].each do |kind|
-              if message = group_error(kind, sub_entry, sub_parameters, name)
-                return message
-              end
             end
           end
         end
@@ -802,9 +843,8 @@ module Krikri
       private def sub_unsupported(options : Array(Tuple(String, JSON::Any)), provided : Hash(String, Arg)) : Array(String)
         found = [] of String
         options.each do |name, spec|
+          next unless dict_valued?(spec)
           sub_spec = spec["options"]?.try(&.as_h?) || next
-          wanted = ArgSpecs.wanted_type(spec)
-          next unless wanted == "dict" || (wanted == "list" && spec["elements"]?.try(&.as_s?) == "dict")
           value = provided[name]? || next
           next if value.kind == :none
           sub_aliases = ArgSpecs.alias_map(sub_spec.to_a)
@@ -839,9 +879,9 @@ module Krikri
     end
 
     # One module argument as ansible's validation sees it: the Python
-    # value PyYAML resolves a YAML node to (a plain scalar's YAML 1.1
-    # type, or the node's sequence/mapping shape), or the plain string a
-    # free-form action produced.
+    # value PyYAML resolves a YAML node to (its plain-scalar YAML 1.1
+    # type, an explicit tag, or the node's sequence/mapping shape), or
+    # the plain string a free-form action produced.
     struct Arg
       getter source : YAML::Nodes::Node | String | JSON::Any
 
@@ -868,8 +908,9 @@ module Krikri
         kind == :str
       end
 
-      # PyYAML's YAML 1.1 resolution of a plain scalar, or a spec
-      # default's own JSON-native type.
+      # PyYAML's YAML 1.1 resolution of a scalar (an explicit tag wins
+      # over the plain-scalar spelling), or a spec default's own
+      # JSON-native type.
       def kind : Symbol
         case source = @source
         when String                then :str
@@ -886,6 +927,15 @@ module Krikri
           end
         else
           node = source.as(YAML::Nodes::Scalar)
+          if tag = node.tag
+            case tag
+            when "tag:yaml.org,2002:null"                     then return :none
+            when "tag:yaml.org,2002:bool"                     then return :bool
+            when "tag:yaml.org,2002:int"                      then return :int
+            when "tag:yaml.org,2002:float"                    then return :float
+            when "tag:yaml.org,2002:str", "!vault", "!unsafe" then return :str
+            end
+          end
           return :str unless node.style == YAML::ScalarStyle::PLAIN
           text = node.value
           return :none if ArgsModuleRule::NULL_WORDS.includes?(text)
@@ -918,6 +968,25 @@ module Krikri
         {"yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON"}.includes?(text)
       end
 
+      # convert_bool.boolean(): a string matches BOOLEANS lowercased and
+      # stripped; bools pass through and ints/floats count only as 0/1.
+      def boolean_value : Bool?
+        case kind
+        when :bool then truthy
+        when :int, :float
+          n = self.number
+          return nil unless n
+          return true if n == 1
+          return false if n == 0
+          nil
+        when :str
+          word = text.downcase.strip
+          return true if ArgsModuleRule::BOOLEAN_TRUE_WORDS.includes?(word)
+          return false if ArgsModuleRule::BOOLEAN_FALSE_WORDS.includes?(word)
+          nil
+        end
+      end
+
       def type_name : String
         case kind
         when :none  then "NoneType"
@@ -930,8 +999,9 @@ module Krikri
         end
       end
 
-      # Python's int()/float() view of a literal (PyYAML's constructors
-      # parse 0x/0o/0b and leading-zero octal too).
+      # Python's int()/float() view of a literal (PyYAML's
+      # construct_yaml_int/construct_yaml_float: 0b/0x, leading-zero
+      # octal, sexagesimal, and .inf/.nan).
       def number : Int64 | Float64 | Nil
         case source = @source
         when JSON::Any
@@ -940,24 +1010,80 @@ module Krikri
           nil
         else
           case kind
-          when :int
-            cleaned = text.tr("_", "")
-            if cleaned =~ /\A[-+]?0[bB]/
-              cleaned.to_i64?(prefix: true)
-            elsif cleaned =~ /\A[-+]?0[oO]?[0-7]+\z/
-              negative = cleaned.starts_with?('-')
-              digits = cleaned.lstrip("+-").sub(/\A0[oO]?/, "")
-              parsed = digits.to_i64?(8)
-              parsed && (negative ? -parsed : parsed)
-            elsif cleaned =~ /\A[-+]?0[xX]/
-              cleaned.to_i64?(prefix: true)
-            else
-              cleaned.to_i64?
-            end
-          when :float
-            text.tr("_", "").to_f64?
+          when :int   then parse_int_number(text)
+          when :float then parse_float_number(text)
           end
         end
+      end
+
+      private def parse_int_number(text : String) : Int64?
+        cleaned = text.tr("_", "")
+        sign = 1_i64
+        if cleaned.starts_with?('-')
+          sign = -1
+          cleaned = cleaned[1..]
+        elsif cleaned.starts_with?('+')
+          cleaned = cleaned[1..]
+        end
+        parsed = if cleaned == "0"
+                   0_i64
+                 elsif cleaned.starts_with?("0b") || cleaned.starts_with?("0B")
+                   cleaned[2..].to_i64?(2)
+                 elsif cleaned.starts_with?("0x") || cleaned.starts_with?("0X")
+                   cleaned[2..].to_i64?(16)
+                 elsif cleaned.starts_with?("0")
+                   cleaned[1..].to_i64?(8)
+                 elsif cleaned.includes?(':')
+                   sexagesimal_int(cleaned)
+                 else
+                   cleaned.to_i64?(10)
+                 end
+        return nil unless parsed
+        sign < 0 ? -parsed : parsed
+      rescue OverflowError
+        nil
+      end
+
+      private def sexagesimal_int(text : String) : Int64?
+        total = 0_i64
+        base = 1_i64
+        text.split(':').reverse_each do |part|
+          digit = part.to_i64?(10)
+          return nil unless digit
+          total += digit * base
+          base *= 60
+        end
+        total
+      end
+
+      private def parse_float_number(text : String) : Float64?
+        cleaned = text.tr("_", "").downcase
+        negative = cleaned.starts_with?('-')
+        unsigned = cleaned.lstrip("+-")
+        value = case unsigned
+                when ".inf" then Float64::INFINITY
+                when ".nan" then Float64::NAN
+                else
+                  if unsigned.includes?(':')
+                    sexagesimal_float(unsigned)
+                  else
+                    unsigned.to_f64?
+                  end
+                end
+        return nil unless value
+        negative ? -value : value
+      end
+
+      private def sexagesimal_float(text : String) : Float64?
+        total = 0.0
+        base = 1.0
+        text.split(':').reverse_each do |part|
+          digit = part.to_f64?
+          return nil unless digit
+          total += digit * base
+          base *= 60
+        end
+        total
       end
 
       # Python repr() of the value, for the messages that embed it.
@@ -965,8 +1091,8 @@ module Krikri
         case kind
         when :none  then "None"
         when :bool  then truthy ? "True" : "False"
-        when :int   then (number || 0).to_s
-        when :float then (number || 0.0).to_s
+        when :int   then (number || text).to_s
+        when :float then (number || text).to_s
         when :seq   then "[#{members.map(&.repr).join(", ")}]"
         when :map   then "{#{entries.map { |key, value| "'#{key}': #{value.repr}" }.join(", ")}}"
         else             "'#{text}'"
@@ -1015,9 +1141,9 @@ module Krikri
         when :none
           wanted == "str" || wanted == "path" ? "" : "None"
         when :bool
-          wanted == "str" || wanted == "path" ? (truthy ? "True" : "False") : text
+          truthy ? "True" : "False"
         when :int, :float
-          wanted == "str" || wanted == "path" ? number.to_s : text
+          (number || text).to_s
         else
           text
         end
