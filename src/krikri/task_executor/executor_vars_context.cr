@@ -7756,9 +7756,16 @@ module Krikri
     end
 
     # Keys in *merged* reachable by following variable references through
-    # *seed*'s text and the intermediate string values, with quoted
+    # *seed*'s text and the intermediate string values, with Jinja string
     # literals stripped so `select('search', 'rel=.last.')` cannot pass
-    # for a reference.
+    # for a reference. The stripping applies only to string literals
+    # INSIDE template spans (`{{ }}`/`{% %}`) and to quoted literals in a
+    # bare expression seed (a `when:`-style clause): a seed that is
+    # itself quoted source text (`"{{ nvm_user }}"`, the raw keyword
+    # value line) keeps its identifiers, because those outer quotes are
+    # YAML/keyword-value quoting, not Jinja literals (issue #3290's
+    # regression: blanking them emptied the reachable set and the
+    # defaults definition fell out of the candidate scan).
     private def transitively_referenced_var_keys(merged : Hash(String, JSON::Any), seed : String) : Set(String)
       reachable = Set(String).new
       frontier = [] of String
@@ -7771,11 +7778,133 @@ module Krikri
       reachable
     end
 
+    # The identifiers *text* references, for the reachability BFS above:
+    # one pass that drops Jinja string literals (and `{# #}` comments)
+    # and keeps everything else - template-span code, bare-expression
+    # code, and the plain text a seed carries outside any span (a
+    # `lookup('vars', ...)` seed suffix names vars there). A quote opens
+    # a literal only where a Jinja string could start: inside a span, or
+    # outside one when the previous character is not part of a word (so
+    # an apostrophe in template-file prose cannot swallow a span) - and
+    # never when it wraps the whole seed text around a template span
+    # (the keyword-value source line above). A literal opened OUTSIDE a
+    # span also ends at the newline, so prose quotes in a template file
+    # cannot swallow the rest of the file either.
     private def scan_var_references(text : String, merged : Hash(String, JSON::Any), reachable : Set(String), frontier : Array(String)) : Nil
-      text.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ").scan(/[A-Za-z_][A-Za-z0-9_]*/).each do |match|
+      code = String.build do |io|
+        size = text.size
+        i = 0
+        in_template = false
+        in_comment = false
+        quote : Char? = nil
+        triple = false
+        quote_in_template = false
+        at_start = true
+        while i < size
+          ch = text[i]
+          if in_comment
+            if ch == '#' && text[i + 1]? == '}'
+              in_comment = false
+              i += 2
+            else
+              i += 1
+            end
+            next
+          end
+          if q = quote
+            if ch == '\n' && !quote_in_template && !triple
+              quote = nil
+              next
+            end
+            if triple
+              if ch == q && text[i + 1]? == q && text[i + 2]? == q
+                quote = nil
+                triple = false
+                i += 3
+              else
+                i += 1
+              end
+            elsif ch == '\\'
+              i += 2
+            elsif ch == q
+              quote = nil
+              i += 1
+            else
+              i += 1
+            end
+            at_start = false
+            next
+          end
+          if !in_template && ch == '{' && (nxt = text[i + 1]?)
+            case nxt
+            when '{', '%'
+              in_template = true
+              at_start = false
+              i += 2
+              next
+            when '#'
+              in_comment = true
+              at_start = false
+              i += 2
+              next
+            end
+          end
+          if in_template && ch == '}' && text[i + 1]? == '}'
+            in_template = false
+            at_start = false
+            i += 2
+            next
+          end
+          if in_template && ch == '%' && text[i + 1]? == '}'
+            in_template = false
+            at_start = false
+            i += 2
+            next
+          end
+          if (ch == '\'' || ch == '"') && (in_template || !word_char?(i > 0 ? text[i - 1] : nil)) &&
+             !(at_start && quoted_region_has_template?(text, i))
+            quote = ch
+            quote_in_template = in_template
+            triple = text[i + 1]? == ch && text[i + 2]? == ch
+            at_start = false
+            i += triple ? 3 : 1
+            next
+          end
+          io << ch
+          at_start = false unless ch.whitespace?
+          i += 1
+        end
+      end
+      code.scan(/[A-Za-z_][A-Za-z0-9_]*/).each do |match|
         id = match[0]
         frontier << id if merged.has_key?(id) && reachable.add?(id)
       end
+    end
+
+    private def word_char?(ch : Char?) : Bool
+      return false unless ch
+      ch.alphanumeric? || ch == '_'
+    end
+
+    # Whether the quoted region starting at *from* (a quote character)
+    # contains a template delimiter before its matching close quote -
+    # the shape of a seed whose outer quotes are source quoting around
+    # a template (`"{{ nvm_user }}"`), as opposed to a Jinja string
+    # literal that merely starts the text.
+    private def quoted_region_has_template?(text : String, from : Int32) : Bool
+      quote = text[from]
+      j = from + 1
+      while j < text.size
+        ch = text[j]
+        if ch == '\\'
+          j += 2
+          next
+        end
+        return true if ch == '{' && (nxt = text[j + 1]?) && (nxt == '{' || nxt == '%' || nxt == '#')
+        break if ch == quote
+        j += 1
+      end
+      false
     end
 
     # The source position of the unique string leaf inside a container

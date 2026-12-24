@@ -170,4 +170,49 @@ describe "task-arg undef-chain stanza with multiple failing vars" do
   ensure
     FileUtils.rm_rf(tempdir) if tempdir
   end
+
+  # Issue #3290 (regression leg) - the quoted-literal stripping must not
+  # blank a seed whose OUTER quotes are YAML/keyword source quoting:
+  # `become_user: "{{ routed_var }}"` reaches its seed as the raw source
+  # line including the quotes, and `"{{ ... }}"` must still name
+  # routed_var, while the unreachable sibling failing with the same
+  # message stays filtered out (the three-link chain against real
+  # ansible-playbook 2.21.6, same shape as ansible_ssh_user_alias_test).
+  it "emits the three-link chain for a quoted keyword seed through a role default" do
+    tempdir = File.tempname("undef-chain-keyword").tap { |dir| Dir.mkdir(dir) }
+    role = File.join(tempdir, "roles", "kwrole")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+    playbook = File.join(tempdir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - kwrole
+      YAML
+    defaults_file = File.join(role, "defaults", "main.yml")
+    File.write(defaults_file, <<-YAML)
+      routed_var: "{{ missing_3290 }}"
+      sibling_var: "{{ missing_3290 }}"
+      YAML
+    tasks_file = File.join(role, "tasks", "main.yml")
+    File.write(tasks_file, <<-YAML)
+      ---
+      - name: routed
+        ansible.builtin.command: /bin/true
+        become: false
+        become_user: "{{ routed_var }}"
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    text.must_include("Error processing keyword 'become_user'.\nOrigin")
+    stanza = "'missing_3290' is undefined\nOrigin: #{File.expand_path(defaults_file)}:1:13"
+    text.scan(stanza).size.must_equal(1, text)
+    text.wont_include("Origin: #{File.expand_path(defaults_file)}:2:")
+  ensure
+    FileUtils.rm_rf(tempdir) if tempdir
+  end
 end
