@@ -8,20 +8,13 @@ require "./ansible_config"
 
 # krikri's module-name reference data - and nothing else. Every answer here
 # comes from krikri's OWN baked tables (collection_runtime_data.cr,
-# builtin_module_names_data.cr), the role/playbook `library/` and
-# `action_plugins/` files beside a playbook, or its natively ported plugin
-# set. krikri never reads an installed ansible-core or collections tree to
-# make a decision: its behavior is identical on a controller that has
-# neither installed (see KNOWN_MISSING.md's "krikri never consults an
-# installed ansible-core or collections tree").
-#
-# The tables are CAPTURED at dev time by scripts/gen_collection_runtime_data.py
-# from a pinned ansible-core + collections environment (a collection's first
-# copy in real's own search order, so the redirect chains, release versions
-# and deprecation events match what real's loader would read there). This
-# engine previously walked the controller's own installs for all of it,
-# which made resolution, version gating and deprecation output depend on
-# whatever happened to be installed.
+# builtin_module_names_data.cr, captured at dev time by
+# scripts/gen_collection_runtime_data.py and scripts/gen_builtin_runtime_data.py),
+# the role/playbook `library/` and `action_plugins/` files beside a playbook,
+# or its natively ported plugin set. krikri never reads an installed
+# ansible-core or collections tree to make a decision: its behavior is
+# identical on a controller that has neither installed (see KNOWN_MISSING.md's
+# "krikri never consults an installed ansible-core or collections tree").
 #
 # What is deliberately NOT here: anything about EXECUTING a python plugin.
 # A role's or playbook's `library/*.py` module, a collection's python plugin
@@ -36,7 +29,9 @@ module Krikri
 
     # ansible-core's own MODULE_IGNORE_EXTS: the extensions its loader's
     # fuzzy module match skips, so an editor backup or a README beside a
-    # module never counts as the module.
+    # module never counts as the module. Duplicated from
+    # PythonModuleRunner's (which requires this file) over a generated
+    # constants table - keep the two in step.
     MODULE_IGNORE_EXTS = %w[.pyc .pyo .swp .bak ~ .rpm .md .txt .rst .yaml .yml .ini]
 
     # What krikri's baked tables can say about a module name: true
@@ -65,11 +60,14 @@ module Krikri
     # issue #1986.
     #
     # amazon.aws is the same kind of bare-redirect miss for `ec2`, which
-    # 10.1.1 and 11.5.1 do not ship: its baked record carries a paths flag
-    # but no plugin files at all, so `ec2` is a probed name rather than a
-    # tree-derived answer. Every other amazon.aws module stays undecidable -
-    # the release does ship them (ec2_ami_info, issue #2014; `aws_s3`
-    # resolves there through its own redirect to `s3_object`, issue #3087).
+    # neither adjacent release (10.1.1) nor the captured pin (11.5.1) ships:
+    # openstack.cloud's empty capture is what makes its ten names probed
+    # rather than tree-derived, while amazon.aws's tree IS captured (and
+    # simply carries no ec2.py), so `ec2` stays listed to keep the bare and
+    # FQCN spellings answering alike. Every other amazon.aws module stays
+    # undecidable where its tree is silent - the release does ship them
+    # (ec2_ami_info, issue #2014; `aws_s3` resolves there through its own
+    # redirect to `s3_object`, issue #3087).
     CAPTURED_RELEASE_ABSENT_MODULES = Set{
       "amazon.aws.ec2",
       "openstack.cloud.os_flavor_info",
@@ -142,7 +140,7 @@ module Krikri
         roots << candidate if Dir.exists?(candidate)
       end
 
-      roots = roots.uniq
+      roots = roots.uniq!
       @@roots = roots
       roots
     end
@@ -165,7 +163,7 @@ module Krikri
           bases << candidate if Dir.exists?(candidate)
         end
       end
-      bases.uniq
+      bases.uniq!
     rescue
       # Dir.glob raises when the process's own working directory vanished
       # (a plugin's `chdir:` case) - no roots is the honest answer.
@@ -211,8 +209,8 @@ module Krikri
       version = parsed["collection_info"]?.try(&.["version"]?).try(&.as_s?)
       version && !version.empty? ? version : nil
     rescue
-      # An unreadable or malformed adjacent manifest pins nothing; the baked
-      # release is the fallback, exactly as on a controller without the tree.
+      # Unreadable/malformed adjacent manifest: nil, so the baked release
+      # (or the caller's fallback) applies, exactly as without the tree.
       nil
     end
 
@@ -223,8 +221,7 @@ module Krikri
     # release when it ships the collection, else the captured environment's
     # pin. nil when the name resolves to ansible-core itself, to a
     # role-private library/ module, or when the captured release carries no
-    # version - callers keep their existing modeling then (see
-    # version_before?'s unknown-version default).
+    # version - callers keep their existing modeling then.
     def self.module_provider_version(name : String, playbook_dir : String? = nil) : String?
       if pinned = CollectionRuntimeData.module_versions[name]?
         if adjacent = playbook_collection_version(pinned[0], playbook_dir)
@@ -284,23 +281,18 @@ module Krikri
     # ansible.builtin's own lookups plus the builtin runtime's
     # plugin_routing.lookup redirect table (`redis` -> community.general) -
     # both baked, so the answer is the same on a controller with no
-    # collections installed at all (issue #1508: a bare `lookup('kpg_raise')`
-    # used to render the literal "undefined" where real fails the task with
-    # "was not found").
+    # collections installed at all (issue #1508).
     #
     # The loader does NOT scan every collection's plugins/lookup for a bare
-    # name (live-verified vs 2.21.6 + community.general 12.5.0 installed:
-    # bare `dig`/`onepassword` resolve through their redirects, while bare
-    # `random_string`/`random_pet`/`merge_variables` fail with "The lookup
-    # plugin '<name>' was not found."), so the captured collections' lookup
-    # names are deliberately not consulted here - issues #2762/#2763.
+    # name (bare `dig`/`onepassword` resolve through their redirects, while
+    # bare `random_string`/`random_pet`/`merge_variables` fail), so the
+    # captured collections' lookup names are deliberately not consulted
+    # here - issues #2762/#2763.
     def self.bare_lookup_resolves?(name : String) : Bool?
       return nil if name.empty? || name.includes?(".")
       return true if builtin_lookup_names.includes?(name)
-      if redirects = baked_redirects("lookup")
-        if target = redirects[name]?
-          return true if lookup_chain_resolves?(target, Set(String).new)
-        end
+      if target = baked_redirects("lookup")[name]?
+        return true if lookup_chain_resolves?(target, Set(String).new)
       end
       false
     end
@@ -318,10 +310,11 @@ module Krikri
         return builtin_lookup_names.includes?(leaf)
       end
       fq = "#{parts[0]}.#{parts[1]}"
-      if paths = CollectionRuntimeData.collection(fq).try(&.paths)
+      record = CollectionRuntimeData.collection(fq)
+      if paths = record.try(&.paths)
         return true if paths.includes?("plugins/lookup/#{leaf}.py")
       end
-      if target = CollectionRuntimeData.collection(fq).try(&.redirects["lookup"]?.try(&.[leaf]?))
+      if target = record.try(&.redirects["lookup"]?.try(&.[leaf]?))
         return lookup_chain_resolves?(target, seen)
       end
       false
@@ -334,9 +327,8 @@ module Krikri
     # ansible-core but the action routing redirects onto ansible.builtin.dnf,
     # and real runs it, live-verified vs 2.19.11).
     #
-    # Decoded once per process: the tables are a gzip+base64 JSON blob, and
-    # re-decoding it on every lookup cost ~130ms of CPU per task (several
-    # lookups per task in parse_task's name resolution).
+    # Decoded once per process: re-decoding the blob on every lookup cost
+    # ~130ms of CPU per task.
     @@baked_redirects : {Hash(String, String), Hash(String, String), Hash(String, String)}?
     @@builtin_module_names : Set(String)?
     @@builtin_lookup_names : Set(String)?
@@ -350,6 +342,8 @@ module Krikri
     end
 
     private def self.baked_redirects(kind : String) : Hash(String, String)
+      # Unknown kinds (anything but the two named here) read the lookup
+      # table - `chain_resolves?` is only ever called with "modules".
       modules, action, lookups = (@@baked_redirects ||= Krikri.builtin_runtime_redirects)
       case kind
       when "modules" then modules
@@ -383,9 +377,7 @@ module Krikri
     # an action-routing entry) and then every target collection's own
     # plugin_routing redirect from the captured environment, until no entry
     # matches (cycle-limited like real's own chase). A name with no redirect
-    # entry comes back unchanged; a collection the capture never saw ends
-    # the chain exactly where real's loader would stop without that
-    # collection installed.
+    # entry comes back unchanged.
     #
     # The name real reports in the task-args finalization error is the chain
     # END, not the first hop (issue #800: 'hetzner.hcloud.ssh_key', not the
@@ -446,7 +438,7 @@ module Krikri
       CollectionRuntimeData.action_plugins.fetch("ansible.builtin", nil).try(&.has_key?(leaf)) || false
     end
 
-    # Whether real's plugin loader would find an ACTION plugin for the task
+    # Whether real's plugin loader finds an ACTION plugin for the task
     # action AS WRITTEN, inside the task's own collections scope - the thing
     # that decides which collection action plugins real IMPORTS (and thus
     # whose deprecated module_utils imports it prints).
@@ -515,36 +507,20 @@ module Krikri
       leaf = parts[2..].join('.')
       result = collection_has_action_plugin?(parts[0], parts[1], leaf)
       return result unless result == false
-      cached = CollectionRuntimeData.collection("#{parts[0]}.#{parts[1]}")
-      if target = cached.try(&.redirects["action"]?.try(&.[leaf]?))
+      record = CollectionRuntimeData.collection("#{parts[0]}.#{parts[1]}")
+      if target = record.try(&.redirects["action"]?.try(&.[leaf]?))
         return action_chain_resolves?(target, seen)
       end
       # An empty captured tree proves nothing (issue #2014): the release
       # real's loader imports ships action plugins the baked tree does not
       # carry (amazon.aws's `aws_s3` -> `s3_object`, issue #3087). A name
       # probed absent stays a miss.
-      if cached.try(&.paths).try(&.empty?)
+      if record.try(&.paths).try(&.empty?)
         return false if CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
         return nil
       end
       false
     end
-
-    # Whether real's loader resolves `name` to a module file known to the
-    # captured environment. Returns false ONLY when krikri's own tables say
-    # the name cannot resolve (an ansible-core builtin/redirect miss, or a
-    # captured collection that ships no such module file); nil means
-    # undecidable (a collection the capture kept no file tree on, a
-    # redirect cycle, a templated name) and callers must stay permissive.
-    #
-    # This is krikri-lint's module-existence check (ansible-lint's
-    # `syntax-check` rule). It is NOT the playbook parser's decision: krikri
-    # does not refuse a playbook wholesale over an unknown module name - an
-    # unresolvable name takes the executor's unavailable-module flow, so a
-    # when:-gated task real would never resolve still skips cleanly here
-    # (round 811000; the parse-time refusal this replaced was never
-    # approved, and it made the whole run depend on the controller's
-    # installed collections).
 
     # Whether the PINNED release was probed for `name` and ships neither a
     # module file nor an action plugin for it (see
@@ -555,6 +531,21 @@ module Krikri
       PINNED_RELEASE_ABSENT_NAMES.includes?(name)
     end
 
+    # Whether real's loader resolves `name` to a module file known to the
+    # captured environment. Returns false ONLY when krikri's own tables say
+    # the name cannot resolve (an ansible-core builtin/redirect miss, or a
+    # captured collection that ships no such module file); nil means
+    # undecidable (a collection the capture kept no file tree on, a
+    # redirect cycle, a templated name) and callers must stay permissive.
+    #
+    # This is the module-existence check krikri-lint's `syntax-check` rule
+    # reports on, and the playbook parser's load-time refusal follows the
+    # same verdict: a definite miss refuses the whole playbook at load,
+    # while an undecidable or resolvable name takes the executor's
+    # unavailable-module flow, so a when:-gated task real would never
+    # resolve still skips cleanly here (round 811000). A name in
+    # PINNED_RELEASE_ABSENT_NAMES is the one exception: it refuses at load
+    # wherever real searches (see pinned_release_ships_nothing?).
     def self.reference_resolves?(name : String,
                                  task_collections : Array(String) = [] of String,
                                  role_path : String? = nil,
@@ -608,7 +599,7 @@ module Krikri
     # grammar rather than a flat plugin name, and stays undecidable.
     private def self.builtin_namespace_resolution(leaf : String) : Resolution
       return {resolves: nil} if leaf.empty? || leaf.includes?('.')
-      return {resolves: true} if builtin_target?("modules", leaf) || builtin_action_plugin?(leaf)
+      return {resolves: true} if builtin_module?(leaf) || builtin_action_plugin?(leaf)
 
       if target = baked_redirects("modules")[leaf]?
         return {resolves: false} if redirect_target_collection_unknown?(target)
@@ -645,30 +636,26 @@ module Krikri
 
       # A chain the capture could not decide must stay undecidable rather
       # than fall through to "cannot exist anywhere": the capture kept no
-      # file tree for that target (google.cloud's gcp_compute_disk, issue
-      # #1744), and a caller that refuses definitive misses would then
-      # abort a run a controller with the collection installed performs.
+      # file tree for that target (issue #1744), and a caller that refuses
+      # definitive misses would then abort a run real performs.
       decided, uncertain = bare_redirect_resolution(name)
       return decided if decided
 
       return {resolves: true} if task_collections.any? { |entry| listed_collection_provides?(name, entry) }
 
-      # Real's _find_plugin_legacy searches legacy library paths and then
-      # only tries the ansible.builtin.<name> routing (issue #3131): it never
-      # scans unscoped collections for a bare module name. A leaf another
-      # collection ships (community.general's btrfs_subvolume) is a miss real
-      # refuses the playbook for at load unless the task's collections: scope
-      # lists it, which is decided above.
+      # Real's legacy finder only tries the ansible.builtin.<name> routing
+      # (issue #3131): it never scans unscoped collections for a bare module
+      # name, so a leaf another collection ships is a miss real refuses at
+      # load unless the task's collections: scope lists it (decided above).
 
       # A task/play `collections:` list naming a release the capture kept no
       # module tree for is undecidable, not a miss: real searches that
       # collection first and this engine cannot see what it ships.
       return {resolves: nil} if task_collections.any? { |entry| scope_undecidable?(entry) }
 
-      # A role-local action plugin: ansible's observed behaviour
-      # (gwerlas.libvirt, issue #517) is that shipping
-      # `action_plugins/warn.py` inside a role makes the bare action name
-      # `warn:` resolve at load time.
+      # A role-local action plugin: shipping `action_plugins/<name>.py`
+      # inside a role makes the bare action name resolve at load time
+      # (issue #517).
       return {resolves: true} if local_action_plugin?(name, role_path, playbook_dir)
 
       {resolves: uncertain ? nil : false}
@@ -750,7 +737,7 @@ module Krikri
 
     # Would that adjacent tree resolve the redirect target `fqcn`? Only the
     # target collection's own presence is checked: whether that release
-    # still ships the leaf is the accepted controller-version limit.
+    # still ships the leaf is not checked here.
     def self.playbook_collection_provides?(fqcn : String, playbook_dir : String?) : Bool
       parts = fqcn.split('.')
       return false if parts.size < 3
@@ -769,10 +756,10 @@ module Krikri
       Dir.glob(File.join(root, "*", "*", "plugins", "{modules,action}", "**", "#{leaf}.py")).present?
     end
 
-    # The redirect-chain resolution for an FQCN along one routing kind: the
-    # captured collection must ship the plugin file, or redirect onward
-    # through its own routing table, with ansible_builtin_runtime.yml's
-    # FQCN keys consulted when the collection chain ends.
+    # The redirect-chain resolution for an FQCN. `kind` is always "modules"
+    # today (the action and lookup chains have their own walkers); it is
+    # threaded through only so a hop's own routing table is read under the
+    # right key.
     private def self.chain_resolves?(kind : String, fqcn : String, seen : Set(String)) : Resolution # ameba:disable Metrics/CyclomaticComplexity
       return {resolves: nil} if seen.includes?(fqcn) || seen.size > MAX_REDIRECT_HOPS
       seen << fqcn
@@ -782,20 +769,19 @@ module Krikri
       ns, coll = parts[0], parts[1]
       leaf = parts[2..].join('.')
 
-      return {resolves: builtin_target?(kind, leaf)} if ns == "ansible" && coll == "builtin"
+      return {resolves: builtin_module?(leaf)} if ns == "ansible" && coll == "builtin"
 
-      if paths = CollectionRuntimeData.collection("#{ns}.#{coll}").try(&.paths)
-        result = captured_collection_resolution(kind, paths, "#{ns}.#{coll}", leaf, fqcn, seen)
+      record = CollectionRuntimeData.collection("#{ns}.#{coll}")
+      if record && (paths = record.paths)
+        result = captured_collection_resolution(kind, paths, record.redirects, leaf, fqcn, seen)
         return result unless result[:resolves] == false
         # The names probed against the captured release stay definitive even
         # where the tree cannot show it.
         return {resolves: false} if kind == "modules" && CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
-        # Otherwise an EMPTY captured tree proves nothing: the baked
-        # amazon.aws record carries a paths flag but no plugin files, while
-        # the release real's loader imports does ship modules krikri finds
-        # there (ec2_ami_info, issue #2014). Only a populated tree can show
-        # a plugin file absent, so an empty one is undecidable the same way
-        # a collection with no paths record at all is.
+        # Otherwise an EMPTY captured tree proves nothing: only a populated
+        # tree can show a plugin file absent, so an empty one is
+        # undecidable (issue #2014) the same way a collection with no
+        # paths record at all is.
         return {resolves: nil} if paths.empty?
         return result
       end
@@ -813,8 +799,8 @@ module Krikri
       # still resolve the name, everything else stays undecidable - except a
       # leaf the captured release was probed for and provably does not ship.
       return {resolves: false} if kind == "modules" && CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
-      if cached = CollectionRuntimeData.collection("#{ns}.#{coll}")
-        if target = cached.redirects[kind]?.try(&.[leaf]?)
+      if record
+        if target = record.redirects[kind]?.try(&.[leaf]?)
           result = chain_resolves?(kind, target, seen)
           return result unless result[:resolves].nil?
         end
@@ -822,30 +808,18 @@ module Krikri
           result = chain_resolves?(kind, target, seen)
           return result unless result[:resolves].nil?
         end
-        return {resolves: nil}
       end
       {resolves: nil}
-    end
-
-    # Does ansible-core provide `leaf` under this routing kind? For "action"
-    # either the action plugin file or the module file (a module without a
-    # dedicated action plugin still runs through the generic normal action).
-    private def self.builtin_target?(kind : String, leaf : String) : Bool
-      case kind
-      when "modules"
-        builtin_module?(leaf)
-      when "lookup"
-        builtin_lookup_names.includes?(leaf)
-      else
-        builtin_action_plugin?(leaf) || builtin_module?(leaf)
-      end
     end
 
     # A captured collection's own resolution: the plugin file, then its
     # routing redirects, then the builtin runtime's FQCN redirect. The
     # captured tree IS real's first-copy view, so a file it does not carry
-    # is definitively absent for real too.
-    private def self.captured_collection_resolution(kind : String, paths : Set(String), fq : String,
+    # is definitively absent for real too. `redirects` is the record's
+    # routing table, passed in because Collection is a private constant
+    # there - this method only reads it.
+    private def self.captured_collection_resolution(kind : String, paths : Set(String),
+                                                    redirects : Hash(String, Hash(String, String)),
                                                     leaf : String, fqcn : String, seen : Set(String)) : Resolution
       return {resolves: true} if collection_leaf_file?(kind, paths, leaf)
       # A routing entry whose target the capture could not follow
@@ -854,7 +828,7 @@ module Krikri
       # the hop into a collection it HAS installed, so a file this tree does
       # not carry is not proof the name resolves nowhere.
       undecidable = false
-      if target = CollectionRuntimeData.collection(fq).try(&.redirects[kind]?.try(&.[leaf]?))
+      if target = redirects[kind]?.try(&.[leaf]?)
         result = chain_resolves?(kind, target, seen)
         return result unless result[:resolves].nil?
         undecidable = true
@@ -947,10 +921,7 @@ module Krikri
       short = name.rpartition('.')[2]
       return false if short.empty?
 
-      roots = [] of String
-      roots << File.join(role_path, "library") if role_path
-      roots.concat(PythonFilterRunner.loaded_role_roots("library"))
-      roots << File.join(playbook_dir, "library") if playbook_dir && !playbook_dir.empty?
+      roots = local_plugin_roots("library", role_path, playbook_dir)
       # ansible's configured module path (ansible.cfg `[defaults] library` /
       # ANSIBLE_LIBRARY) is searched after the role- and playbook-local
       # extra dirs.
@@ -959,9 +930,8 @@ module Krikri
       roots.each do |root|
         return true if File.file?(File.join(root, "#{short}.py"))
         return true if File.file?(File.join(root, short))
-        # A dangling symlink (debops-contrib.btrfs ships library/
-        # btrfs_subvolume.py -> ../submodules/..., an uninitialised git
-        # submodule) is no module file.
+        # File.file? follows symlinks, so a dangling one (an uninitialised
+        # git submodule target) never counts as a module file.
         found = Dir.glob(File.join(root, "#{short}.*")).sort.any? do |other|
           File.file?(other) && !MODULE_IGNORE_EXTS.any? { |ext| other.ends_with?(ext) }
         end
@@ -980,13 +950,23 @@ module Krikri
       short = name.rpartition('.')[2]
       return false if short.empty?
 
-      roots = [] of String
-      roots << File.join(role_path, "action_plugins") if role_path && !role_path.empty?
-      roots.concat(PythonFilterRunner.loaded_role_roots("action_plugins"))
-      roots << File.join(playbook_dir, "action_plugins") if playbook_dir && !playbook_dir.empty?
+      roots = local_plugin_roots("action_plugins", role_path, playbook_dir)
       roots.concat(PythonFilterRunner.configured_roots("action", "ANSIBLE_ACTION_PLUGINS"))
 
       roots.any? { |root| File.file?(File.join(root, "#{short}.py")) }
+    end
+
+    # The role/playbook-local search roots for a plugin subdir, nearest
+    # first: this role's own dir, every role loaded so far (ansible keeps
+    # a role's plugin dirs on the search path for the rest of the run),
+    # then the playbook-adjacent dir. Shared by library_module? and
+    # local_action_plugin?. Callers append their configured roots after.
+    private def self.local_plugin_roots(subdir : String, role_path : String?, playbook_dir : String?) : Array(String)
+      roots = [] of String
+      roots << File.join(role_path, subdir) if role_path && !role_path.empty?
+      roots.concat(PythonFilterRunner.loaded_role_roots(subdir))
+      roots << File.join(playbook_dir, subdir) if playbook_dir && !playbook_dir.empty?
+      roots
     end
 
     # A role's own meta/main.yml `collections:` list - the role's
@@ -1004,20 +984,19 @@ module Krikri
       collections = [] of String
       meta = File.join(role_path, "meta", "main.yml")
       if File.file?(meta)
-        begin
-          parsed = YAML.parse(File.read(meta))
-          if list = parsed["collections"]?.try(&.as_a?)
-            list.each do |entry|
-              name = entry.as_s?
-              collections << name if name
-            end
+        if list = YAML.parse(File.read(meta))["collections"]?.try(&.as_a?)
+          list.each do |entry|
+            name = entry.as_s?
+            collections << name if name
           end
-        rescue
-          # unreadable meta contributes nothing
         end
       end
       @@role_meta_collections[role_path] = collections
       collections
+    rescue
+      # An unreadable/malformed meta declares no collections. Deliberately
+      # not memoized: a later spec may fix the file and re-read it.
+      [] of String
     end
   end
 end
