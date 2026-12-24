@@ -1,0 +1,9 @@
+42:
+  hosts:
+    h1:
+web:
+  vars:
+    color: "blue"
+  hosts:
+    w1:
+      ansible_connection: local
