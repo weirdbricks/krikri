@@ -44,7 +44,7 @@ module Krikri
   #   module-start ladder performs on hosts without the bindings (default
   #   true); on an apt-less target it also selects which message the
   #   ladder fails with, the way ansible-core 2.19.11's main() ladder does
-  #   (see that ladder's comment in #execute)
+  #   (see #python_apt_ladder_failure)
   # - validate_certs: accepted, documented no-op (see the class doc below
   #   for why)
   # - mode: applied to the resulting file
@@ -63,24 +63,23 @@ module Krikri
   # main` line, fetches the PPA's signing-key fingerprint from the
   # Launchpad API (`https://api.launchpad.net/1.0/~<owner>/+archive/<name>`,
   # native `HTTP::Client` - no `curl`/`wget` shellout, same rationale as
-  # `get_url.cr`), then exports that key from `hkp://keyserver.ubuntu.com:80`
-  # via `gpg --export` (shelled - GPG protocol/keyring handling has no
+  # `get_url.cr`), then imports that key from `hkp://keyserver.ubuntu.com:80`
+  # (shelled - GPG protocol/keyring handling has no
   # native Crystal equivalent in this codebase, and Ansible's own
   # module shells to `apt-key`/`gpg` for exactly the same reason) into
   # the first existing directory of `/etc/apt/keyrings`,
   # `/etc/apt/trusted.gpg.d`, `/usr/share/keyrings` (Ansible's own
-  # search order). The key export is redirected straight to the keyfile
+  # search order) - via `apt-key adv --recv-keys` when `apt-key` exists
+  # (Ansible's own preferred path), else `gpg --export` into a keyfile
+  # (see #ensure_ppa_key). The gpg export is redirected straight to the keyfile
   # by the shell command itself (`gpg ... --export ... > keyfile`) rather
   # than captured through this plugin's own `remote_exec` - a GPG key
   # blob is arbitrary binary data, and `remote_exec`'s stdout capture is
   # a Crystal `String` (UTF-8), which isn't a safe carrier for it;
   # Ansible's own Python implementation has the identical problem and
   # solves it the same way (`encoding=None` to keep raw bytes, written
-  # directly to the keyfile). `apt-key` itself isn't implemented - it's
-  # deprecated/removed on current Debian/Ubuntu (confirmed: this
-  # environment has `gpg` but no `apt-key` binary at all), and
-  # Ansible already prefers `gpg` when both exist. The already-has-this-key
-  # check Ansible does before exporting (`_key_already_exists`,
+  # directly to the keyfile). The already-has-this-key
+  # check Ansible does before importing (`_key_already_exists`,
   # itself shelling to `apt-key export` when apt-key exists, else
   # scanning existing keyrings with `gpg --list-packets`) IS replicated:
   # it runs BEFORE Ansible's `if not self.module.check_mode` gate, so a
@@ -91,37 +90,18 @@ module Krikri
   # skipping the probe reported changed and then failed further down the
   # play on a task real never reached). Its result also decides whether
   # the key gets imported at all, exactly as in real.
-  # `install_python_apt` gates the same
-  # module-start auto-install real performs when the bindings are missing
-  # and apt-get exists (`apt-get update`, then
-  # `apt-get install python3-apt -y -q`) - a real, persistent host
-  # mutation whose effect later tasks can observe, so it cannot be
-  # skipped just because krikri itself never imports python-apt; on an
-  # apt-less host it instead selects the ladder's message, see #execute's
-  # ladder comment.
   # `validate_certs` is an accepted-as-documented
   # no-op: the plugin's one HTTPS fetch (the Launchpad API call above) always
   # verifies certificates via native `HTTP::Client`, which has no
   # disable-TLS-verification switch wired here - Ansible's
   # `validate_certs: false` only relaxes its own fetches, which there's
   # no reason to replicate for a param real playbooks pass by default.
-  # `update_cache_retries`/`update_cache_retry_max_delay` ARE wired for
-  # real: the post-change `apt-get update` retries up to
-  # `update_cache_retries` total attempts with Ansible's own
-  # `2**retry + jitter` (capped at `update_cache_retry_max_delay +
-  # jitter`) exponential backoff - see
-  # PluginHelpers::AptRepositoryCacheRetry.
-  #
-  # This plugin is entirely file editing (finding/reading/writing plain
-  # text `.list` files) - there's no actual `apt-get`/`dpkg` call
-  # anywhere in it, so unlike `apt.cr`/`package.cr` it has no genuine
-  # missing-binding gap and is now fully native (`Dir.glob`/`File.each_line`/
-  # `File.read_lines`/`File.write`/`File.open(path, "a")` replacing
-  # `ls`/`grep -qxF`/`grep -vxF`/`grep -c .`/`echo >>`, plus
-  # `BasePlugin#apply_owner_group_mode` for `chmod`). `apt-get update`
-  # (`run_update_cache`) and the PPA `gpg --export` above are the only
-  # remaining shell calls - genuine gaps (a real system operation and a
-  # binary-data-safety constraint, respectively), not oversights.
+  # All file editing here (finding/reading/writing plain text `.list`
+  # files, native Crystal I/O) - unlike `apt.cr`/`package.cr` there is
+  # no genuine missing-binding gap. The only shell calls are the
+  # post-change `apt-get update` (see #update_cache_with_repo_retry)
+  # and the PPA key import above - a real system operation and a
+  # binary-data-safety constraint, respectively, not oversights.
   class AptRepositoryPlugin < BasePlugin
     # ansible.builtin.apt_repository's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.apt_repository). Validated at
@@ -143,9 +123,8 @@ module Krikri
 
     SOURCES_LIST   = "/etc/apt/sources.list"
     SOURCES_LIST_D = "/etc/apt/sources.list.d"
-    # Real 2.21.6's UbuntuSourcesList runs exactly this argv for both
-    # the apt-key recv and the gpg export; the earlier hkps-first
-    # detour here never matched what real executes.
+    # Real's UbuntuSourcesList runs exactly this argv for both the
+    # apt-key recv and the gpg export.
     KEYSERVER     = "hkp://keyserver.ubuntu.com:80"
     APT_GET_PATHS = ["/usr/bin/apt-get", "/usr/local/bin/apt-get"]
 
@@ -392,68 +371,56 @@ module Krikri
       )
     end
 
-    # The enabled copy of *normalized*, in real's parse terms: a
-    # whitespace-collapsed stored line matches even under extra
-    # spaces in the file, and a trailing-comment file line matches
-    # too (its comment is parsed off before comparison) - where a
-    # disabled ('#'-prefixed) copy never does. Returns the first file
-    # carrying an enabled match, like real's repos_urls scan order.
-    private def find_source(normalized : String) : String?
-      all_source_files.find do |file|
-        next false unless File.exists?(file)
-        File.read_lines(file).any? do |raw|
-          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
-          parsed.enabled && parsed.source == normalized
-        end
-      end
-    rescue
-      nil
-    end
-
-    # Every file carrying a copy of *normalized* in any state -
-    # real's add/remove both scan every loaded source, so a disabled
-    # copy in one file and an enabled one in another each take part.
-    private def files_with_source(normalized : String) : Array(String)
+    # The files (in scan order) carrying at least one line whose parsed
+    # form satisfies *matcher* - real's add/remove both scan every
+    # loaded source; an unreadable file contributes nothing.
+    private def source_files_matching(&matcher : PluginHelpers::AptRepositoryLine::ParsedLine -> Bool) : Array(String)
       all_source_files.select do |file|
         next false unless File.exists?(file)
         File.read_lines(file).any? do |raw|
-          PluginHelpers::AptRepositoryLine.parse_line(raw).source == normalized
+          matcher.call(PluginHelpers::AptRepositoryLine.parse_line(raw))
         end
       end
     rescue
       [] of String
+    end
+
+    # The first file carrying an enabled copy of *normalized*, in real's
+    # parse terms: a whitespace-collapsed stored line matches even under
+    # extra spaces in the file, and a trailing-comment file line matches
+    # too (its comment is parsed off before comparison) - where a
+    # disabled ('#'-prefixed) copy never does. Returns the first file
+    # carrying an enabled match, like real's repos_urls scan order.
+    private def find_source(normalized : String) : String?
+      source_files_matching { |parsed| parsed.enabled && parsed.source == normalized }.first?
     end
 
     # The disabled copies' files, in scan order - the ones real's
     # add_content re-enables instead of writing a new line.
     private def disabled_source_files(normalized : String) : Array(String)
-      all_source_files.select do |file|
-        next false unless File.exists?(file)
-        File.read_lines(file).any? do |raw|
-          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
-          !parsed.enabled && parsed.source == normalized
-        end
-      end
-    rescue
-      [] of String
+      source_files_matching { |parsed| !parsed.enabled && parsed.source == normalized }
     end
 
     # Real's dump-before/dump-after filename sets, restricted to the
-    # files an operation can touch: a file enters sources_added when
-    # it gains its first dump entry and sources_removed when its last
-    # entry goes - the pre/post dump presence this engine already
-    # computes per file.
+    # files an operation can touch: sources_added/sources_removed are
+    # the set difference of the filenames (full paths) carrying at
+    # least one valid source line (non-blank, non-comment - a real
+    # dump key skips files with none) before vs after the operation
+    # (live-verified against ansible-core 2.19.11), so a file enters
+    # sources_added when it gains its first dump entry and
+    # sources_removed when its last entry goes. The cache-update
+    # failure paths keep the fields out entirely (a fail_json exit
+    # carries only msg).
     private def dump_diff_files(before : String?, after : String?, path : String) : {Array(String), Array(String)}
-      added = (!before.nil? && after.nil?) ? [] of String : (before.nil? && !after.nil? ? [path] : [] of String)
-      removed = (!before.nil? && after.nil?) ? [path] : [] of String
-      {added, removed}
+      if before.nil? && !after.nil?
+        {[path], [] of String}
+      elsif !before.nil? && after.nil?
+        {[] of String, [path]}
+      else
+        {[] of String, [] of String}
+      end
     end
 
-    # *before_write* runs (and can abort with a failed PluginResult) only
-    # once every earlier check has confirmed a real write is actually
-    # about to happen - not already present, not check_mode - so a PPA's
-    # key-fetch network calls only ever run when Ansible's own
-    # equivalent would too.
     # ansible-core 2.19.11 apt_repository exits with a single
     # `exit_json(changed=changed, repo=repo, sources_added=...,
     # sources_removed=..., state=state, diff=diff)` (live-verified in
@@ -476,14 +443,7 @@ module Krikri
     # generate_unified_diff's key order (before, after, before_header,
     # after_header) is real's own dict order.
     private def source_file_diff(before : String?, after : String?, path : String) : JSON::Any
-      return empty_diff_list unless @diff_mode
-      return empty_diff_list if before.nil? == after.nil?
-      JSON::Any.new([generate_unified_diff(
-        before || "",
-        after || "",
-        before.nil? ? "/dev/null" : path,
-        after.nil? ? "/dev/null" : path,
-      )])
+      multi_file_diff([{path, before, after}])
     end
 
     # SourcesList.dump()'s entry for one file, in its own normalized
@@ -497,10 +457,18 @@ module Krikri
       return nil unless File.exists?(file)
       lines = File.read_lines(file)
       return nil if lines.empty?
+      render_dump(lines) { |parsed| parsed.enabled }
+    end
+
+    # SourcesList.dump()'s emission for a file's lines: every line
+    # re-emitted, a line *enabled* reports false for gets the "# "
+    # prefix, an inline comment keeps its " # " separator, and a plain
+    # comment line dumps as "# \n".
+    private def render_dump(lines : Array(String), &enabled : PluginHelpers::AptRepositoryLine::ParsedLine -> Bool) : String
       String.build do |io|
         lines.each do |raw|
           parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
-          io << "# " unless parsed.enabled
+          io << "# " unless enabled.call(parsed)
           io << parsed.source
           io << " # " << parsed.comment unless parsed.comment.empty?
           io << '\n'
@@ -529,16 +497,7 @@ module Krikri
       return nil unless File.exists?(file)
       lines = File.read_lines(file)
       return nil if lines.empty?
-      String.build do |io|
-        lines.each do |raw|
-          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
-          enabled = parsed.enabled || parsed.source == normalized
-          io << "# " unless enabled
-          io << parsed.source
-          io << " # " << parsed.comment unless parsed.comment.empty?
-          io << '\n'
-        end
-      end
+      render_dump(lines) { |parsed| parsed.enabled || parsed.source == normalized }
     end
 
     # The dump a file would carry once every enabled copy of
@@ -550,21 +509,18 @@ module Krikri
         parsed.enabled && parsed.source == normalized
       end
       return nil if lines.empty?
-      String.build do |io|
-        lines.each do |raw|
-          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
-          io << "# " unless parsed.enabled
-          io << parsed.source
-          io << " # " << parsed.comment unless parsed.comment.empty?
-          io << '\n'
-        end
-      end
+      render_dump(lines) { |parsed| parsed.enabled }
     end
 
     private def success_result(repo_echo : String, state : String, changed : Bool, added : Array(String), removed : Array(String), diff : JSON::Any) : PluginResult
       PluginResult.new(changed: changed, failed: false, repo: repo_echo, state: state, sources_added: added, sources_removed: removed, diff: diff, key_order: APT_REPO_ORDER)
     end
 
+    # *before_write* runs (and can abort with a failed PluginResult) only
+    # once every earlier check has confirmed a real write is actually
+    # about to happen - not already present, not check_mode - so a PPA's
+    # key-fetch network calls only ever run when Ansible's own
+    # equivalent would too.
     private def add(normalized : String, update_cache : Bool, check_mode : Bool, repo_echo : String, filename_source : String? = nil, & : -> PluginResult?) : PluginResult
       if find_source(normalized)
         return success_result(repo_echo, "present", false, [] of String, [] of String, empty_diff_list)
@@ -591,7 +547,6 @@ module Krikri
     end
 
     private def add_to_fresh_file(normalized : String, update_cache : Bool, check_mode : Bool, repo_echo : String, target : String, & : -> PluginResult?) : PluginResult
-      is_new_target = !File.exists?(target)
       before_dump = dumped_source_content(target)
       after_dump = (before_dump || "") + "#{normalized}\n"
 
@@ -619,13 +574,13 @@ module Krikri
       # Real applies `mode` only to files it created in this run;
       # appending to a pre-existing file leaves its mode alone
       # (live-verified: 0664 seed keeps 0664 under mode: 0600).
-      if is_new_target || !existed
+      unless existed
         apply_owner_group_mode(target, nil, nil, @params["mode"]?)
       end
 
       if update_cache
         retries = int_param("update_cache_retries", AptRepositoryCacheRetry::DEFAULT_UPDATE_CACHE_RETRIES)
-        if failure = settle_cache_update(retries) { rollback_line(target, normalized, prior_content) }
+        if failure = settle_cache_update(retries) { rollback_line(target, prior_content) }
           return failure
         end
       end
@@ -689,19 +644,14 @@ module Krikri
       # the raw originals minus the matched lines (live-verified on a
       # trailing-comment line: the file comes back with the line
       # commented out and its comment kept, joined into one entry).
-      touched = files_with_source(normalized).select do |path|
-        File.exists?(path) && File.read_lines(path).any? do |raw|
-          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
-          parsed.enabled && parsed.source == normalized
-        end
-      end
+      touched = source_files_matching { |parsed| parsed.enabled && parsed.source == normalized }
       originals = touched.map { |path| {path, File.read(path)} }
-      befores = touched.map { |path| {path, dumped_source_content(path)} }
+      befores = touched.to_h { |path| {path, dumped_source_content(path)} }
 
       if check_mode
         added = [] of String
         removed = [] of String
-        pairs = touched.map { |path| {path, dumped_source_content(path), removed_dump(path, normalized)} }
+        pairs = touched.map { |path| {path, befores[path]?, removed_dump(path, normalized)} }
         pairs.each do |path, before, after|
           a, r = dump_diff_files(before, after, path)
           added.concat(a); removed.concat(r)
@@ -722,7 +672,7 @@ module Krikri
 
       added = [] of String
       removed = [] of String
-      pairs = touched.map { |path| {path, befores.find { |entry| entry[0] == path }.try(&.[1]), dumped_source_content(path)} }
+      pairs = touched.map { |path| {path, befores[path]?, dumped_source_content(path)} }
       pairs.each do |path, before, after|
         _a, r = dump_diff_files(before, after, path)
         removed.concat(r)
@@ -730,26 +680,12 @@ module Krikri
       success_result(repo_echo, "absent", true, added, removed, multi_file_diff(pairs))
     end
 
-    # Real apt_repository computes sources_added/sources_removed as the
-    # set difference of the filenames (full paths) carrying at least one
-    # valid source line before vs after the operation (its SourcesList
-    # dump keys, live-verified against ansible-core 2.19.11: adding a
-    # line to an EXISTING non-empty file reports neither field; a file
-    # created by the add shows up in sources_added, one emptied/deleted
-    # by the remove in sources_removed). "Valid source line" here means
-    # a non-blank, non-comment line - a real dump key skips files with
-    # none. The cache-update failure paths keep the fields out entirely
-    # (Ansible module's fail_json exit carries only msg).
-    # Undoes the just-appended line from #add's own File.open(target,
-    # "a", ...) write, deleting the whole file if that leaves it empty
-    # (mirrors #remove's own identical cleanup) - so a failed add: (the
-    # post-write cache update failing) leaves the filesystem exactly as
-    # it was found, matching Ansible's own rollback-on-failure
-    # behavior for this case.
-    # A failed cache update reverts to the exact bytes found before
-    # the write (real's revert_sources_list restores its deepcopy);
-    # a target that did not exist is removed again.
-    private def rollback_line(target : String, normalized : String, prior_content : String?) : Nil
+    # The post-write cache-update failure rollback for #add: restores
+    # the exact bytes found before the write (real's revert_sources_list
+    # restores its deepcopy); a target that did not exist is removed
+    # again - so a failed add leaves the filesystem exactly as it was
+    # found, matching Ansible's own rollback-on-failure behavior here.
+    private def rollback_line(target : String, prior_content : String?) : Nil
       if prior_content.nil?
         File.delete?(target)
       else
@@ -761,22 +697,14 @@ module Krikri
       PluginHelpers::AptRepositoryLine.target_sources_path(@params["filename"]?, filename_source, sources_list_d)
     end
 
-    # ansible-playbook's own apt_repository module FAILS the task
-    # when the post-add `apt-get update` itself fails (e.g. a
-    # newly-added repo's GPG key can't be verified) - this used to run
-    # the update and silently discard the result, always returning
-    # `changed: true, failed: false` regardless. That mattered a lot
-    # more than it looks: robertdebock.hashicorp's own "Install
-    # repository for Debian (modern method)" task sits inside a
-    # `block:`/`rescue:` specifically so a broken key falls back to the
-    # legacy `apt_key` method - with the update failure swallowed here,
-    # the block never saw a failure at all and the `rescue:` never ran,
-    # so the broken (armored-not-dearmored) GPG key silently stuck
-    # around and the LATER `apt-get install nomad` task failed instead
-    # ("Unable to locate package nomad") - a real divergence from
-    # Ansible, which recovers via the rescue: at the point it's supposed
-    # to. Found benchmarking robertdebock.nomad.
-    # ansible-core 2.19.11's apt_repository update_cache block verbatim:
+    # The post-change `apt-get update` FAILS the task when the update
+    # itself fails - never swallow it: a failing repo line must surface
+    # here, or a play's `block:`/`rescue:` fallback (robertdebock
+    # .hashicorp's signed-by -> legacy apt_key ladder; found
+    # benchmarking robertdebock.nomad) never runs and the breakage
+    # instead appears later as a baffling "Unable to locate package"
+    # install failure.
+    # ansible-core 2.19.11's update_cache block verbatim:
     # `for retry in range(update_cache_retries)` around python-apt's
     # Cache().update(), one warn pair per failed attempt (the fail warn
     # - apt_repository's own wording, without apt.py's "retries" - then
@@ -872,9 +800,8 @@ module Krikri
       revert.call
       # Real fail_json(msg=...) carries ONLY changed=false + msg - no
       # repo/state keys, and changed stays false (the file was reverted
-      # before failing, live-verified vs 2.19.11, round 5215000 confirm:
-      # real changed=8 vs krikri changed=9 in the recap came from this
-      # +1). 'unknown reason' only when no attempt ever ran - ansible's
+      # before failing, live-verified vs 2.19.11). 'unknown reason' only
+      # when no attempt ever ran - ansible's
       # fallback is `err if err` on the exception OBJECT (see
       # update_cache_with_repo_retry), so a bare FetchFailedException's
       # empty reason is quoted verbatim.
@@ -911,26 +838,24 @@ module Krikri
     # then imports it - via `apt-key adv --recv-keys` when that binary
     # exists (Ansible's own preferred path, and the one real Ubuntu
     # 24.04 still actually takes: `apt-key` is deprecated there but not
-    # yet removed, unlike on current Debian, confirmed by checking both
-    # directly rather than assuming either), or by exporting it from the
-    # keyserver into an APT_KEY_DIRS keyfile via plain `gpg` otherwise.
-    # Returns nil on success, or a failed PluginResult if any step didn't
-    # work. See the class doc above for the full verified-against-real-
-    # Ansible breakdown.
+    # yet removed, unlike on current Debian), or by exporting it from
+    # the keyserver into an APT_KEY_DIRS keyfile via plain `gpg`
+    # otherwise. Returns nil on success, or a failed PluginResult if any
+    # step didn't work. See the class doc above for the full
+    # verified-against-real-Ansible breakdown.
     #
     # `apt-key adv --recv-keys` genuinely fetches-and-imports from the
-    # keyserver in one step; bare `gpg --export <fingerprint>` (Ansible's own fallback command when `apt-key` is absent) does
+    # keyserver in one step; bare `gpg --export <fingerprint>`
+    # (Ansible's own fallback command when `apt-key` is absent) does
     # *not* - `--export` only ever reads a key already present in the
     # local keyring, `--keyserver` alongside it does nothing on modern
-    # GnuPG (confirmed directly: gpg 2.4.4 exits 0 with "WARNING:
-    # nothing exported" and empty output for a key never previously
-    # imported). Ansible's own fallback command hits this identical
-    # empty-output failure on any system without `apt-key` and a
-    # sufficiently modern `gpg` - a genuine, reproducible gap in
-    # Ansible's own module, not something introduced here, and not
-    # something to silently "fix" by deviating from what Ansible
-    # actually runs (parity means matching real behavior, bugs
-    # included) - see the compat verification note in git log.
+    # GnuPG (gpg 2.4.4 exits 0 with "WARNING: nothing exported" and
+    # empty output for a key never previously imported). Ansible's own
+    # fallback command hits this identical empty-output failure on any
+    # system without `apt-key` and a sufficiently modern `gpg` - a
+    # genuine gap in Ansible's own module, not something to "fix" by
+    # deviating from what Ansible actually runs (parity means matching
+    # real behavior, bugs included).
     # Ansible's own wrapper around EVERY Launchpad fetch failure:
     # "failed to fetch PPA information, error was: <error>" - the
     # inner text is Python's exception string, so a socket read
