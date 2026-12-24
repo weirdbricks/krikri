@@ -44,7 +44,7 @@ require "../../src/krikri/plugin_helpers/mysql_connection"
 
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
-private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
+private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost-pinned-python.ini")
 
 private MYSQL_HOST = "127.0.0.1"
 private MYSQL_PORT = 33306
