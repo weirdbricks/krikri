@@ -1,0 +1,22 @@
+
+PLAY [bare find shadows builtin with a playbook library module] ****************
+
+TASK [bare find with a list containing a comma] ********************************
+ok: [localhost]
+
+TASK [show result] *************************************************************
+ok: [localhost] => {
+    "r": {
+        "changed": false,
+        "failed": false,
+        "name": null,
+        "paths": [
+            "a,b"
+        ],
+        "ptype": "list"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
