@@ -156,10 +156,6 @@ module Krikri
       stripped[/\bssh: .*$/m]?.try(&.strip) || stripped.chomp
     end
 
-    def show_recap : Nil
-      ResultDisplay.show_recap(@hosts, @results)
-    end
-
     # Ansible templates a task's `name:` leniently through
     # ReplacingMarkerBehavior (the Ansible module _post_validate_name):
     # every undefined span becomes a numbered
@@ -187,10 +183,22 @@ module Krikri
       property counter = 0
       getter placeholder_prefix : String
 
+      # Random per render: a resolved variable's VALUE could otherwise
+      # collide with a fixed sentinel and corrupt the final marker text.
+      # The \uE001 suffix terminates the index digits, so the prefix need
+      # not be digit-free on its trailing side.
+      PLACEHOLDER_SUFFIX = "\uE001"
+
       def initialize
-        # Random per render: a resolved variable's VALUE could otherwise
-        # collide with a fixed sentinel and corrupt the final marker text.
         @placeholder_prefix = "\uE000#{Random::Secure.hex(8)}\uE000"
+      end
+
+      def marker(index : Int32) : String
+        "#{@placeholder_prefix}#{index}#{PLACEHOLDER_SUFFIX}"
+      end
+
+      def markers(range : Range(Int32, Int32)) : String
+        range.map { |i| marker(i) }.join
       end
 
       def take(count : Int32) : Array(Int32)
@@ -385,7 +393,7 @@ module Krikri
           end
         end
         idx = ctx.push(e.message.to_s, error_origin || ctx.origin)
-        return "#{state.placeholder_prefix}#{idx}\uE001"
+        return state.marker(idx)
       rescue
         # A non-undefined span failure (bad filter, syntax) is not a
         # Marker in real either - keep the old lenient render for it.
@@ -437,10 +445,7 @@ module Krikri
                 abort = true
                 break
               end
-              markers = (err_start...ctx.errors.size).map do |i|
-                "#{state.placeholder_prefix}#{i}\uE001"
-              end.join
-              return {markers, false}
+              return {state.markers(err_start...ctx.errors.size), false}
             end
             next
           end
@@ -532,17 +537,11 @@ module Krikri
           abort = true
         end
       end
-      markers = (err_start...ctx.errors.size).map do |i|
-        "#{state.placeholder_prefix}#{i}\uE001"
-      end.join
       if abort
         ctx.push("template potentially truncated", ctx.origin)
-        markers = (err_start...ctx.errors.size).map do |i|
-          "#{state.placeholder_prefix}#{i}\uE001"
-        end.join
-        {markers, true}
+        {state.markers(err_start...ctx.errors.size), true}
       else
-        {markers, false}
+        {state.markers(err_start...ctx.errors.size), false}
       end
     end
 
@@ -887,7 +886,7 @@ module Krikri
         err_start = ctx.errors.size
         ctx.push(probe, ctx.origin)
         ctx.push("template potentially truncated", ctx.origin)
-        pieces << (err_start...ctx.errors.size).map { |i| "#{state.placeholder_prefix}#{i}\uE001" }.join
+        pieces << state.markers(err_start...ctx.errors.size)
         return BlockTagVerdict::Aborted
       end
       begin
@@ -928,7 +927,7 @@ module Krikri
       return rendered if ctx.errors.empty?
 
       numbers = state.take(ctx.errors.size)
-      finalized = rendered.gsub(/#{Regex.escape(state.placeholder_prefix)}(\d+)#{Regex.escape("\uE001")}/) do |match|
+      finalized = rendered.gsub(/#{Regex.escape(state.placeholder_prefix)}(\d+)#{Regex.escape(NameTemplateErrorState::PLACEHOLDER_SUFFIX)}/) do |match|
         idx = $1.to_i
         msg = ctx.errors[idx]?.try(&.[0]) || match
         "<< error #{numbers[idx]? || idx + 1} - #{msg} >>"
@@ -1024,26 +1023,11 @@ module Krikri
       FileVarOrigin.new(File.expand_path(path), name_idx + 1, column)
     end
 
-    # The "myrole : " prefix Ansible puts on a role-sourced task's
-    # own TASK banner (verified live against ansible-core 2.19.12:
-    # `TASK [myrole : Install packages]`, and a NAMELESS role task gets
-    # it too, e.g. `TASK [myrole : debug]` - matching the already-fixed
-    # action-derived fallback name from KNOWN_MISSING.md's "Generic
-    # TASK [Task 1] label" entry). Display-only: task.name itself stays
-    # bare (this helper is deliberately NOT folded into
-    # #render_task_name_for_display, which HandlerRunner also uses as
-    # its own name_resolver for notify: MATCHING bookkeeping, not just
-    # display - prefixing that shared function would make a plain
-    # `notify: my handler` stop matching a role handler's now-prefixed
-    # rendered_name; see handler_runner.cr's own separate, matching-
-    # safe prefix-at-print-time fix for the HANDLER banner).
-    #
-    # `include_role:`/`import_role:` tasks are the one documented
-    # exception - Ansible never prefixes the include/import task
-    # itself with its OWN enclosing role's name (only what it expands
-    # INTO inherits the new role's prefix): verified live, a NAMED
-    # `include_role:` task inside "myrole" showed just its own name,
-    # no "myrole :" prefix at all.
+    # The `myrole : ` banner prefix lives with task_role_prefix
+    # (executor_blocks_includes.cr), including the include_role:
+    # no-prefix exception. Marks a local async job's config as
+    # sidecar-carrying (see AsyncJobs.mark_sidecar_config); a
+    # non-object config passes through unchanged.
     private def async_config_with_marker(config_json : String) : String
       parsed = JSON.parse(config_json)
       if hash = parsed.as_h?
@@ -1540,45 +1524,9 @@ module Krikri
       async_status_wrapped_result(jid, JSON::Any.new(timeout_status), results_file)
     end
 
-    # ansible.builtin.reboot - entirely unimplemented before (silently
-    # dropped at parse time, "Plugin not available"). Architecturally
-    # can't be a normal plugin binary the way every other module here
-    # works: those get uploaded to and run ON the target host, but a
-    # reboot module's own process would die the instant the machine it's
-    # running on actually reboots, before it could ever report back.
-    # Ansible's own reboot module is a controller-side ACTION
-    # plugin for exactly this reason - it issues the reboot command,
-    # then polls the CONNECTION (not the remote process) until the host
-    # goes away and comes back. Handled entirely here instead: issues
-    # reboot_command over one SSH call (tolerating the connection dying
-    # mid-command, which is the expected/successful outcome), waits
-    # post_reboot_delay, then polls a trivial remote command (test_command
-    # if given, else a bare `whoami`) until it succeeds or reboot_timeout
-    # is exceeded. Found via robertdebock.common's own "Reboot" handler
-    # (notified by "Set hostname"/"Fill /etc/hosts", `common_reboot:
-    # true` by default) and robertdebock.update's own reboot-on-upgrade
-    # handler - both very common real-world idioms, not narrow ones.
-    #
-    # local connection is intentionally left alone (returns changed:
-    # false, failed: true) - rebooting the controller process's own
-    # machine out from under itself has no safe/sane implementation here
-    # and Ansible's own module warns heavily against it too.
-    # group_by: - like reboot:, has no uploaded plugin binary at all
-    # (listed in AVAILABLE_PLUGINS purely so the task isn't dropped at
-    # parse time as "Plugin not available"). Ansible implements it
-    # as an action plugin that mutates the live inventory rather than
-    # running anything on the target - mirrored here by mutating the
-    # shared Inventory instance krikri-playbook.cr passes to every play's
-    # TaskExecutor (the SAME object across the whole per-play loop, not
-    # a copy - a later play's `hosts:` pattern lookup sees whatever
-    # group membership an earlier play's group_by: task added). `key:`
-    # may itself be comma-separated (a rarely-used Ansible feature:
-    # one task adding the host to several groups at once); `parents:` is
-    # accepted and recorded via HostGroup#add_child for completeness,
-    # though this codebase's own Inventory#get_hosts never actually
-    # walks group hierarchy (only exact group-name matches), so it's
-    # inert beyond documentation today - same limitation static
-    # inventory group parent/child nesting already has here.
+    # reboot:/group_by: are controller-side action plugins with no
+    # uploaded binary; their implementations live in
+    # executor_task_exec.cr (execute_reboot/execute_group_by).
     #
     # ansible.builtin.set_stats is a controller-side ACTION plugin
     # (plugins/action/set_stats.py), not a module: `data` defaults to an
@@ -1918,12 +1866,9 @@ module Krikri
       end
     end
 
-    # Run a task repeatedly (up to task.retries times, sleeping task.delay
-    # seconds between attempts) until task.until_condition evaluates true
-    # against the registered result, matching Ansible's until:/retries:/delay:.
-    # Skipped entirely in check mode: most modules refuse to act in check
-    # mode anyway, which would otherwise turn every retry loop into a slow,
-    # guaranteed-to-fail wait for no reason.
+    # Dispatches a `meta:` task's action (see validate_meta_action for
+    # the recognized set). Until:/retries:/delay: retry handling lives
+    # in executor_loops.cr, not here.
     private def execute_meta(task : Task, host : Host, handler_context : Bool = false) : Nil
       # Ansible reads the meta action from the task args' _raw_params
       # at strategy time and raises for anything it doesn't recognize -
