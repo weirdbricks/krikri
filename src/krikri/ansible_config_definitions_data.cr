@@ -1030,7 +1030,7 @@ module Krikri
           "type": "string"
         },
         "EDITOR": {
-          "default": "false",
+          "default": "vi",
           "env": [
             "ANSIBLE_EDITOR",
             "EDITOR"
@@ -1412,7 +1412,7 @@ module Krikri
           "type": "boolean"
         },
         "PAGER": {
-          "default": "cat",
+          "default": "less",
           "env": [
             "ANSIBLE_PAGER",
             "PAGER"
