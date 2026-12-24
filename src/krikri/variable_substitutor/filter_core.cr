@@ -497,8 +497,6 @@ module Krikri
       # stripped, port an int or null, username/password null when absent,
       # path/query/fragment empty strings), and the dict is built in the
       # order dir() returns SplitResult's attributes.
-      URLSPLIT_KEYS = %w(fragment hostname netloc password path port query scheme username)
-
       def self.urlsplit(text : String, component : String? = nil, alias_name : String = "urlsplit") : JSON::Any
         scheme, rest = split_url_scheme(text)
         netloc, rest = split_url_netloc(rest)
@@ -905,43 +903,6 @@ module Krikri
         Krikri::PyDump.json(value, indent, sort_keys, ensure_ascii)
       end
 
-      def self.python_json_dump(value : JSON::Any, io : IO) : Nil
-        case raw = value.raw
-        when Nil
-          io << "null"
-        when Bool
-          io << raw
-        when String
-          if digits = Krikri.bigint_digits(raw)
-            io << digits
-          else
-            raw.to_json(io)
-          end
-        when Int64, Int32, Float64
-          io << raw
-        when Array
-          io << '['
-          raw.each_with_index do |item, index|
-            io << ", " if index > 0
-            python_json_dump(item, io)
-          end
-          io << ']'
-        when Hash
-          io << '{'
-          first = true
-          raw.each do |key, item|
-            io << ", " unless first
-            first = false
-            key.to_s.to_json(io)
-            io << ": "
-            python_json_dump(item, io)
-          end
-          io << '}'
-        else
-          raw.to_s.to_json(io)
-        end
-      end
-
       # to_nice_json(indent=4, sort_keys=True) - a pretty-printed JSON
       # dump. Crystal's own JSON::Any#to_pretty_json (2-space indent) is
       # used rather than hand-rolling a 4-space emitter - narrower than
@@ -1077,10 +1038,7 @@ module Krikri
         "K" => "kilo", "M" => "mega", "G" => "giga", "T" => "tera",
         "P" => "peta", "E" => "exa", "Z" => "zeta", "Y" => "yotta",
       }
-      HUMAN_TO_BYTES_RANGES = {
-        "Y" => 80, "Z" => 70, "E" => 60, "P" => 50, "T" => 40,
-        "G" => 30, "M" => 20, "K" => 10, "B" => 0,
-      }
+      HUMAN_TO_BYTES_RANGES = HUMAN_SIZE_BITS.to_h
 
       # human_readable(isbits=False, unit=None) - formatters.bytes_to_human:
       # the largest unit the value reaches, always formatted with two
@@ -1172,8 +1130,8 @@ module Krikri
         case raw = value.raw
         when Array then "list"
         when Hash  then "dict"
-          # A BIGINT_SENTINEL_PREFIX-marked string IS an integer (too wide
-          # for Int64) - type_debug reports Python's type name, `int`.
+          # A BIGINT_SENTINEL_PREFIX-marked string IS an integer (too wide for
+          # Int64) - type_debug reports Python's type name, `int`.
         when String  then Krikri.bigint_digits(raw) ? "int" : "str"
         when Int64   then "int"
         when Float64 then "float"
@@ -1271,7 +1229,7 @@ module Krikri
       end
 
       # extract(container, morekeys=None) - Ansible's own filter,
-      # arbitrated against ansible-core 2.19.11 (Phase-3 slice 4): the
+      # arbitrated against ansible-core 2.19.11: the
       # piped value plus the morekeys sequence is a path of getitem
       # accesses into *container* - EVERY level uses the same step
       # semantics (verified live: morekeys can keep indexing into
@@ -1286,8 +1244,8 @@ module Krikri
       # evaluators call this core: FilterEngine's `extract` case (which
       # also serves map()'s per-item path) directly, and the Crinja
       # registration (jinja_filters.cr) after converting its container
-      # to JSON::Any. *hostvars_label*, hoisted to the caller per the
-      # Phase-3 survey, is the wrapper type name Ansible reports
+      # to JSON::Any. *hostvars_label*, supplied by the caller, is the
+      # wrapper type name Ansible reports
       # for nodes under a hostvars container ("HostVarsVars" - verified
       # via `map('extract', hostvars, 'ansible_host')` over a host
       # lacking the attribute); when nil, labels come from the node's
@@ -1422,10 +1380,9 @@ module Krikri
         return dictionaries[0] if dictionaries.size == 1
 
         validate_combine_merge(dictionaries, list_merge)
-        merged = dictionaries[0].as_h?.try(&.dup) || ({} of String => JSON::Any)
+        merged = dictionaries[0].as_h.dup
         dictionaries[1..].each do |dictionary|
-          other_hash = dictionary.as_h? || next
-          merge_into(merged, other_hash, recursive, list_merge)
+          merge_into(merged, dictionary.as_h, recursive, list_merge)
         end
         JSON::Any.new(merged)
       end
@@ -1572,22 +1529,6 @@ module Krikri
         JSON::Any.new(rows.map { |row| JSON::Any.new(row) })
       end
 
-      # `to_nice_yaml(sort_keys=True)`, without the document marker.
-      def self.to_nice_yaml(value : JSON::Any, sort_keys : Bool = true) : String
-        any = json_to_yaml_any(sort_keys ? sort_json_keys(value) : value)
-        any.to_yaml.sub(/\A---[ \t]*\n?/, "").rstrip
-      end
-
-      private def self.json_to_yaml_any(value : JSON::Any) : YAML::Any
-        case raw = value.raw
-        when Nil                          then YAML::Any.new(nil)
-        when Bool, String, Int64, Float64 then YAML::Any.new(raw)
-        when Array                        then YAML::Any.new(raw.map { |item| json_to_yaml_any(item) })
-        when Hash                         then YAML::Any.new(raw.to_h { |key, item| {YAML::Any.new(key), json_to_yaml_any(item)} })
-        else                                   YAML::Any.new(value.to_json)
-        end
-      end
-
       def self.relpath(path : String, start : String = ".") : String
         Path[path].relative_to(Path[start]).to_s
       end
@@ -1658,7 +1599,7 @@ module Krikri
         when Bool   then "#{Krikri::KEY_MARKER}b:#{raw}"
         when Nil    then "#{Krikri::KEY_MARKER}n"
         when Float64
-          if raw == raw.trunc && raw.abs <= 9223372036854775807.0
+          if raw == raw.trunc && raw.abs <= Int64::MAX.to_f
             "#{Krikri::KEY_MARKER}i:#{raw.trunc.to_i64}"
           else
             "#{Krikri::KEY_MARKER}f:#{raw}"
@@ -1705,24 +1646,7 @@ module Krikri
       # first int-vs-str mismatch is Python's TypeError text (always '<' -
       # list ordering bottoms out in __lt__ regardless of the operator).
       def self.loose_version_cmp(a : String, b : String) : Int32
-        a_parts = loose_version_components(a)
-        b_parts = loose_version_components(b)
-        [a_parts.size, b_parts.size].max.times do |i|
-          x = a_parts[i]?
-          y = b_parts[i]?
-          return -1 if x.nil?
-          return 1 if y.nil?
-          x_int = x.is_a?(Int64)
-          y_int = y.is_a?(Int64)
-          cmp = if x_int == y_int
-                  x_int ? (x.as(Int64) <=> y.as(Int64)) : (x.as(String) <=> y.as(String))
-                else
-                  raise VersionCompareError.new(
-                    "'<' not supported between instances of '#{x_int ? "int" : "str"}' and '#{y_int ? "int" : "str"}'")
-                end
-          return cmp unless cmp == 0
-        end
-        0
+        compare_version_component_lists(loose_version_components(a), loose_version_components(b))
       end
 
       # community.general.version_sort is sorted(value, key=LooseVersion,
@@ -1748,7 +1672,11 @@ module Krikri
         end
       end
 
-      private def self.compare_loose_version_sort_parts(a : Array(Int64 | String), b : Array(Int64 | String)) : Int32
+      # The ordering of two LooseVersion component lists - shared by
+      # loose_version_cmp and version_sort: prefix-exhausted list is less,
+      # first int-vs-str mismatch is Python's TypeError text (always '<' -
+      # list ordering bottoms out in __lt__ regardless of the operator).
+      private def self.compare_version_component_lists(a : Array(Int64 | String), b : Array(Int64 | String)) : Int32
         [a.size, b.size].max.times do |i|
           x = a[i]?
           y = b[i]?
@@ -1793,7 +1721,7 @@ module Krikri
           {item, loose_version_sort_components(text), index}
         end
         keyed.sort! do |left, right|
-          comparison = compare_loose_version_sort_parts(left[1], right[1])
+          comparison = compare_version_component_lists(left[1], right[1])
           comparison = -comparison if reverse
           comparison == 0 ? left[2] <=> right[2] : comparison
         end
