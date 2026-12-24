@@ -1,0 +1,33 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: "from_json alone {{ 'x' | from_json }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "from_json in the middle pre {{ 'x' | from_json }} post {{ nope }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "lookup in the middle pre {{ lookup('file', '/nonexistent/krikri-3476.txt') }} post {{ nope }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "first of an empty list {{ [] | first }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "filter then filter {{ 'x' | from_json | upper }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "filter then filter with a span after pre {{ 'x' | from_json | upper }} post {{ nope }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "comparison combines operands {{ 'x' | from_json == 1 }} post {{ nope }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "default does not catch it pre {{ 'x' | from_json | default('q') }} post {{ nope }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "b64 pre {{ 'abc' | b64decode }} post"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "regex pre {{ 'x' | regex_replace('(', 'y') }} post {{ nope }}"
+      ansible.builtin.debug:
+        msg: ok
