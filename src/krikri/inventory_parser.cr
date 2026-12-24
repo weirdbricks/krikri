@@ -625,27 +625,24 @@ module Krikri
         begin
           parsed, source_failures = parse_source_collect(source, playbook_dir, defer_vars: true,
             yaml_preload: preload, partial_target: merged)
-        rescue ex : Exception
-          raise ex unless inventory_input_error?(ex) || ex.is_a?(InventorySourceError) || ex.is_a?(PartialInventoryError)
-          # Only input-shaped failures become an empty failed source; a
-          # programming error propagates instead of looking like a bad
-          # inventory (issue #3442). Merging itself can fail this way (a
-          # group_vars/host_vars file that cannot be loaded); an
-          # individual unparseable source is already reported through
-          # source_failures.
-          failures << FailedInventorySource.new(source, [] of InventoryPluginFailure)
-          next
-        end
-        failures.concat(source_failures)
-        if parsed
-          if constructed_doc
-            # Only the sources that parsed BEFORE this one count, the same
-            # processed_sources view the directory path records (#2811).
-            apply_constructed_source(merged, constructed_doc, adjacent_dirs.compact, source, playbook_dir)
-          else
-            merge_inventory(merged, parsed)
+          failures.concat(source_failures)
+          if parsed
+            if constructed_doc
+              # Only the sources that parsed BEFORE this one count, the same
+              # processed_sources view the directory path records (#2811).
+              apply_constructed_source(merged, constructed_doc, adjacent_dirs.compact, source, playbook_dir)
+            else
+              merge_inventory(merged, parsed)
+            end
+            adjacent_dirs << adjacent_vars_dir(source)
           end
-          adjacent_dirs << adjacent_vars_dir(source)
+        rescue ex : Exception
+          # Merging itself failed (a group_vars/host_vars file that cannot
+          # be loaded, say); an individual unparseable source is already
+          # reported through source_failures. A programming error must not
+          # look like a bad inventory (issue #3442).
+          raise ex unless inventory_input_error?(ex) || ex.is_a?(InventorySourceError) || ex.is_a?(PartialInventoryError)
+          failures << FailedInventorySource.new(source, [] of InventoryPluginFailure)
         end
       end
 
@@ -1837,7 +1834,9 @@ module Krikri
     end
 
     private def self.require_inventory_name(name : YAML::Any, format : Symbol, host : Bool = false, group : Bool = false) : String
-      return name.as_s if found = name.as_s?
+      if found = name.as_s?
+        return found
+      end
       if host
         raise "Host pattern #{python_native_str(name)} must be a string. Enclose integers/floats in quotation marks."
       end
