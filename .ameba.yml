@@ -190,6 +190,9 @@ Metrics/CyclomaticComplexity:
   - src/krikri_lint/rules/var_naming.cr
   - src/krikri_lint/json_schema.cr
   - krikri-lint.cr
+  # krikri-playbook.cr's PlaybookCli.run is the same shape as krikri-lint.cr:
+  # one linear CLI dispatch ladder of parity branches, not an algorithm.
+  - krikri-playbook.cr
 
 Performance/AnyInsteadOfPresent:
   Excluded:

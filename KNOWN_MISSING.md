@@ -538,20 +538,20 @@ Confirmed against 2.21.6 with an `ns.col.colvars` plugin (see the
 `2822-constructed-custom-vars-plugins` corpus NOTES). Decided 2026-12-14.
 
 
-### `ansible.cfg` is read for fifteen keys; every other setting is env-var or play-var only
+### `ansible.cfg` is read for sixteen keys; every other setting is env-var or play-var only
 
 - krikri locates `ansible.cfg` the way Ansible does (`$ANSIBLE_CONFIG`, `./ansible.cfg`,
-  `~/.ansible.cfg`, `/etc/ansible/ansible.cfg`) and reads fifteen keys, the ones whose absence
+  `~/.ansible.cfg`, `/etc/ansible/ansible.cfg`) and reads sixteen keys, the ones whose absence
   changes a run's outcome or output rather than its decoration: `[defaults] inventory`,
   `roles_path`, `library`, `collections_path`, `callback_plugins`, `callbacks_enabled`,
-  `stdout_callback`, `remote_user`, `deprecation_warnings`, `forks`, `host_key_checking` and
-  `poll_interval`, `[ssh_connection] ssh_args` and `host_key_checking`, and
+  `stdout_callback`, `remote_user`, `deprecation_warnings`, `forks`, `host_key_checking`,
+  `poll_interval` and `show_custom_stats`, `[ssh_connection] ssh_args` and `host_key_checking`, and
   `[inventory] enable_plugins`. Each also has its env form (`ANSIBLE_INVENTORY`,
   `ANSIBLE_ROLES_PATH`, `ANSIBLE_LIBRARY`, `ANSIBLE_COLLECTIONS_PATH`,
   `ANSIBLE_CALLBACK_PLUGINS`, `ANSIBLE_CALLBACKS_ENABLED`, `ANSIBLE_STDOUT_CALLBACK`,
   `ANSIBLE_REMOTE_USER`, `ANSIBLE_DEPRECATION_WARNINGS`, `ANSIBLE_FORKS`,
   `ANSIBLE_HOST_KEY_CHECKING`/`ANSIBLE_SSH_HOST_KEY_CHECKING`, `ANSIBLE_POLL_INTERVAL`,
-  `ANSIBLE_SSH_ARGS`, `ANSIBLE_INVENTORY_ENABLED`), which outranks the file. Env var > ini >
+  `ANSIBLE_SHOW_CUSTOM_STATS`, `ANSIBLE_SSH_ARGS`, `ANSIBLE_INVENTORY_ENABLED`), which outranks the file. Env var > ini >
   default, and a relative ini path resolves against the config file's own directory, as Ansible's
   `ConfigManager` does.
 - `deprecation_warnings` is the one read for its decoration: it is the switch ansible's own
@@ -559,6 +559,9 @@ Confirmed against 2.21.6 with an `ns.col.colvars` plugin (see the
   hint names, so leaving it unread meant a project could not silence that output at all
   (issue #1660). It suppresses deprecation blocks and the hint, never a `[WARNING]`, and the
   result's `deprecations` list is untouched.
+- `show_custom_stats` is the one read for output a project explicitly turns ON: it is the switch
+  behind real's `CUSTOM STATS:` block (set_stats' output, issue #2604), and unread, a project could
+  never see that block without also setting the env var.
 - Every OTHER ini key is still ignored. Seen in practice: `[defaults] inject_invocation = True`
   (2.21's default is off; real then echoes `invocation`, krikri does not - the #909/#910 repro
   shape), the `fact_caching*` keys (the cache reader is env-only, `src/krikri/fact_cache.cr`),
@@ -567,12 +570,21 @@ Confirmed against 2.21.6 with an `ns.col.colvars` plugin (see the
   `ANSIBLE_CACHE_PLUGIN`, `ANSIBLE_GATHERING`, ...) or a play var where Ansible has one
   (`ansible_inject_invocation`); those are what krikri reads where the ini tier is unsupported.
 - No general INI parser is planned: the file's key/merge semantics are a large surface for settings
-  that mostly have an env-var equivalent. The fifteen above were added because dropping them made a
+  that mostly have an env-var equivalent. The sixteen above were added because dropping them made a
   playbook target the wrong inventory, lose its roles/modules or open ssh as the wrong user
   (issue #1478), printed output a project had explicitly turned off (issue #1660), searched
   collection roots ansible does not (issue #2010), accepted an unknown host key a project refused
-  (issue #1682), or polled async tasks on a different cadence (issue #2196).
-  Decided 2026-11-07, amended 2026-11-17, 2026-11-20, 2026-11-28 and 2026-12-14.
+  (issue #1682), polled async tasks on a different cadence (issue #2196), or omitted the custom-stats
+  block a project had explicitly turned on (issue #2604).
+  Decided 2026-11-07, amended 2026-11-17, 2026-11-20, 2026-11-28, 2026-12-14 and 2026-12-23.
+
+
+### One playbook file per invocation
+
+`krikri-playbook` runs exactly one playbook file per invocation and rejects a second positional
+file ("Error: Please specify exactly one playbook file"). `ansible-playbook` accepts several
+playbook files and runs their plays in order as one run: one inventory, one recap, one exit code.
+Not implemented - run the playbooks one at a time, or merge their plays into one file.
 
 
 ### Output-parity tiers: the cosmetic warning tier is best-effort, not a divergence to fix

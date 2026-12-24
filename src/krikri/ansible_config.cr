@@ -428,6 +428,22 @@ module Krikri
       true
     end
 
+    # SHOW_CUSTOM_STATS: [defaults] show_custom_stats /
+    # ANSIBLE_SHOW_CUSTOM_STATS - the default stdout callback prints its
+    # `CUSTOM STATS:` block (the set_stats: output) only when this is on
+    # (issue #2604). Off unless one of the two switches turns it on; env
+    # over ini like every other setting here, through the same non-strict
+    # `boolean` coercion as the rest.
+    def self.show_custom_stats : Bool
+      if from_env = ENV["ANSIBLE_SHOW_CUSTOM_STATS"]?
+        return boolean(from_env)
+      end
+      if from_ini = get("defaults", "show_custom_stats")
+        return boolean(from_ini)
+      end
+      false
+    end
+
     # ansible's module_utils.parsing.convert_bool.boolean(strict=False):
     # its true set only, everything else False.
     def self.boolean(raw : String) : Bool

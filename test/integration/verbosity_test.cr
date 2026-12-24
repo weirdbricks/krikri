@@ -85,6 +85,32 @@ describe "-v/-vv/-vvv and ansible_verbosity" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  it "--verbose is -v's long spelling and accumulates the same way" do
+    playbook = File.tempname("verbosity-long-flag", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: show
+            ansible.builtin.debug:
+              msg: "verbosity={{ ansible_verbosity }}"
+      YAML
+
+    {
+      {["--verbose"], "verbosity=1"},
+      {["--verbose", "--verbose"], "verbosity=2"},
+      {["--verbose", "-vv"], "verbosity=3"},
+    }.each do |(flags, expected)|
+      output = IO::Memory.new
+      status = Process.run(BINARY, flags + ["-i", INVENTORY, playbook], output: output, error: output)
+      status.success?.must_equal(true)
+      output.to_s.must_include(expected)
+    end
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
   it "gates debug: verbosity: against the real current level, not a hardcoded 0" do
     playbook = File.tempname("verbosity-gate", ".yml")
     File.write(playbook, <<-YAML)
