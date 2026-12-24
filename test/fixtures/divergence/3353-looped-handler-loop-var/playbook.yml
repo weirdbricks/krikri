@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: "true"
+      changed_when: true
+      notify: myhandler
+  handlers:
+    - name: myhandler
+      debug: msg="loop_var={{ myvar | default('MISSING', true) }} item={{ item | default('MISSING', true) }}"
+      loop: ["x"]
+      loop_control:
+        loop_var: myvar

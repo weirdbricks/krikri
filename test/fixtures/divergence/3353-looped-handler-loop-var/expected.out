@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+RUNNING HANDLER [myhandler] ****************************************************
+ok: [localhost] => (item=x) => {
+    "msg": "loop_var=x item=MISSING"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

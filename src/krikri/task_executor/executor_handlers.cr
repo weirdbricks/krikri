@@ -5,6 +5,42 @@ require "../jinja_host_context"
 
 module Krikri
   class TaskExecutor
+    # The bare name of a notification (or handler name): for the
+    # role-qualified "<qualifier> : <name>" form, the part after the
+    # LAST " : "; the name itself otherwise. HandlerRunner matches on
+    # this same suffix (its #name_matches_notification?).
+    private def bare_notify_name(name : String) : String
+      (idx = name.rindex(" : ")) ? name[(idx + 3)..] : name
+    end
+
+    # Registers *result* under the handler's `register:` when it names
+    # one (an empty name registers nothing).
+    private def register_handler_result(handler : Task, host : Host, result : JSON::Any) : Nil
+      if register_name = handler.register
+        register_result(host, register_name, result) unless register_name.empty?
+      end
+    end
+
+    # Binds one loop iteration's item into *vars_context*: under the
+    # custom loop_var when the handler sets one, else under "item" -
+    # real binds it ONLY under the custom name (the regular-task loop
+    # path in executor_loops.cr follows the same rule) - plus the
+    # ansible_loop_var magic var and, when loop_control.index_var is
+    # set, that var and its magic twin.
+    private def bind_loop_item(vars_context : Hash(String, JSON::Any), handler : Task, item : JSON::Any, idx : Int32) : Nil
+      loop_var = handler.loop_var
+      if loop_var
+        vars_context[loop_var] = item
+      else
+        vars_context["item"] = item
+      end
+      vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+      if index_var = handler.index_var
+        vars_context[index_var] = JSON::Any.new(idx.to_i64)
+        vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+      end
+    end
+
     # *override_vars_context* - a prebuilt, loop-item-bound vars context
     # for a LOOPED task's per-item notification rendering (see
     # #notify_looped_items in executor_loops.cr); nil - every regular
@@ -37,21 +73,17 @@ module Krikri
     end
 
     # The handler names each executed task's templated `notify:` rendered
-    # to, per host - see #render_notify_post_validate. Keyed by identity
-    # (holding the Task itself, so a looped task's per-item duplicate
-    # stays alive and cannot be confused with a later task) rather than by
-    # a name, which a reused object id could not keep apart.
+    # to, per host - see #render_notify_post_validate. Keyed by the Task
+    # and Host objects themselves, so a looped task's per-item duplicate
+    # stays alive and cannot be confused with a later task.
     @rendered_notify_names = Hash(Tuple(Task, Host), Array(String)).new
 
     # Renders *task*'s templated `notify:` list for *host* WITHOUT
     # notifying anything, keeping the names for the notifying dispatch of
     # the same execution. Real post-validates the list as part of running
-    # the task (executor/task_executor.py's _execute_internal, after the
-    # conditional and before the module runs), so a fact read inside it
-    # prints its INJECT_FACTS_AS_VARS block even when the result turns out
-    # unchanged - or failed - and the strategy never notifies at all
-    # (live-verified against 2.21.6: an unchanged notifying task still
-    # printed the block, issue #2127).
+    # the task, so a fact read inside it prints its INJECT_FACTS_AS_VARS
+    # block even when the result turns out unchanged - or failed - and
+    # the strategy never notifies at all (issue #2127).
     private def render_notify_post_validate(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor? = nil, cache : Bool = true) : Nil
       notify_list = task.notify
       return if notify_list.nil? || notify_list.empty?
@@ -64,17 +96,11 @@ module Krikri
       @rendered_notify_names[{task, host}] = names if cache
     end
 
-    # Renders one task's whole `notify:` list. Real post-validates the
-    # WHOLE list in ONE templating operation (playbook/base.py's
-    # post_validate hands the list, not its entries, to Templar#template),
-    # so a top-level fact read inside it prints the INJECT_FACTS_AS_VARS
-    # block once, Origin'd at the notifying scalar. Without a render site
-    # the read had no placeable Origin and stayed silent (issue #2127:
-    # ableton.prometheus_node_exporter's `notify: "Restart node_exporter
-    # for {{ ansible_service_mgr }}"` printed nothing, while real named the
-    # notify value token and its excerpt). Live-verified against 2.21.6, a
-    # two-entry list included: one block, at the first entry that read a
-    # fact.
+    # Renders one task's whole `notify:` list in ONE operation, as real
+    # post-validates the whole list, so a top-level fact read inside it
+    # prints the INJECT_FACTS_AS_VARS block once, Origin'd at the
+    # notifying scalar (without a render site the read had no placeable
+    # Origin and stayed silent - issue #2127).
     private def render_notify_list(task : Task, notify_list : Array(String), vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Array(String)
       VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "notify", notify_list.join("\n"))
       begin
@@ -86,16 +112,11 @@ module Krikri
 
     # The handler names one `notify:` entry resolves to. A
     # `notify: "{{ some_list_var }}"` whose ENTIRE value is one pure `{{ }}`
-    # span can itself resolve to a real LIST of handler names, not just a
-    # single name - Ansible notifies every element (and, for an EMPTY list,
-    # notifies nothing at all - no error). Verified live against
-    # ansible-core 2.19.12. #substitute always flattens to one STRING
-    # (Crinja's own repr for an empty list is the literal text "[]"), which
-    # used to be treated as a single handler literally NAMED "[]" - found
-    # via ome.ice's own dependency role ome.deploy_archive, whose
-    # `notify: "{{ deploy_archive_notifies }}"` (default: an empty list)
-    # crashed the whole run with "The requested handler '[]' was not found"
-    # instead of silently notifying nothing.
+    # span can resolve to a real LIST of handler names - Ansible notifies
+    # every element, and for an EMPTY list nothing at all. #substitute
+    # always flattens to one STRING (the engine's repr of an empty list
+    # is "[]"), which must not be treated as a handler named "[]" (that
+    # crashed the run instead of silently notifying nothing).
     private def render_notify_names(handler_name : String, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Array(String)
       return [handler_name] if UnsafeValues.unsafe_for?("notify", handler_name)
 
@@ -134,8 +155,7 @@ module Krikri
       handlers.each do |handler|
         return false if handler.name.includes?("{{")
         answerable << handler.name
-        # A handler's listen: is itself single-string-or-list (Ansible; CVi.thanos round 811339) - every topic it lists is
-        # answerable.
+        # Every listen: topic the handler lists is answerable.
         (handler.listen || [] of String).each do |listen_topic|
           return false if listen_topic.includes?("{{")
           answerable << listen_topic
@@ -144,28 +164,23 @@ module Krikri
 
       notify_list.any? do |notify_name|
         next false if notify_name.includes?("{{")
-        bare_name = (idx = notify_name.rindex(" : ")) ? notify_name[(idx + 3)..] : notify_name
+        bare_name = bare_notify_name(notify_name)
         !answerable.includes?(notify_name) && !answerable.includes?(bare_name)
       end
     end
 
-    # Ansible aborts the run the moment a task notifies a name no
-    # handler answers to - see `HandlerNotFoundError`'s own comment for
-    # why this lives here (run time, only for a notification actually
-    # fired) rather than in a parse-time sweep, and for exactly what
-    # ansible-core 2.19.4 does in each case.
+    # Ansible aborts the run the moment a task notifies a name no handler
+    # answers to - see `HandlerNotFoundError`'s own comment for why this
+    # lives here (run time, only for a notification actually fired)
+    # rather than in a parse-time sweep.
     #
     # The "does anything answer to this name" test deliberately mirrors
-    # `HandlerRunner#should_run_handler?` rather than re-deriving its
-    # own rules: whatever that method would MATCH must not be rejected
-    # here, or a notification this engine can genuinely dispatch would
-    # abort the run instead. That includes the role-qualified
-    # "<qualifier> : <name>" form (matched on the bare name after the
-    # last " : ") and a handler whose own `name:`/`listen:` is itself a
-    # template - the latter is rendered against this task's own vars
-    # context before comparing, and, failing that, treated as a
-    # possible match rather than a miss, since its real per-host value
-    # is not known until the flush.
+    # HandlerRunner's flush-time matching rather than re-deriving its
+    # own rules: whatever it would MATCH must not be rejected here. That
+    # includes the role-qualified "<qualifier> : <name>" form (matched on
+    # the bare name after the last " : ") and a templated handler `name:`
+    # (rendered against the play-level vars before comparing - see
+    # #render_handler_name_play_level).
     private def raise_unless_handler_exists(notify_name : String, task : Task, host : Host) : Nil
       return if handler_answers_to?(notify_name, task, host)
 
@@ -175,7 +190,7 @@ module Krikri
     end
 
     private def handler_answers_to?(notify_name : String, task : Task, host : Host) : Bool
-      bare_name = (idx = notify_name.rindex(" : ")) ? notify_name[(idx + 3)..] : notify_name
+      bare_name = bare_notify_name(notify_name)
 
       # Name pass (Ansible's search_handlers_by_notification first
       # loop): a handler whose name is a template is rendered against
@@ -233,12 +248,8 @@ module Krikri
       nil
     end
 
-    # Build the base variable context (play/host/registered/task vars + facts)
-    # shared by every execution path for a task.
-    # Resolves and parses this play's vars_files for *host*. Cached per
-    # host: the paths can be templated against that host's facts, but
-    # they do not change between tasks, and re-reading a YAML file for
-    # every task on every host would be pure waste.
+    # Per-host cache of this play's resolved vars_files (see
+    # #load_vars_files in executor_task_exec.cr, the only consumer).
     @vars_files_cache = Hash(String, Hash(String, JSON::Any)).new
     @vars_files_origins_cache = Hash(String, Hash(String, VarOrigin)).new
 
@@ -339,20 +350,9 @@ module Krikri
 
     # Execute a handler (internal - called via callback)
     private def execute_handler_internal(handler : Task, host : Host) : JSON::Any
-      # Build variable context. This used to hand-reassemble the ladder
-      # from VariableContext.build + patch-ins for included_vars/role
-      # magic vars/facts/hostvars/groups/play-host magic/connection -
-      # a second, drift-prone copy of #build_vars_context (every one of
-      # those patch-ins carried a "mirroring #build_vars_context" note
-      # as its only guarantee of staying in sync). Route handlers
-      # through the SAME builder regular tasks use: it is a strict
-      # superset of what was assembled here (it additionally provides
-      # inventory_hostname/group_names/role defaults+vars
-      # tiers/vars_files/extra_vars/remote_user/ansible_host and the
-      # "vars" self-view, which handlers never saw), preserves the
-      # identical set_fact-vs-ordinary-facts precedence (base_context_
-      # a_for's low tier + base_context_b_for's high tier), and benefits
-      # from the same per-host base caches.
+      # Handlers build their context through the same builder regular
+      # tasks use (#build_vars_context) - one ladder, no drift-prone
+      # handler-shaped copy of it.
       vars_context = build_vars_context(handler, host)
 
       # A meta: task used as a handler is dispatched by real's strategy
@@ -364,64 +364,21 @@ module Krikri
         return execute_meta_handler(handler, host, vars_context)
       end
 
-      # The handler's own when: is now checked inside #execute_handler_
-      # plugin_once instead of here - see that method's own comment for
-      # why: checking it here, before loop resolution, evaluated it with
-      # NO `item` bound at all, which mattered for a LOOPED handler whose
-      # own when: references `item` (e.g. geerlingguy.ssh-chroot-jail's
-      # own "add binary libs via l2chroot" handler: `when: item.l2chroot
-      # is not defined or item.l2chroot`). Deferring to per-item
-      # evaluation there covers both the looped and non-looped case
-      # identically (the non-looped call there gets a vars_context with
-      # no `item` either, same as before).
-
-      # loop:/with_*: on a handler (e.g. linux-system-roles' journald
-      # role: `loop: "{{ __journald_services }}"`, restarting each
-      # service in a role-vars list) - previously entirely unhandled
-      # here, so a looped handler ran its module exactly once with
-      # `item` undefined instead of once per item ("Failed to restart
-      # undefined.service: Unit undefined.service not found."). Mirrors
-      # the essential semantics of the regular-task loop path
-      # (execute_looped_task/finish_looped_task) without reusing it
-      # directly - that path is wired into @results/@registered_vars/
-      # display bookkeeping specific to the TASK recap, whereas a
-      # handler's own accounting already happens in HandlerRunner#run
-      # around this method's single return value. Resolves the same
-      # loop sources a regular task's own resolution chain does, minus
-      # with_fileglob (needs a delegate host + shared substitutor a
-      # handler has no equivalent concept of). with_first_found: WAS
-      # omitted for the same (stated) reason, but its exhaustion is a
-      # hard task failure in Ansible - the handler ran its module once
-      # with `item` unbound instead (live-verified vs 2.19.11: a
-      # with_first_found: handler whose only candidate is missing fails
-      # with the bare lookup-failure [ERROR] block, recap failed=1,
-      # issue #12) - so it now resolves through the same
-      # LoopLookupError channel every other funnel uses.
-      # resolve_loop_items_or_raise: round174 matrix scenario 10 - a
-      # genuinely undefined loop: source fails the handler itself
-      # (returned via when_error_result, the same shape execute_handler_
-      # plugin_once's own when: WhenEvaluationError rescue already
-      # returns - flows through the normal handler result pipeline:
-      # halt_if_failed/notify/display below, or execute_handler_loop's
-      # per-item aggregation for a looped handler).
-      # NB: the failure must NOT early-return here. Everything below this
-      # point (halt_if_failed, the handler-notifies-handler forwarding,
-      # display/stats) is what makes a failed handler actually mark the
-      # run as failed - returning the result directly instead of letting
-      # it flow through skipped all of that, so the handler printed its
-      # failure and recapped failed=1 while the process still exited 0
-      # with a "Playbook execution complete" banner (caught by
-      # when_strict_undefined_five_sites_spec.cr's handler example).
+      # The handler's own when: is checked per item inside
+      # #execute_handler_plugin_attempt (see there) - evaluating it here,
+      # before loop resolution, would leave a looped handler's `item`
+      # unbound.
+      #
+      # Loop resolution for a handler. A failed resolution or item render
+      # lands in *when_error* and flows through the normal handler
+      # failure pipeline below (halt/display) rather than returning
+      # early, which would skip it (issue #12 for with_first_found
+      # exhaustion as a handler failure).
       loop_items = nil
       when_error = nil
-      # Ansible templates each loop item before binding it, so an authored
-      # static list (`loop: ["{{ install_caddy_home }}/caddy"]`) binds - and
-      # displays - the rendered value, never the raw `{{ }}` source
-      # (wittdennis.install_caddy's "Delete Caddy downloads" handler, issue
-      # #2276). The regular-task path already renders items this way
-      # (execute_looped_task); the handler path rendered them only inside the
-      # with_items:-flatten branch, so a plain looping handler leaked its raw
-      # template text into the `(item=...)` label.
+      # Items are rendered before binding, like the regular-task loop
+      # path, so a static templated list binds (and displays) the
+      # rendered value, never the raw `{{ }}` source (issue #2276).
       item_render_skipped = false
       # Whether *when_error* came out of the loop-ITEM render rather than the
       # source/delegate resolution: that failure prints real's loop-error
@@ -501,27 +458,17 @@ module Krikri
                  execute_handler_plugin_once(handler, host, vars_context)
                end
 
-      # A handler's set_fact: must land in the executor's fact stores
-      # exactly like a regular task's - the action plugin returns the
-      # facts in the result's "ansible_facts" key and the regular-task
-      # path merges them in #finish_single_task, but this handler path
-      # never did, so a fact set by a handler was invisible to every
-      # later task on the host (after a meta: flush_handlers, in the
-      # next play, and to handlers later in the same flush) -
-      # ansible-playbook keeps all of them visible. merge_ansible_facts
-      # is a no-op for every non-set_fact module result (no
-      # "ansible_facts" key), so this is safe unconditionally; looped
-      # handlers merge per item inside #execute_handler_loop.
+      # A handler's set_fact: lands in the executor's fact stores like a
+      # regular task's (#finish_single_task); merge_ansible_facts is a
+      # no-op without an "ansible_facts" key, so this is safe
+      # unconditionally (looped handlers also merge per item inside
+      # #execute_handler_loop).
       merge_ansible_facts(host, result, handler.module_name.ends_with?("set_fact"), handler)
 
-      # An SSH-transport-level failure (unreachable: true on the result -
-      # the reboot handler whose host never came back, where the
-      # post-timeout tmpdir cleanup is what failed over ssh) is Ansible's
-      # UNREACHABLE for a handler too, not a failed-or-ok handler: it is
-      # booked exactly the way finish_single_task books a regular task's
-      # (fatal report, unreachable count, host halted), and a counted
-      # marker keeps HandlerRunner's own recording step from displaying
-      # and recounting it as ok.
+      # An SSH-transport-level failure (unreachable: true) is Ansible's
+      # UNREACHABLE for a handler too: booked like a regular task's
+      # (fatal report, unreachable count, host halted), and the counted
+      # marker keeps HandlerRunner's recording step from recounting it.
       if unreachable_task_result?(result)
         report_unreachable(handler, host, result["stderr"]?.try(&.as_s?), no_log: resolve_task_no_log(handler, vars_context))
         @unreachable_hosts << host.name unless handler.ignore_unreachable?
@@ -531,19 +478,9 @@ module Krikri
         }.to_json)
       end
 
-      # A handler can itself notify: further handlers (robertdebock.
-      # auditd's own "Run augenrules" -> notify: "Load rules" ->
-      # Ansible runs "Load rules" within the SAME flush_handlers pass,
-      # since HandlerRunner#run's @handlers.each iterates in definition
-      # order and "Load rules" is defined after "Run augenrules" - by
-      # the time the loop reaches it, the notification has already
-      # been attached to that copy by HandlerRunner#notify's flush-time
-      # attachment, no restructuring of #run needed. Previously
-      # entirely unhandled - only a regular TASK's own notify: was ever
-      # forwarded to HandlerRunner, so a handler-to-handler notify
-      # silently dropped the second handler ("Load rules" never ran,
-      # `augenrules --load` never re-applied the just-regenerated
-      # rules).
+      # A handler can itself notify: further handlers; HandlerRunner's
+      # flush-time attachment picks those up later in the same pass when
+      # the target is defined after this handler.
       changed = Krikri.result_changed_flag(result)
       # A handler's own result goes through the same strategy branch as a
       # task's, so a failed handler notifies nothing else either.
@@ -551,19 +488,7 @@ module Krikri
         notify_handlers(handler, host, notify_list)
       end
 
-      # A failed handler halts the rest of the play for this host, same
-      # as a failed regular task (Ansible: an unrescued handler
-      # failure aborts the host's play run) - every other execution path
-      # in this file (execute_looped_task, execute_include_tasks, the
-      # plain-task path, etc.) calls halt_if_failed, but this one never
-      # did. robertdebock.unbound's own `./configure --enable-systemd`
-      # handler genuinely fails on stock Ubuntu 22.04 (libsystemd-dev
-      # not installed - a real external role/environment gap, reproduces
-      # on ansible-playbook too, which correctly stops right there)
-      # - krikri-playbook instead kept running every task after the
-      # `meta: flush_handlers` that triggered it, diverging from
-      # Ansible's own recap (extra ok:/changed:/failed: entries for
-      # tasks Ansible never even attempted).
+      # A failed handler halts the host's play like a failed regular task.
       halt_if_failed(handler, host, Krikri.result_failed_flag(result), ignore_errors: resolve_failure_ignore_errors(handler, result, host: host))
 
       result
@@ -600,12 +525,10 @@ module Krikri
     end
 
     # Runs *handler*'s module once per *loop_items* entry (item/loop_var
-    # bound in a per-iteration copy of *vars_context*, matching a regular
-    # task's own loop binding), printing each item's own result line and
-    # returning one aggregate result (changed: true if any item changed,
-    # failed: true if any item failed) - HandlerRunner#run's own
-    # display/stats step is then a no-op on the boolean summary alone,
-    # not a second full display pass, via the `already_displayed` marker.
+    # bound per iteration - see #bind_loop_item), printing each item's
+    # own result line and returning one aggregate result; the
+    # `already_displayed` marker makes HandlerRunner's display/stats
+    # step a no-op on the summary alone.
     private def execute_handler_loop(
       handler : Task,
       host : Host,
@@ -635,15 +558,8 @@ module Krikri
       unreachable_result : JSON::Any? = nil
       unreachable_entries = [] of JSON::Any
 
-      # An empty loop: source (e.g. cloudalchemy.cortex's "reload cortex
-      # services" handler looping over `cortex_services | dict2items`
-      # when cortex_all_in_one: leaves that dict empty) skips the whole
-      # handler in Ansible ("All items skipped") rather than running
-      # zero times silently - found via a real ok/skipped-count off-by-
-      # one against ansible-playbook. Without this, the handler fell
-      # through to the empty loop below, never printed a "skipping:"
-      # line, and #record_handler_result's already_displayed branch
-      # counted the no-op result as "ok" instead of "skipped".
+      # An empty loop skips the whole handler in Ansible ("All items
+      # skipped") rather than running zero times silently.
       if loop_items.empty?
         # Same lazy module resolution Ansible does (see
         # execute_looped_task's own comment): with zero items the
@@ -660,22 +576,14 @@ module Krikri
 
       loop_items.each_with_index do |item, idx|
         vars_context = base_vars_context.dup
-        vars_context["item"] = item
-        vars_context[loop_var] = item if loop_var
-        vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
-        if index_var
-          vars_context[index_var] = JSON::Any.new(idx.to_i64)
-          vars_context["ansible_index_var"] = JSON::Any.new(index_var)
-        end
+        bind_loop_item(vars_context, handler, item, idx)
 
         result = execute_handler_plugin_once(handler, host, vars_context)
         merge_ansible_facts(host, result, handler.module_name.ends_with?("set_fact"), handler)
-        # A transport-level item is ansible's per-item `failed:` line but
-        # UNREACHABLE in shape and booking, never the raw
-        # `_connection_failure` payload shown as a plain FAILED! with
-        # failed=1 (issue #1663). Same rendering execute_looped_task
-        # gives a looped task's unreachable item; the aggregate below
-        # closes the handler with the loop's own UNREACHABLE fatal.
+        # A transport-level item prints ansible's per-item `failed:` line
+        # but is UNREACHABLE in shape and booking, never the raw
+        # `_connection_failure` payload (issue #1663); the aggregate
+        # below closes the handler with the loop's UNREACHABLE fatal.
         if unreachable_task_result?(result)
           any_unreachable = true
           unreachable_result ||= result
@@ -762,19 +670,9 @@ module Krikri
         }.to_json)
       end
 
-      # A looped handler whose every item was skipped (per-item when:,
-      # or a plugin-voluntary skip) aggregates to a SKIPPED result, not
-      # an ok one - without this, the aggregate below carried no
-      # "skipped" flag, so #record_handler_result's already_displayed
-      # branch booked ok=1 and the recap over-counted ok by one.
-      # Verified live against ansible-playbook (2.19.11): it prints a
-      # bare trailing "skipping: [host]" line after the per-item skips
-      # and books skipped=1 - found via robertdebock.dovecot
-      # round970454 ("Copy sample configuration", when:-gated on
-      # Archlinux, so all 27 items skip on Ubuntu): krikri finished
-      # ok=9/skipped=1 where Ansible finished ok=8/skipped=2. Same
-      # rule as the regular-task loop path in execute_looped_task's own
-      # executed_count == 0 branch.
+      # A looped handler whose every item was skipped aggregates to a
+      # SKIPPED result, not an ok one (same rule as the regular-task
+      # loop path's executed_count == 0 branch).
       if executed_count == 0
         connection_host = host.name
         puts Krikri::Oneline.skip_line(connection_host).colorize(:cyan)
@@ -866,46 +764,27 @@ module Krikri
       inherited.become = handler.become?
       inherited.become_user = handler.become_user
       inherited.no_log_scope = handler.no_log_parent_scope
-      # A comment-only (or entirely blank) tasks file parses to an empty
-      # task list - the include statement itself still displays its
-      # `included:` line (live-verified vs 2.19.11), only its task list
-      # is empty.
       included_tasks = PlaybookParser.parse_tasks(yaml.as_a, inherited, "task in included #{resolved_path}", File.dirname(resolved_path), role_path: handler.role_path, playbook_dir: @playbook_dir, source_file: File.expand_path(resolved_path), source_map: YamlSourceMap.scan(text), handler: true)
       # Handlers - and everything a handler pulls in - are exempt from
-      # tag selection (Ansible runs a notified `never`-tagged handler
-      # under a plain invocation, and a never task inside a handler's
-      # own include_tasks: file ran under --tags zzz - live-verified vs
-      # 2.19.11). Stamped here so #filter_runtime_loaded skips selection
-      # for this list AND for any further include below it.
+      # tag selection: a notified handler runs even when its `never`
+      # tag is not selected.
       mark_tag_exempt(included_tasks)
       propagate_role_context(handler, included_tasks)
       # The handler statement's own vars: reach the loaded tasks at
       # ansible-core's include-params tier, exactly like a regular
-      # include_tasks: (real's loader registers the same IncludedFile, so the
-      # handler form gets Task#get_include_params too). Without this the
-      # handler's `vars:` only rendered into the handler's own context and a
-      # set_fact of the same name won inside the included file.
+      # include_tasks:.
       propagate_include_task_vars(handler, included_tasks)
-      # A handler's include_tasks: inherits the handler's own loop binding
-      # exactly like a regular task's include does - through the one shared
-      # binder every run-time include path uses. Missing here, the loaded
-      # file's tasks saw NO item/loop_var at all, so pgvillage.keepalived's
-      # delegated restart failed with "'keepalived_restart_host' is
-      # undefined" (issue #2480).
+      # A handler's include_tasks: inherits the handler's own loop
+      # binding like a regular task's include (issue #2480).
       propagate_include_loop_binding(handler, vars_context, included_tasks)
 
       {resolved_path, included_tasks, false}
     end
 
-    # A LOOPED handler include_tasks: (`include_tasks: "{{ item }}"` +
-    # `loop:`). Real's shape (live-verified vs 2.19.11): the RUNNING
-    # HANDLER banner prints ONCE, then EVERY iteration's
-    # `included: <path> for <host> => (item=...)` line prints, and only
-    # then do the iterations' included tasks run in order - the same
-    # two-phase shape the regular-task looped include implements in
-    # #execute_include_tasks (the old per-item interleave printed each
-    # iteration's tasks before the next iteration's included: line).
-    # Each iteration counts as one `ok` in the recap.
+    # A LOOPED handler include_tasks: - the RUNNING HANDLER banner prints
+    # once, every iteration's `included:` line prints, and only then do
+    # the iterations' included tasks run in order (same two-phase shape
+    # as the regular-task looped include).
     private def execute_handler_include_loop(
       handler : Task,
       host : Host,
@@ -924,9 +803,6 @@ module Krikri
         )
         mark_unsafe_loop_items(loop_items) if unsafe_items
       end
-      loop_var = handler.loop_var
-      index_var = handler.index_var
-
       if loop_items.empty?
         puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
         return JSON.parse({
@@ -942,19 +818,7 @@ module Krikri
 
       loop_items.each_with_index do |item, idx|
         vars_context = base_vars_context.dup
-        # loop_control.loop_var REPLACES "item" - ansible-core binds
-        # the item ONLY under the custom name (see the task-loop sites in
-        # executor_loops.cr).
-        if loop_var
-          vars_context[loop_var] = item
-        else
-          vars_context["item"] = item
-        end
-        vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
-        if index_var
-          vars_context[index_var] = JSON::Any.new(idx.to_i64)
-          vars_context["ansible_index_var"] = JSON::Any.new(index_var)
-        end
+        bind_loop_item(vars_context, handler, item, idx)
 
         # The include statement's own when: is evaluated PER ITEM with
         # `item` bound (the non-looped path gets the same check inside
@@ -1051,16 +915,8 @@ module Krikri
     end
 
     # The retry wrapper around the single-attempt body: a handler with
-    # until:/retries:/delay: retries exactly like a regular task - real
-    # prints the FAILED - RETRYING callback lines under the handler's own
-    # banner and stamps the attempts key on the final registered result
-    # (issue #620, live-verified vs real ansible-playbook). Kept here
-    # rather than in execute_handler_internal so a looped handler retries
-    # each loop item independently, the way Ansible's per-item attempt
-    # loop does. No check-mode guard: real's handler attempt loop runs
-    # under --check too (issue #1175, live-verified vs 2.21.6: a handler
-    # with until:/retries: prints FAILED - RETRYING lines and a fatal
-    # with the attempts key in check mode).
+    # until:/retries:/delay: retries like a regular task, each loop item
+    # independently (issues #620, #1175).
     private def execute_handler_plugin_once(handler : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any
       if (plan = retry_plan(handler)) && !handler_skipped_before_attempt?(handler, host, vars_context)
         result = run_until_retries(handler, host, vars_context, plan[0],
@@ -1102,9 +958,8 @@ module Krikri
       true
     end
 
-    # The actual single-execution body every handler run (looped or not)
-    # goes through - unchanged from before loop: support was added, just
-    # extracted so execute_handler_loop can call it once per item.
+    # The single-execution body every handler run (looped or not) goes
+    # through; #execute_handler_loop calls it once per item.
     private def execute_handler_plugin_attempt(handler : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any
       # delegate_to: on a handler runs its module over the DELEGATE's
       # connection while the handler stays booked on the notified host -
@@ -1150,40 +1005,12 @@ module Krikri
         return JSON.parse({"changed" => false, "failed" => true, "msg" => message}.to_json)
       end
 
-      # An unavailable-module handler (see Task#unavailable_module - a
-      # module this engine hasn't implemented, e.g. a role's
-      # kubernetes.core.helm_repository handler) skips exactly like a
-      # when:-false handler instead of reaching the plugin dispatch
-      # below, which has no plugin binary to find and crashed the whole
-      # run outright ("Plugin binary not found: <module>", unhandled
-      # exception, rc=1, no PLAY RECAP) - the same
-      # hard-crash-instead-of-graceful-skip shape the regular-task path
-      # guards against in #when_passes? (that guard is why regular
-      # unavailable-module tasks skip). Mirrors that guard's one
-      # exception too: an unavailable module backed by a role-private
-      # `library/<name>.py` source CAN run (PythonModuleRunner), so it
-      # falls through to normal dispatch. A genuinely-reached handler is
-      # recorded into reachable_unavailable_modules so an unported
-      # module still fails the run's exit code the way every other
-      # unavailable module does.
-      #
-      # Ansible also evaluates a non-looped task's `when:` BEFORE it
-      # ever attempts module resolution - so a `when:` that itself raises
-      # (an undefined variable, a bad attribute access) is a fatal
-      # conditional error even when that same handler's module is ALSO
-      # unimplemented. This used to go through
-      # register_reachable_unavailable_module, whose own `rescue false`
-      # swallowed that raise into "can't tell, don't count" and then
-      # returned the plain skip below - turning a real fatal into a
-      # silent skip (the handler-path twin of the 0.9.1175 task-path bug,
-      # fixed in #when_passes?). So the when: is evaluated strictly here,
-      # exactly like the available-module path below: a raise flows
-      # through WhenEvaluationError to when_error_result as a real
-      # failed handler; a clean false takes the skip WITHOUT registering
-      # the module (Ansible never reaches module resolution for a
-      # when:-false handler); only a truthy condition - or no when: at
-      # all - counts as genuinely reached for the end-of-run exit-4
-      # accounting.
+      # An unavailable-module handler skips exactly like a when:-false
+      # handler, unless a role-private `library/<name>.py` source exists
+      # (then PythonModuleRunner runs it below). Its when: still evaluates
+      # first - a raising condition is a fatal, a clean false skips
+      # WITHOUT registering the module, only a truthy condition counts as
+      # genuinely reached for the exit-4 accounting.
       if handler.unavailable_module && python_module_source_for(handler).nil?
         reached = true
         if handler.when_condition
@@ -1222,7 +1049,8 @@ module Krikri
         end
         register_unavailable_module(handler, vars_context) if reached
         connection_host = host.name
-        suffix = (item = vars_context["item"]?) ? " => (item=#{include_item_display_label(handler, item, vars_context, host)}) " : ""
+        item = vars_context[handler.loop_var || "item"]?
+        suffix = item ? " => (item=#{include_item_display_label(handler, item, vars_context, host)}) " : ""
         unless Krikri::Oneline.enabled? && item
           dump = if resolve_task_no_log(handler, vars_context)
                    Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(handler) ? nil : false)
@@ -1238,23 +1066,8 @@ module Krikri
         }.to_json)
       end
 
-      # Evaluate the handler's own when: here (not in #execute_handler_
-      # internal, before loop resolution) - Ansible skips a
-      # notified handler whose condition is false (e.g. os_hardening's
-      # "Restart auditd via service" handler is gated on os_family ==
-      # 'RedHat'), and for a LOOPED handler, evaluates that condition
-      # ONCE PER ITEM with `item` bound, exactly like a regular task's
-      # own per-iteration when:. Checking it earlier (before the loop
-      # even resolved) meant a per-item condition referencing `item`
-      # (`when: item.l2chroot is not defined or item.l2chroot`) always
-      # saw an UNBOUND item, so `item.l2chroot is not defined` was
-      # trivially true regardless of any individual item's real value -
-      # every item ran unconditionally. Found benchmarking round168's
-      # geerlingguy.ssh-chroot-jail on Ubuntu 22.04 ("add binary libs via
-      # l2chroot" ran l2chroot against /usr/bin/which despite its own
-      # `l2chroot: false` flag, which failed since `which` isn't a
-      # dynamic executable). A skipped handler is not shown as changed/
-      # failed and isn't counted in the recap, matching Ansible.
+      # Evaluate the handler's own when: here, per item with the loop
+      # binding in place, exactly like a regular task's per-item when:.
       if handler.when_condition
         begin
           when_result = evaluate_when_items(handler, vars_context, host)
@@ -1270,7 +1083,7 @@ module Krikri
 
         unless when_result
           connection_host = host.name
-          item = vars_context["item"]?
+          item = vars_context[handler.loop_var || "item"]?
           # A raw-truthy no_log that resolves false still censors the item
           # result, so its label is lost before real renders it (see
           # #skipped_loop_item_censored_label).
@@ -1307,29 +1120,11 @@ module Krikri
         return keyword_failure_json(ex, handler)
       end
 
-      # include_tasks: on a handler (Anthony25.unbound's own "restart
-      # unbound": `include_tasks: tasks/restart_unbound.yml`) -
-      # Ansible lets a handler include a task file exactly like a regular
-      # task can, splicing its tasks into the flush_handlers run. This
-      # engine only special-cased include_tasks? on the regular-task path
-      # (execute_task's own `return execute_include_tasks(task, host) if
-      # task.include_tasks?` dispatch) - a handler fell all the way
-      # through to the plugin-dispatch code below unconditionally, which
-      # tried to upload/run a plugin binary for the synthetic "_include_
-      # tasks" pseudo-module name and crashed the whole run outright
-      # ("Plugin binary not found: _include_tasks") instead of running
-      # the included file's tasks. Mirrors run_include_tasks_once's own
-      # file-resolution + parse + run_task_list sequence (the same
-      # method the regular-task path already delegates to), minus that
-      # method's loop/vars: handling (round174-style handler loops are
-      # already resolved one level up in #execute_handler_internal, and
-      # a handler's own include_tasks: has no separate loop of its own
-      # beyond the handler's).
+      # include_tasks: on a handler runs the included file inside the
+      # handler flush, like a regular task's include.
       if handler.include_tasks?
         if result = include_keyword_failure(handler, host, vars_context)
-          if register_name = handler.register
-            register_result(host, register_name, result) unless register_name.empty?
-          end
+          register_handler_result(handler, host, result)
           return result
         end
         resolved_path, included_tasks, load_failed = load_handler_include_file(handler, host, vars_context)
@@ -1388,9 +1183,7 @@ module Krikri
           resolve_task_become_flag(handler, host, vars_context, substitutor)
         rescue ex : UndefinedVariableError
           result = keyword_failure_json(ex, handler)
-          if register_name = handler.register
-            register_result(host, register_name, result) unless register_name.empty?
-          end
+          register_handler_result(handler, host, result)
           return result
         end
       end
@@ -1401,27 +1194,21 @@ module Krikri
         resolve_task_become_user(handler, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
         result = keyword_failure_json(ex, handler)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
       substituted_become_flags = begin
         resolve_task_become_flags(handler, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
         result = keyword_failure_json(ex, handler)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
       substituted_become_method = begin
         resolve_task_become_method(handler, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
         result = keyword_failure_json(ex, handler)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
 
@@ -1429,9 +1216,7 @@ module Krikri
       # execute_task_once/prepare_batch_step.
       if error = pre_environment_keyword_invalid_error(handler, host, vars_context)
         result = keyword_failure_json(error, handler)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
 
@@ -1457,9 +1242,7 @@ module Krikri
         substituted_env = substitute_task_environment(handler, substitutor)
         if error = post_environment_keyword_invalid_error(handler, host, vars_context)
           result = keyword_failure_json(error, handler)
-          if register_name = handler.register
-            register_result(host, register_name, result) unless register_name.empty?
-          end
+          register_handler_result(handler, host, result)
           return result
         end
         # Same ignore_errors: post-validation as execute_task_once (issue
@@ -1467,9 +1250,7 @@ module Krikri
         # runs instead of being read as a boolean.
         if error = ignore_errors_keyword_undefined_error(handler, vars_context)
           result = keyword_failure_json(error, handler)
-          if register_name = handler.register
-            register_result(host, register_name, result) unless register_name.empty?
-          end
+          register_handler_result(handler, host, result)
           return result
         end
         substituted_params = expand_templated_args(substitute_task_params(handler.params, substitutor, native_containers: handler.module_name.ends_with?("set_fact"), module_name: handler.module_name, task: handler), substitutor, handler)
@@ -1491,36 +1272,24 @@ module Krikri
         # finalization failed before any module ran (same reasoning as
         # execute_task_once's identical rescue). Ansible reports
         # `fatal:` here even with `failed_when: false` set.
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
 
       if handler.module_name == "ansible.builtin.reboot"
         result = execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(handler, dispatch_vars), handler, substitutor, host, context_first: exec_host == host)
         result = apply_changed_failed_when(handler, result, vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
 
-      # Same role-relative src: resolution + remote staging a regular
-      # task's #execute_task_once/#prepare_batch_step already do -
-      # previously missing here entirely, so a handler using copy:/
-      # template: with a role-relative src: (not just an action-plugin
-      # module, see #execute_handler_internal's own doc comment above)
-      # would fail identically to the resolve_role_relative_src bug just
-      # fixed for regular tasks. Found while auditing that fix, not yet
-      # hit by a real role in this round.
+      # Role-relative src: resolution and remote staging, as for a
+      # regular task.
       substituted_params = resolve_role_relative_src(handler, substituted_params)
       copied = inline_copy_source_content(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
       if copied.is_a?(JSON::Any)
         result = apply_changed_failed_when(handler, copied, vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
       substituted_params = copied
@@ -1530,17 +1299,13 @@ module Krikri
       # upload path - see unarchive_assemble_literal_type_failure.
       if violation = unarchive_assemble_literal_type_failure(handler, substituted_params)
         result = apply_changed_failed_when(handler, violation, vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
       staged = stage_controller_side_src(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
       if staged.is_a?(JSON::Any)
         result = apply_changed_failed_when(handler, staged, vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
       substituted_params = staged
@@ -1556,26 +1321,14 @@ module Krikri
       end
       handler_deadline = handler_timeout ? Time.instant + handler_timeout.seconds : nil
 
-      # Real bug found benchmarking geerlingguy.jenkins: its own
-      # "configure default users" handler is a template: task
-      # (`handlers/main.yml`, not `tasks/`) - unlike #execute_task_once/
-      # #prepare_batch_step above, this method never ran a handler's
-      # module through ActionPluginManager at all, so template:'s own
-      # controller-side render step (reading/rendering the .j2 file
-      # locally, then injecting the result as a `content:` param before
-      # dispatch) never happened for ANY handler, only regular tasks:.
-      # The plugin then ran on the remote host with no `content:` param
-      # at all and failed outright - not a silent divergence, every
-      # template:/copy:-with-role-src:/etc. handler in a real playbook
-      # would hit this identically.
+      # Action-plugin modules (template:/copy: with a role-relative
+      # src:) render controller-side here before dispatch.
       # The gather_facts action's own `parallel:` conversion runs inside the
       # action plugin, before any fact module - see
       # gather_facts_parallel_failure (executor_task_exec.cr).
       if violation = gather_facts_parallel_failure(handler, substituted_params, vars_context)
         result = apply_changed_failed_when(handler, violation, vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
 
@@ -1583,9 +1336,7 @@ module Krikri
       # gather_facts_modules_failure (executor_task_exec.cr).
       if violation = gather_facts_modules_failure(handler, substituted_params, vars_context)
         result = apply_changed_failed_when(handler, violation, vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
 
@@ -1686,9 +1437,7 @@ module Krikri
           end
           result = apply_changed_failed_when(handler, final, vars_context, host)
           display_handler_module_skip(handler, host, vars_context, result)
-          if register_name = handler.register
-            register_result(host, register_name, result) unless register_name.empty?
-          end
+          register_handler_result(handler, host, result)
           return result
         end
 
@@ -1774,9 +1523,7 @@ module Krikri
         # Same INJECT_INVOCATION shaping the task path applies (see there).
         result = InvocationInjection.strip(result) unless InvocationInjection.enabled?(vars_context)
         result = apply_changed_failed_when(handler, stamp_interpreter_discovery(handler, host, exec_host, vars_context, result), vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
+        register_handler_result(handler, host, result)
         return result
       end
 
@@ -1802,29 +1549,13 @@ module Krikri
       # action-plugin code path for both).
       result = shape_script_result(handler, result)
 
-      # A handler's own changed_when:/failed_when:/register: were
-      # entirely unapplied - this method just returned the raw plugin
-      # result. Same "separate dispatch path from regular tasks, missing
-      # a step the regular path already has" pattern already found for
-      # handlers using an action-plugin module and handler loops (see
-      # this method's own doc comment above, and execute_handler_loop's)
-      # - found via geerlingguy.gitlab's own "restart gitlab" handler
-      # (`command: gitlab-ctl reconfigure`, `failed_when:
-      # gitlab_restart_handler_failed_when | bool`, `register:
-      # gitlab_restart`): a real, expected-to-sometimes-fail reconfigure
-      # (a known upstream GitLab/role-version incompatibility, not a
-      # krikri-playbook bug - confirmed identically failing when run
-      # directly on both hosts) always propagated as a genuine task
-      # failure, since failed_when could never suppress it here, while
-      # ansible-playbook's own run of the identical role reports
-      # this handler as "changed", not failed.
+      # changed_when:/failed_when:/register: apply to a handler's module
+      # result exactly like a regular task's.
       result = stamp_interpreter_discovery(handler, host, exec_host, vars_context, result)
       result = apply_changed_failed_when(handler, result, vars_context, host)
       display_handler_module_skip(handler, host, vars_context, result)
 
-      if register_name = handler.register
-        register_result(host, register_name, result) unless register_name.empty?
-      end
+      register_handler_result(handler, host, result)
 
       result
     end
@@ -1845,7 +1576,7 @@ module Krikri
     private def display_handler_module_skip(handler : Task, host : Host, vars_context : Hash(String, JSON::Any), result : JSON::Any) : Nil
       return unless result["skipped"]?.try(&.as_bool)
       return if Krikri.result_failed_flag(result)
-      item = vars_context["item"]?
+      item = vars_context[handler.loop_var || "item"]?
       # The oneline callback carries each item in its single aggregate
       # line instead of printing per-item lines (the non-looped shape
       # still prints).
