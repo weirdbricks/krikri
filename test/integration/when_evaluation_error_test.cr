@@ -8,19 +8,38 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
+private def run_playbook(*args : String) : {Process::Status, String}
+  output = IO::Memory.new
+  status = Process.run(BINARY, ["-i", INVENTORY, *args], output: output, error: output)
+  {status, output.to_s}
+end
+
+private def temp_role_dir(*subdirs : String) : String
+  dir = File.tempname("when-eval-error", ".d")
+  subdirs.each { |sub| Dir.mkdir_p(File.join(dir, "roles", "testrole", sub)) }
+  dir
+end
+
+private def write_site_playbook(dir : String) : String
+  playbook = File.join(dir, "site.yml")
+  File.write(playbook, <<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      roles:
+        - testrole
+    YAML
+  playbook
+end
+
 describe "when: evaluation raising an exception" do
-  # Real bug found while auditing previously-documented-but-unfixed
-  # gaps: `mounts | selectattr(...) | first` on an empty match (the
-  # exact shape from robertdebock.mount_options, round140) already
-  # raised correctly inside `{{ }}` module-arg templating (a clean
-  # failed task, matching Ansible - fixed earlier via
-  # substitute_task_params's own rescue), but the IDENTICAL expression
-  # used inside a bare when: condition instead crashed the entire
-  # process with an unhandled Crystal exception and stack trace -
-  # #when_passes? (7 call sites: solo/looped/batched tasks and meta:)
-  # had no rescue at all. ansible-playbook degrades to one clean
-  # failed task ("Task failed: A 'when' expression failed: Error while evaluating conditional:
-  # ...") and continues/exits normally.
+  # A when: expression that raises (`mounts | selectattr(...) | first`
+  # on an empty match, robertdebock.mount_options, round140) must
+  # degrade to one clean failed task ("Task failed: A 'when'
+  # expression failed: Error while evaluating conditional: ...") and
+  # continue/exit normally, like ansible-playbook - never crash the
+  # process: #when_passes? (7 call sites: solo/looped/batched tasks and
+  # meta:) evaluates the condition in the live TaskExecutor run.
   it "fails the task cleanly instead of crashing the whole process" do
     playbook = File.tempname("when-eval-error", ".yml")
     File.write(playbook, <<-YAML)
@@ -36,8 +55,7 @@ describe "when: evaluation raising an exception" do
             when: (mounts | selectattr('mount', 'equalto', '/data') | list | first).device == 'x'
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -67,8 +85,7 @@ describe "when: evaluation raising an exception" do
               msg: still runs
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(true)
     output.to_s.must_include("still runs")
@@ -79,15 +96,11 @@ describe "when: evaluation raising an exception" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  # Follow-up (same investigation): the crash was fixed by having
-  # when_passes? raise WhenEvaluationError instead of silently
-  # swallowing it, but a LOOPED task's own per-item when_passes? calls
-  # (execute_task_once, execute_looped_task_batched) originally still
-  # treated a raise as an ordinary skip (returning nil for that item),
-  # so the aggregate recap showed skipped=1 instead of Ansible's
-  # failed=1 ("One or more items failed"). Fixed by having those two
-  # call sites build a real failed: true result instead of returning
-  # nil, so finish_looped_task's own aggregation counts it correctly.
+  # A LOOPED task's per-item when_passes? calls (execute_task_once,
+  # execute_looped_task_batched) must turn a WhenEvaluationError into a
+  # real failed: true result, not an ordinary skip, so
+  # finish_looped_task's aggregation reports Ansible's failed=1 ("One
+  # or more items failed"), not skipped=1.
   it "aggregates a looped when: failure to failed=1, not skipped=1" do
     playbook = File.tempname("when-eval-error-loop", ".yml")
     File.write(playbook, <<-YAML)
@@ -104,8 +117,7 @@ describe "when: evaluation raising an exception" do
             when: (mounts | selectattr('mount', 'equalto', '/data') | list | first).device == item
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -118,10 +130,10 @@ describe "when: evaluation raising an exception" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  # A whole-`{{ }}` clause is rendered strictly in real, so the missing
-  # name - not krikri's internal "undefined" sentinel string, which the
-  # expression re-evaluation used to blame - is what the failure names
-  # (issue #2902, live-verified vs 2.21.6).
+  # A whole-`{{ }}` when: clause is rendered strictly by real ansible,
+  # so the missing name - not krikri's internal "undefined" sentinel
+  # string - is what the failure names (issue #2902, live-verified vs
+  # 2.21.6).
   it "names the missing variable of a whole-template when, not the sentinel" do
     playbook = File.tempname("when-all-template-undefined", ".yml")
     File.write(playbook, <<-YAML)
@@ -133,8 +145,7 @@ describe "when: evaluation raising an exception" do
             when: "{{ nope }}"
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.exit_code.must_equal(2)
     output.to_s.must_include("Error while evaluating conditional: 'nope' is undefined")
@@ -146,13 +157,11 @@ describe "when: evaluation raising an exception" do
 end
 
 describe "ignore_errors: on an ordinary (non-when-related) task failure" do
-  # Real bug found while fixing the when: crash above: Ansible
-  # ALWAYS prints a bare "...ignoring" line right after any failed
-  # task's output when ignore_errors: catches it (verified directly
-  # against a ansible-playbook run) - this engine never printed it
-  # for an ordinary failure, only (after the fix above landed) for the
-  # narrower when:-raises-an-exception case. Fixed in
-  # ResultDisplay.display_result generally, not just for when:.
+  # Ansible ALWAYS prints a bare "...ignoring" line right after any
+  # failed task's output when ignore_errors: catches it (verified
+  # against a real ansible-playbook run) - including ordinary, non-when
+  # failures. ResultDisplay.display_result prints it generally, not
+  # just for when: exceptions.
   it "prints ...ignoring the same way Ansible does" do
     playbook = File.tempname("ignore-errors-normal", ".yml")
     File.write(playbook, <<-YAML)
@@ -169,8 +178,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
               msg: still runs
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(true)
     output.to_s.must_include("...ignoring")
@@ -203,8 +211,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: bogus
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -225,10 +232,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # the when: token itself; a CLI -e value reports the option label in
   # DOUBLE quotes with no position.
   it "labels a role-default-sourced conditional value with its role-file position" do
-    dir = File.tempname("when-role-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), "user: \"hello\"\n")
     File.write(File.join(dir, "roles", "testrole", "tasks", "main.yml"), <<-YAML)
       - name: bare var conditional
@@ -236,23 +240,15 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           msg: hi
         when: user
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     expected = "was derived from value of type 'str' at '#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:1:7'"
     output.to_s.must_include(expected, output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # ansible's data lineage follows a stored value that is itself a
@@ -261,10 +257,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # with the innermost source value's defining position, not the
   # templated var's own line (live-verified vs 2.19.11, issue #151).
   it "labels a chained role-default conditional value with the innermost source position" do
-    dir = File.tempname("when-role-chain-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       gitlab_flag: "some string"
       gitlab_cond: "{{ gitlab_flag }}"
@@ -275,17 +268,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           msg: hi
         when: gitlab_cond
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # gitlab_flag's own value token (`gitlab_flag: "some string"`, value
@@ -293,14 +278,11 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     expected = "was derived from value of type 'str' at '#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:1:14'"
     output.to_s.must_include(expected, output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   it "labels a default-filter-chained role-default conditional value with the innermost source position" do
-    dir = File.tempname("when-role-chain-default-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       gitlab_flag: "some string"
       gitlab_cond: "{{ gitlab_flag | default('d') }}"
@@ -311,23 +293,15 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           msg: hi
         when: gitlab_cond
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     expected = "was derived from value of type 'str' at '#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:1:14'"
     output.to_s.must_include(expected, output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # ansible's `default` filter passes a DEFINED variable's own value
@@ -338,10 +312,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # labels the error with the defaults file's value position, NOT the
   # when: token's (issue #251, live-verified).
   it "labels a `var | default(false)` when: error with the variable's role-defaults position" do
-    dir = File.tempname("when-default-passthrough-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       splunk_uf_inputs_conf_template: inputs.conf.j2
       YAML
@@ -351,17 +322,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           msg: never runs
         when: splunk_uf_inputs_conf_template | default(false)
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # Value token `inputs.conf.j2` starts at column 33 - the same column
@@ -369,20 +332,16 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     expected = "was derived from value of type 'str' at '#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:1:33'"
     output.to_s.must_include(expected, output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # An EMPTY-string pass-through value keeps its lineage too: with role
   # defaults `gitlab_version: ""` behind
   # `when: gitlab_version | default(false)`, real 2.19.11 labels the
   # strict error with the defaults file's value position, NOT the when:
-  # token's (issue #877, JonasPammer.gitlab - we printed
-  # tasks/main.yml:38:9 where real printed defaults/main.yml:10:17).
+  # token's (issue #877, JonasPammer.gitlab).
   it "labels an empty-string `var | default(false)` when: error with the variable's role-defaults position" do
-    dir = File.tempname("when-default-empty-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       gitlab_version: ""
       YAML
@@ -392,17 +351,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           gitlab_package_name: "{{ gitlab_version }}"
         when: gitlab_version | default(false)
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # Value token `""` starts at column 17, matching the live repro of
@@ -410,17 +361,14 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     expected = "was derived from value of type 'str' at '#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:1:17'"
     output.to_s.must_include(expected, output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # The `lst | d([], true)` shape's fallback is a fresh value with no
   # lineage of its own, and real keeps labeling it at the when: value
   # token - the defined-string pass-through relabeling must not catch it.
   it "keeps labeling a fresh `d([], true)` fallback value at the when: token" do
-    dir = File.tempname("when-default-fresh-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       splunk_uf_list: []
       YAML
@@ -430,17 +378,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           msg: never runs
         when: splunk_uf_list | d([], true)
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # when: sits on line 4 at column 9 (the task keyword's own value
@@ -448,7 +388,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     expected = "was derived from value of type 'list' at '#{File.join(dir, "roles", "testrole", "tasks", "main.yml")}:4:9'"
     output.to_s.must_include(expected, output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # A container reached through the one-argument `default(...)`
@@ -459,10 +399,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # live-verified vs 2.21.6; the role's provider file puts the dict's
   # first key at line 3, column 3).
   it "labels a `dict | default(false)` when: error with the included vars file's position" do
-    dir = File.tempname("when-default-dict-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "vars"))
+    dir = temp_role_dir("tasks", "vars")
     provider_file = File.join(dir, "roles", "testrole", "vars", "provider.yml")
     File.write(provider_file, <<-YAML)
       ---
@@ -479,23 +416,15 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
         when:
           - ntpd_provider_defaults | default(false)
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     expected = "was derived from value of type 'dict' at '#{provider_file}:3:3'"
     output.to_s.must_include(expected, output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # Same decoration must survive an include_tasks: hop inside the role:
@@ -504,10 +433,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # disappears from the failure (live-verified vs 2.19.11: a task reached
   # via include_tasks: still reports "at '<role>/defaults/main.yml:...'".
   it "labels a role-default-sourced conditional value reached via include_tasks with its role-file position" do
-    dir = File.tempname("when-role-include-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), "some_var: {}\n")
     File.write(File.join(dir, "roles", "testrole", "tasks", "sub.yml"), <<-YAML)
       - name: dict conditional
@@ -519,23 +445,15 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
       - name: include sub
         ansible.builtin.include_tasks: sub.yml
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     expected = "was derived from value of type 'dict' at '#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:1:11'"
     output.to_s.must_include(expected, output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   it "labels a set_fact-sourced conditional value with the set_fact value's position" do
@@ -553,8 +471,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: sfv
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # The value token's position (`sfv: notbool`, value at col 14) -
@@ -583,8 +500,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: outer | default(false)
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # The set_fact's stored value is already rendered, but real's lineage
@@ -613,8 +529,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: regout
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # A registered result has no defining site; real reports the when:
@@ -625,14 +540,15 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  # Issue #1148 (dtoch56.upgrade_packages' Reboot task, check mode): the
-  # same registered result reached through a filter chain (`reboot_required
+  # Issue #1148 (dtoch56.upgrade_packages' Reboot task, check mode): a
+  # registered result reached through a filter chain (`reboot_required
   # | default(false)` - the skipped dict is defined, so the default never
   # substitutes and Jinja's `and` passes the dict through as the whole
-  # expression's verdict) used to be reported as type 'str', because the
+  # expression's verdict) must keep its dict type, though the
   # filter-chain delegation renders to text and json_any_to_value's
-  # Hash-less branch stringifies the dict before the strict gate sees it.
-  # Real 2.19 keeps the dict value and reports 'dict' - live-verified.
+  # Hash-less branch would stringify the dict before the strict gate
+  # sees it. Real 2.19 keeps the dict value and reports 'dict' -
+  # live-verified.
   it "labels a filter-chain dict conditional with the dict type like the bare variable" do
     playbook = File.tempname("when-filterchain-dict-origin", ".yml")
     File.write(playbook, <<-YAML)
@@ -652,8 +568,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: upgrade_packages_reboot_if_needed and reboot_required | default(false)
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: output, error: output)
+    status, output = run_playbook("--check", playbook)
 
     status.success?.must_equal(false)
     output.to_s.must_include("was derived from value of type 'dict' at '#{File.expand_path(playbook)}:14:13'", output.to_s)
@@ -675,8 +590,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: ev
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, "-e", "ev=notbool", playbook], output: output, error: output)
+    status, output = run_playbook("-e", "ev=notbool", playbook)
 
     status.success?.must_equal(false)
     output.to_s.must_include(%(was derived from value of type 'str' at "<CLI option '-e'>".), output.to_s)
@@ -704,8 +618,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: java_pre_packages is defined and java_pre_packages|length
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # The when: value token sits on line 10, column 13 (`      when: `).
@@ -723,10 +636,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # keyword sitting above it, so the block's recorded per-clause position
   # is what the lineage clause has to follow.
   it "labels a block-inherited int conditional with the block's when: token position" do
-    dir = File.tempname("when-block-int-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
+    dir = temp_role_dir("tasks", "defaults")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       ---
       toolbox_install_for_user: ""
@@ -741,17 +651,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             ansible.builtin.debug:
               msg: never runs
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     # The block's `when: ` value token sits on line 3, column 9.
@@ -759,7 +661,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     output.to_s.must_include(expected, output.to_s)
     output.to_s.must_include(%({"msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'int' at '#{tasks_file}:3:9'. Conditionals must have a boolean result."}), output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # Issue #325: an import_tasks:'s when: is merged ahead of each imported
@@ -769,14 +671,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # defining site - with the import when-gated on a truthy comparison and
   # the child task failing on a bare `when: packages_accept` (an empty
   # role-default list), real 2.19 labels
-  # "<role>/defaults/main.yml:3:18" (the variable's defining site), while
-  # the joined "(import) and (own)" raw string fell into the compound
-  # branch and mislabeled the child task's own when: token.
+  # "<role>/defaults/main.yml:3:18" (the variable's defining site).
   it "labels an import-gated child when: failure with the child's variable's role-default position" do
-    dir = File.tempname("when-import-clause-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       packages_main: []
       packages_accept: []
@@ -803,8 +700,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           - testrole
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -819,23 +715,17 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     # ordering.
     output.to_s.wont_include("was derived from value of type 'list' at '#{File.join(dir, "roles", "testrole", "tasks", "apt.yml")}:4:9'", output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # Issue #2418: a parenthesized and-chain whose DECIDING operand is a
   # `default`-pass-through variable tests that variable's own value, so real
-  # labels the strict failure with its defining site. The outer parens used
-  # to land on the chain's first/last operand, hiding the middle one, and a
-  # `NAME | d()` operand was not recognized as carrying a variable at all -
-  # so the whole clause fell back to the when: token. Live-verified vs 2.21.6
-  # on debops-contrib.etckeeper's `(etckeeper__vcs == 'git' and
+  # labels the strict failure with its defining site, not the when: token.
+  # Live-verified vs 2.21.6 on debops-contrib.etckeeper's `(etckeeper__vcs == 'git' and
   # etckeeper__vcs_user|d() and etckeeper__vcs_email|d())` over empty role
   # defaults.
   it "labels a parenthesized and-chain with its deciding default-pass-through variable's role-default position" do
-    dir = File.tempname("when-paren-chain-default-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       vcs: 'git'
 
@@ -852,17 +742,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           email: '{{ vcs_email }}'
         when: (vcs == 'git' and vcs_user|d() and vcs_email|d())
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -873,20 +755,17 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     # The when: value token is the pre-fix mislabel.
     output.to_s.wont_include("was derived from value of type 'str' at '#{File.join(dir, "roles", "testrole", "tasks", "main.yml")}:7:9'", output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # Issue #2998: a parenthesized and/or sub-chain hidden inside an outer
-  # chain used to veto the walk (both operators showed in the raw text) or
-  # read as a fresh value, so real's lineage naming the inner deciding
-  # variable's role-default position was replaced by the when: token.
-  # Live-verified vs 2.21.6 on steamulo.restic's `(restic_folders or
+  # chain must not veto the origin walk (both operators show in the raw
+  # text) or read as a fresh value; real's lineage names the inner
+  # deciding variable's role-default position. Live-verified vs 2.21.6
+  # on steamulo.restic's `(restic_folders or
   # restic_stdouts) and restic_repositories` over empty defaults.
   it "labels a nested parenthesized or-chain with its inner deciding variable's role-default position" do
-    dir = File.tempname("when-nested-or-chain-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       restic_folders: []
 
@@ -900,17 +779,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           msg: never runs
         when: (restic_folders or restic_stdouts) and restic_repositories
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -920,17 +791,14 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     output.to_s.must_include(%({"msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'list' at '#{origin}'. Conditionals must have a boolean result."}), output.to_s)
     output.to_s.wont_include("was derived from value of type 'list' at '#{File.join(dir, "roles", "testrole", "tasks", "main.yml")}:4:9'", output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # The assert that: path shares deciding_bare_operand through
   # decorate_assert_that_origin, so a nested parenthesized or-chain must
   # name the inner deciding variable's defining site there too.
   it "labels a nested parenthesized or-chain in an assert that: with its inner deciding variable's position" do
-    dir = File.tempname("assert-that-nested-or-chain-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       restic_folders: []
 
@@ -944,17 +812,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
           that:
             - "(restic_folders or restic_stdouts) and restic_repositories"
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -962,21 +822,17 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     output.to_s.must_include("was derived from value of type 'list' at '#{origin}'", output.to_s)
     output.to_s.wont_include("was derived from value of type 'list' at '#{File.join(dir, "roles", "testrole", "tasks", "main.yml")}:4:15'", output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # An assert:'s folded that: list whose EARLIER items are wrapped YAML
-  # scalars (a multi-line `in [...]` membership test) used to end the
-  # Origin locator's item scan at the first continuation line, so a
-  # later failing item got no ` at '...'` lineage clause at all - real
+  # scalars (a multi-line `in [...]` membership test) must not end the
+  # Origin locator's item scan at the first continuation line: real
   # 2.19 labels each item's failure with that item's own "- " line
   # (Turgon37.apcupsd's `apcupsd__polltime|int` behind wrapped
   # `apcupsd__upscable in [...]` items, init.yml:15:9).
   it "labels a that: item after a wrapped multi-line item with its own line" do
-    dir = File.tempname("assert-that-wrapped-item-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       testrole__cable: usb
       testrole__polltime: 60
@@ -995,17 +851,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
       - name: Import init tasks
         ansible.builtin.import_tasks: init.yml
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -1015,7 +863,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     output.to_s.must_include("was derived from value of type 'int' at '#{init_file}:7:9'", output.to_s)
     output.to_s.must_include(%({"changed": false, "msg": "Task failed: Conditional result (True) was derived from value of type 'int' at '#{init_file}:7:9'. Conditionals must have a boolean result."}), output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # Issue #1395: an UNFILTERED dotted operand tests its nested leaf's own
@@ -1023,13 +871,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # mateothegreat.aws_ec2_hostname's role-default mapping
   # `aws_ec2_hostname: {tag_based: "true"}` behind
   # `when: aws_ec2_hostname.tag_based` is labeled with the leaf's value
-  # token (defaults/main.yaml:2:14), not the task's when: token, which is
-  # what the compound-expression fallback printed.
+  # token (defaults/main.yaml:2:14), not the task's when: token.
   it "labels an unfiltered dotted when: operand with its nested leaf's default position" do
-    dir = File.tempname("when-dotted-operand-origin", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    dir = temp_role_dir("defaults", "tasks")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yaml"), <<-YAML)
       hostname_role:
         tag_based: "true"
@@ -1046,17 +890,9 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
       - name: Apply
         ansible.builtin.import_tasks: apply.yaml
       YAML
-    playbook = File.join(dir, "site.yml")
-    File.write(playbook, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - testrole
-      YAML
+    playbook = write_site_playbook(dir)
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -1068,14 +904,14 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     # The task's own when: value token is the pre-fix mislabel.
     output.to_s.wont_include("was derived from value of type 'str' at '#{apply_file}:4:9'", output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # Issue #2171: RedHatOfficial.rhel7_stig's "Gather list of packages" ends
   # its when: LIST with a bare `- ''` (a role-side typo). ansible strips
   # every conditional and rejects an empty one before compiling it
-  # (_strip_conditional_handle_empty), so the task FAILS on real ansible
-  # while krikri treated the clause as truthy and ran the module.
+  # (_strip_conditional_handle_empty), so the task FAILS on real
+  # ansible; krikri must reject it the same way.
   it "fails a when: list item that is an empty string" do
     playbook = File.tempname("when-empty-clause", ".yml")
     File.write(playbook, <<-YAML)
@@ -1091,8 +927,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
               - ''
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -1130,8 +965,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: "{{ empty_var }}"
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -1162,8 +996,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
               - '   '
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -1180,7 +1013,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # `vars:` value. Real renders the full three-record chain for that class -
   # the head line, the clause-labelled middle link at the when: token, then
   # the bare missing-name cause at the value that read it (live-verified vs
-  # 2.21.6) - where krikri printed the head plus the when: Origin only.
+  # 2.21.6).
   it "chains a deferred loop when: failure through the task var that read the loop var" do
     playbook = File.tempname("when-loop-var-chain", ".yml")
     File.write(playbook, <<-YAML)
@@ -1197,8 +1030,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: "'Executor' in json_item"
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     path = File.expand_path(playbook)
@@ -1217,14 +1049,11 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   # reaches through a single-variable template default, and the container
   # itself is loaded from an include_vars: file. ansible's lineage tags the
   # leaf with the position of the source the container was finally rendered
-  # FROM, so the strict failure names that vars file's own value token; the
-  # dotted leaf lookup read the role default's file, found no such leaf
-  # there and fell back to the when: token (infOpen.rsync-server's
+  # FROM, so the strict failure names that vars file's own value token
+  # (infOpen.rsync-server's
   # `when: 'rsync_server_paths.dirs.log.path'`, live-verified vs 2.21.6).
   it "labels a dotted leaf behind a templated role default with the included vars file's value" do
-    dir = File.tempname("when-dotted-leaf-template-chain", ".d")
-    Dir.mkdir(dir)
-    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
+    dir = temp_role_dir("defaults")
     File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
       ---
       paths: "{{ _paths }}"
@@ -1252,8 +1081,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: 'paths.dirs.log.path'
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -1263,14 +1091,13 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     # The when: value token is the pre-fix mislabel.
     output.to_s.wont_include("was derived from value of type 'str' at '#{playbook}:13:13'", output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 
   # Issue #2445's other call site: a subscripted `default(...)` operand
-  # reaches the same leaf, and the "is this leaf defined?" probe read the
-  # base name's own stored value - the raw single-variable template here - so
-  # the leaf counted as undefined, the origin lookup was skipped and the
-  # when: token came back. Live-verified vs 2.21.6.
+  # reaches the same leaf, and the "is this leaf defined?" probe must
+  # render the base name's single-variable template chain, not read its
+  # raw stored value. Live-verified vs 2.21.6.
   it "labels a subscripted default-pass-through leaf through the same template chain" do
     dir = File.tempname("when-subscripted-chain-leaf", ".d")
     Dir.mkdir(dir)
@@ -1296,8 +1123,7 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
             when: "repos['log'] | default(false)"
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
 
     status.success?.must_equal(false)
     status.exit_code.must_equal(2)
@@ -1306,6 +1132,6 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     output.to_s.must_include("was derived from value of type 'dict' at '#{origin}'", output.to_s)
     output.to_s.wont_include("was derived from value of type 'dict' at '#{playbook}:13:13'", output.to_s)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir
   end
 end
