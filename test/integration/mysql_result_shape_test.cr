@@ -42,7 +42,7 @@ require "../../src/krikri/plugin_helpers/mysql_connection"
 
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
-private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
+private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost-pinned-python.ini")
 
 private MYSQL_HOST = "127.0.0.1"
 private MYSQL_PORT = 33306
@@ -87,7 +87,7 @@ private def registered_dump(tasks : String, setup : String? = nil) : JSON::Any
   output = IO::Memory.new
   status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
   status.success?.must_equal(true, output.to_s[-800..]? || output.to_s)
-  JSON.parse(File.read(dump))
+  Krikri::BigJson.parse(File.read(dump))
 ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
 end

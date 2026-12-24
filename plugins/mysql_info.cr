@@ -326,7 +326,10 @@ module Krikri
     # every ELEMENT but keeps an empty one - `filter: ""` is one unknown
     # name (and warns about it), never "no filter".
     private def parse_filter(raw : String?) : Array(String)
-      text = (raw || "").strip
+      # An omitted `filter:` param must not warn; only an explicit empty
+      # string is one unknown name (real ansible-core 2.21.6, issue #3306).
+      return [] of String if raw.nil?
+      text = raw.strip
       # A literal YAML list (see playbook_parser.cr's mysql_info branch) and
       # a list that reaches the plugin through a variable or templated args
       # (`filter: "{{ flt }}"`) both arrive as JSON array text; only a
