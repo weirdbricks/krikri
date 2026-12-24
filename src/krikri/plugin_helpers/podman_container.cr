@@ -38,22 +38,6 @@ module Krikri
         JSON::Any.new(nil)
       end
 
-      def self.any(value : String) : JSON::Any
-        JSON::Any.new(value)
-      end
-
-      def self.any(value : Bool) : JSON::Any
-        JSON::Any.new(value)
-      end
-
-      def self.any(value : Int64) : JSON::Any
-        JSON::Any.new(value)
-      end
-
-      def self.any(value : Int32) : JSON::Any
-        JSON::Any.new(value.to_i64)
-      end
-
       def self.py_truthy?(value : JSON::Any?) : Bool
         return false if value.nil?
         case raw = value.raw
@@ -154,18 +138,15 @@ module Krikri
       end
 
       def self.json_equal?(a : JSON::Any?, b : JSON::Any?) : Bool # ameba:disable Metrics/CyclomaticComplexity
-        a_nil = a.nil? || a.try(&.raw).nil?
-        b_nil = b.nil? || b.try(&.raw).nil?
-        return true if a_nil && b_nil
-        return false if a_nil || b_nil
-        av = a.try { |value| value }
-        bv = b.try { |value| value }
-        return true if av.nil? && bv.nil?
+        return true if a.nil? && b.nil?
+        av = a
+        bv = b
         return false if av.nil? || bv.nil?
-        ar = av.try(&.raw)
-        br = bv.try(&.raw)
+        ar = av.raw
+        br = bv.raw
+        return true if ar.nil? && br.nil?
+        return false if ar.nil? || br.nil?
         case {ar, br}
-        when {Nil, Nil}         then true
         when {Bool, Bool}       then ar == br
         when {Int64, Int64}     then ar == br
         when {Float64, Float64} then ar == br
@@ -175,16 +156,16 @@ module Krikri
         when {Int64, Bool}      then ar == (br == true ? 1_i64 : 0_i64)
         when {String, String}   then ar == br
         when {Array, Array}
-          aa = av.try(&.as_a) || [] of JSON::Any
-          ba = bv.try(&.as_a) || [] of JSON::Any
+          aa = av.as_a
+          ba = bv.as_a
           return false unless aa.size == ba.size
           aa.each_with_index do |item, idx|
             return false unless json_equal?(item, ba[idx])
           end
           true
         when {Hash, Hash}
-          ah = av.try(&.as_h) || {} of String => JSON::Any
-          bh = bv.try(&.as_h) || {} of String => JSON::Any
+          ah = av.as_h
+          bh = bv.as_h
           return false unless ah.size == bh.size
           ah.each do |key, item|
             other = bh[key]?
@@ -193,6 +174,18 @@ module Krikri
           true
         else
           false
+        end
+      end
+
+      def self.crash_type_name(value : JSON::Any) : String
+        case value.raw
+        when Nil          then "NoneType"
+        when Bool         then "bool"
+        when Int64, Int32 then "int"
+        when Float64      then "float"
+        when Array        then "list"
+        when Hash         then "dict"
+        else                   "str"
         end
       end
 
@@ -353,13 +346,6 @@ module Krikri
         {before || none, after || none}
       end
 
-      private def self.for_truthy_before?(before : JSON::Any?) : Bool
-        return false if before.nil?
-        bv = before.as_a?
-        return false if bv.nil?
-        !bv.empty?
-      end
-
       # common.py compare_systemd_file_content(): nil when equal, else
       # (before, after) where a missing file yields ("", content) and an
       # existing file yields two line arrays (order-insensitive set diff).
@@ -412,7 +398,7 @@ module Krikri
             elsif str = command.try(&.as_s?)
               cmd.concat(PodmanContainer.split_whitespace(str))
             else
-              crash = command.try { |value| crash_type_name(value) } || "NoneType"
+              crash = command.try { |value| PodmanContainer.crash_type_name(value) } || "NoneType"
               raise BuildCrash.new("'#{crash}' object has no attribute 'split'")
             end
           end
@@ -530,32 +516,16 @@ module Krikri
 
         # Python's str.join() over a dict item tuple rejects a non-str
         # member with "sequence item 1: expected str instance, X found";
-        # addparam methods that do not to_bytes/str() their values (or
-        # annotation/blkio_weight_device/etc_hosts/tmpfs) crash there.
+        # the addparam methods that do not to_bytes/str() their values
+        # (annotation, blkio_weight_device, etc_hosts, tmpfs) crash there.
         private def add_strict_dict_pair(cmd : Array(String), flag : String, key : String, sep : String) : Nil
           hash_of(key).each do |k, v|
             text = v.as_s?
             unless text
-              raise BuildCrash.new("sequence item 1: expected str instance, #{crash_type_name(v)} found")
+              raise BuildCrash.new("sequence item 1: expected str instance, #{PodmanContainer.crash_type_name(v)} found")
             end
             cmd << flag << "#{k}#{sep}#{text}"
           end
-        end
-
-        private def crash_type_name(value : JSON::Any) : String
-          case value.raw
-          when Nil          then "NoneType"
-          when Bool         then "bool"
-          when Int64, Int32 then "int"
-          when Float64      then "float"
-          when Array        then "list"
-          when Hash         then "dict"
-          else                   "str"
-          end
-        end
-
-        private def add_bool_eq(cmd : Array(String), flag : String, key : String) : Nil
-          cmd << "#{flag}=#{value_text(key)}"
         end
 
         private def add_bool_flag(cmd : Array(String), flag : String, key : String) : Nil
@@ -1383,18 +1353,17 @@ module Krikri
           base = PodmanContainer.createcommand("--volume", @config)
           before : JSON::Any? = base.empty? ? nil : JSON::Any.new(base)
           after : JSON::Any? = param("volume")
+          normalize = ->(value : JSON::Any) do
+            PodmanContainer.python_str(value).split(":")[0, 3].map { |part| clean_volume(part) }.join(":")
+          end
           if after && !after.raw.nil?
             if arr = after.as_a?
-              after = json_strings(arr.map do |v|
-                PodmanContainer.python_str(v).split(":")[0, 3].map { |part| clean_volume(part) }.join(":")
-              end)
+              after = json_strings(arr.map { |v| normalize.call(v) })
             end
           end
           if before && !before.raw.nil?
             if arr = before.as_a?
-              before = json_strings(arr.map do |v|
-                PodmanContainer.python_str(v).split(":")[0, 3].map { |part| clean_volume(part) }.join(":")
-              end)
+              before = json_strings(arr.map { |v| normalize.call(v) })
             end
           end
           if before.nil? && (after.nil? || after.raw.nil?)
@@ -1582,18 +1551,6 @@ module Krikri
           args << JSON::Any.new(value)
         end
 
-        private def crash_type_name(value : JSON::Any) : String
-          case value.raw
-          when Nil          then "NoneType"
-          when Bool         then "bool"
-          when Int64, Int32 then "int"
-          when Float64      then "float"
-          when Array        then "list"
-          when Hash         then "dict"
-          else                   "str"
-          end
-        end
-
         private def prepare! : Nil # ameba:disable Metrics/CyclomaticComplexity
           if truthy?("annotation")
             set_strings("annotation", hash("annotation").map { |k, v| "#{k}=#{PodmanContainer.python_str(v)}" })
@@ -1629,7 +1586,7 @@ module Krikri
           end
 
           set_strings("global_args", [] of String)
-          if truthy?("user") && text("user").split(":").size > 1
+          if truthy?("user")
             parts = text("user").split(":")
             if parts.size > 2
               raise BuildCrash.new("too many values to unpack (expected 2)")
@@ -1671,7 +1628,7 @@ module Krikri
             append_arg(pargs, hash("blkio_weight_device").map do |k, v|
               article = v.as_s?
               unless article
-                raise BuildCrash.new("sequence item 1: expected str instance, #{crash_type_name(v)} found")
+                raise BuildCrash.new("sequence item 1: expected str instance, #{PodmanContainer.crash_type_name(v)} found")
               end
               "--blkio-weight-device #{k}:#{article}"
             end.join(" "))
