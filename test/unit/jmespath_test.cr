@@ -226,33 +226,46 @@ describe Krikri::JMESPath do
     end
 
     it "rejects values()/keys() on non-objects with jmespath.py's type error" do
-      {
-        %(values(val)) => %(In function values(), invalid type for value: [1, 2], expected one of: ['object'], received: "array"),
-      }.each do |expr, _detail|
-        error = assert_raises(Krikri::JMESPath::QueryError) do
-          Krikri::JMESPath.evaluate_json_query(expr, j(%({"val": [1, 2]})))
-        end
-        (error.message || "").must_include(%(JMESPathError in json_query filter plugin:\nInvalid jmespath expression: In function values(), invalid type for value: [1, 2], expected one of: ['object'], received: "array"))
+      # A value read from the json_query input is ansible-tagged (vars and
+      # playbook data), so jmespath.py names its type "unknown" and prints
+      # no "Invalid jmespath expression:" prefix (real ansible-core 2.21.6
+      # with community.general 12.5.0, probed for issue #3511).
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("values(val)", j(%({"val": [1, 2]})))
       end
+      (error.message || "").must_equal(%(JMESPathError in json_query filter plugin:\nIn function values(), invalid type for value: [1, 2], expected one of: ['object'], received: "unknown"))
+      # The same value written as a literal in the expression is untagged.
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("values(`[1, 2]`)", j(%({})))
+      end
+      (error.message || "").must_equal(%(JMESPathError in json_query filter plugin:\nIn function values(), invalid type for value: [1, 2], expected one of: ['object'], received: "array"))
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("keys(val)", j(%({"val": [1, 2]})))
       end
-      (error.message || "").must_include(%(In function keys(), invalid type for value: [1, 2], expected one of: ['object'], received: "array"))
+      (error.message || "").must_include(%(In function keys(), invalid type for value: [1, 2], expected one of: ['object'], received: "unknown"))
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("values(val)", j(%({"val": "abc"})))
       end
-      (error.message || "").must_include(%(In function values(), invalid type for value: abc, expected one of: ['object'], received: "string"))
+      (error.message || "").must_include(%(In function values(), invalid type for value: abc, expected one of: ['object'], received: "unknown"))
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("length(val)", j(%({"val": 12})))
       end
-      (error.message || "").must_include(%(In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "number"))
+      (error.message || "").must_include(%(In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "unknown"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("length(`12`)", j(%({})))
+      end
+      (error.message || "").must_equal(%(JMESPathError in json_query filter plugin:\nIn function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "number"))
     end
 
     it "fails contains() on a string subject with a non-string needle" do
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("contains(val, needle)", j(%({"val": "hello1", "needle": 1})))
       end
-      (error.message || "").must_include(%('in <string>' requires string as left operand, not int))
+      (error.message || "").must_equal(%(Error in jmespath.search in json_query filter plugin:\n'in <string>' requires string as left operand, not _AnsibleTaggedInt))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("contains(val, `1`)", j(%({"val": "hello1"})))
+      end
+      (error.message || "").must_equal(%(Error in jmespath.search in json_query filter plugin:\n'in <string>' requires string as left operand, not int))
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("contains(val, needle)", j(%({"val": "hello", "needle": true})))
       end
@@ -267,11 +280,66 @@ describe Krikri::JMESPath do
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("contains(val, 'x')", j(%({"val": 12})))
       end
-      (error.message || "").must_include(%(In function contains(), invalid type for value: 12, expected one of: ['array', 'string'], received: "number"))
+      (error.message || "").must_include(%(In function contains(), invalid type for value: 12, expected one of: ['array', 'string'], received: "unknown"))
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("contains(val, 'x')", j(%({"val": null})))
       end
       (error.message || "").must_include(%(In function contains(), invalid type for value: None, expected one of: ['array', 'string'], received: "null"))
+    end
+
+    it "fails unknown functions and wrong argument counts with jmespath.py's wording" do
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("foo(val)", j(%({"val": "x"})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nUnknown function: foo()))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("length(val, val)", j(%({"val": "x"})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nExpected 1 argument for function length(), received 2))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("length()", j(%({})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nExpected 1 argument for function length(), received 0))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("not_null()", j(%({})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nExpected at least 1 argument for function not_null(), received 0))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("contains(val)", j(%({"val": [1]})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nExpected 2 arguments for function contains(), received 1))
+    end
+
+    it "types sort/sort_by/min_by/max_by errors like jmespath.py" do
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("sort_by(val, &@)", j(%({"val": [1, 2]})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function sort_by(), invalid type for value: 1, expected one of: ['string', 'number'], received: "unknown"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("sort_by(`[[1], [2]]`, &@)", j(%({})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function sort_by(), invalid type for value: [1], expected one of: ['string', 'number'], received: "array"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("max_by(val, &@)", j(%({"val": [{"a": 1}]})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function max_by(), invalid type for value: {'a': 1}, expected one of: ['number', 'string'], received: "unknown"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("min_by(val, &zz)", j(%({"val": [{"a": 1}]})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function min_by(), invalid type for value: None, expected one of: ['number', 'string'], received: "null"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("sort(val)", j(%({"val": ["a", 1]})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "_AnsibleTaggedInt"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("sort(`[\"a\", 1]`)", j(%({})))
+      end
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "int"))
+      # sort_by takes any list expression as its first argument, and the
+      # ordering is the key's, with ties kept in their original order.
+      Krikri::JMESPath.evaluate("sort_by(people, &a)[0].a", j(%({"people": [{"a": 2}, {"a": 1}]}))).as_i.must_equal(1)
+      Krikri::JMESPath.evaluate("min_by(`[{\"a\": 3}, {\"a\": 1}]`, &a).a", j(%({}))).as_i.must_equal(1)
+      Krikri::JMESPath.evaluate("max_by(`[{\"n\": \"x\", \"k\": 1}, {\"n\": \"y\", \"k\": 1}]`, &k).n", j(%({}))).as_s.must_equal("x")
     end
   end
 
