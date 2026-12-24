@@ -192,6 +192,89 @@ describe Krikri::JMESPath do
     end
   end
 
+  describe "to_number / values / keys / contains (issue #3511)" do
+    # jmespath.py 1.0.1's _func_to_number tries int() then float() on a
+    # string; bool/list/dict/null become null, never a JSON re-parse.
+    it "returns null for a bool, list, object, null and non-numeric strings" do
+      [%(true), %([1, 2]), %({"a": 1}), %(null)].each do |text|
+        Krikri::JMESPath.evaluate("to_number(@)", j(text)).raw.must_be_nil
+      end
+      ["true", "[1,2]", "0x10", "", "hello", "12a"].each do |text|
+        Krikri::JMESPath.evaluate("to_number(val)", j(%({"val": #{text.to_json}}))).raw.must_be_nil
+      end
+    end
+
+    it "parses numbers the way Python int()/float() do" do
+      int_cases = [{"012", 12_i64}, {" 12 ", 12_i64}, {"+5", 5_i64}, {"1_000", 1000_i64}, {"00", 0_i64}]
+      int_cases.each do |text, expected|
+        result = Krikri::JMESPath.evaluate("to_number(val)", j(%({"val": #{text.to_json}})))
+        result.as_i.must_equal(expected)
+      end
+      float_cases = [{"1e3", 1000.0}, {"1.5", 1.5}, {".5", 0.5}, {"5.", 5.0}]
+      float_cases.each do |text, expected|
+        result = Krikri::JMESPath.evaluate("to_number(val)", j(%({"val": #{text.to_json}})))
+        result.as_f.must_equal(expected)
+      end
+      Krikri::JMESPath.evaluate("to_number(val)", j(%({"val": "nan"}))).as_f.nan?.must_equal(true)
+      Krikri::JMESPath.evaluate("to_number(val)", j(%({"val": "inf"}))).as_f.infinite?.must_equal(1)
+      Krikri::JMESPath.evaluate("to_number(val)", j(%({"val": "1_0.5"}))).as_f.must_equal(10.5)
+      Krikri::JMESPath.evaluate("to_number(val)", j(%({"val": "1__000"}))).raw.must_be_nil
+      Krikri::JMESPath.evaluate("to_number(val)", j(%({"val": "_100"}))).raw.must_be_nil
+      # numbers pass through unchanged
+      Krikri::JMESPath.evaluate("to_number(@)", j("12")).as_i.must_equal(12)
+      Krikri::JMESPath.evaluate("to_number(@)", j("1.5")).as_f.must_equal(1.5)
+    end
+
+    it "rejects values()/keys() on non-objects with jmespath.py's type error" do
+      {
+        %(values(val)) => %(In function values(), invalid type for value: [1, 2], expected one of: ['object'], received: "array"),
+      }.each do |expr, _detail|
+        error = assert_raises(Krikri::JMESPath::QueryError) do
+          Krikri::JMESPath.evaluate_json_query(expr, j(%({"val": [1, 2]})))
+        end
+        (error.message || "").must_include(%(JMESPathError in json_query filter plugin:\nInvalid jmespath expression: In function values(), invalid type for value: [1, 2], expected one of: ['object'], received: "array"))
+      end
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("keys(val)", j(%({"val": [1, 2]})))
+      end
+      (error.message || "").must_include(%(In function keys(), invalid type for value: [1, 2], expected one of: ['object'], received: "array"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("values(val)", j(%({"val": "abc"})))
+      end
+      (error.message || "").must_include(%(In function values(), invalid type for value: abc, expected one of: ['object'], received: "string"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("length(val)", j(%({"val": 12})))
+      end
+      (error.message || "").must_include(%(In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "number"))
+    end
+
+    it "fails contains() on a string subject with a non-string needle" do
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("contains(val, needle)", j(%({"val": "hello1", "needle": 1})))
+      end
+      (error.message || "").must_include(%('in <string>' requires string as left operand, not int))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("contains(val, needle)", j(%({"val": "hello", "needle": true})))
+      end
+      (error.message || "").must_include(%('in <string>' requires string as left operand, not bool))
+      # array subjects keep working with any needle type
+      expect(truthy?(Krikri::JMESPath.evaluate("contains(val, needle)", j(%({"val": [1, 2], "needle": 1}))).raw)).must_equal(true)
+      expect(falsey?(Krikri::JMESPath.evaluate("contains(val, needle)", j(%({"val": [1, 2], "needle": "1"}))).raw)).must_equal(true)
+      expect(truthy?(Krikri::JMESPath.evaluate("contains(val, needle)", j(%({"val": "hello", "needle": "ell"}))).raw)).must_equal(true)
+    end
+
+    it "fails contains() on a non-string non-array subject" do
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("contains(val, 'x')", j(%({"val": 12})))
+      end
+      (error.message || "").must_include(%(In function contains(), invalid type for value: 12, expected one of: ['array', 'string'], received: "number"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("contains(val, 'x')", j(%({"val": null})))
+      end
+      (error.message || "").must_include(%(In function contains(), invalid type for value: None, expected one of: ['array', 'string'], received: "null"))
+    end
+  end
+
   it "raises JMESPath::Error on a syntactically invalid expression" do
     assert_raises(Krikri::JMESPath::Error) do
       Krikri::JMESPath.evaluate("foo..", j(%({"foo": 1})))
