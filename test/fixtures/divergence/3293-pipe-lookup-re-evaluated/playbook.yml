@@ -1,0 +1,16 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: empty pipe ping
+      ansible.builtin.ping:
+        data: "{{ lookup('pipe', 'printf x >> counter.txt') }}"
+    - name: count1
+      ansible.builtin.debug:
+        msg: "count1=[{{ lookup('file', 'counter.txt') }}]"
+    - name: bracket pipe ping loop
+      ansible.builtin.ping:
+        data: "{{ lookup('pipe', 'printf x >> counter.txt; printf []') }}"
+      loop: [a, b]
+    - name: count2
+      ansible.builtin.debug:
+        msg: "count2=[{{ lookup('file', 'counter.txt') }}]"

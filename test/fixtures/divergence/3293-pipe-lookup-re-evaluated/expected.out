@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [empty pipe ping] *********************************************************
+ok: [localhost]
+
+TASK [count1] ******************************************************************
+ok: [localhost] => {
+    "msg": "count1=[x]"
+}
+
+TASK [bracket pipe ping loop] **************************************************
+ok: [localhost] => (item=a)
+ok: [localhost] => (item=b)
+
+TASK [count2] ******************************************************************
+ok: [localhost] => {
+    "msg": "count2=[xxx]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

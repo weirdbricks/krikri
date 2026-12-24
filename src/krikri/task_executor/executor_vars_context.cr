@@ -4555,6 +4555,35 @@ module Krikri
         stripped == "True" || stripped == "False"
     end
 
+    # Re-evaluating a whole-span expression to recover its structural
+    # type (None vs empty text, a list vs its text) must never run a
+    # side-effecting or changing call a second time: the caller already
+    # evaluated it once, and real templates a param exactly once
+    # (issue #3293). The guard covers lookups/queries and the changing
+    # filters/globals named below; an indirect call hidden behind a
+    # variable cannot be seen syntactically. Returns nil for a guarded
+    # expression and for any evaluation failure, like the old probes.
+    private def whole_span_probe_structured(substitutor : VarSubstitutor,
+                                            stripped_value : String) : JSON::Any?
+      expr = VarSubstitutor.whole_span_expression(stripped_value)
+      return nil if probe_re_evaluation_unsafe?(stripped_value, expr)
+      begin
+        VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
+          .evaluate_structured(expr)
+      rescue
+        nil
+      end
+    end
+
+    private def probe_re_evaluation_unsafe?(value : String, expr : String) : Bool
+      return true if Krikri.probe_has_side_effecting_call?(value) ||
+                     Krikri.probe_has_side_effecting_call?(expr)
+      scan = value.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+      !!(scan.includes?("password_hash") || scan.includes?("encrypt(") ||
+        scan.includes?("random") || scan =~ /\bshuffle\s*\(/ ||
+        scan =~ /\bnow\s*\(/ || scan =~ /\butcnow\s*\(/)
+    end
+
     # The plugin-wire form of a whole-span `{{ expr }}` param whose
     # expression yields something other than a string, or nil when the
     # ordinary substitution must own the value.
@@ -5561,12 +5590,7 @@ module Krikri
         # consults explicit_null_param? - same pattern as OMIT_SENTINEL
         # directly above.
         if whole_single_span && substituted_value.empty?
-          structured = begin
-            VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
-              .evaluate_structured(VarSubstitutor.whole_span_expression(stripped_value))
-          rescue
-            nil
-          end
+          structured = whole_span_probe_structured(substitutor, stripped_value)
           substituted_value = Krikri::NONE_SENTINEL if structured && structured.raw.nil?
         end
 
@@ -5589,12 +5613,7 @@ module Krikri
         # (argspec validation, all plugins that never ask) sees the same
         # demoted plain "[]" text it always did.
         if whole_single_span && substituted_value == "[]"
-          structured = begin
-            VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
-              .evaluate_structured(VarSubstitutor.whole_span_expression(stripped_value))
-          rescue
-            nil
-          end
+          structured = whole_span_probe_structured(substitutor, stripped_value)
           substituted_value = Krikri::NON_STRING_PARAM_PREFIX + "[]".to_json if structured && structured.raw.is_a?(String)
         end
 
