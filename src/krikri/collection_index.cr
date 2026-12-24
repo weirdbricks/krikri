@@ -39,70 +39,33 @@ module Krikri
     # collection the capture kept no file tree for, a templated name).
     alias Resolution = {resolves: Bool?}
 
-    # Names the PINNED capture environment provably ships no module file for
-    # (see #chain_resolves? for why a collection's file tree cannot always
-    # answer that).
+    # The names in the two probed-absent sets below are GENERATED, not
+    # hand-maintained here (issue #3408): scripts/gen_collection_runtime_data.py
+    # records the per-collection probe lists, re-validates each name against
+    # the pinned first copy on every capture (so a refresh shipping a probed
+    # name fails the generator instead of silently keeping a definitive
+    # miss), and bakes the lists into CollectionRuntimeData as
+    # captured_absent_modules / pinned_absent_names under its --check gate.
+    # The prose that used to sit beside the literals lives with the probes
+    # in the generator; what a name in each set MEANS is unchanged:
     #
-    # The capture keeps a collection's plugin file tree only when that
-    # collection provides a module krikri runs, so a collection whose 90-odd
-    # modules are all unimplemented leaves #chain_resolves? answering
-    # "undecidable" for every leaf. For the openstack.cloud names below the
-    # answer was probed directly against the captured release instead:
-    # ansible-core 2.21.6's builtin runtime redirects the legacy bare `os_*`
-    # spellings into openstack.cloud under their 2.x names, and the captured
-    # openstack.cloud 2.4.1 (94 module files, a meta/runtime.yml carrying no
-    # plugin_routing alias at all) ships 53 of those 63 targets and none of
-    # these ten. Real's loader follows the redirect, finds no module and
-    # refuses the whole playbook at load (rc=4, one `[ERROR]: couldn't
-    # resolve module/action` block) - the definitive miss the bare-redirect
-    # carve-out reports for a populated captured tree. Reported by
-    # derjd.openstack_wrapper's `os_server_facts:` task, round 29931656,
-    # issue #1986.
+    # captured_absent_modules - module FQCNs the pinned capture release
+    # provably ships no module file for, consulted only where a collection's
+    # baked file tree cannot show absence itself (openstack.cloud 2.4.1's
+    # ten legacy os_* targets, issue #1986; amazon.aws's ec2, kept so the
+    # bare and FQCN spellings answer alike though its tree IS captured).
     #
-    # amazon.aws is the same kind of bare-redirect miss for `ec2`, which
-    # neither adjacent release (10.1.1) nor the captured pin (11.5.1) ships:
-    # openstack.cloud's empty capture is what makes its ten names probed
-    # rather than tree-derived, while amazon.aws's tree IS captured (and
-    # simply carries no ec2.py), so `ec2` stays listed to keep the bare and
-    # FQCN spellings answering alike. Every other amazon.aws module stays
-    # undecidable where its tree is silent - the release does ship them
-    # (ec2_ami_info, issue #2014; `aws_s3` resolves there through its own
-    # redirect to `s3_object`, issue #3087).
-    CAPTURED_RELEASE_ABSENT_MODULES = Set{
-      "amazon.aws.ec2",
-      "openstack.cloud.os_flavor_info",
-      "openstack.cloud.os_image_info",
-      "openstack.cloud.os_keystone_domain_info",
-      "openstack.cloud.os_networks_info",
-      "openstack.cloud.os_port_info",
-      "openstack.cloud.os_project_info",
-      "openstack.cloud.os_server_info",
-      "openstack.cloud.os_subnets_info",
-      "openstack.cloud.os_user_info",
-      "openstack.cloud.project_access",
-    }
+    # pinned_absent_names - names the pinned release ships NEITHER half of
+    # (no module file AND no action plugin), consulted ahead of everything
+    # else including the legacy-core shortcut (ansible.netcommon.cli_parse
+    # in 8.1.0, issue #2497).
+    private def self.captured_release_absent_modules : Set(String)
+      CollectionRuntimeData.captured_absent_modules
+    end
 
-    # Names the PINNED capture environment was probed for and ships NOTHING
-    # usable for: no module file AND no action plugin, so real's loader has
-    # nothing to hand a task even after its action-plugin lookup, and it
-    # refuses the whole playbook at load (rc=4, the "[ERROR]: couldn't
-    # resolve module/action '<name>'." line plus the task's Origin, even
-    # behind a `when: false`).
-    #
-    # The module-half set above cannot answer for these names:
-    # ansible.netcommon is one of the LEGACY-CORE collections
-    # #chain_resolves? resolves unconditionally, and it is asked before any
-    # probe is consulted. ansible-core 2.21.6 with the pinned netcommon
-    # 8.1.0 installed resolves neither half of `ansible.netcommon.cli_parse`
-    # - that release moved cli_parse to ansible.utils - so
-    # maxrainer.network_reporting's include_tasks'd inventories.yml refused
-    # the whole run where krikri loaded the file and ran its tasks (issue
-    # #2497). A release probed this way is a definitive miss wherever real
-    # searches, so the answer is independent of the controller's installed
-    # collections like every other baked verdict here.
-    PINNED_RELEASE_ABSENT_NAMES = Set{
-      "ansible.netcommon.cli_parse",
-    }
+    private def self.pinned_release_absent_names : Set(String)
+      CollectionRuntimeData.pinned_absent_names
+    end
 
     # Collection roots: directories that CONTAIN an `ansible_collections/`
     # tree, in real's own search order. Kept ONLY for python plugin
@@ -516,7 +479,7 @@ module Krikri
       # carry (amazon.aws's `aws_s3` -> `s3_object`, issue #3087). A name
       # probed absent stays a miss.
       if record.try(&.paths).try(&.empty?)
-        return false if CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
+        return false if captured_release_absent_modules.includes?(fqcn)
         return nil
       end
       false
@@ -524,11 +487,11 @@ module Krikri
 
     # Whether the PINNED release was probed for `name` and ships neither a
     # module file nor an action plugin for it (see
-    # PINNED_RELEASE_ABSENT_NAMES). A true answer is real's playbook-load
+    # pinned_absent_names). A true answer is real's playbook-load
     # refusal: the parser refuses the whole run rather than letting the name
     # ride the graceful unavailable-module flow.
     def self.pinned_release_ships_nothing?(name : String) : Bool
-      PINNED_RELEASE_ABSENT_NAMES.includes?(name)
+      pinned_release_absent_names.includes?(name)
     end
 
     # Whether real's loader resolves `name` to a module file known to the
@@ -544,7 +507,7 @@ module Krikri
     # while an undecidable or resolvable name takes the executor's
     # unavailable-module flow, so a when:-gated task real would never
     # resolve still skips cleanly here (round 811000). A name in
-    # PINNED_RELEASE_ABSENT_NAMES is the one exception: it refuses at load
+    # A pinned_absent_names entry is the one exception: it refuses at load
     # wherever real searches (see pinned_release_ships_nothing?).
     def self.reference_resolves?(name : String,
                                  task_collections : Array(String) = [] of String,
@@ -578,7 +541,7 @@ module Krikri
       # settles ahead of everything else - including the legacy-core
       # collections #chain_resolves? resolves unconditionally, which is why
       # the probe set cannot be consulted from inside the chain.
-      return {resolves: false} if PINNED_RELEASE_ABSENT_NAMES.includes?(fq)
+      return {resolves: false} if pinned_release_absent_names.includes?(fq)
       result = chain_resolves?("modules", fq, Set(String).new)
       return {resolves: true} if result[:resolves] == true
       # Module routing definitively dead: real still consults the action
@@ -777,7 +740,7 @@ module Krikri
         return result unless result[:resolves] == false
         # The names probed against the captured release stay definitive even
         # where the tree cannot show it.
-        return {resolves: false} if kind == "modules" && CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
+        return {resolves: false} if kind == "modules" && captured_release_absent_modules.includes?(fqcn)
         # Otherwise an EMPTY captured tree proves nothing: only a populated
         # tree can show a plugin file absent, so an empty one is
         # undecidable (issue #2014) the same way a collection with no
@@ -798,7 +761,7 @@ module Krikri
       # provides none of the modules krikri runs): its own FQCN redirect can
       # still resolve the name, everything else stays undecidable - except a
       # leaf the captured release was probed for and provably does not ship.
-      return {resolves: false} if kind == "modules" && CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
+      return {resolves: false} if kind == "modules" && captured_release_absent_modules.includes?(fqcn)
       if record
         if target = record.redirects[kind]?.try(&.[leaf]?)
           result = chain_resolves?(kind, target, seen)

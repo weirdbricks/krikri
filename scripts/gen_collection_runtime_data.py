@@ -26,7 +26,10 @@ Captured here, from the pinned capture environment:
   installed Python source at run time;
 * the deprecated imports of each supported module's own payload (following
   its collection-internal module_utils import chain, in import order);
-* the bare lookup names any visible collection provides.
+* the bare lookup names any visible collection provides;
+* the probed-absent names the pinned releases ship nothing for
+  (CAPTURED_RELEASE_ABSENT_PROBES / PINNED_RELEASE_ABSENT_PROBES below,
+  re-validated against the pinned first copies on every capture).
 
 The scanner functions below are a faithful port of what
 src/krikri/module_utils_deprecations.cr used to do over installed sources at
@@ -123,6 +126,8 @@ FOOTER = """  private def self.decode_data(gz : String) : String
   @@module_deprecations = Hash(String, Array(Tuple(String, String))).new
   @@known_collections = Set(String).new
   @@lookup_providers = Set(String).new
+  @@captured_absent_modules = Set(String).new
+  @@pinned_absent_names = Set(String).new
   @@ansible_core_version = ""
 
   # The blob is tab-separated records, one per line, not JSON: every
@@ -133,6 +138,7 @@ FOOTER = """  private def self.decode_data(gz : String) : String
   #   E fq kind name target | G fq group n-members members... extends...
   #   p fq path | A fq | a fq plugin events... | M module collection version
   #   D module events...    (events: flattened (helper, function) pairs)
+  #   X captured-absent-module fqcn   Y pinned-absent-name fqcn
   private def self.load : Nil
     return if @@loaded
     @@loaded = true
@@ -146,6 +152,8 @@ FOOTER = """  private def self.decode_data(gz : String) : String
       when "a" then @@action_plugins[f[1]][f[2]] = events(f, 3)
       when "M" then @@module_versions[f[1]] = {f[2], f[3]}
       when "D" then @@module_deprecations[f[1]] = events(f, 2)
+      when "X" then @@captured_absent_modules << f[1]
+      when "Y" then @@pinned_absent_names << f[1]
       else          load_collection_record(f)
       end
     end
@@ -219,6 +227,23 @@ FOOTER = """  private def self.decode_data(gz : String) : String
   def self.lookup_providers : Set(String)
     load
     @@lookup_providers
+  end
+
+  # Module FQCNs the pinned capture environment was probed for and ships
+  # no module file for (scripts/gen_collection_runtime_data.py's
+  # CAPTURED_RELEASE_ABSENT_PROBES, re-validated there on every capture): a
+  # definitive miss where the baked tree cannot show absence itself.
+  def self.captured_absent_modules : Set(String)
+    load
+    @@captured_absent_modules
+  end
+
+  # Names the pinned release ships neither a module file nor an action
+  # plugin for (PINNED_RELEASE_ABSENT_PROBES there): definitive misses
+  # wherever real searches, ahead of the legacy-core shortcut.
+  def self.pinned_absent_names : Set(String)
+    load
+    @@pinned_absent_names
   end
 
   # The ansible-core release the tables were captured against.
@@ -502,6 +527,131 @@ class Resolver:
         return None
 
 
+# ---------------------------------------------------------------------------
+# Probed-absent names in the pinned capture environment (issue #3408).
+#
+# CollectionIndex answers a definitive miss (real's loader refuses the whole
+# playbook, rc=4) for names in two baked sets. The baked tables alone cannot
+# derive them: the capture keeps a collection's plugin file tree only when it
+# provides a module krikri runs, so openstack.cloud's tree never lands in
+# the bake at all, and a general "builtin redirect target whose leaf file is
+# missing" derivation over-reads badly (234 names today: .ps1 modules like
+# ansible.windows.async_status, legacy net_* names netcommon dropped long
+# before the pin, and targets whose first copy is not the pinned release).
+# So the PROBES are recorded here, per collection, and re-validated against
+# the pinned first copy on every run: each name must still be absent (no
+# module file, no action plugin, and no redirect chain to either in the
+# collection's own routing), and each recorded release must still be the
+# first copy the capture pins. A refresh that ships a probed name (say an
+# openstack.cloud carrying os_server_info) therefore fails loudly here
+# instead of silently keeping the definitive miss, and the fix is to drop
+# the name from the probe list. For openstack.cloud the converse is also
+# asserted: the probe list must equal exactly the absent set derived from
+# the builtin runtime's module redirects into the collection, so a new
+# 2.x rename does not silently stay undecidable the way the ten did
+# before issue #1986 was probed by hand.
+# ---------------------------------------------------------------------------
+
+# Bare-redirect targets (and, for amazon.aws, the bare spelling alike) the
+# pinned release provably ships no module file for. Consulted by
+# CollectionIndex only where the baked tree cannot show absence itself.
+CAPTURED_RELEASE_ABSENT_PROBES = {
+    "openstack.cloud": (
+        "os_flavor_info", "os_image_info", "os_keystone_domain_info",
+        "os_networks_info", "os_port_info", "os_project_info",
+        "os_server_info", "os_subnets_info", "os_user_info", "project_access",
+    ),
+    "amazon.aws": ("ec2",),
+}
+
+# FQCNs the pinned release was probed for and ships neither a module file
+# nor an action plugin for (and no redirect for): a definitive miss wherever
+# real searches, even ahead of the legacy-core collections ChainIndex
+# resolves unconditionally (ansible.netcommon, issue #2497).
+PINNED_RELEASE_ABSENT_PROBES = ("ansible.netcommon.cli_parse",)
+
+
+def _leaf_ships(coll_dir, leaf):
+    """(module file, action plugin) for *leaf* under a collection dir."""
+    module = os.path.isfile(os.path.join(coll_dir, "plugins", "modules", leaf + ".py"))
+    action = os.path.isfile(os.path.join(coll_dir, "plugins", "action", leaf + ".py"))
+    return module, action
+
+
+def _fqcn_chain_ships(resolver, kind, fqcn, seen):
+    """Whether *kind*'s redirect chain from *fqcn* reaches a plugin file in
+    the first (pinned) copy of its collection - the same first-copy rule
+    Resolver#module_file applies, extended to the action kind."""
+    if not fqcn or fqcn in seen:
+        return False
+    seen.add(fqcn)
+    parts = fqcn.split(".")
+    if len(parts) < 3:
+        return False
+    root_fq = "%s.%s" % (parts[0], parts[1])
+    root_leaf = ".".join(parts[2:])
+    if parts[0] == "ansible" and parts[1] in ("builtin", "legacy"):
+        if kind == "modules":
+            return os.path.isfile(os.path.join(resolver.pkg, "modules", *parts[2:]) + ".py")
+        return os.path.isfile(os.path.join(resolver.pkg, "plugins", "action", root_leaf + ".py"))
+    first = (resolver.dirs.get(root_fq) or [None])[0]
+    if first and _leaf_ships(first, root_leaf)[0 if kind == "modules" else 1]:
+        return True
+    return _fqcn_chain_ships(resolver, kind, resolver.redirects(root_fq)[kind].get(root_leaf), seen)
+
+
+def probed_absent_names(dirs, resolver):
+    """Validate the probe lists against the pinned first copies and return
+    (captured-absent modules, pinned-absent names). Fails the capture when a
+    probed name ships again or a recorded collection vanished, so the stale
+    definitive miss cannot outlive the release that justified it."""
+    captured = {}
+    for fq, leaves in sorted(CAPTURED_RELEASE_ABSENT_PROBES.items()):
+        first = (dirs.get(fq) or [None])[0]
+        if not first:
+            sys.exit("probed collection %s is not in the capture environment; "
+                     "drop its probe list (or install the pinned release)" % fq)
+        for leaf in leaves:
+            if _fqcn_chain_ships(resolver, "modules", "%s.%s" % (fq, leaf), set()):
+                sys.exit("%s.%s is probed absent but the pinned %s (%s) ships it; "
+                         "drop it from CAPTURED_RELEASE_ABSENT_PROBES" %
+                         (fq, leaf, fq, manifest_version(first)))
+            captured["%s.%s" % (fq, leaf)] = fq
+    # Converse for the tree-less collection: every builtin module-redirect
+    # target into openstack.cloud that the pinned release does not ship must
+    # be probed, or it stays undecidable where real refuses (issue #1986).
+    for fq in ("openstack.cloud",):
+        derived = set()
+        for target in sorted(set(resolver.builtin["modules"].values())):
+            if not target.startswith(fq + "."):
+                continue
+            if not _fqcn_chain_ships(resolver, "modules", target, set()):
+                derived.add(target)
+        probed = {"%s.%s" % (fq, leaf) for leaf in CAPTURED_RELEASE_ABSENT_PROBES[fq]}
+        if derived != probed:
+            sys.exit("%s: builtin-redirect targets the pinned release does not ship "
+                     "differ from the probe list (unprobed: %s; no longer absent: %s); "
+                     "update CAPTURED_RELEASE_ABSENT_PROBES" %
+                     (fq, ", ".join(sorted(derived - probed)) or "-",
+                      ", ".join(sorted(probed - derived)) or "-"))
+    pinned = []
+    for fqcn in PINNED_RELEASE_ABSENT_PROBES:
+        parts = fqcn.split(".")
+        root_fq = "%s.%s" % (parts[0], parts[1])
+        first = (dirs.get(root_fq) or [None])[0]
+        if not first:
+            sys.exit("probed collection %s is not in the capture environment; "
+                     "drop %s from PINNED_RELEASE_ABSENT_PROBES" % (root_fq, fqcn))
+        if (_fqcn_chain_ships(resolver, "modules", fqcn, set()) or
+                _fqcn_chain_ships(resolver, "action", fqcn, set())):
+            sys.exit("%s is probed absent but the pinned %s (%s) ships a module or "
+                     "action plugin for it; drop it from PINNED_RELEASE_ABSENT_PROBES" %
+                     (fqcn, root_fq, manifest_version(first)))
+        pinned.append(fqcn)
+    return {"captured_release_absent_modules": sorted(captured),
+            "pinned_release_absent_names": sorted(pinned)}
+
+
 def krikri_modules():
     """AVAILABLE_PLUGINS plus every MODULE_ALIASES spelling, the names this
     engine can actually run."""
@@ -778,6 +928,7 @@ def collect(pkg, ansible_version, preferred=None):
         "module_versions": module_versions,
         "module_deprecations": module_deprecations,
         "lookup_providers": lookup_provider_names(dirs, resolver),
+        **probed_absent_names(dirs, resolver),
     }
     return data
 
@@ -815,6 +966,10 @@ def _flat_events(events):
 #   p fq path                 A fq (action plugin collection)
 #   a fq plugin events...     M module collection version
 #   D module events...        (events: flattened (helper, function) pairs)
+#   X fqcn (captured-release absent module)   Y fqcn (pinned-release absent name)
+#   (both probed per-collection in CAPTURED_RELEASE_ABSENT_PROBES /
+#   PINNED_RELEASE_ABSENT_PROBES above; CollectionIndex reads them as
+#   CollectionRuntimeData.captured_absent_modules / .pinned_absent_names)
 def records(data):
     out = [_record("V", data["ansible_core_version"])]
     out += [_record("K", fq) for fq in data["known_collections"]]
@@ -850,6 +1005,8 @@ def records(data):
         out.append(_record("M", name, entry["collection"], entry["version"]))
     for name in sorted(data["module_deprecations"]):
         out.append(_record("D", name, *_flat_events(data["module_deprecations"][name])))
+    out += [_record("X", fqcn) for fqcn in data["captured_release_absent_modules"]]
+    out += [_record("Y", fqcn) for fqcn in data["pinned_release_absent_names"]]
     return "\n".join(out)
 
 
@@ -858,8 +1015,10 @@ def _pairs(fields):
 
 
 def parse_records(text):
-    data = {"action_plugins": {}, "collections": {}, "known_collections": [],
-            "lookup_providers": [], "module_deprecations": {}, "module_versions": {}}
+    data = {"action_plugins": {}, "captured_release_absent_modules": [],
+            "collections": {}, "known_collections": [],
+            "lookup_providers": [], "module_deprecations": {},
+            "module_versions": {}, "pinned_release_absent_names": []}
     for line in text.split("\n"):
         f = line.split("\t")
         tag = f[0]
@@ -891,6 +1050,10 @@ def parse_records(text):
             data["module_versions"][f[1]] = {"collection": f[2], "version": f[3]}
         elif tag == "D":
             data["module_deprecations"][f[1]] = _pairs(f[2:])
+        elif tag == "X":
+            data["captured_release_absent_modules"].append(f[1])
+        elif tag == "Y":
+            data["pinned_release_absent_names"].append(f[1])
         else:
             sys.exit("unknown record %r" % line)
     return data
