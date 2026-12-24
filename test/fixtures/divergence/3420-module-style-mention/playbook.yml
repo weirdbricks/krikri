@@ -1,0 +1,29 @@
+---
+# #3420: whether a python module is new-style is decided by ansible's
+# NEW_STYLE_PYTHON_MODULE_RE, a regex over the source text that needs an
+# import statement on the line. A module that only names
+# ansible.module_utils in a comment or a string stays old-style, and a
+# shebangless old-style module fails with "missing interpreter line". The
+# three shebangless modules below mention the helper package and must fail
+# that way; the real new-style module next to them must still run.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: comment mentions module_utils in prose
+      mention_comment:
+      ignore_errors: true
+      register: r_comment
+    - name: string mentions module_utils
+      mention_string:
+      ignore_errors: true
+      register: r_string
+    - name: bare import without a dotted module
+      import_nodot:
+      ignore_errors: true
+      register: r_import
+    - name: genuine new-style module
+      real_new:
+      register: r_real
+    - name: report the results
+      debug:
+        msg: "{{ [r_comment.failed | default(false), r_string.failed | default(false), r_import.failed | default(false), r_real.msg] }}"
