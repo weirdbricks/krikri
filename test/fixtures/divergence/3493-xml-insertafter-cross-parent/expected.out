@@ -1,0 +1,32 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [insertafter last match in a second parent (basic)] ***********************
+changed: [localhost]
+
+TASK [insertafter index counted in p2 lands in p1] *****************************
+changed: [localhost]
+
+TASK [insertafter two children across parents] *********************************
+changed: [localhost]
+
+TASK [insertafter last match nested deeper] ************************************
+changed: [localhost]
+
+TASK [insertbefore first match (same parent, for contrast)] ********************
+changed: [localhost]
+
+TASK [show results] ************************************************************
+ok: [localhost] => {
+    "msg": [
+        "<?xml version='1.0' encoding='UTF-8'?>\n<root><p1><b/><new/></p1><p2><b/></p2></root>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<root><p1><a/><a/><new/><a/><b/></p1><p2><z/><b/></p2></root>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<root><p1><b/><n1/><n2/></p1><p2><z/><z/><b/></p2></root>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<root><p1><b/><new/></p1><p2><c><b/></c></p2></root>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<root><p1><x/><new/><b/></p1><p2><b/></p2></root>"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

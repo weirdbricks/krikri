@@ -362,6 +362,15 @@ describe "community.general.xml plugin" do
       result["msg"].as_s.must_include("is not a valid boolean")
     end
 
+    # Not coerced to false: the invalid string fails the bool gate before a
+    # nonmatching xpath can take the create_if_missing=false no-op path.
+    it "rejects a non-boolean create_if_missing instead of coercing it to false" do
+      result = run_xml(xml_params({"xmlstring" => "<a><b/></a>", "xpath" => "/a/missing", "value" => "x", "create_if_missing" => "krikri_bool"}))
+      result["failed"].must_equal(true)
+      result["changed"].must_equal(false)
+      result["msg"].as_s.must_include("argument 'create_if_missing' is of type str and we were unable to convert to bool: The value 'krikri_bool' is not a valid boolean.")
+    end
+
     it "fails when attribute is given without value (required_by)" do
       result = run_xml(xml_params({"xmlstring" => "<a><b/></a>", "xpath" => "/a/b", "attribute" => "x"}))
       result["failed"].must_equal(true)

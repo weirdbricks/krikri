@@ -1,0 +1,67 @@
+---
+# Issue #3493: insert_target_children takes the insert index from the
+# loc match's parent but inserts into the first match's parent, so with
+# matches under different parents the position only means something in
+# the parent it was counted in. Real (community.general's
+# insert_target_children) does exactly the same split: index from
+# insert_target[loc].getparent(), parent = insert_target[0].getparent().
+# These tasks pin what real does for insertafter across parents, so the
+# replay fails if krikri ever "fixes" the split into a per-parent insert.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: insertafter last match in a second parent (basic)
+      community.general.xml:
+        xmlstring: '<root><p1><b/></p1><p2><b/></p2></root>'
+        xpath: //b
+        add_children:
+          - new
+        insertafter: true
+      register: after_basic
+
+    - name: insertafter index counted in p2 lands in p1
+      community.general.xml:
+        xmlstring: '<root><p1><a/><a/><a/><b/></p1><p2><z/><b/></p2></root>'
+        xpath: //b
+        add_children:
+          - new
+        insertafter: true
+      register: after_index
+
+    - name: insertafter two children across parents
+      community.general.xml:
+        xmlstring: '<root><p1><b/></p1><p2><z/><z/><b/></p2></root>'
+        xpath: //b
+        add_children:
+          - n1
+          - n2
+        insertafter: true
+      register: after_two
+
+    - name: insertafter last match nested deeper
+      community.general.xml:
+        xmlstring: '<root><p1><b/></p1><p2><c><b/></c></p2></root>'
+        xpath: //b
+        add_children:
+          - new
+        insertafter: true
+      register: after_deep
+
+    - name: insertbefore first match (same parent, for contrast)
+      community.general.xml:
+        xmlstring: '<root><p1><x/><b/></p1><p2><b/></p2></root>'
+        xpath: //b
+        add_children:
+          - new
+        insertbefore: true
+      register: before_first
+
+    - name: show results
+      ansible.builtin.debug:
+        msg:
+          - "{{ after_basic.xmlstring }}"
+          - "{{ after_index.xmlstring }}"
+          - "{{ after_two.xmlstring }}"
+          - "{{ after_deep.xmlstring }}"
+          - "{{ before_first.xmlstring }}"

@@ -35,10 +35,6 @@ module Krikri
       backup = true?(@params["backup"]?)
       insertbefore = true?(@params["insertbefore"]?)
       insertafter = true?(@params["insertafter"]?)
-      # create_if_missing (community.general >= 13.0.0, bool, default true):
-      # with value: set and a nonmatching xpath, false silently ignores
-      # the no-match instead of creating a node.
-      create_if_missing = @params["create_if_missing"]?.nil? ? true : true?(@params["create_if_missing"]?)
       unless path || xmlstring
         return PluginResult.new(changed: false, failed: true,
           msg: "one of the following is required: path, xmlstring")
@@ -93,12 +89,17 @@ module Krikri
       # bool-typed args reject non-boolean strings at AnsibleModule init;
       # validate before the lenient true?() coercion above.
       conversion = PluginHelpers::BoolConversion
-      {"count", "print_match", "pretty_print", "backup", "insertbefore", "insertafter", "strip_cdata_tags"}.each do |bool_param|
+      {"count", "print_match", "pretty_print", "backup", "insertbefore", "insertafter", "strip_cdata_tags", "create_if_missing"}.each do |bool_param|
         if (val = @params[bool_param]?) && !conversion.convertible?(val)
           return PluginResult.new(changed: false, failed: true,
             msg: conversion.error(bool_param, "str", conversion.detail(val)))
         end
       end
+      # create_if_missing (community.general >= 13.0.0, bool, default true):
+      # with value: set and a nonmatching xpath, false silently ignores
+      # the no-match instead of creating a node. Read only after the bool
+      # gate above, so an invalid string never reaches true?().
+      create_if_missing = @params["create_if_missing"]?.nil? ? true : true?(@params["create_if_missing"]?)
 
       @namespaces = namespaces_from(raw)
       @doc = nil
