@@ -221,9 +221,7 @@ module Krikri
         lines = [] of JSON::Any
         parts[1..].each do |part|
           url = evaluate(part.strip)
-          lines_json = fetch_url_lines(url, split_lines: split_lines)
-          return "undefined" if lines_json == "undefined"
-          lines.concat(JSON.parse(lines_json).as_a? || [] of JSON::Any)
+          lines.concat(fetch_url_lines(url, split_lines: split_lines).map { |line| JSON::Any.new(line) })
         end
         # The plugin returns one entry per line of every term;
         # query()/wantlist=True keep that list, a plain lookup()
@@ -297,91 +295,14 @@ module Krikri
         end
       end
 
-      # Fetches *url* (a plain GET, no auth/headers - matches what these
-      # real playbooks actually need it for: fetching a public checksums
-      # file) and returns its body as a JSON array of non-blank lines,
-      # matching how cloudalchemy.prometheus's own `wantlist=True) |
-      # list` usage then loops over each line looking for one containing
-      # a specific filename substring. Ansible's own url lookup
-      # plugin has richer options (headers, auth) not
-      # implemented here - narrowly scoped to what's actually been
-      # needed so far, like several other lookup/filter gaps in this
-      # file.
-      private def fetch_url_lines(url : String, redirects_left : Int32 = 5, split_lines : Bool = true) : String
-        return "undefined" if redirects_left < 0
-
-        # urllib's file: handler, shared with the engine-side arm: only an
-        # empty or localhost host yields a path, so file://body.txt fails
-        # with urlopen's own ENOENT for '' exactly as real does. The
-        # failure text is the chained cause real appends to
-        # "Failed lookup url for <url>".
-        if Krikri::Lookups::FileUrl.file_url?(url)
-          begin
-            body = Krikri::Lookups::FileUrl.read(url)
-          rescue ex : Krikri::Lookups::FileUrl::Error
-            raise LookupPluginError.new(
-              "The lookup plugin 'url' failed: Failed lookup url for #{url}: #{ex.message}")
-          end
-          return split_lines ? body.lines.map(&.strip).reject(&.empty?).to_json : [body].to_json
-        end
-
-        response = TLSBackend.get(url)
-
-        # GitHub (and most CDNs fronting release assets, exactly what
-        # this lookup is used for in practice) answers a plain GET with
-        # a 302 to a signed, one-shot storage URL - Crystal's
-        # `HTTP::Client.get` doesn't follow redirects on its own, so the
-        # very first real call this lookup was tested against returned
-        # an empty 302 body instead of the checksums file.
-        if response.status.redirection? && (location = response.headers["Location"]?)
-          resolved = URI.parse(location).absolute? ? location : URI.parse(url).resolve(location).to_s
-          return fetch_url_lines(resolved, redirects_left - 1, split_lines)
-        end
-
-        unless response.success?
-          # Ansible's own url lookup plugin raises a hard
-          # AnsibleError (failing the whole enclosing task, e.g. a
-          # set_fact:) on ANY non-2xx response - verified against its
-          # exact live error message ("Received HTTP error for <url>:
-          # HTTP Error <code>: <reason>"). Found benchmarking buluma.
-          # victoriametrics's own checksum-lookup task: a stale
-          # `victoriametrics_version` default whose GitHub release
-          # checksums file has since been removed (404 - a broken-
-          # upstream default, not this engine's doing). Silently
-          # degrading to "undefined" here (the old behavior) let
-          # execution continue into a `with_items:` loop over a single
-          # bogus "undefined" item instead of failing right at the
-          # lookup, producing a real ok=/skipped= recap divergence from
-          # Ansible even though both engines ultimately fail this
-          # broken-upstream role identically overall. A raised
-          # exception here propagates up through #evaluate/#substitute
-          # to the task executor's own generic rescue, which converts
-          # it into a normal failed PluginResult - the same path
-          # `subelements:`'s own `raise` (elsewhere in this file)
-          # already relies on for "fail the enclosing task", not a new
-          # mechanism.
-          # ansible-core 2.21.6's live wording is exactly
-          # "Received HTTP error for <url>: <reason>", with NO space before
-          # that first colon (issue #977; the space here cost a real
-          # thoth-station.metrics_exporter round a byte-level diff).
-          # url.py raises with just the URL and ansible's error-detail
-          # rendering appends the chained urllib HTTPError's own
-          # "HTTP Error <code>: <reason>" after a bare ": " - so the
-          # separator between the URL and the reason has no leading space,
-          # unlike the reason's own "HTTP Error 404: Not Found" colon.
-          raise LookupPluginError.new("The lookup plugin 'url' failed: Received HTTP error for #{url}: HTTP Error #{response.status_code}: #{response.status.description}")
-        end
-
-        split_lines ? response.body.lines.map(&.strip).reject(&.empty?).to_json : [response.body].to_json
-      rescue Socket::Error | IO::Error
-        # Genuine connection-level failures (DNS resolution, connection
-        # refused, timeout) still degrade softly to "undefined" rather
-        # than failing outright - only a real HTTP-level error response
-        # (raised explicitly above) matches Ansible's hard-fail
-        # behavior; this project has no live evidence either way for
-        # the connection-error case, so it's left at its prior,
-        # conservative behavior rather than guessed at.
-        "undefined"
+      # Fetches *url* through LookupPlugins.fetch_url_lines, the one
+      # implementation both engines share (redirects, the redirect budget,
+      # the file: branch and ansible's failure wording). A failure raises
+      # the hand-rolled arm's own LookupPluginError.
+      private def fetch_url_lines(url : String, split_lines : Bool = true) : Array(String)
+        LookupPlugins.fetch_url_lines(url, split_lines)
+      rescue ex : PythonLookupRunner::LookupError
+        raise LookupPluginError.new(ex.message.to_s)
       end
     end
   end

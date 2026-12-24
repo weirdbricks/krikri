@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [url lookup of a port nothing listens on] *********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for http://127.0.0.1:1/x.txt: <urlopen error [Errno 111] Connection refused>
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: url lookup of a port nothing listens on
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - name: url lookup of a port nothing listens on
+5       ansible.builtin.debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for http://127.0.0.1:1/x.txt
+Origin: <WORK>/playbook.yml:6:14
+
+4     - name: url lookup of a port nothing listens on
+5       ansible.builtin.debug:
+6         msg: "{{ lookup('url', 'http://127.0.0.1:1/x.txt') }}"
+               ^ column 14
+
+<<< caused by >>>
+
+<urlopen error [Errno 111] Connection refused>
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'url' failed: Failed lookup url for http://127.0.0.1:1/x.txt: <urlopen error [Errno 111] Connection refused>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

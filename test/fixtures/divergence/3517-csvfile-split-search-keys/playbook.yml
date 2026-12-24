@@ -1,0 +1,16 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    spaced_key_term: "a  b file=data.csv delimiter=,"
+    escaped_quote_term: "it\\'s file=data.csv delimiter=,"
+  tasks:
+    - name: csv file the search keys are read from
+      ansible.builtin.copy:
+        content: "key,value\na  b,one\nit's,two\n"
+        dest: "{{ playbook_dir }}/data.csv"
+    - name: search key holding a double space
+      ansible.builtin.debug:
+        msg: "{{ lookup('csvfile', spaced_key_term) }}"
+    - name: search key holding an escaped quote
+      ansible.builtin.debug:
+        msg: "{{ lookup('csvfile', escaped_quote_term) }}"

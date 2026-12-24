@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: url lookup of a port nothing listens on
+      ansible.builtin.debug:
+        msg: "{{ lookup('url', 'http://127.0.0.1:1/x.txt') }}"
