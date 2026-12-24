@@ -32,6 +32,11 @@ module Krikri
 
     private def self.role_file_text(path : String) : String
       Vault.maybe_decrypt(File.read(path))
+    rescue ex : IO::Error
+      # Ansible's DataLoader refuses an unreadable role file at load time
+      # with its own "An error occurred while trying to read the file"
+      # block (rc=4, no Origin); the per-play soft-skip must not eat it.
+      raise UnreadableFileError.new(path, ex)
     rescue Vault::NoSecretsError
       raise VaultFileError.new(path, "Attempting to decrypt but no vault secrets found.")
     rescue Vault::Error
@@ -207,35 +212,35 @@ module Krikri
       begin
         load_tasks_file(tasks_path, play, name, nil, role_dir, playbook_dir)
         load_tasks_file(handlers_entry_path(role_dir, handlers_from), play, name, nil, role_dir, playbook_dir, handler: true)
-      rescue e : RemovedActionError
-        raise e
-      rescue e : PlaybookParser::NonDictVarsError
-        # A non-mapping `vars:` is Ansible's own load refusal (rc=4,
-        # issue #815) - the preload must not swallow it into silence; the
-        # real role load below re-raises the same error to the play loop.
-        raise e
-      rescue e : PlaybookParser::LoopControlError
-        # Same for an invalid `loop_control:` on one of the role's tasks
-        # (LoopControl load/validate refusal, rc=4, issue #1768).
-        raise e
-      rescue e : RoleTasksNotListError
-        # A tasks/handlers entry file that is not a list is a load-time
-        # parser error for a static import_role: too, so the preload must
-        # surface it here instead of letting the runtime load print it
-        # only after the include's TASK banner.
-        raise e
-      rescue e : RoleDependencyCycleError
-        # A nested static import's re-entry is Ansible's whole-run refusal,
-        # not something this refusal-only preload may swallow back into a
-        # runtime load (the parse_task call site attaches its Origin).
-        raise e
-      rescue e : MalformedImportedTasksError
-        # Same load-time parser refusal for a role tasks file holding a
-        # non-mapping entry.
-        raise e
-      rescue
+      rescue e
+        # Fallback by design: any other parse failure of the role's files
+        # is reported by the runtime load, which owns that message.
+        raise e if preload_refusal?(e)
       ensure
         chain.delete(tasks_path)
+      end
+    end
+
+    # The errors the static-import preload re-raises instead of falling
+    # back to the runtime load. The named refusals are Ansible's own
+    # whole-run refusals for a static import: a non-mapping `vars:`
+    # (rc=4, issue #815), an invalid `loop_control:` (issue #1768), a
+    # tasks/handlers file that is not a list or holds a non-mapping entry,
+    # a nested static import's re-entry (the parse_task call site attaches
+    # its Origin). The file-level ones (bad YAML, a vault it cannot open,
+    # unreadable) are refused while the import is compiled, before any PLAY
+    # banner (live-verified vs 2.21.6); the runtime load printed the banner
+    # first. Programming errors are never a fallback.
+    private def self.preload_refusal?(e : Exception) : Bool
+      case e
+      when RemovedActionError, PlaybookParser::NonDictVarsError,
+           PlaybookParser::LoopControlError, RoleTasksNotListError,
+           RoleDependencyCycleError, MalformedImportedTasksError,
+           YamlSyntaxError, VaultFileError, UnreadableFileError,
+           TypeCastError, NilAssertionError, IndexError, KeyError
+        true
+      else
+        false
       end
     end
 
@@ -267,10 +272,12 @@ module Krikri
     end
 
     # The role dirs a meta/main.yml names as dependencies, for
-    # #enqueue_static_import_scope. Tolerant on purpose: a meta file that
-    # cannot be read, or a dependency that does not resolve, is left for
-    # the import's own runtime load to report, which is where every such
-    # failure landed before this walk existed.
+    # #enqueue_static_import_scope. Tolerant only where the runtime load
+    # reports the same failure with more context: a dependency that does
+    # not resolve, or an entry refused by parse_role_entry (its Origin
+    # needs the source map the runtime load has and this walk does not).
+    # A meta file that cannot be read or does not parse is a load-time
+    # refusal for ansible and propagates from here, before any PLAY banner.
     private def self.dependency_dirs(role_dir : String, playbook_dir : String) : Array(String)
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return [] of String unless File.exists?(meta_path)
@@ -280,7 +287,10 @@ module Krikri
       deps.each do |dep|
         dep_name = begin
           parse_role_entry(dep, meta_path, nil, nil)[0]
-        rescue
+        rescue ex
+          # The entry's refusal is reported by the runtime load of the
+          # dependency, with its Origin; skipping it here is the fallback.
+          raise ex unless ex.is_a?(TypedRefusal) || ex.is_a?(Vault::Error)
           nil
         end
         next unless dep_name
@@ -288,8 +298,6 @@ module Krikri
         dirs << dir if dir
       end
       dirs
-    rescue
-      [] of String
     end
 
     # Publishes the queued roles' own defaults/main.yml, in queue order,
@@ -1998,7 +2006,10 @@ module Krikri
       unless path.ends_with?(".json")
         begin
           cached_source_map(path)
-        rescue
+        rescue ex
+          # Only the second read of the file can fail here (the cached_yaml
+          # read above just succeeded); that is a diagnostic-only miss.
+          raise ex unless ex.is_a?(IO::Error) || ex.is_a?(UnreadableFileError)
         end
       end
       if hash = yaml.as_h?
@@ -2202,7 +2213,10 @@ module Krikri
     private def self.vars_file_origins(path : String) : Hash(String, VarOrigin)
       keys = cached_yaml(path).as_h?.try(&.keys.map(&.to_s)) || [] of String
       VarOrigin.vars_file_origins(path, keys)
-    rescue
+    rescue ex
+      # Origins are best-effort for a lookup: a file the load itself
+      # refuses or cannot read is reported by that load, which runs first.
+      raise ex unless ex.is_a?(TypedRefusal) || ex.is_a?(IO::Error)
       Hash(String, VarOrigin).new
     end
 

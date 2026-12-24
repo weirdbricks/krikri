@@ -1,0 +1,4 @@
+- name: h
+  debug:
+    msg: x
+  bad: [unclosed
