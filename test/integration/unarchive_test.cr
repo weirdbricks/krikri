@@ -6,9 +6,7 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-# crystal spec created the fixture tree once in Spec.before_suite
-# (rm_rf + mkdir fresh); the minitest entrypoint runs file-level setup
-# at require time instead, unique per process.
+# Fixture tree built once at require time, unique per process.
 private TMP_DIR = begin
   dir = File.join(Dir.tempdir, "unarchive-#{Random::Secure.hex(4)}")
   FileUtils.rm_rf(dir) if Dir.exists?(dir)
@@ -124,8 +122,12 @@ private TMP_DIR = begin
   File.write(File.join(dir, "wrapped_license_src", "sing-box-1.14.3-linux-amd64-musl", "sing-box"), "binary")
   File.write(File.join(dir, "wrapped_license_src", "sing-box-1.14.3-linux-amd64-musl", "LICENSE"), "license")
   `tar czf #{File.join(dir, "wrapped_with_license.tar.gz")} -C #{File.join(dir, "wrapped_license_src")} sing-box-1.14.3-linux-amd64-musl`
+
+  File.write(File.join(dir, "not-an-archive.txt"), "this is not an archive")
   dir
 end
+
+private NOT_ARCHIVE = File.join(TMP_DIR, "not-an-archive.txt")
 
 # A tiny local HTTP server serving the tar.gz built above, plus a
 # redirect - Ansible's own unarchive module fetches src: first
@@ -137,7 +139,9 @@ UNARCHIVE_TEST_SERVER = HTTP::Server.new do |context|
   when "/archive.tar.gz"
     context.response.status_code = 200
     context.response.headers["Content-Type"] = "application/gzip"
-    IO.copy(File.open(File.join(TMP_DIR, "archive.tar.gz")), context.response)
+    File.open(File.join(TMP_DIR, "archive.tar.gz")) do |archive|
+      IO.copy(archive, context.response)
+    end
   when "/redirect.tar.gz"
     context.response.status_code = 302
     context.response.headers["Location"] = "/archive.tar.gz"
@@ -155,6 +159,17 @@ private def fresh_dest(name : String) : String
   FileUtils.rm_rf(path) if Dir.exists?(path)
   Dir.mkdir_p(path)
   path
+end
+
+private def mode_of(path : String)
+  File.info(path).permissions.value & 0o777
+end
+
+private def refused_url : String
+  server = TCPServer.new("127.0.0.1", 0)
+  port = server.local_address.port
+  server.close
+  "http://127.0.0.1:#{port}/x.tar.gz"
 end
 
 describe "unarchive plugin" do
@@ -203,9 +218,9 @@ describe "unarchive plugin" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    (File.info(dest).permissions.value & 0o777).must_equal(0o700)
-    (File.info(File.join(dest, "a.txt")).permissions.value & 0o777).must_equal(0o700)
-    (File.info(File.join(dest, "sub", "b.txt")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(dest).must_equal(0o700)
+    mode_of(File.join(dest, "a.txt")).must_equal(0o700)
+    mode_of(File.join(dest, "sub", "b.txt")).must_equal(0o700)
 
     # A warm rerun (nothing left to extract) must reapply the same
     # attributes to dest and every member again, matching
@@ -216,26 +231,17 @@ describe "unarchive plugin" do
       "mode" => "0700",
     })
     result["changed"].as_bool.must_equal(false)
-    (File.info(dest).permissions.value & 0o777).must_equal(0o700)
-    (File.info(File.join(dest, "a.txt")).permissions.value & 0o777).must_equal(0o700)
-    (File.info(File.join(dest, "sub", "b.txt")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(dest).must_equal(0o700)
+    mode_of(File.join(dest, "a.txt")).must_equal(0o700)
+    mode_of(File.join(dest, "sub", "b.txt")).must_equal(0o700)
   end
 
   it "never touches an unrelated sibling file, or dest itself, when the archive names its members explicitly (no './' entry)" do
-    # The mongodb_exporter fix above (dest itself untouched) still left
-    # a blanket `find dest -mindepth 1 -exec ... +` reaching every OTHER
-    # pre-existing file under dest too - Ansible's own unarchive
-    # module only ever applies owner:/group:/mode: to the archive's own
+    # Ansible only ever applies owner:/group:/mode: to the archive's own
     # extracted members (dest/<member>, ansible#35426), never to
-    # anything else that happens to already live there. Found live via
-    # buluma.daemonize (a 400-role regression sweep): its own get_url:
-    # downloads a tarball into the SAME dir (dest: /root) its own
-    # unarchive: task later extracts into with mode: "0755" - the old
-    # blanket find chmod'd the just-downloaded tarball from 0644 to
-    # 0755 too, so get_url's own idempotency check saw a "corrupted"
-    # mode on the next run and reported changed: true where
-    # Ansible (which never touches anything outside the archive's own
-    # member list) stayed unchanged.
+    # anything else under dest - found live via buluma.daemonize, whose
+    # get_url: drop into the same dest was chmod'd by a blanket find
+    # here and made get_url: report changed on the next run.
     #
     # Uses wrapped.tar.gz (built via `tar czf ... -C wrapped
     # myproject-1.0`, naming the directory explicitly rather than
@@ -244,7 +250,7 @@ describe "unarchive plugin" do
     # where live verification against Ansible showed dest DOES
     # get the requested mode (a different, equally real shape).
     dest = fresh_dest("tar-unrelated-sibling")
-    dest_mode_before = File.info(dest).permissions.value & 0o777
+    dest_mode_before = mode_of(dest)
     sibling = File.join(dest, "unrelated-sibling.txt")
     File.write(sibling, "not part of the archive\n")
     File.chmod(sibling, 0o644)
@@ -256,9 +262,9 @@ describe "unarchive plugin" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    (File.info(dest).permissions.value & 0o777).must_equal(dest_mode_before)
-    (File.info(File.join(dest, "myproject-1.0", "index.php")).permissions.value & 0o777).must_equal(0o700)
-    (File.info(sibling).permissions.value & 0o777).must_equal(0o644)
+    mode_of(dest).must_equal(dest_mode_before)
+    mode_of(File.join(dest, "myproject-1.0", "index.php")).must_equal(0o700)
+    mode_of(sibling).must_equal(0o644)
   end
 
   it "fails an unresolvable owner: with basic.py's own wording and the first member's path info" do
@@ -570,19 +576,20 @@ describe "unarchive plugin" do
     result["changed"].as_bool.must_equal(true)
     File.exists?(File.join(dest, "myproject-1.0")).must_equal(false)
     File.read(File.join(dest, "index.php")).must_equal("<?php")
-    (File.info(File.join(dest, "index.php")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "index.php")).must_equal(0o700)
 
     result = PluginSpecHelper.run("unarchive", opts.merge({"extra_opts" => "--strip=1"}))
     result["changed"].as_bool.must_equal(false)
   end
 
-  it "honors the separate-value spelling of tar's strip option" do
-    # Same issue #2297 fix from the other side: `--strip`/`1` as two
-    # extra_opts elements must both strip the member walk AND keep the
-    # value out of the positional MEMBER-NAME filter (a literal "1"
-    # member matches nothing, silently voiding the whole attribute pass -
-    # the 0x0I.elasticsearch shape). GNU tar also accepts any
-    # unambiguous abbreviation of the long name, so `--strip-c` counts.
+  it "honors the abbreviated separate-value spelling of tar's strip option" do
+    # Same issue #2297 fix from the other side: `--strip-c,1` splits
+    # into a flag element and its separate value "1", which must both
+    # strip the member walk AND keep the value out of the positional
+    # MEMBER-NAME filter (a literal "1" member matches nothing,
+    # silently voiding the whole attribute pass - the 0x0I.elasticsearch
+    # shape). GNU tar accepts any unambiguous abbreviation, so
+    # `--strip-c` counts.
     dest = fresh_dest("tar-strip-synonym-split")
     opts = {"src" => File.join(TMP_DIR, "wrapped.tar.gz"), "dest" => dest, "mode" => "0700"}
     result = PluginSpecHelper.run("unarchive", opts.merge({"extra_opts" => "--strip-c,1"}))
@@ -590,7 +597,7 @@ describe "unarchive plugin" do
     result["changed"].as_bool.must_equal(true)
     File.exists?(File.join(dest, "myproject-1.0")).must_equal(false)
     File.read(File.join(dest, "index.php")).must_equal("<?php")
-    (File.info(File.join(dest, "index.php")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "index.php")).must_equal(0o700)
   end
 
   it "applies mode: only to a member extra_opts: [name] actually extracted, never to un-extracted siblings" do
@@ -600,8 +607,8 @@ describe "unarchive plugin" do
     # also ships README.md/LICENSE at the top level - Ansible (and
     # this plugin's own extraction step) never touches those other
     # members. apply_dest_attributes' own member list didn't know about
-    # this extra_opts shape (only --strip-components: from the 0.9.1049
-    # fix above) and still walked the archive's FULL listing, trying to
+    # this extra_opts shape (only --strip-components: above) and still
+    # walked the archive's FULL listing, trying to
     # `find` README.md/LICENSE paths that were never extracted - failing
     # the task outright with "No such file or directory" instead of
     # merely being over-broad.
@@ -614,7 +621,7 @@ describe "unarchive plugin" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    (File.info(File.join(dest, "hugo")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "hugo")).must_equal(0o700)
     File.exists?(File.join(dest, "README.md")).must_equal(false)
     File.exists?(File.join(dest, "LICENSE")).must_equal(false)
 
@@ -647,7 +654,7 @@ describe "unarchive plugin" do
 
     result["changed"].as_bool.must_equal(true)
     File.read(File.join(dest, "index.php")).must_equal("<?php")
-    (File.info(File.join(dest, "index.php")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "index.php")).must_equal(0o700)
 
     result = PluginSpecHelper.run("unarchive", {
       "src"        => File.join(TMP_DIR, "wrapped.tar.gz"),
@@ -676,7 +683,7 @@ describe "unarchive plugin" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    (File.info(File.join(dest, "hugo")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "hugo")).must_equal(0o700)
     File.exists?(File.join(dest, "README.md")).must_equal(false)
     File.exists?(File.join(dest, "LICENSE")).must_equal(false)
   end
@@ -728,12 +735,12 @@ describe "unarchive plugin" do
     result["changed"].as_bool.must_equal(true)
     File.read(File.join(dest, "a.txt")).must_equal("hello")
     File.read(File.join(dest, "sub", "b.txt")).must_equal("nested")
-    (File.info(File.join(dest, "sub")).permissions.value & 0o777).must_equal(0o700)
-    (File.info(File.join(dest, "a.txt")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "sub")).must_equal(0o700)
+    mode_of(File.join(dest, "a.txt")).must_equal(0o700)
     # The fully-stripped top member transforms to "/" (dir) or "" (file)
     # in tar's own transformed listing, and Ansible's os.path.join(dest,
     # "") puts dest itself on the attribute list - live-verified.
-    (File.info(dest).permissions.value & 0o777).must_equal(0o700)
+    mode_of(dest).must_equal(0o700)
   end
 
   it "is idempotent on a --strip-components=1 rerun despite tar --compare's own benign warning" do
@@ -766,24 +773,16 @@ describe "unarchive plugin" do
   end
 
   it "applies mode: to the STRIPPED member paths under --strip-components=1, and never to non-members" do
-    # Real bug found benchmarking robertdebock.phpmyadmin (round 810048,
-    # a 400-role regression sweep), in TWO acts. The archive's member
-    # list is ARCHIVE paths (`tar tf` output); with extra_opts:
-    # --strip-components=1 the on-disk layout is dest/<stripped path>.
-    # Act 1 (pre-0.9.1044): the mode:/owner:/group: application walked
-    # EVERYTHING under dest, so each warm run re-chmod'd files that
-    # aren't archive members at all - phpmyadmin's later `file:`/
-    # `template:` tasks (a 0750 tmp dir, a 0640 config.inc.php) saw
-    # their own carefully-applied modes stomped back to the unarchive
-    # task's 0755 on every run and re-fixed them right back, reporting
-    # changed: true forever where ansible-playbook's warm rerun
-    # (which never touches non-members) stays ok. 0.9.1044 scoped the
-    # application to the archive's own member list - but
-    # Act 2 (what this spec pins): the member paths were still raw
-    # archive paths, so under --strip-components=1 every find start
-    # pointed at a directory that doesn't exist on disk
-    # (dest/phpMyAdmin-5.2.1-all-languages/...) and the task FAILED
-    # outright with "No such file or directory".
+    # Real bug found benchmarking robertdebock.phpmyadmin (round 810048):
+    # the archive's member list is ARCHIVE paths (`tar tf` output), while
+    # with extra_opts: --strip-components=1 the on-disk layout is
+    # dest/<stripped path>. Attribute application must cover the archive's
+    # own members (never unrelated files under dest, which phpmyadmin's
+    # later file:/template: tasks would report changed on every warm run)
+    # AND transform those member paths to stripped on-disk paths - raw
+    # archive paths point at a directory that doesn't exist on disk
+    # (dest/phpMyAdmin-5.2.1-all-languages/...) and fail with
+    # "No such file or directory".
     dest = fresh_dest("tar-strip-components-mode-members")
     pre_existing = File.join(dest, "pre-existing.txt")
     File.write(pre_existing, "already here before the archive\n")
@@ -798,15 +797,14 @@ describe "unarchive plugin" do
 
     result["changed"].as_bool.must_equal(true)
     # Every stripped member got the requested mode...
-    (File.info(File.join(dest, "index.php")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "index.php")).must_equal(0o700)
     # ...dest itself too (live-verified against ansible-core 2.19.11:
     # the fully-stripped top member transforms to "/" in tar's own
     # transformed listing, and Ansible's os.path.join(dest, "") puts
-    # dest on the attribute list - 0.9.1049 briefly pinned this as
-    # "never touched", which contradicted ansible-playbook itself),
-    # while the non-member sibling was never touched.
-    (File.info(dest).permissions.value & 0o777).must_equal(0o700)
-    (File.info(pre_existing).permissions.value & 0o777).must_equal(0o644)
+    # dest on the attribute list), while the non-member sibling was
+    # never touched.
+    mode_of(dest).must_equal(0o700)
+    mode_of(pre_existing).must_equal(0o644)
 
     # And the member re-apply stays idempotent on a warm rerun.
     result = PluginSpecHelper.run("unarchive", {
@@ -816,7 +814,7 @@ describe "unarchive plugin" do
       "extra_opts" => "--strip-components=1",
     })
     result["changed"].as_bool.must_equal(false)
-    (File.info(File.join(dest, "index.php")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "index.php")).must_equal(0o700)
   end
 
   it "skips an exclude: member on the mode walk when --strip-components=1 strips it onto a nonexistent path under dest" do
@@ -848,8 +846,8 @@ describe "unarchive plugin" do
     # dest itself too (the fully-stripped wrapper dir member lands on
     # the attribute list as dest - same as the sibling
     # tar-strip-components-mode-members spec pins).
-    (File.info(File.join(dest, "sing-box")).permissions.value & 0o777).must_equal(0o700)
-    (File.info(dest).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "sing-box")).must_equal(0o700)
+    mode_of(dest).must_equal(0o700)
   end
 
   it "reports changed: true when an extracted file is modified since the last extraction" do
@@ -872,7 +870,8 @@ describe "unarchive plugin" do
     # Real bug found benchmarking prometheus.prometheus.alertmanager round
     # 134: its own unarchive task sets `mode: 0755` (applied recursively
     # to every extracted file, matching ansible-playbook's actual
-    # behavior - see this file's header comment) - since the archive's
+    # behavior - see the "applies mode: recursively" spec above) - since
+    # the archive's
     # OWN embedded member mode is 0644, `tar --compare` legitimately
     # reports "Mode differs" for those files on every single rerun.
     # Ansible's own TgzArchive#is_unarchived (unarchive.py) explicitly
@@ -935,7 +934,7 @@ describe "unarchive plugin" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    (File.info(File.join(dest, "top")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "top")).must_equal(0o700)
   end
 
   it "applies owner:/group: at extraction so a following file: task finds the top dir already right" do
@@ -1223,7 +1222,7 @@ describe "unarchive plugin" do
     result["extract_results"]?.must_be_nil
     File.read(File.join(dest, "src", "a.txt")).must_equal("stale")
     File.exists?(File.join(dest, "src", "sub", "b.txt")).must_equal(false)
-    (File.info(File.join(dest, "src", "a.txt")).permissions.value & 0o777).must_equal(0o644)
+    mode_of(File.join(dest, "src", "a.txt")).must_equal(0o644)
   end
 
   it "excludes a member matching exclude:" do
@@ -1250,26 +1249,22 @@ describe "unarchive plugin" do
     result["changed"].as_bool.must_equal(true)
     File.exists?(File.join(dest, "sub", "b.txt")).must_equal(false)
     File.exists?(File.join(dest, "a.txt")).must_equal(true)
-    (File.info(File.join(dest, "a.txt")).permissions.value & 0o777).must_equal(0o700)
+    mode_of(File.join(dest, "a.txt")).must_equal(0o700)
   end
 
   it "keeps a Python-repr exclude: string a plain string (never re-parsed into a list)" do
-    # ansible-core's native typing requires a template's whole
-    # parsed AST to be exactly one output node wrapping one expression,
-    # so a value that merely LOOKS like a container - a literal
+    # ansible-core's native typing requires a template's whole parsed AST
+    # to be exactly one output node wrapping one expression, so a value
+    # that merely LOOKS like a container - a literal
     # `exclude: "['sub/b.txt']"` string, or a `{% if %}...{% else %}
     # ['sub/b.txt']{% endif %}` block's rendered output - is a plain
-    # STRING (live-verified vs ansible-playbook 2.19.11 for the same
-    # bug class on apt's name:). A whole-value `{{ list_var }}`
-    # container arg arrives as double-quoted JSON (see
-    # substitute_task_params's whole-single-span comment), so the
-    # single-quote "repair" this spec used to assert was only ever
-    # reachable for values that are strings in Ansible. The raw
-    # garbage text now reaches tar's --exclude verbatim (exactly what
-    # Ansible's comma-split would pass), where its own bracket-
+    # STRING (live-verified vs ansible-playbook 2.19.11; same bug class as
+    # apt's name:). A whole-value `{{ list_var }}` container arg arrives
+    # as double-quoted JSON (see substitute_task_params's
+    # whole-single-span comment), so no list re-parse is attempted here:
+    # the raw string reaches tar's --exclude verbatim and its bracket-
     # pattern wildcard semantics swallow every member - nothing is
-    # compared as differing and nothing is extracted, vs the repaired
-    # parse that excluded a REAL member Ansible never excluded.
+    # extracted and changed stays false.
     dest = fresh_dest("exclude-pyrepr")
     result = PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "archive.tar.gz"), "dest" => dest, "exclude" => "['sub/b.txt']"})
 
@@ -1366,15 +1361,11 @@ describe "unarchive plugin" do
   end
 
   it "fetches src: from a URL first when it contains :// (remote_src: true + a URL), Ansible's own documented behavior" do
-    # Real bug found benchmarking geerlingguy.node_exporter's own
-    # "Download and unarchive node_exporter into temporary location."
-    # task (`src: "{{ a_url }}"`, `remote_src: true`). This class's own
-    # doc comment previously (wrongly) claimed remote_src: "has no
-    # effect" - Ansible's unarchive module explicitly documents
-    # fetching src: first when it contains "://". Previously src: went
-    # straight to a local-file-path existence check, always false for
-    # a URL, failing outright with "Source ... failed to transfer" even
-    # though the URL was perfectly reachable.
+    # Real bug found benchmarking geerlingguy.node_exporter: its task
+    # passes `src: "{{ a_url }}"` with `remote_src: true`. Ansible's
+    # unarchive module documents fetching src: first when it contains
+    # "://"; krikri used to send a URL straight to a local-path existence
+    # check and fail with "Source ... failed to transfer".
     dest = fresh_dest("url-src")
     result = PluginSpecHelper.run("unarchive", {"src" => "#{UNARCHIVE_BASE}/archive.tar.gz", "dest" => dest, "remote_src" => "true"})
 
@@ -1397,10 +1388,7 @@ describe "unarchive plugin" do
     # fetch_url's own URLError text - not a "Source ... failed to
     # transfer" wrap of the socket layer's own message.
     dest = fresh_dest("url-src-refused")
-    closed_server = TCPServer.new("127.0.0.1", 0)
-    closed_port = closed_server.local_address.port
-    closed_server.close
-    url = "http://127.0.0.1:#{closed_port}/x.tar.gz"
+    url = refused_url
 
     result = PluginSpecHelper.run("unarchive", {"src" => url, "dest" => dest, "remote_src" => "true"})
 
@@ -1444,7 +1432,7 @@ describe "unarchive plugin" do
     result["msg"].as_s.must_equal("Failure downloading #{url}, An unknown error occurred: URL can't contain control characters. '/a b.tar.gz' (found at least ' ')")
   end
 
-  it "fails with a clear message when src or dest is missing" do
+  it "fails with a clear message when src is missing" do
     result = PluginSpecHelper.run("unarchive", {"dest" => TMP_DIR})
 
     result["failed"].as_bool.must_equal(true)
@@ -1466,15 +1454,12 @@ describe "unarchive plugin" do
     # ordering shuffles run to run, so real-vs-real ordering is not
     # comparable; the handler order with duplicates dropped is the
     # stable replica).
-    not_archive = File.join(TMP_DIR, "not-an-archive.txt")
-    File.write(not_archive, "this is not an archive")
-
-    result = PluginSpecHelper.run("unarchive", {"src" => not_archive, "dest" => fresh_dest("no-handler")})
+    result = PluginSpecHelper.run("unarchive", {"src" => NOT_ARCHIVE, "dest" => fresh_dest("no-handler")})
 
     result["failed"].as_bool.must_equal(true)
     msg = result["msg"].as_s
     lines = msg.split("\n")
-    lines.first.must_equal(%(Failed to find handler for "#{not_archive}". Make sure the required command to extract the file is installed.))
+    lines.first.must_equal(%(Failed to find handler for "#{NOT_ARCHIVE}". Make sure the required command to extract the file is installed.))
     # Test hosts carry unzip + zipinfo + tar (the zip half of this suite
     # needs them) and no gtar: ZipZ's duplicate unzip reason dedups away,
     # leaving the unzip probe's first (ZipArchive comes first in handler
@@ -1494,10 +1479,7 @@ describe "unarchive plugin" do
     # action-plugin gates never produce it (the module never runs there).
     dir = PluginSpecHelper.tmp_path("unarchive-relative-dest-warn")
     FileUtils.mkdir_p(dir)
-    not_archive = File.join(TMP_DIR, "not-an-archive.txt")
-    File.write(not_archive, "this is not an archive")
-
-    result = PluginSpecHelper.run("unarchive", {"src" => not_archive, "dest" => "."}, chdir: dir)
+    result = PluginSpecHelper.run("unarchive", {"src" => NOT_ARCHIVE, "dest" => "."}, chdir: dir)
 
     result["failed"].as_bool.must_equal(true)
     result["warnings"].as_a.map(&.as_s).must_equal(
@@ -1524,10 +1506,7 @@ describe "unarchive plugin" do
     # still carries it.
     dir = PluginSpecHelper.tmp_path("unarchive-relative-dest-url-fail")
     FileUtils.mkdir_p(dir)
-    closed_server = TCPServer.new("127.0.0.1", 0)
-    closed_port = closed_server.local_address.port
-    closed_server.close
-    url = "http://127.0.0.1:#{closed_port}/x.tar.gz"
+    url = refused_url
 
     result = PluginSpecHelper.run("unarchive", {"src" => url, "dest" => ".", "remote_src" => "true"}, chdir: dir)
 
@@ -1538,10 +1517,7 @@ describe "unarchive plugin" do
   end
 
   it "does not warn when dest is absolute" do
-    not_archive = File.join(TMP_DIR, "not-an-archive.txt")
-    File.write(not_archive, "this is not an archive")
-
-    result = PluginSpecHelper.run("unarchive", {"src" => not_archive, "dest" => fresh_dest("abs-dest-no-warn")})
+    result = PluginSpecHelper.run("unarchive", {"src" => NOT_ARCHIVE, "dest" => fresh_dest("abs-dest-no-warn")})
 
     result["failed"].as_bool.must_equal(true)
     result["warnings"]?.must_be_nil
@@ -1554,10 +1530,7 @@ describe "unarchive plugin" do
     # while ansible printed ".../files/packs".
     dir = PluginSpecHelper.tmp_path("unarchive-relative-dest-slash")
     FileUtils.mkdir_p(File.join(dir, "sub"))
-    not_archive = File.join(TMP_DIR, "not-an-archive.txt")
-    File.write(not_archive, "this is not an archive")
-
-    result = PluginSpecHelper.run("unarchive", {"src" => not_archive, "dest" => "sub/"}, chdir: dir)
+    result = PluginSpecHelper.run("unarchive", {"src" => NOT_ARCHIVE, "dest" => "sub/"}, chdir: dir)
 
     result["failed"].as_bool.must_equal(true)
     result["warnings"].as_a.map(&.as_s).must_equal(
