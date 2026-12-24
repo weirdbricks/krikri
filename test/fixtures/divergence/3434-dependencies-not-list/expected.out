@@ -1,0 +1,6 @@
+[ERROR]: Expected role dependencies to be a list.
+Origin: <WORK>/roles/subject/meta/main.yml:1:1
+
+1 dependencies: m_dep_ok
+  ^ column 1
+

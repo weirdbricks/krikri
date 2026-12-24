@@ -1,0 +1,5 @@
+[ERROR]: YAML parsing failed: While parsing a flow sequence did not find expected ',' or ']'.
+Origin: <WORK>/roles/rb_handlers/handlers/main.yml:5:1
+
+(source not shown: file truncated)
+
