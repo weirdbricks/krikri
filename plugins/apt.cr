@@ -140,8 +140,24 @@ module Krikri
     # cache-refresh task) hard-fails with "object of type 'dict' has no
     # attribute 'cache_updated'" the moment a registered result lacks it.
     @cache_updated = false
-    # early fail_json paths (before any cache work) carry no cache_updated key
+    # Real apt.py carries cache_updated/cache_update_time only on its
+    # cache-only exit and on install() results returned through main()
+    # (Site A/B in #3472's audit); every direct exit_json/fail_json
+    # elsewhere carries neither. Each such exit sets this flag itself -
+    # keying the backfill off the message text meant rewording a
+    # message silently changed which keys the result carried.
     @omit_cache_updated = false
+    # Per-run memo of the read-only target probes below
+    # (dpkg_installed_status in AptDebInstall, apt_candidate here):
+    # one module run asks the same name several times (present
+    # resolves it, latest re-resolves it, the deb path asks again)
+    # and each ask is a command on the target. Cleared by
+    # #forget_apt_probes after anything mutates package state or the
+    # apt cache, so a remembered answer can never outlive the state
+    # it described.
+    @dpkg_status_memo : Hash(String, {Bool, String?, String})? = nil
+    @apt_candidate_memo : Hash(String, {Bool, String?})? = nil
+    @apt_policy_memo : Hash(String, {Int32, String})? = nil
     # Real apt.py's get_updated_cache_time() epoch value - the apt lists
     # dir's mtime, read unconditionally at the top of every main() cache
     # pass and re-read after a real `apt-get update` - carried as
@@ -195,8 +211,10 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: lifecycle_error)
       end
       # an unhandled module exception (python-apt's SystemError) never reaches
-      # exit_json, so its failure carries no cache_updated key
-      result.extra["cache_updated"] = JSON.parse(@cache_updated.to_json) unless result.extra.has_key?("_ansible_error_detail") || @omit_cache_updated || result.msg.to_s.starts_with?("No package matching") || result.msg.to_s.starts_with?("No package(s) matching")
+      # exit_json, so its failure carries no cache_updated key; every other
+      # no-key exit sets @omit_cache_updated at the exit itself (see the
+      # flag's declaration)
+      result.extra["cache_updated"] = JSON.parse(@cache_updated.to_json) unless result.extra.has_key?("_ansible_error_detail") || @omit_cache_updated
       result
     end
 
@@ -232,6 +250,7 @@ module Krikri
       # shape) - see PluginResult.module_crash.
       python_apt = python_apt_import
       if crash = python_apt[:crash]
+        @omit_cache_updated = true
         return PluginResult.module_crash(crash)
       end
 
@@ -279,6 +298,7 @@ module Krikri
       mutex_group << "package" if name_or_pkg_param?
       mutex_group << "upgrade" if @params.has_key?("upgrade")
       if mutex_group.size > 1
+        @omit_cache_updated = true
         return PluginResult.new(
           changed: false,
           failed: true,
@@ -291,6 +311,7 @@ module Krikri
       # absent, build-dep, fixed, latest, present, got: <value>").
       state = @params["state"]? || "present"
       unless APT_STATES.includes?(state)
+        @omit_cache_updated = true
         return choices_error("state", APT_STATES, state)
       end
 
@@ -304,7 +325,10 @@ module Krikri
       validate_bool_params!
 
       # unsupported-params is reported only after every other spec check
-      return unsupported_rejection if unsupported_rejection
+      if unsupported_rejection
+        @omit_cache_updated = true
+        return unsupported_rejection
+      end
 
       # The refusal is module-start-wide, not cache-flag-gated: real
       # apt.py cannot even begin when the bindings are missing and it
@@ -448,6 +472,10 @@ module Krikri
              dpkg_options: auto_dpkg_options,
              lock_timeout: auto_lock_timeout,
              install_recommends: auto_recommends)
+          # The auto-install ran apt-get update + install python3-apt
+          # (or was already satisfied): either way any probe answer
+          # from before it is stale.
+          forget_apt_probes
           # Real ansible's fail_json for the failed auto-install stage
           # carries the RAW command result (msg = stderr.rstrip, no custom
           # prefix) with NO cache_updated key - the module never got to
@@ -466,6 +494,7 @@ module Krikri
       # mode too (module-level get_cache precedes every branch).
       unless Dir.exists?("/var/lib/apt/lists")
         rc, stdout, stderr = recreate_apt_cache
+        forget_apt_probes
         if rc != 0
           @omit_cache_updated = true
           return PluginResult.new(
@@ -661,6 +690,7 @@ module Krikri
       if release = @default_release.presence
         unless clean && cache_update_is_sole_operation
           if detail = apt_default_release_crash(->remote_exec(String), release, @vars)
+            @omit_cache_updated = true
             return PluginResult.module_crash(detail, key_order: ["changed", "failed", "exception", "msg"])
           end
         end
@@ -716,6 +746,9 @@ module Krikri
             if failure = settle_update_cache_failure(update_result, update_cache_retries, update_cache_retry_max_delay, lock_timeout)
               return failure
             end
+            # The update refreshed the apt lists: cached candidates
+            # from before it describe the old lists.
+            forget_apt_probes
             messages << "APT cache updated"
             @cache_updated = cache_mtime != pre_update_mtime
             @cache_update_time = cache_mtime
@@ -745,6 +778,7 @@ module Krikri
             if failure = settle_update_cache_failure(update_result, update_cache_retries, update_cache_retry_max_delay, lock_timeout)
               return failure
             end
+            forget_apt_probes
             messages << "APT cache updated"
             post_update_mtime = cache_mtime
             changed = true if cache_update_is_sole_operation && post_update_mtime != pre_update_mtime
@@ -795,6 +829,7 @@ module Krikri
         # - and its output is the registered stdout (round-99500x
         # apt_check_upgrade capture).
         run = run_upgrade_backend(upgrade, autoremove, lock_timeout)
+        forget_apt_probes
         if run[:exit_code] != 0
           # Real upgrade() failure: fail_json(msg="'%s %s' failed: %s"
           # % (apt_cmd, upgrade_command, err), stdout=out, rc=rc) - NO
@@ -851,7 +886,7 @@ module Krikri
         # backfill below was inserting cache_updated between msg and
         # changed). Suppress the backfill for the whole deb path.
         @omit_cache_updated = true
-        return handle_deb(deb_param, messages, lock_timeout)
+        return handle_deb(deb_param, lock_timeout)
       end
 
       raw_packages = name_param ? parse_apt_name_list(name_param) : [] of String
@@ -929,6 +964,7 @@ module Krikri
           # cleanup() command in its PolicyRcD context manager like every
           # other package operation - mirrored below.
           result = with_policy_rc_d { apt_with_lock_retry(cmd, lock_timeout, ->remote_exec(String)) }
+          forget_apt_probes
           if result[:exit_code] != 0
             @omit_cache_updated = true
             return PluginResult.new(
@@ -972,6 +1008,7 @@ module Krikri
           cmd = "#{apt_get_bin} -y#{cleanup_flags.empty? ? "" : " " + cleanup_flags} autoremove"
           cmd += " --simulate" if @check_mode
           result = with_policy_rc_d { apt_with_lock_retry(cmd, lock_timeout, ->remote_exec(String)) }
+          forget_apt_probes
           if result[:exit_code] != 0
             @omit_cache_updated = true
             return PluginResult.new(
@@ -1042,7 +1079,7 @@ module Krikri
       # changed: true on every single rerun.
       case state
       when "present"
-        handle_install(packages, messages, false, lock_timeout)
+        handle_install(packages, false, lock_timeout)
       when "absent"
         handle_remove(packages, lock_timeout)
       when "latest"
@@ -1065,18 +1102,19 @@ module Krikri
               msg: "unable to install additional packages when upgrading all installed packages"
             )
           else
-            handle_wildcard_latest(messages, autoremove, lock_timeout)
+            handle_wildcard_latest(autoremove, lock_timeout)
           end
         else
-          handle_latest(packages, messages, false, lock_timeout)
+          handle_latest(packages, false, lock_timeout)
         end
       when "build-dep"
-        handle_install(packages, messages, false, lock_timeout, build_dep: true)
+        handle_install(packages, false, lock_timeout, build_dep: true)
       when "fixed"
-        handle_install(packages, messages, false, lock_timeout, fixed_state: true)
+        handle_install(packages, false, lock_timeout, fixed_state: true)
       else
         # Unreachable in practice: state was already validated against
         # real apt.py's choice list at module-setup above.
+        @omit_cache_updated = true
         choices_error("state", APT_STATES, state)
       end
     end
@@ -1244,17 +1282,35 @@ module Krikri
     end
 
     private def apt_candidate(name : String) : {Bool, String?}
-      probe = remote_exec("apt-cache policy #{shell_single_quote(name)} 2>/dev/null")
-      stanza = exact_policy_stanza(probe[:stdout].to_s, name)
-      return {false, nil} if stanza.empty?
-      stanza.each do |line|
-        stripped = line.strip
-        if stripped.starts_with?("Candidate:")
-          version = stripped.lchop("Candidate:").strip
-          return {true, version.empty? || version == "(none)" ? nil : version}
+      memo = (@apt_candidate_memo ||= {} of String => {Bool, String?})
+      return memo[name] if memo.has_key?(name)
+      rc, policy_stdout = apt_policy_probe(name)
+      stanza = exact_policy_stanza(policy_stdout, name)
+      answer : {Bool, String?} = {false, nil}
+      unless stanza.empty?
+        stanza.each do |line|
+          stripped = line.strip
+          if stripped.starts_with?("Candidate:")
+            version = stripped.lchop("Candidate:").strip
+            answer = {true, version.empty? || version == "(none)" ? nil : version}
+            break
+          end
         end
       end
-      {false, nil}
+      memo[name] = answer
+    end
+
+    # apt-cache policy for one name, remembered per run: the
+    # candidate read and the version-table pin resolution ask for
+    # the same stanza (latest asks both for a wildcard-pinned
+    # spec), and the stanza cannot change between them - only a
+    # cache refresh or package mutation moves it, and those drop
+    # the memo via #forget_apt_probes.
+    private def apt_policy_probe(name : String) : {Int32, String}
+      memo = (@apt_policy_memo ||= {} of String => {Int32, String})
+      return memo[name] if memo.has_key?(name)
+      probe = remote_exec("apt-cache policy #{shell_single_quote(name)} 2>/dev/null")
+      memo[name] = {probe[:exit_code], probe[:stdout].to_s}
     end
 
     # The probe side of AptPackageName#apt_cache_unknown?: whether
@@ -1283,8 +1339,8 @@ module Krikri
     # matched first (`unifi=5.6.42*` -> `'unifi=5.6.42-10376-1'`), never
     # the raw pattern.
     private def resolve_pinned_version(name : String, version : String) : String?
-      probe = remote_exec("apt-cache policy #{shell_single_quote(name)}")
-      return nil unless probe[:exit_code] == 0
+      rc, policy_stdout = apt_policy_probe(name)
+      return nil unless rc == 0
       # Ansible matches the pin against the version table only - the
       # package header (`htop:`) and the Installed:/Candidate: lines are
       # never candidates, so a `*` pin must not resolve to the header.
@@ -1295,7 +1351,7 @@ module Krikri
       # requested name's own stanza counts - the exact-stanza rule
       # apt_candidate applies - so the regex fallback's foreign version
       # table can't resolve a pin for a name the cache doesn't carry.
-      lines = exact_policy_stanza(probe[:stdout].to_s, name)
+      lines = exact_policy_stanza(policy_stdout, name)
       start = lines.index(&.includes?("Version table:")) || return nil
       table_indent : Int32? = nil
       lines[(start + 1)..].each do |raw|
@@ -1410,7 +1466,7 @@ module Krikri
     # default_release to install() (its own kwargs fix them at their
     # defaults) while fail_on_autoremove and the allow_* flags still
     # travel through.
-    private def handle_install(packages : Array(String), messages : Array(String), changed : Bool, lock_timeout : Int32, build_dep : Bool = false, fixed_state : Bool = false, deb_deps : Bool = false) : PluginResult
+    private def handle_install(packages : Array(String), changed : Bool, lock_timeout : Int32, build_dep : Bool = false, fixed_state : Bool = false, deb_deps : Bool = false) : PluginResult
       # Real apt.py's main() drops a bare `*` from the name list for
       # every state but latest's own upgrade-all path, where "*" is its
       # "upgrade everything" spelling rather than a package pattern - so
@@ -1434,11 +1490,7 @@ module Krikri
       # state present AND latest; state absent with an empty name is
       # just "ok" there, so handle_remove deliberately has no guard).
       if packages.any?(&.empty?)
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "No package matching '' is available"
-        )
+        return no_package_result("")
       end
 
       to_install = [] of String
@@ -1492,11 +1544,7 @@ module Krikri
             # #3107). The skip below used to run first, sending that spec
             # to apt-get instead of failing the way real does.
             if apt_cache_lookup(base_name, installed_probe)[0]
-              return PluginResult.new(
-                changed: false,
-                failed: true,
-                msg: no_package_msg(base_name)
-              )
+              return no_package_result(base_name)
             end
           end
           next if satisfied
@@ -1514,11 +1562,7 @@ module Krikri
               # latest), and only a known name reaches
               # version_installable's own wording.
               if apt_cache_lookup(base_name, installed_probe)[0]
-                return PluginResult.new(
-                  changed: false,
-                  failed: true,
-                  msg: no_package_msg(base_name)
-                )
+                return no_package_result(base_name)
               end
               # Ansible's failure travels through install()'s retvals into
               # fail_json - main() appends the cache keys BEFORE the
@@ -1546,11 +1590,7 @@ module Krikri
             # probe alone decides here.
             unknown, candidate = apt_cache_lookup(base_name, installed_probe)
             if unknown
-              return PluginResult.new(
-                changed: false,
-                failed: true,
-                msg: no_package_msg(base_name)
-              )
+              return no_package_result(base_name)
             end
             candidates[base_name] = candidate
           end
@@ -1634,6 +1674,11 @@ module Krikri
                          else
                            with_policy_rc_d { apt_install_with_implicit_cache_retry(exec_cmd, lock_timeout, ->remote_exec(String)) }
                          end
+        # The apt-get run mutated (or, in check mode, was only
+        # simulated - forgetting then is harmless: no probe is
+        # re-asked afterwards on this path, and the next run starts
+        # with a fresh memo either way).
+        forget_apt_probes
         install_stdout = install_result[:stdout]
         install_stderr = install_result[:stderr]
         if install_result[:exit_code] == 0
@@ -1850,6 +1895,7 @@ module Krikri
       ]
       remove_cmd = "#{apt_get_bin} -q -y #{flags.join(" ")} remove #{pkg_list}"
       remove_result = with_policy_rc_d { apt_with_lock_retry("#{apt_environment_prefix} #{remove_cmd}", lock_timeout, ->remote_exec(String)) }
+      forget_apt_probes
       if remove_result[:exit_code] != 0
         # Real remove() failure: fail_json(msg="'apt-get remove %s'
         # failed: %s" % (packages, err), stdout=out, stderr=err, rc=rc)
@@ -1898,10 +1944,11 @@ module Krikri
     # outright with "you have held broken packages" where Ansible
     # reports a clean upgrade. Found via MonolithProjects.system_update's
     # own "Update Debian/Ubuntu system" task (round 601048).
-    private def handle_wildcard_latest(messages : Array(String), autoremove : Bool, lock_timeout : Int32) : PluginResult
+    private def handle_wildcard_latest(autoremove : Bool, lock_timeout : Int32) : PluginResult
       # apt.py's main() calls upgrade(module, 'yes', ...) here - the SAME
       # dispatch run_upgrade_backend implements, aptitude included.
       run = run_upgrade_backend("yes", autoremove, lock_timeout)
+      forget_apt_probes
       if run[:exit_code] != 0
         @omit_cache_updated = true
         failure = PluginResult.new(
@@ -1917,7 +1964,6 @@ module Krikri
       end
 
       zero_effect = run[:zero_effect]
-      messages << run[:stdout]
       # Real apt.py's upgrade(): exit_json(changed=True, msg=out,
       # stdout=out, stderr=err, diff=diff) or its no-effect exit without
       # diff (round-99500x captures).
@@ -1969,11 +2015,7 @@ module Krikri
           # resolves cache[name] before it ever looks at the version
           # (live-verified with `name: xcowsa.=1.6-1+b1` and with issue
           # #2326's `python=2.7.5-5ubuntu3`, state latest).
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: no_package_msg(base_name)
-          )
+          return no_package_result(base_name)
         end
         if pinned_version
           # apt.py's package_status() fnmatches the installed version
@@ -2036,7 +2078,7 @@ module Krikri
     end
 
     # Handle upgrading packages to latest
-    private def handle_latest(packages : Array(String), messages : Array(String), changed : Bool, lock_timeout : Int32) : PluginResult
+    private def handle_latest(packages : Array(String), changed : Bool, lock_timeout : Int32) : PluginResult
       # state: latest flows through real install() too, so a wildcard
       # name is expanded into the cache's matches before any resolution.
       expanded = expand_package_globs(packages)
@@ -2048,11 +2090,7 @@ module Krikri
       # handle_install's guard) - only handle_remove's absent path
       # tolerates one.
       if packages.any?(&.empty?)
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "No package matching '' is available"
-        )
+        return no_package_result("")
       end
 
       # Every requested spec, for apt.py's trailing mark_installed (see
@@ -2129,11 +2167,7 @@ module Krikri
             # `python=2.*`, live-verified against 2.21.6 for state
             # present and latest alike.
             if apt_cache_lookup(base_name, installed)[0]
-              return PluginResult.new(
-                changed: false,
-                failed: true,
-                msg: no_package_msg(base_name)
-              )
+              return no_package_result(base_name)
             end
             return PluginResult.new(
               changed: false,
@@ -2229,6 +2263,7 @@ module Krikri
         check_result = with_policy_rc_d do
           apt_with_lock_retry("#{apt_environment_prefix} #{latest_cmd}", lock_timeout, ->remote_exec(String))
         end
+        forget_apt_probes
         if check_result[:exit_code] != 0
           return PluginResult.new(
             changed: changed,
@@ -2261,6 +2296,7 @@ module Krikri
         # install succeeds (issue #2234, drwahl.roundcube round
         # 29937152; the check-mode branch above already had it).
         upgrade_result = with_policy_rc_d { apt_install_with_implicit_cache_retry("#{apt_environment_prefix} #{latest_cmd}", lock_timeout, ->remote_exec(String)) }
+        forget_apt_probes
 
         # apt-get exits 100 when a package can't be located at all
         # ("E: Unable to locate package sensu" - e.g. a repo that carries
@@ -2579,6 +2615,7 @@ module Krikri
             msg: "Failed to lock apt for exclusive operation: #{apt_lock_failed_detail(update_result[:stderr], lock_timeout)}"
           )
         end
+        @omit_cache_updated = true
         return PluginResult.new(
           changed: false,
           failed: true,

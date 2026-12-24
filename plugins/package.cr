@@ -82,6 +82,13 @@ module Krikri
     # get_best_parsable_locale, then reused by every apt command below.
     @apt_env_prefix : String? = nil
     @apt_mark_bin : String? = nil
+    # Per-run probe memos for the shared AptDebInstall helpers
+    # (apt.cr declares the same pair on AptPlugin; PackagePlugin
+    # never fills the candidate memo - no apt_candidate probe of
+    # its own - but the shared forget helper assigns it).
+    @dpkg_status_memo : Hash(String, {Bool, String?, String})? = nil
+    @apt_candidate_memo : Hash(String, {Bool, String?})? = nil
+    @apt_policy_memo : Hash(String, {Int32, String})? = nil
 
     private def apt_environment_prefix : String
       @apt_env_prefix ||= apt_env_prefix { |cmd| remote_exec(cmd) }
@@ -243,7 +250,7 @@ module Krikri
           if (@params["state"]? || "present") != "present"
             return PluginResult.new(changed: false, failed: true, msg: "deb only supports state=present")
           end
-          return handle_deb(deb_param, [] of String, @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT)
+          return handle_deb(deb_param, @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT)
         end
         # Ansible's dnf module fill_sack()s every enabled repo before it
         # resolves anything, so even a nameless `package:` on a dnf
@@ -2166,7 +2173,7 @@ module Krikri
     # the lock/implicit-cache retry, changed only when apt's own summary
     # says something was installed. apt.cr keeps its own full-fidelity
     # handle_install; only this shape is needed here.
-    private def handle_install(packages : Array(String), _messages : Array(String), _changed : Bool, lock_timeout : Int32, build_dep : Bool = false, fixed_state : Bool = false, deb_deps : Bool = false) : PluginResult
+    private def handle_install(packages : Array(String), _changed : Bool, lock_timeout : Int32, build_dep : Bool = false, fixed_state : Bool = false, deb_deps : Bool = false) : PluginResult
       pkg_list = packages.map { |pkg| Process.quote(pkg) }.join(" ")
       # Ansible's apt module runs apt-get under its module-wide
       # run_command_environ_update (locale chosen by
@@ -2666,9 +2673,8 @@ module Krikri
         if state != "present"
           return PluginResult.new(changed: false, failed: true, msg: "deb only supports state=present")
         end
-        messages = [] of String
         lock_timeout = @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT
-        return handle_deb(deb_param, messages, lock_timeout)
+        return handle_deb(deb_param, lock_timeout)
       end
 
       # apt.py's main() runs the cache refresh BEFORE install() whenever

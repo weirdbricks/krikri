@@ -30,11 +30,7 @@ module Krikri
         end
         matches = apt_cache_names_matching(base_name)
         if matches.empty?
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: no_package_msg(base_name)
-          )
+          return no_package_result(base_name)
         end
         # Real's fnmatch.filter collects bare names out of the cache and
         # extends the spec list with those - a `=version` pin on the

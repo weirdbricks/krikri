@@ -17,6 +17,21 @@ module Krikri
     # passes through unchanged (a literal `name: "['a', 'b']"` string
     # comma-splits into `['a'` - brackets make it a glob) gets the exact
     # message real prints.
+    # package_status()'s cache-miss failure (and the fnmatch
+    # no-match failure in AptPackageGlob): a direct fail_json in
+    # real apt.py, so it carries neither cache key - the omit flag
+    # is set here, at the one place every such exit goes through,
+    # instead of keying off the message text in AptPlugin#execute.
+    # Lives here because AptPackageGlob is shared with package.cr.
+    private def no_package_result(name : String) : PluginResult
+      @omit_cache_updated = true
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: no_package_msg(name)
+      )
+    end
+
     private def no_package_msg(name : String) : String
       if name.matches?(/[*?\[\]!]/)
         "No package(s) matching '#{name}' available"

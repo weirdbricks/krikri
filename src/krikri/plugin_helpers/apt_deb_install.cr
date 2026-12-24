@@ -10,6 +10,21 @@ module Krikri
   # Requires the including plugin to provide BasePlugin's
   # remote_exec/params/check_mode surface.
   module AptDebInstall
+    # Drop every remembered probe answer. Called after each host
+    # mutation that can change what dpkg-query / apt-cache policy
+    # would answer: an apt-get update (cache lists move), an
+    # install/remove/upgrade/autoremove/autoclean run, a dpkg -i,
+    # and the python3-apt auto-install's update+install pair.
+    # apt-mark manual/auto is deliberately NOT here: it rewrites
+    # only dpkg's extended_states flags, which neither probe reads.
+    # Lives here (not in plugins/apt.cr) because this module is
+    # shared with package.cr, whose deb: path runs the same dpkg -i.
+    private def forget_apt_probes : Nil
+      @dpkg_status_memo = nil
+      @apt_candidate_memo = nil
+      @apt_policy_memo = nil
+    end
+
     # One `dpkg-query` round trip for the WHOLE package list instead of
     # one `dpkg -l <pkg>` per package (N+1 remote commands on every
     # multi-package apt task). Returns installed-ness, the installed
@@ -23,7 +38,25 @@ module Krikri
       statuses = Hash(String, {Bool, String?, String}).new
       return statuses if packages.empty?
 
-      name_list = packages.map { |pkg| shell_single_quote(split_name_version(pkg)[0]) }.join(" ")
+      # One run asks for the same names repeatedly (state=latest
+      # alone probes them up to three times); answer from the
+      # per-run memo (declared in plugins/apt.cr) for every name a
+      # previous probe already settled, and only round-trip for the
+      # rest. The memo is dropped by AptPlugin#forget_apt_probes
+      # after any state-changing command, so a hit is always as
+      # fresh as the state the probe last read.
+      memo = (@dpkg_status_memo ||= {} of String => {Bool, String?, String})
+      # Keyed on the names as asked for, arch spelling included:
+      # `libc6` and `libc6:i386` resolve to different dpkg records,
+      # so a bare-name hit must never answer an arch-qualified ask.
+      asked = packages.map { |pkg| split_name_version(pkg)[0] }.uniq!
+      missing = asked.reject { |name| memo.has_key?(name) }
+      asked.each do |name|
+        statuses[name] = memo[name] if memo.has_key?(name)
+      end
+      return statuses if missing.empty?
+
+      name_list = missing.map { |pkg| shell_single_quote(pkg) }.join(" ")
       # `${binary:Package}`, not `${Package}`: only the arch-qualified
       # spelling tells `libc6:i386` apart from `libc6:amd64`, and that is
       # the key real apt.py's python-apt lookup resolves a requested
@@ -47,6 +80,18 @@ module Krikri
         statuses[name] = status unless statuses.has_key?(name)
         statuses[bare] = status unless statuses.has_key?(bare)
       end
+      # Remember every asked name this probe settled - including
+      # the ones dpkg has no line for (a recorded miss is what keeps
+      # state=latest's repeat asks off the target). Keyed exactly as
+      # asked: a bare ask also settles the bare key dpkg answered
+      # under, an arch-qualified ask only its own spelling.
+      asked.each do |name|
+        if found = statuses[name]?
+          memo[name] = found
+        else
+          memo[name] = {false, nil, ""}
+        end
+      end
       statuses
     end
 
@@ -55,7 +100,7 @@ module Krikri
     # read the package's own name+version out of the .deb's control
     # metadata via `dpkg-deb -f`, and skip the install if that exact
     # name/version is already installed.
-    private def handle_deb(deb_source : String, messages : Array(String), lock_timeout : Int32) : PluginResult
+    private def handle_deb(deb_source : String, lock_timeout : Int32) : PluginResult
       path = deb_source
       downloaded_tmp : String? = nil
 
@@ -74,8 +119,9 @@ module Krikri
         end
       end
 
+      @omit_cache_updated = true
       begin
-        install_deb_files(path, lock_timeout, messages)
+        install_deb_files(path, lock_timeout)
       ensure
         File.delete(downloaded_tmp) if downloaded_tmp
       end
@@ -132,7 +178,7 @@ module Krikri
     # list is validated/checked first, all missing deps and recommends
     # are collected into one apt install() call, and then one dpkg -i
     # runs over the remaining debs.
-    private def install_deb_files(debs : String, lock_timeout : Int32, messages : Array(String)) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+    private def install_deb_files(debs : String, lock_timeout : Int32) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       changed = false
       deps_to_install = [] of String
       pkgs_to_install = [] of String
@@ -220,7 +266,7 @@ module Krikri
       deps_had_retvals = false
       deps_diff_value : JSON::Any? = nil
       unless deps_to_install.empty?
-        deps_result = handle_install(deps_to_install, messages, changed, lock_timeout, deb_deps: true)
+        deps_result = handle_install(deps_to_install, changed, lock_timeout, deb_deps: true)
         if deps_result.failed?
           return deb_deps_failure(deps_result)
         end
@@ -260,6 +306,7 @@ module Krikri
 
       exec_cmd = "#{apt_environment_prefix} dpkg #{dpkg_flags} -i #{pkgs_to_install.map { |pkg| shell_single_quote(pkg) }.join(" ")}"
       deb_result = with_policy_rc_d { remote_exec(exec_cmd) }
+      forget_apt_probes
       if deb_result[:exit_code] == 0
         if deps_had_retvals
           merged_diff = if prepared = deps_diff_prepared
@@ -855,16 +902,45 @@ module Krikri
     private def apt_candidates_batch(names : Array(String)) : Hash(String, {Bool, String?})
       result = {} of String => {Bool, String?}
       return result if names.empty?
-      probes = apt_cache_probe_cmds("==KRIKRI-POLICY==", names, "apt-cache policy")
+      memo = (@apt_candidate_memo ||= {} of String => {Bool, String?})
+      policy_memo_pre = (@apt_policy_memo ||= {} of String => {Int32, String})
+      uniq_names = names.uniq
+      missing = uniq_names.reject { |name| memo.has_key?(name) || policy_memo_pre.has_key?(name) }
+      uniq_names.each do |name|
+        result[name] = memo[name] if memo.has_key?(name)
+      end
+      uniq_names.each do |name|
+        next if result.has_key?(name)
+        cached = policy_memo_pre[name]?
+        next unless cached
+        answer : {Bool, String?} = {false, nil}
+        cached[1].each_line do |line|
+          if line == "#{name}:"
+            answer = {true, nil}
+          elsif answer[0] && line.strip.starts_with?("Candidate:")
+            version = line.strip.lchop("Candidate:").strip
+            answer = {true, version.empty? || version == "(none)" ? nil : version}
+            break
+          end
+        end
+        memo[name] = answer
+        result[name] = answer
+      end
+      return result if missing.empty?
+      probes = apt_cache_probe_cmds("==KRIKRI-POLICY==", missing, "apt-cache policy")
       probe = remote_exec(probes)
+      policy_memo = (@apt_policy_memo ||= {} of String => {Int32, String})
       current : String? = nil
+      stanza_lines = {} of String => Array(String)
       exact = false
       probe[:stdout].each_line do |line|
         if line.starts_with?("==KRIKRI-POLICY== ")
           current = line.lchop("==KRIKRI-POLICY== ").strip
           result[current] = {false, nil}
+          stanza_lines[current] = [] of String
           exact = false
         elsif cur = current
+          (stanza_lines[cur] ||= [] of String) << line
           if header = apt_policy_stanza_header(line)
             exact = apt_policy_stanza_matches?(header, cur)
           elsif exact && line.strip.starts_with?("Candidate:")
@@ -872,6 +948,10 @@ module Krikri
             result[cur] = {true, version.empty? || version == "(none)" ? nil : version}
           end
         end
+      end
+      missing.each do |name|
+        memo[name] = result[name]? || {false, nil}
+        policy_memo[name] = {probe[:exit_code], "#{name}:\n#{(stanza_lines[name]? || [] of String).join("\n")}"}
       end
       result
     end
