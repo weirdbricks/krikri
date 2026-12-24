@@ -1,0 +1,37 @@
+---
+# Issue #3489: timeout: 0 disables the deadline in real ansible
+# (alarm_timeout: `if not timeout: yield`), a negative fails validation,
+# a templated value resolves like a literal, and a positive budget that
+# a task outlives fails "Timed out after N second(s)."
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Zero timeout does not expire a slow task
+      ansible.builtin.command: sleep 1
+      timeout: 0
+      changed_when: false
+
+    - name: Templated zero also disables
+      ansible.builtin.command: sleep 1
+      timeout: "{{ 0 }}"
+      changed_when: false
+
+    - name: Templated positive that does not expire
+      ansible.builtin.command: echo hi
+      timeout: "{{ 30 }}"
+      changed_when: false
+
+    - name: Negative timeout is invalid
+      ansible.builtin.command: echo hi
+      timeout: -1
+      ignore_errors: true
+
+    - name: Positive timeout that expires
+      ansible.builtin.command: sleep 5
+      timeout: 1
+      ignore_errors: true
+
+    - name: No timeout
+      ansible.builtin.command: echo hi
+      changed_when: false
