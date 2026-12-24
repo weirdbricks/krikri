@@ -1,0 +1,9 @@
+# Issue #3310: strict-conditional origin lineage for a ternary must
+# walk the CHOSEN else arm, not the test expression.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Ternary else-arm env lookup keeps its origin
+      ansible.builtin.debug:
+        msg: "ran"
+      changed_when: "false if false else lookup('env', 'I3310_DIVERGENCE_PROBE')"

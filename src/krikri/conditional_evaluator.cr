@@ -80,15 +80,9 @@ module Krikri
     # Precompiled regular expressions for condition parsing.
     # Eliminates runtime regex compilation in hot `when:` and test paths.
     # `version_compare` is Ansible's older alias for the `version`
-    # test and is still accepted by ansible-core 2.19 (verified live,
-    # round173). Missing it here was benign while conditionals were
-    # lenient - the expression fell through to the generic comparison
-    # splitter, which mistook the `>=` INSIDE the quoted operator
-    # argument for a real comparison operator and quietly evaluated
-    # false. Once 0.9.548 made a bare undefined reference RAISE, that
-    # same misparse started hard-failing the task ("'')' is undefined")
-    # for the extremely common `x is version_compare(min, '>=')`
-    # version-gate idiom.
+    # test; accept it here so the quoted operator argument (`'>='`) is
+    # not mistaken for a top-level comparison operator (misparse
+    # hard-failed the common `x is version_compare(min, '>=')` idiom).
     REGEX_VERSION_TEST      = /\A(.+?)\s+is\s+(version|version_compare)\(/
     REGEX_MATCH_SEARCH_TEST = /^(.+?)\s+is\s+(not\s+)?(match|search)\((.+)\)\s*$/
     REGEX_SUBSET_TEST       = /^(.+?)\s+is\s+(not\s+)?(issubset|issuperset|subset|superset|contains)\((.+)\)\s*$/
@@ -101,7 +95,6 @@ module Krikri
     # error wording (both quote styles accept either arg spelling; the
     # arg group is picked by which capture matched).
     REGEX_ENV_LOOKUP_ORIGIN = /\Alookup\s*\(\s*['"]env['"]\s*,\s*'([^']*)'\s*\)\z|\Alookup\s*\(\s*['"]env['"]\s*,\s*"([^"]*)"\s*\)\z/
-    REGEX_DIGITS            = /\d+/
 
     # Process-wide compiled regex cache for dynamic `is match(...)` / `is search(...)` patterns.
     @@compiled_regex_cache = Hash(String, Regex).new
@@ -272,14 +265,10 @@ module Krikri
     # UndefinedVariableError's own comment in variable_substitutor.cr for
     # the identical reasoning applied there first).
     #
-    # Found live via round172's buluma.git_tag (Rocky 9.6): `when:
-    # git_remote != '' and git_remote != None` with `git_remote` genuinely
-    # undefined (no default, never set). Ansible raises ("'git_remote'
-    # is undefined") and fails the task (failed=1); this evaluator's
-    # lenient `nil != ''`/`nil != None` comparisons both resolved truthy
-    # instead, evaluating the whole `when:` as satisfied - the exact
-    # "changes final task-pass/fail state" trigger KNOWN_MISSING.md called
-    # for revisiting this with. `raise_undefined` is a separate flag from
+    # (`when: git_remote != '' and git_remote != None` with `git_remote`
+    # genuinely undefined must raise "'git_remote' is undefined", not
+    # satisfy the condition via lenient nil comparisons.) `raise_undefined`
+    # is a separate flag from
     # `strict` above (which checks the FINAL result's own type, for
     # changed_when:/failed_when: - unrelated to whether an intermediate
     # operand was undefined) - the two are independent because
@@ -574,11 +563,7 @@ module Krikri
     # ternary arm never warns there (issue #2972).
     def self.reaches_embedded_template_constant?(conditional : String, vars : Hash(String, JSON::Any)) : Bool
       condition = normalize_condition_whitespace(conditional).strip
-      loop do
-        unwrapped = unwrap_outer_parens(condition)
-        break if unwrapped == condition
-        condition = unwrapped
-      end
+      condition = unwrap_all_outer_parens(condition)
       return false if condition.empty?
 
       if condition.includes?(" if ") && condition.includes?(" else ")
@@ -1268,11 +1253,7 @@ module Krikri
       # false was read as true instead of false. Found via
       # bodsch.dnsmasq's own `ensure dnsmasq.service.d is present` block,
       # whose 4-item `when:` list's last item is exactly this shape.
-      loop do
-        unwrapped = unwrap_outer_parens(condition)
-        break if unwrapped == condition
-        condition = unwrapped
-      end
+      condition = unwrap_all_outer_parens(condition)
 
       # A condition that is ENTIRELY one quoted string literal is a Jinja
       # CONSTANT (truthy iff its interior is non-empty), not an expression
@@ -1355,7 +1336,7 @@ module Krikri
       # The scan is quote-aware (a `|` inside a string literal - a
       # match() regex, a replace() argument - is not a filter) and
       # checks each extracted name against BOTH engines that can
-      # actually resolve one (FilterEngine's dispatch and Crinja's own
+      # actually resolve one (FilterEngine's dispatch and the krikri-jinja engine's
       # filter library), raising the same UnknownFilterError a reached
       # clause already raises - so the only behavior change is for
       # names that would fail the task anyway the moment they were
@@ -1383,7 +1364,7 @@ module Krikri
       # elsewhere - a completely different failure shape and point. The
       # scan reuses the quote-aware byte walk (a ` is ` inside a string
       # literal is not a test) and checks each name against the ONE set
-      # of tests the evaluators can actually resolve - Crinja's own test
+      # of tests the evaluators can actually resolve - the krikri-jinja engine's test
       # library, which every special-cased `is` test here either registers
       # into or mirrors, plus a role-local (or playbook-adjacent)
       # `test_plugins/*.py` test, which Ansible loads on the controller
@@ -1584,7 +1565,7 @@ module Krikri
       # would otherwise fire first, splitting the *entire* "X is
       # version('5.3', '>=')" string on that substring as if it were a
       # top-level comparison - a nonsensical parse. Previously entirely
-      # unimplemented here (only Crinja, the separate evaluator backing
+      # unimplemented here (only the krikri-jinja engine, the separate evaluator backing
       # real template files, had a `version` test) - every one of those
       # three when: conditions evaluated false via the generic fallback,
       # so the version-appropriate host key list was never set, leaving
@@ -1705,9 +1686,8 @@ module Krikri
       # evaluate_in's own quote-aware split then finds no depth-0
       # operator at all, returns false for "too few parts", and the
       # condition silently evaluated false (the task skipped) where
-      # ansible-core 2.19.11 evaluates the `is string` test on the
-      # parenthesized or-result and RUNS the task (live-verified,
-      # synthetic_batch_bench.yml's edge-case section, 0.9.1267). When
+      # ansible-core evaluates the `is string` test on the
+      # parenthesized or-result and RUNS the task. When
       # no real operator exists, fall through to the is-test/defined
       # handlers below instead.
       if condition.includes?(" not in ") &&
@@ -1825,17 +1805,10 @@ module Krikri
       # "succeeded"/"success"/"successful" are the same test -
       # Ansible's own TestModule.tests maps all three (plus "failure",
       # "change", "skip" short aliases) to the same underlying checks.
-      # "successful" specifically was missing here even though it's the
-      # exact spelling `until: result is successful` uses (found via
-      # mrlesmithjr.motd's "debian | Installing Pre-Reqs" apt task,
-      # round180): falling through with no matching test_name left the
-      # `until:` retry loop's own `ConditionalEvaluator.evaluate` call
-      # never seeing a recognized test, so it looped the full default 3
-      # retries regardless of the first attempt's real success - the
-      # package install genuinely succeeded (changed: true) on attempt
-      # 1, but retries 2/3 re-ran the now-idempotent apt task and their
-      # `changed: false` "already installed" result was what actually
-      # got registered/reported, silently losing the real changed status.
+      # "successful" specifically is the exact spelling `until:
+      # result is successful` uses; with no matching test_name the
+      # retry loop never saw a recognized test and exhausted its
+      # retries regardless of the first attempt's success.
       # Ordered so a longer name is checked before any other name that's
       # merely its own prefix ("successful"/"success", "changed"/"change",
       # "skipped"/"skip") - same `includes?`+`gsub` substring-prefix trap
@@ -2143,7 +2116,7 @@ module Krikri
       # robertdebock.nomad's own `nomad_server_bootstrap_expect is not
       # divisibleby 2` assert (verifying an odd bootstrap_expect count).
       # Delegates the whole condition to krikri-jinja for its built-in
-      # tests, while retaining the Crinja fallback for Ansible-specific
+      # tests, while retaining the krikri-jinja engine fallback for Ansible-specific
       # tests that are not part of the new engine's built-in test library.
       if (match = condition.match(/\bis\s+(?:not\s+)?(\w+)/)) &&
          KrikriJinja::BUILTIN_TESTS.has_key?(match[1])
@@ -2176,7 +2149,7 @@ module Krikri
       # codebase's own "undefined" sentinel and fail the role's very
       # first real task ("Unable to locate package undefined").
       #
-      # Delegated to Crinja via an explicit boolean ternary - not just
+      # Delegated to the krikri-jinja engine via an explicit boolean ternary - not just
       # rendering the raw expression, since a Jinja list/dict/string/int
       # result needs real Python truthiness applied to it, not just
       # non-empty-string-ness - rather than reimplementing every lookup
@@ -2220,6 +2193,16 @@ module Krikri
       truthy
     end
 
+    # Strip ALL enclosing paren layers (#unwrap_outer_parens strips one).
+    private def self.unwrap_all_outer_parens(expr : String) : String
+      loop do
+        unwrapped = unwrap_outer_parens(expr)
+        break if unwrapped == expr
+        expr = unwrapped
+      end
+      expr
+    end
+
     # If *expr* is entirely wrapped in one matching pair of outer parens
     # (`(a and b)` or `(x == 1)`), return the inner expression with the
     # parens removed; otherwise return it unchanged. Quotes and inner
@@ -2259,9 +2242,6 @@ module Krikri
       expr[1..-2].strip
     end
 
-    # Whether splitting actually broke the condition down. A single part
-    # equal to the original means no real split happened, so recursing on
-    # it would not terminate.
     # Evaluates an `or`/`and`-split condition the way real Python/Jinja2
     # actually does: `or` returns the first TRUTHY operand's own value
     # (or the LAST operand if every one is falsy); `and` returns the
@@ -2342,11 +2322,7 @@ module Krikri
     # with a quote but is an expression, not one literal.
     private def self.quoted_string_literal(expr : String) : String?
       s = expr.strip
-      loop do
-        unwrapped = unwrap_outer_parens(s)
-        break if unwrapped == s
-        s = unwrapped
-      end
+      s = unwrap_all_outer_parens(s)
       return nil if s.size < 2
 
       quote = s[0]
@@ -2460,11 +2436,7 @@ module Krikri
     # boolean verdict itself.
     private def self.strict_boolean_lineage_origin(expr : String, vars : Hash(String, JSON::Any), raise_undefined : Bool) : String?
       condition = expr
-      loop do
-        unwrapped = unwrap_outer_parens(condition)
-        break if unwrapped == condition
-        condition = unwrapped
-      end
+      condition = unwrap_all_outer_parens(condition)
       if m = condition.match(REGEX_ENV_LOOKUP_ORIGIN)
         arg = m[1]? || m[2]?
         return nil unless arg
@@ -2480,7 +2452,7 @@ module Krikri
           if else_parts.size == 2
             branch = evaluate(else_parts[0], vars, false, raise_undefined) rescue nil
             return nil if branch.nil?
-            chosen = branch ? if_parts[0] : else_parts[0]
+            chosen = branch ? if_parts[0] : else_parts[1]
             return strict_boolean_lineage_origin(chosen, vars, raise_undefined)
           end
         end
@@ -2531,18 +2503,13 @@ module Krikri
       nil
     end
 
+    # Whether splitting actually broke *condition* down. A single part
+    # equal to the original means no real split happened, so recursing on
+    # it would not terminate.
     private def self.split_progressed?(parts : Array(String), condition : String) : Bool
       parts.size > 1 || (parts.size == 1 && parts[0].strip != condition.strip)
     end
 
-    # Split condition by operator, respecting parentheses and quotes
-    # *condition[i..-1].starts_with?(operator)* allocated a full
-    # substring of the remaining condition on every character, and
-    # *current += char* reallocated the accumulator on every character -
-    # together an O(n^2) scan. Bounded per-char operator comparison (no
-    # allocation) plus a String::Builder accumulator, matching the shape
-    # FilterEngine.split_chain already uses for the same kind of
-    # depth/quote-aware scan.
     # True when the quote character at *index* is escaped by the
     # backslash run immediately before it. A single `text[i-1] != '\\'`
     # check is wrong for a DOUBLED backslash: in the Jinja string
@@ -2659,6 +2626,9 @@ module Krikri
       value.nil? ? false : python_truthy?(value)
     end
 
+    # Split *condition* by *operator* at bracket depth 0 outside quotes.
+    # Bounded per-char operator comparison (no substring allocation) plus
+    # a String::Builder accumulator, matching FilterEngine.split_chain.
     private def self.split_by_operator(condition : String, operator : String) : Array(String)
       parts = [] of String
       current = String::Builder.new
@@ -2873,12 +2843,12 @@ module Krikri
 
       left_json = dict_operand_json(left_expr, vars, raise_undefined)
       right_json = dict_operand_json(right_expr, vars, raise_undefined)
-      return crinja_dict_compare(left_expr, right_expr, operator, vars) if left_json.nil? || right_json.nil?
+      return engine_dict_compare(left_expr, right_expr, operator, vars) if left_json.nil? || right_json.nil?
 
       begin
         equal = JSON.parse(left_json) == JSON.parse(right_json)
       rescue JSON::ParseException
-        return crinja_dict_compare(left_expr, right_expr, operator, vars)
+        return engine_dict_compare(left_expr, right_expr, operator, vars)
       end
       operator == "==" ? equal : !equal
     end
@@ -2892,9 +2862,8 @@ module Krikri
     # lookup then wrongly raises "'{...}' is undefined" (real bug found
     # live via modules_data.yml's shapers assert). Jinja evaluates
     # `X == Y` in a single pass with full dict/filter semantics. Use
-    # krikri-jinja directly for expressions it supports, while retaining
-    # Crinja for Ansible-specific features.
-    private def self.crinja_dict_compare(left_expr : String, right_expr : String, operator : String, vars : Hash(String, JSON::Any)) : Bool
+    # krikri-jinja for expressions it supports.
+    private def self.engine_dict_compare(left_expr : String, right_expr : String, operator : String, vars : Hash(String, JSON::Any)) : Bool
       expression = "#{left_expr} #{operator} #{right_expr}"
       if !expression.includes?("|") && !expression.includes?("hostvars") &&
          !expression.includes?("lookup(") && !expression.includes?("query(") && !expression.match(/\bis\s+/)
@@ -2914,11 +2883,7 @@ module Krikri
     # on anything it can't handle.
     private def self.dict_shaped?(expr : String) : Bool
       e = expr.strip
-      loop do
-        unwrapped = unwrap_outer_parens(e)
-        break if unwrapped == e
-        e = unwrapped
-      end
+      e = unwrap_all_outer_parens(e)
       e.size >= 2 && e.starts_with?('{') && e.ends_with?('}')
     end
 
@@ -2929,11 +2894,7 @@ module Krikri
     # operand isn't dict-shaped or its rendering doesn't parse as JSON.
     private def self.dict_operand_json(expr : String, vars : Hash(String, JSON::Any), raise_undefined : Bool) : String?
       e = expr.strip
-      loop do
-        unwrapped = unwrap_outer_parens(e)
-        break if unwrapped == e
-        e = unwrapped
-      end
+      e = unwrap_all_outer_parens(e)
       if e.starts_with?('{') && e.ends_with?('}')
         return jinja_dict_to_json(e)
       end
@@ -2960,21 +2921,13 @@ module Krikri
 
     private def self.list_shaped?(expr : String) : Bool
       e = expr.strip
-      loop do
-        unwrapped = unwrap_outer_parens(e)
-        break if unwrapped == e
-        e = unwrapped
-      end
+      e = unwrap_all_outer_parens(e)
       e.size >= 2 && e.starts_with?('[') && e.ends_with?(']')
     end
 
     private def self.structured_list_operand(expr : String, vars : Hash(String, JSON::Any)) : Array(JSON::Any)?
       e = expr.strip
-      loop do
-        unwrapped = unwrap_outer_parens(e)
-        break if unwrapped == e
-        e = unwrapped
-      end
+      e = unwrap_all_outer_parens(e)
       return nil if e.includes?("lookup(") || e.includes?("query(")
 
       typed = begin
@@ -2998,9 +2951,8 @@ module Krikri
     # Parses a Jinja dict literal (`{'a': 1, 'b': [1, 2], 'c': {'d': null}}`)
     # into canonical JSON text. Handles single- or double-quoted keys and
     # string values (with Jinja escape decoding), bare identifiers as
-    # keys (real Python/Jinja allows `{a: 1}` when `a` is... actually
-    # Jinja requires the key to be a valid NAME - handled as a bare
-    # string), numbers, true/false/none/null, and nested dicts/lists.
+    # keys (a bare-identifier key is handled as a bare string), numbers,
+    # true/false/none/null, and nested dicts/lists.
     # Returns nil for anything unparseable (the caller then falls back to
     # the generic comparison path rather than inventing a result).
     private def self.jinja_dict_to_json(expr : String) : String?
@@ -3305,12 +3257,12 @@ module Krikri
 
       # A variable whose own stored value is `{{ }}` text bottoming out
       # at a name set nowhere is undefined, not defined - the same
-      # distinction `JinjaRenderer.convert_var` draws for the Crinja
+      # distinction `JinjaRenderer.convert_var` draws for the krikri-jinja engine
       # side (see its comment for the full case). This evaluator is
       # independent of that one (see AGENTS.md - the two Jinja
       # evaluators share no implementation, so this bug class has to be
       # found and fixed once in each), so `when: phpmyadmin_mysql_
-      # password is defined` answered True here even after the Crinja
+      # password is defined` answered True here even after the krikri-jinja engine
       # side started answering False, and any role gating a
       # set-the-real-default task on `is undefined` skipped it.
       #
@@ -3351,14 +3303,14 @@ module Krikri
     private def self.defined_operand?(vars : Hash(String, JSON::Any), operand : String) : Bool
       return defined?(vars, operand) unless operand.includes?("|")
       begin
-        # Crinja's raw-value path answers definedness directly: nil when
+        # the krikri-jinja engine's raw-value path answers definedness directly: nil when
         # the chain bottoms out at a name set nowhere, a real value
         # (even a defined null - a defined None IS defined in Jinja2)
         # when it resolves - the same distinction #evaluate_value's own
         # None handling draws.
         !VariableSubstitutor::JinjaRenderer.evaluate_structured(operand, vars).nil?
       rescue
-        # Crinja couldn't evaluate the chain at all - fall back to the
+        # the krikri-jinja engine couldn't evaluate the chain at all - fall back to the
         # hand-rolled lenient render and read its "undefined" sentinel.
         begin
           rendered = VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate(operand)
@@ -3387,14 +3339,10 @@ module Krikri
       end
     end
 
-    # Audit pass (2026-08-11, following the ansible-vault/prometheus/
-    # grafana rounds finding 5 independent copies of this exact bug):
-    # re-renders *value* if its raw form is still a String containing
-    # `{{` - Ansible's recursive re-templating applied to whatever
-    # a caller already resolved. Now a thin delegate to the ONE shared
-    # implementation (VariableSubstitutor::Rerender) - the multi-span
-    # and block-tag fixes this copy used to re-discover independently
-    # land there once for every caller.
+    # Re-renders *value* if its raw form is still a String containing
+    # `{{` - Ansible's recursive re-templating applied to whatever a
+    # caller already resolved. Thin delegate to the ONE shared
+    # implementation (VariableSubstitutor::Rerender).
     private def self.rerender_if_templated(vars : Hash(String, JSON::Any), value : JSON::Any?, source_expr : String? = nil) : JSON::Any?
       VariableSubstitutor::Rerender.if_templated(vars, value, source_expr)
     end
@@ -3800,10 +3748,10 @@ module Krikri
     # the call site's comment for the sunfoxcz.dkim motivation). Reads
     # each name (dotted FQCN spellings allowed, `ansible.builtin.`
     # stripped like the filter pre-pass does) and checks it against the
-    # shared Crinja environment's test library, raising
+    # shared engine environment's test library, raising
     # VariableSubstitutor::UnknownTestError ("No test named 'x'.") for
     # one nothing can resolve - exactly the names the generic
-    # REGEX_GENERIC_IS_TEST Crinja delegation would fail on at runtime,
+    # REGEX_GENERIC_IS_TEST engine delegation would fail on at runtime,
     # just at COMPILE time like Jinja, before short-circuiting can
     # hide them. Like the filter pre-pass, a name a role-local (or
     # playbook-adjacent) `test_plugins/*.py` defines is accepted (and
@@ -3845,11 +3793,7 @@ module Krikri
     private def self.test_name_at(bytes : Bytes, start : Int32) : {String, Int32}?
       # word-delimited: the byte before must not be an identifier char
       # ("this"/"issue" contain "is"; neither is a test use)
-      if start > 0
-        prev = bytes[start - 1]
-        is_word_prev = (prev >= 48 && prev <= 57) || (prev >= 65 && prev <= 90) || (prev >= 97 && prev <= 122) || prev == 95
-        return nil if is_word_prev
-      end
+      return nil if start > 0 && word_byte?(bytes[start - 1])
       return nil unless start + 2 <= bytes.size && bytes[start] == 'i'.ord && bytes[start + 1] == 's'.ord
       after_is = start + 2
       return nil if after_is < bytes.size && (word_byte?(bytes[after_is]) || bytes[after_is] == '.'.ord)
@@ -4169,8 +4113,7 @@ module Krikri
       # JSON.parse the result" pattern rerender_if_templated already
       # uses just above for re-rendering an already-resolved value.
       # A PARENTHESIZED sub-expression needs the same treatment -
-      # `("'x' in mylist" or false) is string` (the 0.9.859 legacy
-      # string-literal-in-or shape): the parenthesized or short-
+      # `("'x' in mylist" or false) is string`: the parenthesized or short-
       # circuits to the truthy string literal itself, and `is string`
       # must see that STRING - the bare lookup below found no variable
       # named "(\"...\" or false)" and answered false, skipping a task
@@ -4180,7 +4123,7 @@ module Krikri
         # filter chain - `lookup('vars', item) is not string`
         # (inmotionhosting.apache's own required-variable-type assert)
         # matched THIS type-test shortcut (checked before the generic
-        # REGEX_GENERIC_IS_TEST/REGEX_BARE_CALL Crinja-delegation
+        # REGEX_GENERIC_IS_TEST/REGEX_BARE_CALL engine delegation
         # fallback further down, which never got a chance to run) with
         # var_name literally "lookup('vars', item)" - the plain hash/
         # dotted-path lookup below has no notion of a function call at
@@ -4429,10 +4372,10 @@ module Krikri
       end
 
       cmp = case mode
-            when "strict" then strict_version_cmp(left, compare_to.to_s)
-            when "semver" then semver_cmp(left, compare_to.to_s)
-            when "pep440" then pep440_cmp(left, compare_to.to_s)
-            else               loose_version_cmp(left, compare_to.to_s)
+            when "strict" then VariableSubstitutor::FilterCore.strict_version_cmp(left, compare_to.to_s)
+            when "semver" then VariableSubstitutor::FilterCore.semver_cmp(left, compare_to.to_s)
+            when "pep440" then VariableSubstitutor::FilterCore.pep440_cmp(left, compare_to.to_s)
+            else               VariableSubstitutor::FilterCore.loose_version_cmp(left, compare_to.to_s)
             end
 
       case op
@@ -4462,22 +4405,6 @@ module Krikri
       when String       then !raw.empty?
       else                   true
       end
-    end
-
-    private def self.strict_version_cmp(a : String, b : String) : Int32
-      VariableSubstitutor::FilterCore.strict_version_cmp(a, b)
-    end
-
-    private def self.semver_cmp(a : String, b : String) : Int32
-      VariableSubstitutor::FilterCore.semver_cmp(a, b)
-    end
-
-    private def self.loose_version_cmp(a : String, b : String) : Int32
-      VariableSubstitutor::FilterCore.loose_version_cmp(a, b)
-    end
-
-    private def self.pep440_cmp(a : String, b : String) : Int32
-      VariableSubstitutor::FilterCore.pep440_cmp(a, b)
     end
 
     private def self.quoted_literal?(expr : String) : Bool
@@ -4559,20 +4486,9 @@ module Krikri
       end
     end
 
-    # Splits a version string into its numeric components (`"8.9p1"` ->
-    # `[8, 9, 1]`, ignoring the non-digit "p" separator) and compares two
-    # such lists lexicographically, treating a missing trailing
-    # component as 0. Duplicated (not shared) from JinjaFilters.
-    # compare_versions in jinja_filters.cr - that file requires "crinja"
-    # for its own Value/filter registration machinery, too heavy a
-    # dependency to pull into this evaluator (used by every `when:`
-    # regardless of whether any template rendering is even involved) for
-    # ten lines of arithmetic.
+    # Loose-version comparison delegated to FilterCore (shared with the
+    # krikri-jinja filters) with the test-plugin framing around its error.
     private def self.compare_versions(a : String, b : String, test_name : String) : Int32
-      # LooseVersion comparison moved to FilterCore.loose_version_cmp
-      # (shared with the template-file evaluator's own copy - same
-      # drift class this project has hit repeatedly); this wrapper
-      # keeps the test-plugin framing around its error.
       VariableSubstitutor::FilterCore.loose_version_cmp(a, b)
     rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
       text = PluginFailure.message("test", "ansible.builtin.#{test_name}",
@@ -4635,7 +4551,7 @@ module Krikri
       # TypeError text ("'in <string>' requires string as left operand,
       # not UndefinedMarker") rather than the generic "'node_1' is
       # undefined" the strict raise below used to surface first
-      # (asg1612.gluster round71000: `when: node_1 in
+      # (`when: node_1 in
       # hostvars[inventory_hostname]['ansible_nodename']` with `node_1`
       # never defined). That TypeError is ansible's RenderExpressionError,
       # so every clause boundary words it "Error rendering expression:"
@@ -4839,16 +4755,27 @@ module Krikri
     # set it on the real-Ansible side since round 20, so honouring it
     # here keeps both engines comparable under the same environment.
     @@broken_conditionals_warned = false
+    # Parsed once per process: this predicate runs on hot conditional
+    # paths (every strict check), and ENV cannot change mid-process in
+    # the engine. Tests that flip the variable must also reset this
+    # cache (see ConditionalEvaluator.reset_broken_conditionals_cache_for_test).
+    @@broken_conditionals_cached : Bool? = nil
 
     def self.allow_broken_conditionals? : Bool
-      value = ENV["ANSIBLE_ALLOW_BROKEN_CONDITIONALS"]?
-      return false unless value
-      enabled = ["true", "yes", "1", "on"].includes?(value.strip.downcase)
-      if enabled && !@@broken_conditionals_warned
-        @@broken_conditionals_warned = true
-        STDERR.puts "[WARNING]: ANSIBLE_ALLOW_BROKEN_CONDITIONALS is set: conditional-evaluation errors are downgraded to warnings (non-boolean `when:` results pass through instead of failing the task)"
+      @@broken_conditionals_cached ||= begin
+        value = ENV["ANSIBLE_ALLOW_BROKEN_CONDITIONALS"]?
+        enabled = !value.nil? && ["true", "yes", "1", "on"].includes?(value.strip.downcase)
+        if enabled && !@@broken_conditionals_warned
+          @@broken_conditionals_warned = true
+          STDERR.puts "[WARNING]: ANSIBLE_ALLOW_BROKEN_CONDITIONALS is set: conditional-evaluation errors are downgraded to warnings (non-boolean `when:` results pass through instead of failing the task)"
+        end
+        enabled
       end
-      enabled
+    end
+
+    # Test-only: drop the cached parse after flipping the env var.
+    def self.reset_broken_conditionals_cache_for_test : Nil
+      @@broken_conditionals_cached = nil
     end
 
     # Evaluate truthiness of a value. *python_truthiness* selects real
@@ -4864,7 +4791,7 @@ module Krikri
       # directly against the resolved JSON::Any (VariableLookup#resolve,
       # the same simple/dotted/indexed resolver {{ }} substitution
       # already uses) before ever going through that lossy conversion.
-      # Found in the audit pass following the Crinja `Value#truthy?`
+      # Found in the audit pass following the krikri-jinja engine `Value#truthy?`
       # fix (same bug class - empty-container truthiness - in a
       # completely separate, hand-rolled evaluator this codebase also
       # maintains): `when: my_list` with `my_list: []` (or `my_dict:
@@ -5121,7 +5048,7 @@ module Krikri
       # The shared walker extends the same real-Ansible wording to the
       # bracket forms this dot-only check never covered (`d['missing']`,
       # and a dynamic key like rke2's `groups[rke2_servers_group_name]`
-      # → "... no attribute 'masters'") - same message Ansible
+      # -> "... no attribute 'masters'") - same message Ansible
       # raises there (live-verified against 2.19.4).
       Krikri.strict_undefined_message(expr, vars)
     end
@@ -5302,7 +5229,7 @@ module Krikri
         # Jinja2's `default()` only substitutes on an UNDEFINED
         # value, so the defined None passes through and ansible-core
         # 2.19's strict type check fails with NoneType - live-verified.
-        # This codebase's Crinja delegation also passes the None through
+        # This codebase's the krikri-jinja engine delegation also passes the None through
         # correctly, but #format_value then stringifies JSON null as ""
         # (a bare `{{ none_var }}` really does render empty text, so
         # that method is right for output rendering), and the strict
@@ -5310,7 +5237,7 @@ module Krikri
         # The "undefined"-sentinel route can't be used either - that
         # string IS this delegation's legitimate empty-string result for
         # an actually-substituted `default('')`. Re-resolves the chain
-        # STRUCTURALLY (Crinja's raw-value path, which returns JSON null
+        # STRUCTURALLY (the krikri-jinja engine's raw-value path, which returns JSON null
         # for a defined None and raises/returns nil otherwise) only when
         # the render came back empty, so a defined None returns Nil
         # here - which #evaluate_truthiness's own strict check reports
@@ -5322,7 +5249,7 @@ module Krikri
             structured = evaluator.evaluate_structured(expr)
             return nil if structured && structured.raw.nil?
           rescue
-            # Crinja couldn't evaluate this chain at all (unknown
+            # the krikri-jinja engine couldn't evaluate this chain at all (unknown
             # feature, etc.) - the string render above is the same
             # answer the pre-fix code gave, keep it.
           end
@@ -5341,9 +5268,7 @@ module Krikri
         # text "True" in a JSON::Any::String, and the strict boolean
         # check two callers up then hard-failed the handler with
         # "Conditional result (True) was derived from value of type
-        # 'str'" even though every operand really was boolean - a
-        # regression introduced by 0.9.612's strict-conditional check
-        # tightening what used to be silently-accepted truthy text.
+        # 'str'" even though every operand really was boolean.
         return true if rendered == "True"
         return false if rendered == "False"
 
@@ -5356,9 +5281,8 @@ module Krikri
         # that string-ness: stafwag.proxy_env's own gate
         # `proxy.etc_profile_proxy | default(false) | lower not in ['false']`
         # then compared Bool false against the string element 'false',
-        # found no match, and answered `not in` true - so krikri included
-        # and ran every /etc/profile and apt task ansible skips, live
-        # divergence in round29916782 (issue #1518). ansible-core 2.19 keeps
+        # found no match, and answered `not in` true (issue #1518).
+        # ansible-core keeps
         # the str: `(false | lower) == 'false'` and `false | lower in
         # ['false']` are both true there (live-verified).
         return rendered if rendered == "true" || rendered == "false" || rendered == "null"
@@ -5370,7 +5294,7 @@ module Krikri
         # real Jinja keeps a string-producing filter's result a str
         # (`(expiry_warndays.stdout | trim) == '7'` is str-vs-str, and
         # `'9' == 9` is False like Python's own `==`). When the
-        # structured (Crinja) path CAN resolve the same chain and says
+        # structured (the krikri-jinja engine) path CAN resolve the same chain and says
         # the result is a String, the string render's re-typing lost
         # that - recover it. Anything the structured path cannot
         # evaluate keeps the re-typed value, exactly as before.
@@ -5409,9 +5333,9 @@ module Krikri
         # whose text merely parses as JSON (`x | trim` over a variable
         # holding a JSON document stays a str in real Jinja, and the
         # strict gate must keep reporting 'str' for it), so the verdict
-        # is confirmed against Crinja's own structured result - the
+        # is confirmed against the krikri-jinja engine's structured result - the
         # authoritative type - and the stringified passthrough is kept
-        # whenever Crinja disagrees or cannot evaluate the chain at all.
+        # whenever the krikri-jinja engine disagrees or cannot evaluate the chain at all.
         if strict && !allow_broken_conditionals? && parsed.raw.as?(Hash)
           structured_dict = begin
             structured = evaluator.evaluate_structured(expr)
