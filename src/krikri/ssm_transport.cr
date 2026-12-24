@@ -24,21 +24,26 @@ module Krikri
   # points take the lock; the internal `_locked` helpers assume it and are
   # how upload runs its chmod/rename without deadlocking.
   #
-  # Transfers stream base64 in pty-safe 3000-byte lines, written several
-  # lines per session write so the agent's frames fill up. Upload probes the
-  # target once per session for a decompressor and compresses to a
-  # controller temp file (zstd when both ends have it, else gzip when the
-  # target has it, else raw; see #compress_for_upload for why xz is not used
-  # locally); download picks zstd, gzip or raw the same way and streams the
-  # target's `base64` output straight to disk. Every stdin bootstrap waits for a split READY marker
-  # before writing bytes, because the pty's canonical buffer is ~4KB and a
-  # payload written before the shell reaches `head` would be dropped.
+  # Transfers stream base64 in pty-safe 3000-byte lines, batched several
+  # lines per session write. Upload probes the target once per session for a
+  # decompressor and compresses to a controller temp file (see
+  # #compress_for_upload); download picks zstd, gzip or raw the same way and
+  # streams the target's `base64` output straight to disk. Every stdin
+  # bootstrap waits for a split READY marker before writing bytes, because
+  # the pty's canonical buffer is ~4KB and a payload written before the
+  # shell reaches `head` would be dropped. See #3384.
   module SsmTransport
     extend self
 
     alias Result = NamedTuple(exit_code: Int32, stdout: String, stderr: String)
 
     DEFAULT_TIMEOUT = 3600
+    # Ansible's "unreachable" exit code for a transport that produced no
+    # remote result (no exit line parsed, session closed, timeout).
+    TRANSPORT_FAILURE = 255
+    # Settle delay after READY so the consumer is reading before the first
+    # payload lines are written into the pty.
+    BOOTSTRAP_SETTLE = 50.milliseconds
     # Linux MAX_CANON is 4096; keep a conservative margin for the marker
     # and printf scaffolding around the command itself.
     MAX_COMMAND_BYTES = 3500
@@ -49,18 +54,14 @@ module Krikri
     # payload's total size can be computed from the file size alone.
     RAW_CHUNK_BYTES    = 2250
     DECODE_BATCH_BYTES = 4096
-    # Lines per session write: 21 * 3000 chars (47250 raw bytes) is ~63 KB,
-    # a whole number of lines, so the newline-wrapped stream is byte-for-byte
-    # what a line-per-write loop produced and wrapped_base64_size stays exact.
+    # Lines per session write; the newline-wrapped stream is identical to
+    # one line per write, so wrapped_base64_size stays exact.
     LINES_PER_WRITE = 21
     BATCH_RAW_BYTES = RAW_CHUNK_BYTES * LINES_PER_WRITE
 
-    # The SSM service limits MESSAGES per second (~1000-1500 frames/s
-    # measured live against agent 3.3.5828.0), not bytes, so the shard's
-    # default 1 KiB frames cap throughput. 16 KiB frames with a 256 KiB
-    # window, deadline-driven retransmission and a 10 ms RTO floor measured
-    # ~2.2x on a home uplink and ~30x in-region. Older agents may not accept
-    # them: KRIKRI_SSM_LEGACY_FRAMES=1 keeps the shard defaults.
+    # The SSM service limits messages per second, not bytes, so the shard's
+    # default 1 KiB frames cap throughput. KRIKRI_SSM_LEGACY_FRAMES=1 keeps
+    # the shard defaults for agents that reject the larger frames (#3384).
     SSM_CHUNK_SIZE                 =      16_384
     SSM_SEND_WINDOW_BYTES          = 262_144_i64
     SSM_MIN_RETRANSMISSION_TIMEOUT = 10.milliseconds
@@ -80,16 +81,16 @@ module Krikri
       end
     end
 
-    record TransferCapabilities, decoder : String, gzip : Bool, zstd : Bool = false
+    record TransferCapabilities, gzip : Bool, zstd : Bool = false
     record UploadSource, path : String, decoder : String, cleanup : Proc(Nil)
 
-    PROBE_COMMAND = %q{if command -v xz >/dev/null 2>&1; then d=xz; elif command -v gzip >/dev/null 2>&1; then d=gzip; else d=raw; fi; if command -v gzip >/dev/null 2>&1; then g=gzip; else g=no; fi; if command -v zstd >/dev/null 2>&1; then z=zstd; else z=no; fi; printf '%s %s %s\n' "$d" "$g" "$z"}
+    PROBE_COMMAND = %q{if command -v gzip >/dev/null 2>&1; then g=gzip; else g=no; fi; if command -v zstd >/dev/null 2>&1; then z=zstd; else z=no; fi; printf '%s %s\n' "$g" "$z"}
 
     @@capability_mutex = Mutex.new
     @@capabilities = Hash(UInt64, TransferCapabilities).new
 
-    # Last-progress clock for the pipe's idle cap. Touched by traffic in
-    # both directions (rsync's own --timeout counts reads and writes too).
+    # Last-progress clock for the pipe's idle cap; traffic in either
+    # direction resets it.
     private class PipeProgress
       def initialize
         @mutex = Mutex.new
@@ -112,17 +113,10 @@ module Krikri
       settings = settings_for(conn)
       return windows_result if settings.windows_target?
 
-      session = SsmRegistry.get_or_open(conn.host_name, settings)
-      SsmRegistry.operation_lock(session).synchronize do
-        SsmRegistry.begin_operation(session)
-        begin
-          result = exec_locked(conn, session, settings, command, timeout)
-          SsmRegistry.end_operation(session, result[:exit_code] != 255)
-          result
-        rescue ex
-          SsmRegistry.end_operation(session, false)
-          raise ex
-        end
+      with_operation(conn, settings) do |session|
+        result = exec_locked(conn, session, settings, command, timeout)
+        SsmRegistry.end_operation(session, result[:exit_code] != TRANSPORT_FAILURE)
+        result
       end
     rescue ex
       failure(ex)
@@ -133,24 +127,16 @@ module Krikri
       settings = settings_for(conn)
       return windows_result if settings.windows_target?
 
-      session = SsmRegistry.get_or_open(conn.host_name, settings)
-      SsmRegistry.operation_lock(session).synchronize do
-        SsmRegistry.begin_operation(session)
-        begin
-          result = exec_script_locked(session, settings, script, timeout)
-          SsmRegistry.end_operation(session, result[:exit_code] != 255)
-          result
-        rescue ex
-          SsmRegistry.end_operation(session, false)
-          raise ex
-        end
+      with_operation(conn, settings) do |session|
+        result = exec_script_locked(session, settings, script, timeout)
+        SsmRegistry.end_operation(session, result[:exit_code] != TRANSPORT_FAILURE)
+        result
       end
     rescue ex
       failure(ex)
     end
 
-    # Mirrors SSHManager.upload's contract: returns Nil, raises on
-    # failure. Directory uploads are left to a later workstream.
+    # Mirrors SSHManager.upload's contract: returns Nil, raises on failure.
     def upload(conn : ConnectionSettings, local_path : String, remote_path : String,
                mode : Int32? = 0o644, recursive : Bool = false) : Nil
       settings = settings_for(conn)
@@ -159,10 +145,9 @@ module Krikri
       perform_upload(conn, settings, local_path, remote_path, mode)
     end
 
-    # Mirrors SSHManager.download's contract: returns Nil, raises on
-    # failure. *gzip* true insists on a gzip stream (an error when the target
-    # has no gzip); false lets the transport pick zstd, gzip or raw from what
-    # both ends have (see #download_mode). The controller decompresses locally.
+    # Mirrors SSHManager.download's contract: returns Nil, raises on failure.
+    # *gzip* true insists on a gzip stream (an error when the target has no
+    # gzip); false lets the transport pick (see #download_mode).
     def download(conn : ConnectionSettings, remote_path : String, local_path : String,
                  timeout : Int32 = DEFAULT_TIMEOUT, gzip : Bool = false) : Nil
       settings = settings_for(conn)
@@ -176,10 +161,9 @@ module Krikri
     # mode and prints one start marker; after that line every byte is
     # protocol data.
     #
-    # The command's status is not taken from the agent's ExitCode (the real
-    # agent does not deliver one for every session): the runner writes it to
-    # *status_path*, which the caller reads over a fresh session after this
-    # returns. Result[:exit_code] is only a fallback.
+    # The command's status is not taken from the agent's ExitCode: the
+    # runner writes it to *status_path* for the caller to read over a fresh
+    # session. Result[:exit_code] is only a fallback.
     #
     # A transport failure is the usual 255/SsmUnreachableMsg shape. The
     # session is NOT reused after a pipe (the script has replaced the shell),
@@ -188,29 +172,37 @@ module Krikri
              stderr_path : String, input : IO, output : IO,
              timeout : Int32 = DEFAULT_TIMEOUT) : Result
       settings = settings_for(conn)
-      if settings.windows_target?
-        return Result.new(exit_code: 255, stdout: "", stderr: settings.windows_unsupported_message)
-      end
+      return windows_result if settings.windows_target?
 
-      session = SsmRegistry.get_or_open(conn.host_name, settings)
-      SsmRegistry.operation_lock(session).synchronize do
-        SsmRegistry.begin_operation(session)
-        begin
-          raise Error.new(prep_failure[:stderr]) unless prepare_locked(session, settings)
-          result = pipe_locked(session, settings, remote_script, status_path, stderr_path,
-            input, output, timeout)
-          SsmRegistry.end_operation(session, false)
-          result
-        rescue ex
-          SsmRegistry.end_operation(session, false)
-          raise ex
-        end
+      with_operation(conn, settings) do |session|
+        raise Error.new(prep_failure[:stderr]) unless prepare_locked(session, settings)
+        result = pipe_locked(session, settings, remote_script, status_path, stderr_path,
+          input, output, timeout)
+        SsmRegistry.end_operation(session, false)
+        result
       end
     rescue ex
       failure(ex)
     end
 
-    # --- op-locked implementations ----------------------------------------
+    # The op-lock bracket shared by exec/exec_script/pipe and, via
+    # with_transfer, upload/download: open the session, serialize on its
+    # operation lock, and end the operation (unsafe on raise) around the
+    # block.
+    private def self.with_operation(conn : ConnectionSettings, settings : SsmSettings, &)
+      session = SsmRegistry.get_or_open(conn.host_name, settings)
+      SsmRegistry.operation_lock(session).synchronize do
+        SsmRegistry.begin_operation(session)
+        begin
+          yield session
+        rescue ex
+          SsmRegistry.end_operation(session, false)
+          raise ex
+        end
+      end
+    end
+
+    # --- locked implementations -------------------------------------------
 
     private def self.exec_locked(conn : ConnectionSettings, session : SsmRegistry::SessionHandle,
                                  settings : SsmSettings, command : String,
@@ -255,7 +247,7 @@ module Krikri
       end
       session.write(line + "\n")
       return bootstrap_failure unless wait_for_marker(session, markers.ready, timeout)
-      sleep 50.milliseconds
+      sleep BOOTSTRAP_SETTLE
       write_payload(session, payload, timeout)
       collect_after_ready(session, markers.finish, timeout)
     end
@@ -263,64 +255,50 @@ module Krikri
     private def self.perform_upload(conn : ConnectionSettings, settings : SsmSettings,
                                     local_path : String, remote_path : String,
                                     mode : Int32?) : Nil
-      session = SsmRegistry.get_or_open(conn.host_name, settings)
-      SsmRegistry.operation_lock(session).synchronize do
-        SsmRegistry.begin_operation(session)
+      with_transfer(conn, settings, "Failed to upload #{local_path} to #{remote_path}") do |session|
+        capabilities = capabilities_locked(conn, session, settings, DEFAULT_TIMEOUT)
+        source = compress_for_upload(local_path, capabilities)
         begin
-          raise Error.new(prep_failure[:stderr]) unless prepare_locked(session, settings)
-          capabilities = capabilities_locked(conn, session, settings, DEFAULT_TIMEOUT)
-          source = compress_for_upload(local_path, capabilities)
-          begin
-            result = stream_upload_locked(session, source, remote_path, mode)
-            unless result[:exit_code] == 0
-              detail = result[:stderr].strip
-              detail = "no output" if detail.empty?
-              raise Error.new("Failed to upload #{local_path} to #{settings.target}:#{remote_path}: #{detail}")
-            end
-          ensure
-            source.cleanup.call
+          result = stream_upload_locked(session, source, remote_path, mode)
+          unless result[:exit_code] == 0
+            raise Error.new("Failed to upload #{local_path} to #{settings.target}:#{remote_path}: #{error_detail(result[:stderr])}")
           end
-          SsmRegistry.end_operation(session, true)
-        rescue ex
-          SsmRegistry.end_operation(session, false)
-          raise ex
+        ensure
+          source.cleanup.call
         end
+      end
+    end
+
+    # The transfer bracket shared by upload and download: the op-locked,
+    # prepared session (ended cleanly on success), with failures mapped to
+    # the unreachable line for shard errors and *failure_prefix* otherwise.
+    private def self.with_transfer(conn : ConnectionSettings, settings : SsmSettings,
+                                   failure_prefix : String, &) : Nil
+      with_operation(conn, settings) do |session|
+        raise Error.new(prep_failure[:stderr]) unless prepare_locked(session, settings)
+        yield session
+        SsmRegistry.end_operation(session, true)
       end
     rescue ex : KrikriAwsSsm::Error
       raise Error.new(SsmUnreachableMsg.unreachable_text(ex))
     rescue ex : Error
       raise ex
     rescue ex
-      raise Error.new("Failed to upload #{local_path} to #{remote_path}: #{ex.message}")
+      raise Error.new("#{failure_prefix}: #{ex.message}")
     end
 
     private def self.perform_download(conn : ConnectionSettings, settings : SsmSettings,
                                       remote_path : String, local_path : String,
                                       timeout : Int32, gzip : Bool) : Nil
-      session = SsmRegistry.get_or_open(conn.host_name, settings)
-      SsmRegistry.operation_lock(session).synchronize do
-        SsmRegistry.begin_operation(session)
-        begin
-          raise Error.new(prep_failure[:stderr]) unless prepare_locked(session, settings)
-          capabilities = capabilities_locked(conn, session, settings, timeout)
-          if gzip && !capabilities.gzip
-            raise Error.new("#{SsmUnreachableMsg::PREFIX}target has no gzip for a compressed download")
-          end
-          local_zstd = Process.find_executable("zstd")
-          mode = download_mode(gzip, capabilities, local_zstd)
-          download_locked(session, remote_path, local_path, timeout, mode, local_zstd)
-          SsmRegistry.end_operation(session, true)
-        rescue ex
-          SsmRegistry.end_operation(session, false)
-          raise ex
+      with_transfer(conn, settings, "Failed to download #{remote_path} to #{local_path}") do |session|
+        capabilities = capabilities_locked(conn, session, settings, timeout)
+        if gzip && !capabilities.gzip
+          raise Error.new("#{SsmUnreachableMsg::PREFIX}target has no gzip for a compressed download")
         end
+        local_zstd = Process.find_executable("zstd")
+        mode = download_mode(gzip, capabilities, local_zstd)
+        download_locked(session, remote_path, local_path, timeout, mode, local_zstd)
       end
-    rescue ex : KrikriAwsSsm::Error
-      raise Error.new(SsmUnreachableMsg.unreachable_text(ex))
-    rescue ex : Error
-      raise ex
-    rescue ex
-      raise Error.new("Failed to download #{remote_path} to #{local_path}: #{ex.message}")
     end
 
     private def self.download_locked(session : SsmRegistry::SessionHandle,
@@ -338,24 +316,18 @@ module Krikri
       final_tmp = local_temp_path(local_path)
       raw_tmp = local_temp_path(local_path, mode == "zstd" ? ".zst" : ".gz")
       begin
-        if mode != "raw"
-          File.open(raw_tmp, "wb") do |sink|
-            result = receive_base64_stream(session, markers, timeout, sink)
-            raise Error.new(download_failure_text(result, remote_path, local_path)) unless result[:exit_code] == 0
-          end
-          if mode == "zstd"
-            decompress_zstd_locally(local_zstd, raw_tmp, final_tmp, remote_path)
-          else
-            File.open(raw_tmp, "rb") do |input|
-              Compress::Gzip::Reader.open(input) do |reader|
-                File.open(final_tmp, "wb") { |output| IO.copy(reader, output) }
-              end
+        File.open(mode == "raw" ? final_tmp : raw_tmp, "wb") do |sink|
+          result = receive_base64_stream(session, markers, timeout, sink)
+          raise Error.new(download_failure_text(result, remote_path, local_path)) unless result[:exit_code] == 0
+        end
+        case mode
+        when "zstd"
+          decompress_zstd_locally(local_zstd, raw_tmp, final_tmp, remote_path)
+        when "gzip"
+          File.open(raw_tmp, "rb") do |input|
+            Compress::Gzip::Reader.open(input) do |reader|
+              File.open(final_tmp, "wb") { |output| IO.copy(reader, output) }
             end
-          end
-        else
-          File.open(final_tmp, "wb") do |sink|
-            result = receive_base64_stream(session, markers, timeout, sink)
-            raise Error.new(download_failure_text(result, remote_path, local_path)) unless result[:exit_code] == 0
           end
         end
         File.rename(final_tmp, local_path)
@@ -402,9 +374,12 @@ module Krikri
 
     private def self.download_failure_text(result : Result, remote_path : String,
                                            local_path : String) : String
-      detail = result[:stderr].strip
-      detail = "no output" if detail.empty?
-      "Failed to download #{remote_path} to #{local_path}: #{detail}"
+      "Failed to download #{remote_path} to #{local_path}: #{error_detail(result[:stderr])}"
+    end
+
+    private def self.error_detail(stderr : String) : String
+      detail = stderr.strip
+      detail.empty? ? "no output" : detail
     end
 
     # --- rsync pipe -------------------------------------------------------
@@ -420,10 +395,9 @@ module Krikri
       # never contain the concatenated marker (the same reason Markers prints
       # READY as two quoted words).
       #
-      # SSM_PIPE_STDERR is the bridge shard's own name for the file the target
-      # command's stderr is written to: it must never share the pty with the
-      # protocol, and the bridge creates that file 0600. The runner's own
-      # variables keep the KRIKRI_ prefix, since they are krikri's script.
+      # SSM_PIPE_STDERR is the bridge shard's own name for its stderr file
+      # (must never share the pty with the protocol); the runner's own
+      # variables keep the KRIKRI_ prefix.
       line = String.build do |io|
         io << "KRIKRI_SSM_PIPE_START_A=" << Shell.quote_arg(start_head) << ' '
         io << "KRIKRI_SSM_PIPE_START_B=" << Shell.quote_arg(start_tail) << ' '
@@ -436,10 +410,8 @@ module Krikri
       end
       session.write(line + "\n")
 
-      # The runner switches the pty to raw mode and only then prints the
-      # start marker; binary input written before that would sit in the
-      # canonical queue (truncated at MAX_CANON, split at every LF). The
-      # writer therefore waits for the reader to see the marker.
+      # Binary input written before the runner switches the pty to raw mode
+      # would sit in the canonical queue; the writer waits for the marker.
       started = Channel(Nil).new(1)
       progress = PipeProgress.new
       spawn do
@@ -457,10 +429,8 @@ module Krikri
       end
     end
 
-    # *timeout* is an IDLE cap, like rsync's own --timeout: traffic in EITHER
-    # direction resets it. It cannot be a total-transfer cap - the same value
-    # comes from the task's rsync_timeout, and a 30-second idle timeout must
-    # not kill a transfer that is still moving data.
+    # *timeout* is an IDLE cap, like rsync's own --timeout: traffic in
+    # either direction resets it (it cannot be a total-transfer cap).
     private def self.read_pipe_output(session : SsmRegistry::SessionHandle,
                                       start_marker : String, output : IO,
                                       started : Channel(Nil), timeout : Int32,
@@ -475,7 +445,7 @@ module Krikri
           read_pipe_stream(session, start_marker, output, started, progress) ||
           pipe_closed_result(session)
         rescue ex
-          Result.new(exit_code: 255, stdout: "",
+          Result.new(exit_code: TRANSPORT_FAILURE, stdout: "",
             stderr: "#{SsmUnreachableMsg::PREFIX}rsync pipe failed: #{ex.message}")
         ensure
           # Mark finished before publishing: the monitor must not turn a clean
@@ -499,9 +469,8 @@ module Krikri
 
       result = done.receive
       if timed_out.get
-        # 124 (timeout(1)) lets the caller tell a stalled pipe from the
-        # ordinary "no ExitCode from the agent" close, where the status file
-        # still has the answer.
+        # 124 lets the caller tell a stalled pipe from an ordinary close,
+        # where the status file still has the answer.
         return Result.new(exit_code: 124, stdout: "",
           stderr: "#{SsmUnreachableMsg::PREFIX}rsync pipe timed out after #{timeout} second(s) without output")
       end
@@ -544,14 +513,12 @@ module Krikri
         end
       end
 
-      # The session closed before the bridge started. Whatever the target
-      # wrote (a missing /bin/bash, an exec-format error from a foreign-arch
-      # bridge, ...) is the only diagnostic there is; keep it instead of
-      # reporting just "connection closed".
+      # Closed before the bridge started: whatever the target wrote is the
+      # only diagnostic there is; keep it.
       unless start_seen || prefix.empty?
         detail = prefix.delete('\r').strip
         detail = detail[0, 4000] if detail.size > 4000
-        return Result.new(exit_code: session.exit_code || 255, stdout: "",
+        return Result.new(exit_code: session.exit_code || TRANSPORT_FAILURE, stdout: "",
           stderr: "rsync pipe closed before the target started the bridge: #{detail}")
       end
 
@@ -578,17 +545,14 @@ module Krikri
       # Local rsync exited first; its own error is the caller's result.
     end
 
-    # No message: the caller has the runner's status file and reports a
-    # problem itself only when that is missing too.
+    # No message: the caller has the runner's status file.
     private def self.pipe_closed_result(session : SsmRegistry::SessionHandle) : Result
-      Result.new(exit_code: session.exit_code || 255, stdout: "", stderr: "")
+      Result.new(exit_code: session.exit_code || TRANSPORT_FAILURE, stdout: "", stderr: "")
     end
 
     # Feeds *input* to the bridge once the runner has put the pty in raw
-    # mode. Each chunk is framed with a 4-byte big-endian length and a
-    # zero-length frame marks end of input: the bridge closes the command's
-    # stdin on it, which is how rsync's server learns the client is done (a
-    # pty has no EOF to send).
+    # mode. Each chunk is framed with a 4-byte big-endian length; a
+    # zero-length frame marks end of input (a pty has no EOF to send).
     private def self.pipe_input(session : SsmRegistry::SessionHandle, input : IO,
                                 started_signal : Channel(Nil), progress : PipeProgress) : Nil
       started_signal.receive?
@@ -613,7 +577,6 @@ module Krikri
       q_tmp = Shell.quote_arg(remote_tmp)
       q_dest = Shell.quote_arg(remote_path)
       decoder = case source.decoder
-                when "xz"   then "xz -dc"
                 when "gzip" then "gzip -dc"
                 when "zstd" then "zstd -dcq"
                 else             "cat"
@@ -624,7 +587,7 @@ module Krikri
         io << "printf '\\n%s\\n' " << Shell.quote_arg(markers.start)
         io << "; rm -f " << q_tmp << " 2>/dev/null"
         # READY is printed by the consumer itself, so streaming only starts
-        # once `head` is reading; see exec_script_locked for the live reason.
+        # once `head` is reading.
         io << "; ( printf '%s%s\\n' " << Shell.quote_arg(markers.ready_first) << ' '
         io << Shell.quote_arg(markers.ready_second) << " >&2; exec head -c " << payload_size
         io << " ) | base64 -d | " << decoder << " > " << q_tmp
@@ -635,7 +598,7 @@ module Krikri
       end
       session.write(line + "\n")
       return bootstrap_failure unless wait_for_marker(session, markers.ready, DEFAULT_TIMEOUT)
-      sleep 50.milliseconds
+      sleep BOOTSTRAP_SETTLE
       write_stream_payload(session, source.path, DEFAULT_TIMEOUT)
       collect_after_ready(session, markers.finish, DEFAULT_TIMEOUT)
     end
@@ -650,11 +613,9 @@ module Krikri
       first = "#{marker}-"
       second = "KRIKRI"
       line = String.build do |io|
-        # Every line the session types is a line at an interactive shell, and
-        # the shell would record all of them in ~/.bash_history -- base64
-        # payloads included -- pushing the target user's own commands out. A
-        # variable assignment is understood by every shell, where `set +o
-        # history` is bash's and would print an error into the pty elsewhere.
+        # Keep typed lines (base64 payloads included) out of ~/.bash_history.
+        # A variable assignment is understood by every shell, unlike bash's
+        # `set +o history`, which would print an error into the pty elsewhere.
         io << "HISTFILE=/dev/null; "
         io << "stty -echo 2>/dev/null; unset PROMPT_COMMAND; PS1=''; export TERM=dumb; "
         io << "stty -onlcr 2>/dev/null; "
@@ -683,15 +644,16 @@ module Krikri
       capabilities
     end
 
-    # Public as a spec seam.
+    # Public as a spec seam. Current probe: "<gzip|no> <zstd|no>"; a legacy
+    # three-field "<decoder> <gzip|no> <zstd|no>" answer is still accepted.
     def self.parse_capabilities(result : Result) : TransferCapabilities
-      return TransferCapabilities.new("raw", false) unless result[:exit_code] == 0
+      return TransferCapabilities.new(false) unless result[:exit_code] == 0
       parts = result[:stdout].strip.split(/\s+/)
-      decoder = parts[0]? || "raw"
-      decoder = "raw" unless {"xz", "gzip", "raw"}.includes?(decoder)
-      gzip = parts[1]? == "gzip"
-      zstd = parts[2]? == "zstd"
-      TransferCapabilities.new(decoder, gzip, zstd)
+      if parts.size >= 3
+        TransferCapabilities.new(parts[1] == "gzip", parts[2] == "zstd")
+      else
+        TransferCapabilities.new(parts[0]? == "gzip", parts[1]? == "zstd")
+      end
     end
 
     private def self.wait_for_marker(session : SsmRegistry::SessionHandle, marker : String,
@@ -721,8 +683,7 @@ module Krikri
 
     private def self.collect(session : SsmRegistry::SessionHandle, markers : Markers,
                              timeout : Int32) : Result
-      done = Channel(Result?).new(1)
-      spawn do
+      await_result(session, timeout, "command") do |done|
         raw_stdout = ""
         raw_stderr = ""
         result = nil
@@ -736,19 +697,11 @@ module Krikri
           raw_stdout += text
           if raw_stdout.includes?(markers.finish)
             result = parse_exec_output(raw_stdout, raw_stderr, markers.start, markers.finish) ||
-                     Result.new(exit_code: 255, stdout: "", stderr: "#{SsmUnreachableMsg::PREFIX}command result did not contain an exit code")
+                     missing_exit_result
             break
           end
         end
         done.send(result)
-      end
-
-      select
-      when result = done.receive
-        result || closed_result(session)
-      when timeout(timeout.seconds)
-        session.terminate
-        Result.new(exit_code: 255, stdout: "", stderr: "#{SsmUnreachableMsg::PREFIX}command timed out after #{timeout} second(s)")
       end
     end
 
@@ -757,10 +710,9 @@ module Krikri
     # at the first command byte and only looks for the end marker.
     private def self.collect_after_ready(session : SsmRegistry::SessionHandle,
                                          end_marker : String, timeout : Int32) : Result
-      done = Channel(Result?).new(1)
-      raw_stdout = ""
-      raw_stderr = ""
-      spawn do
+      await_result(session, timeout, "command") do |done|
+        raw_stdout = ""
+        raw_stderr = ""
         result = nil
         while output = session.read?
           text = String.new(output.bytes)
@@ -771,21 +723,34 @@ module Krikri
 
           raw_stdout += text
           if raw_stdout.includes?(end_marker)
-            result = parse_tail(raw_stdout, raw_stderr, end_marker) ||
-                     Result.new(exit_code: 255, stdout: "", stderr: "#{SsmUnreachableMsg::PREFIX}command result did not contain an exit code")
+            result = parse_tail(raw_stdout, raw_stderr, end_marker) || missing_exit_result
             break
           end
         end
         done.send(result)
       end
+    end
 
+    # Runs the *reader* fiber and races it against *timeout*: on expiry the
+    # session is terminated and a *kind* timeout result is returned; a
+    # reader that ends with no result falls back to closed_result.
+    private def await_result(session : SsmRegistry::SessionHandle, timeout : Int32,
+                             kind : String, &reader : Channel(Result?) -> Nil) : Result
+      done = Channel(Result?).new(1)
+      spawn { reader.call(done) }
       select
       when result = done.receive
         result || closed_result(session)
       when timeout(timeout.seconds)
         session.terminate
-        Result.new(exit_code: 255, stdout: "", stderr: "#{SsmUnreachableMsg::PREFIX}command timed out after #{timeout} second(s)")
+        Result.new(exit_code: TRANSPORT_FAILURE, stdout: "",
+          stderr: "#{SsmUnreachableMsg::PREFIX}#{kind} timed out after #{timeout} second(s)")
       end
+    end
+
+    private def missing_exit_result : Result
+      Result.new(exit_code: TRANSPORT_FAILURE, stdout: "",
+        stderr: "#{SsmUnreachableMsg::PREFIX}command result did not contain an exit code")
     end
 
     private def self.parse_tail(raw_stdout : String, raw_stderr : String,
@@ -801,15 +766,12 @@ module Krikri
     end
 
     # Stream a `base64`-producing command's output into *sink* without
-    # holding the whole encoded payload in memory. The command must print
-    # START, then base64 data, then END followed by the exit code:
-    #   printf '\n%s\n' START; base64 < src; printf '\n%s\n%s\n' END "$?"
-    # Returns the command's exit code (or a 255 transport result).
+    # holding the encoded payload in memory. The command prints START, then
+    # base64, then END and the exit code.
     private def self.receive_base64_stream(session : SsmRegistry::SessionHandle,
                                            markers : Markers, timeout : Int32,
                                            sink : IO) : Result
-      done = Channel(Result?).new(1)
-      spawn do
+      await_result(session, timeout, "transfer") do |done|
         raw_stderr = ""
         reader = TransferStreamReader.new(markers) { |bytes| sink.write(bytes) }
         result = nil
@@ -827,19 +789,10 @@ module Krikri
         end
         done.send(result)
       end
-
-      select
-      when result = done.receive
-        result || closed_result(session)
-      when timeout(timeout.seconds)
-        session.terminate
-        Result.new(exit_code: 255, stdout: "", stderr: "#{SsmUnreachableMsg::PREFIX}transfer timed out after #{timeout} second(s)")
-      end
     end
 
     # The state machine for a streamed download: discard until START,
-    # decode until END, then read the `\n<code>\n` tail. Split from the
-    # session loop so each stage stays small and testable.
+    # decode until END, then read the `\n<code>\n` tail.
     private class TransferStreamReader
       def initialize(@markers : Markers, &@sink : Bytes -> Nil)
         @pending = ""
@@ -895,14 +848,11 @@ module Krikri
       end
     end
 
-    # Stream a base64 string in pty-safe 3000-byte lines. A single large
-    # write can lose bytes to the pty's canonical buffer/read-ahead, so
-    # scripts use the same line-at-a-time path as transfers.
-    # LINES_PER_WRITE lines go out per session write; the bytes are the same.
+    # Stream a base64 string in pty-safe 3000-byte lines, LINES_PER_WRITE
+    # lines per session write; the bytes are the same as one line per write.
     def self.write_payload(session : SsmRegistry::SessionHandle, payload : String,
                            timeout : Int32) : Nil
-      done = Channel(Exception?).new(1)
-      spawn do
+      with_write_timeout(session, timeout) do
         offset = 0
         batch_bytes = BASE64_LINE_BYTES * LINES_PER_WRITE
         while offset < payload.bytesize
@@ -915,29 +865,16 @@ module Krikri
             end
           end)
         end
-        done.send(nil)
-      rescue ex
-        done.send(ex)
-      end
-      select
-      when error = done.receive
-        raise error if error
-      when timeout(timeout.seconds)
-        session.terminate
-        raise Error.new("#{SsmUnreachableMsg::PREFIX}transfer timed out after #{timeout} second(s)")
       end
     end
 
     # Read the compressed source in exact 2250-byte chunks (base64 3000
-    # bytes each), so `head -c N` sees exactly the bytes
-    # wrapped_base64_size computed.
-    # Up to LINES_PER_WRITE lines are batched per session write (one frame
-    # stream of full frames instead of a 3000-byte write per line).
+    # bytes each), batched LINES_PER_WRITE lines per session write, so
+    # `head -c N` sees exactly wrapped_base64_size bytes.
     # Public as a spec seam.
     def self.write_stream_payload(session : SsmRegistry::SessionHandle,
                                   path : String, timeout : Int32) : Nil
-      done = Channel(Exception?).new(1)
-      spawn do
+      with_write_timeout(session, timeout) do
         File.open(path, "rb") do |input|
           buffer = Bytes.new(BATCH_RAW_BYTES)
           while (count = input.read_greedy(buffer)) > 0
@@ -951,9 +888,22 @@ module Krikri
             end)
           end
         end
-        done.send(nil)
-      rescue ex
-        done.send(ex)
+      end
+    end
+
+    # Runs the *writer* fiber and races it against *timeout*: on expiry the
+    # session is terminated and the transfer-timeout error is raised; a
+    # writer exception is re-raised on the caller's fiber.
+    private def with_write_timeout(session : SsmRegistry::SessionHandle, timeout : Int32,
+                                   &writer : -> Nil) : Nil
+      done = Channel(Exception?).new(1)
+      spawn do
+        begin
+          writer.call
+          done.send(nil)
+        rescue ex
+          done.send(ex)
+        end
       end
       select
       when error = done.receive
@@ -982,21 +932,12 @@ module Krikri
 
     # --- compression -------------------------------------------------------
 
-    # Never a local xz. The pinned xz shard (naqvis/xz.cr) truncates
-    # multi-megabyte streams: its Writer#close can stop before the stream
-    # footer is emitted, so the target's `xz -dc` exits 1 after writing the
-    # full payload and the upload fails. That is exactly the 42 MB fat
-    # plugin binary krikri uploads per host. The target-side `xz` probe stays
-    # because an xz-only image still needs the raw fallback, and the
-    # capability is recorded per session.
-    #
-    # Preference: zstd -3 (local `zstd` binary) when the target has zstd too,
-    # measured ~1.4-2x faster than gzip -6 end to end; else gzip at
-    # BEST_SPEED (level 1 beats level 6 on the wire once the message-rate
-    # limit, not bandwidth, is the bottleneck) when the target has gzip;
-    # else raw. A failing local zstd falls back to gzip.
-    #
-    # Public as a spec seam; *local_zstd* is the controller's zstd path.
+    # Never a local xz: the pinned xz shard truncates multi-megabyte
+    # streams before the footer, so `xz -dc` exits 1 on a full payload
+    # (#3384). Preference: zstd -3 when both ends have it, else gzip at
+    # BEST_SPEED when the target has it, else raw. A failing local zstd
+    # falls back to gzip. Public as a spec seam; *local_zstd* is the
+    # controller's zstd path.
     def self.compress_for_upload(local_path : String,
                                  capabilities : TransferCapabilities,
                                  local_zstd : String? = Process.find_executable("zstd")) : UploadSource
@@ -1092,26 +1033,26 @@ module Krikri
     # --- results -----------------------------------------------------------
 
     private def self.closed_result(session : SsmRegistry::SessionHandle) : Result
-      Result.new(exit_code: 255, stdout: "",
+      Result.new(exit_code: TRANSPORT_FAILURE, stdout: "",
         stderr: SsmUnreachableMsg.for_close(session.close_reason, session.error))
     end
 
     private def self.prep_failure : Result
-      Result.new(exit_code: 255, stdout: "",
+      Result.new(exit_code: TRANSPORT_FAILURE, stdout: "",
         stderr: "#{SsmUnreachableMsg::PREFIX}transport could not prepare the session shell")
     end
 
     private def self.bootstrap_failure : Result
-      Result.new(exit_code: 255, stdout: "",
+      Result.new(exit_code: TRANSPORT_FAILURE, stdout: "",
         stderr: "#{SsmUnreachableMsg::PREFIX}transport could not start the stdin bootstrap")
     end
 
     private def self.windows_result : Result
-      Result.new(exit_code: 255, stdout: "", stderr: SsmUnreachableMsg::WINDOWS_UNSUPPORTED)
+      Result.new(exit_code: TRANSPORT_FAILURE, stdout: "", stderr: SsmUnreachableMsg::WINDOWS_UNSUPPORTED)
     end
 
     private def self.failure(ex : Exception) : Result
-      Result.new(exit_code: 255, stdout: "", stderr: SsmUnreachableMsg.unreachable_text(ex))
+      Result.new(exit_code: TRANSPORT_FAILURE, stdout: "", stderr: SsmUnreachableMsg.unreachable_text(ex))
     end
 
     # --- settings / factory ------------------------------------------------
@@ -1164,8 +1105,8 @@ module Krikri
     end
 
     # Incremental base64 decoder for a streamed download. Whitespace and
-    # CR/LF are dropped; complete batches are decoded and handed to the
-    # sink, so a 40MB download never holds its encoded form in memory.
+    # CR/LF are dropped; complete batches are decoded to the sink, so a
+    # large download never holds its encoded form in memory.
     private class Base64StreamDecoder
       def initialize(&@sink : Bytes -> Nil)
         @buffer = ""
