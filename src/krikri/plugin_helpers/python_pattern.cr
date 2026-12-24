@@ -1,15 +1,9 @@
-# PythonPattern - a scan of a user-supplied pattern through Python's own
-# re._parser tokenizer semantics, shared by the file-editing plugins
-# (replace, lineinfile). It rejects first what PCRE2 would happily
-# compile but Ansible's Python rejects, rewrites the two escape forms
-# Python accepts and PCRE2 does not (\uXXXX, \Uhhhhhhhh), and carries
-# the positions python_pcre_error needs to translate a PCRE2 compile
-# error into the re.error wording Ansible's user actually sees. Lived
-# in the replace plugin until lineinfile needed the same machinery:
-# real lineinfile.py compiles regexp: (and a non-literal
-# insertafter:/insertbefore: anchor) with a bare re.compile no except
-# clause catches, so a bad pattern crashes the module instead of
-# silently matching nothing.
+# PythonPattern - scans a user-supplied pattern with Python's re._parser
+# semantics, shared by the file-editing plugins (replace, lineinfile).
+# Rejects what PCRE2 would compile but Python rejects, rewrites escapes
+# Python accepts and PCRE2 does not (\uXXXX, \Uhhhhhhhh, \Z, \N{NAME}),
+# and carries the positions python_pcre_error needs to translate a
+# PCRE2 compile error into Python's re.error wording.
 require "../unicode_names_data"
 
 module Krikri
@@ -51,7 +45,6 @@ module Krikri
       property? at_start : Bool
       property? global_ascii : Bool
       property? global_unicode : Bool
-      property? global_locale : Bool
       getter paren_captures : Array(Int32?)
       getter open_groups : Set(Int32)
       # Group count at the entry of each open look-behind assertion. Python
@@ -79,7 +72,6 @@ module Krikri
         @at_start = true
         @global_ascii = false
         @global_unicode = false
-        @global_locale = false
         @paren_captures = [] of Int32?
         @open_groups = Set(Int32).new
         @lookbehind_floors = [] of Int32
@@ -207,10 +199,7 @@ module Krikri
     # non-capturing groups, so group numbering (and `replace:`'s \1
     # references) is unaffected. `$` needs no such rewrite: PCRE2's
     # multiline `$` already matches both before every newline and at
-    # end-of-subject, which is Python's SRE_AT_END_LINE. Found by issue
-    # #2647's replace parity review (regexp: '^' against a
-    # newline-terminated file reported "2 replacements made" where real
-    # reported 3, and the file lost the last line's marker).
+    # end-of-subject, which is Python's SRE_AT_END_LINE (#2647).
     private def self.emit_multiline_line_start(ctx : Context)
       replacement = "(?:(?<=\\n)|\\A)"
       ctx.builder << replacement
@@ -227,9 +216,8 @@ module Krikri
         ctx.builder << rep
         ctx.builder_chars += rep.size
       else
-        ctx.chars[source, consumed].each do |source_char|
-          ctx.append(source_char)
-        end
+        ctx.builder << ctx.chars[source, consumed].join
+        ctx.builder_chars += consumed
       end
       ctx.index += consumed
     end
@@ -240,12 +228,12 @@ module Krikri
       # PCRE2 probes '[' + ':'/'.'/'=' + ... + 'terminator]' at the TOP
       # level and refuses the whole pattern as a POSIX class/collating/
       # equivalence reference ("POSIX named classes are supported only
-      # within a class", zhan9san.jenkins's `regexp: '^\s*listen
-      # [::]:80;'`), where Python just opens a literal class - Python's
-      # tokenizer never looks for POSIX syntax outside a class. Escaping
-      # the member char defuses the PCRE2 misread without changing the
-      # Python membership; the rewrite is recorded so a later PCRE2
-      # compile error still maps back to source offsets.
+      # within a class", e.g. `[::]:80;`), where Python just opens a
+      # literal class - Python's tokenizer never looks for POSIX syntax
+      # outside a class. Escaping the member char defuses the PCRE2
+      # misread without changing the Python membership; the rewrite is
+      # recorded so a later PCRE2 compile error still maps back to
+      # source offsets.
       if lead = posix_misread_lead?(chars, i, ctx.size)
         ctx.in_class = true
         ctx.class_start = i
@@ -275,10 +263,10 @@ module Krikri
     # at chars[open], nil when the '[' parses as a plain class in both
     # engines. The probe takes the char after '[' as its terminator, then
     # scans forward - honouring backslash escapes, stopping at the first
-    # unescaped ']' - for 'terminator]'. Verified against PCRE2 10.x via
-    # Crystal Regex: '[:a[b]:]' and '[:a]b:]' compile (the probe aborts at
-    # the bare ']'), '[:\]:]' does not (the escape is skipped), '[.:]' and
-    # '[=:]' do (the probe needs the terminator+']' pair, not just ']').
+    # unescaped ']' - for 'terminator]'. E.g. '[:a[b]:]' and
+    # '[:a]b:]' compile (the probe aborts at the bare ']'), '[:\]:]'
+    # does not (the escape is skipped), '[.:]' and '[=:]' do (the probe
+    # needs the terminator+']' pair, not just ']').
     private def self.posix_misread_lead?(chars : Array(Char), open : Int32, size : Int32) : Char?
       lead = chars[open + 1]?
       return nil unless lead == ':' || lead == '.' || lead == '='
@@ -362,7 +350,7 @@ module Krikri
           if lookbehind_open?(chars, i)
             # A nested assertion keeps the outermost floor: a group defined
             # anywhere inside that subpattern is still "in the same
-            # lookbehind" to Python (verified against 3.13).
+            # lookbehind" to Python.
             ctx.lookbehind_floors << (ctx.lookbehind_floors.last? || ctx.group_count)
           end
         end
@@ -392,7 +380,6 @@ module Krikri
       del = String::Builder.new
       add_ascii = false
       add_unicode = false
-      add_locale = false
       if j < size && chars[j] != '-'
         loop do
           if j >= size
@@ -410,13 +397,13 @@ module Krikri
             return
           end
           if ch == 'a'
-            if add_unicode || add_locale
+            if add_unicode
               ctx.error = "bad inline flags: flags 'a', 'u' and 'L' are incompatible at position #{j + 1}"
               return
             end
             add_ascii = true
           elsif ch == 'u'
-            if add_ascii || add_locale
+            if add_ascii
               ctx.error = "bad inline flags: flags 'a', 'u' and 'L' are incompatible at position #{j + 1}"
               return
             end
@@ -440,7 +427,6 @@ module Krikri
         translated = add.to_s.delete('u')
         ctx.global_ascii = true if add_ascii
         ctx.global_unicode = true if add_unicode
-        ctx.global_locale = true if add_locale
         unless translated.empty?
           ctx.builder << "(?#{translated})"
           ctx.builder_chars += translated.size + 3
@@ -832,8 +818,9 @@ module Krikri
       nil
     end
 
-    # Whether the '(' at *i* opens a look-behind assertion, `(?<=` or `(?<!`.
-    def self.lookbehind_open?(chars : Array(Char), i : Int32) : Bool
+    # Whether the '(' at chars[i] opens a look-behind assertion,
+    # `(?<=` or `(?<!`.
+    private def self.lookbehind_open?(chars : Array(Char), i : Int32) : Bool
       chars[i]? == '(' && chars[i + 1]? == '?' && chars[i + 2]? == '<' &&
         (chars[i + 3]? == '=' || chars[i + 3]? == '!')
     end
@@ -1188,9 +1175,10 @@ module Krikri
     end
 
     # Translated-pattern char index -> original-pattern char index,
-    # through the \u/\U rewrites (each maps its whole output span to
-    # the source index of its backslash).
-    def self.source_index(scan : Scan, translated_char_index : Int32) : Int32
+    # through the rewrites (\u/\U/\N escapes, '\Z', octal escapes and
+    # escaped class members); each maps its whole output span to the
+    # source index of its first char.
+    private def self.source_index(scan : Scan, translated_char_index : Int32) : Int32
       index = translated_char_index
       if rewrites = scan.rewrites
         rewrites.each do |out_start, out_len, src|
@@ -1204,9 +1192,8 @@ module Krikri
 
     # Whether the '}' at chars[close] closes a real {m,n}/ quantifier
     # (used to tell Python's "multiple repeat" from "nothing to
-    # repeat" when PCRE2 reports an unusable quantifier after a
-    # brace).
-    def self.quantifier_brace?(chars : Array(Char), close : Int32) : Bool
+    # repeat" when PCRE2 reports an unusable quantifier after a brace).
+    private def self.quantifier_brace?(chars : Array(Char), close : Int32) : Bool
       j = close - 1
       seen_digit = false
       while j >= 0 && chars[j].ascii_number?
