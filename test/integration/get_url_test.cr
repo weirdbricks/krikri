@@ -21,6 +21,7 @@ FILE_CHECKSUM_SHA384 = begin
   digest.update(FILE_CONTENT)
   digest.final.hexstring
 end
+ZERO_SHA256 = "0" * 64
 
 # Fixed mtime the conditional-GET specs pin dest files to (seconds
 # precision, like Ansible's timetuple()-based If-Modified-Since), plus its
@@ -83,9 +84,8 @@ private GET_URL_TEST_SERVER = HTTP::Server.new do |context|
     context.response.status_code = 308
     context.response.headers["Location"] = "/file.txt"
   when "/redirect-308-noloc.txt"
-    # A 308 without Location is not followed on any Python version: on
-    # <=3.10 the code is outside urllib's followed set (issue #737), and
-    # on 3.11+ the missing newurl still raises HTTPError (issue #3104).
+    # A 308 without Location is never followed (issue #737; the 3.11+
+    # follow set is issue #3104).
     context.response.status_code = 308
   when "/cookie-set-echo.txt"
     # Sets one cookie, then bounces to the echo route: proves the cookie
@@ -95,11 +95,8 @@ private GET_URL_TEST_SERVER = HTTP::Server.new do |context|
     context.response.headers["Set-Cookie"] = "nixflow=step1; path=/"
     context.response.headers["Location"] = "/cookie-echo.txt"
   when "/cookie-flow-start.txt"
-    # The issue #868 shape: an auth-flow chain that only converges once
-    # the flow's own cookie travels with the hops - a cookie-less client
-    # is bounced to the gate again (each redirect minting a fresh URL, so
-    # python's same-URL loop detector never fires) until the redirect
-    # budget dies with "too many redirects".
+    # Issue #868: an auth-flow chain that only converges once the flow's
+    # own cookie travels with the hops; a cookie-less client is bounced.
     context.response.status_code = 302
     context.response.headers["Set-Cookie"] = "nixflow=step1; path=/"
     context.response.headers["Location"] = "/cookie-flow-gate.txt"
@@ -131,10 +128,10 @@ private GET_URL_TEST_SERVER = HTTP::Server.new do |context|
     context.response.headers["Location"] = "http://#{other}:#{port}/cookie-echo.txt"
   when "/sha256sums.txt"
     context.response.status_code = 200
-    context.response.print("#{FILE_CHECKSUM}  file.txt\n0000000000000000000000000000000000000000000000000000000000000000  other.txt\n")
+    context.response.print("#{FILE_CHECKSUM}  file.txt\n#{ZERO_SHA256}  other.txt\n")
   when "/sha256sums-no-match.txt"
     context.response.status_code = 200
-    context.response.print("0000000000000000000000000000000000000000000000000000000000000000  other.txt\n")
+    context.response.print("#{ZERO_SHA256}  other.txt\n")
   when "/dyn/closer.cgi"
     # Stands in for apache.org/dyn/closer.cgi?action=download&...: a
     # redirect whose OWN path (/dyn/closer.cgi) has an unrelated basename,
@@ -195,17 +192,6 @@ private GET_URL_TEST_SERVER = HTTP::Server.new do |context|
   when "/redirect-auth.txt"
     context.response.status_code = 302
     context.response.headers["Location"] = "/echo-auth.txt"
-  when "/gz.txt"
-    body = "gzip-body-here"
-    context.response.status_code = 200
-    if context.request.headers["Accept-Encoding"]?.try(&.includes?("gzip"))
-      context.response.headers["Content-Encoding"] = "gzip"
-      io = IO::Memory.new
-      Compress::Gzip::Writer.open(io, &.print(body))
-      context.response.print(io.to_s)
-    else
-      context.response.print(body)
-    end
   when "/gz-always.txt"
     # A server that ignores Accept-Encoding and gzips regardless - urls.py
     # inflates such a body when decompress is set, whether or not the
@@ -278,12 +264,9 @@ private def start_tls_server(cert : String = SELF_SIGNED_CERT, key : String = SE
   port
 end
 
-# Whole-second `elapsed` from a fast local request, pinned as a small
-# non-negative int rather than an exact 0: under `-p 8` the single-OS-
-# thread suite juggles 8 worker fibers plus this file's own HTTP::Server
-# fiber, and a request that normally answers in milliseconds can be
-# scheduled past a whole-second boundary. The shape (present, int, tiny)
-# is what these specs guard - the old exact-0 pins flaked on it.
+# Whole-second `elapsed` from a fast local request: a small non-negative
+# int, never an exact 0 (under `-p 8` scheduling can cross a second
+# boundary).
 private def assert_fast_elapsed(result) : Nil
   elapsed = result["elapsed"].as_i
   (elapsed >= 0).must_equal(true)
@@ -422,12 +405,9 @@ describe "get_url plugin" do
 
   it "applies mode: only after owner:/group: resolve, so an unresolvable owner leaves the download mode: (kilip.chezmoi)" do
     # Ansible's set_fs_attributes_if_different runs owner, then group,
-    # then mode - the unresolvable owner ("") fails the task BEFORE the
-    # chmod, so the dest keeps the download's own 0644 and the failure's
-    # stat block reports it. krikri used to chmod first and reported 0777
-    # on both the dest and in the failure - and the executable dest then
-    # made the role's follow-up command task succeed where real ansible
-    # failed with "Permission denied" on the warm rerun.
+    # then mode - the unresolvable owner ("") fails BEFORE the chmod, so
+    # the dest keeps the download's own 0644 and the failure's stat block
+    # reports it.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url",
       {"url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "mode" => "0777", "owner" => ""},
@@ -443,10 +423,8 @@ describe "get_url plugin" do
 
   it "strips surrounding whitespace off the url before downloading, but reports the raw url" do
     # Real Ansible strips leading/trailing whitespace (including
-    # newlines) off the url before requesting it - urllib rejects the
-    # padded string with "unknown url type:    http" - yet keeps
-    # reporting the raw, unstripped string in the result's url: field
-    # (live-verified against ansible-core 2.19.11).
+    # newlines) off the url before requesting it, yet reports the raw,
+    # unstripped string in the result's url: field.
     dest = File.tempname("get-url-spec")
     raw_url = "   #{GET_URL_TEST_BASE}/file.txt\n\n  "
     result = PluginSpecHelper.run("get_url", {"url" => raw_url, "dest" => dest})
@@ -460,13 +438,8 @@ describe "get_url plugin" do
   end
 
   it "accepts headers: as a real dict (JSON text), not just the comma-separated string form" do
-    # Real bug found benchmarking caddy_ansible.caddy_ansible: its own
-    # `headers: '{{ caddy_github_headers }}'` (a real dict, `{}` by
-    # default) arrives here as its JSON text ("{}") - previously always
-    # split on "," then partitioned on ":" regardless of shape, turning
-    # the literal text "{}" into an HTTP header literally NAMED "{}"
-    # with an empty value. GitHub's real API rejected that outright
-    # with 400 Bad Request; this spec's local server does the same.
+    # A dict headers: value arrives as its JSON text ("{}" when empty);
+    # it must not be split into an HTTP header literally named "{}".
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/echo-headers.txt", "dest" => dest, "headers" => "{}"})
 
@@ -490,8 +463,7 @@ describe "get_url plugin" do
 
   it "converts a k=v string to a dict like real ansible's type='dict' check_type_dict" do
     # Real get_url types headers: as a dict; a string goes through
-    # check_type_dict's key=value parsing, NOT the comma-separated
-    # "key:value" split this plugin used to do.
+    # check_type_dict's key=value parsing, not a comma-separated split.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/echo-headers.txt", "dest" => dest, "headers" => "X-Custom=legacy-form"})
 
@@ -528,12 +500,9 @@ describe "get_url plugin" do
   end
 
   it "rejects an illegal dict key like urllib does, with the title-cased bytes repr" do
-    # KAMI911.java_oracle_jdk11, issue #772: `headers:
-    # Cookie:oraclelicense=accept-securebackup-cookie` converts (split on
-    # the first "=") to the single key "Cookie:oraclelicense", which
-    # urllib's do_open .title()-cases to "Cookie:Oraclelicense" and
-    # http.client rejects before any request - status -1, no dest/elapsed
-    # fields, exactly like real ansible.
+    # Issue #772: a "Cookie:..." key converts to "Cookie:oraclelicense",
+    # which urllib title-cases and http.client rejects before any
+    # request (status -1, no dest/elapsed fields).
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/echo-headers.txt", "dest" => dest, "headers" => "Cookie:oraclelicense=accept-securebackup-cookie"})
 
@@ -546,29 +515,9 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "verifies checksum and reports mismatch as a failure without touching dest" do
-    dest = File.tempname("get-url-spec")
-    result = PluginSpecHelper.run("get_url", {
-      "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    })
-
-    result["failed"].as_bool.must_equal(true)
-    File.exists?(dest).must_equal(false)
-  ensure
-    File.delete(dest) if dest && File.exists?(dest)
-  end
-
   it "treats an empty checksum: string the same as no checksum at all" do
-    # Real bug found benchmarking juju4.openobserve's own "Download
-    # openobserve from openobserve.ai" task: `checksum: "{{
-    # openobserve_hash | default(omit) }}"` where openobserve_hash
-    # DEFAULTS to "" - a real, DEFINED empty string, not undefined - for
-    # this OS/arch combination, so default(omit) never fires; both
-    # Ansible and krikri receive checksum: "" identically.
-    # Ansible's own get_url module treats a falsy checksum the same as
-    # an absent one; this previously tried to verify against the empty
-    # string and failed every download with "checksum mismatch:
-    # expected , got <real hash>".
+    # A defined empty checksum: ("") is as falsy as an absent one for
+    # get_url, so the download is not verified.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => ""})
 
@@ -580,15 +529,8 @@ describe "get_url plugin" do
   end
 
   it "verifies a sha384 checksum correctly, not silently as sha1" do
-    # Real bug found benchmarking geerlingguy.composer's own "Download
-    # Composer installer." task: `checksum: "sha384:{{ ... }}"`.
-    # BasePlugin#native_checksum's own algorithm case only explicitly
-    # handled "md5"/"sha256" - every other algorithm (sha1, sha224,
-    # sha384, sha512) silently fell through to the `else` branch (SHA1)
-    # regardless of what was actually requested, always computing a
-    # 40-hex-char SHA1 digest against a 96-hex-char SHA384 expected
-    # value - "checksum mismatch" on a download that was genuinely
-    # correct.
+    # A sha384: checksum must verify with SHA384, not fall through to
+    # SHA1 (which never matches a 96-hex-char digest).
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
       "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => "sha384:#{FILE_CHECKSUM_SHA384}",
@@ -602,14 +544,9 @@ describe "get_url plugin" do
   end
 
   it "accepts a checksum rendered from a regex_search backref list (brackets stripped like Ansible)" do
-    # Issue #858, SweBarre.opkssh's "Download opkssh" task: Ansible's
-    # regex_search(pattern, '\\1') returns a ONE-ELEMENT LIST, and
-    # embedding that list in the checksum string renders Python's list
-    # repr, so the module receives checksum: "sha256:['<hash>']". Real
-    # get_url strips every non-word character out of the value
-    # (get_url.py's `re.sub(r'\W+', '', checksum).lower()`) before
-    # comparing, so the download succeeds; krikri used to compare
-    # against the bracketed repr verbatim and failed every run.
+    # Issue #858: a regex_search backref renders as "sha256:['<hash>']";
+    # get_url strips non-word characters (`re.sub(r'\W+', '', checksum)`)
+    # before comparing, including in the mismatch message.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
       "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => "sha256:['#{FILE_CHECKSUM}']",
@@ -632,11 +569,8 @@ describe "get_url plugin" do
   end
 
   it "rejects a checksum whose stripped value is not a hexdigest, like Ansible's format check" do
-    # get_url.py's `int(checksum, 16)` check after the \W strip: anything
-    # left that is not a hexdigest fails up front with "The checksum
-    # format is invalid" (no download attempted), carrying the module's
-    # initial result dict shape. Live-verified against ansible-core
-    # 2.19.11 with checksum: "sha256:[zz]".
+    # get_url.py's `int(checksum, 16)` check after the \W strip: a
+    # non-hexdigest fails up front with "The checksum format is invalid".
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
       "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => "sha256:[zz]",
@@ -666,10 +600,8 @@ describe "get_url plugin" do
   end
 
   # get_url.py runs set_fs_attributes_if_different on the checksum-match
-  # skip path even in check mode: it compares owner/group/mode/attributes
-  # without applying, so a stale attribute still flips changed to true
-  # (msg "file already exists but file attributes changed") - krikri used
-  # to skip the probe entirely under --check and report a plain ok.
+  # skip path even in check mode: a stale attribute still flips changed
+  # to true ("file already exists but file attributes changed").
   it "reports a pending attribute change in check mode without touching dest" do
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
@@ -692,17 +624,10 @@ describe "get_url plugin" do
   end
 
   it "re-fetches an existing dest without force and without checksum, reporting changed when the URL content differs" do
-    # Real bug found benchmarking buluma.fish (round952314): its "Add
-    # fish repository key" task (get_url, no checksum:, no force:) hits
-    # the live keyserver.ubuntu.com lookup, whose response can differ
-    # between runs. ansible-core's get_url always performs the HTTP
-    # request when dest exists (a conditional GET keyed on dest's mtime,
-    # or a HEAD in check mode), then decides changed by comparing the
-    # freshly fetched content's SHA1 against the existing dest file's
-    # SHA1 - even with no checksum: param at all. krikri used to
-    # short-circuit to ok purely on dest existence, never making a
-    # request, so a warm rerun could never report changed: true where
-    # Ansible sometimes did.
+    # get_url always performs the HTTP request when dest exists (a
+    # conditional GET keyed on dest's mtime, or a HEAD in check mode),
+    # then decides changed by comparing the freshly fetched content's
+    # SHA1 against dest's - even with no checksum: param.
     dest = File.tempname("get-url-spec")
     File.write(dest, "pre-existing, untouched")
 
@@ -732,11 +657,9 @@ describe "get_url plugin" do
   end
 
   it "reports Ansible's OK (<n> bytes) / status_code: 200 success shape on a fresh download" do
-    # Live-verified against ansible-core 2.19.11: the 200 exit is
-    # module.exit_json(msg=info['msg'], status_code=info['status'], **result)
-    # where urls.py built info['msg'] as "OK (%s bytes)" % the final
-    # response's Content-Length. Previously krikri said plain "OK" with
-    # no status_code at all.
+    # The 200 exit is module.exit_json(msg=info['msg'],
+    # status_code=info['status'], **result), where urls.py built info['msg']
+    # as "OK (%s bytes)" % the final response's Content-Length.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest})
 
@@ -754,8 +677,6 @@ describe "get_url plugin" do
     # Real url_get's 304 branch: exit_json(url, dest, changed=False,
     # msg=info['msg'] ("HTTP Error 304: Not Modified"), status_code=304,
     # elapsed) - no checksum/md5/src keys, since no content came back.
-    # Previously krikri had no conditional GET at all: an existing dest
-    # without force: always re-downloaded in full.
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
     File.touch(dest, COND_TIME)
@@ -775,10 +696,8 @@ describe "get_url plugin" do
   end
 
   it "treats a 304 carrying a non-zero Content-Length as not modified (issue #3277)" do
-    # Real haproxy.org answers a conditional GET with 304 AND the
-    # resource's Content-Length. Python's http.client ignores
-    # Content-Length on a bodyless status; Crystal's parser used to build
-    # a body for it and raise "Status 304 should not have a body".
+    # A 304 may still carry the resource's Content-Length; Python's
+    # http.client ignores it on a bodyless status (issue #3277).
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
     File.touch(dest, COND_TIME)
@@ -834,12 +753,10 @@ describe "get_url plugin" do
     # sha256 completes the download successfully after the header is
     # observed.
     File.touch(dest, COND_TIME)
-    digest = OpenSSL::Digest.new("SHA256")
-    digest.update("cc=no-cache:ims=no")
     result = PluginSpecHelper.run("get_url", {
       "url"      => "#{GET_URL_TEST_BASE}/echo-condition.txt",
       "dest"     => dest,
-      "checksum" => "sha256:#{digest.final.hexstring}",
+      "checksum" => "sha256:#{OpenSSL::Digest.new("SHA256").update("cc=no-cache:ims=no").final.hexstring}",
     })
     File.read(dest).must_equal("cc=no-cache:ims=no")
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -848,16 +765,13 @@ describe "get_url plugin" do
   end
 
   it "reports the pre-move dest sha1 as checksum_dest when a 200 re-download changes the content" do
-    # Real computes result['checksum_dest'] = sha1(dest) BEFORE the
+    # result['checksum_dest'] is sha1(dest) computed BEFORE the
     # compare-and-move, so a content-changing re-download reports the OLD
-    # content's sha1 there (live-verified 2.19.11), not null - null only
-    # when dest did not exist at all.
+    # content's sha1; null only when dest did not exist.
     dest = File.tempname("get-url-spec")
     File.write(dest, "stale-old-content")
     File.touch(dest, COND_TIME)
-    digest = OpenSSL::Digest.new("SHA1")
-    digest.update("stale-old-content")
-    old_sha1 = digest.final.hexstring
+    old_sha1 = sha1_of("stale-old-content")
 
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest})
 
@@ -871,9 +785,8 @@ describe "get_url plugin" do
 
   it "reports status_code: null for a file:// source like Ansible's status-less local result" do
     # urllib's file handler sets no info['status'], so Ansible's final
-    # info.get('status', '') serializes as null (live-verified 2.19.11),
-    # while the msg still carries the local file's size as
-    # "OK (<n> bytes)" from the handler's own Content-length.
+    # info.get('status', '') serializes as null while the msg still
+    # carries the local file's size as "OK (<n> bytes)".
     src = File.tempname("get-url-spec-src")
     File.write(src, FILE_CONTENT)
     dest = File.tempname("get-url-spec")
@@ -900,13 +813,9 @@ describe "get_url plugin" do
   end
 
   it "keeps an existing dest's own mode across the same-filesystem rename, and names the backup like backup_local" do
-    # The kpg get_url fixture (issue #2254) stages under a `tmp_dest:` on
-    # dest's own filesystem, so the final move is a plain rename of the
-    # staging temp onto dest. Real's atomic_move carries an existing
-    # dest's mode and owner onto that temp first (keep_dest_attrs,
-    # get_url.py passes no override); without it the rename landed the
-    # temp's own 0666 & ~umask and a 0640 dest came back 0664 where
-    # ansible leaves it 0640.
+    # Issue #2254: a same-filesystem move is a plain rename, and real
+    # atomic_move carries an existing dest's mode/owner onto the staging
+    # temp first (keep_dest_attrs).
     dest = File.tempname("get-url-spec")
     File.write(dest, "stale content")
     File.chmod(dest, 0o640)
@@ -931,15 +840,9 @@ describe "get_url plugin" do
   end
 
   it "is idempotent when force is given but the existing content already matches (no checksum needed)" do
-    # Real bug found benchmarking geerlingguy.jenkins: its own "Add
-    # Jenkins apt repository key." task uses force: true (Ansible's own get_url semantics: force: true means "always
-    # re-fetch, bypassing freshness checks" - NOT "always report
-    # changed"; it still compares the freshly downloaded content
-    # against dest: before deciding changed). Previously
-    # unconditionally returned changed: true after every force:
-    # download regardless of whether the content actually differed, so
-    # this exact task reported changed forever on a real host, never
-    # converging.
+    # force: true means "always re-fetch, bypassing freshness checks",
+    # not "always report changed": the freshly downloaded content is
+    # still compared against dest: before deciding changed.
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
 
@@ -963,34 +866,13 @@ describe "get_url plugin" do
     File.exists?(dest).must_equal(false)
   end
 
-  it "settles to changed: false on a check_mode conditional GET answered 304 (issue #1032)" do
-    # Issue #1032 (adriano-di-giovanni.node-js's "download setup script"
-    # in a check phase): Ansible conditionally HEADs the URL under
-    # --check and settles to ok when the server answers 304, while krikri
-    # skipped the request entirely and always reported changed: true -
-    # the recap then read changed=1 against Ansible's changed=0.
-    dest = File.tempname("get-url-spec")
-    File.write(dest, FILE_CONTENT)
-    File.touch(dest, COND_TIME)
-
-    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/conditional.txt", "dest" => dest, "_ansible_check_mode" => "true"})
-
-    result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("HTTP Error 304: Not Modified")
-    result["status_code"].as_i.must_equal(304)
-    File.read(dest).must_equal(FILE_CONTENT)
-  ensure
-    File.delete(dest) if dest && File.exists?(dest)
-  end
-
   it "compares dest against an EMPTY source on a check_mode 200, like Ansible's HEAD" do
     # get_url.py's check-mode exit compares the staged copy's sha1
     # against dest's - and the check-mode request is a HEAD, so that copy
-    # is empty (Ansible's own documented detail: "the changed status will
-    # reflect comparison to an empty source file", live-verified against
-    # ansible-core 2.21.6). A dest holding the URL's exact content still
-    # reports changed: true; only a 304 settles to changed: false. The
-    # result carries no status_code/md5sum - this exit precedes both.
+    # is empty (issue #1039; live-verified against ansible-core 2.21.6).
+    # A dest holding the URL's exact content still reports changed: true;
+    # only a 304 settles to changed: false. This exit precedes
+    # status_code/md5sum and removes the staged file.
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
 
@@ -999,26 +881,24 @@ describe "get_url plugin" do
     result["changed"].as_bool.must_equal(true)
     result["checksum_src"].as_s.must_equal(sha1_of(""))
     result["checksum_dest"].as_s.must_equal(sha1_of(FILE_CONTENT))
+    result["msg"].as_s.must_equal("OK (#{FILE_CONTENT.bytesize} bytes)")
+    result["status_code"]?.must_be_nil
+    result["md5sum"]?.must_be_nil
     result.as_h.keys.must_equal([
       "msg", "changed", "checksum_dest", "checksum_src", "dest",
       "elapsed", "url", "src", "uid", "gid", "owner", "group", "mode", "state", "size",
     ])
+    File.exists?(result["src"].as_s).must_equal(false)
     File.read(dest).must_equal(FILE_CONTENT)
   ensure
     File.delete(dest) if dest && File.exists?(dest)
   end
 
   it "stages the FULL body for a redirected check_mode HEAD on a pre-3.13 Python" do
-    # Issue #1101 (devsoul.codeception's "Install Codeception.":
-    # http://codeception.com/codecept.phar 301 -> https, ubuntu 22.04 /
-    # python 3.10). Real get_url's module runs under the target's own
-    # Python, and only 3.13's urllib keeps a redirected HEAD a HEAD -
-    # before that, HTTPRedirectHandler.redirect_request builds the
-    # follow-up Request without a method, so it goes out as a GET and the
-    # staged copy holds the WHOLE body. That makes the check-mode
-    # checksum comparison against an already-converged dest report ok,
-    # where krikri (keeping the HEAD, so staging nothing) called it
-    # changed and diverged.
+    # Issue #1101: only 3.13's urllib keeps a redirected HEAD a HEAD -
+    # before that, HTTPRedirectHandler.redirect_request drops the method
+    # and the follow-up goes out as GET, so check mode stages the WHOLE
+    # body and an already-converged dest reports ok.
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
 
@@ -1035,11 +915,8 @@ describe "get_url plugin" do
   end
 
   it "keeps the HEAD across a redirect on Python 3.13, so a converged dest still reports changed" do
-    # The other side of issue #1101: 3.13's redirect_request passes the
-    # original method on, so the redirected request is still a HEAD and
-    # the staged copy stays empty - Ansible then reports changed for a
-    # dest that already matches. Both halves must hold, or krikri would
-    # trade the old divergence for its mirror image on 3.13 targets.
+    # The other side of issue #1101: 3.13's redirect_request keeps HEAD,
+    # so the staged copy stays empty and a matching dest reports changed.
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
 
@@ -1068,34 +945,12 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "compares real content for a file:// URL under check_mode (its handler ignores the method)" do
-    # urllib's FileHandler returns the file's bytes whatever the request
-    # method is, so the staged copy is the full content and check mode
-    # converges like a real run (live-verified vs ansible-core 2.21.6).
-    src = File.tempname("get-url-spec-src")
-    dest = File.tempname("get-url-spec")
-    File.write(src, FILE_CONTENT)
-    File.write(dest, FILE_CONTENT)
-
-    result = PluginSpecHelper.run("get_url", {"url" => "file://#{src}", "dest" => dest, "_ansible_check_mode" => "true"})
-
-    result["changed"].as_bool.must_equal(false)
-    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-  ensure
-    File.delete(src) if src && File.exists?(src)
-    File.delete(dest) if dest && File.exists?(dest)
-  end
-
   it "reports ok under check_mode when the conditional HEAD is answered 304" do
-    # Issue #1039 (awasilyev.tomcat-container's "Install dumb init",
-    # round 29903302): real get_url's --check run sends HEAD with
+    # Issues #1032/#1039: real get_url's --check run sends HEAD with
     # If-Modified-Since (method = 'HEAD' if module.check_mode else 'GET'),
     # and a converged dest short-circuits on the server's 304 to
-    # changed: false ("ok"). krikri made no request at all in check mode
-    # and unconditionally reported changed: true. The 304 exit is shared
-    # with the non-check conditional GET - the same url_get branch in
-    # get_url.py either way. Live-verified against ansible-core 2.19.11
-    # on the round's own GitHub release URL.
+    # changed: false ("ok"). The 304 exit is shared with the non-check
+    # conditional GET.
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
     File.touch(dest, COND_TIME)
@@ -1111,42 +966,12 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "compares against an empty source under check_mode: a converged dest still reports changed" do
-    # get_url.py's check-mode 200 exit compares sha1 of the staged HEAD
-    # body (always EMPTY) against sha1(dest) - Ansible's documented
-    # "the changed status will reflect comparison to an empty source
-    # file" / "will report incorrect changed status" - so a dest that
-    # already matches the URL's content reports changed: true with
-    # checksum_src = sha1 of empty whenever the server answers 200 rather
-    # than 304. That exit also carries no status_code/md5sum keys and
-    # drops the staged file (get_url.py's os.remove(tmpsrc)). Live-
-    # verified against ansible-core 2.19.11 (issue #1039, with the dest
-    # aged past the server's Last-Modified so If-Modified-Since cannot
-    # short-circuit).
-    dest = File.tempname("get-url-spec")
-    File.write(dest, FILE_CONTENT)
-
-    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "_ansible_check_mode" => "true"})
-
-    result["changed"].as_bool.must_equal(true)
-    result["checksum_src"].as_s.must_equal(sha1_of(""))
-    result["checksum_dest"].as_s.must_equal(sha1_of(FILE_CONTENT))
-    result["msg"].as_s.must_equal("OK (#{FILE_CONTENT.bytesize} bytes)")
-    result["status_code"]?.must_be_nil
-    result["md5sum"]?.must_be_nil
-    File.read(dest).must_equal(FILE_CONTENT)
-    File.exists?(result["src"].as_s).must_equal(false)
-  ensure
-    File.delete(dest) if dest && File.exists?(dest)
-  end
-
   it "compares real content under check_mode for a file:// source, whose handler ignores the HEAD method" do
     # Live-verified against ansible-core 2.19.11: check mode does request
     # method HEAD, but urllib's FileHandler serves the whole file
     # regardless of method, so a file:// copy whose dest already matches
-    # reports ok (changed: false, checksum_src == checksum_dest == the
-    # real content's sha1) where an http(s) source compares against the
-    # empty HEAD body instead.
+    # reports ok (checksum_src == checksum_dest == the real content's
+    # sha1) where an http(s) source compares against the empty HEAD body.
     src = File.tempname("get-url-spec-src")
     File.write(src, FILE_CONTENT)
     dest = File.tempname("get-url-spec")
@@ -1154,6 +979,7 @@ describe "get_url plugin" do
 
     result = PluginSpecHelper.run("get_url", {"url" => "file://#{src}", "dest" => dest, "_ansible_check_mode" => "true"})
 
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     result["changed"].as_bool.must_equal(false)
     result["checksum_src"].as_s.must_equal(sha1_of(FILE_CONTENT))
     result["checksum_dest"].as_s.must_equal(sha1_of(FILE_CONTENT))
@@ -1164,26 +990,11 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "fails clearly on a 404" do
-    dest = File.tempname("get-url-spec")
-
-    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/missing.txt", "dest" => dest})
-
-    result["failed"].as_bool.must_equal(true)
-    File.exists?(dest).must_equal(false)
-  ensure
-    File.delete(dest) if dest && File.exists?(dest)
-  end
-
   # Every failure shape below is Ansible's own url_get branch
-  # (get_url.py) driven by the status the Ansible module's fetch_url
-  # folds its exceptions into - `info['status'] == -1` fails with
-  # msg=info['msg'] and NO status_code, anything else that is not 200
-  # fails with msg="Request failed", status_code=info['status'] and
-  # response=info['msg']. krikri used to report every download failure as
-  # "failed to download <url>: ..." plus a made-up `status_code: -1`.
-  # Live-verified against ansible-core 2.19.11 (localhost playbooks,
-  # connection: local, the failed result registered and dumped).
+  # (get_url.py) driven by the status fetch_url folds exceptions into:
+  # `info['status'] == -1` fails with msg=info['msg'] and NO status_code;
+  # any other non-200 fails with msg="Request failed",
+  # status_code=info['status'] and response=info['msg'].
   describe "generic download-failure shapes" do
     it "reports a non-200 response as Ansible's 'Request failed' branch (msg, status_code, response)" do
       dest = File.tempname("get-url-spec")
@@ -1233,6 +1044,7 @@ describe "get_url plugin" do
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("Request failed: <urlopen error [Errno 111] Connection refused>")
+      result["msg"].as_s.wont_include("Resource temporarily unavailable")
       result["url"].as_s.must_equal("http://127.0.0.1:#{closed_port}/x")
       result["dest"].as_s.must_equal(dest)
       assert_fast_elapsed(result)
@@ -1314,11 +1126,7 @@ describe "get_url plugin" do
     it "counts the check-mode HEAD request line in the ascii-encode failure position" do
       # get_url.py: `method = 'HEAD' if module.check_mode else 'GET'` - the
       # UnicodeEncodeError position counts the whole request line, so
-      # --check's "HEAD <target> HTTP/1.1" reports positions one higher
-      # than the GET request line for the same target. This is the exact
-      # inofix.acme-tiny-sign URL from round29908300, where ansible-playbook
-      # said "position 35" under --check while a GET-position-only
-      # emulation said 34.
+      # --check's "HEAD <target> HTTP/1.1" reports one higher than GET.
       dest = File.tempname("get-url-spec")
 
       result = PluginSpecHelper.run("get_url", {
@@ -1454,11 +1262,9 @@ describe "get_url plugin" do
     end
 
     it "reports an https response-head timeout with ssl's read-timeout text" do
-      # Same wait, over TLS: live-verified against ansible-core 2.21, the
-      # timeout lands inside ssl's read and its text is "The read
-      # operation timed out", which fetch_url's OSError branch reports as
-      # "Connection failure: The read operation timed out" (issue #984).
-      # get_url must not flatten it to the plaintext socket wording.
+      # Over TLS the timeout lands inside ssl's read, whose text is "The
+      # read operation timed out" (issue #984); it must not be flattened to
+      # the plaintext socket wording.
       cert_path = PluginSpecHelper.tmp_path("hang.crt")
       key_path = PluginSpecHelper.tmp_path("hang.key")
       Process.run("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -1581,12 +1387,9 @@ describe "get_url plugin" do
     end
 
     it "reports a peer that closes before any response as fetch_url's OSError branch" do
-      # Issue #2319 (uspdev.vimspell's "Download languages"): the ftp.pl.vim.org
-      # mirror hangs up mid-request, and ansible-core 2.21.6 reports
+      # Issue #2319: a peer that hangs up before any response reports
       # http.client's RemoteDisconnected text through fetch_url's OSError
-      # branch (live-verified). krikri surfaced Crystal's own "Unexpected
-      # end of http response" under "Request failed: <urlopen error ...>",
-      # i.e. urllib's URLError branch, with no status_code either way.
+      # branch, not urllib's URLError wording.
       close_server = TCPServer.new("127.0.0.1", 0)
       close_port = close_server.local_address.port
       spawn do
@@ -1624,11 +1427,9 @@ describe "get_url plugin" do
     end
 
     it "reports a peer that resets before any response with python's str(OSError) text" do
-      # Same branch, reset instead of a clean close: live-verified against
-      # ansible-core 2.21.6, the msg is "[Errno 104] Connection reset by
-      # peer". Crystal's own text here is "read (#<TCPSocket:0x...>):
-      # Connection reset by peer", whose address and inspect no ansible
-      # output ever contains.
+      # Same branch, reset instead of a clean close: the msg is
+      # "[Errno 104] Connection reset by peer", never Crystal's inspect
+      # with a socket address.
       rst_server = TCPServer.new("127.0.0.1", 0)
       rst_port = rst_server.local_address.port
       spawn do
@@ -1692,7 +1493,7 @@ describe "get_url plugin" do
       # result dict (checksum_src/checksum_dest/src/...) with
       # changed: false - nothing has been moved onto dest: yet.
       dest = File.tempname("get-url-spec")
-      expected_wrong = "0" * 64
+      expected_wrong = ZERO_SHA256
 
       result = PluginSpecHelper.run("get_url", {
         "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest,
@@ -1723,7 +1524,7 @@ describe "get_url plugin" do
 
       result = PluginSpecHelper.run("get_url", {
         "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest,
-        "checksum" => "sha256:#{"0" * 64}",
+        "checksum" => "sha256:#{ZERO_SHA256}",
       })
 
       result["failed"].as_bool.must_equal(true)
@@ -1811,10 +1612,9 @@ describe "get_url plugin" do
     end
 
     it "fails a bare relative dest with Ansible's empty-dirname 'Destination  does not exist'" do
-      # os.path.dirname("47") is "" (no separator at all), and "" is not a
-      # directory - real get_url fails AFTER the download with "Destination
-      #  does not exist" (empty interpolation, live-verified) instead of
-      # treating the dest as relative to "." and succeeding (issue #1120).
+      # Issue #1120: os.path.dirname("47") is "" and "" is no directory,
+      # so get_url fails AFTER the download with "Destination  does not
+      # exist" instead of resolving relative to ".".
       dir = PluginSpecHelper.tmp_path("geturl-reldst-#{Random::Secure.hex(4)}")
       Dir.mkdir_p(dir)
 
@@ -1868,29 +1668,6 @@ describe "get_url plugin" do
     end
   end
 
-  it "names a refused connect with urllib's own errno text" do
-    # Live-verified against ansible-core 2.19.11: the msg for a refused
-    # connect is urllib's URLError str(), "<urlopen error [Errno 111]
-    # Connection refused>". krikri reported Crystal's connect wording
-    # ("Error connecting to '127.0.0.1:<port>': Resource temporarily
-    # unavailable") because Crystal 1.21.1's event loop raises the live
-    # libc errno (EAGAIN) instead of the ECONNREFUSED the kernel recorded
-    # (see PluginHelpers::SocketConnect).
-    dest = File.tempname("get-url-spec")
-    closed_server = TCPServer.new("127.0.0.1", 0)
-    closed_port = closed_server.local_address.port
-    closed_server.close
-
-    result = PluginSpecHelper.run("get_url", {"url" => "http://127.0.0.1:#{closed_port}/x", "dest" => dest})
-
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_include("<urlopen error [Errno 111] Connection refused>")
-    result["msg"].as_s.wont_include("Resource temporarily unavailable")
-    File.exists?(dest).must_equal(false)
-  ensure
-    File.delete(dest) if dest && File.exists?(dest)
-  end
-
   it "follows a redirect" do
     dest = File.tempname("get-url-spec")
 
@@ -1903,15 +1680,9 @@ describe "get_url plugin" do
   end
 
   it "sends a Set-Cookie response's cookie back on the next redirect hop" do
-    # Ansible's fetch_url ALWAYS attaches a CookieJar + HTTPCookieProcessor
-    # (urls.py), so each response's Set-Cookie feeds the jar and the next
-    # request - every redirect hop included - carries the matching cookies
-    # back. get_url used to send nothing, which made auth-flow redirect
-    # chains diverge: xilonz.trellis_nixstats' agent download only
-    # converges (to the login page ansible then happily saves) once the
-    # flow's csrf/session cookies travel with the hops; a cookie-less
-    # client is redirected forever and dies on the redirect budget with
-    # "too many redirects" (issue #868).
+    # fetch_url always attaches a CookieJar + HTTPCookieProcessor
+    # (urls.py), so each response's Set-Cookie feeds the jar and every
+    # following request carries the matching cookies (issue #868).
     dest = File.tempname("get-url-spec")
 
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/cookie-set-echo.txt", "dest" => dest})
@@ -1923,10 +1694,8 @@ describe "get_url plugin" do
   end
 
   it "converges a cookie-gated redirect chain instead of exhausting the redirect budget" do
-    # The issue #868 shape itself: the gate keeps bouncing a cookie-less
-    # client to itself (fresh URL each time, like the webpros login flow's
-    # fresh flow ids) until "too many redirects"; with the cookie the
-    # chain lands on a 200 and the download succeeds.
+    # Issue #868: a cookie-gated redirect chain converges on a 200 only
+    # once the flow's cookie travels with the hops.
     dest = File.tempname("get-url-spec")
 
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/cookie-flow-start.txt", "dest" => dest})
@@ -1980,11 +1749,8 @@ describe "get_url plugin" do
   end
 
   it "follows a 308 redirect on Python 3.11 and later" do
-    # Issue #3104: viniciusfs.vagrant's get_url of
-    # https://www.vagrantup.com/downloads.html answered 308 on a host whose
-    # module Python is >=3.11, where urllib's HTTPRedirectHandler follows
-    # it and ansible downloads the page. krikri hardcoded the <=3.10 set
-    # and failed the task.
+    # Issue #3104: on module Python >=3.11, urllib's
+    # HTTPRedirectHandler follows a 308.
     dest = File.tempname("get-url-spec")
 
     result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/redirect-308.txt", "dest" => dest},
@@ -2013,7 +1779,7 @@ describe "get_url plugin" do
     result["response"].as_s.must_equal("HTTP Error 308: Permanent Redirect")
     result["url"].as_s.must_equal("#{GET_URL_TEST_BASE}/redirect-308-noloc.txt")
     result["dest"].as_s.must_equal(dest)
-    result["elapsed"].as_i.must_equal(0)
+    assert_fast_elapsed(result)
     File.exists?(dest).must_equal(false)
   ensure
     File.delete(dest) if dest && File.exists?(dest)
@@ -2046,15 +1812,9 @@ describe "get_url plugin" do
   end
 
   it "names a directory-dest download after the redirect target, not the original URL path (Content-Disposition)" do
-    # Real bug found benchmarking mrlesmithjr.guacamole (round 979121):
-    # its download URL is apache.org/dyn/closer.cgi?action=download&...,
-    # whose own path is just /dyn/closer.cgi. Real get_url derives a
-    # directory-dest filename AFTER the request (final response's
-    # Content-Disposition, else the FINAL post-redirect URL's basename);
-    # krikri derived it up front from the original URL, landing the file
-    # at <dir>/closer.cgi so the role's next unarchive task failed with
-    # "Source ... failed to transfer" while Ansible had already put
-    # the tarball where unarchive expected it.
+    # A directory-dest filename is derived AFTER the request: the final
+    # response's Content-Disposition, else the final post-redirect URL's
+    # basename - never the original URL's path.
     dest_dir = File.join(File.tempname("get-url-spec"), "dl")
     Dir.mkdir_p(dest_dir)
 
@@ -2087,12 +1847,9 @@ describe "get_url plugin" do
   end
 
   it "names a directory-dest download index.html when the URL's path ends in a slash" do
-    # Python's os.path.basename keeps the empty tail of a trailing-slash
-    # path ("/ffmpeg/" -> ""), so Ansible saves such a download under its
-    # index.html fallback; Crystal's File.basename strips the slash and
-    # would write <dir>/ffmpeg. Found benchmarking ucsdlib.ffmpeg (issue
-    # #231): its https://johnvansickle.com/ffmpeg/ fetch into a directory
-    # dest then broke the role's next grep on index.html.
+    # Issue #231: Python's os.path.basename keeps the empty tail of a
+    # trailing-slash path ("/ffmpeg/" -> ""), so the download lands at
+    # index.html.
     parent = PluginSpecHelper.tmp_path("geturl-slash-#{Random::Secure.hex(4)}")
     dest_dir = File.join(parent, "dl")
     Dir.mkdir_p(dest_dir)
@@ -2129,14 +1886,9 @@ describe "get_url plugin" do
   end
 
   it "stages a directory-dest download in an ansible-tmp module dir like Ansible's src" do
-    # Real get_url stages in module.tmpdir (the per-task ansible-tmp-
-    # <epoch>-<pid>-<rand> dir under ~/.ansible/tmp) and reports THAT
-    # staged path as the result's src, never dest-adjacent (issue #525:
-    # krikri's src read /tmp/.get_url_* where ansible reported the
-    # ansible-tmp path). The final move may then cross devices, covered
-    # by move_into_place's EXDEV fallback (Ansible's own atomic_move
-    # behavior). The staging dir is plugin-local, so it must also be
-    # gone once the download landed.
+    # Issue #525: real get_url stages in module.tmpdir (the per-task
+    # ansible-tmp-... dir under ~/.ansible/tmp), reports that path as
+    # src, and removes the staging dir once the download landed.
     dest_dir = PluginSpecHelper.tmp_path("geturl-stage-#{Random::Secure.hex(4)}")
     Dir.mkdir_p(dest_dir)
 
@@ -2176,12 +1928,9 @@ describe "get_url plugin" do
   end
 
   it "falls back to the system temp dir when remote_tmp cannot be created (issue #1353)" do
-    # softasap.sa_loki_promtail downloads as `become_user: loki`, a
-    # createhome: no user whose /home/loki does not exist. Real's
-    # basic.py tmpdir then warns "Unable to use ... as temporary
-    # directory, falling back to system default" and stages under
-    # tempfile.gettempdir(); krikri used to crash on the mkdir and fail
-    # the whole role run with "Plugin execution failed".
+    # Issue #1353: when remote_tmp cannot be created, basic.py warns
+    # "Unable to use ... as temporary directory, falling back to system
+    # default" and stages under tempfile.gettempdir().
     skip "root bypasses the HOME permissions this fallback needs" if PluginSpecHelper.running_as_root?
 
     home = PluginSpecHelper.tmp_path("geturl-fallback-home-#{Random::Secure.hex(4)}")
@@ -2211,11 +1960,8 @@ describe "get_url plugin" do
   end
 
   it "resolves a checksum URL by parsing the per-file hash from a sha256sums file" do
-    # Real bug found benchmarking andrewrothstein.terraform (round 154 v3):
-    # Ansible's get_url documents checksum: as accepting a URL
-    # pointing at a sha256sums-format file, not just a literal hash -
-    # parse_checksum stored the URL string itself as the "expected" hash,
-    # which could never match a real download.
+    # Ansible's get_url accepts checksum: as a URL pointing at a
+    # sha256sums-format file, resolving the per-file hash.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
       "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => "sha256:#{GET_URL_TEST_BASE}/sha256sums.txt",
@@ -2229,15 +1975,8 @@ describe "get_url plugin" do
   end
 
   it "resolves a checksum URL that holds only a bare hash, no filename at all" do
-    # Real bug found benchmarking githubixx.kubectl's own "Download
-    # kubectl binary" task: dl.k8s.io publishes one "<binary>.sha512"
-    # file per binary containing NOTHING but the hex hash (no filename,
-    # unlike the multi-file sha256sums format above) - Ansible's
-    # get_url accepts this shape directly. The sha*sums-style "<hash>
-    # <filename>" parsing only ever matched a line with a filename
-    # token to compare against, so a single bare-hash line never
-    # matched anything and always raised "no checksum entry found",
-    # even though the hash itself was right there on its own.
+    # A checksum URL holding only a bare hash (no filename) is accepted
+    # directly by get_url.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
       "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => "sha256:#{GET_URL_TEST_BASE}/file.txt.sha256-bare",
@@ -2246,18 +1985,6 @@ describe "get_url plugin" do
     result["changed"].as_bool.must_equal(true)
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     File.read(dest).must_equal(FILE_CONTENT)
-  ensure
-    File.delete(dest) if dest && File.exists?(dest)
-  end
-
-  it "fails when the checksum URL points to a sha256sums file with no matching entry" do
-    dest = File.tempname("get-url-spec")
-    result = PluginSpecHelper.run("get_url", {
-      "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => "sha256:#{GET_URL_TEST_BASE}/sha256sums-no-match.txt",
-    })
-
-    result["failed"].as_bool.must_equal(true)
-    File.exists?(dest).must_equal(false)
   ensure
     File.delete(dest) if dest && File.exists?(dest)
   end
@@ -2271,11 +1998,9 @@ describe "get_url plugin" do
   end
 
   it "retries basic auth on a 401 challenge when force_basic_auth is unset (the default)" do
-    # Real get_url's force_basic_auth default is false: the first request
-    # goes out WITHOUT Authorization and one retry is made WITH it on a
-    # 401 challenge (urllib's HTTPBasicAuthHandler) - previously this
-    # plugin always sent the header up front instead (mirroring the
-    # force_basic_auth: true flow).
+    # force_basic_auth defaults to false: the first request goes out
+    # without Authorization and one retry carries it after a 401
+    # challenge (urllib's HTTPBasicAuthHandler).
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
       "url" => "#{GET_URL_TEST_BASE}/auth.txt", "dest" => dest,
@@ -2316,12 +2041,9 @@ describe "get_url plugin" do
   end
 
   it "authenticates with the username/password argument-spec aliases" do
-    # `username:`/`password:` are url_argument_spec()'s aliases of
-    # url_username/url_password. AnsibleModule resolves an alias into the
-    # canonical key; krikri's validator resolves it for its own checks but the
-    # plugin still receives the caller's own spelling, so reading only the
-    # canonical key sent no credentials at all and died on the 401 (issue
-    # #2625). copy/file read both spellings for attr/attributes the same way.
+    # Issue #2625: `username:`/`password:` are url_argument_spec()'s
+    # aliases of url_username/url_password; the plugin receives the
+    # caller's own spelling and must read both.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
       "url" => "#{GET_URL_TEST_BASE}/auth.txt", "dest" => dest,
@@ -2393,12 +2115,9 @@ describe "get_url plugin" do
   end
 
   it "requests identity encoding whether or not decompress is set" do
-    # urllib's http.client puts `Accept-Encoding: identity` on every
-    # request (putrequest) - decompress: only gates urls.py's own
-    # GzipDecodedReader, never the request - so a compressing server
-    # answers with the identity bytes real sees. Asking for identity is
-    # also what keeps Crystal's HTTP::Client from judging the response's
-    # Content-Encoding at all (see the "None" spec below).
+    # urllib's http.client sends `Accept-Encoding: identity` on every
+    # request; decompress: only gates urls.py's GzipDecodedReader, never
+    # the request.
     {"decompress false" => "false", "decompress unset" => nil}.each do |label, decompress|
       dest = File.tempname("get-url-spec")
       params = {"url" => "#{GET_URL_TEST_BASE}/echo-accept-encoding.txt", "dest" => dest}
@@ -2412,13 +2131,8 @@ describe "get_url plugin" do
   end
 
   it "downloads a body whose Content-Encoding is not gzip (GCS's literal None)" do
-    # Issue #2151: Google Cloud Storage answers arknoll.selenium's
-    # selenium-server-standalone jar URL with `Content-Encoding: None` -
-    # the stored content-encoding, and with nothing stored that value is
-    # the string "None". Real ansible's urllib ignores an encoding it does
-    # not know and stores the bytes; krikri let Crystal's HTTP::Client
-    # validate the header, which abandons such a response and surfaces as
-    # "Request failed: <urlopen error Unexpected end of http response>".
+    # Issue #2151: urllib ignores a Content-Encoding it does not know
+    # (GCS stores the literal "None") and keeps the bytes.
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
       "url" => "#{GET_URL_TEST_BASE}/content-encoding-none.txt", "dest" => dest,
@@ -2452,15 +2166,8 @@ describe "get_url plugin" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    # Re-gzipping here to build an expected byte string is only stable
-    # within one second: Crystal's Gzip writer stamps the CURRENT unix
-    # time into the header's MTIME field, and the server gzipped its own
-    # copy when it answered, so a second boundary between the download
-    # and this assert shifts the bytes by one (a run that straddled one
-    # failed here on an otherwise identical payload). Compare what the
-    # stored bytes mean instead - still verbatim on the wire (the gzip
-    # magic survived, nothing inflated it) and the same body once
-    # decompressed.
+    # Gzip's MTIME header is non-deterministic, so compare the magic
+    # bytes and the decompressed payload rather than re-gzipping.
     stored = File.read(dest)
     stored.to_slice[0, 2].hexstring.must_equal("1f8b")
     Compress::Gzip::Reader.open(IO::Memory.new(stored), &.gets_to_end).must_equal("gzip-body-here")
@@ -2558,13 +2265,10 @@ describe "get_url plugin" do
   end
 
   it "reconciles stale mode on the skip path and reports changed like Ansible" do
-    # Real get_url runs set_fs_attributes_if_different even when the
-    # download is skipped (no force, checksum matches), and a stale
-    # file-common attribute flips the result to changed: true with msg
-    # "file already exists but file attributes changed" - previously the
-    # skip path applied mode/owner/group silently and always reported
-    # changed: false, and owner: was its only reconciliation (no chattr
-    # flags, no SELinux context).
+    # set_fs_attributes_if_different runs even when the download is
+    # skipped (no force, checksum matches): a stale file-common attribute
+    # flips the result to changed: true ("file already exists but file
+    # attributes changed").
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
     File.chmod(dest, 0o644)
@@ -2598,12 +2302,9 @@ describe "get_url plugin" do
   end
 
   it "accepts '-'-prefixed attributes: (chattr flags) and reports changed like Ansible's set_attributes_if_different" do
-    # Mirrors lineinfile_spec.cr's own attributes: spec (Ansible
-    # reports changed unconditionally for '-'-prefixed requests,
-    # ansible/ansible#33745). The dest lands on the default tempdir,
-    # which rootless fuse-overlayfs containers back with a filesystem
-    # that rejects every chattr flag op (Ansible fails the task
-    # there identically) - skip the success-path pin on such a fs.
+    # Ansible reports changed unconditionally for '-'-prefixed
+    # attributes requests (ansible/ansible#33745). Skip on filesystems
+    # that reject chattr flag operations (rootless fuse-overlayfs).
     skip "filesystem rejects chattr flag operations" unless PluginSpecHelper.chattr_clear_supported?
     dest = File.tempname("get-url-spec")
     File.write(dest, FILE_CONTENT)
@@ -2639,10 +2340,8 @@ describe "get_url plugin" do
   end
 
   it "copies a file:// URL like Ansible's local-file handler, with full result metadata" do
-    # Found via an ad-hoc CLI comparison sweep against Ansible
-    # (2026-09-13): `ansible -m get_url -a "url=file:///etc/hostname
-    # dest=/tmp/x"` succeeds and returns full stat metadata, while
-    # krikri previously failed with "Unsupported scheme: file".
+    # urllib's local-file handler copies file:// URLs and returns full
+    # stat metadata.
     src = File.tempname("get-url-spec-src")
     dest = File.tempname("get-url-spec")
     File.write(src, FILE_CONTENT)
@@ -2663,13 +2362,9 @@ describe "get_url plugin" do
   end
 
   it "serializes the success result in real get_url's key order (changed: true)" do
-    # ansible-core 2.19.11's registered get_url result runs
-    # msg, status_code, changed, checksum_dest, checksum_src, dest,
-    # elapsed, url, src, md5sum, then add_path_info's stat block -
-    # verified live via `{{ g | to_json }}` on a registered get_url
-    # task (the -v dump sorts alphabetically, so the order is only
-    # observable programmatically). krikri's wire result previously
-    # led with its fixed `changed` header instead.
+    # Real get_url's result key order is msg, status_code, changed,
+    # checksum_dest, checksum_src, dest, elapsed, url, src, md5sum, then
+    # add_path_info's stat block (observable only programmatically).
     src = File.tempname("get-url-spec-src")
     dest = File.tempname("get-url-spec")
     File.write(src, FILE_CONTENT)
@@ -2782,14 +2477,9 @@ describe "get_url plugin" do
     end
 
     it "reports a directory dest as the directory itself, before any filename derivation" do
-      # Real's pre-request failures fail_json with the module's own dest
-      # param - the directory-dest filename is only derived after a
-      # request completes - so a directory dest is named as the DIRECTORY.
-      # Live-verified against ansible-core 2.19.11 (a garbage ciphers
-      # list over a directory dest reports "dest": "<dir>", state:
-      # directory). krikri used to name an up-front filename guess
-      # (<dir>/<url basename>) here - the same wrong shape the
-      # download-failure spec pins the other way for the request path.
+      # Pre-request failures fail_json with the module's own dest param -
+      # the directory-dest filename is only derived after a request
+      # completes - so a directory dest is named as the DIRECTORY.
       parent = PluginSpecHelper.tmp_path("geturl-dirdest-#{Random::Secure.hex(4)}")
       dest_dir = File.join(parent, "dl")
       Dir.mkdir_p(dest_dir)
@@ -2891,14 +2581,9 @@ describe "get_url plugin" do
     end
 
     it "reports the cipher failure ahead of a missing client_cert" do
-      # make_context applies ciphers: (set_ciphers) BEFORE it loads the
-      # client certificate chain, so a task carrying both a garbage cipher
-      # list and a client_cert: file that does not exist fails with the
-      # cipher error - live-verified against ansible-core 2.19.11 (get_url
-      # with ciphers: [yrsmlh, uajhkq, dygslx] and a missing
-      # client_cert: reports "Connection failure: ('No cipher can be
-      # selected.',)"; the same missing client_cert with a real cipher
-      # name reports the Errno 2 instead).
+      # make_context applies ciphers: (set_ciphers) BEFORE loading the
+      # client certificate chain, so a garbage cipher list wins over a
+      # missing client_cert:.
       dest = File.tempname("get-url-spec")
       missing = PluginSpecHelper.tmp_path("no-such-client-cert-#{Random::Secure.hex(4)}.pem")
       result = PluginSpecHelper.run("get_url", {
@@ -2923,11 +2608,8 @@ describe "get_url plugin" do
       # could not possibly have connected.
       dest = PluginSpecHelper.tmp_path("checksum-skip-#{Random::Secure.hex(4)}.txt")
       File.write(dest, FILE_CONTENT)
-      digest = OpenSSL::Digest.new("SHA256")
-      digest.update(FILE_CONTENT)
-
       result = PluginSpecHelper.run("get_url", {
-        "url" => "wezwmn", "dest" => dest, "checksum" => "sha256:#{digest.final.hexstring}",
+        "url" => "wezwmn", "dest" => dest, "checksum" => "sha256:#{FILE_CHECKSUM}",
         "ciphers" => %(["fdpfji"]),
       })
 
@@ -2938,22 +2620,14 @@ describe "get_url plugin" do
     end
 
     it "carries elapsed and url on the checksum-skip result" do
-      # get_url.py's two "file already exists" exit_json calls spread its
-      # module-level result dict (**result), so the skip result also
-      # carries elapsed: 0 (the initial value; no download ran) and the
-      # url it was given. Visible whenever another key is read off the
-      # register:ed result, as marverix.chromium's
-      # changed_when: "response.status_code != 200" is on a warm rerun -
-      # ansible printed "elapsed": 0, "url": ... where krikri's dict
-      # stopped after the stat block (issue #2440).
+      # Issue #2440: the "file already exists" skip result spreads
+      # get_url.py's module-level result dict, carrying elapsed: 0 and
+      # url.
       dest = PluginSpecHelper.tmp_path("checksum-skip-shape-#{Random::Secure.hex(4)}.txt")
       File.write(dest, FILE_CONTENT)
-      digest = OpenSSL::Digest.new("SHA256")
-      digest.update(FILE_CONTENT)
-
       result = PluginSpecHelper.run("get_url", {
         "url" => "https://example.invalid/chromium.tar.xz", "dest" => dest,
-        "checksum" => "sha256:#{digest.final.hexstring}",
+        "checksum" => "sha256:#{FILE_CHECKSUM}",
       })
 
       result["msg"].as_s.must_equal("file already exists")
