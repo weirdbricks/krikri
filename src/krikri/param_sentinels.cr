@@ -9,9 +9,7 @@ require "base64"
 
 module Krikri
   # Sentinel a rendered param value is compared against to detect
-  # Ansible's `omit` magic variable (`{{ item.proto | default(omit) }}` -
-  # konstruktoid-hardening's "Allow outgoing specified ports" task uses
-  # exactly this to drop `proto:` for loop items that don't specify one).
+  # Ansible's `omit` magic variable (`{{ item.proto | default(omit) }}`).
   # Ansible's `omit` causes the *parameter itself* to be dropped from
   # the module call entirely, not set to some placeholder value - can't be
   # represented as a plain rendered string, so FilterEngine's `default`
@@ -30,7 +28,7 @@ module Krikri
   # The param wire between the executor and a plugin binary is
   # strings-only, so a module call whose param natively resolved to
   # Python None (`enablerepo: "{{ item.enablerepo | default('') }}"` with
-  # a null item field - round 900905 officel.httpd) would collapse to the
+  # a null item field) would collapse to the
   # same "" as a real empty string, which Ansible's argument specs
   # treat completely differently (an explicit None fails every `type:
   # list` param; an empty string coerces to an empty list just fine -
@@ -41,19 +39,19 @@ module Krikri
   # module's argspec consult BasePlugin#explicit_null_param?.
   NONE_SENTINEL = "__crystal_ansible_none__"
 
-  # Prefix marking a set_fact param value as the JSON encoding of the
-  # expression's NATIVELY-TYPED result, not substituted display text.
+  # Prefix marking a param value as the JSON encoding of the
+  # expression's NATIVELY-TYPED result, not substituted display text
+  # (set_fact values and debug's msg-container leaves ride it).
   # The executor's param wire is strings-only, so a whole-single-span
   # `{{ expr }}` set_fact value (the only shape ansible-core 2.19
   # native-typing keeps unstringified) would otherwise arrive at the
   # set_fact plugin as bare text and get re-coerced by string shape -
   # which is pre-2.19 `ANSIBLE_JINJA2_NATIVE=off` literal_eval behavior,
   # not 2.19's "the expression's own type is the value's type" rule: a
-  # Jinja string expression stays a str even when it looks like a number
-  # (pluggero.openssh round 981024: "{{ '8.9' }}" became the float 8.9,
-  # so `openssh_installed_version != openssh_pkg_mgr_version` compared
-  # float-to-str and was always true, forcing a package reinstall every
-  # run). The control character makes a false positive on a *literal*
+  # Jinja string expression stays a str even when it looks like a number,
+  # so string-shape coercion turning `{{ '8.9' }}` into the float 8.9
+  # makes a later str-to-str version comparison never match. The control
+  # character makes a false positive on a *literal*
   # (non-templated) set_fact value - which still takes the legacy
   # string-shape coercion below - effectively impossible.
   NATIVE_TYPED_PREFIX = "\u{E000}native:"
@@ -158,7 +156,7 @@ module Krikri
       body = body[0...sep]
     end
     JSON.parse(body)
-  rescue
+  rescue JSON::ParseException
     nil
   end
 
@@ -265,7 +263,7 @@ module Krikri
     return nil unless at
     parsed = JSON.parse(value[(at + DATA_KEY_TYPES_SUFFIX.size)..])
     parsed.as_h?
-  rescue
+  rescue JSON::ParseException
     nil
   end
 
@@ -280,8 +278,7 @@ module Krikri
   # Python-repr string, which is what f'{name!r}' does to the str()
   # text here.
   def self.invalid_variable_name_text(display : String, type_name : String?, repr_string : String -> String) : String
-    shown = type_name && !%w[int float bool NoneType].includes?(type_name) ? "Invalid variable name of type '#{type_name}'." : "Invalid variable name #{repr_string.call(display)}#{type_name ? " of type '#{type_name}'" : ""}."
-    shown
+    type_name && !%w[int float bool NoneType].includes?(type_name) ? "Invalid variable name of type '#{type_name}'." : "Invalid variable name #{repr_string.call(display)}#{type_name ? " of type '#{type_name}'" : ""}."
   end
 
   # Executor-side encode: passes valid-UTF-8 text through untouched (the
@@ -296,7 +293,7 @@ module Krikri
   def self.decode_binary_wire_value(value : String) : String
     return value unless value.starts_with?(BINARY_WIRE_PREFIX)
     Base64.decode_string(value[BINARY_WIRE_PREFIX.size..])
-  rescue
+  rescue Base64::Error
     value
   end
 
@@ -309,7 +306,7 @@ module Krikri
   def self.non_string_scalar(value : String?) : JSON::Any?
     return nil unless value && value.starts_with?(NON_STRING_PARAM_PREFIX)
     JSON.parse(value[NON_STRING_PARAM_PREFIX.size..])
-  rescue
+  rescue JSON::ParseException
     nil
   end
 
@@ -320,7 +317,7 @@ module Krikri
   def self.native_typed_scalar(value : String?) : JSON::Any?
     return nil unless value && value.starts_with?(NATIVE_TYPED_PREFIX)
     decode_native_wire_json(value[NATIVE_TYPED_PREFIX.size..])
-  rescue
+  rescue JSON::ParseException
     nil
   end
 
@@ -329,7 +326,7 @@ module Krikri
   def self.non_string_member_scalar(value : String?) : JSON::Any?
     return nil unless value && value.starts_with?(NON_STRING_MEMBER_PREFIX)
     JSON.parse(value[NON_STRING_MEMBER_PREFIX.size..])
-  rescue
+  rescue JSON::ParseException
     nil
   end
 
@@ -389,10 +386,11 @@ module Krikri
   def self.restore_native_param_values(params : JSON::Any?) : JSON::Any?
     hash = params.try(&.as_h?)
     return params unless hash
-    return params unless hash.each_value.any? do |value|
-                           text = value.as_s?
-                           text && (text.includes?(NON_STRING_PARAM_PREFIX) || text.includes?(NON_STRING_MEMBER_PREFIX))
-                         end
+    marked = hash.each_value.any? do |value|
+      text = value.as_s?
+      text && (text.includes?(NON_STRING_PARAM_PREFIX) || text.includes?(NON_STRING_MEMBER_PREFIX))
+    end
+    return params unless marked
 
     JSON::Any.new(hash.transform_values { |value| restore_native_param_value(value) })
   end
@@ -403,7 +401,7 @@ module Krikri
   # a string to as_i64?/as_bool?), and a comma-joined list's marked
   # members go back to their own plain text. Anything unmarked is
   # returned untouched.
-  def self.restore_native_param_value(value : JSON::Any) : JSON::Any
+  private def self.restore_native_param_value(value : JSON::Any) : JSON::Any
     text = value.as_s?
     return value unless text
     if native = non_string_scalar(text)
@@ -614,11 +612,11 @@ module Krikri
     python_int_from_string(value)
   end
 
-  def self.python_int_none_type_error : String
+  private def self.python_int_none_type_error : String
     python_int_type_error("NoneType")
   end
 
-  def self.python_int_type_error(type_name : String) : String
+  private def self.python_int_type_error(type_name : String) : String
     "int() argument must be a string, a bytes-like object or a real number, not '#{type_name}'"
   end
 
@@ -926,25 +924,6 @@ module Krikri
     return nil unless parts
     kind, payload = parts
     kind == 'n' ? "null" : payload
-  end
-
-  # The YAML scalar node a marked key represents, so a YAML emitter writes
-  # it bare (`1: a`, `true: t`, `null: n`) instead of quoting it.
-  def self.key_marker_yaml_node(key : String) : JSON::Any?
-    parts = key_marker_parts(key)
-    return nil unless parts
-    kind, payload = parts
-    case kind
-    when 'i'
-      if n = payload.to_i64?
-        JSON::Any.new(n)
-      else
-        JSON::Any.new(bigint_sentinel(payload))
-      end
-    when 'f' then JSON::Any.new(payload.to_f64)
-    when 'b' then JSON::Any.new(payload == "true")
-    else          JSON::Any.new(nil)
-    end
   end
 
   # The JSON/text form of marked keys: each marker string becomes the plain

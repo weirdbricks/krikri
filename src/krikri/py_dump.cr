@@ -314,9 +314,10 @@ module Krikri
 
       # PyYAML's yaml.dump represents a Python scalar key as its own scalar
       # type, so a marked int/bool/None/float key dumps bare, not quoted
-      # (issues #2770, #2801).
+      # (issues #2770, #2801). key_marker_value decodes the marker to that
+      # scalar's JSON form.
       private def yaml_key_node(key : String) : JSON::Any
-        Krikri.key_marker_yaml_node(key) || JSON::Any.new(key)
+        Krikri.key_marker_value(key) || JSON::Any.new(key)
       end
 
       # PyYAML sorts by the Python keys themselves, so an all-int mapping
