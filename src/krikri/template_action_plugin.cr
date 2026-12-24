@@ -1,5 +1,4 @@
 require "json"
-require "digest/md5"
 require "krikri-jinja/krikri_jinja"
 require "./krikri_jinja_filters"
 require "./needle_lookup"
@@ -11,7 +10,6 @@ require "./local_tmp"
 require "./template_syntax_error_text"
 require "./template_render_failure"
 require "./unknown_filter"
-require "./conditional_evaluator"
 require "./engine_plugin_argument_error"
 
 module Krikri
@@ -20,6 +18,10 @@ module Krikri
   # Then sends rendered content to remote host
 
   class TemplateActionPlugin < ActionPlugin
+    # Task params whose non-string YAML literal must keep its native type
+    # (see execute's demotion loop).
+    NATIVE_PARAM_KEYS = ["src", "dest", "output_encoding"]
+
     @render_error : String? = nil
 
     # Set alongside @render_error when the render failed with the engine's
@@ -33,17 +35,15 @@ module Krikri
     # Set alongside @render_error when the render died on Python's own type
     # rules inside the engine - an iteration TypeError (`{% for x in v %}`
     # over a defined-but-null var, issue #274) or a membership one
-    # (`{% if 'k' in v %}`, issue #2427). Real 2.19.11 does not fail with a
-    # rendered-but-generic "Failed to render template" wording: the
-    # TypeError unwinds out of the action plugin UNCAUGHT, carrying the
-    # value's PYTHON type name (the engine's Crystal one never appears),
-    # and takes the same crash shape as the #jinja2: directive failure:
-    # "Task failed: Error rendering template: 'NoneType' object is not
-    # iterable" (live-verified, issue #274), the [ERROR] block's cause
-    # pointing at the template FILE's Origin exactly like it - path only,
-    # no line/column. Holds the full cause wording, which the shared
-    # Krikri.template_type_error_wording answers for every such shape (nil
-    # when it cannot state the Python name with certainty).
+    # (`{% if 'k' in v %}`, issue #2427). Real 2.19.11 lets the TypeError
+    # unwind uncaught, carrying the value's PYTHON type name: "Task failed:
+    # Error rendering template: 'NoneType' object is not iterable"
+    # (live-verified, issue #274), the [ERROR] block's cause pointing at
+    # the template FILE's Origin, path only, no line/column. Holds
+    # Krikri.template_type_error_wording's full cause wording (nil when it
+    # cannot state the Python name with certainty), or the bare raw_message
+    # of an unhandled engine TemplateError or a lookup('template') failure
+    # that takes the same crash shape.
     @render_error_type_error : String? = nil
 
     # Overrides the caused-by Origin for a render failure whose cause lives
@@ -150,13 +150,12 @@ module Krikri
     # @render_error (crash_failure's #error_origin).
     @directive_error : String? = nil
 
-    # The lexer options this render parsed its template with, and the
-    # include files it actually loaded (see
-    # TemplateSearchPathLoader#resolved_templates). The fact-read probe
-    # re-parses the loaded includes to attribute their reads to this
-    # file's templating operation (issue #1603).
+    # The lexer options this render parsed its template with. The include
+    # files it loaded live on @template_loader (see
+    # TemplateSearchPathLoader#resolved_templates); the fact-read probe
+    # re-parses them to attribute their reads to this file's templating
+    # operation (issue #1603).
     @render_lexer_options : KrikriJinja::LexerOptions? = nil
-    @loaded_template_files = [] of String
 
     # Raised for an invalid `#jinja2:` directive value - Ansible's
     # TemplateOverrides dataclass post-init validation (or ast.
@@ -181,7 +180,7 @@ module Krikri
       # gives the plugin binaries.
       demoted = Hash(String, String).new
       @params.each do |key, value|
-        if !{"src", "dest", "output_encoding"}.includes?(key) && (native = Krikri.non_string_scalar(value))
+        if !NATIVE_PARAM_KEYS.includes?(key) && (native = Krikri.non_string_scalar(value))
           demoted[key] = Krikri.non_string_param_text(native)
         else
           demoted[key] = value
@@ -324,17 +323,14 @@ module Krikri
         ))
       end
 
-      # Calculate MD5 of rendered content
-      content_md5 = Digest::MD5.hexdigest(rendered_content)
-
       # newline_sequence: Ansible passes this to the Jinja2
       # environment, whose lexer normalizes EVERY newline in the rendered
       # output (the template source's own line breaks and any Jinja-emitted
       # ones alike) to the requested sequence - verified byte-level
       # against ansible-core 2.19.4 (newline_sequence="\r\n" turns a
-      # plain-LF template's entire output into CRLF). Crinja's lexer
-      # hard-codes "\n", so the same normalization is applied to the
-      # finished render here: split on any newline form and rejoin (the
+      # plain-LF template's entire output into CRLF). The engine's lexer
+      # normalizes newlines to "\n", so the same normalization is applied to
+      # the finished render here: split on any newline form and rejoin (the
       # same shape Jinja2's lexer itself uses). Done AFTER
       # render_template's own trailing-newline normalization so the
       # appended final newline obeys the sequence too.
@@ -389,8 +385,7 @@ module Krikri
       # real source, so the dest-is-a-directory basename logic and the
       # module's `src` echo are unaffected.
       staged_src = Path.new(Krikri::LocalTmp.staged_dir) / File.basename(src)
-      modified_params["_rendered_from_template"] = staged_src.to_s # Track for debugging
-      modified_params["_content_checksum"] = content_md5           # For idempotency
+      modified_params["_rendered_from_template"] = staged_src.to_s # Template module src/diff echo
       modified_params["_template_surrogate_escape"] = "1" if surrogate_escaped
       modified_params["output_encoding"] = output_encoding if output_encoding
 
@@ -483,7 +478,7 @@ module Krikri
 
     private def render_template_body(template_content : String, template_path : String) : String?
       directive_overrides, content = extract_jinja2_directive(template_content)
-      content = rewrite_crinja_compat(content) unless custom_delimiters?
+      content = rewrite_jinja_compat(content) unless custom_delimiters?
 
       options = KrikriJinja::LexerOptions.new(
         block_start: delimiter_param("block_start_string", "{%"),
@@ -535,7 +530,6 @@ module Krikri
       # #prepare_frame_gate).
       template_loader = build_template_loader(template_path)
       @template_loader = template_loader
-      @loaded_template_files = template_loader.try(&.resolved_templates) || [] of String
       engine = KrikriJinja.derive_engine(
         template_loader, options,
         KrikriJinja.ansible_strict_undefined,
@@ -1039,7 +1033,7 @@ module Krikri
       reads = [] of String
       return nil unless collect_unconditional_reads(template.body, false, reads)
       reads
-    rescue
+    rescue KrikriJinja::TemplateError
       nil
     end
 
@@ -1675,7 +1669,8 @@ module Krikri
                                                 template_vars : Hash(String, JSON::Any),
                                                 template_path : String) : Bool
       options = @render_lexer_options
-      return false unless options
+      loader = @template_loader
+      return false unless options && loader
       # Arming each include replaces the gate's per-file state; the probes
       # that still walk THIS template afterwards must see its own again.
       previous_bound = @frame_gate_bound
@@ -1684,12 +1679,12 @@ module Krikri
       begin
         outer_path = File.expand_path(template_path)
         parsed = [] of KrikriJinja::Nodes::TemplateNode
-        @loaded_template_files.each do |include_path|
+        loader.resolved_templates.each do |include_path|
           next if include_path == outer_path
           next unless File.file?(include_path)
           content = begin
             File.read(include_path)
-          rescue
+          rescue IO::Error
             next
           end
           include_template = begin
@@ -1948,7 +1943,7 @@ module Krikri
     # operators over them. Filters, tests and calls are excluded - a
     # role-local filter or a lookup runs controller-side work - except
     # `pytruthy`, this engine's own pure truthiness wrapper around every
-    # `{% if %}`/`{% elif %}` condition (see #rewrite_crinja_compat).
+    # `{% if %}`/`{% elif %}` condition (see #rewrite_jinja_compat).
     private def gate_probe_expr?(expr : KrikriJinja::Nodes::ExprNode) : Bool
       case expr
       when KrikriJinja::Nodes::ConstNode, KrikriJinja::Nodes::NameNode
@@ -2112,19 +2107,12 @@ module Krikri
       "Error rendering template: '#{name}' not found in search #{plural}: #{listed}"
     end
 
-    # Ansible's own wording for a strict-undefined failure is
-    # "'name' is undefined"; krikri-jinja already uses that phrasing. An
-    # attribute miss is reworded from Jinja's "'dict object' has no
-    # attribute 'x'" to ansible-core's "object of type 'dict' has no
-    # attribute 'x'".
-    private def jinja_error_message(ex : KrikriJinja::TemplateError) : String
-      ansible_wording(ex, line_prefix: true)
-    end
-
-    # The engine message with the attribute-miss rewording; line_prefix
-    # false drops TemplateError's "line N: " wrapper (the bare
-    # ansible-core wording for an undefined-variable failure carries no
-    # line info, unlike a template syntax error which keeps it).
+    # The engine message with the attribute-miss rewording (Jinja's
+    # "'dict object' has no attribute 'x'" becomes ansible-core's
+    # "object of type 'dict' has no attribute 'x'"); line_prefix false
+    # drops TemplateError's "line N: " wrapper (the bare ansible-core
+    # wording for an undefined-variable failure carries no line info,
+    # unlike a template syntax error which keeps it).
     private def ansible_wording(ex : KrikriJinja::TemplateError, line_prefix : Bool) : String
       base = line_prefix ? (ex.message || "template render failed") : (ex.raw_message || ex.message || "template render failed")
       Krikri.jinja_attribute_miss_wording(base)
@@ -2178,8 +2166,8 @@ module Krikri
       false
     end
 
-    # JSON-shaped counterpart of #prepare_template_vars, for the krikri-jinja
-    # render path: Ansible templates a role default's own value
+    # The JSON scope payload #prepare_template_vars_json builds for the
+    # krikri-jinja render path: Ansible templates a role default's own value
     # recursively, so a default that is itself an unrendered expression
     # resolves before the template sees it.
     #
@@ -2233,10 +2221,7 @@ module Krikri
     # real templates a variable where a template uses it (issue #2945).
     LAZY_SCOPE_NAMES = Set{"lookup", "query", "q"}
 
-    private def lazily_scoped?(template : KrikriJinja::Nodes::TemplateNode?) : Bool
-      return false unless template
-      names = Set(String).new
-      collect_template_names(template, names)
+    private def lazily_scoped?(names : Set(String)) : Bool
       names.any? { |name| LAZY_SCOPE_NAMES.includes?(name) }
     end
 
@@ -2344,7 +2329,11 @@ module Krikri
       # Only a file that reaches variables BY STRING needs the split scope:
       # every other template keeps every stored name (unread ones RAW), the
       # way issue #2049 left it.
-      lazy = !prepared_names.nil? && lazily_scoped?(template)
+      lazy = if names = prepared_names
+               lazily_scoped?(names)
+             else
+               false
+             end
       vars = {} of String => JSON::Any
       engine_vars = lazy ? ({} of String => JSON::Any) : vars
       unread_names = [] of String
@@ -2383,16 +2372,12 @@ module Krikri
       vars["template_destpath"] = JSON::Any.new(@params["dest"]) if @params["dest"]?
       vars["vars"] = JSON::Any.new(vars.dup)
       return TemplateRenderScope.new(vars, vars) if unread_names.empty?
-      engine_vars["inventory_hostname"] = vars["inventory_hostname"]
-      engine_vars["ansible_host"] = vars["ansible_host"]
-      engine_vars["ansible_managed"] = vars["ansible_managed"]
-      engine_vars["template_host"] = vars["template_host"]
-      engine_vars["template_path"] = vars["template_path"]
-      engine_vars["template_fullpath"] = vars["template_fullpath"]
-      engine_vars["template_run_date"] = vars["template_run_date"]
-      engine_vars["environment"] = vars["environment"]
-      if destpath = vars["template_destpath"]?
-        engine_vars["template_destpath"] = destpath
+      {"inventory_hostname", "ansible_host", "ansible_managed", "template_host",
+       "template_path", "template_fullpath", "template_run_date", "environment",
+       "template_destpath"}.each do |key|
+        if value = vars[key]?
+          engine_vars[key] = value
+        end
       end
       engine_vars["vars"] = JSON::Any.new(engine_vars.dup)
 
@@ -2499,10 +2484,10 @@ module Krikri
       value
     end
 
-    # Method-call `.join(` form that Jinja2 permits but Crinja's
+    # Method-call `.join(` form that Jinja2 permits but the engine's
     # parser rejects: `{{ "SEP".join(LIST) }}` is the standard `sep.join(list)`
     # idiom (dev-sec os_hardening's securetty template uses it). Rewritten
-    # into the equivalent `LIST | join("SEP")` filter, which Crinja supports.
+    # into the equivalent `LIST | join("SEP")` filter.
     # $1 = the sep string literal, $2 = the list expression being joined.
     # `[^"\\]` excludes `\n` too (not just cosmetic): a template
     # with an ODD number of `"` characters total has no valid second
@@ -2517,11 +2502,11 @@ module Krikri
 
     # Method-call `.split(...)` - real Python's own str.split() method
     # (not a Jinja2 filter - Jinja2 exposes native object methods
-    # directly), rejected by Crinja's parser the same way `.items()`
-    # was. dev-sec apache_hardening's own httpd.conf.j2 uses it to pick
-    # the minor version out of an already-parsed `apache_version`
-    # string: `{% if apache_version.split('.')[1] == '4' %}`. Rewritten
-    # to `VAR | split(ARGS)` (see jinja_filters.cr's own :split filter).
+    # directly), rejected by the engine's parser. dev-sec
+    # apache_hardening's own httpd.conf.j2 uses it to pick the minor
+    # version out of an already-parsed `apache_version` string:
+    # `{% if apache_version.split('.')[1] == '4' %}`. Rewritten to
+    # `VAR | split(ARGS)` (see jinja_filters.cr's own :split filter).
     # $1 = the dotted/bracketed variable expression being split
     # (`apache_version`, `_apache_version.stdout`, ...), $2 = the raw
     # argument text (possibly empty, for Python's own no-arg whitespace-
@@ -2532,50 +2517,30 @@ module Krikri
     # of capping splits at two (`split(sep, maxsplit)` means something
     # else).
     #
-    # Group 1 alternates `.ident`/`[...]` suffixes in any order - real
-    # bug found benchmarking githubixx.ansible_role_wireguard's own
-    # wg.conf.j2: the old pattern only allowed dot-segments *before* any
-    # bracket-index suffix (`foo.bar[0]`), so `hostvars[host].
-    # wireguard_address.split('/')[0]` (a bracket, THEN more dots) never
-    # matched starting from "hostvars" at all - the regex engine instead
-    # found a match starting mid-expression, from "wireguard_address"
-    # alone, silently leaving the "hostvars[host]." prefix untouched and
-    # producing the syntactically invalid "hostvars[host].(wireguard_
-    # address | split('/', 0))" (a stray `.(` Crinja's own parser
-    # rejects outright: "Expected IDENTIFIER, got LEFT_PAREN").
+    # Group 1 alternates `.ident`/`[...]` suffixes in any order so the
+    # match starts at the expression root: a dot-segments-only pattern
+    # would fail to match `hostvars[host].wireguard_address.split('/')[0]`
+    # from "hostvars" and instead rewrite from "wireguard_address",
+    # leaving a syntactically invalid `hostvars[host].(...)` prefix
+    # (githubixx.ansible_role_wireguard's wg.conf.j2).
     SPLIT_METHOD = /([A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^\]]*\])*)\.split\(([^)]*)\)(?:\[(\d+)\])?/
 
     # A `{% if EXPR %}`/`{% elif EXPR %}` statement tag - $1/$4 are the
     # optional whitespace-control markers, either the trim `-` or the
-    # keep `+` (both preserved as-is on rewrite - the `+` must survive
-    # so the vendored Crinja fork's native `+` handling still sees it;
-    # the `+` forms used to be pre-stripped out of the whole template,
-    # see #render_template's comment for why that's gone), $2 the
-    # keyword, $3 the condition - each is wrapped with `| pytruthy`
-    # below (see the comment inside the gsub block) so a falsy-but-
-    # non-empty condition behaves like real Jinja2. Deliberately does
-    # NOT match `{% for %}` - `for x in list`
-    # is valid Crinja syntax on its own and must never be touched.
+    # keep `+` (both preserved as-is on rewrite so the engine's native
+    # whitespace-control handling still sees them), $2 the keyword, $3 the
+    # condition - each is wrapped with `| pytruthy` below (see the comment
+    # inside the gsub block) so a falsy-but-non-empty condition behaves
+    # like real Jinja2. Deliberately does NOT match `{% for %}` - `for x
+    # in list` is valid syntax on its own and must never be touched.
     TAG_IF_ELIF = /\{%(-|\+?)\s*(if|elif)\s+(.*?)\s*(-|\+?)%\}/
 
-    # `{% for (key, value) in dict.items() %}` - the idiomatic real-
-    # Jinja2 way to iterate a dict's key/value pairs (mysql_hardening's
-    # own hardening.cnf.j2 writes it exactly this way). Only the parens
-    # around the loop variables need stripping - the vendored crinja
-    # fork's `.items()` is a real method on Hash values (see
-    # `lib/crinja/src/runtime/python_hash_methods.cr`), so `.items()`
-    # itself is left alone and evaluated for real rather than textually
-    # stripped. Was NOT always true: an earlier FOR_ITEMS_METHOD regex
-    # used to strip `.items()` out entirely and rely on Crinja's bare
-    # `{% for k, v in dict %}` already yielding (key, value) pairs - a
-    # real deviation from Python/Jinja2 (where a bare dict for-loop
-    # iterates keys only) that happened to produce the right pairs, but
-    # silently broke `.items() | sort` (jtyr.nsswitch's own nsswitch.
-    # conf.j2: `{% for key, val in nsswitch_config.items() | sort %}`)
-    # by sorting the raw dict instead of its item tuples. Removed once
-    # `.items()` support landed in the fork - verified live against
-    # both jtyr.nsswitch (`.items() | sort`) and jtyr.motd (`.items()`
-    # alone, item.motd.j2), byte-for-byte identical to Ansible.
+    # `{% for (key, value) in dict.items() %}` - the idiomatic Jinja2 way
+    # to iterate a dict's key/value pairs (mysql_hardening's
+    # hardening.cnf.j2 writes it exactly this way). Only the parens around
+    # the loop variables are stripped; `.items()` itself is evaluated
+    # natively by the engine and must stay (stripping it would break
+    # `.items() | sort`, jtyr.nsswitch's nsswitch.conf.j2).
     FOR_TUPLE_PARENS = /(\{%-?\s*for\s+)\(([^)]+)\)(\s+in\s+)/
 
     # Reads one of the six Jinja delimiter-string task params, falling
@@ -2594,7 +2559,7 @@ module Krikri
     # Jinja2 defaults, because Ansible merges them into the same override
     # set the gate consults.
     private def template_engine_would_render?(content : String) : Bool
-      return true if content.starts_with?("#jinja2:")
+      return true if content.starts_with?(JINJA2_DIRECTIVE_PREFIX)
       [delimiter_param("variable_start_string", "{{"),
        delimiter_param("block_start_string", "{%"),
        delimiter_param("comment_start_string", "{#")].any? { |marker| content.includes?(marker) }
@@ -2649,7 +2614,7 @@ module Krikri
     end
 
     # True when any of the six Jinja delimiter-string task params (Ansible's block_start_string/...) is set to a non-default value.
-    # The text-level Jinja compat rewrites (#rewrite_crinja_compat's
+    # The text-level Jinja compat rewrites (#rewrite_jinja_compat's
     # JOIN_METHOD/SPLIT_METHOD/TAG_IF_ELIF/FOR_TUPLE_PARENS regexes) hard-code the
     # classic delimiter shapes; with custom delimiters those byte
     # sequences are literal template text, and rewriting them would
@@ -2673,8 +2638,8 @@ module Krikri
     # (only recognized on the template's literal first line, matching
     # Ansible) into a {key => bool} overrides hash, and returns the
     # template content with that line removed. Only trim_blocks/
-    # lstrip_blocks are understood (the only ones any Crinja config knob
-    # here maps to); an unrecognized key is ignored rather than raising -
+    # lstrip_blocks are understood (the only options this directive
+    # parser maps); an unrecognized key is ignored rather than raising -
     # Ansible supports a couple of others (keep_trailing_newline,
     # variable_start_string, ...) this directive parser doesn't map
     # (the delimiter strings are honored as TASK params instead, see
@@ -2686,24 +2651,24 @@ module Krikri
     # validation - so a quoted string where a bool is required dies with
     # "Syntax error in template: TemplateOverrides.trim_blocks must be
     # <class 'bool'> instead of <class 'str'>" (the quoted-`"true"` header
-    # apolloclark.packetbeat's packetbeat-6.6.yml carries, round 1500121:
-    # this engine coerced it leniently and PASSED where ansible-playbook
-    # failed the task). True/False pass; None/int/float/str/dict/list are
-    # each reported with their own Python type name, exactly like the
-    # dataclass validator's f-string. A value literal_eval cannot parse
-    # at all (bare lowercase `true`, an identifier, ...) is real's
-    # "malformed node or string" ValueError - whose message embeds a
-    # per-process <ast.Name object at 0x...> address real itself can never
-    # reproduce across runs (same unmatchable-nondeterminism class as
-    # apt's retry-jitter output), so the address here is a stable
-    # placeholder and only the wording/class is matched.
+    # apolloclark.packetbeat's packetbeat-6.6.yml carries, round 1500121).
+    # True/False pass; None/int/float/str/dict/list are each reported
+    # with their own Python type name, exactly like the dataclass
+    # validator's f-string. A value literal_eval cannot parse at all
+    # (bare lowercase `true`, an identifier, ...) is real's "malformed
+    # node or string" ValueError - whose message embeds a per-process
+    # <ast.Name object at 0x...> address real itself can never reproduce
+    # across runs, so the address here is a stable placeholder and only
+    # the wording/class is matched.
+    JINJA2_DIRECTIVE_PREFIX = "#jinja2:"
+
     private def extract_jinja2_directive(template : String) : {Hash(String, Bool), String}
       lines = template.split('\n', 2)
-      first_line = lines[0]? || ""
+      first_line = (lines[0]? || "").strip
 
-      return {Hash(String, Bool).new, template} unless first_line.strip.starts_with?("#jinja2:")
+      return {Hash(String, Bool).new, template} unless first_line.starts_with?(JINJA2_DIRECTIVE_PREFIX)
 
-      {directive_overrides(first_line.strip[8..]), lines[1]? || ""}
+      {directive_overrides(first_line[JINJA2_DIRECTIVE_PREFIX.size..]), lines[1]? || ""}
     end
 
     # Ansible makes TWO passes over the header, and which pass fails decides
@@ -2788,48 +2753,44 @@ module Krikri
       end
     end
 
-    # Text-level Jinja compat rewrites left over from the Crinja era.
-    # Inline ternaries (`{{ A if C else B }}`) are deliberately NOT
-    # rewritten here: krikri-jinja parses and evaluates them natively,
-    # and LAZILY - the old Crinja-era rewrite turned each one into
-    # `C | ternary(A, B)`, a filter call whose arguments are evaluated
-    # eagerly, so an untaken branch containing an invalid expression
+    # Text-level Jinja compat rewrites applied before parsing: `.join(` /
+    # `.split(...)` method calls, `{% if %}`/`{% elif %}` conditions
+    # (wrapped with `| pytruthy`), and parenthesized `for` targets. Inline
+    # ternaries (`{{ A if C else B }}`) are deliberately NOT rewritten
+    # here: the engine parses and evaluates them natively, and LAZILY - an
+    # eager filter rewrite would evaluate the untaken branch
     # (rolehippie.prometheus's default.j2: `' --storage.tsdb.retention.
     # size=' + prometheus_tsdb_retention_size if ... | default(false)
-    # else ''`, with the var defaulting to null) failed the whole render
-    # with "unsupported operands for +: String and Nil" where real
-    # Jinja2 never even evaluates the untaken branch (round 5460382).
-    private def rewrite_crinja_compat(template : String) : String
+    # else ''`, with the var defaulting to null, failed with "unsupported
+    # operands for +: String and Nil" where real Jinja2 never evaluates it).
+    REWRITE_MAX_PASSES = 20
+
+    private def rewrite_jinja_compat(template : String) : String
       # A `{% raw %}` body is literal text - the text-level rewrites below
       # must never touch it. Without this, the TAG_IF_ELIF rewrite turned
       # a raw body's `{% if y %}` into `{% if (y) | pytruthy %}`, so a
       # template rendered through the template module emitted rewritten
       # source where ansible emitted the raw bytes verbatim (WS-021).
-      return rewrite_crinja_compat_text(template) unless template.includes?("raw")
+      return rewrite_jinja_compat_text(template) unless template.includes?("raw")
       spans = TemplateDoTagScanner.raw_block_spans(template)
-      return rewrite_crinja_compat_text(template) if spans.empty?
+      return rewrite_jinja_compat_text(template) if spans.empty?
       String.build do |io|
         cursor = 0
         spans.each do |(start, stop)|
-          io << rewrite_crinja_compat_text(template[cursor...start])
+          io << rewrite_jinja_compat_text(template[cursor...start])
           io << template[start...stop]
           cursor = stop
         end
-        io << rewrite_crinja_compat_text(template[cursor..])
+        io << rewrite_jinja_compat_text(template[cursor..])
       end
     end
 
-    private def rewrite_crinja_compat_text(template : String) : String
-      # Bounded defense-in-depth against a non-converging rewrite pass -
-      # every individual rewrite below is believed idempotent once
-      # applied, but this loop already hung the whole process for real
-      # (100% CPU, no return) from one whitespace-handling bug in the
-      # since-removed ternary rewrite; a hard cap turns any *future*
-      # such bug into a merely-imperfect render instead of a permanent
-      # hang. Matches the same bounded-retemplating pattern
-      # VarSubstitutor# substitute already uses for its own "re-render
-      # until stable" loop.
-      20.times do
+    private def rewrite_jinja_compat_text(template : String) : String
+      # Bounded defense-in-depth against a non-converging rewrite pass: a
+      # hard cap turns any future idempotence bug into a merely-imperfect
+      # render instead of a permanent hang (same bounded-retemplating
+      # pattern VarSubstitutor#substitute uses for its own loop).
+      REWRITE_MAX_PASSES.times do
         once = template
         # Rewrite `.join(` method calls to the join filter.
         once = once.gsub(JOIN_METHOD) do
@@ -2845,32 +2806,25 @@ module Krikri
         # `| pytruthy` (see the comment inside the block below).
         once = once.gsub(TAG_IF_ELIF) do
           condition = $3
-          # Already wrapped by an earlier pass through this same loop
-          # (see the loop-convergence comment on #rewrite_crinja_compat)
-          # - leave it exactly as-is instead of nesting another `|
-          # pytruthy` around it every iteration, which would never
-          # converge (`once` would keep differing from `template`
-          # forever).
+          # Already wrapped by an earlier pass through this same loop -
+          # leave it exactly as-is instead of nesting another `| pytruthy`
+          # around it every iteration, which would never converge (`once`
+          # would keep differing from `template` forever).
           if condition.ends_with?("| pytruthy")
             "{%#{$1} #{$2} #{condition} #{$4}%}"
           else
             # `| pytruthy` (see jinja_filters.cr) fixes real Python/
-            # Jinja2 truthiness for the *whole* condition - Crinja's own
-            # Value#truthy? treats an empty string as truthy (a real
-            # gap: ssh_hardening/os_hardening both default several vars
-            # to `""` specifically to mean "unset", e.g. `ssh_deny_
-            # users: ""`, and gate a config line on `{% if ssh_deny_
-            # users %}`). Applied unconditionally to every if/elif tag,
-            # not just ones already touched by the `in` rewrite -
-            # strictly more correct in every case, since real_truthy?
-            # agrees with Crinja::Value#truthy? on everything except the
-            # empty-collection cases it was already getting wrong.
+            # Jinja2 truthiness for the *whole* condition (an empty string
+            # or empty collection is false in Python/Jinja2; ssh_hardening
+            # and os_hardening default several vars to `""` to mean
+            # "unset" and gate config lines on them). Applied unconditionally
+            # to every if/elif tag.
             "{%#{$1} #{$2} (#{condition}) | pytruthy #{$4}%}"
           end
         end
         # `{% for (k, v) in dict.items() %}` -> `{% for k, v in dict.items() %}`
-        # (see FOR_TUPLE_PARENS above - `.items()` itself is real
-        # Crinja syntax now, left untouched).
+        # (see FOR_TUPLE_PARENS above - `.items()` itself is evaluated
+        # natively by the engine, left untouched).
         once = once.gsub(FOR_TUPLE_PARENS) { "#{$1}#{$2}#{$3}" }
         break if once == template
         template = once
@@ -2878,20 +2832,8 @@ module Krikri
       template
     end
 
-    # Prepare variables for template rendering
-    #
-    # A String value that itself contains "{{" is re-templated first -
-    # see JinjaRenderer#prepare_crinja_vars for the full rationale
-    # (Ansible re-templates every variable's value recursively
-    # wherever it's used; Jinja2 itself does not, so a role default
-    # like geerlingguy.nginx's own `nginx_worker_processes: '"{{
-    # ansible_processor_vcpus | default(ansible_processor_count) }}"'`
-    # would otherwise render as the literal, still-unparsed inner text).
-    # This plugin has its own separate prepare_*_vars (see that
-    # method's own comment for why its Crinja environment can't be
-    # shared with JinjaRenderer's), so it needs the identical fix
-    # applied here too, not just there.
-    # Helper: Check if parameter is truthy
+    # Reads an Ansible boolean task param (`true`/`yes`/`1`/`on`),
+    # falling back to *default* when the value is absent.
     private def true?(value : String?, default : Bool = false) : Bool
       return default unless value
       ["true", "yes", "1", "on"].includes?(value.downcase)
