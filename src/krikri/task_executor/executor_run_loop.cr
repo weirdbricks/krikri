@@ -67,7 +67,7 @@ module Krikri
     # `strategy: free` - each host runs the WHOLE task list on its own,
     # with no barrier between tasks, so a fast host races ahead while a
     # slow one is still on an earlier task. Verified against ansible-core
-    # 2.19.4: with h1 sleeping in task 1, h2 prints its own banner and
+    # 2.21.6: with h1 sleeping in task 1, h2 prints its own banner and
     # result for BOTH tasks before h1 reports task 1 at all.
     #
     # Bounded by --forks, like every other fan-out here. Output is NOT
@@ -332,6 +332,9 @@ module Krikri
       raise_static_throttle_failure(value)
       expr = value.expr || return
       hosts.each do |host|
+        # Deliberately broad: any failure building this host's context
+        # skips its throttle check - the task's own execution path
+        # reports the underlying error.
         vars = begin
           build_vars_context(task, host)
         rescue
@@ -348,6 +351,8 @@ module Krikri
       expr = keyword == "run_once" ? task.run_once_expr : task.any_errors_fatal_expr
       return unless expr
       hosts.each do |host|
+        # Deliberately broad (see validate_throttle!): the execution
+        # path reports any build/render failure for this host.
         vars = begin
           build_vars_context(task, host)
         rescue
@@ -385,6 +390,7 @@ module Krikri
       raise_static_throttle_failure(value)
       expr = value.expr || return
       hosts.each do |host|
+        # Deliberately broad (see validate_throttle!).
         vars = begin
           gather_connection_var_layers(host).first
         rescue
@@ -1003,7 +1009,7 @@ module Krikri
           vars_context = build_vars_context(task, host)
         rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
           # Same degrade-to-one-clean-failed-task shape as execute_task's
-          # own build_vars_context rescue (0.9.885) and the include_
+          # own build_vars_context rescue and the include_
           # tasks/include_role/include_vars paths' own rescues: the task's
           # own `vars:` block used an unknown filter, Ansible fails
           # just that task with "No filter named 'X'." - a raise here only
@@ -1148,20 +1154,6 @@ module Krikri
       @host_worker_pool
     end
 
-    # Gather facts for all hosts using the facts plugin
-    # Each host's fact gathering is fully independent - writes only to
-    # @facts[host.name] and @results[host.name], both pre-seeded per host
-    # in #initialize, so no concurrent hash resizing - so it's gathered
-    # in parallel via a bounded pool of fibers, one round trip's worth of
-    # wall-clock time overlapping instead of summing across every host.
-    # Bounded (not one fiber per host unconditionally) to avoid opening
-    # an unbounded number of simultaneous SSH connections against a large
-    # inventory. Output is collected per host and printed in deterministic
-    # @hosts order only after every fiber has finished, so interleaved
-    # completions never scramble the display - this was Stage A of the
-    # cross-host parallelism work (`0.9.75`); Stage B, parallelizing the
-    # per-task host loop itself via `--forks`, landed separately in
-    # `0.9.77`. See git log for both.
     private def execute_task(task : Task, host : Host) : Nil
       # Named for the duration of the task so a controller-side plugin the task
       # triggers (a role-local filter plugin's import, see
@@ -1772,8 +1764,16 @@ module Krikri
     # any item exists, so real never templated delegate_to there either.
     private def delegate_display_target(task : Task, host : Host, vars_context : Hash(String, JSON::Any)? = nil) : String?
       return nil unless task.delegate_to
-      context = vars_context || (build_vars_context(task, host) rescue return nil)
-      delegate = (resolve_delegate_host(task, host, context) rescue return nil)
+      context = vars_context || begin
+        build_vars_context(task, host)
+      rescue
+        return nil
+      end
+      delegate = begin
+        resolve_delegate_host(task, host, context)
+      rescue
+        return nil
+      end
       # An empty rendered name is labelled with the raw delegate_to: text, as
       # ansible's CallbackBase.host_label does (`fatal: [host -> {{ var }}]`).
       return task.delegate_to if delegate.name.empty?
@@ -2241,25 +2241,11 @@ module Krikri
     # skips it with correct "skipping:" output and skipped=1 accounting -
     # no separate skip bookkeeping needed here.
     #
-    # A genuine failure surfaces as one WhenEvaluationError, flowing
-    # through the exact same rescue/swallow_when_error/when_error_result/
-    # finish_single_task plumbing 2f7b481 already built for when:
-    # failures - no new exception type or rescue shape at any site, and
-    # (critically, see 40671ba/0.9.539) no site can add a raising loop
-    # resolver without also getting a working rescue, since every call is
-    # wrapped by this method.
-    # Ansible's with_items: (unlike loop:) implicitly applies
-    # flatten(levels=1) across the rendered elements: `with_items: ["{{
-    # list_a }}", "{{ list_b }}"]`, where list_a/list_b each render to
-    # their own list, yields one iteration per INNER element (all of
-    # list_a's items, then all of list_b's), not one iteration per outer
-    # entry holding a whole list as `item`. Found via nicolai86.
-    # prepare-release's own `with_items: ["{{ default_directories }}",
-    # "{{ directories }}"]`, which previously bound the whole
-    # default_directories array as a single `item` instead of iterating
-    # its elements. Only called when task.loop_items_needs_flatten? (set
-    # at parse time only for a literal with_items: array, never for
-    # loop:, which has no such behavior).
+    # A genuine failure surfaces as one WhenEvaluationError through the
+    # same rescue/swallow_when_error/when_error_result/finish_single_task
+    # plumbing as when: failures, so every raising loop resolver gets a
+    # working rescue. (Canonical statement of this rule:
+    # resolve_loop_items_or_raise in executor_loops.cr.)
     private def when_passes?(task : Task, vars_context : Hash(String, JSON::Any), host : Host, item_label : String? = nil, shared : VarSubstitutor? = nil, defer_stats : Bool = false, defer_display : Bool = false, item : JSON::Any? = nil, defer_unavailable_module : Bool = false) : Bool
       # The eager pre-upload probe may already have evaluated this exact
       # clause for this host (issue #1745): consume its verdict instead
@@ -3015,25 +3001,8 @@ module Krikri
           # the same pre-conditional pass (execute_task_once's identical
           # pre-render), rendered first because PlayContext declares it
           # ahead of become_user: (issue #1845).
-          pre_become_flag_done = false
-          pre_become_flag_error : Exception? = nil
-          pre_become_user : String? = nil
-          pre_become_user_done = false
-          pre_become_user_error : Exception? = nil
-          if task.when_condition
-            begin
-              resolve_task_become_flag(task, host, vars_context, member_substitutor)
-              pre_become_flag_done = true
-            rescue err
-              pre_become_flag_error = err
-            end
-            begin
-              pre_become_user = resolve_task_become_user(task, host, vars_context, member_substitutor)
-              pre_become_user_done = true
-            rescue err
-              pre_become_user_error = err
-            end
-          end
+          pre_become_flag_done, pre_become_flag_error, pre_become_user, pre_become_user_done, pre_become_user_error =
+            pre_render_become_keywords(task, host, vars_context, member_substitutor)
           begin
             # defer_stats + defer_display: a when:-skipped batch member has
             # its skipped counter AND its "skipping:" print both deferred -
@@ -3478,22 +3447,12 @@ module Krikri
           connection: conn
         )
         # Same normalization the script transport applies one frame up in
-        # interpret_batch_script: the daemon's parsed response is a raw
-        # module wire result, and a SUCCESSFUL module's wire JSON carries
-        # no "failed" key at all (BasePlugin#to_json omits it, exactly
-        # like Ansible's module protocol - the CONTROLLER backfills
-        # failed: false). Found via round 813096 (also 813254/813290/
-        # 813354, one root cause: ~/scratch/krt-results/
-        # 813096_atlantic_elan_monitoring_blackbox_exporter/): a
-        # daemon-batched successful slurp: registered a dict with no
-        # "failed" key, and the elan.monitoring_* roles' sibling block
-        # condition `when: registered["failed"] or ...` then died with
-        # "object of type 'dict' has no attribute 'failed'" once per loop
-        # item on the warm run, where ansible-playbook skips the
-        # block. The daemon-side run_batch backfills too, so this is
-        # belt-and-suspenders against a stale pre-fix daemon binary still
-        # resident on a remote host - but it is what makes this path
-        # shape-identical to interpret_batch_script by construction.
+        # interpret_batch_script: a successful module's wire JSON carries
+        # no "failed" key (BasePlugin#to_json omits it, like Ansible's
+        # module protocol - the controller backfills failed: false), so a
+        # daemon-batched result without it would break a sibling
+        # `when: registered["failed"]` block. The daemon-side run_batch
+        # backfills too; this also covers a stale pre-fix daemon binary.
         results.each do |idx, result|
           results[idx] = PluginManager.normalize_module_result(result)
         end
@@ -3524,6 +3483,7 @@ module Krikri
         unknown = PluginManager.daemon_dispatch_unknown_result(ex, SSHUnreachableMsg.pipelining_enabled?(vars), conn.conn_host)
         steps.each_index.each_with_object(Hash(Int32, JSON::Any).new) { |idx, failed| failed[idx] = unknown }
       rescue
+        # Any other daemon failure falls back to the script transport.
         nil
       end
     end
@@ -3609,6 +3569,116 @@ module Krikri
     # `ansible_check_mode` magic var stays bound to the RUN's mode, not
     # the task's. Live-verified - a `check_mode: true` task inside an
     # ordinary run still sees `ansible_check_mode == false`.
+    # The failed-result shape shared by prepare_batch_step (batched) and
+    # execute_task_once (solo) when an action plugin reports failure:
+    # the same keys, key order, raised-exception marking and debug-shape
+    # fixup at both sites; the caller applies its own changed:/failed_when:
+    # route (batched defers its block) to the result this returns.
+    private def action_plugin_failure_result(task : Task, action_result : ActionResult, host : Host) : JSON::Any
+      failed = {
+        "changed" => false,
+        "failed"  => true,
+        "msg"     => action_result.error_message || "Action plugin failed",
+      } of String => Bool | String | Int32
+      # An ACTION-level failure (a bare AnsibleActionFail raised by the
+      # plugin itself) renders without the "Module failed." chain segment -
+      # see ActionResult#action_level. A crash_failure's msg is Ansible's
+      # own "Task failed: <exception>" wrapper while its [ERROR] block text
+      # stays bare - see ActionResult#error_detail.
+      failed["_ansible_action_level"] = true if action_result.action_level?
+      if detail = action_result.error_detail?
+        failed["_ansible_error_detail"] = detail
+      end
+      if err_origin = action_result.error_origin?
+        failed["_ansible_error_origin"] = err_origin
+        if origin_line = action_result.error_origin_line?
+          failed["_ansible_error_origin_line"] = origin_line
+        end
+      end
+      if cause = action_result.error_cause?
+        failed["_ansible_error_cause"] = cause
+      end
+      if cause_origin = action_result.error_cause_origin?
+        failed["_ansible_error_cause_origin"] = cause_origin
+      end
+      if undef_origin = undef_chain_result_origin(task, action_result, host)
+        failed["_ansible_undef_chain_origin"] = undef_origin
+      end
+      result_json = JSON.parse(failed.to_json)
+      Krikri.mark_failed_key_order(result_json, FAILED_KEY_ORDER_MSG_FIRST)
+      # A bare AnsibleActionFail or an uncaught crash in the action plugin
+      # never reaches real's changed_when:/failed_when: evaluation - see
+      # Krikri::RAISED_ACTION_EXCEPTION_KEY.
+      Krikri.mark_raised_action_exception(result_json) if action_result.action_level? || action_result.raised_exception?
+      shape_debug_var_expression_failure(task, result_json)
+      result_json
+    end
+
+    # The pre-conditional become:/become_user: render shared by
+    # execute_batch_group (batch-build) and execute_task_once: each
+    # keyword is rendered (or its error captured) ahead of when:, so a
+    # skipped task still emits its fact deprecations and a passing one
+    # reuses the verdict instead of templating twice. Crystal locals
+    # cannot be returned-and-assigned here, so this returns the five
+    # slots as a tuple in (flag_done, flag_error, user, user_done,
+    # user_error) order.
+    private def pre_render_become_keywords(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : {Bool, Exception?, String?, Bool, Exception?}
+      flag_done = false
+      flag_error : Exception? = nil
+      user : String? = nil
+      user_done = false
+      user_error : Exception? = nil
+      if task.when_condition
+        begin
+          resolve_task_become_flag(task, host, vars_context, substitutor)
+          flag_done = true
+        rescue ex
+          flag_error = ex
+        end
+        begin
+          user = resolve_task_become_user(task, host, vars_context, substitutor)
+          user_done = true
+        rescue ex
+          user_error = ex
+        end
+      end
+      {flag_done, flag_error, user, user_done, user_error}
+    end
+
+    # Queue-order become resolution shared by prepare_batch_step and the
+    # pre-become pass of execute_task_once (which returns its failure
+    # JSON directly): become: first, then the already-rendered
+    # become_user:, raising the captured UndefinedVariableError in
+    # place. Returns the substituted become_user:, or the failure JSON
+    # the caller must return - distinguished by the caller checking
+    # is_a?(JSON::Any). (A block form would need a second helper for
+    # the solo site's different failure routing, so the union return
+    # keeps one implementation.)
+    private def resolve_become_user_or_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor, pre_flag_done : Bool, pre_flag_error : Exception?, pre_user : String?, pre_user_done : Bool, pre_user_error : Exception?) : String? | JSON::Any
+      unless pre_flag_done
+        if pre_flag_error.is_a?(UndefinedVariableError)
+          return keyword_failure_json(pre_flag_error.as(UndefinedVariableError), task)
+        elsif task.become_expr
+          begin
+            resolve_task_become_flag(task, host, vars_context, substitutor)
+          rescue ex : UndefinedVariableError
+            return keyword_failure_json(ex, task)
+          end
+        end
+      end
+      if pre_user_done
+        pre_user
+      elsif pre_user_error.is_a?(UndefinedVariableError)
+        keyword_failure_json(pre_user_error.as(UndefinedVariableError), task)
+      else
+        begin
+          resolve_task_become_user(task, host, vars_context, substitutor)
+        rescue ex : UndefinedVariableError
+          keyword_failure_json(ex, task)
+        end
+      end
+    end
+
     private def prepare_batch_step(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil, pre_become_flag_done : Bool = false, pre_become_flag_error : Exception? = nil, pre_become_user : String? = nil, pre_become_user_done : Bool = false, pre_become_user_error : Exception? = nil) : JSON::Any | BatchScript::Step
       substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
 
@@ -3625,36 +3695,12 @@ module Krikri
       # order, so an undefined become: wins the keyword error over an
       # undefined become_user:, and a task naming a fact in both prints its
       # two deprecation blocks in that order (live-verified vs 2.21.6).
-      unless pre_become_flag_done
-        if pre_become_flag_error.is_a?(UndefinedVariableError)
-          return keyword_failure_json(pre_become_flag_error.as(UndefinedVariableError), task)
-        elsif task.become_expr
-          begin
-            resolve_task_become_flag(task, host, vars_context, substitutor)
-          rescue ex : UndefinedVariableError
-            return keyword_failure_json(ex, task)
-          end
-        end
-      end
-
       # Ansible templates the become_user keyword before any module arg is
-      # finalized, so an undefined keyword reports its own error even when
-      # an arg is undefined too. A member with a `when:` already rendered
-      # the keyword ahead of its conditional (execute_batch_group's
-      # pre-render, issue #1427), so reuse that value, or report the error
-      # it hit: real only surfaces the keyword error once the conditional
-      # has passed.
-      substituted_become_user = if pre_become_user_done
-                                  pre_become_user
-                                elsif pre_become_user_error.is_a?(UndefinedVariableError)
-                                  return keyword_failure_json(pre_become_user_error.as(UndefinedVariableError), task)
-                                else
-                                  begin
-                                    resolve_task_become_user(task, host, vars_context, substitutor)
-                                  rescue ex : UndefinedVariableError
-                                    return keyword_failure_json(ex, task)
-                                  end
-                                end
+      # finalized (see resolve_become_user_or_failure): a member with a
+      # `when:` already rendered it ahead of its conditional
+      # (execute_batch_group's pre-render, issue #1427).
+      substituted_become_user = resolve_become_user_or_failure(task, host, vars_context, substitutor, pre_become_flag_done, pre_become_flag_error, pre_become_user, pre_become_user_done, pre_become_user_error)
+      return substituted_become_user if substituted_become_user.is_a?(JSON::Any)
       substituted_become_flags = begin
         resolve_task_become_flags(task, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
@@ -3849,42 +3895,7 @@ module Krikri
         emit_assert_that_deprecations(task, substituted_params, action_result, vars_context)
 
         unless action_result.success?
-          failed = {
-            "changed" => false,
-            "failed"  => true,
-            "msg"     => action_result.error_message || "Action plugin failed",
-          } of String => Bool | String | Int32
-          # An ACTION-level failure (a bare AnsibleActionFail raised by
-          # the plugin itself) renders without the "Module failed." chain
-          # segment - see ActionResult#action_level. A crash_failure's msg
-          # is Ansible's own "Task failed: <exception>" wrapper while its
-          # [ERROR] block text stays bare - see ActionResult#error_detail.
-          failed["_ansible_action_level"] = true if action_result.action_level?
-          if detail = action_result.error_detail?
-            failed["_ansible_error_detail"] = detail
-          end
-          if err_origin = action_result.error_origin?
-            failed["_ansible_error_origin"] = err_origin
-            if origin_line = action_result.error_origin_line?
-              failed["_ansible_error_origin_line"] = origin_line
-            end
-          end
-          if cause = action_result.error_cause?
-            failed["_ansible_error_cause"] = cause
-          end
-          if cause_origin = action_result.error_cause_origin?
-            failed["_ansible_error_cause_origin"] = cause_origin
-          end
-          if undef_origin = undef_chain_result_origin(task, action_result, host)
-            failed["_ansible_undef_chain_origin"] = undef_origin
-          end
-          result_json = JSON.parse(failed.to_json)
-          Krikri.mark_failed_key_order(result_json, FAILED_KEY_ORDER_MSG_FIRST)
-          # A bare AnsibleActionFail or an uncaught crash in the action
-          # plugin never reaches real's changed_when:/failed_when:
-          # evaluation - see Krikri::RAISED_ACTION_EXCEPTION_KEY.
-          Krikri.mark_raised_action_exception(result_json) if action_result.action_level? || action_result.raised_exception?
-          shape_debug_var_expression_failure(task, result_json)
+          result_json = action_plugin_failure_result(task, action_result, host)
           return apply_batch_build_changed_failed_when(task, result_json, vars_context, host)
         end
 
@@ -4445,25 +4456,8 @@ module Krikri
       # for every skipped task in the block (issue #1845, live-verified vs
       # 2.21.6). PlayContext declares become: before become_user:, so it is
       # rendered first to keep a both-templated task's blocks in that order.
-      pre_become_flag_done = false
-      pre_become_flag_error : Exception? = nil
-      pre_become_user : String? = nil
-      pre_become_user_done = false
-      pre_become_user_error : Exception? = nil
-      if task.when_condition
-        begin
-          resolve_task_become_flag(task, host, vars_context, substitutor)
-          pre_become_flag_done = true
-        rescue ex
-          pre_become_flag_error = ex
-        end
-        begin
-          pre_become_user = resolve_task_become_user(task, host, vars_context, substitutor)
-          pre_become_user_done = true
-        rescue ex
-          pre_become_user_error = ex
-        end
-      end
+      pre_become_flag_done, pre_become_flag_error, pre_become_user, pre_become_user_done, pre_become_user_error =
+        pre_render_become_keywords(task, host, vars_context, substitutor)
 
       begin
         return nil unless when_passes?(task, vars_context, host, item_label, shared: substitutor, defer_stats: defer_loop_stats, defer_unavailable_module: true)
@@ -4573,37 +4567,12 @@ module Krikri
       # become: before become_user: (PlayContext's own field order), which
       # also fixes the keyword-error precedence and the two blocks'
       # emission order (live-verified vs 2.21.6).
-      unless pre_become_flag_done
-        if pre_become_flag_error.is_a?(UndefinedVariableError)
-          return keyword_failure_json(pre_become_flag_error.as(UndefinedVariableError), task)
-        elsif task.become_expr
-          begin
-            resolve_task_become_flag(task, host, vars_context, substitutor)
-          rescue ex : UndefinedVariableError
-            return keyword_failure_json(ex, task)
-          end
-        end
-      end
-
-      # Same keyword-first ordering as prepare_batch_step. task.become_user
-      # itself is never mutated here, since Task is shared/reused across
-      # hosts and loop iterations. A task with a `when:` already rendered
-      # the keyword ahead of its conditional (see the pre-render above), so
-      # reuse that value, or report the error it hit: real only surfaces
-      # the keyword error once the conditional has passed, and a render
-      # that failed any other way keeps this resolution as its single
-      # reporting path.
-      substituted_become_user = if pre_become_user_done
-                                  pre_become_user
-                                elsif pre_become_user_error.is_a?(UndefinedVariableError)
-                                  return keyword_failure_json(pre_become_user_error.as(UndefinedVariableError), task)
-                                else
-                                  begin
-                                    resolve_task_become_user(task, host, vars_context, substitutor)
-                                  rescue ex : UndefinedVariableError
-                                    return keyword_failure_json(ex, task)
-                                  end
-                                end
+      # Same keyword-first ordering as prepare_batch_step (see
+      # resolve_become_user_or_failure). task.become_user itself is never
+      # mutated here, since Task is shared/reused across hosts and loop
+      # iterations.
+      substituted_become_user = resolve_become_user_or_failure(task, host, vars_context, substitutor, pre_become_flag_done, pre_become_flag_error, pre_become_user, pre_become_user_done, pre_become_user_error)
+      return substituted_become_user if substituted_become_user.is_a?(JSON::Any)
 
       # Issue #735: same diff:/check_mode: keyword post-validation as
       # prepare_batch_step.
@@ -4674,21 +4643,10 @@ module Krikri
       rescue ex
         # A raised exception during param substitution (e.g. lookup('url',
         # ...) hitting a real HTTP error - see ExpressionEvaluator#
-        # fetch_url_lines's own comment) means Ansible's own
-        # "finalization of task args failed" hard stop: it fails the
-        # ENCLOSING TASK cleanly (one recap entry, playbook continues to
-        # whatever's next per normal when:/rescue: semantics), not the
-        # whole run. Before this rescue existed, nothing in the call
-        # chain up through krikri-playbook.cr's own top-level `run` caught
-        # such an exception at all, so it crashed the entire process
-        # with an unhandled-exception stack trace instead - found
-        # benchmarking buluma.victoriametrics's own `set_fact: _checksums:
-        # "{{ lookup('url', ...) }}"` against a 404'd release checksums
-        # file (a broken-upstream default, but Ansible still
-        # degrades to one clean failed task, not a crash).
-        # No "changed" key would match Ansible's pre-2.19 display;
-        # 2.19.11 (live-captured) shows {"changed": false, "msg": ...},
-        # so the failed result carries changed: false.
+        # fetch_url_lines's own comment) is Ansible's "finalization of
+        # task args failed" hard stop: one clean failed task (one recap
+        # entry; the play continues per when:/rescue: semantics), with
+        # changed: false (2.21.6's shape).
         result = ex.is_a?(TaskKeywordError) ? keyword_failure_json(ex, task) : finalization_failure_json(ex, task)
         # Stash, don't print: when this runs as a batch group's detour
         # member (execute_batch_group's fingerprint-mismatch path), the
@@ -4988,42 +4946,7 @@ module Krikri
         emit_assert_that_deprecations(task, substituted_params, action_result, vars_context)
 
         unless action_result.success?
-          failed = {
-            "changed" => false,
-            "failed"  => true,
-            "msg"     => action_result.error_message || "Action plugin failed",
-          } of String => Bool | String | Int32
-          # An ACTION-level failure (a bare AnsibleActionFail raised by
-          # the plugin itself) renders without the "Module failed." chain
-          # segment - see ActionResult#action_level. A crash_failure's msg
-          # is Ansible's own "Task failed: <exception>" wrapper while its
-          # [ERROR] block text stays bare - see ActionResult#error_detail.
-          failed["_ansible_action_level"] = true if action_result.action_level?
-          if detail = action_result.error_detail?
-            failed["_ansible_error_detail"] = detail
-          end
-          if err_origin = action_result.error_origin?
-            failed["_ansible_error_origin"] = err_origin
-            if origin_line = action_result.error_origin_line?
-              failed["_ansible_error_origin_line"] = origin_line
-            end
-          end
-          if cause = action_result.error_cause?
-            failed["_ansible_error_cause"] = cause
-          end
-          if cause_origin = action_result.error_cause_origin?
-            failed["_ansible_error_cause_origin"] = cause_origin
-          end
-          if undef_origin = undef_chain_result_origin(task, action_result, host)
-            failed["_ansible_undef_chain_origin"] = undef_origin
-          end
-          result_json = JSON.parse(failed.to_json)
-          Krikri.mark_failed_key_order(result_json, FAILED_KEY_ORDER_MSG_FIRST)
-          # A bare AnsibleActionFail or an uncaught crash in the action
-          # plugin never reaches real's changed_when:/failed_when:
-          # evaluation - see Krikri::RAISED_ACTION_EXCEPTION_KEY.
-          Krikri.mark_raised_action_exception(result_json) if action_result.action_level? || action_result.raised_exception?
-          shape_debug_var_expression_failure(task, result_json)
+          result_json = action_plugin_failure_result(task, action_result, host)
           return apply_changed_failed_when(task, result_json, vars_context, host)
         end
 
@@ -5560,9 +5483,9 @@ module Krikri
     # in real at finalization, not parse time), and only for the string task
     # form: a `cmd:` the sibling `args:` mapping supplied is a real dict-form
     # key and survives (it is exactly the mapping-form case above).
-    # Public (not private) in the same spirit as the other spec-pinned
-    # helpers here.
-    def drop_empty_free_form_command(task : Task, params : Hash(String, String)) : Hash(String, String)
+    # Private: both callers are in this file (prepare_batch_step and
+    # execute_task_once).
+    private def drop_empty_free_form_command(task : Task, params : Hash(String, String)) : Hash(String, String)
       return params unless task.module_args_string_form?
       dropped = false
       result = params.dup
@@ -5844,6 +5767,15 @@ module Krikri
     # string whose digits equal the rendered text re-marks. Side-effecting
     # spans (a lookup-carrying variable value) never re-evaluate - they
     # keep the plain digits text.
+    # Structured evaluation of a whole-span template, or nil on any
+    # failure (the caller then keeps the substituted text).
+    private def bigint_structured_eval(raw : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+      VariableSubstitutor::ExpressionEvaluator.new(vars)
+        .evaluate_structured(VarSubstitutor.whole_span_expression(raw))
+    rescue
+      nil
+    end
+
     private def bigint_typed_param_text(task : Task, key : String, substituted : String,
                                         vars : Hash(String, JSON::Any)) : String
       stripped = substituted.strip
@@ -5867,12 +5799,7 @@ module Krikri
         if !VarSubstitutor.single_top_level_span?(raw.strip)
           return Krikri::NON_STRING_PARAM_PREFIX + substituted.to_json
         elsif !Krikri.probe_has_side_effecting_call?(raw)
-          rendered = begin
-            VariableSubstitutor::ExpressionEvaluator.new(vars)
-              .evaluate_structured(VarSubstitutor.whole_span_expression(raw))
-          rescue
-            nil
-          end
+          rendered = bigint_structured_eval(raw, vars)
           if rendered && rendered.raw.is_a?(String)
             return Krikri::NON_STRING_PARAM_PREFIX + substituted.to_json
           end
@@ -5881,12 +5808,7 @@ module Krikri
       return substituted unless stripped.matches?(/\A-?(0|[1-9]\d*)\z/) && stripped.to_i64?.nil?
       return substituted unless raw && VarSubstitutor.single_top_level_span?(raw.strip)
       return substituted if Krikri.probe_has_side_effecting_call?(raw)
-      structured = begin
-        VariableSubstitutor::ExpressionEvaluator.new(vars)
-          .evaluate_structured(VarSubstitutor.whole_span_expression(raw))
-      rescue
-        nil
-      end
+      structured = bigint_structured_eval(raw, vars)
       return substituted unless structured && (digits = Krikri.bigint_digits(structured)) &&
                                 digits == stripped
       structured.as_s
@@ -6949,16 +6871,6 @@ module Krikri
       apply_changed_failed_when(task, result, vars_context, host, defer_block: true)
     end
 
-    # Register / notify / display / update stats for a (non-looped) task result.
-    # fact_host is where a set_fact:/fact-gathering module's ansible_facts
-    # attach - normally `host` itself, but the delegate_to:/delegate_facts:
-    # combination redirects it to the delegate target instead (Ansible's own documented meaning); register:/display/stats always
-    # stay attributed to `host` regardless.
-    # Whether *task* on *host* should drop into the debugger, and the
-    # loop that does. Returns the (possibly re-run) result.
-    # Marks `host` as halted (no further tasks in this play run for it)
-    # when `failed` and the task didn't opt out via ignore_errors:.
-    #
     # The task's effective `timeout:` limit in seconds, or nil when there
     # is none (keyword absent, or 0 - ansible-core's TASK_TIMEOUT default).
     # Parse-time inheritance (task > block > roles:-entry > play) has
@@ -6999,9 +6911,13 @@ module Krikri
       validate_task_timeout(task.inherited_timeout)
     end
 
+    # ansible-core's alarm range for a task timeout: 0..100_000_000s
+    # (0 disables the timeout); outside it the task fails its conversion.
+    TASK_TIMEOUT_MAX_SECONDS = 100_000_000_i64
+
     private def validate_task_timeout(period : Int64?) : {Int64?, JSON::Any?}
       return {nil, nil} unless period
-      return {nil, task_timeout_invalid_result(period)} if period < 0 || period > 100_000_000
+      return {nil, task_timeout_invalid_result(period)} if period < 0 || period > TASK_TIMEOUT_MAX_SECONDS
       {period == 0 ? nil : period, nil}
     end
 
