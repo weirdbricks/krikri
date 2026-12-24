@@ -580,6 +580,14 @@ module Krikri
       # path/dest kwarg).
       PluginResult.new(changed: false, failed: true, msg: ex.message || "")
     rescue ex
+      # A nil dereference (`not_nil!` on nil) is a bug in this plugin, not a
+      # failure real Ansible reports: re-raise it so BasePlugin's catch-all
+      # shows "Plugin execution failed: " with the backtrace on stderr,
+      # instead of a task failure that names the path. This is the only
+      # Crystal bug class that is safe to split out here: IndexError,
+      # KeyError and TypeCastError are raised and rescued on purpose by
+      # krikri's helpers to mirror Python's own exceptions (issue #3418).
+      raise ex if ex.is_a?(NilAssertionError)
       # The remaining raises are the owner:/group: LOOKUP failures
       # ("chown failed: failed to look up user <name>"), which name the
       # follow-resolved path exactly like the syscall failures above -
@@ -853,6 +861,9 @@ module Krikri
         create_failure_result = ex.result
         false
       rescue ex
+        # Same split as dispatch_state_rescued: a nil dereference is a bug,
+        # so it is not folded into a path-bearing "Failed to create directory".
+        raise ex if ex.is_a?(NilAssertionError)
         # apply_file_attributes -> apply_single_file_attributes can raise
         # a real, specific failure (owner:/group: naming a system user/
         # group that doesn't exist - see that method's own comment) that
@@ -1800,7 +1811,8 @@ module Krikri
       end
     end
 
-    # Handle state=absent
+    # Handle state=absent. Like file.py's ensure_absent it never validates
+    # modification_time:/access_time: (see validate_timestamps!).
     private def handle_absent(path : String) : PluginResult
       # ensure_absent branches on a single get_state() result, which supplies
       # the changed verdict, initial_diff's prev_state and the
@@ -2714,9 +2726,14 @@ module Krikri
       Time.unix(seconds.to_i64) + (seconds - seconds.to_i64).seconds
     end
 
-    # Every ensure_* handler in file.py parses BOTH timestamps before it
-    # touches the filesystem - check mode and an absent path included - and
-    # fails with a msg that carries no path (so no stat block).
+    # file.py's ensure_file_attributes, ensure_directory, ensure_symlink,
+    # ensure_hardlink and execute_touch each parse BOTH timestamps before
+    # they touch the filesystem - check mode and a missing path included -
+    # and fail with a msg that carries no path (so no stat block). The
+    # state=absent handler (ensure_absent) never calls
+    # get_timestamp_for_time, so handle_absent does not call this: a bad
+    # modification_time:/access_time: or *_time_format: is ignored and the
+    # removal still runs (live-verified vs ansible-core 2.21.6, issue #3418).
     private def validate_timestamps! : Nil
       validate_timestamp(@params["modification_time"]?, modification_time_format)
       validate_timestamp(@params["access_time"]?, access_time_format)
