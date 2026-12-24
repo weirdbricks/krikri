@@ -26,8 +26,24 @@ URL_LOOKUP_TEST_SERVER = HTTP::Server.new do |context|
   when "/redirect.txt"
     context.response.status_code = 302
     context.response.headers["Location"] = "/lines.txt"
+  when "/loop"
+    context.response.status_code = 302
+    context.response.headers["Location"] = "/loop"
+  when "/to-missing"
+    context.response.status_code = 302
+    context.response.headers["Location"] = "/missing.txt"
   else
-    context.response.status_code = 404
+    # /hop/N redirects N times (302 each hop) before answering 200.
+    hops = context.request.path.starts_with?("/hop/") ? context.request.path[5..].to_i? : nil
+    if hops == 0
+      context.response.status_code = 200
+      context.response.print("final line\n")
+    elsif hops
+      context.response.status_code = 302
+      context.response.headers["Location"] = "/hop/#{hops - 1}"
+    else
+      context.response.status_code = 404
+    end
   end
 end
 URL_LOOKUP_TEST_ADDRESS = URL_LOOKUP_TEST_SERVER.bind_unused_port
@@ -216,5 +232,70 @@ describe "Krikri::VariableSubstitutor::JinjaRenderer engine lookup('url', ...)" 
   it "wraps the raw body as a one-element list with query(..., split_lines=False, wantlist=True)" do
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
     renderer.evaluate_value!(%(query('url', '#{URL_LOOKUP_BASE}/raw.txt', split_lines=False, wantlist=True))).not_nil!.as_a.map(&.as_s).must_equal([URL_LOOKUP_RAW_BODY]) # ameba:disable Lint/NotNil
+  end
+end
+
+# Ansible's url lookup, through both engines (issue #3517): the redirect
+# budget (urllib's 10 hops, 4 visits to one URL), the wording of a refused
+# redirect, the term named in a failure after a redirect, and a refused
+# connection, which fails the task rather than answering "undefined".
+URL_LOOPING_REDIRECT_WORDING = "The HTTP server returned a redirect error that would lead to an infinite loop.\n" \
+                               "The last 30x error message was:\nFound"
+
+describe "lookup('url', ...) redirect budget and failure wording (issue #3517)" do
+  it "follows ten redirects and refuses the eleventh with urllib's infinite-loop wording" do
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+    evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/hop/10'))).must_equal("final line")
+
+    ex = assert_raises(Exception) do
+      evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/hop/11')))
+    end
+    ex.message.to_s.must_equal(
+      "The lookup plugin 'url' failed: Received HTTP error for #{URL_LOOKUP_BASE}/hop/11: " \
+      "HTTP Error 302: #{URL_LOOPING_REDIRECT_WORDING}")
+  end
+
+  it "refuses a URL that redirects back to itself after four repeats" do
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+    ex = assert_raises(Exception) do
+      evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/loop')))
+    end
+    ex.message.to_s.must_equal(
+      "The lookup plugin 'url' failed: Received HTTP error for #{URL_LOOKUP_BASE}/loop: " \
+      "HTTP Error 302: #{URL_LOOPING_REDIRECT_WORDING}")
+  end
+
+  it "names the URL the user wrote, not the redirect target, when the target answers 404" do
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+    ex = assert_raises(Exception) do
+      evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/to-missing')))
+    end
+    ex.message.to_s.must_equal(
+      "The lookup plugin 'url' failed: Received HTTP error for #{URL_LOOKUP_BASE}/to-missing: HTTP Error 404: Not Found")
+  end
+
+  it "applies the same redirect budget on the engine arm" do
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    renderer.evaluate_value!(%(lookup('url', '#{URL_LOOKUP_BASE}/hop/10'))).not_nil!.as_s.must_equal("final line") # ameba:disable Lint/NotNil
+    ex = assert_raises(Exception) do
+      renderer.evaluate_value!(%(lookup('url', '#{URL_LOOKUP_BASE}/hop/11')))
+    end
+    ex.message.to_s.must_include("Received HTTP error for #{URL_LOOKUP_BASE}/hop/11: HTTP Error 302: The HTTP server returned a redirect error")
+  end
+
+  it "fails both arms on a refused connection with urllib's wording, never answering undefined" do
+    closed = TCPServer.new("127.0.0.1", 0)
+    port = closed.local_address.port
+    closed.close
+    term = "http://127.0.0.1:#{port}/x.txt"
+    expected = "The lookup plugin 'url' failed: Failed lookup url for #{term}: <urlopen error [Errno 111] Connection refused>"
+
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+    ex = assert_raises(Exception) { evaluator.evaluate(%(lookup('url', '#{term}'))) }
+    ex.message.to_s.must_equal(expected)
+
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    ex = assert_raises(Exception) { renderer.evaluate_value!(%(lookup('url', '#{term}'))) }
+    ex.message.to_s.must_include("Failed lookup url for #{term}: <urlopen error [Errno 111] Connection refused>")
   end
 end

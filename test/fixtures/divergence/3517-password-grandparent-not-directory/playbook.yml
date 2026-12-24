@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: make a regular file where the password directory should be
+      ansible.builtin.copy:
+        content: blocker
+        dest: "{{ playbook_dir }}/blocker"
+    - name: password under a path whose parent directory is a regular file
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', playbook_dir ~ '/blocker/sub/pw.txt') }}"

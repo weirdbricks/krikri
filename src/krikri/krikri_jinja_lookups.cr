@@ -877,9 +877,7 @@ module Krikri
         # lookup()/query() convention applies.
         lines = [] of String
         terms.each do |term|
-          found = LookupPlugins.fetch_url_lines(text(term), split_lines: split_lines)
-          return AnyValue.new(nil) if found.nil?
-          lines.concat(found)
+          lines.concat(LookupPlugins.fetch_url_lines(text(term), split_lines: split_lines))
         end
         lookup_sequence(lines.map { |line| AnyValue.new(line) }, query_mode, kwargs)
       when "first_found"

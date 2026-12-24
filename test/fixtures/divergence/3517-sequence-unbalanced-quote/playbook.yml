@@ -1,0 +1,8 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    sequence_term: "start=1 end=3 format='x"
+  tasks:
+    - name: sequence term with an unbalanced quote
+      ansible.builtin.debug:
+        msg: "{{ lookup('sequence', sequence_term) }}"
