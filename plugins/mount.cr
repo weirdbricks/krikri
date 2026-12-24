@@ -32,7 +32,9 @@ module Krikri
   # Local connections use native File/Dir calls; remote ones shell out
   # over SSH. The mount/umount/mountpoint calls stay shelled-out either way.
   class MountPlugin < BasePlugin
-    DEFAULT_FSTAB = "/etc/fstab"
+    DEFAULT_FSTAB     = "/etc/fstab"
+    STATES            = %w[present absent absent_from_fstab mounted unmounted remounted ephemeral]
+    SRC_FSTYPE_STATES = %w[present mounted ephemeral]
 
     def execute : PluginResult
       with_validated_path_and_state do |path, state|
@@ -73,11 +75,11 @@ module Krikri
     # The choices -> required_if -> unsupported steps, in AnsibleModule
     # order; nil when all pass.
     private def argument_failure_for_state(state : String) : PluginResult?
-      unless %w[present absent absent_from_fstab mounted unmounted remounted ephemeral].includes?(state)
+      unless STATES.includes?(state)
         return argument_failure("value of state must be one of: absent, absent_from_fstab, mounted, present, unmounted, remounted, ephemeral, got: #{state}")
       end
 
-      if %w[present mounted ephemeral].includes?(state)
+      if SRC_FSTYPE_STATES.includes?(state)
         required_missing = [] of String
         required_missing << "src" unless @params["src"]?
         required_missing << "fstype" unless @params["fstype"]?
@@ -100,8 +102,13 @@ module Krikri
       PluginResult.new(changed: false, failed: true, msg: msg)
     end
 
+    # The task's fstab argument, defaulting to /etc/fstab.
+    private def resolved_fstab : String
+      @params["fstab"]? || DEFAULT_FSTAB
+    end
+
     private def run(path : String, state : String) : PluginResult
-      fstab = @params["fstab"]? || DEFAULT_FSTAB
+      fstab = resolved_fstab
       check_mode = true?(@params["_ansible_check_mode"]?)
 
       # Real mount.py creates a missing fstab file before any state
@@ -145,12 +152,7 @@ module Krikri
     end
 
     private def fstab_open_crash(error : File::Error, path : String) : FstabOpenCrash
-      detail = if errno = error.os_error
-                 "[Errno #{errno.value}] #{errno.message}: '#{path}'"
-               else
-                 error.message.to_s
-               end
-      FstabOpenCrash.new(detail)
+      FstabOpenCrash.new(errno_detail(error, path))
     end
 
     # Real mount.py's own pre-state fstab creation (runs even in check
@@ -257,7 +259,7 @@ module Krikri
     private def run_unmounted(path : String, check_mode : Bool) : PluginResult
       changed, error = ensure_unmounted(path, check_mode)
       return PluginResult.new(changed: false, failed: true, msg: error) if error
-      success_result(changed, path, @params["fstab"]? || DEFAULT_FSTAB, "")
+      success_result(changed, path, resolved_fstab, "")
     end
 
     # state: absent is gated on the fstab edit, not on the mount table:
@@ -285,12 +287,6 @@ module Krikri
       success_result(true, path, fstab, backup_file)
     end
 
-    # mount.py's `os.rmdir(name)` in state: absent, whose failure is
-    # fail_json("Error rmdir %s: %s") with str(OSError) - e.g.
-    # "[Errno 39] Directory not empty: '/mnt/x'". A local rmdir hands back
-    # the same errno, so the text is rebuilt from it; a remote one only
-    # prints rmdir(1)'s message, so the two failures a mount point can hit
-    # are rebuilt from that. nil on success.
     # Best-effort rmdir of a component this task created; failures
     # surface as exceptions locally and as ignored exit codes remotely,
     # both swallowed by callers (mount.py's undo pass).
@@ -303,6 +299,12 @@ module Krikri
       nil
     end
 
+    # mount.py's `os.rmdir(name)` in state: absent, whose failure is
+    # fail_json("Error rmdir %s: %s") with str(OSError) - e.g.
+    # "[Errno 39] Directory not empty: '/mnt/x'". A local rmdir hands back
+    # the same errno, so the text is rebuilt from it; a remote one only
+    # prints rmdir(1)'s message, so the two failures a mount point can hit
+    # are rebuilt from that. nil on success.
     private def rmdir_path(path : String) : String?
       if local_connection?
         begin
@@ -450,7 +452,7 @@ module Krikri
       fields = stripped.split
       return nil unless fields.size == 6
 
-      FstabLine.new(fields[0], fields[1], fields[2], fields[3], fields[4]?, fields[5]?)
+      FstabLine.new(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5])
     end
 
     # mount.py's match test, including its swap special case: every swap
@@ -470,7 +472,7 @@ module Krikri
     # from the wanted (escaped) value.
     private def merge_fstab_line(line : FstabLine, escaped : Array(String)) : {String, Bool}
       changed = false
-      values = [line.src.as(String?), line.name.as(String?), line.fstype.as(String?), line.opts.as(String?), line.dump, line.passno]
+      values = [line.src, line.name, line.fstype, line.opts, line.dump, line.passno]
       merged = values.map_with_index do |value, index|
         if value == escaped[index]
           value.as(String)
@@ -747,7 +749,7 @@ module Krikri
     # custom opts a failed remount fails outright; without, it falls
     # back to umount + mount (see remount_via_umount_mount).
     private def ensure_remounted(path : String, check_mode : Bool) : PluginResult
-      return success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "") if check_mode
+      return success_result(true, path, resolved_fstab, "") if check_mode
 
       opts = @params["opts"]?
       custom_opts = opts && opts != "defaults"
@@ -773,7 +775,7 @@ module Krikri
         return remount_via_umount_mount(path, fstab)
       end
 
-      success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "")
+      success_result(true, path, resolved_fstab, "")
     end
 
     # Real mount.py: remount()'s umount+mount fallback returns (rc, msg)
@@ -798,7 +800,7 @@ module Krikri
         )
       end
 
-      success_result(true, path, fstab || DEFAULT_FSTAB, "")
+      success_result(true, path, resolved_fstab, "")
     end
 
     # Mounts without ever touching fstab; src/fstype are guaranteed by
@@ -813,7 +815,7 @@ module Krikri
         return ensure_ephemeral_remount(path, src, fstype, check_mode)
       end
 
-      return success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "") if check_mode
+      return success_result(true, path, resolved_fstab, "") if check_mode
 
       if error = make_mountpoint_dirs(path)
         return PluginResult.new(changed: false, failed: true, msg: error)
@@ -824,7 +826,7 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "Error mounting #{path}: #{result[:stdout]}#{result[:stderr]}")
       end
 
-      success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "")
+      success_result(true, path, resolved_fstab, "")
     end
 
     # Ansible compares the mount table's actual current source
@@ -843,14 +845,14 @@ module Krikri
         )
       end
 
-      return success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "") if check_mode
+      return success_result(true, path, resolved_fstab, "") if check_mode
 
       result = remote_exec(ephemeral_remount_command(path, src, fstype))
       if result[:exit_code] != 0
         return PluginResult.new(changed: false, failed: true, msg: "Error mounting #{path}: #{result[:stdout]}#{result[:stderr]}")
       end
 
-      success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "")
+      success_result(true, path, resolved_fstab, "")
     end
 
     # `mount -o remount -t <fstype> [-o <opts>] <src> <path>` - a
