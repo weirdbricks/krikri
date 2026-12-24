@@ -1477,109 +1477,21 @@ module Krikri
     def initialize(@name : String, @module_name : String)
       @params = Hash(String, String).new
       @vars = Hash(String, JSON::Any).new
-      @when_condition = nil
-      @when_condition_list = nil
-      @non_string_when_clauses = nil
-      @register = nil
-      @notify = nil
-      @listen = nil
       @ignore_errors = false
-      @ignore_errors_expr = nil
-      @check_mode = nil
-      @diff_mode = nil
       @become = false
-      @become_user = nil
       @tags = [] of String
       @inherited_tags = [] of String
-      @loop = nil
-      @loop_items = nil
-      @loop_fileglob = nil
-      @loop_file = nil
-      @loop_first_found = nil
       @loop_first_found_skip = false
       @loop_first_found_string_form = false
-      @loop_first_found_paths = nil
-      @loop_template_kind = nil
-      @loop_literal_kind = nil
-      @loop_template = nil
-      @loop_sequence_terms = nil
       @loop_sequence_scalar = false
-      @loop_sequence_type_error = nil
-      @loop_flattened = nil
-      @loop_subelements_list = nil
-      @loop_subelements_key = nil
-      @loop_subelements_literal = nil
-      @loop_subelements_terms = nil
       @loop_subelements_scalar = false
       @loop_lookup_scalar = false
-      @loop_var = nil
-      @index_var = nil
-      @until_condition = nil
       @retries = 3
       @delay = 5.0
-      @changed_when = nil
-      @failed_when = nil
-      @delegate_to = nil
       @delegate_facts = false
       @run_once = false
       @any_errors_fatal = false
-      @async_seconds = nil
-      @poll_seconds = nil
-      @async_raw = nil
-      @poll_raw = nil
-      @block_tasks = nil
-      @rescue_tasks = nil
-      @always_tasks = nil
-      @role_defaults = nil
-      @role_vars = nil
-      @role_files_dir = nil
-      @role_templates_dir = nil
-      @role_vars_dir = nil
-      @role_name = nil
-      @role_parent_names = nil
-      @role_parent_paths = nil
-      @ansible_collection_name = nil
-      @role_path = nil
-      @include_file = nil
-      @include_file_native = nil
-      @include_file_dir = nil
-      @include_file_origin = nil
-      @include_vars = nil
-      @include_params = nil
-      @include_vars_file = nil
-      @include_vars_name = nil
-      @include_vars_hash_behaviour = nil
-      @include_vars_origin_key = nil
-      @include_vars_dir = nil
-      @include_vars_depth = nil
-      @include_vars_files_matching = nil
-      @include_vars_ignore_files = nil
-      @include_vars_ignore_unknown_extensions = nil
-      @include_vars_extensions = nil
-      @include_vars_file_type_error = nil
-      @include_vars_dir_type_error = nil
-      @include_role_name = nil
-      @include_role_vars = nil
-      @include_role_dir = nil
-      @include_role_tasks_from = nil
-      @include_role_vars_from = nil
-      @include_role_defaults_from = nil
-      @include_role_handlers_from = nil
-      @include_role_collections = nil
-      @include_role_default_collection = nil
-      @include_role_name_origin = nil
-      @include_role_loop_item_origins = nil
-      @include_role_bool_failure = nil
-      @validate_argument_spec_options = nil
       @validate_argument_spec_inline = false
-      @validate_argument_spec_raw_options = nil
-      @validate_argument_spec_provided = nil
-      @validate_argument_spec_raw_provided = nil
-      @validate_argument_spec_non_dict_provided_type = nil
-      @validate_argument_spec_non_dict_type = nil
-      @validate_argument_spec_missing_args = nil
-      @validate_argument_spec_context = nil
-      @validate_argument_spec_spec_file = nil
       @validate_argument_spec_play = false
     end
 
@@ -1954,7 +1866,6 @@ module Krikri
       @tasks = [] of Task
       @vars = Hash(String, JSON::Any).new
       @become = false
-      @become_user = nil
       @gather_facts = true
       @tags = [] of String
       @handlers = [] of Task
@@ -2870,9 +2781,6 @@ module Krikri
   # "file ... is empty and had no tasks to include" and carries on - so
   # only a truthy non-list reaches this class.
   class ImportedTasksNotListError < IncludeDirectiveError
-    def initialize(render : String)
-      super(render)
-    end
   end
 
   # A role whose tasks/handlers entry file holds a truthy non-list
@@ -2885,9 +2793,6 @@ module Krikri
   # refused (real skips it with `if task_data:`), so only a truthy
   # non-list reaches this class.
   class RoleTasksNotListError < IncludeDirectiveError
-    def initialize(render : String)
-      super(render)
-    end
   end
 
   # A static import whose list contains a non-mapping entry (a bare scalar
@@ -2899,9 +2804,6 @@ module Krikri
   # object below an "<unknown>" origin (import_tasks review, live-verified
   # vs 2.21.6).
   class MalformedImportedTasksError < IncludeDirectiveError
-    def initialize(render : String)
-      super(render)
-    end
   end
 
   # Raised at RUN time when a dynamic `include_tasks:` declares its
@@ -8114,14 +8016,6 @@ module Krikri
         # with_first_found:, with_fileglob:, with_file:, with_flattened:,
         # with_subelements:, with_filetree:) - see that method for the
         # per-keyword parse rules.
-      elsif template_source = find_loop_template(task_hash)
-        # loop:/with_items:/with_dict:/with_nested:/with_indexed_items: given
-        # as a "{{ variable }}" reference: not a literal array/hash at parse
-        # time, so stash the raw keyword + template string for the executor
-        # to resolve once the variable context exists.
-        task.loop_template_kind = template_source[0]
-        task.loop_template = template_source[1]
-        task.loop_template_array_wrapped = template_source[2]
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
         # Any remaining `with_<lookup>:` keyword (with_url:, with_lines:,
         # with_env:, ...): Ansible converts it to
@@ -9536,17 +9430,6 @@ module Krikri
         end
       elsif value.raw.nil?
         task.validate_argument_spec_missing_args = Hash(String, JSON::Any).new
-      end
-
-      # Same dedicated-parser register gap include_vars: had (see its
-      # comment): a register: on a user-written validate_argument_spec task
-      # was silently dropped - task.register stayed nil, so the executor
-      # never bound the var and any later `when: <name> is not skipped`
-      # raised "'<name>' is undefined" (issue #1081).
-      task.register = task_hash["register"]?.try do |v|
-        register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
-        register_value
       end
 
       parse_common_task_attributes(task, task_hash, play, handler ? "Handler" : "Task", source_file, source_map, source_prefix, source_index)
@@ -15627,7 +15510,7 @@ module Krikri
         "plays"        => playbook.plays.size,
         "tasks"        => 0,
         "handlers"     => 0,
-        "modules_used" => Set(String).new.size,
+        "modules_used" => 0,
       }
 
       modules = Set(String).new
