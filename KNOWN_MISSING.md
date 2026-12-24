@@ -391,7 +391,7 @@ pretend to verify.
 
 ### mysql `connect_timeout` bounds only the TCP connect, never the handshake read (issue #1961)
 
-The mysql shard (our fork, `crystal-ansible-0.9.343`) takes a
+The mysql shard (our fork, `crystal-ansible-0.9.344`) takes a
 `connect_timeout=N` URI param that bounds the TCP connect and nothing else.
 That is deliberately PyMySQL's shape, live-verified against ansible-core
 2.21.6 + ansible.mysql 5.2.0 + PyMySQL 2.2.8: PyMySQL passes

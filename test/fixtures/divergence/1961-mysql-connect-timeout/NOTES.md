@@ -32,7 +32,7 @@ instead.
 
 ## The fix
 
-- crystal-mysql fork (`crystal-ansible-0.9.343`): a `connect_timeout=N`
+- crystal-mysql fork (`crystal-ansible-0.9.344`): a `connect_timeout=N`
   URI query param bounds the TCP connect; expiry raises
   `DB::ConnectionRefused` with the `IO::TimeoutError` as its cause, so the
   plugin layer can tell a timeout from any other refused connection.

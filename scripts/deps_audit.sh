@@ -26,6 +26,7 @@ gh auth status >/dev/null 2>&1 || {
 
 python3 - "$ROOT/shard.yml" "$CHECK" <<'PY'
 import json
+import re
 import subprocess
 import sys
 
@@ -68,7 +69,21 @@ for section in ("dependencies", "development_dependencies"):
 
         meta = gh(f"repos/{repo}") or {}
         tags = gh(f"repos/{repo}/tags?per_page=100") or []
-        latest_tag = tags[0]["name"] if tags else "-"
+
+        # A fork can carry both upstream release tags and its own tag series
+        # (e.g. weirdbricks/crystal-mysql mirrors upstream v0.x tags alongside
+        # crystal-ansible-* tags). Pick the newest tag in the pinned tag's own
+        # series, otherwise an upstream v-tag always shadows the fork's tag.
+        pinned_tag = spec.get("tag")
+        series = None
+        if pinned_tag:
+            m = re.match(r"^(\D*)", str(pinned_tag))
+            series = m.group(1) if m else None
+        candidates = [t["name"] for t in tags if series and t["name"].startswith(series)]
+        if candidates:
+            latest_tag = candidates[0]
+        else:
+            latest_tag = tags[0]["name"] if tags else "-"
 
         pinned_ref = (
             spec.get("tag")
