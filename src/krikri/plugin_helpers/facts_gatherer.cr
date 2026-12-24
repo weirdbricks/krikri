@@ -781,7 +781,7 @@ module Krikri
     #
     # Subsetting exists to skip the EXPENSIVE families: `!hardware` avoids
     # reading every block device, `!mounts` avoids statting every mount.
-    def gather_facts(subset : Array(String) = [] of String, gather_timeout : Int64? = nil, fact_path : String? = DEFAULT_FACT_PATH, python_interpreter : String? = nil, ssh_session : SshSession? = nil) : FactSet
+    def gather_facts(subset : Array(String) = [] of String, gather_timeout : Int64? = nil, fact_path : String? = DEFAULT_FACT_PATH, python_interpreter : String? = nil, ssh_session : SshSession? = nil, local_warnings : Array(String)? = nil) : FactSet
       families = resolve_enabled_families(subset)
 
       facts = FactSet.new
@@ -816,7 +816,16 @@ module Krikri
       # Ansible's minimal subset ('local'); dropped only by !local or
       # !min.
       if families.includes?("local")
-        jobs << FactJob.new(nil, ->(f : FactSet) { f["ansible_local"] = gather_local_facts(fact_path); nil })
+        # The collector's module.warn text rides the result's `warnings`
+        # list in file order; nil means real's per-option configparser.Error
+        # handler crashed the collector (TypeError on the next option's
+        # assignment) and ansible_local is omitted entirely.
+        warnings = local_warnings || ([] of String)
+        jobs << FactJob.new(nil, ->(f : FactSet) {
+          local = gather_local_facts(fact_path, warnings)
+          f["ansible_local"] = local unless local.nil?
+          nil
+        })
       end
 
       # network is NOT timeout-guarded in Ansible either - its
@@ -3845,17 +3854,20 @@ module Krikri
       facts["ansible_date_time"] = date_time
     end
 
-    # fact_path - Ansible's local facts mechanism
-    # Observed behavior: every *.fact file in
-    # *fact_path* (real default /etc/ansible/facts.d) becomes a key under
-    # ansible_local. Executable files are RUN and their stdout parsed;
-    # the rest are read in place. Content must parse as JSON, else as
-    # ini (section-REQUIRED - a bare `key=value` with no [section] header
-    # is configparser's MissingSectionHeaderError, live-verified, and
-    # yields the same "error loading facts as JSON or ini - please check
-    # content:" error string Ansible stores as the fact's value);
-    # unparseable content is stored as that error string, never fatal.
-    def gather_local_facts(fact_path : String?) : Hash(String, JSON::Any)
+    # fact_path - Ansible's local facts mechanism (LocalFactCollector).
+    # Every *.fact file in *fact_path* (real default /etc/ansible/facts.d)
+    # becomes a key under ansible_local, in glob-sorted order. Executable
+    # files are RUN and their stdout parsed; the rest are read in place.
+    # Content must parse as JSON, else as ini (section-REQUIRED - a bare
+    # `key=value` with no [section] header is configparser's
+    # MissingSectionHeaderError and yields the same "error loading facts
+    # as JSON or ini - please check content:" error string Ansible stores
+    # as the fact's value); unparseable content is stored as that error
+    # string, never fatal. Every module.warn text appends to *warnings*
+    # in file order; nil return means real's per-option configparser.Error
+    # handler crashed the collector and ansible_local is omitted entirely
+    # (issue #3412).
+    def gather_local_facts(fact_path : String?, warnings : Array(String) = [] of String) : Hash(String, JSON::Any)?
       local = {} of String => JSON::Any
       return local if fact_path.nil? || fact_path.empty? || !Dir.exists?(fact_path)
 
@@ -3865,7 +3877,9 @@ module Krikri
         begin
           executable = File.info(fact_file).permissions.owner_execute?
         rescue e
-          local[fact_base] = JSON::Any.new("Could not stat fact (#{fact_file}): #{e.message}")
+          message = "Could not stat fact (#{fact_file}): #{python_os_error_message(e, fact_file)}"
+          warnings << message
+          local[fact_base] = JSON::Any.new(message)
           next
         end
 
@@ -3875,22 +3889,132 @@ module Krikri
           begin
             status = Process.run(fact_file, shell: false, output: out_io, error: err)
             if status.exit_code != 0
-              local[fact_base] = JSON::Any.new("Failure executing fact script (#{fact_file}), rc: #{status.exit_code}, err: #{err}")
+              message = "Failure executing fact script (#{fact_file}), rc: #{status.exit_code}, err: #{err}"
+              warnings << message
+              local[fact_base] = JSON::Any.new(message)
               next
             end
             content = out_io.to_s
           rescue e
-            local[fact_base] = JSON::Any.new("Could not execute fact script (#{fact_file}): #{e.message}")
+            message = "Could not execute fact script (#{fact_file}): #{python_os_error_message(e, fact_file)}"
+            warnings << message
+            local[fact_base] = JSON::Any.new(message)
             next
           end
         else
+          # Real reads non-executable files through get_file_content, which
+          # opens them in strict UTF-8 text mode and swallows the read
+          # error - so a fact file that is not valid UTF-8 reads back as
+          # empty content (and its fact becomes {}), never an error
+          # string. (The "output ... was not utf-8" branch in local.py is
+          # unreachable on Python 3: to_text's surrogate_or_strict resolves
+          # to surrogateescape and never raises.)
           content = File.read(fact_file) rescue ""
+          content = "" unless content.valid_encoding?
+          content = content.strip
         end
 
-        local[fact_base] = parse_local_fact(content, fact_file)
+        fact = parse_local_fact(content, fact_file, warnings)
+        return nil if fact.nil?
+        local[fact_base] = fact
       end
 
-      local
+      # Real's module serializes its result with sort_keys=True, so every
+      # dict level inside ansible_local comes back sorted regardless of
+      # the file's own key order.
+      sort_json_dict_keys(JSON.parse(local.to_json)).as_h
+    end
+
+    # Python str(e) framing for the OSError messages ("Could not stat/execute
+    # fact (...)"): "[Errno 2] No such file or directory: '/path'".
+    private def python_os_error_message(e : Exception, path : String) : String
+      if e.is_a?(IO::Error) && (errno = e.os_error)
+        "[Errno #{errno.value}] #{errno.message}: '#{path}'"
+      else
+        e.message || e.class.to_s
+      end
+    end
+
+    # Python repr() of a string, for the two interpolation error messages
+    # configparser formats with %r. Single-quoted unless the string holds a
+    # single quote (and no double quote); backslash, newline, carriage
+    # return, tab and other control characters escaped.
+    private def python_repr(value : String) : String
+      quote = value.includes?('\'') && !value.includes?('"') ? '"' : '\''
+      escaped = String.build do |str|
+        value.each_char do |char|
+          case char
+          when '\\'  then str << "\\\\"
+          when '\n'  then str << "\\n"
+          when '\r'  then str << "\\r"
+          when '\t'  then str << "\\t"
+          when quote then str << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              str << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              str << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
+    end
+
+    private MAX_INTERPOLATION_DEPTH = 10
+
+    private class LocalFactInterpolationError < Exception
+    end
+
+    # configparser's BasicInterpolation.before_get, verbatim: %% unescapes
+    # to %, %(key)s substitutes *options*[key] (recursively, up to
+    # MAX_INTERPOLATION_DEPTH), and everything else is one of the three
+    # InterpolationSyntaxError shapes with configparser's exact wording.
+    private def interpolate_basic_value(option : String, section : String, rawval : String,
+                                        options : Hash(String, String), depth : Int32) : String
+      if depth > MAX_INTERPOLATION_DEPTH
+        raise LocalFactInterpolationError.new(
+          "Recursion limit exceeded in value substitution: option '#{option}' in section '#{section}' " \
+          "contains an interpolation key which cannot be substituted in #{MAX_INTERPOLATION_DEPTH} steps. " \
+          "Raw value: '#{rawval}'")
+      end
+
+      accum = IO::Memory.new
+      rest = rawval
+      until rest.empty?
+        pos = rest.index('%')
+        unless pos
+          accum << rest
+          break
+        end
+        accum << rest[0...pos] if pos > 0
+        rest = rest[pos..]
+        case rest[1]?
+        when '%'
+          accum << '%'
+          rest = rest[2..]
+        when '('
+          match = /\A%\(([^)]+)\)s/.match(rest)
+          unless match
+            raise LocalFactInterpolationError.new("bad interpolation variable reference #{python_repr(rest)}")
+          end
+          var = match[1].downcase
+          referenced = options[var]? ||
+                       raise LocalFactInterpolationError.new(
+                         "Bad value substitution: option '#{option}' in section '#{section}' contains an " \
+                         "interpolation key '#{var}' which is not a valid option name. Raw value: '#{rawval}'")
+          rest = rest[match[0].size..]
+          if referenced.includes?('%')
+            accum << interpolate_basic_value(option, section, rawval, options, depth + 1)
+          else
+            accum << referenced
+          end
+        else
+          raise LocalFactInterpolationError.new(
+            "'%' must be followed by '%' or '(', found: #{python_repr(rest)}")
+        end
+      end
+      accum.to_s
     end
 
     # One fact file's content: JSON first, then ini (sections become
@@ -3898,8 +4022,15 @@ module Krikri
     # Ansible stores. INI parsing mirrors configparser closely
     # enough for fact files: [section] headers are REQUIRED, `key=value`
     # (or `key: value`) pairs inside, `#`/`;` comments and blank lines
-    # skipped, whitespace around keys/values stripped.
-    private def parse_local_fact(content : String, fn : String) : JSON::Any
+    # skipped, whitespace around keys/values stripped, keys lowercased
+    # like configparser's optionxform. Values get BasicInterpolation
+    # applied on read, exactly like cp.get. A per-option interpolation
+    # failure yields the "error loading facts as ini" string only when it
+    # is the last option read (real's handler replaces the fact dict with
+    # that string); any option after it succeeds the read and crashes the
+    # collector with a TypeError - nil here, which drops ansible_local
+    # entirely (issue #3412).
+    private def parse_local_fact(content : String, fn : String, warnings : Array(String)) : JSON::Any?
       begin
         return JSON.parse(content)
       rescue
@@ -3908,6 +4039,7 @@ module Krikri
       sections = Hash(String, Hash(String, String)).new
       current : String? = nil
       saw_header = false
+      saw_content_line = false
 
       content.each_line do |line|
         stripped = line.strip
@@ -3920,27 +4052,83 @@ module Krikri
           next
         end
 
+        saw_content_line = true
         header = current
         sep = stripped.index('=') || stripped.index(':')
         if header.nil? || sep.nil?
           # A key line outside any [section] is what configparser
           # rejects the whole file over.
-          return JSON::Any.new("error loading facts as JSON or ini - please check content: #{fn}")
+          message = "error loading facts as JSON or ini - please check content: #{fn}"
+          warnings << message
+          return JSON::Any.new(message)
         end
-        key = stripped[0...sep].strip
+        key = stripped[0...sep].strip.downcase
         value = stripped[(sep + 1)..].strip
         sections[header][key] = value
       end
 
       unless saw_header
-        return JSON::Any.new("error loading facts as JSON or ini - please check content: #{fn}")
+        # configparser succeeds over content with no section header and no
+        # key lines (empty, whitespace, comments only): the fact is an
+        # empty dict, not an error.
+        unless saw_content_line
+          return JSON.parse("{}")
+        end
+        message = "error loading facts as JSON or ini - please check content: #{fn}"
+        warnings << message
+        return JSON::Any.new(message)
+      end
+
+      # cp.options iterates in FILE order (Python 3.13 dropped the sort),
+      # and real's error handler only keeps the error string when the
+      # failing option is the last one it reads - an option that reads
+      # fine after a failed one crashes the collector.
+      errored : String? = nil
+      sections.each do |section, pairs|
+        pairs.each_key do |key|
+          begin
+            interpolate_basic_value(key, section, pairs[key], pairs, 1)
+          rescue ex : LocalFactInterpolationError
+            # Real's handler module.warns here, before the next option's
+            # assignment crashes the collector - so the warning rides the
+            # result even when ansible_local is dropped.
+            errored = ex.message
+            warnings << "error loading facts as ini - please check content: #{fn} (#{ex.message})"
+          else
+            return nil if errored
+          end
+        end
+      end
+      if errored
+        return JSON::Any.new("error loading facts as ini - please check content: #{fn} (#{errored})")
       end
 
       parsed = Hash(String, JSON::Any).new
       sections.each do |section, pairs|
-        parsed[section] = JSON.parse(pairs.to_json)
+        entry = Hash(String, JSON::Any).new
+        pairs.keys.sort.each do |key|
+          entry[key] = JSON::Any.new(interpolate_basic_value(key, section, pairs[key], pairs, 1))
+        end
+        parsed[section] = JSON.parse(entry.to_json)
       end
       JSON.parse(parsed.to_json)
+    end
+
+    # Recursively rebuilds JSON dicts with sorted keys (arrays keep their
+    # order, like Python's json.dumps(sort_keys=True)).
+    private def sort_json_dict_keys(value : JSON::Any) : JSON::Any
+      case value.raw
+      when Hash
+        sorted = Hash(String, JSON::Any).new
+        value.as_h.keys.sort.each do |key|
+          sorted[key] = sort_json_dict_keys(value.as_h[key])
+        end
+        JSON::Any.new(sorted)
+      when Array
+        JSON::Any.new(value.as_a.map { |item| sort_json_dict_keys(item) })
+      else
+        value
+      end
     end
 
     # filter - Ansible's fnmatch (shell-style glob) filter over the
@@ -4279,8 +4467,9 @@ module Krikri
           )
         end
 
+        local_warnings = [] of String
         facts = gather_facts(requested_subset, gather_timeout, fact_path, python_interpreter: python_bin,
-          ssh_session: ssh_session(params, python_bin))
+          ssh_session: ssh_session(params, python_bin), local_warnings: local_warnings)
       rescue ex : BadSubsetError
         return module_failure_result(ex.message || "", async: async, jid: async_jid,
           discovered: stamp_discovery ? discovered_interpreter : nil,
@@ -4337,11 +4526,11 @@ module Krikri
         "failed"        => false,
         "changed"       => false,
       }.to_json).as_h
-      # A first gather that ran discovery keeps the note in the result's
-      # own `warnings` list, bare - the registered shape real reports
-      # (`r1.warnings`); the controller-side [WARNING] line adds the
-      # doclink from the marker.
-      result["warnings"] = JSON.parse(discovery_warning_msgs.to_json) unless discovery_warning_msgs.empty?
+      # The result's `warnings` list: the discovery note first (discovery
+      # ran before the module body), then the local-fact collector's
+      # module.warn texts in file order.
+      warning_msgs = discovery_warning_msgs + local_warnings
+      result["warnings"] = JSON.parse(warning_msgs.to_json) unless warning_msgs.empty?
       result["_ansible_discovery_warning"] = JSON.parse(discovery_warnings.to_json) unless discovery_warnings.empty?
       result.to_json
     rescue ex

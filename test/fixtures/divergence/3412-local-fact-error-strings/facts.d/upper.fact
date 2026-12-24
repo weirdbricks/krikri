@@ -1,0 +1,3 @@
+[s]
+Foo=1
+Bar=%(foo)s
