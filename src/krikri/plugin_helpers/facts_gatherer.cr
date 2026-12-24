@@ -3595,7 +3595,7 @@ module Krikri
           enforced = "False"
         else
           enforced = "True"
-          raw = current.index('=').try { |eq| current[(eq + 1)..] } || current
+          raw = current.index('=').try { |equals| current[(equals + 1)..] } || current
           capabilities = raw.split(',').map(&.strip).reject(&.empty?)
         end
       end
