@@ -824,10 +824,11 @@ module Krikri
       # when it is there, else the plugin binary's file name - every plugin
       # binary is a copy of the fat one, so its program name IS the module.
       module_name = @params["_module_name"]? || File.basename(PROGRAM_NAME)
-      texts = ModuleUtilsDeprecations.text_import_deprecation_texts(module_name, resolved_collection_version)
-      return result if texts.empty?
+      symbols = ModuleUtilsDeprecations.text_import_deprecation_symbols(module_name, resolved_collection_version)
+      return result if symbols.empty?
 
-      entries = ModuleUtilsDeprecations.text_import_deprecation_result_entries(module_name, resolved_collection_version)
+      texts = ModuleUtilsDeprecations.text_import_deprecation_texts(symbols)
+      entries = ModuleUtilsDeprecations.text_import_deprecation_result_entries(symbols)
       if result_entries
         existing_entries = result.extra["deprecations"]?.try(&.as_a?) || [] of JSON::Any
         fresh_entries = entries.reject do |entry|

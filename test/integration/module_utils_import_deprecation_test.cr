@@ -195,6 +195,11 @@ describe "module_utils import deprecations come from the baked payload capture" 
     # The engine's own FQCN goes through the builtin-runtime redirect first.
     Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.builtin.mount").must_equal(["to_bytes", "to_native"])
     Krikri::ModuleUtilsDeprecations.text_import_deprecation_result_entries("ansible.posix.mount").size.must_equal(2)
+    symbols = Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.posix.mount")
+    Krikri::ModuleUtilsDeprecations.text_import_deprecation_texts(symbols).must_equal(
+      Krikri::ModuleUtilsDeprecations.text_import_deprecation_texts("ansible.posix.mount"))
+    Krikri::ModuleUtilsDeprecations.text_import_deprecation_result_entries(symbols).must_equal(
+      Krikri::ModuleUtilsDeprecations.text_import_deprecation_result_entries("ansible.posix.mount"))
   end
 
   it "carries the action plugin's lines in import order from the capture" do

@@ -332,10 +332,18 @@ module Krikri
     # help text joined onto one line (the help text is a separate `_messages`
     # field that only the console line merges in - see
     # text_import_deprecation_result_entries).
+    def self.text_import_deprecation_texts(symbols : Array(String)) : Array(String)
+      symbols.map { |symbol| symbol_deprecation_text(symbol) }
+    end
+
     def self.text_import_deprecation_texts(name : String?, collection_version : String? = nil) : Array(String)
-      text_import_deprecation_symbols(name, collection_version).map do |symbol|
-        symbol == COLLECTIONS_COMPAT_SYMBOL ? COLLECTIONS_COMPAT_DEPRECATION_TEXT : text_import_deprecation_text(symbol)
-      end
+      text_import_deprecation_texts(text_import_deprecation_symbols(name, collection_version))
+    end
+
+    # The console text for one deprecated import event (see
+    # text_import_deprecation_text and COLLECTIONS_COMPAT_DEPRECATION_TEXT).
+    private def self.symbol_deprecation_text(symbol : String) : String
+      symbol == COLLECTIONS_COMPAT_SYMBOL ? COLLECTIONS_COMPAT_DEPRECATION_TEXT : text_import_deprecation_text(symbol)
     end
 
     # The deprecation texts real prints while COMPILING a template that
@@ -354,7 +362,7 @@ module Krikri
         end
         symbols = FILTER_DIR_IMPORT_DEPRECATIONS[collection]? || next
         symbols.each do |symbol|
-          text = symbol == COLLECTIONS_COMPAT_SYMBOL ? COLLECTIONS_COMPAT_DEPRECATION_TEXT : text_import_deprecation_text(symbol)
+          text = symbol_deprecation_text(symbol)
           texts << text unless texts.includes?(text)
         end
       end
@@ -392,8 +400,12 @@ module Krikri
     # carries no removal tail; only the console line does. The
     # `_collections_compat` event registers its msg alone, live-verified the
     # same way).
+    def self.text_import_deprecation_result_entries(symbols : Array(String)) : Array(JSON::Any)
+      symbols.map { |symbol| symbol_result_entry(symbol) }
+    end
+
     def self.text_import_deprecation_result_entries(name : String?, collection_version : String? = nil) : Array(JSON::Any)
-      text_import_deprecation_symbols(name, collection_version).map { |symbol| symbol_result_entry(symbol) }
+      text_import_deprecation_result_entries(text_import_deprecation_symbols(name, collection_version))
     end
 
     # One registered `deprecations` entry for a single deprecated import
@@ -450,16 +462,14 @@ module Krikri
     # Nothing for every other module: one that imports no shadowable
     # module_utils warns whatever the role ships.
     def self.role_shadow_import_deprecation_texts(name : String?, files : Hash(String, String)) : Array(String)
-      role_shadow_import_deprecation_symbols(name, files).map do |symbol|
-        symbol == COLLECTIONS_COMPAT_SYMBOL ? COLLECTIONS_COMPAT_DEPRECATION_TEXT : text_import_deprecation_text(symbol)
-      end
+      role_shadow_import_deprecation_symbols(name, files).map { |symbol| symbol_deprecation_text(symbol) }
     end
 
     # The `deprecations` entries those imports leave on the task's result,
     # one per import event (duplicates included, like every other payload
     # import - the console collapses them by text, `register` does not).
     def self.role_shadow_import_deprecation_result_entries(name : String?, files : Hash(String, String)) : Array(JSON::Any)
-      role_shadow_import_deprecation_symbols(name, files).map { |symbol| symbol_result_entry(symbol) }
+      text_import_deprecation_result_entries(role_shadow_import_deprecation_symbols(name, files))
     end
 
     # Whether `name`'s real payload imports a module_utils file a role or
