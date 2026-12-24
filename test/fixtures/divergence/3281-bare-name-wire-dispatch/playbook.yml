@@ -1,0 +1,11 @@
+- name: bare find shadows builtin with a playbook library module
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: bare find with a list containing a comma
+      find:
+        paths: ["a,b"]
+      register: r
+    - name: show result
+      debug:
+        var: r

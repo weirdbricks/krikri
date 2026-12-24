@@ -12869,7 +12869,7 @@ module Krikri
       # BeginArray but was Int"). The JSON-object path above already
       # leaves a list-valued `that` as a JSON array, so only a
       # string-valued one needs wrapping here.
-      if module_name == "ansible.builtin.assert" && (that = params["that"]?) && !that.starts_with?("[")
+      if module_name.split('.').last == "assert" && (that = params["that"]?) && !that.starts_with?("[")
         params["that"] = [that].to_json
       end
 
@@ -12902,14 +12902,14 @@ module Krikri
     # dict-typed `env` / `labels`) travel JSON-encoded rather than on
     # the generic comma-joined wire, because a comma inside one element
     # is meaningful there - see #parse_module_params.
-    DOCKER_CONTAINER_LIST_PARAMS = {"community.docker.docker_container", "docker_container"}
+    DOCKER_CONTAINER_LIST_PARAMS = {"docker_container"}
     # containers.podman.podman_container's list-typed options (plus the raw
     # `command:`) keep their YAML list shape under the whole-value literal
     # marker: the generic comma-joined wire would fuse an argv/volume/env
     # member containing a comma into two entries (and a list `command:` into
     # one string that PodmanModuleParams then whitespace-splits instead of
     # passing as argv). PodmanContainerPlugin decodes the marker back.
-    PODMAN_CONTAINER_LIST_PARAMS = {"containers.podman.podman_container", "podman_container"}
+    PODMAN_CONTAINER_LIST_PARAMS = {"podman_container"}
     PODMAN_CONTAINER_LIST_KEYS   = %w[
       attach cap_add cap_drop capabilities cmd_args command device
       device_read_bps device_read_iops device_write_bps device_write_iops
@@ -13031,9 +13031,9 @@ module Krikri
     # set_stats validates are the sub-keys INSIDE `data:`, recorded by
     # #stats_data_key_types_json. Every other module's keys stay plain
     # stringified, exactly as before.
-    private def self.param_wire_key(key : YAML::Any, module_name : String) : String
+    private def self.param_wire_key(key : YAML::Any, module_short : String) : String
       text = key.to_s
-      return text unless module_name == "ansible.builtin.set_fact"
+      return text unless module_short == "set_fact"
       case raw = key.raw
       when String
         # A too-wide integer literal arrives as a bigint-sentinel STRING
@@ -13088,6 +13088,7 @@ module Krikri
 
     private def self.parse_module_params(yaml : YAML::Any, module_name : String) : Hash(String, String)
       params = Hash(String, String).new
+      module_short = module_name.split('.').last
 
       # Handle different parameter formats
       if yaml.as_h?
@@ -13104,8 +13105,8 @@ module Krikri
           # the plain stringified key it always had: real's arg
           # finalization sorts keys across types and crashes
           # nondeterministically there, a shape no validate call names.
-          param_key = param_wire_key(key, module_name)
-          if module_name == "ansible.builtin.assert" && key.to_s == "that"
+          param_key = param_wire_key(key, module_short)
+          if module_short == "assert" && key.to_s == "that"
             # `that:` is a list of independent condition strings (or, per
             # Ansible, a single bare string) - stringify_value's own
             # Array handling joins with a comma, which would corrupt any
@@ -13122,7 +13123,7 @@ module Krikri
             conditions = value.as_a?.try(&.map { |item| marked_list_member(item) }) ||
                          [value.raw.is_a?(String) ? stringify_value(value) : Krikri::NON_STRING_MEMBER_PREFIX + value.to_json]
             params[param_key] = conditions.to_json
-          elsif module_name == "ansible.builtin.set_fact" && (value.as_a? || value.as_h?)
+          elsif module_short == "set_fact" && (value.as_a? || value.as_h?)
             # A literal list/dict-valued fact (`set_fact: my_list: ["a",
             # "b"]`, not a `{{ }}`-templated one) hits the exact same
             # comma-joining problem "assert.that" above already works
@@ -13141,12 +13142,12 @@ module Krikri
             # int for dict2items/to_yaml, issue #2801) - plain `to_json`
             # stringifies every key and crashes on a bool/null one anyway.
             params[param_key] = Vault.yaml_value_to_json(value, typed_keys: true).to_json
-          elsif module_name == "ansible.builtin.debug" && key.to_s == "msg" && (value.raw.is_a?(Int64) || value.raw.is_a?(Int32) || value.raw.is_a?(Float64) || value.raw.is_a?(Bool))
+          elsif module_short == "debug" && key.to_s == "msg" && (value.raw.is_a?(Int64) || value.raw.is_a?(Int32) || value.raw.is_a?(Float64) || value.raw.is_a?(Bool))
             # debug: msg: 1 / true / 1.5 prints the native YAML scalar (real
             # templates msg through the native-typing Templar); the strings-only
             # wire would otherwise turn it into "1"/"true"
             params[param_key] = fact_literal_wire_value(value)
-          elsif module_name == "ansible.builtin.debug" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+          elsif module_short == "debug" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # debug: msg: <list-or-dict> keeps the container native the same
             # way the scalar branch above does: Ansible's debug action puts
             # the task arg into result['msg'] verbatim, so a YAML list msg
@@ -13159,7 +13160,7 @@ module Krikri
             # marked here - the executor's whole-span structural evaluation
             # owns their type, as for every other module.
             params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
-          elsif module_name == "ansible.builtin.assert" && key.to_s.in?({"fail_msg", "msg", "success_msg"}) && (value.as_a? || value.as_h? || value.raw.nil?)
+          elsif module_short == "assert" && key.to_s.in?({"fail_msg", "msg", "success_msg"}) && (value.as_a? || value.as_h? || value.raw.nil?)
             # assert's fail_msg/msg/success_msg (spec type
             # str_or_list_of_str) keep a LIST native the same way debug's
             # msg container above does: Ansible's assert action assigns
@@ -13174,7 +13175,7 @@ module Krikri
             # never marked here - the executor's whole-span structural
             # evaluation owns their type, as for debug's msg.
             params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
-          elsif module_name == "ansible.builtin.fail" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+          elsif module_short == "fail" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # fail: msg keeps CONTAINER literals native too: Ansible's fail
             # action puts the task arg into result['msg'] verbatim, so
             # `fail: {msg: [1, 'a']}` fails with {"msg": [1, "a"]} and
@@ -13191,7 +13192,7 @@ module Krikri
             # empty-list/dict-member-list/JSON branches so every fail msg
             # container takes this wire. Templated values are never marked.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_name.split('.').last == "uri" && key.to_s == "body" && (value.as_h? || value.as_a?)
+          elsif module_short == "uri" && key.to_s == "body" && (value.as_h? || value.as_a?)
             # uri.py hands a non-string body to json.dumps and only takes a
             # str verbatim, but the generic wire below flattens a mapping
             # to compact JSON text - the same text a user-authored JSON
@@ -13203,7 +13204,7 @@ module Krikri
             # (and the argspec checks) still sees the previous plain JSON
             # text (issue #1489).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_name.split('.').last == "copy" && key.to_s == "content" && (value.as_h? || value.as_a?)
+          elsif module_short == "copy" && key.to_s == "content" && (value.as_h? || value.as_a?)
             # ansible-core's copy ACTION plugin json.dumps'es a dict/list
             # content before anything writes it (copy.py's `isinstance(
             # content, dict) or isinstance(content, list)` branch), so the
@@ -13216,7 +13217,7 @@ module Krikri
             # plugins/copy.cr while the argspec checks still see the
             # previous plain text (issue #1959).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_name.split('.').last == "fetch" && key.to_s.in?({"src", "dest"}) &&
+          elsif module_short == "fetch" && key.to_s.in?({"src", "dest"}) &&
                 (value.as_h? || value.as_a?)
             # fetch's action plugin isinstance-checks src/dest as str
             # before any module runs, so a YAML list/dict there fails with
@@ -13227,7 +13228,7 @@ module Krikri
             # container rides NON_STRING_PARAM_PREFIX for
             # FetchPlugin#non_string_param.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "ansible.builtin.set_stats" || module_name == "set_stats") && key.to_s == "data" && value.as_h?
+          elsif module_short == "set_stats" && key.to_s == "data" && value.as_h?
             # set_stats is a controller-side ACTION plugin, and its `data`
             # is templated natively before the dict-shape check: a YAML
             # mapping succeeds while a STRING that merely looks like JSON
@@ -13241,8 +13242,7 @@ module Krikri
             # task; the recursive converter stringifies sub-keys instead
             # (issue #2673) - the native sub-key types ride the suffix.
             params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value)) + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
-          elsif (module_name.in?({"package", "ansible.builtin.package", "ansible.legacy.package"}) ||
-                module_name.split('.').last == "zypper") &&
+          elsif (module_short == "package" || module_short == "zypper") &&
                 key.to_s.in?({"name", "pkg"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # package's name:/pkg: are forwarded verbatim to the backend
             # module, where dnf's type:list keeps a native YAML list and
@@ -13252,7 +13252,7 @@ module Krikri
             # (elements:str) option, with the same empty-list vs literal
             # "[]" and comma-in-member distinction.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name.split('.').last.in?({"dnf", "dnf5", "yum", "dnf_versionlock", "yum_versionlock"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
+          elsif (module_short.in?({"dnf", "dnf5", "yum", "dnf_versionlock", "yum_versionlock"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
             # dnf/dnf5/yum's name: is type:list and state: carries
             # choices over the raw value, so a YAML mapping/list there
             # fails argspec with the container's type/repr
@@ -13275,7 +13275,7 @@ module Krikri
             # every demotion site reduces it to the same plain text
             # anything else saw - the hostname seam above.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "ansible.builtin.hostname" || module_name == "hostname") && key.to_s.in?({"name", "use"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+          elsif module_short == "hostname" && key.to_s.in?({"name", "use"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # hostname's name:/use: are type:str in its argument_spec, so
             # Ansible's check_type_str converts a YAML mapping/list with
             # Python str() - the repr "{'a': 'b'}"/"['a', 'b']" - where
@@ -13287,7 +13287,7 @@ module Krikri
             # while every demotion site reduces it to the same plain text
             # anything else saw - the same seam add_host's name uses below.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "ansible.builtin.add_host" || module_name == "add_host") && key.to_s.in?({"name", "hostname", "host"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+          elsif module_short == "add_host" && key.to_s.in?({"name", "hostname", "host"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # A dict/list-valued add_host name: Ansible's AddHost result
             # field validation rejects it as non-str, but the generic
             # container wires below (a scalar list comma-joins into "a,b",
@@ -13299,7 +13299,7 @@ module Krikri
             # _AnsibleTaggedDict/_AnsibleTaggedList) while every demotion
             # site reduces it to the same plain text anything else saw.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "ansible.builtin.add_host" || module_name == "add_host") && key.to_s.in?({"groupname", "groups", "group"}) && value.as_a?
+          elsif module_short == "add_host" && key.to_s.in?({"groupname", "groups", "group"}) && value.as_a?
             # add_host iterates the LIST it is given as-is and only
             # comma-splits a plain STRING (add_host.py's `if
             # isinstance(groups, list) ... elif isinstance(groups, str)`)
@@ -13314,7 +13314,7 @@ module Krikri
             # while every demotion site still reduces it to the same
             # comma-joined text (live-verified vs 2.21.6, issue #2630).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "community.general.flatpak" || module_name == "flatpak") && key.to_s.in?({"name", "remote", "method", "state", "executable", "no_dependencies"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+          elsif module_short == "flatpak" && key.to_s.in?({"name", "remote", "method", "state", "executable", "no_dependencies"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # flatpak's name: is type:list (elements:str) and its
             # remote/method/state/executable options are type:str, so a YAML
             # mapping/list there fails argspec as a type error - "argument
@@ -13330,7 +13330,7 @@ module Krikri
             # while every demotion site reduces it to the same plain text
             # anything else saw - the hostname/dnf seam above.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_name == "ansible.builtin.set_fact" && fact_literal_scalar?(value)
+          elsif module_short == "set_fact" && fact_literal_scalar?(value)
             # A literal (non-templated) YAML SCALAR set_fact value keeps its
             # YAML type across the strings-only param wire the same way a
             # whole-span `{{ expr }}` one already does (NATIVE_TYPED_PREFIX):
@@ -13350,7 +13350,7 @@ module Krikri
             # prefixed - they stay raw template text for the executor's own
             # whole-span structural evaluation, which owns their type.
             params[param_key] = fact_literal_wire_value(value)
-          elsif (module_name == "ansible.mysql.mysql_db" || module_name == "community.mysql.mysql_db") && key.to_s == "name" && value.as_a?
+          elsif module_short == "mysql_db" && key.to_s == "name" && value.as_a?
             # `name:` is `type='list', elements='str'` in Ansible's
             # mysql_db (a multi-database run is a single task), so the
             # generic comma-join would fuse the names into one string -
@@ -13361,7 +13361,7 @@ module Krikri
             # wire mysql_query's own `query:` list uses.
             names = value.as_a.map { |item| stringify_value(item) }
             params[param_key] = names.to_json
-          elsif (module_name == "ansible.mysql.mysql_user" || module_name == "community.mysql.mysql_user") &&
+          elsif module_short == "mysql_user" &&
                 key.to_s == "priv" && (value.as_a? || value.as_h?)
             # `priv:` is `type='raw'`; mysql_user.py converts a dict to
             # "db.table:PRIV/..." before connecting and fails any other
@@ -13371,7 +13371,7 @@ module Krikri
             # generic comma-join/JSON demotion (issue #2575). The marker
             # is the same one mysql_query's mapping `query:` rides.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") && key.to_s == "query" && value.as_a?
+          elsif module_short == "mysql_query" && key.to_s == "query" && value.as_a?
             # `query:` as a list of independent SQL statements (dev-sec
             # mysql_hardening's own "Ensure that there are no users
             # without password" task) has the identical comma-joining
@@ -13387,7 +13387,7 @@ module Krikri
             # stringifying the member and running it as SQL.
             statements = value.as_a.map { |item| marked_list_member(item) }
             params[param_key] = statements.to_json
-          elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") && key.to_s == "query" && value.as_h?
+          elsif module_short == "mysql_query" && key.to_s == "query" && value.as_h?
             # A mapping `query:` is rejected by mysql_query.py's own type
             # check ("the query option value must be a string or list,
             # passed <class 'dict'>") before it connects; the generic dict
@@ -13396,7 +13396,7 @@ module Krikri
             # rides the whole-value marker instead (live-verified
             # ansible-core 2.21.6 + ansible.mysql 5.2.0).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "ansible.mysql.mysql_info" || module_name == "community.mysql.mysql_info") &&
+          elsif module_short == "mysql_info" &&
                 key.to_s.in?({"filter", "exclude_fields"}) && value.as_a?
             # Both are type='list', elements='str', and mysql_info.py
             # strips each ELEMENT (`[f.strip() for f in filter]`) before
@@ -13409,7 +13409,7 @@ module Krikri
             # marker the generic list wire uses, so parse_filter can
             # apply elements='str' to it.
             params[param_key] = value.as_a.map { |item| marked_list_member(item) }.to_json
-          elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") &&
+          elsif module_short == "mysql_query" &&
                 (key.to_s == "positional_args" || key.to_s == "named_args" || key.to_s == "session_vars") &&
                 (value.as_a? || value.as_h?)
             # `positional_args:` (a list), `named_args:` (a dict) and
@@ -13437,21 +13437,21 @@ module Krikri
                   encoded[pair[0].to_s] = marked_list_member(pair[1])
                 end.to_json
               end
-          elsif (module_name == "community.general.sudoers" || module_name == "sudoers") && key.to_s == "commands" && value.as_a?
+          elsif module_short == "sudoers" && key.to_s == "commands" && value.as_a?
             # `commands:` is type=list, elements=str - a list member may
             # itself contain a comma, which the generic comma-join would
             # split into extra commands. Keep the native list JSON so the
             # plugin can split only scalar strings the way check_type_list
             # does.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "community.general.sudoers" || module_name == "sudoers") && key.to_s == "commands" &&
+          elsif module_short == "sudoers" && key.to_s == "commands" &&
                 (text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
             # A scalar string commands value (even one that looks like a
             # JSON array) is comma-split by check_type_list, not parsed as
             # JSON; mark it as a string so the plugin can tell it apart
             # from the JSON-encoded list wire above.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
-          elsif (module_name == "community.general.ini_file" || module_name == "ini_file") && key.to_s == "values" && value.as_a?
+          elsif module_short == "ini_file" && key.to_s == "values" && value.as_a?
             # `values:` (community.general.ini_file's list form of
             # `value:`, Ansible module's do_ini) has the same comma-joining
             # hazard assert.that/mysql_query already work around - and a
@@ -13464,7 +13464,7 @@ module Krikri
             # Array(String) on the plugin side.
             entries = value.as_a.map { |item| stringify_value(item) }
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + entries.to_json
-          elsif (module_name == "community.general.ini_file" || module_name == "ini_file") &&
+          elsif module_short == "ini_file" &&
                 key.to_s == "values" && (text = value.as_s?) &&
                 !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
             # A scalar string `values:` (even one that looks like JSON,
@@ -13472,7 +13472,7 @@ module Krikri
             # not parsed as JSON; mark it as a scalar so the plugin can
             # tell it apart from the parser's JSON-encoded list wire above.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
-          elsif (module_name == "community.general.ini_file" || module_name == "ini_file") &&
+          elsif module_short == "ini_file" &&
                 key.to_s == "section_has_values" && (list = value.as_a?) &&
                 !list.empty? && list.all? { |item| item.raw.is_a?(String) }
             # A list of string section conditions (`- option=AllowedIps`
@@ -13483,7 +13483,7 @@ module Krikri
             # argspec sees its list shape; each string member is parsed as
             # a condition dict plugin-side.
             params[param_key] = list.map { |item| item.as_s }.to_json
-          elsif (module_name == "ansible.builtin.debconf" || module_name == "debconf") &&
+          elsif module_short == "debconf" &&
                 key.to_s.in?({"value", "answer"}) && value.as_a?
             # debconf's `value:` is type raw and, after 2.17, a list under
             # `vtype: multiselect` reaches the module natively: real sorts
@@ -13493,7 +13493,7 @@ module Krikri
             # question as changed. JSON-encoded here; DebconfPlugin's
             # #value_array_param decodes it back.
             params[param_key] = value.to_json
-          elsif (module_name == "community.general.dconf" || module_name == "dconf") &&
+          elsif module_short == "dconf" &&
                 key.to_s == "value" && (value.as_a? || value.as_h?)
             # dconf's `value:` is type raw: a YAML list/dict reaches the
             # Python module as a real container and is written through
@@ -13505,10 +13505,10 @@ module Krikri
             # whole-value literal marker so DconfPlugin sees the native
             # container and python-reprs it.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif PODMAN_CONTAINER_LIST_PARAMS.includes?(module_name) &&
+          elsif PODMAN_CONTAINER_LIST_PARAMS.includes?(module_short) &&
                 PODMAN_CONTAINER_LIST_KEYS.includes?(key.to_s) && value.as_a?
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif DOCKER_CONTAINER_LIST_PARAMS.includes?(module_name) &&
+          elsif DOCKER_CONTAINER_LIST_PARAMS.includes?(module_short) &&
                 {"command", "entrypoint", "volumes", "ports", "published_ports", "env", "labels", "tmpfs", "exposed_ports", "expose", "exposed", "capabilities", "cap_drop", "devices", "dns_servers", "dns_opts", "dns_search_domains", "groups", "links", "security_opts", "ulimits", "volumes_from", "device_cgroup_rules", "env_file", "sysctls", "storage_opts", "etc_hosts", "log_options", "log_opt", "mounts", "networks", "device_read_bps", "device_write_bps", "device_read_iops", "device_write_iops", "device_requests"}.includes?(key.to_s) && value.as_a?
             # community.docker's docker_container takes `command` as an
             # ansible-type `raw` option (a list reaches the daemon as
@@ -13525,7 +13525,7 @@ module Krikri
             # JSON-encoded here; DockerContainerPlugin's own
             # #literal_list_param decodes it back into an Array(String).
             params[param_key] = docker_container_list_wire(value.as_a)
-          elsif RAW_COMMAND_MODULES.includes?(module_name) && key.to_s == "argv" && value.as_a?
+          elsif RAW_COMMAND_MODULES.includes?(module_short) && key.to_s == "argv" && value.as_a?
             # `argv:` (command:'s list form, Ansible's own way to
             # avoid shell quoting entirely) has the identical comma-
             # joining hazard "assert.that"/mysql_query's own `query:`
@@ -13537,7 +13537,7 @@ module Krikri
             # #parse_argv_list decodes it back into an Array(String).
             argv_items = value.as_a.map { |item| stringify_value(item) }
             params[param_key] = argv_items.to_json
-          elsif module_name.split('.').last == "xml" && key.to_s.in?({"set_children", "add_children"}) && value.as_a?
+          elsif module_short == "xml" && key.to_s.in?({"set_children", "add_children"}) && value.as_a?
             # community.general.xml's `set_children:`/`add_children:` are
             # `type='list', elements='raw'`: Ansible's check_type_list
             # hands the module body a REAL list whose members keep their
@@ -13555,7 +13555,7 @@ module Krikri
             # XmlPlugin#children_param decodes it back with check_type_list's
             # own rules.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
-          elsif module_name == "ansible.builtin.find" &&
+          elsif module_short == "find" &&
                 key.to_s.in?({"paths", "name", "path", "patterns", "pattern", "excludes", "exclude"}) &&
                 (value.as_a? || value.as_h? || value.raw.is_a?(Int64 | Int32 | Float64 | Bool) ||
                 ((str = value.as_s?) && str.strip.starts_with?('[') && str.strip.ends_with?(']')))
@@ -13563,13 +13563,13 @@ module Krikri
             # list member is one member; a quoted string that looks like a
             # bracketed list is still that literal string).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif key.to_s == "mode" && module_name == "ansible.builtin.find" && !value.raw.nil? && !value.as_s?
+          elsif key.to_s == "mode" && module_short == "find" && !value.raw.nil? && !value.as_s?
             # find.py's mode guard rejects a truthy non-string (including an
             # unquoted YAML octal-looking int like 0644) and treats a falsy
             # non-string (0/false) as no mode; the permission modules'
             # int-to-octal rescue below must not turn that int into a string.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "community.general.dnf_config_manager" || module_name == "dnf_config_manager") &&
+          elsif module_short == "dnf_config_manager" &&
                 key.to_s.in?({"name", "state"}) && (value.as_a? || value.as_h?)
             # dnf_config_manager's name: is type:list, elements:str and
             # state: is type:str with choices. The generic comma-join would
@@ -13579,15 +13579,14 @@ module Krikri
             # Carry the container natively so the plugin's check_type_list
             # applies the exact conversion.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name == "community.general.deploy_helper" || module_name == "deploy_helper") &&
+          elsif module_short == "deploy_helper" &&
                 value.as_a?.try(&.empty?)
             # deploy_helper's keep_releases: is type:int; a literal empty
             # list is a list to check_type_int (native [] fails as list,
             # not as the string "[]"), so keep the empty container marked
             # for the plugin and argspec validator.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + "[]"
-          elsif (module_name == "community.general.deploy_helper" || module_name == "deploy_helper" ||
-                module_name == "community.general.dnf_config_manager" || module_name == "dnf_config_manager") &&
+          elsif module_short.in?({"deploy_helper", "dnf_config_manager"}) &&
                 (text = value.as_s?) && json_container_string?(text)
             # A quoted string that merely looks like a JSON object/array is
             # a Python str to Ansible's check_type_str/check_type_list (a
@@ -13596,7 +13595,7 @@ module Krikri
             # controller's JSON-shape heuristics and the plugin do not
             # reclassify it.
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + text.to_json
-          elsif (module_name.split('.').last == "postgresql_query") &&
+          elsif (module_short == "postgresql_query") &&
                 key.to_s.in?({"query", "positional_args", "named_args", "search_path"}) &&
                 (value.as_a? || value.as_h?)
             # postgresql_query's query/positional_args/named_args/search_path
@@ -13609,7 +13608,7 @@ module Krikri
             # for the plugin's own decoders while still rendering template
             # leaves first (same wire the mysql_query cases use).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
-          elsif module_name.split('.').last == "apt" && key.to_s.in?({"name", "package", "pkg"}) &&
+          elsif module_short == "apt" && key.to_s.in?({"name", "package", "pkg"}) &&
                 (value.as_a? || ((text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")))
             # apt's `name:` is type=list, elements=str: a YAML list stays a
             # native container (including the empty list), while a quoted
@@ -13621,10 +13620,10 @@ module Krikri
                                 else
                                   Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(value.as_s).to_json
                                 end
-          elsif (module_name.split('.').last == "yum_repository") &&
+          elsif (module_short == "yum_repository") &&
                 key.to_s.in?({"baseurl", "gpgkey", "exclude", "includepkgs"}) && value.as_a?
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_name.split('.').last == "yum_repository") &&
+          elsif (module_short == "yum_repository") &&
                 key.to_s.in?({"password", "proxy_password"}) && (value.as_a? || value.as_h?)
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif value.as_a?.try(&.empty?)
@@ -13802,7 +13801,7 @@ module Krikri
         # ever reads - every param (`path=`, `mode=`, `owner=`, ...)
         # was silently discarded, and the task ran as if none of them
         # had been given at all.
-        if RAW_COMMAND_MODULES.includes?(module_name)
+        if RAW_COMMAND_MODULES.includes?(module_short)
           # Real bug found benchmarking geerlingguy.firewall's own
           # "Flush iptables the first time playbook runs." task:
           # `command: > iptables -F creates=/etc/firewall.bash` -
@@ -13849,7 +13848,7 @@ module Krikri
           # sentinel, where the argsplat warning (keyed off the
           # `_argsplat_warn` marker set here) would warn where Ansible does
           # not.
-          if possibly_all_template?(yaml.as_s) && !RAW_COMMAND_MODULES.includes?(module_name)
+          if possibly_all_template?(yaml.as_s) && !RAW_COMMAND_MODULES.includes?(module_short)
             params["_templated_args"] = yaml.as_s.strip
             # Ansible only warns when its parse_kv split of the UNRENDERED
             # string leaves free-form text: `set_fact: "{{ k }}={{ 'a b' }}"`
@@ -13916,11 +13915,11 @@ module Krikri
             # text for the executor's whole-span native typing (Ansible
             # native-types `set_fact: a={{ 42 }}` to the int 42, also
             # live-verified).
-            if module_name == "ansible.builtin.set_fact"
+            if module_short == "set_fact"
               kv_params.each do |key, value|
                 params[key] = value.includes?("{{") || value.includes?("{%") || value.includes?("{#") ? value : Krikri::NATIVE_TYPED_PREFIX + value.to_json
               end
-            elsif module_name == "ansible.builtin.assert"
+            elsif module_short == "assert"
               kv_params.each do |key, value|
                 # Ansible's parse_kv leaves a free-form `that=...` value a
                 # single string, and assert treats a non-list `that` as one
