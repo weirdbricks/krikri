@@ -7882,24 +7882,7 @@ module Krikri
     # drops out here; only existing candidate layers survive.
     private def candidate_reachable_keys(merged : Hash(String, JSON::Any), seed : String?) : Set(String)?
       return nil unless seed
-      reachable = Set(String).new
-      frontier = [] of String
-      seed.scan(/[A-Za-z_][A-Za-z0-9_]*/).each do |match|
-        id = match[0]
-        next unless merged.has_key?(id) && reachable.add?(id)
-        frontier << id
-      end
-      until frontier.empty?
-        raw = merged[frontier.shift].raw
-        next unless raw.is_a?(String)
-        raw.scan(/[A-Za-z_][A-Za-z0-9_]*/).each do |match|
-          id = match[0]
-          if merged.has_key?(id) && reachable.add?(id)
-            frontier << id
-          end
-        end
-      end
-      reachable
+      transitively_referenced_var_keys(merged, seed)
     end
 
     # The _ansible_undef_chain_origin ResultDisplay asks for: a template

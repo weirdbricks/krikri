@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [quotedrole : debug] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'missing_3290' is undefined
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/roles/quotedrole/tasks/main.yml:1:3
+
+1 - debug:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/roles/quotedrole/tasks/main.yml:2:10
+
+1 - debug:
+2     msg: "{{ real_var }} {{ ['sibling_var'] | select('search', 'sibling_var') | list | first }}"
+           ^ column 10
+
+<<< caused by >>>
+
+'missing_3290' is undefined
+Origin: <WORK>/roles/quotedrole/defaults/main.yml:1:11
+
+1 real_var: '{{ missing_3290 }}'
+            ^ column 11
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'missing_3290' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
