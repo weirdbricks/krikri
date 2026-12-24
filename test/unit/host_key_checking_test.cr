@@ -235,4 +235,29 @@ describe "host key checking resolution" do
         "a connection-less call must reuse the registered false var, argv: #{File.read(log)}")
     end
   end
+
+  it "does not leak one host's false var to another inventory name at the same address (issue #3448)" do
+    with_clean_host_key_state do
+      dir = PluginSpecHelper.tmp_path("host-key-leak-#{Random::Secure.hex(4)}")
+      FileUtils.mkdir_p(dir)
+      stub = File.join(dir, "ssh")
+      log = File.join(dir, "ssh.argv")
+      File.write(stub, "#!/bin/sh\nprintf '%s\\n' \"$@\" > #{log}\n")
+      File.chmod(stub, 0o755)
+
+      lax_vars = {"ansible_host" => JSON::Any.new("192.0.2.1"), "ansible_host_key_checking" => JSON::Any.new(false)}
+      strict_vars = {"ansible_host" => JSON::Any.new("192.0.2.1")}
+      [lax_vars, strict_vars].each do |vars|
+        conn = Krikri::ConnectionSettings.resolve(host_key_host(vars), vars)
+        Krikri::SSHManager.exec("192.0.2.1", "root", "true", 2222,
+          timeout: 5, fresh_connection: true, ssh_executable: stub, connection: conn)
+      end
+
+      File.delete(log)
+      Krikri::SSHManager.exec("192.0.2.1", "root", "true", 2222,
+        timeout: 5, fresh_connection: true, ssh_executable: stub)
+      File.read(log).includes?("StrictHostKeyChecking=no").must_equal(false,
+        "the second name never disabled checking, argv: #{File.read(log)}")
+    end
+  end
 end
