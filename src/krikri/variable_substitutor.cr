@@ -1094,7 +1094,7 @@ module Krikri
   # python is boolean` assert always failed regardless of the real
   # (correct) underlying value.
   def self.parse_json_or_python_literal(rendered : String) : JSON::Any
-    if parsed = (JSON.parse(rendered) rescue nil)
+    if parsed = (JSON.parse(rendered) rescue JSON::ParseException; nil)
       return parsed
     end
 
@@ -1109,7 +1109,7 @@ module Krikri
       # ordinary string value containing a stray apostrophe is never
       # misinterpreted as almost-JSON and mangled.
       if (rendered.starts_with?('{') || rendered.starts_with?('[')) &&
-         (repaired = (JSON.parse(rendered.gsub('\'', '"')) rescue nil))
+         (repaired = (JSON.parse(rendered.gsub('\'', '"')) rescue JSON::ParseException; nil))
         repaired
       else
         JSON::Any.new(rendered)
@@ -3651,9 +3651,12 @@ module Krikri
           text = preparing.text
           next unless text && vars_dict_named_in_text?(text)
           if preparing.leaf
-            components = leaf_components(preparing.container, text)
+            scoped = access_subtree(preparing.container, preparing.access)
+            components = leaf_components(scoped, text) ||
+                         (whole_container_first_leaf_components(preparing, scoped, "vars") if preparing.access.empty?) ||
+                         vars_leaf_components(scoped)
             return nil unless components
-            return published_var_origin(preparing.host_name, preparing.name, components)
+            return published_var_origin(preparing.host_name, preparing.name, preparing.access + components)
           end
           return published_var_origin(preparing.host_name, preparing.name)
         end
@@ -3872,7 +3875,7 @@ module Krikri
     def self.vars_leaf_components(container : JSON::Any?) : Array(String)?
       found = [] of Array(String)
       collect_vars_leaf_components(container, [] of String, found)
-      found.size == 1 ? found[0] : nil
+      found.first?
     end
 
     # Whether *text* READS the internal `vars` dict - the bare `vars` token
@@ -4227,7 +4230,7 @@ module Krikri
     # instead (see #fact_read_origin).
     def self.deprecation_site_names?(name : String) : Bool
       if path = current_template_file
-        content = File.read(path) rescue nil
+        content = (File.read(path) rescue File::Error; nil)
         return content.try(&.includes?(name)) || false
       end
       if site = current_when_site
@@ -7678,9 +7681,11 @@ module Krikri
       # is never undefined in real ansible-playbook - do not raise for it
       # (issue #1205).
       return if branch_skipped
+      short_circuited = short_circuited_ref_spans(cond_no_strings)
       cond_no_strings.scan(SCAN_STRICT_BLOCK_TAG_REF) do |mat|
         ident = mat[0]
         root = block_tag_ref_root(ident)
+        next if short_circuited.any? { |(from, stop)| mat.begin(0) >= from && mat.begin(0) < stop }
         next if @vars.has_key?(root)
         next if loop_var == ident || loop_var == root
         # Lexically nested inside a still-open `{% if X is defined %}`
@@ -7720,6 +7725,159 @@ module Krikri
         next if scan_inner_ref_skippable?(cond_no_strings, ident, mat.begin(0), mat.end)
         raise UndefinedVariableError.new("'#{root}' is undefined")
       end
+    end
+
+    # Char spans of *cond* (string literals already stripped) that Jinja's
+    # `and`/`or` short-circuiting never evaluates: once an operand's static
+    # outcome decides the whole conjunction/disjunction, every later
+    # operand at that level is unreachable, so an undefined name there
+    # cannot fail the tag (live-verified vs 2.21.6: `{% if falsy and
+    # missing %}`, `{% if defined_var or missing %}` and `{% if missing is
+    # defined and alsomissing %}` all render).
+    #
+    # Only outcomes this scan can prove without evaluating are used: a
+    # defined-test guard on an absent/present root, a bare defined
+    # variable's own truthiness, and `not` around either. Anything else
+    # leaves its level fully scannable, exactly as before.
+    private def short_circuited_ref_spans(cond : String) : Array({Int32, Int32})
+      spans = [] of {Int32, Int32}
+      short_circuit_level(cond, 0, cond.size, spans)
+      spans
+    end
+
+    private def short_circuit_level(text : String, from : Int32, stop : Int32, spans : Array({Int32, Int32})) : Nil
+      segments, operators = split_logical_level(text, from, stop)
+      if segments.size < 2
+        # A lone parenthesized operand's inner level still decides spans.
+        segments.each do |(seg_from, seg_stop)|
+          inner = text[seg_from...seg_stop]
+          trimmed_from = seg_from + (inner.size - inner.lstrip.size)
+          trimmed_stop = seg_stop - (inner.size - inner.rstrip.size)
+          short_circuit_level(text, trimmed_from + 1, trimmed_stop - 1, spans) if text[trimmed_from]? == '(' && text[trimmed_stop - 1]? == ')'
+        end
+        return
+      end
+      # Recurse first: a parenthesized operand's own inner level decides
+      # spans inside it regardless of this level's outcome.
+      segments.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans) }
+      decided = false
+      segments.each_with_index do |(seg_from, seg_stop), index|
+        if decided
+          spans << {seg_from, seg_stop}
+          next
+        end
+        outcome = static_logical_outcome(text, seg_from, seg_stop)
+        next if outcome.nil?
+        operator = operators[index]?
+        decided = ((!outcome && operator == " and ") || (outcome && operator == " or "))
+      end
+    end
+
+    # Splits text[from...stop] on top-level ` and `/` or ` (paren/bracket
+    # depth 0, string literals already stripped by the caller), returning
+    # the operand spans and the operator FOLLOWING each operand.
+    private def split_logical_level(text : String, from : Int32, stop : Int32) : {Array({Int32, Int32}), Array(String)}
+      segments = [] of {Int32, Int32}
+      operators = [] of String
+      depth = 0
+      start = from
+      i = from
+      while i < stop
+        case text[i]
+        when '(', '[', '{'
+          depth += 1
+        when ')', ']', '}'
+          depth -= 1 if depth > 0
+        else
+          if depth == 0 && (text[i, 5]? == " and " || text[i, 4]? == " or ")
+            width = text[i, 5]? == " and " ? 5 : 4
+            segments << {start, i}
+            operators << (width == 5 ? " and " : " or ")
+            i += width
+            start = i
+            next
+          end
+        end
+        i += 1
+      end
+      segments << {start, stop}
+      {segments, operators}
+    end
+
+    # The static truthiness of one operand, or nil when this scan cannot
+    # prove it: a defined/undefined guard test, a bare defined variable
+    # (its stored truthiness), a `not` around either, or a parenthesized
+    # operand whose own level decides. A bare UNDEFINED name proves
+    # nothing - evaluating it is exactly the failure being scanned for.
+    private def static_logical_outcome(text : String, from : Int32, stop : Int32) : Bool?
+      segment = text[from...stop].strip
+      return nil if segment.empty?
+      negated = false
+      while segment.starts_with?("not ")
+        negated = !negated
+        segment = segment[4..].strip
+      end
+      outcome = nil
+      while segment.starts_with?('(') && segment.ends_with?(')')
+        inner = segment[1...-1].strip
+        return nil if inner.empty?
+        segment = inner
+        while segment.starts_with?("not ")
+          negated = !negated
+          segment = segment[4..].strip
+        end
+      end
+      if segment.starts_with?('(') && segment.ends_with?(')')
+        inner_spans = [] of {Int32, Int32}
+        short_circuit_level(segment, 1, segment.size - 1, inner_spans)
+        # A parenthesized single operand still decides as that operand
+        # (a guard test or bare variable), not only as a whole level.
+        inner = segment[1...-1].strip
+        outcome = static_logical_outcome(inner, 0, inner.size)
+        outcome = static_logical_level_outcome(segment, 1, segment.size - 1) if outcome.nil?
+      elsif (m = segment.match(TERNARY_DEFINED_GUARD))
+        outcome = @vars.has_key?(block_tag_ref_root(m[1])) && Krikri.dict_attribute_miss_name(m[1], @vars).nil?
+      elsif (m = segment.match(TERNARY_UNDEFINED_GUARD))
+        outcome = !@vars.has_key?(block_tag_ref_root(m[1])) || !Krikri.dict_attribute_miss_name(m[1], @vars).nil?
+      elsif segment.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) && (value = @vars[segment]?)
+        outcome = static_var_truthy?(value)
+      end
+      outcome.nil? ? nil : (negated ? !outcome : outcome)
+    end
+
+    # The stored truthiness of a defined variable, for
+    # #static_logical_outcome: a template-bearing string proves nothing
+    # (its render decides), every other plain stored value decides.
+    private def static_var_truthy?(value : JSON::Any) : Bool?
+      case raw = value.raw
+      when Bool    then raw
+      when Nil     then false
+      when Int64   then raw != 0
+      when Float64 then raw != 0.0
+      when String
+        return nil if raw.includes?("{{") || raw.includes?("{%")
+        !raw.empty?
+      when Array then !raw.empty?
+      when Hash  then !raw.empty?
+      end
+    end
+
+    # The decided outcome of a parenthesized level: its first deciding
+    # operand under left-to-right `and`/`or` evaluation (an `or` group
+    # inside an `and` level still short-circuits per-operator, but only a
+    # uniform level proves the whole level, so mixed levels decline).
+    private def static_logical_level_outcome(text : String, from : Int32, stop : Int32) : Bool?
+      segments, operators = split_logical_level(text, from, stop)
+      return static_logical_outcome(text, segments[0][0], segments[0][1]) if segments.size == 1
+      return nil unless operators.all? { |op| op == operators[0] }
+      segments.each_with_index do |(seg_from, seg_stop), index|
+        outcome = static_logical_outcome(text, seg_from, seg_stop)
+        return nil if outcome.nil?
+        operator = operators[index]?
+        return outcome if ((!outcome && operator == " and ") || (outcome && operator == " or "))
+        return !outcome if index == segments.size - 1
+      end
+      nil
     end
 
     # A dotted/bracketed chain (`traefik_ver.major`, `pkg_list[0].name`) is
@@ -8259,6 +8417,7 @@ module Krikri
     # first so a `== "jre"` RHS is not flagged, and skips a `for X in Y`
     # loop variable via the `loop_var` carve-out. Runs before Crinja so the
     # lenient renderer never silently treats an undefined as false.
+
     private def scan_strict_block_tags_for_undefined(text : String) : Nil
       stack = [] of BlockTagFrame
       # Names bound by a {% set %} seen SO FAR in this text. ansible-core
