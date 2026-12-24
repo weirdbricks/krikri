@@ -2683,7 +2683,10 @@ describe "krikri-playbook CLI (--check mode)" do
       output.wont_include("was not found in either")
     end
 
-    it "accepts the role-qualified '<qualifier> : <name>' notify: form" do
+    it "rejects a role-qualified notify: whose qualifier is not the handler's own role (#3501, live vs 2.21.6)" do
+      # Ansible's search set is {bare name, "<own role> : <name>"} only:
+      # "some_role : restart httpd" against a play handler matches
+      # nothing and aborts with the not-found error (rc=1, no recap).
       write_notify_playbook("notify_role_qualified.yml", <<-YAML)
         - hosts: localhost
           connection: local
@@ -2704,8 +2707,9 @@ describe "krikri-playbook CLI (--check mode)" do
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
-      status.exit_code.must_equal(0)
-      output.wont_include("was not found in either")
+      status.exit_code.must_equal(1)
+      output.must_include("The requested handler 'some_role : restart httpd' was not found in either the main handlers list nor in the listening handlers list")
+      output.wont_include("PLAY RECAP")
     end
   end
 

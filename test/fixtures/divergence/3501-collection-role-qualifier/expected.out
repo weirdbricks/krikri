@@ -1,0 +1,24 @@
+
+PLAY [all] *********************************************************************
+
+TASK [ns.col.r1 : notify by the role's short name] *****************************
+changed: [localhost]
+
+TASK [ns.col.r1 : flush the first notification] ********************************
+
+RUNNING HANDLER [ns.col.r1 : restart svc] **************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [ns.col.r1 : notify by the role's full collection name] *******************
+changed: [localhost]
+
+RUNNING HANDLER [ns.col.r1 : restart svc] **************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

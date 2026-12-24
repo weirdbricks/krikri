@@ -7,8 +7,11 @@ module Krikri
   class TaskExecutor
     # The bare name of a notification (or handler name): for the
     # role-qualified "<qualifier> : <name>" form, the part after the
-    # LAST " : "; the name itself otherwise. HandlerRunner matches on
-    # this same suffix (its #name_matches_notification?).
+    # LAST " : "; the name itself otherwise. Used only by
+    # #certainly_aborts_on_notify?'s batching heuristic, where being
+    # over-optimistic is safe (it only keeps a batch together); the
+    # real predicates (HandlerRunner.name_matches_notification?) are
+    # exact and never strip (#3501).
     private def bare_notify_name(name : String) : String
       (idx = name.rindex(" : ")) ? name[(idx + 3)..] : name
     end
@@ -174,13 +177,12 @@ module Krikri
     # lives here (run time, only for a notification actually fired)
     # rather than in a parse-time sweep.
     #
-    # The "does anything answer to this name" test deliberately mirrors
-    # HandlerRunner's flush-time matching rather than re-deriving its
-    # own rules: whatever it would MATCH must not be rejected here. That
-    # includes the role-qualified "<qualifier> : <name>" form (matched on
-    # the bare name after the last " : ") and a templated handler `name:`
-    # (rendered against the play-level vars before comparing - see
-    # #render_handler_name_play_level).
+    # The test is HandlerRunner's exact flush-time predicate
+    # (HandlerRunner.name_matches_notification?): a notification answers
+    # only to a handler's rendered bare name or its own
+    # "<its role> : <name>" label, and to a listen: topic verbatim
+    # (#3501, live vs 2.21.6). A templated handler name renders against
+    # the play-level vars here, exactly as at flush.
     private def raise_unless_handler_exists(notify_name : String, task : Task, host : Host) : Nil
       return if handler_answers_to?(notify_name, task, host)
 
@@ -190,8 +192,6 @@ module Krikri
     end
 
     private def handler_answers_to?(notify_name : String, task : Task, host : Host) : Bool
-      bare_name = bare_notify_name(notify_name)
-
       # Name pass (Ansible's search_handlers_by_notification first
       # loop): a handler whose name is a template is rendered against
       # the PLAY-LEVEL variables (host-specific variables are not
@@ -205,19 +205,21 @@ module Krikri
         if handler.name.includes?("{{")
           rendered = render_handler_name_play_level(handler, host, warn_on_failure: true)
           next if rendered.nil?
-          return true if rendered == notify_name || rendered == bare_name
+          return true if HandlerRunner.name_matches_notification?(handler, rendered, notify_name)
         else
-          return true if handler.name == notify_name || handler.name == bare_name
+          return true if HandlerRunner.name_matches_notification?(handler, handler.name, notify_name)
         end
       end
 
       # Listen pass (real's second loop): a raw compare of the
       # notification against every handler's listen: topics - listen
-      # topics are NOT templated here (a template topic never equals a
-      # rendered notification in real either).
+      # topics are NOT templated here and NOT stripped of any
+      # qualifier (a template topic never equals a rendered
+      # notification in real either, and "qual : topic" matches
+      # nothing, #3501).
       @handler_runner.handlers.each do |handler|
         (handler.listen || [] of String).each do |listen_topic|
-          return true if listen_topic == notify_name || listen_topic == bare_name
+          return true if listen_topic == notify_name
         end
       end
 
@@ -279,6 +281,16 @@ module Krikri
       }
       name_resolver = ->(handler : Task, host : Host) : String {
         render_task_name_for_display(handler, host)
+      }
+      # Notification matching renders against play-level vars, the same
+      # render the notify-time check uses (#3501); the per-host display
+      # render above is only for the banner.
+      match_name_resolver = ->(handler : Task, host : Host) : String {
+        if handler.name.includes?("{{")
+          render_handler_name_play_level(handler, host) || handler.name
+        else
+          handler.name
+        end
       }
       # A failing handler caught by ignore_errors: records ok + ignored
       # (and prints "...ignoring"), never failed - HandlerRunner needs
@@ -342,7 +354,7 @@ module Krikri
       begin
         @handler_runner.run(execute_callback, @results, @diff_mode, name_resolver,
           skip_handler_host, unusable_handlers, ignore_errors_resolver,
-          delegate_resolver, @debugger, debug_strategy?)
+          delegate_resolver, @debugger, debug_strategy?, match_name_resolver)
       ensure
         @flush_halted_hosts = previous_flush_halted_hosts
       end

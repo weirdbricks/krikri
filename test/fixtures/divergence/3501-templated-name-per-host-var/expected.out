@@ -1,0 +1,6 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+[WARNING]: Handler 'restart {{ svc }}' is unusable because it has no listen topics and the name could not be templated (host-specific variables are not supported in handler names). The error: 'svc' is undefined
+[ERROR]: The requested handler 'restart h1' was not found in either the main handlers list nor in the listening handlers list

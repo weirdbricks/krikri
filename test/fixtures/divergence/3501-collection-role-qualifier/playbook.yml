@@ -1,0 +1,7 @@
+---
+# Issue #3501: a handler in a collection role answers to both role labels,
+# the short "r1 : ..." and the full "ns.col.r1 : ...".
+- hosts: all
+  gather_facts: false
+  roles:
+    - ns.col.r1

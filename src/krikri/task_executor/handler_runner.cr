@@ -37,6 +37,7 @@ module Krikri
     @flush_attachments : Hash(String, Set(Int32))? = nil
     @flush_rendered_names : Hash(String, Array(String))? = nil
     @flush_name_resolver : Proc(Task, Host, String)? = nil
+    @flush_match_name_resolver : Proc(Task, Host, String)? = nil
     @flush_unusable_handlers : Set(Task)? = nil
 
     # Resolves a handler's (possibly templated, possibly inherited) no_log:
@@ -72,7 +73,7 @@ module Krikri
         # order would never become eligible and its target would only
         # ever run through the backward-notification second pass.
         attachments[host.name].concat(
-          attachments_for_notification(host, handler_name, rendered_names[host.name], resolver, @flush_unusable_handlers))
+          attachments_for_notification(host, handler_name, rendered_names[host.name], @flush_match_name_resolver || resolver, @flush_unusable_handlers))
       end
     end
 
@@ -136,6 +137,11 @@ module Krikri
     # exactly one failure (the halting task); krikri-playbook showed
     # two (the halting task, then the handler that should never have
     # run).
+    # *match_name_resolver* renders a handler's name for NOTIFICATION
+    # MATCHING only (play-level vars, #3501): ansible's search renders
+    # each handler name once with get_vars(play=, task=) - no host
+    # scope - while the displayed banner is rendered per host. Without
+    # a resolver (unit tests) the raw name is the match name.
     def run(
       execute_callback : Proc(Task, Host, JSON::Any),
       results : Hash(String, Hash(String, Int32)),
@@ -147,6 +153,7 @@ module Krikri
       delegate_resolver : Proc(Task, Host, String?)? = nil,
       debugger : String? = nil,
       debug_strategy : Bool = false,
+      match_name_resolver : Proc(Task, Host, String)? = nil,
     )
       return unless any_notified?
 
@@ -176,18 +183,19 @@ module Krikri
           if unusable_handlers.try(&.includes?(handler))
             ""
           else
-            name_resolver.try(&.call(handler, host)) || handler.name
+            match_name_resolver.try(&.call(handler, host)) || name_resolver.try(&.call(handler, host)) || handler.name
           end
         end
         rendered_names[host.name] = per_host_names
         @notified_handlers[host.name].each do |notification|
-          targets.concat(attachments_for_notification(host, notification, per_host_names, name_resolver, unusable_handlers))
+          targets.concat(attachments_for_notification(host, notification, per_host_names, match_name_resolver || name_resolver, unusable_handlers))
         end
         attachments[host.name] = targets
       end
       @flush_attachments = attachments
       @flush_rendered_names = rendered_names
       @flush_name_resolver = name_resolver
+      @flush_match_name_resolver = match_name_resolver
       @flush_unusable_handlers = unusable_handlers
 
       # A handler runs at most once per host, no matter how many times
@@ -549,7 +557,7 @@ module Krikri
 
     private def flushed_rendered_names(host : Host, name_resolver : Proc(Task, Host, String)?) : Array(String)
       @flush_rendered_names.try(&.[host.name]?) || @handlers.map do |candidate|
-        name_resolver.try(&.call(candidate, host)) || candidate.name
+        (@flush_match_name_resolver || name_resolver).try(&.call(candidate, host)) || candidate.name
       end
     end
 
@@ -566,16 +574,30 @@ module Krikri
       by_block.keys.sort!.reverse!.flat_map { |block_id| by_block[block_id] }
     end
 
-    # The name-attachment predicate shared by every flush-time resolution
-    # path: the notification answers to the handler's rendered name, its
-    # raw one, or the role-qualified "<qualifier> : <name>" form.
-    private def name_matches_notification?(handler : Task, rendered_name : String, notification : String) : Bool
-      return true if rendered_name == notification || handler.name == notification
+    # The one name-attachment predicate, shared with the notify-time
+    # existence check (TaskExecutor#handler_answers_to?): a notification
+    # answers to a handler only as an exact match against its rendered
+    # bare name or its role-qualified "role : name" label, mirroring
+    # ansible's search_handlers_by_notification set
+    # {handler.name, get_name(include_role_fqcn=False),
+    #  get_name(include_role_fqcn=True)} (#3501, live vs 2.21.6: a
+    # wrong qualifier matches nothing, not even a handler whose bare
+    # name follows it, and a bare notify never matches a handler
+    # literally named "role : name").
+    def self.name_matches_notification?(handler : Task, rendered_name : String, notification : String) : Bool
+      return true if notification == rendered_name
+      return false unless role_name = handler.role_name
+      return true if notification == "#{role_name} : #{rendered_name}"
 
-      if idx = notification.rindex(" : ")
-        return notification[(idx + 3)..] == rendered_name
-      end
-      false
+      # A collection role answers to its short name too:
+      # get_name(include_role_fqcn=False) drops the collection.
+      collection = handler.ansible_collection_name
+      return false unless collection && role_name.starts_with?("#{collection}.")
+      notification == "#{role_name[(collection.size + 1)..]} : #{rendered_name}"
+    end
+
+    private def name_matches_notification?(handler : Task, rendered_name : String, notification : String) : Bool
+      self.class.name_matches_notification?(handler, rendered_name, notification)
     end
   end
 end

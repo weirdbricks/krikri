@@ -52,15 +52,10 @@ describe "notify: with a templated handler name" do
     output.must_include("restarted myservice")
   end
 
-  it "matches a role-qualified \"X : name\" notify: against the handler's own bare rendered name" do
-    # Ansible auto-namespaces a role-loaded handler with a
-    # qualifier prefix ("<role> : <handler name>") that isn't always
-    # the role that literally defines handlers/main.yml (a nested
-    # include_role case can qualify with the CALLING role's name
-    # instead) - replicating the exact qualifier formula is real,
-    # separate work. This covers the common case: any "X : name"
-    # shaped notify string matches a handler by its own bare name,
-    # regardless of what X is.
+  it "rejects a wrong-qualifier role-qualified notify: against a bare handler name (#3501)" do
+    # Ansible's search set is {bare name, "<own role> : <name>"} plus
+    # the FQCN label - a foreign qualifier matches nothing (live vs
+    # 2.21.6), however plausible the shape looks.
     status, output = run_playbook(<<-YAML)
       - name: repro
         hosts: localhost
@@ -77,8 +72,9 @@ describe "notify: with a templated handler name" do
               msg: "handler ran"
       YAML
 
-    status.success?.must_equal(true)
-    output.must_include("handler ran")
+    status.exit_code.must_equal(1)
+    output.must_include("The requested handler 'whatever.qualifier.value : restart thing' was not found")
+    output.wont_include("handler ran")
   end
 
   it "notify: templated to an EMPTY list notifies nothing at all, not a literal '[]' handler lookup" do
