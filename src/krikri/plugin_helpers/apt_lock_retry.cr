@@ -3,15 +3,10 @@ require "./python_lib_gate"
 require "../shell"
 
 module Krikri
-  # Helpers for the `apt` plugin's dpkg-lock-contention retry behavior
-  # (SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #1 follow-on, 0.9.502).
-  #
-  # Round 153 (2026-08-20) found that krikri-playbook's `apt:` module
-  # failed fast when the host's dpkg lock was held by another process
-  # (Ubuntu's unattended-upgr, an in-progress apt on another shell, etc.)
-  # while Ansible's apt module waited it out via `lock_timeout: 60`
-  # (default). Same parameter names here so playbooks that override
-  # them on either engine work identically.
+  # Helpers for the `apt` plugin's dpkg-lock-contention retry behavior.
+  # Ansible waits out a lock held by another process for `lock_timeout`
+  # (default 60) instead of failing fast; these helpers mirror that,
+  # with the same parameter names so playbooks work on either engine.
   #
   # These helpers are mixed into AptPlugin via the `extend`/`include`
   # mechanism below so AptPlugin can call them as private methods
@@ -22,21 +17,16 @@ module Krikri
   # through this module by stubbing `remote_exec` on a test subclass
   # of AptPlugin.
   module AptLockRetry
-    # Default for install/remove/upgrade operations - matches
-    # Ansible's `apt` module default.
-    DEFAULT_LOCK_TIMEOUT = 60
-
     # Defaults for `apt-get update` - match Ansible's `apt` module
     # defaults exactly.
     DEFAULT_UPDATE_CACHE_RETRIES         =  5
     DEFAULT_UPDATE_CACHE_RETRY_MAX_DELAY = 12
 
-    # Detects the dpkg/apt lock contention stderr patterns that
-    # `apt-get` itself emits. Matches Ansible's python-apt-based
-    # wait/retry detection (which checks the same three patterns on
-    # `OSError` from apt's `cache_lock`/`system_lock`). Conservative:
-    # any other stderr fails fast, even if it's "lock-related", so
-    # bogus lock messages don't trigger an infinite retry.
+    # Detects the dpkg/apt lock-contention stderr patterns `apt-get`
+    # itself emits (the same class Ansible's python-apt wait checks on
+    # `OSError` from apt's `cache_lock`/`system_lock`). Any other
+    # stderr is not contention and fails fast, so bogus lock messages
+    # don't trigger a retry.
     def apt_lock_held?(stderr : String) : Bool
       stderr.includes?("Could not get lock /var/lib/dpkg/lock-frontend") ||
         stderr.includes?("Unable to acquire the dpkg frontend lock") ||
@@ -57,36 +47,15 @@ module Krikri
     end
 
     # Matches Ansible's `apt` module's `lock_timeout` retry behavior
-    # on install/remove/upgrade operations. Only retries when stderr
-    # indicates dpkg lock contention - other failures (broken repo,
-    # missing package, signature mismatch) fail-fast on the first
-    # attempt, matching Ansible's selective-retry behavior.
-    #
-    # Sleeps in 3-second increments between attempts - bounds total
-    # controller-fiber blocking time across multiple retries, well
-    # within the user-visible `lock_timeout`. Returns the last
-    # lock-holding error when the budget is exhausted, exactly the
-    # way Ansible's apt module does.
+    # on install/remove/upgrade operations: retry only while stderr
+    # indicates lock contention, sleeping at most
+    # `LOCK_POLL_INTERVAL` seconds between attempts, and return the
+    # last lock error once the budget is spent. Other failures
+    # (broken repo, missing package, signature mismatch) fail fast.
     def apt_with_lock_retry(cmd : String, lock_timeout : Int32,
                             exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
                             sleeper : Proc(Time::Span, Nil)? = nil)
-      start = Time.instant
-      loop do
-        result = exec_remote.call(cmd)
-        return result if result[:exit_code] == 0 || !apt_lock_held?(result[:stderr])
-
-        elapsed = (Time.instant - start).total_seconds.to_i
-        if elapsed >= lock_timeout
-          return result
-        end
-
-        sleep_for = Math.min(3, lock_timeout - elapsed)
-        if sl = sleeper
-          sl.call(sleep_for.seconds)
-        else
-          retry_sleep(sleep_for)
-        end
-      end
+      apt_lock_wait_retry(cmd, lock_timeout, exec_remote, sleeper, LOCK_POLL_INTERVAL)
     end
 
     # apt.py's outer-loop lock wait for cache.update(): LockFailedException
@@ -97,13 +66,26 @@ module Krikri
     def apt_get_update_with_lock_timeout(cmd : String, lock_timeout : Int32,
                                          exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
                                          sleeper : Proc(Time::Span, Nil)? = nil)
+      apt_lock_wait_retry(cmd, lock_timeout, exec_remote, sleeper, UPDATE_LOCK_POLL_INTERVAL)
+    end
+
+    # Inter-attempt poll intervals for the two waits above: 3s bounds
+    # controller-fiber blocking on installs, 1s matches the lists-lock
+    # wait's tighter loop.
+    LOCK_POLL_INTERVAL        = 3.0
+    UPDATE_LOCK_POLL_INTERVAL = 1.0
+
+    private def apt_lock_wait_retry(cmd : String, lock_timeout : Int32,
+                                    exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
+                                    sleeper : Proc(Time::Span, Nil)?,
+                                    poll_interval : Float64)
       start = Time.instant
       loop do
         result = exec_remote.call(cmd)
         return result if result[:exit_code] == 0 || !apt_lock_held?(result[:stderr])
         elapsed = (Time.instant - start).total_seconds
         return result if elapsed >= lock_timeout
-        sleep_for = Math.min(1.0, lock_timeout - elapsed)
+        sleep_for = Math.min(poll_interval, lock_timeout - elapsed)
         if sl = sleeper
           sl.call(sleep_for.seconds)
         else
@@ -154,11 +136,11 @@ module Krikri
     # retry-exhaustion specs exercise the retry/booking logic, not the
     # wall-clock backoff, and without the scale they pay the real 1-3s
     # sleeps per attempt. Unset (production), this is an exact ::sleep.
-    # A zero/garbage scale makes the loops spin with no backoff, so it
-    # must only ever be set around stub-command tests.
+    # A garbage scale is ignored (full sleep); a valid one is clamped
+    # to [0, 1], so it must only ever be set around stub-command tests.
     private def retry_sleep(seconds : Float64) : Nil
-      if scale = ENV["KRIKRI_TEST_SLEEP_SCALE"]?
-        seconds *= scale.to_f
+      if scale = ENV["KRIKRI_TEST_SLEEP_SCALE"]?.try(&.to_f?)
+        seconds *= scale.clamp(0.0, 1.0)
       end
       ::sleep(seconds.seconds)
     end
@@ -181,7 +163,7 @@ module Krikri
     # with no failed item) exits 0 and python-apt raises nothing, so the
     # update succeeds just as real ansible reports it changed.
     def apt_fetch_failed?(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Bool
-      combined = "#{result[:stdout]}#{result[:stderr]}"
+      combined = apt_combined_output(result)
       combined.includes?("Err:") ||
         combined.includes?("W: Failed to fetch") ||
         combined.includes?("W: Some index files failed to download") ||
@@ -206,7 +188,13 @@ module Krikri
     # retries (its SystemError branch only re-creates a corrupt
     # /var/lib/apt/lists index, which apt_corrupt_lists? owns).
     def apt_source_list_unreadable?(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Bool
-      "#{result[:stdout]}\n#{result[:stderr]}".includes?("The list of sources could not be read")
+      apt_combined_output(result).includes?("The list of sources could not be read")
+    end
+
+    # stdout and stderr joined on separate lines, so a marker split
+    # across the boundary cannot read as one line.
+    private def apt_combined_output(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : String
+      "#{result[:stdout]}\n#{result[:stderr]}"
     end
 
     # The msg an unreadable source list reports. Real's text is python-apt's
@@ -247,17 +235,16 @@ module Krikri
     # W:... , E:..." while krikri classified the case as a plain
     # nonzero-exit failure and failed fast).
     def apt_fetch_signature_failure?(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Bool
-      combined = "#{result[:stdout]}\n#{result[:stderr]}"
+      combined = apt_combined_output(result)
       # A bare top-level "E: " diagnostic line is python-apt's
       # SystemError-wrapped shape - EXCEPT the lock-contention one
       # ("E: Could not get lock /var/lib/dpkg/lock-frontend ..."), which
-      # apt-lock_held? already owns and which the caller's
+      # apt_lock_held? already owns and which the caller's
       # (exit==0 || !lock_held) gate excludes anyway; classifying it as a
       # fetch failure would retry lock contention as if the repo were
       # broken.
       combined.split('\n').any? do |line|
-        (line.starts_with?("E: ") || line.starts_with?("E:")) &&
-          !line.includes?("lock")
+        line.starts_with?("E:") && !line.includes?("lock")
       end
     end
 
@@ -298,7 +285,7 @@ module Krikri
     # gains no pair either.
     def apt_fetch_failure_reason(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : String
       return "" unless apt_fetch_signature_failure?(result)
-      combined = "#{result[:stdout]}\n#{result[:stderr]}"
+      combined = apt_combined_output(result)
       entries = [] of String
       in_entry = false
       combined.split('\n').each do |line|
@@ -480,12 +467,9 @@ module Krikri
     # simple locate-miss on a valid-but-empty or valid-but-outdated
     # cache does NOT trigger it: `package_status()` fails straight to
     # `fail_json("No package matching '%s' is available")` with no
-    # retry at all - confirmed live (0.9.737) against a genuinely empty
+    # retry at all - confirmed live against a genuinely empty
     # `/var/lib/apt/lists/`, where ansible-playbook failed outright
-    # on `package: {name: w3m, state: present}` with that exact message
-    # and krikri (this helper's previous, over-broad
-    # "Unable to locate package" gate) silently installed it instead - a
-    # real divergence the previous gate introduced rather than fixed.
+    # on `package: {name: w3m, state: present}` with that exact message.
     #
     # The corrupt-lists SystemError's apt-get-CLI equivalent was
     # confirmed live by corrupting a downloaded index file (an
@@ -502,13 +486,14 @@ module Krikri
     # `get_updated_cache_time()` use: the update-success-stamp if
     # present, else the /var/lib/apt/lists directory's own mtime.
     # Shared between apt.cr's own before/after cache-update comparison
-    # and this module's own `should_update_cache?` (see there).
+    # and `apt_cache_stale?` below (apt.cr's `should_update_cache?`
+    # implements the same gate - see there).
     def apt_cache_mtime(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)))
       result = exec_remote.call(
         "stat -c %Y /var/lib/apt/periodic/update-success-stamp 2>/dev/null || " \
         "stat -c %Y /var/lib/apt/lists 2>/dev/null || echo 0"
       )
-      result[:stdout].strip.to_i
+      result[:stdout].strip.to_i? || 0
     end
 
     # respawn.probe_interpreters_for_module's system candidates, in the
@@ -783,25 +768,16 @@ module Krikri
     # this runs the same `apt-get update` prefetch (skipped only when the
     # task explicitly passed update_cache: false, per apt.py's own
     # `if module.params.get('update_cache') is False` guard), then
-    # `apt-get install -y python3-apt`, exactly the two commands
+    # `apt-get install python3-apt -y -q ...`, exactly the two commands
     # Ansible runs before respawning itself. Returns nil when the
     # bindings were already present (a no-op) or the install succeeded;
     # returns the failed stage's raw command result plus its reported cmd
     # string when either command failed, mirroring Ansible's check_rc=True
     # hard failure.
     #
-    # This engine previously only emulated the FIRST invocation's
-    # observable `changed` behavior (the round-30001 rule) without ever
-    # performing the install, so a host that started without the
-    # bindings stayed on the "absent → changed=false" cache-refresh path
-    # forever, while Ansible moved to the mtime-diff path after its
-    # very first apt task. Found via geerlingguy.kubernetes (rounds
-    # 65166/65311): the role's "Ensure dependencies are installed." task
-    # triggers Ansible's auto-install, so its later "Update Apt
-    # cache." task (immediately after deb822_repository added the
-    # pkgs.k8s.io repo, whose freshly-fetched indexes genuinely move the
-    # lists mtime) reported changed=true there, while this engine stayed
-    # on the absent path and reported ok.
+    # Without the install, a host that started without the bindings
+    # would stay on the absent path forever, while Ansible moves to
+    # the mtime-diff path after its first apt task.
     #
     # `force_absent` is a spec seam only (never set by real playbooks): it
     # short-circuits the live probe so a spec running on a dev box that really

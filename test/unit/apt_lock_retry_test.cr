@@ -216,10 +216,6 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
   end
 
   describe "default constants match Ansible's apt module" do
-    it "DEFAULT_LOCK_TIMEOUT = 60" do
-      Krikri::AptLockRetry::DEFAULT_LOCK_TIMEOUT.must_equal(60)
-    end
-
     it "DEFAULT_UPDATE_CACHE_RETRIES = 5" do
       Krikri::AptLockRetry::DEFAULT_UPDATE_CACHE_RETRIES.must_equal(5)
     end
