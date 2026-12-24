@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [local create with a numeric-gid group] ***********************************
+changed: [localhost]
+
+TASK [dump] ********************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"name\": \"krikri-u3365-gid\", \"state\": \"present\", \"system\": false, \"create_home\": false, \"stdout\": \"luseradd -M krikri-u3365-gid\\nlgroupmod -M krikri-u3365-gid 27\\n\", \"stdout_lines\": [\"luseradd -M krikri-u3365-gid\", \"lgroupmod -M krikri-u3365-gid 27\"]}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

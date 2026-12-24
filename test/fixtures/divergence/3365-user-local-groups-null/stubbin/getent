@@ -1,0 +1,9 @@
+#!/bin/sh
+# krikri-only stub: fake one supplementary membership for root. real never
+# calls getent on this path (its existence check and info reads go through
+# the pwd module / /etc/passwd), so only krikri's `getent group` sees it.
+if [ "$1" = "group" ]; then
+  echo "stubgrp:x:4242:root"
+  exit 0
+fi
+exec /usr/bin/getent "$@"

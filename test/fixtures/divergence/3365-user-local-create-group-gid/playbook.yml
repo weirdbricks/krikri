@@ -1,0 +1,19 @@
+# Issue #3365: real's create_user_useradd resolves groups through
+# get_groups_set() to names before its local lgroupmod tail; krikri's local
+# create path passed a numeric gid through verbatim.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: local create with a numeric-gid group
+      ansible.builtin.user:
+        name: krikri-u3365-gid
+        local: true
+        groups: 27
+        create_home: false
+      register: r_gid
+      ignore_errors: true
+
+    - name: dump
+      ansible.builtin.debug:
+        msg: "{{ r_gid | to_json }}"

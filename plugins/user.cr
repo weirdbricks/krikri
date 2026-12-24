@@ -347,7 +347,7 @@ module Krikri
 
       args = PluginHelpers::UserState.userdel_args(name, true?(@params["remove"]?), true?(@params["force"]?), local?)
       result = remote_exec("#{local? ? "luserdel" : "userdel"} #{args.join(" ")}")
-      return command_failure("remove user", result) unless result[:exit_code] == 0
+      return command_failure(result) unless result[:exit_code] == 0
       invalidate_shadow_cache
 
       # ansible-core user.py's own state=absent result: name/state
@@ -500,23 +500,6 @@ module Krikri
       end
     end
 
-    # generate_ssh_key: + friends - ansible-core user.py's own
-    # ssh_key_gen (Linux useradd path), called from main()'s common tail
-    # AFTER create/modify alike. Generates the account's private/public
-    # keypair via ssh-keygen when it does not exist yet:
-    #
-    # - ssh_key_file (default `.ssh/id_<ssh_key_type>`) is resolved
-    #   against the account's home directory when relative; a home that
-    #   does not exist is a task failure (Ansible's own
-    #   get_ssh_key_path raise, non-check mode only).
-    # - The key's parent dir is created 0700 and chowned to the account
-    #   when missing (Ansible's own os.mkdir/os.chown).
-    # - An existing private OR public key file is a no-op unless force:
-    #   overwrites it; in check mode any would-be generation reports
-    #   changed without touching anything.
-    # - On success the pair is chowned to the account and the register
-    #   result carries ssh_key_file/ssh_public_key/ssh_fingerprint,
-    #   matching Ansible's own returned fields.
     # Resolves ssh_key_file: against the account's home when relative -
     # Ansible's own get_ssh_key_path, including its home-must-exist
     # failure (non-check-mode only). Returns {key_path, nil} on success,
@@ -576,6 +559,23 @@ module Krikri
       end
     end
 
+    # generate_ssh_key: + friends - ansible-core user.py's own
+    # ssh_key_gen (Linux useradd path), called from main()'s common tail
+    # AFTER create/modify alike. Generates the account's private/public
+    # keypair via ssh-keygen when it does not exist yet:
+    #
+    # - ssh_key_file (default `.ssh/id_<ssh_key_type>`) is resolved
+    #   against the account's home directory when relative; a home that
+    #   does not exist is a task failure (Ansible's own
+    #   get_ssh_key_path raise, non-check mode only).
+    # - The key's parent dir is created 0700 and chowned to the account
+    #   when missing (Ansible's own os.mkdir/os.chown).
+    # - An existing private OR public key file is a no-op unless force:
+    #   overwrites it; in check mode any would-be generation reports
+    #   changed without touching anything.
+    # - On success the pair is chowned to the account and the register
+    #   result carries ssh_key_file/ssh_public_key/ssh_fingerprint,
+    #   matching Ansible's own returned fields.
     private def apply_ssh_key(name : String, facts : PluginHelpers::UserState::User?, check_mode : Bool) : PluginResult?
       return nil unless true?(@params["generate_ssh_key"]?)
 
@@ -643,7 +643,7 @@ module Krikri
 
       command = build_keygen_command(key_type, key_path)
       generated = remote_exec(command)
-      return command_failure("generate ssh key", generated) unless generated[:exit_code] == 0
+      return command_failure(generated) unless generated[:exit_code] == 0
 
       if facts
         owner = "#{facts.uid}:#{facts.gid}"
@@ -801,7 +801,7 @@ module Krikri
       return PluginResult.new(changed: true, failed: false, msg: "Would update password ageing (check mode)") if check_mode
 
       result = remote_exec("chage #{flags.join(" ")} #{shell_single_quote(name)}")
-      return command_failure("update password ageing", result) unless result[:exit_code] == 0
+      return command_failure(result) unless result[:exit_code] == 0
       invalidate_shadow_cache
 
       PluginResult.new(changed: true, failed: false, msg: "Password ageing updated")
@@ -916,7 +916,7 @@ module Krikri
       )
 
       result = remote_exec("#{local ? "luseradd" : "useradd"} #{args.join(" ")}")
-      return command_failure("create user", result) unless result[:exit_code] == 0
+      return command_failure(result) unless result[:exit_code] == 0
       invalidate_shadow_cache
       stdout = result[:stdout]
       stderr = result[:stderr]
@@ -934,7 +934,7 @@ module Krikri
           lchage = remote_exec("lchage -E '#{days}' #{shell_single_quote(name)}")
           stdout += lchage[:stdout]
           stderr += lchage[:stderr]
-          return command_failure("set local account expiry", {exit_code: lchage[:exit_code], stdout: stdout, stderr: stderr}) unless lchage[:exit_code] == 0
+          return command_failure({exit_code: lchage[:exit_code], stdout: stdout, stderr: stderr}) unless lchage[:exit_code] == 0
           invalidate_shadow_cache
         end
 
@@ -942,7 +942,7 @@ module Krikri
           lgroupmod = remote_exec(cmd)
           stdout += lgroupmod[:stdout]
           stderr += lgroupmod[:stderr]
-          return command_failure("add local group membership", {exit_code: lgroupmod[:exit_code], stdout: stdout, stderr: stderr}) unless lgroupmod[:exit_code] == 0
+          return command_failure({exit_code: lgroupmod[:exit_code], stdout: stdout, stderr: stderr}) unless lgroupmod[:exit_code] == 0
         end
       end
 
@@ -1014,7 +1014,7 @@ module Krikri
       stderr = ""
       unless flags.empty?
         result = remote_exec("#{local ? "lusermod" : "usermod"} #{flags.join(" ")} #{shell_single_quote(name)}")
-        return command_failure("modify user", result) unless result[:exit_code] == 0
+        return command_failure(result) unless result[:exit_code] == 0
         invalidate_shadow_cache
         modified = PluginResult.new(changed: true, failed: false)
         stdout = result[:stdout]
@@ -1028,7 +1028,7 @@ module Krikri
         lchage = remote_exec("lchage -E '#{days}' #{shell_single_quote(name)}")
         stdout += lchage[:stdout]
         stderr += lchage[:stderr]
-        return command_failure("update local account expiry", {exit_code: lchage[:exit_code], stdout: stdout, stderr: stderr}) unless lchage[:exit_code] == 0
+        return command_failure({exit_code: lchage[:exit_code], stdout: stdout, stderr: stderr}) unless lchage[:exit_code] == 0
         invalidate_shadow_cache
       end
 
@@ -1036,7 +1036,7 @@ module Krikri
         lgroupmod = remote_exec(cmd)
         stdout += lgroupmod[:stdout]
         stderr += lgroupmod[:stderr]
-        return command_failure("update local group membership", {exit_code: lgroupmod[:exit_code], stdout: stdout, stderr: stderr}) unless lgroupmod[:exit_code] == 0
+        return command_failure({exit_code: lgroupmod[:exit_code], stdout: stdout, stderr: stderr}) unless lgroupmod[:exit_code] == 0
       end
 
       result = modified || PluginResult.new(changed: true, failed: false)
@@ -1061,15 +1061,16 @@ module Krikri
     # own gid field) and wrongly count that as a "current supplementary
     # group" even when the user isn't listed as an explicit member.
     private def group_membership_flags(name : String) : Array(String)
-      # `groups: ""` (or an explicit null, demoted to "" on the params
-      # wire) is Ansible's "clear every supplementary group"
+      # `groups: ""` is Ansible's "clear every supplementary group"
       # spelling - user.py treats a PRESENT-but-empty groups as an empty
       # target list, so with append: false the set-difference removes
       # every current membership (live-verified: Ansible reports changed
       # and the user leaves the groups; getent group shows no members).
-      # A `.presence` guard here folded "" into "param absent" and made
-      # the whole modification a no-op ("User already up to date") -
-      # found live via modules_systems.yml's membership-clearing probe.
+      # An explicit null is filtered out by given_param (real: `groups
+      # is not None` skips the whole block), and a `.presence` guard here
+      # would have folded "" into "param absent" too, making the whole
+      # modification a no-op ("User already up to date") - found live via
+      # modules_systems.yml's membership-clearing probe.
       return [] of String unless given_param("groups")
       return [] of String if local?
       groups_val = given_param("groups")
@@ -1077,10 +1078,10 @@ module Krikri
       # A full-value `groups: "{{ list_var }}"` substitution renders a
       # real multi-item list as bracketed text (`['a', 'b']`) rather
       # than a real array - naively splitting THAT on comma produces
-      # malformed group names ("['a'", " 'b']"). Route through the same
-      # bracket-aware normalization useradd_args's own create path uses
-      # (PluginHelpers::UserState.normalize_groups_value) before
-      # splitting.
+      # malformed group names ("['a'", " 'b']"). split_groups is
+      # bracket-aware itself (it normalizes through
+      # PluginHelpers::UserState.normalize_groups_value before
+      # splitting).
       #
       # real's get_groups_set(remove_existing=False, names_only=True)
       # replaces every requested entry with the group's own NAME
@@ -1091,8 +1092,13 @@ module Krikri
       current_groups = current_supplementary_groups(name)
       append = true?(@params["append"]?)
 
-      # real compares set(current_groups).symmetric_difference(groups).
-      changed = append ? !(requested - current_groups).empty? : !(requested - current_groups).empty? || !(current_groups - requested).empty?
+      # real (non-append) issues a usermod when
+      # set(current_groups).symmetric_difference(groups) is non-empty;
+      # with append: only a requested group the user lacks changes
+      # anything (usermod -a -G re-listing already-held groups is
+      # harmless but real still skips it).
+      missing = !(requested - current_groups).empty?
+      changed = missing || (!append && !(current_groups - requested).empty?)
       return [] of String unless changed
 
       flag = append ? "-a -G" : "-G"
@@ -1107,14 +1113,16 @@ module Krikri
     # dels). Create path only ever needs the add half.
     private def local_group_commands(name : String) : Array(String)
       # Same present-but-empty clearing semantics as
-      # #group_membership_flags above.
-      return [] of String unless @params["groups"]?
-      groups_val = @params["groups"]?
+      # #group_membership_flags above: an explicit null is filtered out
+      # by given_param (real: `groups is not None` skips the whole
+      # block), only "" clears.
+      groups_val = given_param("groups")
+      return [] of String if groups_val.nil?
 
       # real's modify local branch runs the same
       # get_groups_set(names_only=True), so a numeric gid becomes the
       # group's name here too.
-      requested = groups_val ? PluginHelpers::UserState.split_groups(groups_val).map { |group| resolve_group_name(group) } : [] of String
+      requested = PluginHelpers::UserState.split_groups(groups_val).map { |group| resolve_group_name(group) }
       current_groups = current_supplementary_groups(name)
       adds = (requested - current_groups).map { |group| "lgroupmod -M #{shell_single_quote(name)} #{shell_single_quote(group)}" }
       return adds if true?(@params["append"]?)
@@ -1125,13 +1133,16 @@ module Krikri
 
     # `local: true` create path: groups can't ride on luseradd (no -G),
     # so Ansible's create_user_useradd tail issues one
-    # `lgroupmod -M <name> <group>` per group after it.
+    # `lgroupmod -M <name> <group>` per group after it. real's tail walks
+    # the same `groups` set create built with get_groups_set()'s DEFAULTS
+    # (names_only=False), which returns the RAW entries - only the modify
+    # path asks for names_only=True - so a numeric gid passes through
+    # verbatim here, unlike every modify path.
     private def local_group_add_commands(name : String) : Array(String)
       groups_val = given_param("groups")
-      return [] of String if groups_val.nil? || groups_val.empty? || groups_val == "[]"
+      return [] of String if groups_val.nil? || groups_val.empty?
 
-      requested = PluginHelpers::UserState.split_groups(groups_val)
-      requested.map do |group|
+      PluginHelpers::UserState.split_groups(groups_val).map do |group|
         "lgroupmod -M #{shell_single_quote(name)} #{shell_single_quote(group)}"
       end
     end
@@ -1512,12 +1523,12 @@ module Krikri
       result.extra["stderr"] = JSON::Any.new(stderr) unless stderr.empty?
     end
 
-    private def command_failure(action : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
-      # real user.py: fail_json(name=self.name, msg=err, rc=rc) - the raw
-      # stderr as msg (no "Failed to ..." prefix), plus name and rc; the
-      # registered key order puts the fail_json kwargs first (name, rc,
-      # live-verified vs 2.19.11: useradd UID-0 failure registers [name,
-      # rc, failed, msg, changed, exception]).
+    # real user.py: fail_json(name=self.name, msg=err, rc=rc) - the raw
+    # stderr as msg (no "Failed to ..." prefix), plus name and rc; the
+    # registered key order puts the fail_json kwargs first (name, rc,
+    # live-verified vs 2.19.11: useradd UID-0 failure registers [name,
+    # rc, failed, msg, changed, exception]).
+    private def command_failure(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
       PluginResult.new(changed: false, failed: true, msg: redact_no_log(result[:stderr]),
         name: @params["name"]?, rc: result[:exit_code], key_order: USER_CMD_FAIL_ORDER)
     end
