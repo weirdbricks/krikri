@@ -631,10 +631,21 @@ module Krikri
     # subscriptable"), a bool raises the same for 'bool', and a non-empty
     # string silently reads its FIRST CHARACTER (not an element -> False).
     private def node_matches?(ctx : KXML::Document | KXML::Element, xp : String?) : Bool
-      return false unless xp
+      !node_match_set(ctx, xp).nil?
+    end
+
+    # The node-set behind #node_matches?: the xpath is evaluated once, and
+    # the set is returned exactly when node_matches? holds (nil otherwise).
+    # A caller that goes on to iterate the matches reuses the set while the
+    # tree is unchanged. Only a node-set can yield an Element as its first
+    # item (a string subscripts to a character, a number or bool raises), so
+    # the cast below cannot fail once the first item is known to be one.
+    private def node_match_set(ctx : KXML::Document | KXML::Element, xp : String?) : KXML::XPath::NodeSet?
+      return nil unless xp
       result = evaluate_xpath(ctx, xp)
-      return false unless xpath_truthy?(result)
-      xpath_first(result).is_a?(KXML::Element)
+      return nil unless xpath_truthy?(result)
+      return nil unless xpath_first(result).is_a?(KXML::Element)
+      result.as(KXML::XPath::NodeSet)
     end
 
     # Python's bool() of an xpath result: 0.0, "", False and an empty
@@ -977,17 +988,23 @@ module Krikri
       # finishes the module with changed=false, a plain success. Both
       # lookups sit inside real's try/except, which turns an XPath
       # evaluation error into the module's "causes a failure" message.
-      begin
-        if !node_matches?(doc, xp)
+      found = begin
+        first = node_match_set(doc, xp)
+        unless first
           return false unless create_if_missing
           check_or_make_target(doc, xp)
           return false if @failed_result
         end
+        first
       rescue ex : XPathEvalError
         fail_xpath_tree(doc, xp, ex.message || "")
         return false
       end
-      unless node_matches?(doc, xp)
+      # Nothing was created when the first lookup matched, so its node-set
+      # still describes the tree. After a creation the xpath is evaluated
+      # again: a real re-check, kept outside the rescue as before.
+      matches = found || node_match_set(doc, xp)
+      unless matches
         @failed_result = PluginResult.new(changed: false, failed: true,
           msg: "Xpath #{xp} does not reference a node! tree is #{tree_bytes_repr(doc)}")
         return false
@@ -995,7 +1012,7 @@ module Krikri
 
       changed = false
       attr_clark = attribute ? (attribute.includes?(":") ? to_clark(attribute) : attribute) : nil
-      match_nodes(doc, xp).each do |node|
+      matches.each do |node|
         next unless node.is_a?(KXML::Element)
         if attr_clark.nil?
           if node.text_content != value
@@ -1168,20 +1185,32 @@ module Krikri
 
       changed = false
 
-      if !node_matches?(ctx, inner_xpath)
+      # The inner xpath is evaluated once for the guard. Its node-set is the
+      # one the change loop below iterates, as long as no change has run
+      # yet: the recursion only happens when the guard failed, and then the
+      # re-check after it is a real evaluation of the tree as it now is.
+      matches = node_match_set(ctx, inner_xpath)
+      unless matches
         changed = check_or_make_target(ctx, inner_xpath)
         if @failed_result
           return false
         end
+        matches = node_match_set(ctx, inner_xpath)
       end
 
-      if node_matches?(ctx, inner_xpath)
+      if matches
+        # Only the first change may use `matches`: a change can mutate the
+        # tree, so each later change evaluates the xpath itself (`known` is
+        # nil there, and the branches fall back to match_nodes).
+        pending = matches
         changes.each do |change|
+          known = pending
+          pending = nil
           eoa = change[:eoa]
           eoa_value = change[:value]
           if !eoa.empty? && !eoa.starts_with?('@') && !eoa.starts_with?('/')
             name = eoa.includes?(":") ? to_clark(eoa) : eoa
-            changed_here = create_and_attach(ctx, inner_xpath, name, eoa_value)
+            changed_here = create_and_attach(ctx, inner_xpath, name, eoa_value, known)
             changed ||= changed_here
           elsif eoa.starts_with?('/')
             # real's RE_SPLITSUBLAST branch (`/child[pred]`): spawn the
@@ -1189,12 +1218,12 @@ module Krikri
             # it through a recursive check_or_make_target(nk, "./<pred>")
             # (live-verified vs 2.21.6: `/web-app/servlet[@name='zzz']`
             # with value: creates <servlet name="zzz">1</servlet>).
-            changed_here = spawn_predicate_children(ctx, inner_xpath, eoa[1..], eoa_value)
+            changed_here = spawn_predicate_children(ctx, inner_xpath, eoa[1..], eoa_value, known)
             return false if @failed_result
             changed ||= changed_here
           elsif eoa.empty?
             next if eoa_value.nil?
-            match_nodes(ctx, inner_xpath).each do |node|
+            (known || match_nodes(ctx, inner_xpath)).each do |node|
               next unless node.is_a?(KXML::Element)
               if node.text_content != eoa_value
                 node.text = eoa_value
@@ -1204,7 +1233,7 @@ module Krikri
           elsif eoa.starts_with?('@')
             attr = eoa[1..]
             attr_clark = attr.includes?(":") ? to_clark(attr) : attr
-            match_nodes(ctx, inner_xpath).each do |element|
+            (known || match_nodes(ctx, inner_xpath)).each do |element|
               next unless element.is_a?(KXML::Element)
               current = element.attribute_value(attr_clark)
               if current.nil? || current != eoa_value
@@ -1226,13 +1255,14 @@ module Krikri
     # "./<pred>", which the simple @attr='v'/text()='v'/name branches
     # above service.
     private def spawn_predicate_children(ctx : KXML::Document | KXML::Element, inner_xpath : String,
-                                         element : String, eoa_value : String?) : Bool
+                                         element : String, eoa_value : String?,
+                                         known : KXML::XPath::NodeSet?) : Bool
       name = element.includes?(":") ? to_clark(element) : element
       new_kids = children_to_nodes([JSON::Any.new(name)], "yaml")
       return false if @failed_result
       kids = new_kids.not_nil!
       changed = false
-      match_nodes(ctx, inner_xpath).each do |node|
+      (known || match_nodes(ctx, inner_xpath)).each do |node|
         next unless node.is_a?(KXML::Element)
         kids.each { |kid| node.append_child(kid) }
         kids.each do |spawned|
@@ -1246,9 +1276,10 @@ module Krikri
       changed
     end
 
-    private def create_and_attach(ctx : KXML::Document | KXML::Element, inner_xpath : String, name : String, text : String?) : Bool
+    private def create_and_attach(ctx : KXML::Document | KXML::Element, inner_xpath : String, name : String,
+                                  text : String?, known : KXML::XPath::NodeSet?) : Bool
       changed = false
-      match_nodes(ctx, inner_xpath).each do |node|
+      (known || match_nodes(ctx, inner_xpath)).each do |node|
         next unless node.is_a?(KXML::Element)
         node.append_child(new_element(name, text, node))
         changed = true
