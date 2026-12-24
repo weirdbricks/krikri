@@ -331,6 +331,81 @@ describe Krikri::FactsGatherer do
     end
   end
 
+  describe "#parse_vserver_line" do
+    it "reads VxID 0 as host and any other VxID as guest" do
+      Krikri::FactsGatherer.parse_vserver_line("VxID:\t0").must_equal("host")
+      Krikri::FactsGatherer.parse_vserver_line("VxID: 2102521").must_equal("guest")
+    end
+
+    it "returns nil for status lines that are not VxID entries" do
+      Krikri::FactsGatherer.parse_vserver_line("Name:\tinit").must_be_nil
+    end
+  end
+
+  describe "#parse_lscpu_hypervisors" do
+    it "collects every Hypervisor value and ignores other keys" do
+      output = "Architecture: x86_64\nHypervisor vendor: KVM\nHypervisor: KVM\n"
+      Krikri::FactsGatherer.parse_lscpu_hypervisors(output).must_equal(["KVM"])
+      Krikri::FactsGatherer.parse_lscpu_hypervisors("Hypervisor: KVM\nHypervisor: Xen\n")
+        .must_equal(["KVM", "Xen"])
+    end
+  end
+
+  describe "#parse_dmidecode_product" do
+    it "strips # comment lines and joins the remaining stripped lines" do
+      output = "# SMBIOS 3.0 present.\nVMware, Inc.\n# trailing comment\n"
+      Krikri::FactsGatherer.parse_dmidecode_product(output).must_equal("VMware, Inc.")
+    end
+  end
+
+  describe "#parse_capsh_capabilities" do
+    # Real reports "NA" + [] after a successful run with no Current line,
+    # "False" + [] for "=ep", and "True" + the capability list otherwise.
+    it "reports NA and an empty list when the output has no Current line" do
+      Krikri::FactsGatherer.parse_capsh_capabilities("Bounding set =cap_chown\n")
+        .must_equal({"NA", [] of String})
+    end
+
+    it "reports unenforced for the bare =ep current set" do
+      Krikri::FactsGatherer.parse_capsh_capabilities("Current: =ep\n")
+        .must_equal({"False", [] of String})
+    end
+
+    it "reports enforced plus the Current capability list otherwise" do
+      output = "Current: = cap_chown,cap_sys_admin+ep\nBounding set =cap_chown\n"
+      Krikri::FactsGatherer.parse_capsh_capabilities(output)
+        .must_equal({"True", ["cap_chown", "cap_sys_admin+ep"]})
+    end
+  end
+
+  describe "VirtualizationFacts" do
+    it "keeps the first claimed type and role" do
+      facts = Krikri::FactsGatherer::VirtualizationFacts.new
+      facts.claim("docker", "guest")
+      facts.claim("kvm", "host")
+      facts.type.must_equal("docker")
+      facts.role.must_equal("guest")
+    end
+
+    it "lets openvz rewrite the type while leaving an already claimed role alone" do
+      facts = Krikri::FactsGatherer::VirtualizationFacts.new
+      facts.claim("docker", "guest")
+      facts.override_type("openvz")
+      facts.finish_claim("host")
+      facts.type.must_equal("openvz")
+      facts.role.must_equal("guest")
+    end
+
+    it "sets the role and marks found when nothing claimed it before openvz" do
+      facts = Krikri::FactsGatherer::VirtualizationFacts.new
+      facts.override_type("openvz")
+      facts.finish_claim("host")
+      facts.type.must_equal("openvz")
+      facts.role.must_equal("host")
+      facts.found?.must_equal(true)
+    end
+  end
+
   describe "#fqdn_from_getent_hosts" do
     # ansible_fqdn comes from socket.getfqdn()'s REVERSE lookup, not
     # `hostname -f`'s forward lookup: Python skips a dotless canonical
