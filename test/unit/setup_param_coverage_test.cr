@@ -286,7 +286,10 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
         File.write(script, "#!/bin/sh\necho '{\"from\": \"script\"}'\n")
         File.chmod(script, 0o755)
         failing = "#{dir}/failing.fact"
-        File.write(failing, "#!/bin/sh\nexit 3\n")
+        # The failed script's stderr is the `err:` text, trailing newline
+        # included (issue #3412: real 2.21.6 interpolates run_command's
+        # err string verbatim).
+        File.write(failing, "#!/bin/sh\necho oops >&2\nexit 3\n")
         File.chmod(failing, 0o755)
 
         result = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"fact_path": "#{dir}"}))))
@@ -298,7 +301,82 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
         local["script"].as_h["from"].as_s.must_equal("script")
         local["noheader"].as_s.must_equal("error loading facts as JSON or ini - please check content: #{dir}/noheader.fact")
         local["plain"].as_s.must_equal("error loading facts as JSON or ini - please check content: #{dir}/plain.fact")
-        local["failing"].as_s.must_equal("Failure executing fact script (#{dir}/failing.fact), rc: 3, err: ")
+        local["failing"].as_s.must_equal("Failure executing fact script (#{dir}/failing.fact), rc: 3, err: oops\n")
+      end
+
+      it "stores empty dicts for files with no parseable key lines, like configparser" do
+        # Empty, whitespace-only and comment-only content is what
+        # configparser accepts over zero sections (issue #3412): the fact
+        # is {}, not the MissingSectionHeaderError string.
+        dir = PluginSpecHelper.tmp_path("fact-path", "empty-likes")
+        FileUtils.mkdir_p(dir)
+        File.write("#{dir}/empty.fact", "")
+        File.write("#{dir}/whitespace.fact", "   \n\t\n")
+        File.write("#{dir}/comments.fact", "# hi\n; there\n\n")
+
+        result = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"fact_path": "#{dir}"}))))
+        local = result["ansible_facts"]["ansible_local"].as_h
+
+        local["empty"].as_h.must_be_empty
+        local["whitespace"].as_h.must_be_empty
+        local["comments"].as_h.must_be_empty
+      end
+
+      it "reads a fact file that is not valid UTF-8 back as an empty dict" do
+        # Real reads non-executable files in strict UTF-8 text mode and
+        # swallows the UnicodeDecodeError, so the fact is {} (issue #3412;
+        # local.py's "was not utf-8" branch is unreachable on Python 3).
+        dir = PluginSpecHelper.tmp_path("fact-path", "binary")
+        FileUtils.mkdir_p(dir)
+        File.write("#{dir}/bin.fact", "\xff\xfe\x01bad\n")
+
+        result = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"fact_path": "#{dir}"}))))
+        result["ansible_facts"]["ansible_local"]["bin"].as_h.must_be_empty
+      end
+
+      it "applies configparser's BasicInterpolation to ini values" do
+        # %% unescapes, %(key)s substitutes from the same section, keys are
+        # optionxform'd (lowercased) - live-verified vs 2.21.6 (issue #3412).
+        dir = PluginSpecHelper.tmp_path("fact-path", "interpolation")
+        FileUtils.mkdir_p(dir)
+        File.write("#{dir}/esc.fact", "[sec]\na=100%%\nb=2\n")
+        File.write("#{dir}/ref.fact", "[sec]\nx=hello\nref=%(x)s\n")
+        File.write("#{dir}/upper.fact", "[s]\nFoo=1\nBar=%(foo)s\n")
+
+        result = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"fact_path": "#{dir}"}))))
+        local = result["ansible_facts"]["ansible_local"].as_h
+
+        local["esc"].as_h["sec"].as_h.must_equal({"a" => "100%", "b" => "2"})
+        local["ref"].as_h["sec"].as_h.must_equal({"x" => "hello", "ref" => "hello"})
+        local["upper"].as_h["s"].as_h.must_equal({"foo" => "1", "bar" => "1"})
+      end
+
+      it "stores configparser's per-option interpolation error string with its warning" do
+        dir = PluginSpecHelper.tmp_path("fact-path", "pct-error")
+        FileUtils.mkdir_p(dir)
+        File.write("#{dir}/pct.fact", "[sec]\nbad=100%\n")
+        expected = "error loading facts as ini - please check content: #{dir}/pct.fact ('%' must be followed by '%' or '(', found: '%')"
+
+        result = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"fact_path": "#{dir}"}))))
+        local = result["ansible_facts"]["ansible_local"].as_h
+
+        local["pct"].as_s.must_equal(expected)
+        warnings = result["warnings"].as_a.map(&.as_s)
+        warnings.must_equal([expected])
+      end
+
+      it "drops ansible_local entirely when a failed option is followed by one that parses" do
+        # Real's error handler replaces the fact dict with the error string
+        # and continues; the next option's assignment then raises TypeError
+        # and the whole LocalFactCollector dies - ansible_local is omitted
+        # from the facts (live-verified vs 2.21.6, issue #3412).
+        dir = PluginSpecHelper.tmp_path("fact-path", "crash")
+        FileUtils.mkdir_p(dir)
+        File.write("#{dir}/pctmid.fact", "[sec]\nbad=100%\ngood=1\n")
+
+        result = JSON.parse(Krikri::FactsGatherer.run(config_with(%({"fact_path": "#{dir}"}))))
+        result["ansible_facts"].as_h.has_key?("ansible_local").must_equal(false)
+        result["warnings"].as_a.size.must_equal(1)
       end
 
       it "always defines ansible_local, even with no fact_path directory at all" do
