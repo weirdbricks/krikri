@@ -195,8 +195,6 @@ module Krikri
   # (`retries: "{{ 'abc' }}"` - issue #694). Same shape and purpose as
   # KeywordBooleanError.
   class KeywordIntError < TaskKeywordError
-    getter rendered : String
-
     def initialize(@keyword : String, @rendered : String)
       super(@keyword, KeywordMessage.conversion("'#{@rendered}'", "int"))
     end
@@ -601,32 +599,14 @@ module Krikri
     "mandatory", "match_regex", "search_regex", "ternary",
   }
 
-  # Returns the offending variable name when *expr* is a filter chain
-  # whose SOURCE is a genuinely undefined bare variable reference and
-  # whose FIRST filter is not one of UNDEFINED_TOLERANT_FILTERS - i.e.
-  # exactly the shape Ansible hard-fails - and nil otherwise.
-  #
-  # Why this exists (round185, buluma.environment's `loop: "{{
-  # environment_list | dict2items }}"`, with no default anywhere in the
-  # role): the strict-undefined machinery only ever looked at BARE
-  # `{{ var }}` references, so the moment an undefined value flowed
-  # through any filter it stopped being strict - and FilterEngine's own
-  # `as_hash`/`as_array` helpers independently coerced the missing value
-  # to `{}`/`[]` before anything upstream could notice. The task then
-  # produced zero loop items and silently no-op'd where Ansible
-  # fails ("dict2items requires a dictionary, got ...AnsibleUndefined").
-  #
-  # Only the FIRST filter is consulted, which is what Ansible does
-  # too: `x | default([]) | dict2items` is fine (default consumes the
-  # undefined - the legitimate, extremely common idiom), while
-  # `x | dict2items | default([])` still fails, because dict2items has
-  # already raised by the time default is reached.
-  #
-  # Deliberately narrow in the same spirit as REGEX_BARE_VAR_REF: the
-  # source has to be a plain variable reference that is genuinely absent
-  # from *vars* (a straight lookup, no evaluation), so none of this
-  # evaluator's documented expression-syntax gaps can turn into a
-  # spurious task failure here.
+  # The name of one `| filter(...)` chain step, with the `ansible.builtin.`
+  # prefix stripped and call arguments dropped.
+  private def self.filter_step_name(step : String) : String
+    text = step.strip.lchop("ansible.builtin.")
+    paren = text.index('(')
+    (paren ? text[0, paren] : text).strip
+  end
+
   # Whether *expr* (a filter chain) pipes its source through the named
   # filter FIRST - shared shape logic with
   # #undefined_tolerant_first_filter?.
@@ -634,10 +614,7 @@ module Krikri
     return false unless expr.includes?('|')
     parts = VariableSubstitutor::FilterEngine.split_chain(expr)
     return false unless parts.size >= 2
-    first_filter = parts[1].strip.lchop("ansible.builtin.")
-    paren = first_filter.index('(')
-    filter_name = (paren ? first_filter[0, paren] : first_filter).strip
-    filter_name == name
+    filter_step_name(parts[1]) == name
   end
 
   # Whether *operand* is a quoted STRING LITERAL written directly in the
@@ -849,6 +826,17 @@ module Krikri
     end
   end
 
+  # Returns the offending variable name when *expr* is a filter chain
+  # whose SOURCE is a genuinely undefined bare variable reference and
+  # whose FIRST filter is not one of UNDEFINED_TOLERANT_FILTERS - the
+  # shape Ansible hard-fails - and nil otherwise.
+  #
+  # Only the FIRST filter is consulted, like Ansible: `x | default([]) |
+  # dict2items` is fine (default consumes the undefined), while
+  # `x | dict2items | default([])` still fails. Deliberately narrow: the
+  # source must be a plain variable reference genuinely absent from
+  # *vars* (a straight lookup, no evaluation), so expression-syntax gaps
+  # cannot become spurious task failures.
   def self.undefined_filter_chain_source(expr : String, vars : Hash(String, JSON::Any)) : String?
     return nil unless expr.includes?('|')
 
@@ -865,9 +853,7 @@ module Krikri
     return nil if JINJA_LITERAL_BAREWORDS.includes?(source)
     return nil unless source.matches?(REGEX_BARE_VAR_REF)
 
-    first_filter = parts[1].strip.lchop("ansible.builtin.")
-    paren = first_filter.index('(')
-    filter_name = (paren ? first_filter[0, paren] : first_filter).strip
+    filter_name = filter_step_name(parts[1])
     return nil if UNDEFINED_TOLERANT_FILTERS.includes?(filter_name)
 
     return nil if VariableSubstitutor::VariableLookup.new(vars).resolve(source)
@@ -899,10 +885,7 @@ module Krikri
     parts = VariableSubstitutor::FilterEngine.split_chain(expr)
     return false unless parts.size >= 2
 
-    first_filter = parts[1].strip.lchop("ansible.builtin.")
-    paren = first_filter.index('(')
-    filter_name = (paren ? first_filter[0, paren] : first_filter).strip
-    UNDEFINED_TOLERANT_FILTERS.includes?(filter_name)
+    UNDEFINED_TOLERANT_FILTERS.includes?(filter_step_name(parts[1]))
   end
 
   # Whether *expr* (a full `{{ }}` span) contains a filter that CONSUMES
@@ -974,9 +957,7 @@ module Krikri
     source = parts[0].strip
     return unless source.matches?(REGEX_BARE_VAR_REF)
 
-    first_filter = parts[1].strip.lchop("ansible.builtin.")
-    paren = first_filter.index('(')
-    filter_name = (paren ? first_filter[0, paren] : first_filter).strip
+    filter_name = filter_step_name(parts[1])
     return if UNDEFINED_TOLERANT_FILTERS.includes?(filter_name)
 
     resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(source)
@@ -1006,17 +987,6 @@ module Krikri
     end
   end
 
-  # Jinja2/Ansible GLOBAL names (functions/constants, not variables) - a
-  # root identifier from this set never means "look up this var", the
-  # same carve-out shape as SCAN_STRICT_BLOCK_TAG_BUILTIN_FILTERS.
-  # Everything here is callable or a constant in plain Jinja2/Ansible, so
-  # an expression rooted at one of these names (e.g. `lookup('env', ...)`)
-  # must not be reported as "'<root>' is undefined" even when no variable
-  # of that name exists. Ansible's own magic namespaces (hostvars/groups/
-  # vars) are deliberately NOT listed - those ARE real lookups in every
-  # vars context a strict finalization runs against, so a genuinely
-  # missing one SHOULD raise, like any other undefined root.
-  #
   # Bare Jinja2/Python boolean/null literal spellings, in both
   # capitalizations Jinja2 accepts (the vendored Crinja lexer's own
   # SPECIAL_CONSTANTS maps the camelcase forms too). The strict-undefined
@@ -1034,6 +1004,16 @@ module Krikri
     "true", "True", "false", "False", "none", "None",
   }
 
+  # Jinja2/Ansible GLOBAL names (functions/constants, not variables) - a
+  # root identifier from this set never means "look up this var", the
+  # same carve-out shape as SCAN_STRICT_BLOCK_TAG_BUILTIN_FILTERS.
+  # Everything here is callable or a constant in plain Jinja2/Ansible, so
+  # an expression rooted at one of these names (e.g. `lookup('env', ...)`)
+  # must not be reported as "'<root>' is undefined" even when no variable
+  # of that name exists. Ansible's own magic namespaces (hostvars/groups/
+  # vars) are deliberately NOT listed - those ARE real lookups in every
+  # vars context a strict finalization runs against, so a genuinely
+  # missing one SHOULD raise, like any other undefined root.
   NON_VAR_ROOT_NAMES = Set{
     "true", "false", "none", "omit",
     "lookup", "query", "q", "url", "range", "dict", "list", "tuple",
@@ -1161,20 +1141,6 @@ module Krikri
     VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_or_undefined(expr).is_a?(VariableSubstitutor::Undefined)
   end
 
-  # For a chained lookup expression (`d['missing']`, `d.missing`,
-  # `groups[rke2_servers_group_name]`, `pkg[ver]["update"]`) that rendered to
-  # the "undefined" sentinel: if some step of the chain subscripts a
-  # RESOLVABLE dict with a key it doesn't have, Ansible's error names
-  # the dict and the key - "object of type 'dict' has no attribute 'missing'"
-  # - not "'<whole expr>' is undefined" (both live-verified against
-  # ansible-core 2.19.4, for bracket access, dot access, and a dynamic-key
-  # bracket like rke2's `groups[rke2_servers_group_name]` where the key
-  # itself is a defined variable resolving to "masters"). Returns the
-  # missing attribute name when that's the shape, nil for every other
-  # undefined shape (root variable missing, array index out of range -
-  # message not live-verified, keep the generic text - key expression itself
-  # undefined, non-dict intermediate, nested brackets this simple walker
-  # doesn't parse).
   # Python type name of the object the last dict_chain_step miss hit
   # ("dict" for a missing key, "int"/"str"/... for `.attr` on a scalar).
   @@miss_type = "dict"
@@ -1206,7 +1172,7 @@ module Krikri
   # _AnsibleLazyTemplateDict object' has no attribute ''"; both
   # live-verified vs 2.19.11 on `{{ groups[k] }}` with `k: ''` vs
   # `k: 'nope'`).
-  LAZY_TEMPLATE_DICT_TYPE = "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict"
+  LAZY_TEMPLATE_DICT_TYPE = AttributeMissWording.qualified_type_name("dict")
 
   # Play/role/set_fact list variables are wrapped in ansible's lazy
   # template list, and 2.19.11 reports an out-of-range INDEX on such a
@@ -1217,7 +1183,7 @@ module Krikri
   # indexes keep the plain list wording. The same wrapper is what a
   # templated with_dict: LIST term is tagged with when the dict lookup
   # refuses it (issue #2345).
-  LAZY_TEMPLATE_LIST_TYPE = "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList"
+  LAZY_TEMPLATE_LIST_TYPE = AttributeMissWording.qualified_type_name("list")
 
   # ansible-core 2.19 tags every scalar flowing through templating with a
   # datatag wrapper class, and a FAILED bracket subscript on one names that
@@ -1225,9 +1191,9 @@ module Krikri
   # not the plain type name the truthy-key attribute wording uses
   # (live-verified vs 2.19.11 on `"C"[none]`, `"C"['']`, `5[0]`, `1.5[0]`).
   # bool and None are never tagged, so they keep their plain Python names.
-  TAGGED_STR_TYPE   = "ansible.module_utils._internal._datatag._AnsibleTaggedStr"
-  TAGGED_INT_TYPE   = "ansible.module_utils._internal._datatag._AnsibleTaggedInt"
-  TAGGED_FLOAT_TYPE = "ansible.module_utils._internal._datatag._AnsibleTaggedFloat"
+  TAGGED_STR_TYPE   = AttributeMissWording.qualified_type_name("str")
+  TAGGED_INT_TYPE   = AttributeMissWording.qualified_type_name("int")
+  TAGGED_FLOAT_TYPE = AttributeMissWording.qualified_type_name("float")
 
   # The class-path label a FALSY-key (or empty-string-key) miss names for
   # the type the miss hit: the lazy template containers for dict/list, the
@@ -1345,6 +1311,20 @@ module Krikri
   # see plain_chain_operands.
   QUOTED_KEY_CHAIN_SHAPE = /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(?:'[^']*'|"[^"]*"|[^\[\]])*\])+/
 
+  # For a chained lookup expression (`d['missing']`, `d.missing`,
+  # `groups[rke2_servers_group_name]`, `pkg[ver]["update"]`) that rendered to
+  # the "undefined" sentinel: if some step of the chain subscripts a
+  # RESOLVABLE dict with a key it doesn't have, Ansible's error names
+  # the dict and the key - "object of type 'dict' has no attribute 'missing'"
+  # - not "'<whole expr>' is undefined" (both live-verified against
+  # ansible-core 2.19.4, for bracket access, dot access, and a dynamic-key
+  # bracket like rke2's `groups[rke2_servers_group_name]` where the key
+  # itself is a defined variable resolving to "masters"). Returns the
+  # missing attribute name when that's the shape, nil for every other
+  # undefined shape (root variable missing, array index out of range -
+  # message not live-verified, keep the generic text - key expression itself
+  # undefined, non-dict intermediate, nested brackets this simple walker
+  # doesn't parse).
   def self.dict_attribute_miss_name(expr : String, vars : Hash(String, JSON::Any)) : String?
     @@miss_type = "dict"
     @@miss_key_json = nil
@@ -1508,7 +1488,7 @@ module Krikri
     parenthesized_groups(expr).each do |group|
       parts = VariableSubstitutor::FilterEngine.split_chain(group)
       next if parts.size < 2
-      next if undefined_tolerant_first_filter?(group)
+      next if UNDEFINED_TOLERANT_FILTERS.includes?(filter_step_name(parts[1]))
       source = parts[0].strip
       next unless source.matches?(PLAIN_CHAIN_SHAPE)
       if missing_key = dict_attribute_miss_name(source, vars)
@@ -1518,9 +1498,10 @@ module Krikri
     nil
   end
 
-  # Contents of every parenthesized group in *expr*, innermost first,
-  # quote-aware so a parenthesis inside a string literal is never a group
-  # delimiter. Malformed (unbalanced) text contributes nothing.
+  # Contents of every `(...)` group in *expr*, innermost first, quote-aware
+  # so a parenthesis inside a string literal is never a group delimiter.
+  # Every group counts, including a filter call's own argument parens.
+  # Malformed (unbalanced) text contributes nothing.
   private def self.parenthesized_groups(expr : String) : Array(String)
     groups = [] of String
     opens = [] of Int32
@@ -1740,38 +1721,7 @@ module Krikri
   # quote-aware so brackets sitting inside a string literal are never
   # counted. Malformed (unbalanced) text just contributes nothing.
   private def self.top_level_bracket_contents(expr : String) : Array(String)
-    contents = [] of String
-    depth = 0
-    open = -1
-    quote = nil
-    i = 0
-    while i < expr.size
-      char = expr[i]
-      if quote
-        if char == '\\' && i + 1 < expr.size
-          i += 2
-          next
-        end
-        quote = nil if char == quote
-      else
-        case char
-        when '\'', '"'
-          quote = char
-        when '(', '['
-          depth += 1
-          open = i if depth == 1 && char == '['
-        when ')', ']'
-          if char == ']' && open >= 0 && depth == 1
-            contents << expr[open + 1...i]
-            open = -1
-          end
-          depth -= 1 if depth > 0
-        else
-        end
-      end
-      i += 1
-    end
-    contents
+    top_level_bracket_spans(expr).map { |(open, close)| expr[(open + 1)...close] }
   end
 
   # Operand pieces of one bracket key, split at top-level
@@ -2173,7 +2123,7 @@ module Krikri
   # deeply the chain is nested - so each group's filter-chain HEAD is
   # walked with terminal_miss on.
   private def self.parenthesized_chain_index0_message(expr : String, vars : Hash(String, JSON::Any)) : String?
-    parenthesized_group_contents(expr).each do |content|
+    parenthesized_groups(expr).each do |content|
       head = VariableSubstitutor::FilterEngine.split_chain(content).first?.try(&.strip)
       next unless head && head.matches?(PLAIN_CHAIN_WITH_CALLS_SHAPE)
       if msg = plain_chain_empty_list_index0_message(head, vars, terminal_miss: true)
@@ -2181,37 +2131,6 @@ module Krikri
       end
     end
     nil
-  end
-
-  # The text of every `(...)` group in *expr*, innermost ones included:
-  # `split(' ')`'s own argument parens are a group too, and the walk above
-  # declines them at its shape gate (a quoted literal is no chain root).
-  private def self.parenthesized_group_contents(expr : String) : Array(String)
-    contents = [] of String
-    opens = [] of Int32
-    quote : Char? = nil
-    i = 0
-    while i < expr.size
-      char = expr[i]
-      if q = quote
-        if char == '\\' && i + 1 < expr.size
-          i += 2
-          next
-        end
-        quote = nil if char == q
-      else
-        case char
-        when '\'', '"'
-          quote = char
-        when '('
-          opens << i
-        when ')'
-          contents << expr[opens.pop + 1...i] unless opens.empty?
-        end
-      end
-      i += 1
-    end
-    contents
   end
 
   # The `[` that opens the bracket group closing at *expr*'s very last
@@ -2591,32 +2510,6 @@ module Krikri
     expr.includes?("lookup(") || expr.includes?("query(")
   end
 
-  # The ONE shared "recursive re-templating" helper: re-renders *value*
-  # when its raw form is still a String containing Jinja markers. This
-  # used to exist as four independently-maintained copies
-  # (FilterEngine's, ComparisonEvaluator's, ConditionalEvaluator's class
-  # methods, and VariableLookup's - the last deliberately NOT folded in
-  # here, see below). Every one of the folded-in copies had the same
-  # multi-span bug ("{{ a }}-{{ b }}" mangled by naive 2-char slicing)
-  # and the same "{%"/"{#" block-tag gap fixed independently, and each
-  # fix had to be re-applied to the others by hand - the comment trails
-  # in the originals documented that treadmill explicitly.
-  #
-  # Algorithm (identical to what the three folded copies did):
-  # - nil/untouched values pass through unchanged (also when *vars* is
-  #   nil - FilterEngine's optional-context case).
-  # - `{%`/`{#` block tags or comments go through the FULL Crinja
-  #   renderer (ExpressionEvaluator has no concept of block tags).
-  # - exactly one `{{ }}` span spanning the WHOLE string goes through
-  #   ExpressionEvaluator directly - the only path that preserves a
-  #   non-string result type.
-  # - anything else (multiple spans, literal text around a span) goes
-  #   through VarSubstitutor#substitute.
-  #
-  # VariableLookup keeps its own copy ON PURPOSE: it routes the mixed/
-  # multi-span case through JinjaRenderer instead of VarSubstitutor,
-  # a deliberate behavioral difference fixed after real-host bugs - see
-  # its own comments before even thinking about unifying that one too.
   module VariableSubstitutor
     # Raised when re-templating a value's own `{{ }}` text exceeds
     # MAX_RETEMPLATING_DEPTH - the shape of a mutually-templated variable
@@ -2651,12 +2544,9 @@ module Krikri
     # The ONE shared dotted-path walker for plain hash navigation
     # (`result.rc`, `ansible_facts.os_family`) - resolves *parts* (the
     # split of a dotted expression) against *base* by successive Hash
-    # lookups, nil on the first miss or on a non-Hash hop. Used to exist
-    # as three divergent copies (VariableLookup, ComparisonEvaluator,
-    # ArraySlicer); VariableLookup keeps its own richer walker ON
-    # PURPOSE (it also handles list indexing, numeric dot-indexing and
-    # method calls - see its own comments), but the two simple
-    # consumers now share this one so a fix lands once for both.
+    # lookups, nil on the first miss or on a non-Hash hop. VariableLookup
+    # keeps its own richer walker ON PURPOSE (it also handles list
+    # indexing, numeric dot-indexing and method calls).
     def self.walk_dotted_path(base : JSON::Any, parts : Indexable(String)) : JSON::Any?
       current = base
       parts.each do |part|
@@ -2673,6 +2563,20 @@ module Krikri
     # type (see Rerender.whole_span_typed).
     record SpanEvaluation, json : JSON::Any, boxed : KrikriJinja::AnyValue?, undefined : Bool = false
 
+    # Shared recursive re-templating helpers: re-render a value whose raw
+    # form is still a String containing Jinja markers. Algorithm:
+    # - nil/untouched values pass through unchanged (also when *vars* is
+    #   nil - FilterEngine's optional-context case).
+    # - `{%`/`{#` block tags or comments go through the FULL Crinja
+    #   renderer (ExpressionEvaluator has no concept of block tags).
+    # - exactly one `{{ }}` span spanning the WHOLE string goes through
+    #   ExpressionEvaluator directly - the only path that preserves a
+    #   non-string result type.
+    # - anything else (multiple spans, literal text around a span) goes
+    #   through VarSubstitutor#substitute.
+    # VariableLookup keeps its own copy ON PURPOSE: it routes the mixed/
+    # multi-span case through JinjaRenderer instead of VarSubstitutor, a
+    # deliberate behavioral difference fixed after real-host bugs.
     module Rerender
       # Process-wide, not per-instance: every recursion level constructs
       # fresh evaluator/substitutor objects, exactly like the block-tag
@@ -2762,18 +2666,10 @@ module Krikri
 
       # Manual enter/exit pair for call sites whose body can't be a block
       # (VarSubstitutor#substitute_impl wraps a long multi-return body in
-      # a method-level ensure instead).
-      #
-      # The increment happens BEFORE the cap check, not after: the old
-      # raise-then-never-increment order let every caller's matching
-      # `exit_retemplating` (with_depth_guard's ensure, substitute_impl's
-      # own ensure) decrement a level that was never entered - so at the
-      # cap the counter leaked DOWNWARD one per failed entry and the
-      # mutual-cycle descent oscillated just under it forever, each level
-      # re-running the whole cycle instead of ever surfacing the error
-      # (the round-5460170 hang). Increment-then-check keeps enter/exit
-      # strictly paired, so the depth really accumulates through the
-      # nested re-passes and the cap raises exactly once, at the top.
+      # a method-level ensure instead). Increment before the cap check so
+      # enter/exit stay strictly paired and the depth accumulates through
+      # nested re-passes; exceeding MAX_RETEMPLATING_DEPTH raises once, at
+      # the top (round-5460170).
       def self.enter_retemplating : Nil
         @@retemplating_depth += 1
         if @@retemplating_depth > MAX_RETEMPLATING_DEPTH
@@ -3050,7 +2946,8 @@ module Krikri
       # referenced variable's type is still recoverable without a
       # render-then-reparse round trip. The capture group holds the
       # referenced name.
-      BARE_INDIRECTION_RE = /\A\{\{\s*([A-Za-z_]\w*)\s*\}\}\z/
+      BARE_INDIRECTION_RE        = /\A\{\{\s*([A-Za-z_]\w*)\s*\}\}\z/
+      MAX_BARE_INDIRECTION_DEPTH = 8
 
       # Resolves a whole-value bare indirection straight to the referenced
       # variable's own value, preserving its TYPE the way ansible-core
@@ -3068,7 +2965,7 @@ module Krikri
       # structurally - and every caller then falls back to its existing
       # render path, so behavior elsewhere is unchanged.
       def self.bare_indirection_value(vars : Hash(String, JSON::Any), raw : String, depth : Int32 = 0) : JSON::Any?
-        return nil if depth > 8 || UnsafeValues.verbatim?(raw)
+        return nil if depth > MAX_BARE_INDIRECTION_DEPTH || UnsafeValues.verbatim?(raw)
         match = raw.strip.match(BARE_INDIRECTION_RE)
         return nil unless match
         name = match[1]
@@ -3089,6 +2986,26 @@ module Krikri
         end
       end
 
+      # The value a template render must NOT re-render: an unsafe root, a
+      # hostvars-derived unsafe origin, or a verbatim value.
+      private def self.render_blocked?(vars : Hash(String, JSON::Any), source_expr : String?, raw : String) : Bool
+        VarSubstitutor.unsafe_root?(vars, source_expr) ||
+          HostvarsContext.origin_unsafe?(vars, source_expr) ||
+          VarSubstitutor.verbatim_value?(vars, source_expr, raw)
+      end
+
+      # The scope to render with: the other host's merged vars when the
+      # expression read hostvars[host], otherwise the reading host's own.
+      # (nil merged_vars can only mean the entry vanished between detection
+      # and here - fall back.)
+      private def self.scoped_render_vars(vars : Hash(String, JSON::Any), source_expr : String?) : Hash(String, JSON::Any)
+        if host = HostvarsContext.origin_host(vars, source_expr)
+          HostvarsContext.merged_vars(host, vars) || vars
+        else
+          vars
+        end
+      end
+
       # *source_expr*: the expression the value was resolved FROM (its
       # leading identifier decides the unsafe gate) - nil keeps the old
       # always-render behavior for call sites with no expression in hand
@@ -3097,18 +3014,8 @@ module Krikri
         return value unless value
         return value unless vars
         return value unless (raw = value.raw).is_a?(String) && (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
-        return value if VarSubstitutor.unsafe_root?(vars, source_expr)
-        return value if HostvarsContext.origin_unsafe?(vars, source_expr)
-        return value if VarSubstitutor.verbatim_value?(vars, source_expr, raw)
-
-        # The other host's scope when the expression read hostvars[host];
-        # otherwise the reading host's own. (nil merged_vars can only mean
-        # the entry vanished between detection and here - fall back.)
-        render_vars = if host = HostvarsContext.origin_host(vars, source_expr)
-                        HostvarsContext.merged_vars(host, vars) || vars
-                      else
-                        vars
-                      end
+        return value if render_blocked?(vars, source_expr, raw)
+        render_vars = scoped_render_vars(vars, source_expr)
 
         with_depth_guard do
           VarSubstitutor.with_stored_value_render do
@@ -3146,15 +3053,8 @@ module Krikri
       # other host's scope for a hostvars-rooted expression (see
       # #if_templated).
       def self.render_raw(vars : Hash(String, JSON::Any), raw : String, source_expr : String? = nil) : String
-        return raw if VarSubstitutor.unsafe_root?(vars, source_expr)
-        return raw if HostvarsContext.origin_unsafe?(vars, source_expr)
-        return raw if VarSubstitutor.verbatim_value?(vars, source_expr, raw)
-        render_vars = if host = HostvarsContext.origin_host(vars, source_expr)
-                        HostvarsContext.merged_vars(host, vars) || vars
-                      else
-                        vars
-                      end
-        render_raw_vars(render_vars, raw)
+        return raw if render_blocked?(vars, source_expr, raw)
+        render_raw_vars(scoped_render_vars(vars, source_expr), raw)
       end
 
       # The scope-agnostic half of #render_raw: *render_vars* is already
@@ -3193,6 +3093,8 @@ module Krikri
   # VariableSubstitutor - Main class for variable substitution
   # Uses modular components from variable_substitutor/ directory
   class VarSubstitutor
+    MAX_FACT_TAG_DEPTH = 8
+
     # Per-fiber memo of whole-span structured evaluations, scoped to one
     # top-level substitute() operation - see #substitute's comment for why.
     # Keyed by the variable's raw template text; entries are only written
@@ -3211,8 +3113,12 @@ module Krikri
     def self.exit_span_memo_scope : Nil
       fiber = Fiber.current
       depth = (@@span_memo_depth[fiber]? || 1) - 1
-      @@span_memo_depth[fiber] = depth
-      @@span_memo.delete(fiber) if depth == 0
+      if depth > 0
+        @@span_memo_depth[fiber] = depth
+      else
+        @@span_memo_depth.delete(fiber)
+        @@span_memo.delete(fiber)
+      end
     end
 
     # Memo entries are keyed by the variable SCOPE as well as the template
@@ -3244,7 +3150,12 @@ module Krikri
 
     def self.exit_strict_span : Nil
       fiber = Fiber.current
-      @@strict_span_depth[fiber] = (@@strict_span_depth[fiber]? || 1) - 1
+      depth = (@@strict_span_depth[fiber]? || 1) - 1
+      if depth > 0
+        @@strict_span_depth[fiber] = depth
+      else
+        @@strict_span_depth.delete(fiber)
+      end
     end
 
     def self.strict_span_active? : Bool
@@ -3296,7 +3207,7 @@ module Krikri
     # fail on an UNTOUCHED sibling leaf), while the access points keep
     # rendering the leaf strictly. Every OTHER lenient caller keeps the
     # pre-existing eager conversion the hand-rolled chain-head fallback
-    # (round-952484) was built around.
+    # relies on.
     @@conditional_eval_depth = {} of Fiber => Int32
 
     def self.enter_conditional_eval : Nil
@@ -3306,7 +3217,12 @@ module Krikri
 
     def self.exit_conditional_eval : Nil
       fiber = Fiber.current
-      @@conditional_eval_depth[fiber] = (@@conditional_eval_depth[fiber]? || 1) - 1
+      depth = (@@conditional_eval_depth[fiber]? || 1) - 1
+      if depth > 0
+        @@conditional_eval_depth[fiber] = depth
+      else
+        @@conditional_eval_depth.delete(fiber)
+      end
     end
 
     def self.conditional_eval_depth : Int32
@@ -3339,7 +3255,12 @@ module Krikri
 
     def self.exit_deferred_walk : Nil
       fiber = Fiber.current
-      @@deferred_walk_depth[fiber] = (@@deferred_walk_depth[fiber]? || 1) - 1
+      depth = (@@deferred_walk_depth[fiber]? || 1) - 1
+      if depth > 0
+        @@deferred_walk_depth[fiber] = depth
+      else
+        @@deferred_walk_depth.delete(fiber)
+      end
     end
 
     def self.deferred_walk_active? : Bool
@@ -3431,7 +3352,7 @@ module Krikri
     # How many leaves the innermost deferred-leaf scope on this fiber holds.
     # A walk over a container compares it before and after an item to learn
     # whether that item is one real ansible's render never gets past (see
-    # JinjaRenderer.rerender_nested_templates' Array branch).
+    # JinjaRenderer.rerender_array_items).
     def self.deferred_leaf_count : Int32
       @@deferred_leaf_scopes[Fiber.current]?.try(&.last.size) || 0
     end
@@ -4266,7 +4187,7 @@ module Krikri
       when Array(JSON::Any)        then "list"
       when Hash(String, JSON::Any) then "dict"
       when String                  then Krikri.bigint_digits(raw) ? "int" : "str"
-      else                              "str"
+      else                              raise "unreachable JSON::Any::Type"
       end
     end
 
@@ -4425,7 +4346,7 @@ module Krikri
     # generation the previous write stored (a list `+` hands the earlier
     # leaves through) - see #set_fact_history_step.
     private def self.set_fact_fact_tagged_value?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32, history : Hash(String, Int32)? = nil) : Bool
-      return false if depth > 8
+      return false if depth > MAX_FACT_TAG_DEPTH
       return true if set_fact_default_fact_tagged?(host_name, name)
       text = set_fact_value_text(host_name, name, history.try(&.[name]?) || 0) || return false
       stripped = text.strip
@@ -4636,7 +4557,7 @@ module Krikri
     # container from the input's elements (see
     # #container_value_keeps_tagged_leaf?).
     private def self.set_fact_container_holds_tagged_leaf?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32, history : Hash(String, Int32)? = nil) : Bool
-      return false if depth > 8
+      return false if depth > MAX_FACT_TAG_DEPTH
       text = set_fact_value_text(host_name, name, history.try(&.[name]?) || 0) || return false
       stripped = text.strip
       if container = json_container_text(stripped)
@@ -4924,8 +4845,8 @@ module Krikri
     # args text templated for item N+1 raises a FRESH deprecation the item's
     # own result carries (build_loop_result extends the aggregate from every
     # item's list), while Display still prints one block per Origin - the
-    # cameronbroe.nvm round's registered stat: items each hold the entry
-    # (issue #1668). The loop's item index therefore joins the operation
+    # registered-stat case: items each hold the entry (issue #1668). The
+    # loop's item index therefore joins the operation
     # identity; outside a loop pass the identity is unchanged.
     def self.current_fact_deprecation_op : String?
       base = fact_deprecation_op_base
@@ -4964,10 +4885,9 @@ module Krikri
         return "param:freeform:#{site.source_file}:#{site.source_line}" if site.free_form
         # The rendered TEXT is part of the identity the same way the when:
         # clause's is: a task's own name: template and a module's own
-        # `name:` param are two separate operations in ansible-core -
-        # round 29903261's marauderxtreme.local_system printed one block
-        # at the name template and one at the user module's name: read -
-        # but both are recorded under the same (task line, "name") site
+        # `name:` param are two separate operations in ansible-core (each
+        # prints one block) - but both are recorded under the same
+        # (task line, "name") site
         # here, so without the text the second read was deduped away.
         return "param:#{site.source_file}:#{site.source_line}:#{site.key}:#{site.text}"
       end
@@ -5463,7 +5383,7 @@ module Krikri
     private def self.collect_stored_tagged_value_paths(node : JSON::Any, path : Array(String),
                                                        vars : Hash(String, JSON::Any), depth : Int32,
                                                        found : Array(Array(String))) : Nil
-      return if depth > 8
+      return if depth > MAX_FACT_TAG_DEPTH
       case raw = node.raw
       when Hash(String, JSON::Any)
         raw.each { |key, value| collect_stored_tagged_value_paths(value, path + [key], vars, depth, found) }
@@ -5673,6 +5593,13 @@ module Krikri
       end
     end
 
+    # A source the parser rejects has no reads to replay.
+    private def self.parse_template_for_reads(source : String) : KrikriJinja::Nodes::TemplateNode?
+      KrikriJinja::Parser.parse(source, KrikriJinja::LexerOptions.new(trim_blocks: true))
+    rescue
+      nil
+    end
+
     # #emit_template_hostvars_fact_deprecations for template SOURCE text,
     # for the lookup paths that must emit BEFORE their strict-undefined
     # probe: a template whose later access fails (the jedimt.haproxy
@@ -5680,12 +5607,7 @@ module Krikri
     # real, while the probe raises before any render runs.
     def self.emit_template_source_hostvars_fact_deprecations(source : String, vars : Hash(String, JSON::Any)) : Nil
       return unless source.includes?("hostvars")
-      # A source the parser rejects has no reads this can place.
-      template = begin
-        KrikriJinja::Parser.parse(source, KrikriJinja::LexerOptions.new(trim_blocks: true))
-      rescue
-        return
-      end
+      template = parse_template_for_reads(source) || return
       emit_template_hostvars_fact_deprecations(template, vars)
     end
 
@@ -5733,12 +5655,7 @@ module Krikri
     # template would have made are replayed from its own root frame.
     def self.emit_aborted_template_fact_reads(source : String, vars : Hash(String, JSON::Any)) : Nil
       return unless source.includes?("{{") || source.includes?("{%")
-      # A source the parser rejects has no reads this can place.
-      template = begin
-        KrikriJinja::Parser.parse(source, KrikriJinja::LexerOptions.new(trim_blocks: true))
-      rescue
-        return
-      end
+      template = parse_template_for_reads(source) || return
       emit_template_frame_open_reads(template, vars)
     end
 
@@ -5999,19 +5916,19 @@ module Krikri
     # their text on any evaluation path; krikri must match, or a hostile
     # target gets controller code execution by returning stdout that
     # looks like a template (`{{ lookup('pipe', ...) }}`).
-    # The recursive re-templating decision (`re_template_from_variable?`)
+    # The recursive re-templating decision (#re_template_resolved_value)
     # is content-based - "raw value contains `{{`" - and that alone cannot
     # distinguish a YAML-defined template (Ansible DOES render it
-    # recursively, round 82024) from a resolved result that merely LOOKS
-    # like one: ansible-core 2.19 tags facts/module results resolved
+    # recursively) from a resolved result that merely LOOKS like one:
+    # ansible-core 2.19 tags facts/module results resolved
     # and never re-scans their text (live-verified 2.19.11 with
     # `set_fact: x: "{{ '{{ inner_undefined_name }}' }}"` then
     # `msg: value=[{{ x }}]` - literal brace text out, rc=0). The content
     # check alone turned such a resolved value into a second template
     # level, looked up the inner never-defined name, and crashed the whole
     # controller with an unhandled "'inner_undefined_name' is undefined"
-    # (KNOWN_MISSING.md 0.9.1267 open gap, found via the perf benchmark's
-    # Jinja edge-case section). TaskExecutor#build_vars_context publishes
+    # (found via the perf benchmark's Jinja edge-case section).
+    # TaskExecutor#build_vars_context publishes
     # the union of @registered_vars/@set_facts/@facts key names (plus the
     # `ansible_facts` dict name and any loop-item aliases derived from an
     # unsafe source) for the host here once per task; every re-render
@@ -6654,14 +6571,11 @@ module Krikri
     @vars : Hash(String, JSON::Any)
     @host_name : String
     getter vars, host_name
-    # SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #20 (the 74% slice):
-    # the constructor's `vars.dup` was the single largest allocation in
-    # the templating path (~74% of per-call bytes per the item-20
-    # profile). It's now lazy: `@vars_owned`/`@magic_vars_added` track
-    # whether we've actually needed to dup + insert magic vars yet, and
+    # @vars is copied lazily: `@vars_owned`/`@magic_vars_added` track
+    # whether it has been duped and had magic vars inserted yet, and
     # `#ensure_owned!` / `#ensure_magic_vars!` trigger only on first
-    # mutation/read-of-magic-vars. A `substitute(text)` that returns on
-    # the no-placeholder early-exit never dup's @vars at all.
+    # mutation/read-of-magic-vars. A `substitute(text)` that returns on the
+    # no-placeholder early exit never dup's @vars at all.
     @facts : Hash(String, JSON::Any)
     @vars_owned : Bool
     @magic_vars_added : Bool
@@ -6669,7 +6583,7 @@ module Krikri
     # VarSubstitutor is constructed 2-4x per task per host (when:,
     # execute_task_once, apply_changed_failed_when, delegate_to:), but
     # the overwhelmingly common case is a task whose params contain no
-    # placeholders at all - `substitute` returns on the `includes?("{{")`
+    # placeholders at all - `substitute` returns on the `{{`/`{%`/`{#`
     # early exit and reaches neither component. Eagerly constructing them
     # meant ~98% of the cost of that case was the constructor, not the
     # substitution: ExpressionEvaluator alone builds four more objects
@@ -6703,26 +6617,12 @@ module Krikri
     @@block_tag_escalation_depth = 0
     MAX_BLOCK_TAG_ESCALATION_DEPTH = 50
 
-    # SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #18: `TaskExecutor`
-    # constructs a `VarSubstitutor` from an already-`Hash(String,
-    # JSON::Any)` `vars_context` at 28+ call sites - every `when:`,
-    # param substitution, `changed_when:`/`failed_when:`, delegate_to:
-    # resolution, and (the item's own focus) once per loop iteration.
-    # The general `initialize` below exists for callers that may still
-    # be handing over mixed `String | JSON::Any` values and needs a
-    # per-key `case`/`when` to coerce each one - real, necessary work
-    # for THAT input shape, but pure waste when the input is already
-    # exactly `Hash(String, JSON::Any)` (every `TaskExecutor` call site,
-    # checked directly via `vars_context`'s own declared type), where a
-    # plain bulk `Hash#dup` produces an identical result without walking
-    # every entry through a type-dispatch branch and rebuilding the hash
-    # key-by-key. Still a full `.dup`, not a bare reference - `#add_
-    # magic_variables` below mutates `@vars` in place
-    # (`inventory_hostname`/`ansible_hostname`/`ansible_host`), so
-    # aliasing the caller's own hash would leak that mutation back into
-    # it; `.dup` keeps the identical "private copy" semantics the
-    # general path already has, just built via one bulk copy instead of
-    # N individual inserts.
+    # Fast-path constructor for callers that already hold a `Hash(String,
+    # JSON::Any)` vars context. It aliases *vars* (`@vars_owned = false`)
+    # and copies lazily in `#ensure_owned!` before any mutation such as
+    # `#set_variable` or `#ensure_magic_vars!`, so the caller's hash is
+    # never modified. The general `initialize` below handles mixed
+    # `String | JSON::Any` input.
     def initialize(vars : Hash(String, JSON::Any),
                    host_name : String? = nil,
                    facts : Hash(String, JSON::Any) = {} of String => JSON::Any) : Nil
@@ -6749,50 +6649,27 @@ module Krikri
                      end
       end
 
-      # A caller that already has the real per-host vars_context (every
-      # normal task-dispatch call site does) but omits host_name: - as
-      # several internal re-render helpers do, e.g. JinjaRenderer#
-      # prepare_crinja_vars's own inner VarSubstitutor - used to silently
-      # default to the LITERAL string "localhost" here, clobbering
-      # `vars["inventory_hostname"]` (already correctly set to the real
-      # host by TaskExecutor#build_vars_context) with the wrong value for
-      # the lifetime of this instance. Any var whose own raw value
-      # referenced `{{ inventory_hostname }}` (or another magic var) and
-      # needed re-templating through one of these no-host_name: call
-      # sites baked in "localhost" instead of the real host - found via
-      # robertdebock.common's own `common_hostname: "{{ inventory_
-      # hostname }}"` default, silently setting every host's hostname to
-      # "localhost" via prepare_crinja_vars. Falling back to whatever's
-      # already in vars (only defaulting to the literal "localhost" if
-      # even that's missing, e.g. a genuinely-empty vars hash in a unit
-      # spec) fixes every such call site at once without needing to
-      # thread host_name: through each of them individually.
+      # Prefer the context's own inventory_hostname over the literal
+      # "localhost" when a caller omits host_name: (several internal
+      # re-render helpers do); defaulting to "localhost" would clobber it
+      # for the lifetime of this instance.
       @host_name = host_name || @vars["inventory_hostname"]?.try(&.as_s?) || "localhost"
 
-      # This constructor builds a fresh @vars from scratch, so the
-      # aliasing concern #18/#20 raise doesn't apply: we own this hash
-      # from the start, no dup ever needed.
+      # This constructor builds a fresh @vars from scratch, so no dup is
+      # ever needed.
       @facts = facts
       @vars_owned = true
       @magic_vars_added = false
     end
 
-    # Lazy: dup @vars the first time we need to mutate it. Preserves
-    # the aliasing-safety contract #18 documents - if anything ever
-    # needs to write to @vars, this runs first and dups before
-    # mutating. Subsequent calls are a no-op.
+    # Lazy: dup @vars before mutating it so a caller's hash is never
+    # modified. Subsequent calls are a no-op.
     private def ensure_owned! : Nil
       return if @vars_owned
       @vars = @vars.dup
       @vars_owned = true
     end
 
-    # Lazy: build the ExpressionEvaluator / JinjaRenderer only after
-    # magic variables have been added to @vars. The dup happens here if
-    # and only if any of these private getters is reached, which is the
-    # case for every templated substitute() call - but explicitly NOT
-    # the case for a substitute() that returns on the no-placeholder
-    # early-exit, which is the win #20 targets.
     # Structured (typed) evaluation of a whole-single-span expression with
     # the strict-undefined probe applied - the native-typed task-arg /
     # set_fact path's strictness seam. evaluate_structured is LENIENT
@@ -6983,17 +6860,6 @@ module Krikri
       openers == 1
     end
 
-    # `output:` marks the FINAL, user-facing rendering of a value - a
-    # module argument, a debug message, anything whose text a human or a
-    # target host actually sees. Only there is a container rendered in
-    # Python's `repr` form (`['a', 'b']`, matching Ansible);
-    # every INTERNAL caller leaves it false and keeps the JSON-compact
-    # form, because this engine renders sub-expressions to text and
-    # `JSON.parse`es them back all over the place (loop sources,
-    # with_fileglob, nested-template re-rendering, the `omit` sentinel
-    # sweep) and Python-repr text is not valid JSON. See
-    # JinjaRenderer#evaluate_value!'s comment for the same trap found
-    # from the other side.
     # Fiber-scoped failing-span record: the inner text of the `{{ }}` span
     # whose expansion raised, kept for the display layer that builds
     # ansible's four-stanza finalization chain for a container param
@@ -7020,6 +6886,17 @@ module Krikri
       @@failing_span[Fiber.current]?
     end
 
+    # `output:` marks the FINAL, user-facing rendering of a value - a
+    # module argument, a debug message, anything whose text a human or a
+    # target host actually sees. Only there is a container rendered in
+    # Python's `repr` form (`['a', 'b']`, matching Ansible);
+    # every INTERNAL caller leaves it false and keeps the JSON-compact
+    # form, because this engine renders sub-expressions to text and
+    # `JSON.parse`es them back all over the place (loop sources,
+    # with_fileglob, nested-template re-rendering, the `omit` sentinel
+    # sweep) and Python-repr text is not valid JSON. See
+    # JinjaRenderer#evaluate_value!'s comment for the same trap found
+    # from the other side.
     def substitute(text : String, strict : Bool = false, output : Bool = false, native : Bool = false) : String
       self.class.reset_failing_span
       # Whole-span structured evaluations are memoized for the duration of
@@ -7078,7 +6955,7 @@ module Krikri
     # `float + str`, round 190). Anything else (filters, literals,
     # strings, containers - containers already arrive as JSON text)
     # falls back to the ordinary evaluator.
-    private def native_scalar(expr : String, evaluator) : String?
+    private def native_scalar(expr : String) : String?
       return nil unless expr.matches?(VariableSubstitutor::ExpressionEvaluator::REGEX_PLAIN_REFERENCE)
       value = begin
         VariableSubstitutor::VariableLookup.new(@vars).resolve(expr)
@@ -7096,7 +6973,7 @@ module Krikri
     # template text - so resolving the span re-renders THAT value, the one
     # real ansible-core is templating at that moment - or nil for anything
     # else: not a leading name, a plain value, a resolved/unsafe value real
-    # never re-renders (see #re_template_from_variable?), or a magic name.
+    # never re-renders (see #re_template_resolved_value), or a magic name.
     # A container counts too: the span's walk re-renders its nested template
     # leaves on the way to the access (issue #1030's `zed['SOA']['data']
     # ['serial']`), and the leaf that actually renders registers itself (see
@@ -7147,7 +7024,7 @@ module Krikri
     private def evaluate_stripped_span_body(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator,
                                             whole_template : Bool = false) : String
       raise_if_strict_undefined(stripped) if strict
-      if native && (nv = native_scalar(stripped, evaluator))
+      if native && (nv = native_scalar(stripped))
         nv
       elsif strict
         self.class.enter_deferred_leaf_scope(stripped)
@@ -7605,17 +7482,13 @@ module Krikri
         return native ? (native_typed_block_tag_value(text, rendered_block, renderer) || rendered_block) : rendered_block
       end
 
-      # SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #20 (narrow sub-scope):
-      # the previous `inner.strip` allocated a new String for every `{{ }}`
-      # span, even when there was no whitespace to strip (e.g. `{{var}}` -
-      # common after the `-` trim-marker handling in #expand_mustache_spans
-      # already removed any leading/trailing "-"). The hand-rolled
-      # ExpressionEvaluator#evaluate internally strips what it needs
-      # (split_ternary/split_ternary_no_else/.looks_like_condition? all call
-      # `.strip` themselves before use), so passing the un-stripped inner
-      # through here is safe. Ansible evaluates `{{ var }}` and
-      # `{{var}}` identically, so this is behavior-preserving by
-      # construction.
+      # The hand-rolled ExpressionEvaluator#evaluate strips what it needs
+      # internally (split_ternary, split_ternary_no_else and
+      # looks_like_condition? all call `.strip` before use), so passing the
+      # un-stripped inner is safe: Ansible evaluates `{{ var }}` and
+      # `{{var}}` identically. The `-` trim-marker handling in
+      # `#expand_mustache_spans` already removed leading/trailing markers.
+      #
       # Ansible re-templates a rendered result that still contains "{{" -
       # this happens whenever a variable's own value is itself a template
       # string, e.g. dev-sec os_hardening's include_tasks loop items whose
@@ -7623,40 +7496,20 @@ module Krikri
       # `{{ mount.mode }}` renders to that literal string on the first
       # pass, and needs a second pass to become the real "0755".
       #
-      # That second pass is PER-SPAN, decided here at each span's own
-      # expansion - never a second whole-text scan of the finished output.
-      # Ansible renders a task argument in a single Jinja2 pass and
-      # never re-scans its rendered OUTPUT; its documented recursion
-      # happens only when a *variable lookup* resolves to a string that
-      # is itself a template (the variable's value gets templated as part
-      # of resolving it). The pre-0.9.1269 loop kept that rule only as a
-      # BOOL gate on the whole text and then re-ran span expansion over
-      # the ENTIRE rendered string - so one qualifying span (a
-      # YAML-defined template var) dragged every other span's already-
-      # final output back through the scanner with no memory of where it
-      # came from: a resolved set_fact/register value whose stored text
-      # looks like a template (`{{ inner_undefined }}`, the 0.9.1267/
-      # 0.9.1268 crash) was re-scanned as another template level the
-      # moment it shared a task arg with a qualifying span, and a quoted
-      # literal's Go-template text (the original round-191 shape) breaks
-      # the same way in that mixed position. Re-expanding only the
-      # qualifying span's own render gives Jinja2's provenance
-      # exactly: recursion re-enters #substitute_impl (bounded by the
-      # shared Rerender depth guard) so a chain `a: "{{ b }}"` / `b:
-      # "{{ c }}"` resolves to full depth; a `{%`/`{#`-bearing value
-      # (githubixx.ansible_role_wireguard's block-tag defaults) reaches
-      # the full Crinja renderer through the same top-level entry it
-      # would have taken as a plain param; and a resolved value's brace
-      # text - the carve-out inside #re_template_from_variable? - never
-      # re-enters at all. Literal-origin leftovers (round 191) stay
-      # verbatim, exactly like Jinja2.
+      # That second pass is PER-SPAN, decided at each span's own expansion,
+      # never a second whole-text scan of the finished output. Ansible
+      # re-scans only when a variable lookup resolves to a string that is
+      # itself a template; re-expanding only that span keeps recursion
+      # bounded by the shared Rerender depth guard and lets a `{%`/`{#`
+      # value reach the full Crinja renderer, while resolved/unsafe values
+      # and literal-origin brace text stay verbatim.
       sole_span = self.class.single_top_level_span?(text)
       result = expand_mustache_spans(text) do |inner|
         stripped = strip_span_if_needed(inner)
         rendered = evaluate_stripped_span(stripped, strict, output, native, evaluator, sole_span)
-        # Three reasons to stop at ONE rendering level and never re-scan
+        # Four reasons to stop at ONE rendering level and never re-scan
         # the span's output as another template level:
-        # - re_template_from_variable? is false: the span did not resolve
+        # - re_template_resolved_value is nil: the span did not resolve
         #   to a value that is itself template text (literal-origin
         #   leftovers stay verbatim, exactly like Jinja2).
         # - the OUTPUT's exact text is registered unsafe (!unsafe-tagged
@@ -7777,7 +7630,7 @@ module Krikri
             # discarded, only a failure matters), and a leaf that bottoms
             # out at an unset name fails the task exactly like the
             # pre-deferral eager scope conversion did. Lenient (strict:
-            # false) spans keep the round-952484 raw-text behavior -
+            # false) spans keep the raw-text behavior -
             # their accepted limitation is pre-existing and untouched
             # here - and side-effecting lookups stay unforced (the probe
             # convention this file follows throughout).
@@ -7794,29 +7647,6 @@ module Krikri
       result
     end
 
-    # strict: helper for the `{% %}` block-tag path - the round-194
-    # openjdk case (andrewrothstein.openjdk on Ubuntu 22.04) had its
-    # vars/main.yml define openjdk_install_subdir as
-    # `{{ openjdk_install_dir }}/{% if openjdk_app == "jre" %}-jre{%
-    # endif %}suffix` and the stat task's `path: "{{ openjdk_install_
-    # subdir }}"` finalize-args render. ansible-core 2.19's
-    # strict Jinja2 environment raises on the `openjdk_app` undefined
-    # in the if-condition and the whole task aborts with rc=2 at
-    # "Finalization of task args for 'ansible.builtin.stat' failed:
-    # 'openjdk_app' is undefined". Crystal's Crinja-based render is
-    # lenient: the `{% if openjdk_app == "jre" %}` block silently
-    # treats `undefined == "jre"` as false, the value renders, the
-    # stat task succeeds, the `when: not result.stat.exists` block
-    # runs, and two more tasks fail with the same `openjdk_app`
-    # undefined (round-194 marathon, role 5).
-    #
-    # raise_if_strict_undefined only fires for the `{{ }}` path - the
-    # `{% %}` path is separate, since substitute_impl routes `{% %}`
-    # straight to Crinja for performance. This scan bridges the gap.
-    # String literals are stripped first so a `== "jre"` RHS isn't
-    # itself flagged; a `for X in Y` loop variable is skipped via
-    # the `loop_var` carve-out; the bare-ref scan uses the same
-    # identifier shape as REGEX_BARE_VAR_REF.
     # Parses the condition expression out of a `{% %}` block-tag body.
     # if/elif is a condition, for has a loop var before `in`, set has a
     # set-target before `=`. else/endif/etc. have nothing to scan - nil.
@@ -7928,7 +7758,7 @@ module Krikri
     # touch the name; it also checks the occurrence AT the match, not the
     # first textual occurrence of the name, and refuses `||` (an or-chain's
     # right operand is a variable, not a filter).
-    private def block_tag_ref_is_filter_call(cond_no_strings : String, ident : String, match_start : Int32) : Bool
+    private def block_tag_ref_is_filter_call(cond_no_strings : String, match_start : Int32) : Bool
       cursor = match_start
       while cursor > 0 && cond_no_strings[cursor - 1].whitespace?
         cursor -= 1
@@ -7937,25 +7767,11 @@ module Krikri
         !(cursor > 1 && cond_no_strings[cursor - 2] == '|')
     end
 
-    # An identifier immediately followed by `| default(...)` is never
-    # fatal regardless of its own definedness - Jinja2's `default`
-    # filter exists specifically to suppress Undefined (`x | default(y)`
-    # never raises even under a strict environment, only a genuinely
-    # missing filter/attribute lookup elsewhere in the chain would).
-    # `d` is the same filter under its alias, so ansible never raises
-    # for `x|d(y)` either - it carves out identically.
-    # This scan previously only recognized the identifier BEING a
-    # filter's own name (`block_tag_ref_is_filter_call`, preceded by
-    # `|`) - not an identifier FOLLOWED by `| default(...)`, which is
-    # the much more common real shape (an operand piped through
-    # default). Found via geerlingguy.mysql's own `{% if 'python3' in
-    # ansible_python_interpreter|default('') %}` (deciding the
-    # `python-mysqldb`/`python3-mysqldb` package name): once
-    # `ansible_python_interpreter` correctly went undefined for a real
-    # remote host (see facts_gatherer.cr's own connection-aware fix),
-    # this scan raised "'ansible_python_interpreter' is undefined"
-    # outright instead of letting `| default('')` do its job, even
-    # though Ansible/Jinja2 never raises here at all.
+    # An identifier immediately followed by `| default(...)` or `| d(...)`
+    # is never fatal regardless of its own definedness - Jinja2's `default`
+    # filter exists to suppress Undefined (`x | default(y)` never raises
+    # even under a strict environment). This is the operand-piped shape;
+    # an identifier BEING the filter name is block_tag_ref_is_filter_call.
     private def block_tag_ref_is_defaulted(cond_no_strings : String, match_end : Int32) : Bool
       rest = cond_no_strings[match_end..].lstrip
       return false unless rest.starts_with?('|')
@@ -8251,6 +8067,14 @@ module Krikri
       nil
     end
 
+    private def strip_outer_parens(text : String) : String
+      trimmed = text.strip
+      while trimmed.starts_with?('(') && trimmed.ends_with?(')')
+        trimmed = trimmed[1..-2].strip
+      end
+      trimmed
+    end
+
     # Which arm of a top-level inline ternary the condition provably
     # selects, read statically off the same `X is defined`-family guards
     # block_tag_defined_guards parses out of block tags: a pure and-
@@ -8263,10 +8087,7 @@ module Krikri
       cond_no_strings = strip_string_literals(cond)
       return nil unless split_top_level(cond_no_strings, " or ").size == 1
       split_top_level(cond_no_strings, " and ").each do |clause|
-        trimmed = clause.strip
-        while trimmed.starts_with?('(') && trimmed.ends_with?(')')
-          trimmed = trimmed[1..-2].strip
-        end
+        trimmed = strip_outer_parens(clause)
         if m = trimmed.match(TERNARY_DEFINED_GUARD)
           # `X is defined` with X absent: the conjunct is false, Jinja's
           # and short-circuits, the condition is false - the truthy arm
@@ -8343,7 +8164,7 @@ module Krikri
       return true if block_tag_ref_is_kwarg_name(expr, match_end)
       return true if block_tag_ref_is_defaulted(expr, match_end)
       return true if block_tag_ref_is_defined_test(expr, match_end)
-      return true if block_tag_ref_is_filter_call(expr, ident, match_start)
+      return true if block_tag_ref_is_filter_call(expr, match_start)
       return true if block_tag_ref_is_unused_default_argument(expr, match_start)
       false
     end
@@ -8431,6 +8252,13 @@ module Krikri
       end
     end
 
+    # Strict scan for undefined variable references in `{% %}` block-tag
+    # conditions, loop iterables and `{% set %}` expressions. The `{{ }}`
+    # path is owned by raise_if_strict_undefined; this bridge keeps the
+    # same identifier shape as REGEX_BARE_VAR_REF, strips string literals
+    # first so a `== "jre"` RHS is not flagged, and skips a `for X in Y`
+    # loop variable via the `loop_var` carve-out. Runs before Crinja so the
+    # lenient renderer never silently treats an undefined as false.
     private def scan_strict_block_tags_for_undefined(text : String) : Nil
       stack = [] of BlockTagFrame
       # Names bound by a {% set %} seen SO FAR in this text. ansible-core
@@ -8442,12 +8270,7 @@ module Krikri
       i = 0
       while i < text.size
         # Scan forward from i to the next `{%` block-tag opener (NOT
-        # `{{`, which is an expression span handled elsewhere). The
-        # previous cursor init broke out of the loop the instant
-        # text[i..i+1] wasn't `{%`, so a text that STARTS with a `{{`
-        # span before its `{%` blocks (openjdk_install_subdir =
-        # "{{ openjdk_install_dir }}/jdk...{% if openjdk_app %}")
-        # never had its later `{% if %}` scanned at all.
+        # `{{`, which is an expression span handled elsewhere).
         open_at = text.index("{%", i)
         break unless open_at
         close = text.index("%}", open_at + 2)
@@ -8593,11 +8416,8 @@ module Krikri
       return guards if split_top_level(cond, " or ").size > 1
 
       split_top_level(cond, " and ").each do |clause|
-        trimmed = clause.strip
-        while trimmed.starts_with?('(') && trimmed.ends_with?(')')
-          trimmed = trimmed[1..-2].strip
-        end
-        m = trimmed.match(/\A([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(?:-?\d+|'[^']*'|"[^"]*")\])*)\s+is\s+(?:not\s+undefined|defined)\z/)
+        trimmed = strip_outer_parens(clause)
+        m = trimmed.match(TERNARY_DEFINED_GUARD)
         next unless m
         guards << block_tag_ref_root(m[1])
       end
@@ -8797,24 +8617,12 @@ module Krikri
         # this branch and the lookup would fail and the whole list
         # literal would be misreported as undefined).
         #
-        # Tried VariableLookup.resolve here first, but it has its own
-        # limit on nested-dynamic-key lookups (the
-        # `_docker_pip_packages[ansible_facts['os_family']]` shape
-        # robertdebock.docker uses, where the bracket contains another
-        # full chained-subscript, returns nil even when the whole
-        # chain resolves correctly) - false negative would mark
-        # docker's working `docker_pip_packages: "{{ ... }}"` as
-        # undefined and silently drop the install task. Tried wrapping
-        # the inner in a `{{ }}` and re-calling substitute_impl, but
-        # the substitute_impl -> raise_if_strict_undefined recursion
-        # is unbounded (a strict probe of the inner triggers the same
-        # probe on the inner-of-the-inner, ad infinitum). The
-        # actually-correct detection of "this whole expression
-        # ultimately resolves to nothing" is the same one
-        # ExpressionEvaluator already does in its lenient path: run the
-        # expression and see whether the rendered output is the literal
-        # text "undefined" (the sentinel for an undefined bare ref in
-        # the inner-most lookup). For pkg-upgrade's
+        # VariableLookup.resolve cannot answer this shape (its nested-
+        # dynamic-key limit returns nil for `_docker_pip_packages[
+        # ansible_facts['os_family']]`), and re-calling substitute_impl on
+        # the inner would recurse unboundedly through strict probes. Use
+        # ExpressionEvaluator's lenient path instead and check whether the
+        # result is the undefined sentinel. For pkg-upgrade's
         # `pkg_upgrade_update_cmds[ansible_distribution_major_version]
         # ["update"]` on Rocky 9, ansible_distribution_major_version
         # resolves to "9", the dict lookup misses, and the inner-most
@@ -8943,8 +8751,8 @@ module Krikri
           Krikri.strict_undefined_message(inner, @vars)
         )
       end
-      # Resolved-value carve-out (same 0.9.1267 gap as the re-pass gate
-      # in #re_template_from_variable?): for a name published as
+      # Resolved-value carve-out (same gap as the re-pass gate
+      # in #re_template_resolved_value): for a name published as
       # execution-resolved, the stored text is verbatim content, not a
       # template level - probing it for an innermost undefined name
       # ("strictness following the chain") is exactly the re-scan
@@ -9007,7 +8815,7 @@ module Krikri
 
     private def structured_scalar?(value : JSON::Any) : Bool
       case value.raw
-      when String, Int64, Int32, Float64, Bool, Nil
+      when String, Int64, Float64, Bool, Nil
         true
       else
         false
@@ -9091,39 +8899,21 @@ module Krikri
       substitute_impl(raw, true)
     end
 
-    # Finds each `{{ ... }}` span in *text* and replaces it with the
-    # block's return value, tracking brace depth (and quotes) inside the
-    # expression so a literal `{}`/`{a: 1}` dict argument - e.g.
-    # `default({})`, `combine({})` - doesn't get mistaken for the span's
-    # own closing `}}`. The previous implementation used
-    # `/\{\{([^}]+)\}\}/`, whose `[^}]+` cannot match *any* `}` character
-    # at all, so an expression containing an inner `}` (from a dict
-    # literal) could never find a valid close and was left completely
-    # unrendered.
-    # Round 191 (gantsign.helm) - does THIS mustache span (already
-    # stripped of its `{{ }}`) resolve, via a variable lookup, to a raw
-    # value that is itself a template (contains `{{`/`{%`/`{#`)? Only
-    # such spans make Ansible's recursive re-templating apply to a
-    # task argument's rendered output; brace text produced by an
-    # evaluated LITERAL (a quoted string in the task itself, e.g. helm's
-    # Go-template arg) stays verbatim. Narrow on purpose: bare/dotted/
-    # bracketed refs (`{{ x }}`, `{{ a.b[0] }}`) and simple `x | filter`
-    # chains whose head is such a ref - the shapes every variable-origin
-    # recursion bug so far (os_hardening include_tasks, wireguard
-    # block-tag defaults) has taken.
-    # Called per span DURING the first pass (see the expansion block in
-    # #substitute_impl_guarded), not as a whole-text gate afterwards - a
-    # whole-text answer can only ever be all-or-nothing, and the
-    # all-pass re-scan it drove is exactly what re-opened the
-    # 0.9.1267 resolved-value crash for mixed strings (0.9.1268
-    # residual).
+    SPAN_HEAD_REFERENCE_SHAPE = /\A[A-Za-z_][A-Za-z0-9_.\[\]"']*\z/
+
+    # The filter-chain head of a span's expression when it has the plain
+    # variable-reference shape, or nil.
+    private def span_head_reference(span : String) : String?
+      expr = span.strip
+      expr = expr.split("|").first.strip if expr.includes?("|")
+      expr if expr.matches?(SPAN_HEAD_REFERENCE_SHAPE)
+    end
+
     # Whether the span's resolved value's own raw text (any string leaf,
     # containers included) references an execution-resolved (unsafe) root
     # identifier - see the span-gate comment in #substitute_impl_guarded.
     private def resolved_span_references_unsafe?(span : String) : Bool
-      expr = span.strip
-      expr = expr.split("|").first.strip if expr.includes?("|")
-      return false unless expr.matches?(/\A[A-Za-z_][A-Za-z0-9_.\[\]"']*\z/)
+      expr = span_head_reference(span) || return false
       resolved = VariableSubstitutor::VariableLookup.new(@vars).resolve(expr) || return false
       return true if resolved_value_has_unsafe_leaf?(resolved)
       referenced = Set(String).new
@@ -9162,17 +8952,16 @@ module Krikri
       end
     end
 
-    private def re_template_from_variable?(span : String) : Bool
-      !re_template_resolved_value(span).nil?
-    end
-
-    # The resolved raw value behind a re-templating span, or nil when the
-    # span shape/resolve rules in #re_template_from_variable? don't apply.
+    # Whether THIS mustache span (already stripped of its `{{ }}`) resolves,
+    # via a variable lookup, to a raw value that is itself a template
+    # (contains `{{`/`{%`/`{#`). Narrow on purpose: only bare/dotted/bracketed
+    # refs and simple `x | filter` chains whose head is such a ref; literal
+    # brace text stays verbatim. Called per span, never as a whole-text gate.
+    # Returns the resolved raw value, or nil when the span shape/resolve
+    # rules do not apply.
     private def re_template_resolved_value(span : String) : JSON::Any?
-      expr = span.strip
-      expr = expr.split("|").first.strip if expr.includes?("|")
-      return nil unless expr.matches?(/\A[A-Za-z_][A-Za-z0-9_.\[\]"']*\z/)
-      # Resolved-value carve-out (0.9.1267 gap): a name published by
+      expr = span_head_reference(span) || return nil
+      # Resolved-value carve-out: a name published by
       # build_vars_context as execution-resolved (register:/set_fact:)
       # never counts as "raw value is itself a template" no matter
       # what its stored text looks like - ansible-core tags
@@ -9201,9 +8990,10 @@ module Krikri
       nil
     end
 
-    # #contains_template? with values already inert under *expr*'s binding
-    # (final rendered output, !unsafe/execution data) skipped: a container
-    # holding only such leaves has no template level left to recurse into.
+    # Whether the value still carries template text, skipping string leaves
+    # already inert under *expr*'s binding (final rendered output,
+    # !unsafe/execution data): a container holding only such leaves has no
+    # template level left to recurse into.
     private def contains_rerenderable_template?(value : JSON::Any::Type, expr : String, depth : Int32 = 0) : Bool
       return false if depth > 5
       case v = value
@@ -9214,22 +9004,6 @@ module Krikri
         v.any? { |item| contains_rerenderable_template?(item.raw, expr, depth + 1) }
       when Hash(String, JSON::Any)
         v.each_value.any? { |item| contains_rerenderable_template?(item.raw, expr, depth + 1) }
-      else
-        false
-      end
-    end
-
-    # Recursively scans a resolved raw value (JSON::Any::Type) for any
-    # string that is itself a template (bounded depth).
-    private def contains_template?(value : JSON::Any::Type, depth : Int32 = 0) : Bool
-      return false if depth > 5
-      case v = value
-      when String
-        v.includes?("{{") || v.includes?("{%") || v.includes?("{#")
-      when Array(JSON::Any)
-        v.any? { |item| contains_template?(item.raw, depth + 1) }
-      when Hash(String, JSON::Any)
-        v.each_value.any? { |item| contains_template?(item.raw, depth + 1) }
       else
         false
       end
@@ -9280,6 +9054,11 @@ module Krikri
       j
     end
 
+    # Finds each `{{ ... }}` span in *text* and replaces it with the
+    # block's return value, tracking brace depth (and quotes) inside the
+    # expression so a literal `{}`/`{a: 1}` dict argument (e.g.
+    # `default({})`, `combine({})`) is not mistaken for the span's own
+    # closing `}}`.
     private def expand_mustache_spans(text : String, & : String -> String) : String
       result = String::Builder.new
       i = 0
@@ -9389,10 +9168,7 @@ module Krikri
       j = start
       n = text.size
       while j < n
-        if state.closes_at?(text, j)
-          j += 2
-          next
-        end
+        state.closes_at?(text, j)
         if text[j] == '}' && state.quote.nil? && state.depth == 0
           return TemplateSyntaxErrorText.wrap("unexpected '}'")
         end
@@ -9404,15 +9180,10 @@ module Krikri
     # Per-character scan state for #find_mustache_close - split out so the
     # scanning loop itself stays a single branch, and the "is this `}` the
     # real close, an inner literal `}`, or the start of a nested `{...}`"
-    # decision lives in one place.
-    #
-    # SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #20 (narrow sub-scope):
-    # a `struct` (not `class`) so it lives on the stack in
-    # #find_mustache_close's caller frame instead of being a per-call heap
-    # allocation. The mutating methods (`closes_at?`, `brace_closes?`) work
-    # correctly because #find_mustache_close holds `state` as a local
-    # variable (not a temporary), which is exactly the case Crystal's
-    # struct-method-mutates-caller semantics applies to.
+    # decision lives in one place. A `struct` (not `class`) keeps it on the
+    # stack in #find_mustache_close's caller frame instead of allocating per
+    # call. The mutating methods work because #find_mustache_close holds
+    # `state` as a local variable (not a temporary).
     private struct MustacheScanState
       property depth = 0
       property quote : Char? = nil
@@ -9478,16 +9249,6 @@ module Krikri
       end
     end
 
-    def substitute_hash(hash : Hash(String, String)) : Hash(String, String)
-      result = Hash(String, String).new
-      hash.each { |k, v| result[substitute(k)] = substitute(v) }
-      result
-    end
-
-    def substitute_array(array : Array(String)) : Array(String)
-      array.map { |item| substitute(item) }
-    end
-
     def set_variable(name : String, value : String | JSON::Any) : Nil
       ensure_owned!
       @vars[name] = value.is_a?(JSON::Any) ? value : JSON::Any.new(value)
@@ -9498,14 +9259,6 @@ module Krikri
       # so this must stay in step with JinjaRenderer's @template_vars.
       @evaluator = nil
       @renderer = nil
-    end
-
-    def vars : Hash(String, JSON::Any)
-      @vars
-    end
-
-    def has_variable?(name : String) : Bool
-      @vars.has_key?(name)
     end
   end
 end
