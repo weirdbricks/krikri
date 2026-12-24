@@ -11,6 +11,7 @@ require "../src/krikri/plugin_helpers/fetch_url_failure"
 require "../src/krikri/plugin_helpers/python_lib_gate"
 require "../src/krikri/plugin_helpers/url_preflight"
 require "../src/krikri/plugin_helpers/url_mask"
+require "../src/krikri/plugin_helpers/archive_paths"
 
 module Krikri
   # get_url plugin (ansible.builtin.get_url) - downloads a URL to a file.
@@ -93,13 +94,9 @@ module Krikri
       # completes when dest: is a directory (get_url.py's dest_is_dir
       # block): first the final response's Content-Disposition filename,
       # else the basename of the FINAL post-redirect URL - the original
-      # URL's path is never used. Deriving it up front from the original
-      # URL misnamed every download behind a redirecting endpoint (round
-      # 979121, mrlesmithjr.guacamole: its apache.org/dyn/closer.cgi?...
-      # URL has path /dyn/closer.cgi, so the download landed at
-      # <dir>/closer.cgi and the next task's unarchive failed with
-      # "Source ... failed to transfer" while Ansible had the file
-      # under the redirect target's own name).
+      # URL's path is never used (round 979121, mrlesmithjr.guacamole:
+      # a redirecting apache.org/dyn/closer.cgi?... URL would otherwise
+      # land at <dir>/closer.cgi).
       dest_is_dir = File.directory?(dest)
 
       checksum = resolved_checksum(url, request_url, dest_param)
@@ -121,6 +118,9 @@ module Krikri
           return skip_result
         end
         if checksum
+          # A given checksum did not match (check_existing_dest left nil):
+          # force a full re-download instead of a conditional GET, since
+          # dest's mtime may be newer than the remote copy.
           force = true
         else
           # Seconds precision, like Ansible's
@@ -131,10 +131,6 @@ module Krikri
           # download + SHA1 compare below.
           last_mod_time = Time.unix(File.info(dest).modification_time.to_unix)
         end
-        # Checksum given but doesn't match (or no checksum at all - see
-        # check_existing_dest): fall through and re-download, regardless
-        # of force - the checksum is its own freshness check, matching
-        # Ansible's get_url behavior.
       end
 
       # Real get_url only reaches its request (get_url.py's url_get ->
@@ -174,7 +170,7 @@ module Krikri
       end
 
       if bad = invalid_header_name(user_headers)
-        return PluginResult.new(changed: false, failed: true, msg: "Invalid header name #{python_bytes_repr(python_title(bad))}", url: url, status: -1)
+        return PluginResult.new(changed: false, failed: true, msg: "Invalid header name #{header_bytes_repr(python_title(bad))}", url: url, status: -1)
       end
 
       # tmp_dest is validated up front (real get_url's url_get does it
@@ -193,20 +189,13 @@ module Krikri
 
     # Parses the checksum: param (if any) into its {algorithm, hash}
     # tuple, or a failed PluginResult on resolution failure. An empty
-    # checksum: string is Ansible's own signal for "no checksum
-    # given" (its get_url module explicitly treats a falsy checksum the
-    # same as an absent one), NOT a value to actually verify against -
-    # found via juju4.openobserve's own `checksum: "{{ openobserve_hash |
-    # default(omit) }}"` where openobserve_hash DEFAULTS to "" (a real,
-    # DEFINED empty string, not undefined) for this OS/arch combination,
-    # so default(omit) never fires for either engine - both receive
-    # checksum: "" identically. Without this, krikri tried to verify the
-    # real download against an empty expected hash and failed every
-    # single time ("checksum mismatch: expected , got <real hash>")
-    # where Ansible correctly skips verification.
+    # checksum: string is Ansible's own signal for "no checksum given"
+    # (get_url.py tests `if checksum:`), NOT a value to verify against.
+    # A whitespace-only value is truthy there and reaches the format
+    # check instead (juju4.openobserve's default(omit) renders "").
     private def resolved_checksum(url : String, request_url : String, dest : String) : {String, String}? | PluginResult
       checksum_param = @params["checksum"]?
-      return nil if checksum_param.nil? || checksum_param.strip.empty?
+      return nil if checksum_param.nil? || checksum_param.empty?
 
       # get_url.py: `algorithm, checksum = checksum.split(':', 1)` -> ValueError
       # -> fail_json(msg=..., **result) with the module's initial result dict
@@ -214,7 +203,7 @@ module Krikri
         return PluginResult.new(changed: false, failed: true,
           msg: "The checksum parameter has to be in format <algorithm>:<checksum>",
           checksum_dest: nil, checksum_src: nil,
-          dest: expand_tilde(@params["dest"]? || ""), elapsed: 0, url: url)
+          dest: dest, elapsed: 0, url: url)
       end
 
       begin
@@ -231,36 +220,21 @@ module Krikri
     # download".
     #
     # With NO checksum given there is never a requestless skip here:
-    # ansible-core's get_url always performs the HTTP request when dest
-    # exists (a conditional GET keyed on dest's mtime - #execute sets
-    # last_mod_time for it, and a 304 answer short-circuits in
+    # Ansible always performs the HTTP request when dest exists (a
+    # conditional GET keyed on dest's mtime, see #execute and
     # not_modified_result), then decides changed by comparing the freshly
     # fetched content's SHA1 against the existing dest file's SHA1 - even
-    # with no checksum: param at all. Found as round952314's buluma.fish
-    # divergence: its "Add fish repository key" get_url task (no
-    # checksum:, no force:, fetching the live keyserver.ubuntu.com
-    # lookup) always short-circuited to ok on a warm rerun purely because
-    # the dest file existed, without making any request, where
-    # Ansible re-requested and - since a dynamic endpoint's response can
-    # differ run to run - sometimes reported changed: true. Falling
-    # through to download_to_dest's fetch + SHA1 compare reproduces the
-    # same changed flag (and the conditional GET now reproduces Ansible's
-    # 304 short-circuit too).
+    # with no checksum: param (round952314's buluma.fish).
     #
-    # File-common attribute reconciliation on the checksum-match skip
-    # path mirrors Ansible's get_url exactly (live-read against
-    # ansible-core 2.19.4's module source): set_fs_attributes_if_different
-    # runs even when the download is skipped, and a stale attribute flips
-    # the result to changed: true with msg "file already exists but file
-    # attributes changed".
+    # File-common attributes still reconcile on the checksum-match skip
+    # path: set_fs_attributes_if_different runs even when the download is
+    # skipped, and a stale attribute flips the result to changed: true
+    # with msg "file already exists but file attributes changed".
     #
     # Both exit_json calls here spread get_url.py's module-level result
-    # dict (**result), so the skip result carries its elapsed (still the
-    # initial 0 - the download never ran) and the masked url as well as
-    # the stat block (issue #2440: a register:ed skip result whose
-    # changed_when: reads another key prints the whole dict, and ansible
-    # printed "elapsed": 0, "url": ... where krikri stopped at the stat
-    # block).
+    # dict (**result), so the skip result carries elapsed (still the
+    # initial 0) and the masked url as well as the stat block (issue
+    # #2440).
     private def check_existing_dest(dest : String, checksum : {String, String}?, url : String) : PluginResult?
       return nil unless checksum
 
@@ -371,16 +345,16 @@ module Krikri
       started = Time.utc
       info = begin
         download(request_url, tmp_path, force, last_mod_time, check_mode)
-      rescue ex : PluginHelpers::HTTPDownload::FetchError
-        File.delete(tmp_path) if File.exists?(tmp_path)
-        return not_modified_result(ex.info_msg, url, dest_param, elapsed_since(started)) if ex.status_code == 304
-        return fetch_failure_result(ex, url, dest_param, elapsed_since(started))
       rescue ex
         File.delete(tmp_path) if File.exists?(tmp_path)
+        if ex.is_a?(PluginHelpers::HTTPDownload::FetchError)
+          if ex.status_code == 304
+            return not_modified_result(ex.info_msg, url, dest_param, elapsed_since(started))
+          end
+        end
         return fetch_failure_result(ex, url, dest_param, elapsed_since(started))
       end
       elapsed = elapsed_since(started)
-      info = info.as(PluginHelpers::HTTPDownload::Result)
 
       # Directory dest: the real filename comes from the FINAL response -
       # Content-Disposition first, else the final (post-redirect) URL's
@@ -408,41 +382,28 @@ module Krikri
         return mismatch
       end
 
-      # Real bug found benchmarking geerlingguy.jenkins: its own "Add
-      # Jenkins apt repository key." task uses `force: true` -
-      # Ansible's own get_url module treats force: true as "always
-      # re-download, bypassing freshness checks" (Last-Modified/ETag),
-      # NOT "always report changed": it still compares the freshly
-      # downloaded content against whatever's already at dest: before
-      # deciding changed, so a `force: true` task whose URL's content
-      # hasn't actually changed still converges to changed: false on a
-      # rerun. Unconditionally reporting changed: true here meant EVERY
-      # force: true get_url task (a common idiom for "always fetch the
-      # latest, but converge if identical" URLs like signing keys)
-      # reported changed forever, with no way to ever settle.
-      # SHA1 is real get_url's own digest for exactly this comparison
-      # (checksum_src = module.sha1(tmpsrc) vs checksum_dest =
-      # module.sha1(dest)), regardless of force: or any checksum: param.
-      unchanged = File.exists?(dest) && native_checksum(dest, "sha1") == native_checksum(tmp_path, "sha1")
+      # Real get_url's force: true means "always re-download, bypassing
+      # freshness checks" (Last-Modified/ETag), NOT "always report
+      # changed": it still compares the freshly downloaded content
+      # against whatever is already at dest: before deciding changed, so
+      # a force: true task whose URL's content hasn't changed converges
+      # to changed: false (geerlingguy.jenkins). SHA1 is real get_url's
+      # own digest for that comparison (checksum_src = module.sha1(tmpsrc)
+      # vs checksum_dest = module.sha1(dest)), regardless of force: or
+      # any checksum: param.
+      tmp_sha1 = native_checksum(tmp_path, "sha1")
+      dest_sha1 = File.exists?(dest) ? native_checksum(dest, "sha1") : nil
+      unchanged = !dest_sha1.nil? && dest_sha1 == tmp_sha1
 
       # Real get_url's SINGLE exit for a 200 response covers both content
-      # outcomes (get_url.py's tail): checksum_dest is sha1(dest) when the
-      # content matched (changed: false) and unset when the fresh download
-      # replaced it (changed: true); msg and status_code are the same on
-      # both paths - msg = fetch_url's info['msg'], which real builds as "OK (%s bytes)" % the final response's
-      # Content-Length header ("unknown" when the server sent none), and
-      # status_code = info['status'] = 200. Live-verified against
-      # ansible-core 2.19.11: both a fresh download and a force: true
-      # re-download of identical content report
-      # msg="OK (1670 bytes)", status_code=200 (the latter with
-      # changed: false and checksum_dest set), NOT krikri's old
-      # "file already exists and content matches".
-      # checksum_dest is sha1 of the PRE-MOVE dest when one existed (real
-      # computes it right after the destination checks, before the
-      # compare-and-move - so a content-changing re-download reports the
-      # OLD content's sha1, live-verified 2.19.11), and unset when dest
-      # did not exist.
-      checksum_dest = File.exists?(dest) ? native_checksum(dest, "sha1") : nil
+      # outcomes (get_url.py's tail): checksum_src is sha1 of the staged
+      # download, checksum_dest is sha1 of the PRE-MOVE dest when one
+      # existed (so a content-changing re-download reports the OLD
+      # content's sha1) and unset when dest did not exist; msg and
+      # status_code are the same on both paths - msg = fetch_url's
+      # info['msg'], "OK (%s bytes)" % the final response's Content-Length
+      # header ("unknown" when absent), and status_code = 200.
+      checksum_dest = dest_sha1
       changed = !unchanged
       backup_file = nil
       if unchanged
@@ -465,7 +426,7 @@ module Krikri
       status_code = info.final_url.starts_with?("file:") ? nil : 200
       result = PluginResult.new(changed: changed, failed: false,
         msg: "OK (#{info.headers["Content-Length"]? || "unknown"} bytes)",
-        checksum_dest: checksum_dest, checksum_src: native_checksum(dest, "sha1"),
+        checksum_dest: checksum_dest, checksum_src: tmp_sha1,
         dest: dest, elapsed: elapsed, url: url, src: tmp_path,
         md5sum: native_checksum(dest, "md5"), status_code: status_code,
         key_order: SUCCESS_KEY_ORDER)
@@ -659,11 +620,12 @@ module Krikri
       begin
         actual = native_checksum(tmp_path, algorithm)
       rescue ex : UnknownHashAlgorithmError
-        # basic.py's digest_from_file fail_jsons bare here too (the
-        # staged copy is removed by the crash handler's tmpdir
-        # cleanup, never by this branch), and a shake_* name dies as
-        # an uncaught TypeError at .hexdigest() - the module-crash
-        # brief, distinguished by the message native_checksum raises.
+        # basic.py's digest_from_file fail_jsons bare here too, so this
+        # failure carries no dest/url/elapsed (the same shape as
+        # check_existing_dest's); remove the staged copy so the staging
+        # dir can be cleaned up. A shake_* name dies as an uncaught
+        # TypeError at .hexdigest() - the module-crash brief,
+        # distinguished by the message native_checksum raises.
         File.delete(tmp_path) if File.exists?(tmp_path)
         if ex.message == SHAKE_HEXDIGEST_ERROR
           return PluginResult.module_crash(SHAKE_HEXDIGEST_ERROR)
@@ -700,12 +662,11 @@ module Krikri
 
     # The final atomic move of the staged download onto dest:.
     #
-    # unsafe_writes: true is Ansible's escape hatch for targets
-    # where the atomic move itself fails (EPERM/EXDEV on docker-mounted
-    # single files etc.): fall back to writing dest directly, in place,
-    # non-atomically - the same fallback shape copy.cr/lineinfile.cr
-    # use. Without the flag the exception propagates (task fails), as
-    # before this pass.
+    # unsafe_writes: true is Ansible's escape hatch for targets where the
+    # atomic move itself fails (EPERM/EXDEV on docker-mounted single files
+    # etc.): fall back to writing dest directly, in place, non-atomically -
+    # the same fallback shape copy.cr/lineinfile.cr use. Without the flag
+    # the exception propagates (task fails).
     #
     # No parent directory is created here: Ansible never makes one
     # either (get_url.py fails with "Destination <dir> does not exist"
@@ -758,34 +719,22 @@ module Krikri
     # tempfile.mkstemp(dir=tmp_dest); tmp_dest validity was already
     # checked in #execute).
     #
-    # Ansible stages in module.tmpdir, which its executor hands the
-    # module as _ansible_tmpdir: the per-task ansible-tmp-<epoch>-<pid>-
-    # <rand> dir under ~/.ansible/tmp - and reports that staged path back
-    # as the result's `src`, never dest-adjacent (live-verified: for a
-    # dest: /tmp download ansible-core's src reads
-    # /root/.ansible/tmp/ansible-tmp-.../tmpxd0r4kbj, issue #525).
-    # Stage in the same shape (unarchive.cr's resolve_src and copy.cr's
-    # staged_src_echo mirror it too). The final move may then cross
-    # devices, which #move_into_place's EXDEV fallback (Ansible's own
-    # atomic_move behavior) covers; the older dest-adjacent staging here
-    # existed to keep the rename unconditionally atomic before that
-    # fallback landed (issue #475).
+    # Ansible stages in module.tmpdir (the per-task ansible-tmp-<epoch>-
+    # <pid>-<rand> dir under ~/.ansible/tmp) and reports that staged path
+    # back as the result's `src`, never dest-adjacent (issue #525). Under
+    # an unprivileged become_user real rebuilds its tmp dir from
+    # remote_tmp and falls back to the system temp dir when that home is
+    # uncreatable; krikri stages under remote_tmp whenever that resolves
+    # and makes the same system-temp fallback when it does not (issue
+    # #1353). The final move may cross devices, which #move_into_place's
+    # EXDEV fallback covers (issue #475).
     #
-    # Under an unprivileged become_user real deliberately sends
-    # _ansible_tmpdir=None, so the module rebuilds its tmp dir from
-    # remote_tmp as that user; when that home is uncreatable (loki's
-    # createhome: no) basic.py warns and stages in the system temp dir
-    # instead. krikri has no executor-level tmp dir to hand down, so it
-    # stages under remote_tmp whenever that resolves and makes the same
-    # system-temp fallback when it does not (issue #1353).
-    #
-    # An explicit tmp_dest: is always honoured (its own validity checks
-    # ran in #execute, and a task that names an unwritable one must fail
-    # on it rather than quietly stage somewhere else). Staging away from
-    # dest also keeps the unwritable-destination behavior: the download
-    # succeeds and the task fails with destination_failure_result's
-    # message, instead of dying with a permission error on the staging
-    # file.
+    # An explicit tmp_dest: is always honoured (its validity checks ran
+    # in #execute, and an unwritable one must fail on it rather than
+    # quietly stage somewhere else). Staging away from dest also keeps
+    # the unwritable-destination behavior: the download succeeds and the
+    # task fails with destination_failure_result's message instead of
+    # dying with a permission error on the staging file.
     private def staging_path : String
       if tmp_dest = @params["tmp_dest"]?
         return mkstemp_path(tmp_dest)
@@ -833,8 +782,9 @@ module Krikri
     # plugin-local (krikri has no executor-level cleanup of it), so drop
     # it as soon as the staged file is gone - rmdir only succeeds on an
     # empty dir, so the best-effort delete can never remove anything
-    # else.
+    # else. An explicit tmp_dest: is user-owned and never removed here.
     private def cleanup_staging_dir(tmp_path : String) : Nil
+      return if @params["tmp_dest"]?
       tmpdir = File.dirname(tmp_path)
       basename = File.basename(tmpdir)
       return unless basename.starts_with?("ansible-tmp-") || basename.starts_with?("ansible-moduletmp-")
@@ -904,16 +854,10 @@ module Krikri
       # re.sub(r'\W+', '', checksum).lower()` strips EVERY non-word
       # character (anything outside [a-zA-Z0-9_]) out of the expected
       # value, then `int(checksum, 16)` rejects whatever is left that is
-      # not a hexdigest ("The checksum format is invalid"). The strip is
-      # what makes a checksum templated from Ansible's own regex_search
-      # backref work at all: regex_search(pattern, '\1') returns a
-      # ONE-ELEMENT LIST, and embedding that list in a larger string
-      # renders Python's list repr, so SweBarre.opkssh's "Download
-      # opkssh" task reaches the module with checksum
-      # "sha256:['<hash>']" and real get_url succeeds by stripping the
-      # brackets and quotes back out (issue #858: krikri compared the
-      # download against the repr verbatim and failed every run). The
-      # same stripped value is what the mismatch message reports.
+      # not a hexdigest ("The checksum format is invalid"). The strip
+      # makes a regex_search backref render such as "sha256:['<hash>']"
+      # still verify (issue #858, SweBarre.opkssh); the same stripped
+      # value is what the mismatch message reports.
       value = value.gsub(/\W/, "").downcase
       unless value.matches?(/\A[0-9a-f]+\z/)
         result = PluginResult.new(changed: false, failed: true,
@@ -944,18 +888,12 @@ module Krikri
         target_basename = File.basename(URI.parse(target_url).path)
         lines = File.read_lines(tmp_path).map(&.strip).reject(&.empty?)
 
-        # A checksum-url file holding exactly ONE line that is itself
-        # just a bare hex hash (no filename at all) - Ansible's own
-        # get_url module accepts this shape directly, most commonly seen
-        # on Kubernetes release artifacts (dl.k8s.io publishes one
-        # "<binary>.sha512" file per binary containing nothing but the
-        # hash). Found benchmarking githubixx.kubectl's own "Download
-        # kubectl binary" task: the sha*sums-style "<hash> <filename>"
-        # parsing below only ever matched a MULTI-file listing, so a
-        # single-line hash-only file never matched (no filename token to
-        # compare against target_basename at all) and always raised "no
-        # checksum entry found", even though the hash itself was right
-        # there on its own.
+        # A checksum-url file holding exactly ONE line that is just a
+        # bare hex hash (no filename) - Ansible accepts this shape
+        # directly, commonly seen on Kubernetes artifacts (a dl.k8s.io
+        # "<binary>.sha512" file holds nothing but the hash). The
+        # sha*sums parsing below only matches "<hash> <filename>" lines,
+        # so this is a separate case (githubixx.kubectl).
         if lines.size == 1 && lines[0].matches?(/\A[0-9a-fA-F]+\z/)
           return lines[0].downcase
         end
@@ -984,9 +922,9 @@ module Krikri
       # (USER/PASS, PASV, RETR) - Crystal's HTTP::Client rejects any
       # non-http(s) scheme, so without this branch a real ansible task
       # that fetches from an FTP server fails here with "Unsupported
-      # scheme: ftp". Everything below mirrors the file:// branch: stage
-      # the bytes through the same tmp_path so checksum verification,
-      # changed-comparison and the atomic move stay shared.
+      # scheme: ftp". Everything below mirrors HTTPDownload's local-file
+      # branch: stage the bytes through the same tmp_path so checksum
+      # verification, changed-comparison and the atomic move stay shared.
       if ftp = ftp_url_parts(url)
         # ftplib refuses timeout=0 outright ("Non-blocking socket
         # (timeout=0) is not supported" - urls.py's ValueError branch,
@@ -1024,7 +962,6 @@ module Krikri
     private def ftp_url_parts(url : String) : FtpTarget?
       return nil unless url.starts_with?("ftp:")
       uri = URI.parse(url)
-      return nil unless uri.scheme == "ftp"
       # An empty host is kept as "" here; ftp_download answers it with
       # ftp_open's own "ftp error: no host given" before resolving.
       FtpTarget.new(
@@ -1066,9 +1003,9 @@ module Krikri
       end
       control.try(&.close)
 
-      # Same Content-Length contract as the file:// branch above: the
-      # success msg is built from that header ("OK (<n> bytes)"), and a
-      # FTP transfer has no HTTP response to take it from.
+      # Same Content-Length contract as HTTPDownload's local-file branch:
+      # the success msg is built from that header ("OK (<n> bytes)"), and
+      # an FTP transfer has no HTTP response to take it from.
       file_headers = HTTP::Headers.new
       file_headers["Content-Length"] = File.size(tmp_path).to_s
       PluginHelpers::HTTPDownload::Result.new(final_url: url, headers: file_headers)
@@ -1113,14 +1050,13 @@ module Krikri
         code, text = ftp_reply(control)
         if code >= 400
           # The 550/425 arrives on the control channel before any data is
-          # copied; the data socket has not been read yet, so closing it
-          # here mirrors ftplib's error path.
-          data.close
+          # copied; the ensure below closes the unread data socket, mirroring
+          # ftplib's error path.
           ftp_reply_error(code, text)
         end
         # Stage through a fresh 0666 open so the staged file carries the
-        # HTTP path's perms (0666 & ~umask), like the file:// branch does
-        # rather than inheriting anything server-related.
+        # HTTP path's perms (0666 & ~umask), like HTTPDownload's local-file
+        # branch does rather than inheriting anything server-related.
         File.open(tmp_path, "w", 0o666) { |staged| IO.copy(data, staged) }
       ensure
         data.close
@@ -1331,8 +1267,7 @@ module Krikri
     # target's own env, and both spellings of each name count. An empty value
     # means "no proxy for that scheme" in the helper, exactly like urllib
     # treats an empty var.
-    private def proxy_setting(name : String) : String?
-      overlay = env_overlay
+    private def proxy_setting(name : String, overlay : Hash(String, String)) : String?
       overlay[name]? || overlay[name.upcase]? || ENV[name]? || ENV[name.upcase]?
     end
 
@@ -1341,7 +1276,8 @@ module Krikri
     # stay unset no matter what the environment says.
     private def proxy_settings : {String?, String?, String?}
       return {nil, nil, nil} unless true?(@params["use_proxy"]?, default: true)
-      {proxy_setting("http_proxy"), proxy_setting("https_proxy"), proxy_setting("no_proxy")}
+      overlay = env_overlay
+      {proxy_setting("http_proxy", overlay), proxy_setting("https_proxy", overlay), proxy_setting("no_proxy", overlay)}
     end
 
     # Real get_url runs under the target's own Python, and urllib only
@@ -1404,19 +1340,22 @@ module Krikri
     # must parse as a dict (JSON first, then Python's literal_eval), a string
     # containing "=" is parsed as comma/space-separated key=value fields, and
     # anything else fails validation with "argument 'headers' is of type str
-    # and we were unable to convert to dict: ...". That conversion is what
-    # makes the classic Oracle cookie trick
+    # and we were unable to convert to dict: ...". That conversion makes the
+    # classic Oracle cookie trick
     # `headers: Cookie:oraclelicense=accept-securebackup-cookie`
     # (KAMI911.java_oracle_jdk11) land as the single key "Cookie:oraclelicense"
     # (split on the first "="), which urllib then rejects with "Invalid header
-    # name b'Cookie:Oraclelicense'" before any request is made. Krikri used to
-    # split such strings on ":" instead ("Cookie" / "oraclelicense=..."),
-    # producing a perfectly legal request - and a completely different
-    # failure (the dead URL's 404) where Ansible never requests at all.
+    # name b'Cookie:Oraclelicense'" before any request is made.
     #
     # Returns {dict, nil} when the param converts, {nil, msg} when the
     # conversion itself fails, {nil, nil} when headers is absent.
+    @converted_headers : {Hash(String, String)?, String?}? = nil
+
     private def converted_headers : {Hash(String, String)?, String?}
+      @converted_headers ||= parse_converted_headers
+    end
+
+    private def parse_converted_headers : {Hash(String, String)?, String?}
       raw = @params["headers"]?
       return {nil, nil} unless raw
 
@@ -1514,7 +1453,7 @@ module Krikri
       dict
     end
 
-    private def python_bytes_repr(name : String) : String
+    private def header_bytes_repr(name : String) : String
       "b'#{name.gsub("\\", "\\\\").gsub("'", "\\'")}'"
     end
 
@@ -1593,22 +1532,17 @@ module Krikri
 
       # basic.py's set_fs_attributes_if_different applies owner, then
       # group, then mode (each setter failing the task before the next
-      # runs). krikri used to chmod FIRST, so a get_url with both mode:
-      # and an unresolvable owner failed with the chmod already applied
-      # (round29888377 kilip.chezmoi: mode "0777" + owner "" reported
-      # mode "0777" in the failure's stat block where ansible reported
-      # the download's 0644 - and the now-executable dest made the
-      # role's follow-up command task succeed where ansible hit
-      # "Permission denied"). The chmod therefore only runs after BOTH
-      # chown lookups have resolved.
+      # runs). The chmod therefore only runs after BOTH chown lookups
+      # have resolved, so a get_url with mode: plus an unresolvable
+      # owner: leaves the download's own mode untouched in the failure's
+      # stat block (round29888377 kilip.chezmoi).
       uid = -1
       gid = -1
 
       # A present owner:/group: value (explicit empty string included)
-      # is always resolved - and an unresolvable name fails the task
-      # like Ansible's basic.py (round900811 kilip.chezmoi) -
-      # instead of the old `&&`-short-circuit that silently skipped the
-      # chown whenever the lookup came back empty.
+      # is always resolved - an unresolvable name fails the task like
+      # Ansible's basic.py (round900811 kilip.chezmoi) rather than
+      # silently skipping the chown.
       if owner = @params["owner"]?
         uid = resolve_owner_uid(owner)
       end
@@ -1645,45 +1579,6 @@ module Krikri
       false
     end
 
-    # attributes:/attr: - chattr-style flags (e.g. "+i" for immutable),
-    # Ansible's `attributes` param and its `attr` alias. Mirrors
-    # copy.cr's proven implementation exactly (same helper names, same
-    # semantics - see copy.cr's attr_args for the full rationale).
-    private def attr_args : {Char, String}?
-      raw = @params["attr"]? || @params["attributes"]?
-      return nil unless raw
-      raw = raw.strip
-      return nil if raw.empty?
-      if raw[0] == '-' || raw[0] == '+'
-        {raw[0], raw[1..]}
-      else
-        {'=', raw}
-      end
-    end
-
-    # The file's current chattr flags via `lsattr -d` (dash-padding
-    # stripped); an lsattr failure (missing binary, tmpfs) reads as empty
-    # flags rather than an error - mirrors copy.cr/current_attr_flags.
-    private def current_attr_flags(path : String) : String
-      result = remote_exec("lsattr -d #{shell_single_quote(path)}")
-      return "" unless result[:exit_code] == 0
-      fields = result[:stdout].strip.split
-      return "" if fields.empty?
-      fields[0].delete('-').strip
-    end
-
-    # Changed-check mirroring Ansible's set_attributes_if_different:
-    # changed when the current flag string differs from the requested
-    # letters OR the request is '-'-prefixed (ansible/ansible#33745).
-    private def attr_changed?(path : String) : Bool
-      parsed = attr_args
-      return false unless parsed
-      mod, flags = parsed
-      return false if flags.empty?
-      return false unless chattr_binary
-      current_attr_flags(path) != flags || mod == '-'
-    end
-
     # Applies the attributes: param via the real chattr binary and fails
     # the task (like Ansible's fail_json(msg='chattr failed')) when
     # chattr exits nonzero or writes to stderr. Returns {changed,
@@ -1714,11 +1609,9 @@ module Krikri
     # {changed, failure}; the failure is that fail_json's shape
     # (msg='invalid selinux context: <err>', path, cur_context,
     # new_context, input_was).
-    private def apply_secontext(path : String, check_mode : Bool = false) : {Bool, PluginResult?}
+    private def apply_secontext(path : String) : {Bool, PluginResult?}
       return {false, nil} unless pending = pending_secontext_change(path)
       current, desired = pending
-
-      return {true, nil} if check_mode
 
       if err = set_selinux_context(path, desired)
         return {false, selinux_context_failure(path, err, current, desired, secontext_input_was)}
@@ -1728,7 +1621,7 @@ module Krikri
     end
 
     # Basic.py's set_fs_attributes_if_different order: SELinux context
-    # first, then mode/owner/group (#apply_file_attributes), then the
+    # first, then owner/group/mode (#apply_file_attributes), then the
     # chattr flags. Returns {changed, failure}: failure a failed
     # PluginResult when the chattr/chcon call itself errored (both fail
     # the task like Ansible - neither is silently swallowed the way a
@@ -1761,13 +1654,9 @@ module Krikri
     # Real get_url's url_filename: basename of the URL's path component,
     # 'index.html' when the path has no basename (its own documented
     # fallback). Python's os.path.basename keeps the empty tail of a
-    # trailing-slash path (os.path.basename("/ffmpeg/") == ""), so Ansible
-    # saves such downloads as index.html; Crystal's File.basename strips
-    # the slash and would name them after the directory instead. Found
-    # benchmarking ucsdlib.ffmpeg (issue #231): its
-    # https://johnvansickle.com/ffmpeg/ fetch into a directory dest
-    # landed at <dir>/ffmpeg, so the role's next grep on index.html
-    # had nothing to find.
+    # trailing-slash path, so Ansible saves such downloads as index.html
+    # where Crystal's File.basename would name them after the directory
+    # (issue #231, ucsdlib.ffmpeg).
     private def url_filename(url : String) : String
       path = URI.parse(url).path || ""
       slash = path.rindex("/")
