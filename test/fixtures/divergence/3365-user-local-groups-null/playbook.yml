@@ -1,0 +1,19 @@
+# Issue #3365: real gates the whole supplementary-group block on
+# `groups is not None`; krikri's local modify path read the demoted params
+# hash, so an explicit null reached it as the "" clearing spelling and it
+# deleted every current membership where real does nothing.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: local modify with an explicit groups null
+      ansible.builtin.user:
+        name: root
+        local: true
+        groups: null
+      register: r_null
+      ignore_errors: true
+
+    - name: dump
+      ansible.builtin.debug:
+        msg: "{{ r_null | to_json }}"

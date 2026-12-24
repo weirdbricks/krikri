@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "luseradd $*"
+exit 0
