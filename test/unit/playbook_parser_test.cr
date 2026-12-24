@@ -423,9 +423,10 @@ describe Krikri::PlaybookParser do
       # the YAML, so "become_method" itself got picked as the module name
       # (shell: silently ignored), the task degraded to an unavailable-module
       # skip, and the run ended rc=4 "unavailable modules: become_method".
-      # Same shape as the listen: fix below/above. become_flags/become_pass/
-      # become_exe are the remaining become_* task keywords with the identical
-      # exposure.
+      # Same shape as the listen: fix. become_flags/become_exe are task
+      # keywords with the identical exposure; become_pass: is deliberately
+      # NOT one - it is not an ansible-core task field and real refuses it
+      # as a conflicting action statement (issue #2694).
       task = single_task(<<-YAML)
         - name: Activating LogDNA Agent Service
           become: true
@@ -1117,32 +1118,30 @@ describe Krikri::PlaybookParser do
       # refuses with the FQCN's own removal message (rc=1). Both tables
       # are krikri's own baked data, so this no longer depends on whether
       # this controller has community.general installed.
-      begin
-        assert_raises_message(Krikri::RemovedModuleError,
-          "The 'community.general.docker_service' module has been removed. " \
-          "Use community.docker.docker_compose instead. " \
-          "This feature was removed from collection 'community.general' version 2.0.0.") do
-          Krikri::PlaybookParser.parse_string(<<-YAML
-            - hosts: all
-              tasks:
-                - name: removed module, bare name
-                  docker_service:
-            YAML
-          )
-        end
+      assert_raises_message(Krikri::RemovedModuleError,
+        "The 'community.general.docker_service' module has been removed. " \
+        "Use community.docker.docker_compose instead. " \
+        "This feature was removed from collection 'community.general' version 2.0.0.") do
+        Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - name: removed module, bare name
+                docker_service:
+          YAML
+        )
+      end
 
-        assert_raises_message(Krikri::RemovedModuleError,
-          "The 'community.general.consul_acl' module has been removed. " \
-          "Use community.general.consul_token and/or community.general.consul_policy instead. " \
-          "This feature was removed from collection 'community.general' version 10.0.0.") do
-          Krikri::PlaybookParser.parse_string(<<-YAML
-            - hosts: all
-              tasks:
-                - name: removed module, bare name
-                  consul_acl:
-            YAML
-          )
-        end
+      assert_raises_message(Krikri::RemovedModuleError,
+        "The 'community.general.consul_acl' module has been removed. " \
+        "Use community.general.consul_token and/or community.general.consul_policy instead. " \
+        "This feature was removed from collection 'community.general' version 10.0.0.") do
+        Krikri::PlaybookParser.parse_string(<<-YAML
+          - hosts: all
+            tasks:
+              - name: removed module, bare name
+                consul_acl:
+          YAML
+        )
       end
     end
 
@@ -1500,6 +1499,8 @@ describe Krikri::PlaybookParser do
       FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
     end
 
+    # Same required-field refusal as the only-play case above, reached
+    # through a play that sets other fields but still no hosts:.
     it "raises the hosts required-field refusal for a play that names no hosts" do
       assert_raises_message(Krikri::PlayHostsRequiredError, /The field 'hosts' is required but was not set/) do
         Krikri::PlaybookParser.parse_string(<<-YAML
@@ -1614,7 +1615,7 @@ describe Krikri::PlaybookParser do
       result.plays[0].tasks.size.must_equal(1)
     end
 
-    it "does not raise when a play has no handlers: and no tasks notify: anything" do
+    it "parses a play with no handlers:" do
       result = Krikri::PlaybookParser.parse_string(<<-YAML
         - hosts: all
           tasks:
@@ -1624,9 +1625,11 @@ describe Krikri::PlaybookParser do
         YAML
       )
       result.plays[0].tasks.size.must_equal(1)
+      result.plays[0].handlers.size.must_equal(0)
+      result.plays[0].tasks[0].notify.must_be_nil
     end
 
-    it "finds a matching handler nested inside a block:" do
+    it "parses a handler nested inside a block:" do
       result = Krikri::PlaybookParser.parse_string(<<-YAML
         - hosts: all
           tasks:
@@ -1644,6 +1647,9 @@ describe Krikri::PlaybookParser do
         YAML
       )
       result.plays[0].tasks.size.must_equal(1)
+      result.plays[0].handlers[0].block_tasks.try(&.[0].name).must_equal("restart httpd")
+      block_task = result.plays[0].tasks[0]
+      block_task.block_tasks.try(&.[0].notify).must_equal(["restart httpd"])
     end
   end
 
@@ -4777,8 +4783,9 @@ describe Krikri::PlaybookParser do
       # normalisation, so `include_tasks: ./sub_role.yml` inside a role's
       # tasks/main.yml prints `included: <role>/tasks/./sub_role.yml`
       # (the `./` survives); this engine's File.expand_path collapsed it.
-      scratch = File.join("/tmp/krikri-issue-124", "literal-dot-slash")
-      FileUtils.rm_rf(scratch)
+      scratch = PluginSpecHelper.tmp_path("literal-dot-slash")
+      FileUtils.rm_rf(scratch) if Dir.exists?(scratch)
+      FileUtils.mkdir_p(scratch)
       role_root = File.join(scratch, "role-root")
       Dir.mkdir_p(File.join(role_root, "tasks"))
       File.write(File.join(role_root, "tasks", "sub_role.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
