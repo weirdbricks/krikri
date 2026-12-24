@@ -4,17 +4,13 @@ require "socket"
 require "../../src/krikri/python_filter_runner"
 require "../../src/krikri/python_test_runner"
 
-# Ansible loads a role's own `filter_plugins/*.py` (Python files
-# exposing a FilterModule class whose filters() method returns a
-# {filter_name: callable} dict) on the CONTROLLER the same way it loads
-# role-private `library/*.py` modules - krikri had no equivalent for
-# filters at all before this, so any task referencing one hard-failed
-# with "No filter named 'X'." where Ansible resolved and ran it.
-# Found via stackhpc.luks's own `luks_key` and MichaelRigart.interfaces's
-# `bond_check`. See PythonFilterRunner for the mechanism (delegates to
-# the controller's own python3; every failure degrades to the plain
-# unknown-filter error, so roles WITHOUT custom filter plugins - the
-# overwhelming majority - are unaffected).
+# Ansible loads a role's own `filter_plugins/*.py` (a FilterModule class
+# whose filters() returns a {filter_name: callable} dict) on the
+# CONTROLLER, like role-private `library/*.py` modules. krikri resolves
+# these through PythonFilterRunner (delegating to the controller's
+# python3); a filter that cannot load degrades to the plain
+# "No filter named" error. Seen in stackhpc.luks's `luks_key` and
+# MichaelRigart.interfaces's `bond_check`.
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(__DIR__, "..", "fixtures", "inventory-explicit-localhost.ini")
@@ -45,6 +41,51 @@ private def run_playbook(root : String, playbook_body : String,
   {status, output.to_s}
 end
 
+private def run_role_playbook(root : String, extra_args : Array(String) = [] of String) : {Process::Status, String}
+  run_playbook(root, <<-YAML, extra_args)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      roles:
+        - myrole
+    YAML
+end
+
+private def write_xrt_latest_filter(root : String) : Nil
+  Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
+  File.write(File.join(root, "roles", "myrole", "filter_plugins", "myfilters.py"), <<-PYTHON)
+    class FilterModule(object):
+        def filters(self):
+            return {"xrt_latest": self.xrt_latest}
+
+        def xrt_latest(self, x):
+            raise ValueError("No XRT version found for this OS")
+    PYTHON
+end
+
+private def write_undefined_source_filter_role(root : String) : Nil
+  Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
+  Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+  File.write(File.join(root, "roles", "myrole", "filter_plugins", "text_helpers.py"), <<-PYTHON)
+    from ansible.module_utils._text import to_bytes
+    from ansible.module_utils._text import to_text
+
+
+    class FilterModule(object):
+        def filters(self):
+            return {"shout": self.shout}
+
+        def shout(self, value):
+            return to_text(value).upper()
+    PYTHON
+  File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+    - name: loop source whose filter chain starts at an undefined name
+      ansible.builtin.debug:
+        msg: "{{ item }}"
+      loop: "{{ nosuch_source | shout }}"
+    YAML
+end
+
 describe "role-local filter_plugins/*.py custom filters" do
   it "resolves a custom filter in the hand-rolled {{ }} evaluator (FilterEngine)" do
     root = File.tempname("filter-plugins-hand-rolled")
@@ -55,13 +96,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           msg: "{{ 21 | double }}"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(true, output)
     output.must_include("42", output)
@@ -81,13 +116,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           dest: #{dest}
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(true, output)
     output.wont_include("No filter named", output)
@@ -108,13 +137,7 @@ describe "role-local filter_plugins/*.py custom filters" do
         when: "(5 | double) == 10"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(true, output)
     output.must_include("when path worked", output)
@@ -125,29 +148,15 @@ describe "role-local filter_plugins/*.py custom filters" do
 
   it "surfaces the filter's own failure instead of a misleading 'No filter named' error (round 83177)" do
     root = File.tempname("filter-plugins-internal-failure")
-    Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
     Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
-    File.write(File.join(root, "roles", "myrole", "filter_plugins", "myfilters.py"), <<-PYTHON)
-      class FilterModule(object):
-          def filters(self):
-              return {"xrt_latest": self.xrt_latest}
-
-          def xrt_latest(self, x):
-              raise ValueError("No XRT version found for this OS")
-      PYTHON
+    write_xrt_latest_filter(root)
     File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
       - name: use a filter that raises internally
         ansible.builtin.debug:
           msg: "{{ 'aws' | xrt_latest }}"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(false, output)
     output.must_include("The filter plugin 'xrt_latest' failed", output)
@@ -160,16 +169,8 @@ describe "role-local filter_plugins/*.py custom filters" do
   it "words a raising filter's failure through a role default consumed by set_fact without the syntax-error prefix (issue #392)" do
     root = File.tempname("filter-plugins-set-fact-failure")
     Dir.mkdir_p(File.join(root, "roles", "myrole", "defaults"))
-    Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
     Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
-    File.write(File.join(root, "roles", "myrole", "filter_plugins", "myfilters.py"), <<-PYTHON)
-      class FilterModule(object):
-          def filters(self):
-              return {"xrt_latest": self.xrt_latest}
-
-          def xrt_latest(self, x):
-              raise ValueError("No XRT version found for this OS")
-      PYTHON
+    write_xrt_latest_filter(root)
     File.write(File.join(root, "roles", "myrole", "defaults", "main.yml"), <<-YAML)
       xrt_package: "{{ 'aws' | xrt_latest }}"
       YAML
@@ -179,13 +180,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           xrt_package_path: "/tmp/{{ xrt_package }}"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(false, output)
     output.must_include("Error while resolving value for 'xrt_package_path': The filter plugin 'xrt_latest' failed: No XRT version found for this OS", output)
@@ -203,29 +198,15 @@ describe "role-local filter_plugins/*.py custom filters" do
     # is only for a filter name ansible cannot resolve at all) and no
     # Python exception class name (accelize.xilinx_xrt, issue #393).
     root = File.tempname("filter-plugins-task-arg-failure")
-    Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
     Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
-    File.write(File.join(root, "roles", "myrole", "filter_plugins", "myfilters.py"), <<-PYTHON)
-      class FilterModule(object):
-          def filters(self):
-              return {"xrt_latest": self.xrt_latest}
-
-          def xrt_latest(self, x):
-              raise ValueError("No XRT version found for this OS")
-      PYTHON
+    write_xrt_latest_filter(root)
     File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
       - name: set_fact arg uses a filter that raises
         ansible.builtin.set_fact:
           x: "{{ 'aws' | xrt_latest }}"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(false, output)
     output.must_include("Error while resolving value for 'x': The filter plugin 'xrt_latest' failed: No XRT version found for this OS", output)
@@ -236,19 +217,15 @@ describe "role-local filter_plugins/*.py custom filters" do
   end
 
   it "resolves a custom filter behind a leading parenthesized sub-expression with attribute access (round: diodonfrost.vagrant)" do
-    # Real role shape: `{{ (vagrant_index.content | from_json).versions |
-    # list | sort_versions | last }}` with the role's own
-    # filter_plugins/sort_versions.py. The leading-paren construct is
-    # evaluated by ExpressionEvaluator's Crinja-first delegation
-    # (render_via_jinja_value -> JinjaRenderer#evaluate_value!), which
-    # raises Crinja's unknown-feature error for the custom filter mid-
-    # evaluation - so the case needs the register-and-retry gate on the
-    # raw-value entry point, not just #render's rescue. All three
-    # spellings are asserted together: the builtin-only chain, the
-    # custom filter without the paren (both already worked), and the
-    # custom filter behind the paren (the divergence - krikri rendered
-    # the literal string "undefined" into a download URL while
-    # ansible-playbook resolved the latest version).
+    # Real role shape (diodonfrost.vagrant): `{{ (vagrant_index.content |
+    # from_json).versions | list | sort_versions | last }}` with the
+    # role's own filter_plugins/sort_versions.py. The leading paren goes
+    # through ExpressionEvaluator's Jinja delegation
+    # (render_via_jinja_value -> JinjaRenderer#evaluate_value!), so the
+    # register-and-retry gate must cover the raw-value entry point too,
+    # not just #render's rescue. All three spellings are asserted: the
+    # builtin-only chain, the custom filter without the paren, and the
+    # custom filter behind the paren.
     root = File.tempname("filter-plugins-paren-attr")
     Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
     Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
@@ -283,13 +260,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           msg: "{{ a1 }} / {{ a2 }} / {{ a3 }}"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(true, output)
     output.must_include("2.4.3 / 2.4.3 / 2.4.3", output)
@@ -300,16 +271,11 @@ describe "role-local filter_plugins/*.py custom filters" do
 
   it "hands the filter Ansible 2.19-tagged operand types so type(var).__name__ reports the tags (issue #435, bodsch.rspamd)" do
     # bodsch.rspamd's typeFilter.py is `return type(var).__name__`,
-    # used in macros as `value | type == "str"` with an else branch
-    # dividing strings - on ansible-core 2.19+ var values reaching a
+    # used in a macro as `value | type == "str"` with an else branch
+    # dividing strings. On ansible-core 2.19+ var values reaching a
     # Python filter are tagged subclasses (_AnsibleTaggedStr,
     # _AnsibleTaggedInt, _AnsibleTaggedFloat, _AnsibleLazyTemplateList,
-    # _AnsibleLazyTemplateDict), so the role's string branch matched
-    # only untagged (computed) values and the divide failed with
-    # "unsupported operand type(s) for /: 'str' and 'int'" (exit 2).
-    # krikri handed plain JSON-marshaled types and the role "succeeded"
-    # where ansible fails. bool cannot be tagged in ansible and None
-    # stays NoneType, so both keep their plain names.
+    # _AnsibleLazyTemplateDict); bool and None stay plain.
     root = File.tempname("filter-plugins-tagged-types")
     Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
     Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
@@ -336,13 +302,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           d: {"a": 1}
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(true, output)
     output.must_include("_AnsibleTaggedStr / _AnsibleTaggedInt / _AnsibleTaggedFloat / bool / _AnsibleLazyTemplateList / _AnsibleLazyTemplateDict", output)
@@ -353,8 +313,7 @@ describe "role-local filter_plugins/*.py custom filters" do
   it "still hard-fails a genuinely unknown filter behind a leading paren instead of degrading to 'undefined'" do
     # The other half of the paren-path gate: with no filter_plugins
     # source defining the name, the expression must fail the task with
-    # Ansible's wording - not silently collapse to the
-    # "undefined" sentinel the fallback path used to produce.
+    # Ansible's wording, never silently collapse to "undefined".
     root = File.tempname("filter-plugins-paren-unknown")
     Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
     File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
@@ -366,13 +325,7 @@ describe "role-local filter_plugins/*.py custom filters" do
             content: '{"versions": {"2.4.1": {}, "2.4.3": {}, "2.3.0": {}}}'
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(false, output)
     output.must_include("No filter named 'totally_bogus_filter_xyz'", output)
@@ -389,13 +342,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           msg: "{{ 21 | totally_bogus_filter_xyz }}"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(false, output)
     output.must_include("No filter named 'totally_bogus_filter_xyz'", output)
@@ -432,13 +379,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           none_value: ~
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(true, output)
     output.wont_include("No filter named", output)
@@ -449,17 +390,13 @@ describe "role-local filter_plugins/*.py custom filters" do
   end
 
   it "passes a context stub as the first argument to a @pass_context-decorated filter (round 952562, stackhpc.luks)" do
-    # Jinja2's @pass_context makes Jinja auto-inject a Context as
-    # the FIRST positional argument, ahead of the piped value - so
-    # `{{ item | luks_key }}` calls `luks_key(context, item)`. krikri
-    # used to call the function with just the piped value, putting the
-    # value in the `context` slot and failing with "missing 1 required
-    # positional argument: 'device'" (stackhpc.luks's whole
-    # filter_plugins/general.py is decorated this way). The filter here
-    # mirrors that role's shape: one filter ignoring the context, one
-    # reading a play variable through it (its `_get_hostvar` pattern:
-    # `context.get(...)`), plus a direct Python-to-Python call passing
-    # the context on (its `luks_keypath` calling `luks_key(context, ..)`).
+    # Jinja2's @pass_context injects a Context as the FIRST positional
+    # argument ahead of the piped value, so `{{ item | luks_key }}`
+    # calls `luks_key(context, item)`. stackhpc.luks's whole
+    # filter_plugins/general.py is decorated this way: one filter
+    # ignoring the context, one reading a play variable via
+    # context.get(...), and a direct Python-to-Python call passing the
+    # context on (`luks_keypath` calling `luks_key(context, ..)`).
     root = File.tempname("filter-plugins-pass-context")
     Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
     Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
@@ -491,13 +428,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           msg: "{{ key }} / {{ path }}"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(true, output)
     output.must_include("dev-sdb1 / /etc/luks/keys/dev-sdb1", output)
@@ -528,13 +459,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           msg: "{{ 21 | double }}"
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(true, output)
     output.must_include("42", output)
@@ -601,13 +526,11 @@ describe "role-local filter_plugins/*.py custom filters" do
 
   it "passes the environment to a @pass_environment TEST plugin and words a raising filter as ansible does (issue #2483)" do
     # The test wrapper shares PythonPluginWrapper's pass-argument rules
-    # with the filter one, so a @pass_environment test gets the same
-    # environment rather than the piped value - the bug's second call
-    # site, and the one no earlier fix reached. A plugin that raises must
-    # then report ansible's wording on the .j2 path too ("The filter
-    # plugin '<name>' failed: <cause>", bare name, no Python class
-    # prefix), which used to carry krikri's internal "custom filter
-    # '<name>' failed:" because only one caller re-worded it.
+    # with the filter one, so a @pass_environment test gets the
+    # environment rather than the piped value (issue #2483). A raising
+    # filter must also word its failure as ansible does on the .j2 path:
+    # "The filter plugin '<name>' failed: <cause>", bare name, no Python
+    # class prefix or krikri-internal "custom filter '<name>' failed:".
     root = File.tempname("filter-plugins-pass-environment-test")
     Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
     Dir.mkdir_p(File.join(root, "roles", "myrole", "test_plugins"))
@@ -649,13 +572,7 @@ describe "role-local filter_plugins/*.py custom filters" do
           dest: #{root}/boom.out
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     status.success?.must_equal(false, output)
     output.must_include("env test ok", output)
@@ -769,16 +686,10 @@ describe "role-local filter_plugins file that fails to import" do
   end
 
   it "prints nothing while a role's broken filter_plugins is only registered and never rendered" do
-    # Following ansible-playbook's observed behaviour (issue #307's fix
-    # verification): a play whose strings never carry Jinja markers
-    # prints no "Skipping plugin" warning at all even after its role was
-    # fully loaded, so registering the realistic broken import into the
-    # loaded-role registry must print nothing - the old eager scan at
-    # Role.load printed the line before PLAY even started, which real
-    # Ansible does not. The substitute below is the cleanup needed now
-    # that the trigger consults the registry at ANY later marker-bearing
-    # render: without it the test would spam the file's warning into the
-    # suite's later tests' captured sinks.
+    # Registering a role's broken filter_plugins source must print
+    # nothing: ansible-playbook only warns at the first filter-using
+    # templating (issue #307), never at role load. unregister under root
+    # keeps the later trigger from spamming other tests' sinks.
     root = PluginSpecHelper.tmp_path("filter-register-silent")
     Dir.mkdir_p(File.join(root, "filter_plugins"))
     broken = File.join(root, "filter_plugins", "to_toml.py")
@@ -808,14 +719,11 @@ describe "role-local filter_plugins file that fails to import" do
   end
 
   it "fires its warning exactly once at the first filter-using templating and adds nothing later" do
-    # Ansible's exact placement (verified against ansible-playbook
-    # 2.19.11 for issue #307): the warning lands INLINE at the first
-    # templating whose template USES a filter - where the Templar builds
-    # its filter set by importing every loadable-role + playbook-adjacent
-    # filter_plugins/ file - and never again after. The gate below is the
-    # very call the render entries make (the bridge's
-    # JinjaRenderer#render!/#evaluate_value! and the hand-rolled
-    # FilterEngine dispatch).
+    # Ansible warns INLINE at the first templating whose template USES a
+    # filter (building the Templar's filter set imports every registered
+    # filter_plugins/ file) and never again (issue #307). The gate below
+    # is the call the render entries make: JinjaRenderer#render!/
+    # #evaluate_value! and the hand-rolled FilterEngine dispatch.
     root = PluginSpecHelper.tmp_path("filter-first-render-warning")
     Dir.mkdir_p(File.join(root, "filter_plugins"))
     broken = File.join(root, "filter_plugins", "to_toml.py")
@@ -857,12 +765,12 @@ describe "role-local filter_plugins file that fails to import" do
   end
 
   it "stays silent for a marker-bearing templating that uses no filter ({{ 1 + 1 }} shape)" do
-    # ansible-playbook 2.19.11 prints NOTHING for a play whose only
-    # templated string is `{{ 1 + 1 }}` even with a broken filter_plugins
-    # file in scope (issue #307's fix verification): the Templar builds
-    # its filter set only when a template USES a filter - a bare
-    # expression, a test-only `x is defined` or block tags never do. The
-    # gate must therefore key on filter use, not on marker presence.
+    # ansible-playbook prints NOTHING for a play whose only templated
+    # string is `{{ 1 + 1 }}` even with a broken filter_plugins file in
+    # scope (issue #307): its Templar builds its filter set only when a
+    # template USES a filter - a bare expression, a test-only
+    # `x is defined` or block tags never do. The gate therefore keys on
+    # filter use, not marker presence.
     root = PluginSpecHelper.tmp_path("filter-silent-no-filter-use")
     Dir.mkdir_p(File.join(root, "filter_plugins"))
     broken = File.join(root, "filter_plugins", "to_toml.py")
@@ -884,14 +792,11 @@ describe "role-local filter_plugins file that fails to import" do
   end
 
   it "keeps template-less and filter-less plays silent and the first filter-using one loud (binary, issue #307 shape)" do
-    # End-to-end against the compiled binary, following the live-verified
-    # ansible matrix (issue #307): the broken file's own filter appears
-    # in NO task of any play, yet the play whose first templated task
-    # uses a filter still gets the warning (and only once), while the
-    # template-less play AND the filter-less `{{ 1 + 1 }}` play stay
-    # silent - the previously eager-scan behaviour announced the broken
-    # file (notmycloud.podman_systemd's `import toml`) before PLAY even
-    # ran.
+    # End-to-end against the compiled binary (issue #307): the broken
+    # file's filter appears in NO task, yet the first filter-using
+    # templating still warns once, while the template-less and
+    # filter-less `{{ 1 + 1 }}` plays stay silent (notmycloud.
+    # podman_systemd's `import toml`).
     silent_root = File.tempname("filter-e2e-silent")
     filterless_root = File.tempname("filter-e2e-filterless")
     filter_root = File.tempname("filter-e2e-first-render")
@@ -970,12 +875,11 @@ describe "role-local filter_plugins import-time deprecations" do
       Dir.mkdir_p(File.join(root, "filter_plugins"))
       broken = File.join(root, "filter_plugins", "util.py")
       good = File.join(root, "filter_plugins", "good.py")
-      # The filter-side twin of round 29908360's test-plugin shape
-      # (constrict0r.unify's util.py): a plugin file importing the
-      # deprecated ansible.module_utils._text names before an import
-      # that fails - ansible displays one [DEPRECATION WARNING] per
-      # imported name plus the one-time "deprecation_warnings=False"
-      # hint after the "Skipping plugin" line.
+      # constrict0r.unify's util.py import-failure shape (round 29908360,
+      # issue #1180): deprecated ansible.module_utils._text names imported
+      # before a failing import produce one [DEPRECATION WARNING] each plus
+      # the one-time "deprecation_warnings=False" hint after the
+      # "Skipping plugin" line.
       File.write(broken, <<-PYTHON)
         from ansible.module_utils._text import to_bytes
         from ansible.module_utils._text import to_text
@@ -1011,6 +915,19 @@ describe "role-local filter_plugins import-time deprecations" do
       output.scan("[DEPRECATION WARNING]: Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.").size.must_equal(1, output)
       output.scan("[DEPRECATION WARNING]: Importing 'to_text' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.").size.must_equal(1, output)
       output.scan("[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.").size.must_equal(1, output)
+      hint = "[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg."
+      to_bytes_text = "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated. " \
+                      "This feature will be removed from ansible-core version 2.24. " \
+                      "Use ansible.module_utils.common.text.converters instead."
+      to_text_text = "Importing 'to_text' from 'ansible.module_utils._text' is deprecated. " \
+                     "This feature will be removed from ansible-core version 2.24. " \
+                     "Use ansible.module_utils.common.text.converters instead."
+      skip_idx = output.index("[WARNING]: Skipping plugin (#{broken}), cannot load: cannot import name 'Sequence' from 'collections'")
+      hint_idx = output.index(hint)
+      bytes_idx = output.index(to_bytes_text)
+      text_idx = output.index(to_text_text)
+      flunk("expected Skipping plugin -> hint -> to_bytes -> to_text within:\n#{output}") unless skip_idx && hint_idx && bytes_idx && text_idx &&
+                                                                                                 skip_idx < hint_idx && hint_idx < bytes_idx && bytes_idx < text_idx
     ensure
       FileUtils.rm_rf(root) if root
     end
@@ -1019,38 +936,13 @@ describe "role-local filter_plugins import-time deprecations" do
   it "shows a role plugin's import-time deprecations when the chain's undefined source fails first (issue #1772)" do
     root = File.tempname("filter-import-deprecations-undefined-source")
     begin
-      Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
-      Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
-      File.write(File.join(root, "roles", "myrole", "filter_plugins", "text_helpers.py"), <<-PYTHON)
-        from ansible.module_utils._text import to_bytes
-        from ansible.module_utils._text import to_text
-
-
-        class FilterModule(object):
-            def filters(self):
-                return {"shout": self.shout}
-
-            def shout(self, value):
-                return to_text(value).upper()
-        PYTHON
       # znerol.wkd_gpg's own loop source (issue #1772): real imports the
       # role's filter_plugins files when it compiles this template, so the
       # plugin's deprecations print even though the undefined source fails
       # the task before any filter runs.
-      File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
-        - name: loop source whose filter chain starts at an undefined name
-          ansible.builtin.debug:
-            msg: "{{ item }}"
-          loop: "{{ nosuch_source | shout }}"
-        YAML
+      write_undefined_source_filter_role(root)
 
-      status, output = run_playbook(root, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          roles:
-            - myrole
-        YAML
+      status, output = run_role_playbook(root)
 
       status.success?.must_equal(false, output)
       output.must_include("'nosuch_source' is undefined", output)
@@ -1069,34 +961,9 @@ describe "role-local filter_plugins import-time deprecations" do
   it "shows a role plugin's import-time deprecations in --check when the chain's undefined source fails first (issue #1782)" do
     root = File.tempname("filter-import-deprecations-undefined-source-check")
     begin
-      Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
-      Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
-      File.write(File.join(root, "roles", "myrole", "filter_plugins", "text_helpers.py"), <<-PYTHON)
-        from ansible.module_utils._text import to_bytes
-        from ansible.module_utils._text import to_text
+      write_undefined_source_filter_role(root)
 
-
-        class FilterModule(object):
-            def filters(self):
-                return {"shout": self.shout}
-
-            def shout(self, value):
-                return to_text(value).upper()
-        PYTHON
-      File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
-        - name: loop source whose filter chain starts at an undefined name
-          ansible.builtin.debug:
-            msg: "{{ item }}"
-          loop: "{{ nosuch_source | shout }}"
-        YAML
-
-      status, output = run_playbook(root, <<-YAML, ["--check"])
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          roles:
-            - myrole
-        YAML
+      status, output = run_role_playbook(root, ["--check"])
 
       status.success?.must_equal(false, output)
       output.must_include("'nosuch_source' is undefined", output)
@@ -1122,13 +989,10 @@ describe "a wrapper-level introspection failure is not cached as an empty name s
               return {"double": lambda x: x * 2}
       PYTHON
 
-    # A controller where python3 cannot be spawned at all is the
-    # deterministic stand-in for the transient fork/exec/OOM failure
-    # issue #675 saw under heavily loaded parallel runs: the first
-    # lookup fails, and (the bug) that failure used to be CACHED as the
-    # file's empty name set, so every later lookup - including the
-    # render path's one-chance role-local retry - kept answering
-    # "No filter named" for the rest of the run.
+    # A controller where python3 cannot be spawned stands in for the
+    # transient fork/exec/OOM failure in issue #675: the failure must
+    # not be cached as the file's empty name set, so a later lookup in
+    # the same process can still resolve it.
     real_path = ENV["PATH"]?
     begin
       ENV.delete("PATH")
@@ -1308,15 +1172,11 @@ describe "a wrapper-level introspection failure is not cached as an empty name s
 end
 
 # Integers wider than Int64 (issue #695): a role-local filter returns
-# Python ints (unbounded) - the wrapper's stdout is parsed bigint-aware
-# and the serialized payload back INTO Python unquotes the marker, so
-# the filter round-trips a real int. Live-verified vs ansible-playbook
-# 2.19.11 with the same shape: `debug: var=big` prints `big:
-# 1606938044258990275541962092341162602522202993782792835301376`
-# (unquoted), `{{ big | type_debug }}` prints int, `{{ big | to_json }}`
-# embeds the bare digits, `big > 2**64` is true, and
-# `{{ big | plus_one }}` proves Python received an int (a str would
-# raise TypeError).
+# Python ints (unbounded); the wrapper parses stdout bigint-aware and
+# unquotes the marker back into Python so the filter round-trips a real
+# int. Parity shape (ansible-playbook 2.19.11): debug var prints the
+# digits unquoted, type_debug says int, to_json embeds bare digits,
+# big > 2**64 is true, and plus_one proves Python received an int.
 describe "role-local filters carrying integers wider than Int64" do
   it "carries a filter's wide int out, renders it unquoted, and round-trips it back into Python" do
     root = File.tempname("filter-plugins-bigint")
@@ -1381,13 +1241,7 @@ describe "role-local filters carrying integers wider than Int64" do
           dest: #{written}
       YAML
 
-    status, output = run_playbook(root, <<-YAML)
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        roles:
-          - myrole
-      YAML
+    status, output = run_role_playbook(root)
 
     big = (BigInt.new(2) ** 200).to_s
     big_plus = ((BigInt.new(2) ** 200) + 1).to_s
@@ -1421,68 +1275,6 @@ describe "role-local filters carrying integers wider than Int64" do
     dumped.must_include(%("s": "123456789012345678901234567890"))
   ensure
     FileUtils.rm_rf(root) if root
-  end
-end
-
-# The filter load's own import deprecations (issue #1180's test-side
-# twin): ansible-core 2.21's `ansible.module_utils._text` shim deprecates
-# every name a plugin file imports from it AT IMPORT - including the
-# names an unloadable file imported before its failing statement - and
-# real's task-result display prints those [DEPRECATION WARNING] lines
-# (behind the one-time "can be disabled" hint) right after the load's
-# "Skipping plugin" warning block.
-describe "role-local filter_plugins import deprecation display (issue #1180)" do
-  it "prints the load's warnings first and the fired shim deprecations second" do
-    root = File.tempname("filter-plugins-import-deprecations")
-    begin
-      Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
-      Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
-      File.write(File.join(root, "roles", "myrole", "filter_plugins", "util.py"), <<-PYTHON)
-        from ansible.module_utils._text import to_bytes
-        from ansible.module_utils._text import to_text
-        from collections import Sequence
-
-
-        class FilterModule(object):
-            def filters(self):
-                return {"to_toml": lambda value: value}
-        PYTHON
-      File.write(File.join(root, "roles", "myrole", "filter_plugins", "good.py"), <<-PYTHON)
-        class FilterModule(object):
-            def filters(self):
-                return {"double": lambda x: x * 2}
-        PYTHON
-      File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
-        - name: use a custom filter
-          ansible.builtin.debug:
-            msg: "{{ 10 | double }}"
-        YAML
-
-      status, output = run_playbook(root, <<-YAML)
-        - hosts: localhost
-          connection: local
-          gather_facts: false
-          roles:
-            - myrole
-        YAML
-
-      status.success?.must_equal(true, output)
-      hint = "[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg."
-      to_bytes_text = "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated. " \
-                      "This feature will be removed from ansible-core version 2.24. " \
-                      "Use ansible.module_utils.common.text.converters instead."
-      to_text_text = "Importing 'to_text' from 'ansible.module_utils._text' is deprecated. " \
-                     "This feature will be removed from ansible-core version 2.24. " \
-                     "Use ansible.module_utils.common.text.converters instead."
-      skip_idx = output.index("[WARNING]: Skipping plugin (#{File.join(root, "roles", "myrole", "filter_plugins", "util.py")}), cannot load: cannot import name 'Sequence' from 'collections'")
-      hint_idx = output.index(hint)
-      bytes_idx = output.index(to_bytes_text)
-      text_idx = output.index(to_text_text)
-      flunk("expected Skipping plugin -> hint -> to_bytes -> to_text within:\n#{output}") unless skip_idx && hint_idx && bytes_idx && text_idx &&
-                                                                                                 skip_idx < hint_idx && hint_idx < bytes_idx && bytes_idx < text_idx
-    ensure
-      FileUtils.rm_rf(root) if root
-    end
   end
 end
 
@@ -1604,17 +1396,17 @@ private def filter_sshd_reachable? : Bool
   return false unless File.exists?(FILTER_SSHD_KEY)
   TCPSocket.new(FILTER_SSHD_HOST, FILTER_SSHD_PORT, connect_timeout: 1).close
   true
-rescue
+rescue Socket::Error | IO::Error
   false
 end
 
-# Batch-build renders later members' args up front, so the filter plugin's
-# import deprecation used to print ahead of every member that runs (issue
-# #1565, f500.php7_dev over SSH). Real shows it at the task whose
-# templating resolves the filter, after the earlier member's own block.
+# Batch-build renders later members' args up front, but the filter
+# plugin's import deprecation must print at the member whose templating
+# resolves the filter, after the earlier member's own block (issue
+# #1565, f500.php7_dev over SSH).
 describe "batch-built filter_plugins import deprecation (issue #1565)" do
   it "prints at the member that resolves the filter, after an earlier member's block" do
-    skip "no reachable test sshd (see this file's header for the throwaway setup)" unless filter_sshd_reachable?
+    skip "no reachable test sshd (see task_timeout_ssh_loop_test.cr's header for the throwaway setup)" unless filter_sshd_reachable?
 
     root = File.tempname("filter-batch-import-deprecation")
     begin
