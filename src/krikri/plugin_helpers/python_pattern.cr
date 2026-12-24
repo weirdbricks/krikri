@@ -5,6 +5,7 @@
 # and carries the positions python_pcre_error needs to translate a
 # PCRE2 compile error into Python's re.error wording.
 require "../unicode_names_data"
+require "../python_identifier_data"
 
 module Krikri
   module PythonPattern
@@ -54,6 +55,10 @@ module Krikri
       # A nested look-behind keeps the outermost floor: a group defined
       # anywhere inside it is still defined in the same subpattern.
       getter lookbehind_floors : Array(Int32)
+      # Numbered conditions `(?(N)...)` as {canonical digits, name position}.
+      # re checks them only once the whole pattern is read, because a group
+      # may be defined after the condition that names it.
+      getter condition_refs : Array({String, Int32})
 
       def initialize(pattern : String, multiline_anchors : Bool)
         @chars = pattern.chars
@@ -75,6 +80,7 @@ module Krikri
         @paren_captures = [] of Int32?
         @open_groups = Set(Int32).new
         @lookbehind_floors = [] of Int32
+        @condition_refs = [] of {String, Int32}
       end
 
       def append(char : Char)
@@ -99,6 +105,9 @@ module Krikri
         return Scan.new(pattern, error, nil, nil, nil)
       end
       if error = validate_lookbehinds(ctx.chars)
+        return Scan.new(pattern, error, nil, nil, nil)
+      end
+      if error = conditional_reference_error(ctx)
         return Scan.new(pattern, error, nil, nil, nil)
       end
       rewrites = ctx.rewrites
@@ -314,23 +323,7 @@ module Krikri
           ctx.at_start = false
           ctx.paren_stack << i
           ctx.paren_captures << nil
-          j = i + 3
-          while j < size && chars[j] != ')'
-            j += 1
-          end
-          stop = j < size ? j + 1 : size
-          if (floor = ctx.lookbehind_floors.last?) && j > i + 3 && j <= size
-            ref = chars[i + 3...j].join
-            if ref.matches?(/\A\d+\z/) && (number = ref.to_i?) && number > floor && number <= ctx.group_count
-              ctx.error = "cannot refer to group defined in the same lookbehind subpattern at position #{stop}"
-              return
-            end
-          end
-          while i < stop
-            ctx.append(chars[i])
-            i += 1
-          end
-          ctx.index = stop
+          scan_conditional(ctx, i)
           return
         end
         ctx.at_start = false
@@ -494,27 +487,127 @@ module Krikri
       ctx.index = j + 1
     end
 
-    # A (?#...) comment: Python skips raw to its own ')' - which also
-    # balances the '(' this scanner pushed, without ever opening a
-    # group.
+    # A (?#...) comment: Python skips it to its own ')' - which also
+    # balances the '(' this scanner pushed, without ever opening a group.
+    # PCRE2 ends a comment at the first ')' even when Python's escaped one
+    # does not, so the body is blanked in the PCRE2 text: a comment never
+    # changes what a pattern matches, and blanking keeps every char index.
     private def self.scan_comment_group(ctx : Context)
-      chars = ctx.chars
       i = ctx.index
-      j = i + 3
-      while j < ctx.size && chars[j] != ')'
-        j += 1
-      end
-      if j >= ctx.size
+      close = comment_close(ctx.chars, i)
+      unless close
         ctx.error = "missing ), unterminated comment at position #{ctx.paren_stack.last}"
         return
       end
       ctx.paren_stack.pop
       ctx.paren_captures.pop?
-      while i <= j
-        ctx.append(chars[i])
-        i += 1
+      ctx.append('(')
+      ctx.append('?')
+      ctx.append('#')
+      (i + 3...close).each { ctx.append(' ') }
+      ctx.append(')')
+      ctx.index = close + 1
+    end
+
+    # Whether a `(?#` comment opens at chars[i].
+    private def self.comment_open?(chars : Array(Char), i : Int32) : Bool
+      chars[i]? == '(' && chars[i + 1]? == '?' && chars[i + 2]? == '#'
+    end
+
+    # Index of the ')' that closes the `(?#` comment at chars[open], nil when
+    # it never closes. re's tokenizer reads a backslash together with the
+    # next character, so an escaped ')' does not end a comment: `(?#\))x` is
+    # a comment followed by `x`.
+    private def self.comment_close(chars : Array(Char), open : Int32) : Int32?
+      j = open + 3
+      while j < chars.size
+        case chars[j]
+        when '\\' then j += 2
+        when ')'  then return j
+        else           j += 1
+        end
       end
-      ctx.index = i
+      nil
+    end
+
+    # `(?(name)yes|no)` and `(?(N)yes|no)`, checked as re's parser checks
+    # them while it reads: a name must already be defined, a number must not
+    # be 0, and inside a look-behind the group must be closed and defined
+    # before the assertion. Positions follow re: a name error points at the
+    # name, a look-behind error at the token end after ')'.
+    private def self.scan_conditional(ctx : Context, i : Int32) : Nil
+      chars = ctx.chars
+      size = ctx.size
+      name_start = i + 3
+      close = name_start
+      while close < size && chars[close] != ')'
+        close += 1
+      end
+      if close >= size
+        ctx.error = close == name_start ? "missing group name at position #{name_start}" : "missing ), unterminated name at position #{name_start}"
+        return
+      end
+      name = chars[name_start...close].join
+      stop = close + 1
+      if name.empty?
+        ctx.error = "missing group name at position #{name_start}"
+        return
+      end
+      condition = name
+      if identifier_name?(name)
+        ordinal = ctx.named_groups[name]?
+        unless ordinal
+          ctx.error = "unknown group name '#{name}' at position #{name_start}"
+          return
+        end
+        if error = lookbehind_reference_error(ctx, ordinal, stop)
+          ctx.error = error
+          return
+        end
+      else
+        digits = decimal_digits(name)
+        unless digits
+          ctx.error = "bad character in group name '#{name}' at position #{name_start}"
+          return
+        end
+        if digits == "0"
+          ctx.error = "bad group number at position #{name_start}"
+          return
+        end
+        if error = lookbehind_reference_error(ctx, digits.to_i?, stop)
+          ctx.error = error
+          return
+        end
+        ctx.condition_refs << {digits, name_start}
+        condition = digits
+      end
+      emit_escape(ctx, stop - i, "(?(#{condition})", i)
+    end
+
+    # re's checklookbehindgroup for a reference inside a look-behind: the
+    # group must be closed and defined before the assertion. nil outside a
+    # look-behind, and for a group the look-behind does not define itself.
+    private def self.lookbehind_reference_error(ctx : Context, ordinal : Int32?, at : Int32) : String?
+      floor = ctx.lookbehind_floors.last?
+      return nil unless floor
+      unless ordinal && ordinal <= ctx.group_count && !ctx.open_groups.includes?(ordinal)
+        return "cannot refer to an open group at position #{at}"
+      end
+      if ordinal > floor
+        return "cannot refer to group defined in the same lookbehind subpattern at position #{at}"
+      end
+      nil
+    end
+
+    # re's end-of-parse check on numbered conditions (grouprefpos): the first
+    # one whose group the whole pattern never defines.
+    private def self.conditional_reference_error(ctx : Context) : String?
+      ctx.condition_refs.each do |digits, position|
+        number = digits.to_i?
+        next if number && number <= ctx.group_count
+        return "invalid group reference #{digits} at position #{position}"
+      end
+      nil
     end
 
     private def self.parse_named_group(ctx : Context, i : Int32) : Nil
@@ -555,8 +648,16 @@ module Krikri
       while j < size && chars[j] != ')'
         j += 1
       end
+      if j >= size
+        ctx.error = "missing ), unterminated name at position #{name_start}"
+        return
+      end
       name = chars[name_start...j].join
-      if ordinal = ctx.named_groups[name]?
+      if name.empty?
+        ctx.error = "missing group name at position #{name_start}"
+      elsif !identifier_name?(name)
+        ctx.error = "bad character in group name '#{name}' at position #{name_start}"
+      elsif ordinal = ctx.named_groups[name]?
         if ctx.open_groups.includes?(ordinal)
           ctx.error = "cannot refer to an open group at position #{name_start}"
         elsif (floor = ctx.lookbehind_floors.last?) && ordinal > floor
@@ -567,15 +668,44 @@ module Krikri
       end
     end
 
+    # str.isidentifier(): '_' or an XID_Start character first, then
+    # XID_Continue characters (python_identifier_data.cr).
     private def self.identifier_name?(name : String) : Bool
       return false if name.empty?
       name.each_char.with_index do |char, index|
-        letter = char.ascii_letter? || !char.ascii?
-        digit = char.ascii_number?
-        return false unless letter || digit || char == '_'
-        return false if index.zero? && digit
+        next if char == '_'
+        table = index.zero? ? PythonIdentifierData::XID_START : PythonIdentifierData::XID_CONTINUE
+        return false unless range_start(table, char.ord)
       end
       true
+    end
+
+    # The digits of a numbered condition, as re reads them: isdecimal() and
+    # isascii(), so ASCII digits only. Returned canonically (no leading
+    # zeros, "0" for zero); nil for anything else.
+    private def self.decimal_digits(text : String) : String?
+      return nil if text.empty? || !text.each_char.all?(&.ascii_number?)
+      canonical = text.lstrip('0')
+      canonical.empty? ? "0" : canonical
+    end
+
+    # The first codepoint of the range holding `codepoint` in a sorted,
+    # disjoint table of inclusive ranges, nil when no range holds it.
+    private def self.range_start(table : Array({Int32, Int32}), codepoint : Int32) : Int32?
+      low = 0
+      high = table.size - 1
+      while low <= high
+        mid = (low + high) // 2
+        first, last = table[mid]
+        if codepoint < first
+          high = mid - 1
+        elsif codepoint > last
+          low = mid + 1
+        else
+          return first
+        end
+      end
+      nil
     end
 
     # After '(': Python's extension dispatch, exactly as
@@ -790,12 +920,9 @@ module Krikri
         elsif c == '['
           i = skip_class(chars, i)
           next
-        elsif c == '(' && i + 2 < size && chars[i + 1] == '?' && chars[i + 2] == '#'
-          j = i + 3
-          while j < size && chars[j] != ')'
-            j += 1
-          end
-          i = j < size ? j + 1 : size
+        elsif c == '(' && comment_open?(chars, i)
+          close = comment_close(chars, i)
+          i = close ? close + 1 : size
           next
         elsif c == '(' && i + 3 < size && chars[i + 1] == '?' && chars[i + 2] == '<' &&
               (chars[i + 3] == '=' || chars[i + 3] == '!')
@@ -842,7 +969,7 @@ module Krikri
       size
     end
 
-    private def self.matching_paren(chars : Array(Char), open : Int32) : Int32? # ameba:disable Metrics/CyclomaticComplexity
+    private def self.matching_paren(chars : Array(Char), open : Int32) : Int32?
       size = chars.size
       depth = 0
       i = open
@@ -854,15 +981,14 @@ module Krikri
         elsif c == '['
           i = skip_class(chars, i)
           next
+        elsif c == '(' && comment_open?(chars, i)
+          # A comment is no group: skipped whole, or - when it is the group
+          # asked about - answered with its own close.
+          close = comment_close(chars, i)
+          return close if i == open
+          i = close ? close + 1 : size
+          next
         elsif c == '('
-          if i + 2 < size && chars[i + 1] == '?' && chars[i + 2] == '#'
-            j = i + 3
-            while j < size && chars[j] != ')'
-              j += 1
-            end
-            i = j < size ? j + 1 : size
-            next
-          end
           depth += 1
         elsif c == ')'
           depth -= 1
@@ -876,6 +1002,12 @@ module Krikri
     private def self.regex_width(chars : Array(Char)) : {Int32, Int32?}
       branches = split_alternation(chars)
       return regex_width_sequence(chars) if branches.size <= 1
+      alternation_width(branches)
+    end
+
+    # The narrowest and widest of the branches of one alternation (nil
+    # widest when any branch is unbounded).
+    private def self.alternation_width(branches : Array(Array(Char))) : {Int32, Int32?}
       min_w = Int32::MAX
       max_w : Int32? = 0
       branches.each do |branch|
@@ -903,6 +1035,10 @@ module Krikri
           next
         elsif c == '['
           i = skip_class(chars, i)
+          next
+        elsif c == '(' && comment_open?(chars, i)
+          close = comment_close(chars, i)
+          i = close ? close + 1 : size
           next
         elsif c == '('
           depth += 1
@@ -983,6 +1119,17 @@ module Krikri
             end
           when '=', '!', '<', '#'
             return {0, 0, close + 1}
+          when '('
+            # (?(N)yes|no): the wider of its two arms, an absent "no" arm
+            # being empty.
+            j = i + 3
+            while j < close && chars[j] != ')'
+              j += 1
+            end
+            arms = split_alternation(chars[(j + 1)...close])
+            arms << [] of Char if arms.size == 1
+            mn, mx = alternation_width(arms)
+            return {mn, mx, close + 1}
           else
             return {0, nil, close + 1}
           end
@@ -1081,6 +1228,9 @@ module Krikri
         unless in_class
           if c == '\\'
             i += 2
+          elsif c == '(' && comment_open?(chars, i)
+            close = comment_close(chars, i)
+            i = close ? close + 1 : size
           elsif c == '['
             in_class = true
             first_member = true
@@ -1106,7 +1256,11 @@ module Krikri
               i += 1
             else
               if previous.kind == :category || following.kind == :category || previous.value > following.value
-                return "bad character range #{previous.display}-#{following.display} at position #{previous.start}"
+                # re reports the range from the end of its token: the two
+                # endpoints' own token text, so \N{NAME} counts as the two
+                # characters \N that re's tokenizer splits off.
+                start = following.after - (previous.display.size + 1 + following.display.size)
+                return "bad character range #{previous.display}-#{following.display} at position #{start}"
               end
               prev = nil
               i = following.after
@@ -1161,6 +1315,18 @@ module Krikri
       when 'U'
         hex = hex_run(chars, i + 2, 8)
         return ClassRangeItem.new(i, :literal, hex.to_i?(16) || 0, "\\U#{hex}", i + 2 + hex.size)
+      when 'N'
+        # \N{NAME} is one literal codepoint. check_name_escape already
+        # rejected unknown names, so a lookup miss means nothing to check.
+        return nil unless chars[i + 2]? == '{'
+        close = i + 3
+        while close < size && chars[close] != '}'
+          close += 1
+        end
+        return nil if close >= size
+        codepoint = Krikri::UnicodeNames.lookup(chars[(i + 3)...close].join)
+        return nil unless codepoint
+        return ClassRangeItem.new(i, :literal, codepoint, "\\N", close + 1)
       when '0', '1', '2', '3', '4', '5', '6', '7'
         digits = esc.to_s
         j = i + 2

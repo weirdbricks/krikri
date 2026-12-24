@@ -1,0 +1,36 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the target file] **************************************************
+changed: [localhost]
+
+TASK [a \N{NAME} endpoint closing a range is accepted] *************************
+changed: [localhost]
+
+TASK [a reversed range starting at \N{NAME} is rejected] ***********************
+[ERROR]: Task failed: Module failed: bad character range \N-a at position 10
+Origin: <WORK>/playbook.yml:18:7
+
+16         replace: 'Q'
+17
+18     - name: a reversed range starting at \N{NAME} is rejected
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: bad character range \\N-a at position 10"}
+...ignoring
+
+TASK [a reversed range between two \N{NAME} escapes is rejected] ***************
+[ERROR]: Task failed: Module failed: bad character range \N-\N at position 17
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: a reversed range between two \N{NAME} escapes is rejected
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: bad character range \\N-\\N at position 17"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
