@@ -4046,6 +4046,8 @@ module Krikri
       type_name = case native.raw
                   when Int64   then "_AnsibleTaggedInt"
                   when Float64 then "_AnsibleTaggedFloat"
+                  when Array   then "_AnsibleTaggedList"
+                  when Hash    then "_AnsibleTaggedDict"
                   else              "bool"
                   end
       raise Krikri::IncludeTasksNonStringFileError.new(
