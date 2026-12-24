@@ -55,7 +55,7 @@ require "./src/krikri/adhoc_cli"
 
 # `setsid(2)` is missing from Crystal's LibC bindings. A top-level
 # re-opened `lib LibC` only adds to the namespace already in play (the
-# same pattern facts_gatherer.cr uses for the plugin binary).
+# same pattern plugin_helpers/facts_gatherer.cr uses for the plugin binary).
 lib LibC
   fun setsid : Int32
 end
@@ -67,17 +67,13 @@ module Krikri
   module PlaybookCli
     # ansible-playbook warns once per unmatched host-pattern token in a
     # play's `hosts:` - in execution AND in every listing mode (verified
-    # against 2.21.6). Emitted through ResultDisplay, not a raw STDERR.puts,
-    # because Ansible's Display dedupes identical warning lines across the
-    # whole run: the same token warned by a lookup and by a play's hosts:
-    # field prints once.
-    def self.warn_unmatched_play_patterns(inventory : Krikri::Inventory, play : Krikri::Play, warned : Set(String)) : Nil
+    # against 2.21.6). Dedup is ResultDisplay's (Ansible's Display dedupes
+    # identical warning lines run-wide), so no local set is needed.
+    def self.warn_unmatched_play_patterns(inventory : Krikri::Inventory, play : Krikri::Play) : Nil
       hosts_field = play.hosts
       pattern = hosts_field.is_a?(Array) ? hosts_field.join(":") : hosts_field
       Krikri::HostPatternMatch.unmatched_terms(inventory, pattern).each do |term|
-        message = "Could not match supplied host pattern, ignoring: #{term}"
-        next unless warned.add?(message)
-        Krikri::ResultDisplay.emit_display_warning(message)
+        Krikri::ResultDisplay.emit_display_warning("Could not match supplied host pattern, ignoring: #{term}")
       end
     end
 
@@ -166,17 +162,22 @@ module Krikri
     # friends: --private-key, --become-method, --connection-password-file,
     # -k). Call sites needing per-host bookkeeping (the -c default marker,
     # the become-password registry) keep their own loops.
+    # The one ANSIBLE_GATHERING / --gathering value set; both the env
+    # fallback and the flag validate against it.
+    GATHERING_MODES = {"implicit", "explicit", "smart"}
+
     def self.apply_host_var(inventory : Krikri::Inventory, key : String, value : String) : Nil
       inventory.hosts.each_value { |host| host.vars[key] = JSON::Any.new(value) }
     end
 
+    # First executable `cmd` on PATH, or nil. Pure Crystal: spawning
+    # `which` just to format the -vv banner cost a fork on every such run.
     def self.which_path(cmd : String) : String?
-      output = Process.run("which", [cmd],
-        output: Process::Redirect::Pipe, error: Process::Redirect::Close) do |proc|
-        proc.output.gets_to_end.strip
+      (ENV["PATH"]? || "").split(':').each do |dir|
+        next if dir.empty?
+        candidate = File.join(dir, cmd)
+        return candidate if File.file?(candidate) && File::Info.executable?(candidate)
       end
-      output.empty? ? nil : output.split("\n").first
-    rescue
       nil
     end
 
@@ -383,6 +384,8 @@ module Krikri
               end
               File.rename("#{status_path}.timeout.tmp", status_path)
             rescue
+              # Best-effort: the kill below is the point; a failed record
+              # write must not keep this process alive past its budget.
             end
             ::LibC.kill(-Process.pgid, Signal::KILL.value) if Process.pgid == Process.pid
             exit 1
@@ -452,23 +455,15 @@ module Krikri
       diff_mode = false
       batching_enabled = true
       # Persistent remote executor: one long-lived ssh+plugin-daemon session
-      # per (host, become_user) instead of forking ssh+exec per task. Default
-      # since 0.9.501, after the 10-role real-host benchmark measured ~6.3×
-      # mean warm speedup with no regressions. --no-persistent-daemon goes
-      # back to the per-task path for parity benchmarking or specific
-      # debug/edge-case scenarios where the per-task ssh fork is actually
-      # wanted; that path is also the fallback for gather_facts:, batched task
-      # groups, remote async and any daemon-connection failure - so dropping
-      # the flag never reduces functionality, only throughput. `become:` was
-      # on that fallback list until privileged tasks got a daemon of their own.
+      # per (host, become_user) instead of forking ssh+exec per task (the
+      # default). --no-persistent-daemon goes back to the per-task path,
+      # which is also the fallback for gather_facts:, batched task groups,
+      # remote async and any daemon-connection failure.
       persistent_daemon = true
-      # ansible-playbook's default is 5, but ANSIBLE_FORKS (DEFAULT_FORKS) is
-      # the setting's real default and -f/--forks only overrides it. A "fork"
-      # here is a Crystal fiber gated by a channel (see TaskExecutor's per-task
-      # host fan-out), doing pure SSH I/O wait, not a forked Python interpreter,
-      # so a much larger value (e.g. `--forks 25`) is safe and faster on big
-      # inventories; it is opt-in so the default behaves (interleaving under -v,
-      # target-side load) like ansible-playbook.
+      # ANSIBLE_FORKS (DEFAULT_FORKS) is the setting's real default and
+      # -f/--forks only overrides it; ansible-playbook's own fallback is 5.
+      # A "fork" here is a Crystal fiber gated by a channel doing pure SSH
+      # I/O wait, so larger values are safe on big inventories.
       forks = Krikri::AnsibleConfig.forks_setting || 5
       # ansible_forks is the resolved default when -f is absent, not a bare 5.
       Krikri::RunOptions.forks = forks
@@ -480,7 +475,7 @@ module Krikri
       # see ssh_manager.cr's own note on that), not a CLI flag; --gathering
       # below is this project's own pragmatic addition on top of that, and
       # wins if both are given.
-      gathering = ENV["ANSIBLE_GATHERING"]?.try { |mode| mode if {"implicit", "explicit", "smart"}.includes?(mode) } || "implicit"
+      gathering = ENV["ANSIBLE_GATHERING"]?.try { |mode| mode if GATHERING_MODES.includes?(mode) } || "implicit"
 
       # Callback-plugin emulation switches (see src/krikri/profile_tasks.cr and
       # src/krikri/oneline_output.cr for the display halves).
@@ -570,7 +565,6 @@ module Krikri
       connection_password_file = nil.as(String?)
       become_password_file = nil.as(String?)
       flush_cache = false
-      module_path_args = [] of String
       plugin_path_args = [] of String
       vault_id_args = [] of String
       vault_password_file = nil
@@ -631,7 +625,7 @@ module Krikri
 
           parser.on("--gathering=MODE", "Fact gathering policy, matching ansible-playbook: implicit (default, every play re-gathers), explicit (only plays with gather_facts: true), or smart (each host gathered at most once per run; use meta: clear_facts to force a re-gather)") do |mode|
             normalized = mode.strip.downcase
-            unless {"implicit", "explicit", "smart"}.includes?(normalized)
+            unless GATHERING_MODES.includes?(normalized)
               STDERR.puts "Error: --gathering must be 'implicit', 'explicit' or 'smart', got #{mode.inspect}".colorize(:red)
               exit 1
             end
@@ -720,8 +714,7 @@ module Krikri
           parser.on("--flush-cache", "Clear the fact cache before running") do
             flush_cache = true
           end
-          parser.on("-M PATH", "--module-path=PATH", "Accepted for compatibility; modules here are compiled binaries, not a search path") do |mat|
-            module_path_args << mat
+          parser.on("-M PATH", "--module-path=PATH", "Accepted for compatibility; modules here are compiled binaries, not a search path") do
           end
           # Issue #1755 - external module plugins. Deliberately NOT --module-path: that
           # is Ansible's PYTHON module path and stays accepted-and-inert here, while
@@ -1186,8 +1179,10 @@ module Krikri
           end
         end
       rescue ex : Krikri::InvalidStrategyError
-        # Ansible reports an unknown strategy and exits 1.
-        puts "[ERROR]: #{ex.message}".colorize(:red)
+        # Ansible reports an unknown strategy and exits 1. On STDERR, like
+        # every other load refusal (verified against ansible-core 2.21.6:
+        # the PLAY banner goes to stdout, this line to stderr, rc 1).
+        STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
         exit 1
       rescue ex : Krikri::UnexecutableStrategyPluginError
         # No ansible-playbook counterpart to match here: real loads and runs
@@ -1215,12 +1210,6 @@ module Krikri
         # tasks_/vars_/defaults_/handlers_from alike; 2.19.11 exited 4).
         STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
         exit 1
-      rescue ex : Krikri::EndRoleOutsideRoleError
-        # meta: end_role outside any role is Ansible's own parse-time
-        # rejection - parser-error exit code 4 (helpers.py's
-        # load_list_of_tasks, verified against ansible-core 2.19.4).
-        puts "[ERROR]: #{ex.message}".colorize(:red)
-        exit 4
       rescue ex : Krikri::RemovedModuleError
         # A tombstoned-removed module WITH its own custom removal message
         # ("The 'X' module has been removed. ..."). Real refuses the WHOLE
@@ -1350,11 +1339,8 @@ module Krikri
         # no source position was known.
         exit_load_refusal(ex.render, ex.message, 4)
       rescue ex : Krikri::StaticImportUndefinedError
-        # A static import's path referencing an undefined variable is Ansible's
-        # own playbook-load refusal: the [ERROR] + Origin block on STDERR, rc=4
-        # (live-verified vs 2.19.11). The render was built at the raise site (it
-        # needs the source map); print it verbatim, falling back to the generic
-        # parse-error print when no source position was known.
+        # Static import path referencing an undefined variable: rc 4, the
+        # [ERROR] + Origin block on STDERR (issue on the class).
         if render = ex.render
           STDERR.print render
         else
@@ -1388,9 +1374,7 @@ module Krikri
 
       # The listing modes dispatch here, after the inventory warnings:
       # ansible-playbook prints the inventory and unmatched-pattern warnings
-      # before their listing (verified against 2.19.11). The dedup set is
-      # shared with the execution play loop below.
-      pattern_warnings = Set(String).new
+      # before their listing (verified against 2.19.11).
       if quiet_listing_mode
         # --limit is resolved (and validated) before the listing as well: a limit
         # that selects nothing aborts ahead of any listing output - and ahead of
@@ -1400,7 +1384,7 @@ module Krikri
         listing_playbook = playbook || raise "BUG: playbook not parsed"
         listing_playbook.path = playbook_display_path
         playbook.plays.each do |play|
-          warn_unmatched_play_patterns(inventory, play, pattern_warnings)
+          warn_unmatched_play_patterns(inventory, play)
           # Real post-validates each play before it records the listing, so an
           # unconvertible keyword refuses the whole listing (rc=4, not even the
           # "playbook:" line) - the same refusal a real run makes before that
@@ -1603,9 +1587,7 @@ module Krikri
       # gathering mode: Ansible keeps each host's facts in memory for the
       # WHOLE run, so a fact gathered (or set_fact'd) in play 1 is still visible
       # to play 2 - directly AND through hostvars - with no fact cache configured
-      # (verified against ansible-core 2.19.11). This used to be nil under the
-      # default implicit mode, so every play's executor built its own per-play
-      # store and cross-play facts only survived via the fact-cache plugin path.
+      # (verified against ansible-core 2.19.11).
       # Under implicit gathering each play with gather_facts: true still
       # re-gathers and merges over this store (Ansible's own re-gather
       # merges, it does not discard what earlier plays collected), while
@@ -1635,11 +1617,7 @@ module Krikri
 
       # A --limit that matches nothing in the whole inventory aborts before any
       # play: one warning per unmatched pattern, then the no-hosts error, rc 1
-      # (see limit_host_names, shared with the listing modes). Emitted through
-      # ResultDisplay for the same reason as warn_unmatched_play_patterns:
-      # Ansible's Display dedupe of identical warning lines is process-wide, so a
-      # token already warned elsewhere in the run (a lookup, a play's hosts:)
-      # prints once.
+      # (see limit_host_names, shared with the listing modes).
       limit_names = limit_hosts.empty? ? Set(String).new : limit_host_names(inventory, limit_hosts)
 
       # The oneline stdout callback's own startup deprecation (2.21-behavior
@@ -1665,7 +1643,7 @@ module Krikri
       end
 
       playbook.plays.each do |play|
-        warn_unmatched_play_patterns(inventory, play, pattern_warnings)
+        warn_unmatched_play_patterns(inventory, play)
         # Real post-validates the play's always_post_validate keywords here,
         # before the banner and before the play's hosts are matched, and a
         # value its boolean()/float() refuses aborts the whole run.
@@ -1962,19 +1940,14 @@ module Krikri
             # site; print it byte for byte.
             exit_load_refusal(ex.render, ex.message, 250)
           rescue ex : Krikri::HandlerNotFoundError
-            # Ansible aborts the whole run at the notifying task, prints
-            # this one line, and exits 1 with NO play recap (verified against
-            # ansible-core 2.19.4) - see HandlerNotFoundError's own comment.
-            # On STDERR, like every other [ERROR] display line (live-verified
-            # vs 2.19.11: the not-found handler abort prints on stderr).
+            # Ansible aborts the whole run at the notifying task: one line
+            # on STDERR, rc 1, no recap (see HandlerNotFoundError).
             exit_load_refusal(nil, ex.message, 1)
           rescue ex : Krikri::RemovedModuleError
             # Same custom-message tombstone split as the parse-time rescue
             # above: the removal message refuses the whole run, rc=1, with the
             # [ERROR] line + task Origin block on STDERR (probed against
-            # 2.19.11). The exception may carry the render built at its raise
-            # site; some run-time-raised instances (which no longer exist for
-            # module tombstones) rendered message-only.
+            # 2.19.11).
             exit_load_refusal(ex.render, ex.message, 1)
           rescue ex
             # Whatever a runtime-load chain let through that IS one of real's

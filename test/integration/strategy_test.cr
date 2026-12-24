@@ -131,6 +131,34 @@ describe "strategy:" do
     code.must_equal(1)
   end
 
+  # The refusal line itself belongs on STDERR (real ansible-core 2.21.6:
+  # PLAY banner to stdout, [ERROR] block to stderr, rc 1; issue #3345).
+  # run_strategy merges the streams, so this spawns the binary directly
+  # with split capture instead.
+  it "prints the unknown-strategy refusal to stderr" do
+    dir = File.tempname("strategy-stderr")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "inv.ini"),
+      "[g]\nh1 ansible_connection=local\n")
+    File.write(File.join(dir, "pb.yml"), <<-YAML)
+      - hosts: all
+        gather_facts: false
+        strategy: nosuchstrat3345
+        tasks:
+          - ansible.builtin.debug:
+              msg: hi
+      YAML
+    out_io = IO::Memory.new
+    err_io = IO::Memory.new
+    status = Process.run(BINARY, ["-i", "inv.ini", "pb.yml"],
+      output: out_io, error: err_io, chdir: dir)
+    status.exit_code.must_equal(1)
+    err_io.to_s.must_include("[ERROR]: Invalid play strategy specified: nosuchstrat3345")
+    out_io.to_s.wont_include("[ERROR]: Invalid play strategy specified")
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
+
   # `debug` is Ansible's interactive debugger strategy - linear plus a
   # stdin prompt only when a task fails - so a run with no failure
   # prints ordinary linear output (live-verified vs ansible-core
