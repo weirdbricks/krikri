@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [write the config] ********************************************************
+[ERROR]: Task failed: Error processing keyword 'notify': Syntax error in template: No filter named 'nosuchfilter'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: write the config
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'notify'.
+Origin: <WORK>/playbook.yml:7:15
+
+5       command: "true"
+6       changed_when: true
+7       notify: ["restart web", "restart {{ 'web' | nosuchfilter }}"]
+                ^ column 15
+
+<<< caused by >>>
+
+Syntax error in template: No filter named 'nosuchfilter'.
+Origin: <WORK>/playbook.yml:7:31
+
+5       command: "true"
+6       changed_when: true
+7       notify: ["restart web", "restart {{ 'web' | nosuchfilter }}"]
+                                ^ column 31
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'notify': Syntax error in template: No filter named 'nosuchfilter'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

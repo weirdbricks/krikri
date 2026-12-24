@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [write the config] ********************************************************
+[ERROR]: Task failed: Error processing keyword 'notify': 'service_nmae' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4     service_name: web
+5   tasks:
+6     - name: write the config
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'notify': 'service_nmae' is undefined
+Origin: <WORK>/playbook.yml:9:15
+
+7       command: "true"
+8       changed_when: true
+9       notify: "restart {{ service_nmae }}"
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'notify': 'service_nmae' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
