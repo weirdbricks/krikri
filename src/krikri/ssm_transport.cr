@@ -81,13 +81,12 @@ module Krikri
       end
     end
 
-    record TransferCapabilities, gzip : Bool, zstd : Bool = false
+    # The capability record lives in the registry (it caches it per
+    # dispatch key, #3514); this alias keeps existing references valid.
+    alias TransferCapabilities = SsmRegistry::TransferCapabilities
     record UploadSource, path : String, decoder : String, cleanup : Proc(Nil)
 
     PROBE_COMMAND = %q{if command -v gzip >/dev/null 2>&1; then g=gzip; else g=no; fi; if command -v zstd >/dev/null 2>&1; then z=zstd; else z=no; fi; printf '%s %s\n' "$g" "$z"}
-
-    @@capability_mutex = Mutex.new
-    @@capabilities = Hash(UInt64, TransferCapabilities).new
 
     # Last-progress clock for the pipe's idle cap; traffic in either
     # direction resets it.
@@ -487,7 +486,14 @@ module Krikri
                                       start_marker : String, output : IO,
                                       started_signal : Channel(Nil),
                                       progress : PipeProgress) : Result?
-      prefix = ""
+      # Only a bounded tail is retained while looking for the marker (the
+      # same capped- diagnostic text is rebuilt from it), so a target that
+      # never sends the marker costs linear work and constant memory
+      # instead of an ever-growing prefix rescanned from position 0 (#3515).
+      prefix = ByteTail.new(marker: start_marker.bytesize,
+        cap: 4016, prefix_tail: true)
+      scanner = MarkerScanner.new(start_marker)
+      marker_seen = false
       start_seen = false
       decoder = SsmPipeFrame::Decoder.new
 
@@ -500,23 +506,40 @@ module Krikri
           next
         end
 
-        prefix += String.new(output_item.bytes)
-        if (index = prefix.index(start_marker))
-          after = index + start_marker.size
-          if (newline = prefix.index('\n', after))
+        if marker_seen
+          # The marker line's newline can itself arrive in a later chunk;
+          # bytes up to it belong to the line, not to the bridge frames.
+          if newline = output_item.bytes.index('\n'.ord.to_u8)
             start_seen = true
             started_signal.send(nil) unless started_signal.closed?
-            remainder = prefix[(newline + 1)..]
-            drain_pipe_frames(decoder, remainder.to_slice, output) unless remainder.empty?
-            prefix = ""
+            remainder = output_item.bytes[(newline + 1)..]
+            drain_pipe_frames(decoder, remainder, output) unless remainder.empty?
+            prefix.clear
           end
+          next
+        end
+
+        if scanner.feed(output_item.bytes)
+          marker_seen = true
+          # Bytes before the marker were diagnostics only; drop them so a
+          # closed-before-newline stream reports no stale prefix.
+          prefix.clear
+          if newline = scanner.remainder.index('\n'.ord.to_u8)
+            start_seen = true
+            started_signal.send(nil) unless started_signal.closed?
+            remainder = scanner.remainder[(newline + 1)..]
+            drain_pipe_frames(decoder, remainder, output) unless remainder.empty?
+            prefix.clear
+          end
+        else
+          prefix.push(output_item.bytes)
         end
       end
 
       # Closed before the bridge started: whatever the target wrote is the
       # only diagnostic there is; keep it.
       unless start_seen || prefix.empty?
-        detail = prefix.delete('\r').strip
+        detail = String.new(prefix.to_slice).delete('\r').strip
         detail = detail[0, 4000] if detail.size > 4000
         return Result.new(exit_code: session.exit_code || TRANSPORT_FAILURE, stdout: "",
           stderr: "rsync pipe closed before the target started the bridge: #{detail}")
@@ -628,19 +651,30 @@ module Krikri
       true
     end
 
-    private def self.capabilities_locked(conn : ConnectionSettings,
-                                         session : SsmRegistry::SessionHandle,
-                                         settings : SsmSettings,
-                                         timeout : Int32) : TransferCapabilities
-      @@capability_mutex.synchronize do
-        if cached = @@capabilities[session.object_id]?
+    # Not private: specs exercise the cache-hit path (point 7) directly.
+    def self.capabilities_locked(conn : ConnectionSettings,
+                                 session : SsmRegistry::SessionHandle,
+                                 settings : SsmSettings,
+                                 timeout : Int32) : TransferCapabilities
+      # Keyed by the registry's dispatch identity and evicted with the
+      # session (see SsmRegistry), never by object_id: a garbage-collected
+      # session's id can be reused by a later session, which must not
+      # inherit another target's probed capabilities (#3514).
+      key = SsmRegistry.key_for(conn.host_name, settings)
+      if cached = SsmRegistry.capabilities_for(key)
+        # A cache hit is only trusted while the registry still holds this
+        # exact session under the key: after a drop/reopen the entry was
+        # evicted with the old session, and a hit here would be stale.
+        if SsmRegistry.key_for(session) == key
           return cached
         end
+        SsmRegistry.forget_capabilities(key)
       end
 
       result = exec_locked(conn, session, settings, PROBE_COMMAND, timeout)
       capabilities = parse_capabilities(result)
-      @@capability_mutex.synchronize { @@capabilities[session.object_id] = capabilities }
+      stored_key = SsmRegistry.key_for(session) || key
+      SsmRegistry.store_capabilities(stored_key, capabilities)
       capabilities
     end
 
@@ -659,16 +693,17 @@ module Krikri
     private def self.wait_for_marker(session : SsmRegistry::SessionHandle, marker : String,
                                      timeout : Int32) : Bool
       done = Channel(Bool).new(1)
-      buffer = ""
       spawn do
+        # Byte-based tail search: only the marker-sized tail is retained, so
+        # a marker that never comes costs linear work and bounded memory,
+        # and a multi-byte character split across chunks cannot corrupt
+        # the search (String#size would count characters, not bytes).
+        scanner = MarkerScanner.new(marker)
         found = false
         while output = session.read?
           next unless output.stream == KrikriAwsSsm::Stream::Stdout
-          buffer += String.new(output.bytes)
-          if buffer.includes?(marker)
-            found = true
-            break
-          end
+          found = scanner.feed(output.bytes)
+          break if found
         end
         done.send(found)
       end
@@ -684,19 +719,26 @@ module Krikri
     private def self.collect(session : SsmRegistry::SessionHandle, markers : Markers,
                              timeout : Int32) : Result
       await_result(session, timeout, "command") do |done|
-        raw_stdout = ""
-        raw_stderr = ""
+        # Accumulate bytes in buffers and search only the new chunk plus
+        # the marker-sized tail each time, instead of rescanning the whole
+        # output after every chunk (quadratic for large output, #3516).
+        # Bytes (not String) so a character split across chunks is only
+        # decoded once the full output is in hand; parse_exec_output then
+        # applies the exact same CR stripping and marker split as before.
+        stdout_io = IO::Memory.new
+        stderr_io = IO::Memory.new
+        scanner = MarkerScanner.new(markers.finish)
         result = nil
         while output = session.read?
-          text = String.new(output.bytes)
           if output.stream == KrikriAwsSsm::Stream::Stderr
-            raw_stderr += text
+            stderr_io.write(output.bytes)
             next
           end
 
-          raw_stdout += text
-          if raw_stdout.includes?(markers.finish)
-            result = parse_exec_output(raw_stdout, raw_stderr, markers.start, markers.finish) ||
+          stdout_io.write(output.bytes)
+          if scanner.feed(output.bytes)
+            result = parse_exec_output(String.new(stdout_io.to_slice),
+              String.new(stderr_io.to_slice), markers.start, markers.finish) ||
                      missing_exit_result
             break
           end
@@ -711,19 +753,20 @@ module Krikri
     private def self.collect_after_ready(session : SsmRegistry::SessionHandle,
                                          end_marker : String, timeout : Int32) : Result
       await_result(session, timeout, "command") do |done|
-        raw_stdout = ""
-        raw_stderr = ""
+        stdout_io = IO::Memory.new
+        stderr_io = IO::Memory.new
+        scanner = MarkerScanner.new(end_marker)
         result = nil
         while output = session.read?
-          text = String.new(output.bytes)
           if output.stream == KrikriAwsSsm::Stream::Stderr
-            raw_stderr += text
+            stderr_io.write(output.bytes)
             next
           end
 
-          raw_stdout += text
-          if raw_stdout.includes?(end_marker)
-            result = parse_tail(raw_stdout, raw_stderr, end_marker) || missing_exit_result
+          stdout_io.write(output.bytes)
+          if scanner.feed(output.bytes)
+            result = parse_tail(String.new(stdout_io.to_slice),
+              String.new(stderr_io.to_slice), end_marker) || missing_exit_result
             break
           end
         end
@@ -845,6 +888,111 @@ module Krikri
           end
           false
         end
+      end
+    end
+
+    # Incremental byte search for one marker across chunk boundaries.
+    # Each chunk is searched together with only the marker-sized tail of
+    # everything before it, so a marker split at any position is still
+    # found while the work per chunk is proportional to the chunk, not to
+    # the output so far. Bytes rather than String: a multi-byte character
+    # split across chunks stays valid bytes here (String#size counts
+    # characters, bytesize counts bytes).
+    # Not private: specs construct it directly for the bounded-tail checks.
+    class MarkerScanner
+      getter remainder = Bytes.empty
+
+      def initialize(marker : String)
+        @marker = marker.to_slice
+        @tail = Bytes.empty
+      end
+
+      # True once the marker has completed in the bytes seen so far;
+      # *remainder* then holds whatever followed it in the final chunk
+      # plus the retained tail before it.
+      def feed(bytes : Bytes) : Bool
+        return false if bytes.empty?
+        window = @tail.size > 0 ? (@tail + bytes) : bytes
+        if index = find_bytes(window, @marker)
+          @remainder = window[(index + @marker.size)..]
+          @tail = Bytes.empty
+          true
+        else
+          keep_tail(window)
+          false
+        end
+      end
+
+      # Bytes retained for the boundary search (spec seam: bounded-tail
+      # assertions read this instead of timing anything).
+      def tail_size : Int32
+        @tail.size
+      end
+
+      private def keep_tail(window : Bytes) : Nil
+        keep = @marker.size - 1
+        return if keep <= 0
+        @tail = window.size > keep ? window[(window.size - keep)..].dup : window.dup
+      end
+
+      private def find_bytes(haystack : Bytes, needle : Bytes) : Int32?
+        return 0 if needle.empty?
+        return nil if haystack.size < needle.size
+        last = haystack.size - needle.size
+        index = 0
+        while index <= last
+          if haystack[index, needle.size] == needle
+            return index
+          end
+          index += 1
+        end
+        nil
+      end
+    end
+
+    # A byte buffer that retains at most *capacity* bytes (the last ones
+    # seen) plus, when *prefix_tail* is set, the head of the stream. The
+    # pipe prefix before the start marker is diagnostics only: the
+    # closed-before-start error is built from its first 4000 characters
+    # (after CR stripping), so keeping the head preserves that text
+    # exactly while the total stays bounded (#3515).
+    # Not private: specs construct it directly for the bounded-tail checks.
+    class ByteTail
+      def initialize(marker : Int32, cap : Int32, prefix_tail : Bool = false)
+        @capacity = cap
+        @prefix_tail = prefix_tail
+        @marker_size = marker
+        @head_size = @capacity - marker
+        @bytes = Bytes.empty
+      end
+
+      def push(bytes : Bytes) : Nil
+        combined = @bytes.size > 0 ? (@bytes + bytes) : bytes
+        if combined.size <= @capacity
+          @bytes = combined.dup
+        elsif @prefix_tail && @head_size > 0
+          head = combined[0, @head_size]
+          tail = combined[(combined.size - @marker_size)..]
+          @bytes = head + tail
+        else
+          @bytes = combined[(combined.size - @capacity)..].dup
+        end
+      end
+
+      def clear : Nil
+        @bytes = Bytes.empty
+      end
+
+      def empty? : Bool
+        @bytes.empty?
+      end
+
+      def size : Int32
+        @bytes.size
+      end
+
+      def to_slice : Bytes
+        @bytes
       end
     end
 

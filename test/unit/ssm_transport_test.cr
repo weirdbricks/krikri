@@ -123,6 +123,150 @@ private def ssm_test_connection(settings : Krikri::SsmSettings) : Krikri::Connec
   )
 end
 
+# A fake session that answers one exec with *chunks* verbatim, so marker
+# splits, split multi-byte characters and multi-megabyte output can be
+# driven chunk by chunk. The prep sentinel is answered like the shell fake.
+# Every exec gets its own random markers, so the fake reads the BEGIN and
+# END markers out of the command text written to it and builds its chunks
+# from them; the *chunks* proc receives those markers and returns the
+# bytes to send. The pipe launch line carries its start marker as two
+# quoted halves, so those are read back the same way.
+class ChunkedSsmSession
+  include Krikri::SsmRegistry::SessionHandle
+
+  @outputs : Channel(KrikriAwsSsm::Output?)
+  @closed = false
+  @answered = false
+
+  def initialize(@chunks : Proc(String, String, Array(Bytes)), @exit_code_value : Int32? = nil)
+    # Room for the prep answer plus every chunk: writes must never block
+    # waiting for a reader that only starts once the write returns.
+    @outputs = Channel(KrikriAwsSsm::Output?).new(8192)
+  end
+
+  def write(bytes : Bytes) : Nil
+    write(String.new(bytes))
+  end
+
+  def write(text : String) : Nil
+    if text.includes?("stty -echo")
+      if first = text.scan(/KRIKRI-SSM-[0-9a-f]+-/).first?
+        @outputs.send(KrikriAwsSsm::Output.new(KrikriAwsSsm::Stream::Stdout, (first[0] + "KRIKRI\n").to_slice))
+      end
+      return
+    end
+    return if @answered
+    @answered = true
+    start = text.scan(/KRIKRI-SSM-BEGIN-[0-9a-f]+/)[0][0]
+    finish = text.scan(/KRIKRI-SSM-END-[0-9a-f]+/)[0][0]
+    @chunks.call(start, finish).each do |chunk|
+      @outputs.send(KrikriAwsSsm::Output.new(KrikriAwsSsm::Stream::Stdout, chunk))
+    end
+    @outputs.close
+  end
+
+  def write_raw(bytes : Bytes) : Nil
+  end
+
+  def read? : KrikriAwsSsm::Output?
+    @outputs.receive?
+  end
+
+  def closed? : Bool
+    @closed
+  end
+
+  def close_reason : KrikriAwsSsm::CloseReason?
+    nil
+  end
+
+  def error : Exception?
+    nil
+  end
+
+  def exit_code : Int32?
+    @exit_code_value
+  end
+
+  def terminate : Nil
+    @closed = true
+  end
+
+  def resume : Nil
+  end
+end
+
+# Pipe counterpart of ChunkedSsmSession: reads the start marker's two
+# quoted halves out of the launch line and builds its chunks from them.
+class ChunkedPipeSession
+  include Krikri::SsmRegistry::SessionHandle
+
+  @outputs = Channel(KrikriAwsSsm::Output?).new(8192)
+  @closed = false
+  @answered = false
+
+  def initialize(@chunks : Proc(String, Array(Bytes)), @exit_code_value : Int32? = 0)
+  end
+
+  def write(bytes : Bytes) : Nil
+    write(String.new(bytes))
+  end
+
+  def write(text : String) : Nil
+    if text.includes?("stty -echo")
+      if first = text.scan(/KRIKRI-SSM-[0-9a-f]+-/).first?
+        @outputs.send(KrikriAwsSsm::Output.new(KrikriAwsSsm::Stream::Stdout, (first[0] + "KRIKRI\n").to_slice))
+      end
+      return
+    end
+    return if @answered
+    # Only the launch line carries the marker halves; other writes (the
+    # pipe input feader) must not consume *text* as the launch line.
+    return unless text.includes?("KRIKRI_SSM_PIPE_START_A=")
+    @answered = true
+    head = text[/KRIKRI_SSM_PIPE_START_A=(?:'([^']+)'|(\S+))/, 1]? ||
+           text[/KRIKRI_SSM_PIPE_START_A=(?:'([^']+)'|(\S+))/, 2]
+    tail = text[/KRIKRI_SSM_PIPE_START_B=(?:'([^']+)'|(\S+))/, 1]? ||
+           text[/KRIKRI_SSM_PIPE_START_B=(?:'([^']+)'|(\S+))/, 2]
+    marker = "#{head}#{tail}"
+    @chunks.call(marker).each do |chunk|
+      @outputs.send(KrikriAwsSsm::Output.new(KrikriAwsSsm::Stream::Stdout, chunk))
+    end
+    @outputs.close
+  end
+
+  def write_raw(bytes : Bytes) : Nil
+  end
+
+  def read? : KrikriAwsSsm::Output?
+    @outputs.receive?
+  end
+
+  def closed? : Bool
+    @closed
+  end
+
+  def close_reason : KrikriAwsSsm::CloseReason?
+    nil
+  end
+
+  def error : Exception?
+    nil
+  end
+
+  def exit_code : Int32?
+    @exit_code_value
+  end
+
+  def terminate : Nil
+    @closed = true
+    @outputs.close unless @outputs.closed?
+  end
+
+  def resume : Nil
+  end
+end
+
 private def install_fake_ssm_session : FakeSsmShellSession
   fake = FakeSsmShellSession.new
   Krikri::SsmRegistry.session_factory =
@@ -328,6 +472,192 @@ describe Krikri::SsmTransport do
       source.decoder.must_equal("raw")
       source.path.must_equal(source_path)
     end
+  end
+end
+
+describe "Krikri::SsmTransport chunked collection (#3515/#3516)" do
+  serial!
+
+  private def chunked_exec_result(chunks : Proc(String, String, Array(Bytes))) : Krikri::SsmTransport::Result
+    Krikri::SsmRegistry.close_all
+    fake = ChunkedSsmSession.new(chunks)
+    Krikri::SsmRegistry.session_factory =
+      ->(_settings : Krikri::SsmSettings) : Krikri::SsmRegistry::SessionHandle { fake }
+    conn = ssm_test_connection(Krikri::SsmSettings.new("i-0123456789"))
+    Krikri::SsmTransport.exec(conn, "echo hi", 10)
+  end
+
+  before_each do
+    Krikri::SsmRegistry.close_all
+    Krikri::SsmRegistry.session_factory = nil
+  end
+
+  after_each do
+    Krikri::SsmRegistry.close_all
+    Krikri::SsmRegistry.session_factory = nil
+  end
+
+  it "finds the finish marker split at every position across chunks" do
+    sample = "KRIKRI-SSM-END-#{Random::Secure.hex(12)}"
+    (0..sample.bytesize).each do |split|
+      result = chunked_exec_result(->(start : String, finish : String) {
+        rest = "#{finish}\n"
+        [
+          "\n#{start}\n".to_slice,
+          "hello\n\n0\n".to_slice,
+          rest.to_slice[0, split],
+          rest.to_slice[split..],
+        ].reject(&.empty?)
+      })
+      result[:exit_code].must_equal(0)
+      result[:stdout].must_equal("hello\n")
+    end
+  end
+
+  it "finds a marker fed one byte at a time" do
+    result = chunked_exec_result(->(start : String, finish : String) {
+      text = "\n#{start}\nhello\n\n0\n#{finish}\n"
+      text.bytes.map { |byte| Bytes[byte] }
+    })
+    result[:exit_code].must_equal(0)
+    result[:stdout].must_equal("hello\n")
+  end
+
+  it "finds a marker split into three pieces" do
+    result = chunked_exec_result(->(start : String, finish : String) {
+      [
+        "\n#{start}\nhello\n\n0\n".to_slice,
+        finish.to_slice[0, 7],
+        finish.to_slice[7, 11],
+        (finish.to_slice[18..] + "\n".to_slice),
+      ]
+    })
+    result[:exit_code].must_equal(0)
+    result[:stdout].must_equal("hello\n")
+  end
+
+  it "keeps a multi-byte character split across chunks intact" do
+    result = chunked_exec_result(->(start : String, finish : String) {
+      [
+        "\n#{start}\ncaf".to_slice,
+        Bytes[0xc3_u8],
+        Bytes[0xa9_u8],
+        "\n\n7\n#{finish}\n".to_slice,
+      ]
+    })
+
+    # parse_exec_output keeps the newline that precedes the exit-code
+    # tail in stdout (body ends "café\n\n7\n", tail is "\n7\n"), so
+    # the expected stdout carries that trailing newline.
+    result[:exit_code].must_equal(7)
+    result[:stdout].must_equal("café\n")
+  end
+
+  it "reports a transport failure for invalid UTF-8 in stdout, as before" do
+    # parse_exec_output's regex match raises on illegal UTF-8; the old
+    # String accumulation raised the same way in the reader fiber, and
+    # collect falls back to a transport failure. Behaviour is unchanged:
+    # scanning stays byte-based, but the parse still rejects the bytes.
+    result = chunked_exec_result(->(start : String, finish : String) {
+      [
+        "\n#{start}\n".to_slice,
+        Bytes[0x61_u8, 0xff_u8, 0x62_u8],
+        "\n\n3\n#{finish}\n".to_slice,
+      ]
+    })
+
+    result[:exit_code].must_equal(255)
+    result[:stdout].must_equal("")
+  end
+
+  private def chunked_pipe_result(chunks : Proc(String, Array(Bytes))) : Tuple(Int32, Bytes)
+    Krikri::SsmRegistry.close_all
+    fake = ChunkedPipeSession.new(chunks)
+    Krikri::SsmRegistry.session_factory =
+      ->(_settings : Krikri::SsmSettings) : Krikri::SsmRegistry::SessionHandle { fake }
+    conn = ssm_test_connection(Krikri::SsmSettings.new("i-0123456789"))
+    output = IO::Memory.new
+    input = IO::Memory.new("input".to_slice)
+    result = Krikri::SsmTransport.pipe(conn, "run-bridge", "status.txt", "stderr.txt", input, output, 10)
+    {result[:exit_code], output.to_slice}
+  end
+
+  it "reuses cached capabilities for the same session but never for a different one" do
+    probe = install_fake_ssm_session
+    conn = ssm_test_connection(Krikri::SsmSettings.new("i-0123456789"))
+    settings = Krikri::SsmSettings.new("i-0123456789")
+    session = Krikri::SsmRegistry.get_or_open("web1", settings)
+
+    first = Krikri::SsmTransport.capabilities_locked(conn, session, settings, 10)
+    probe.writes.count(&.includes?("command -v gzip")).must_equal(1)
+
+    # Same session, same key: the probe is not repeated, and key_for
+    # (which takes the registry mutex) does not deadlock on itself.
+    Krikri::SsmTransport.capabilities_locked(conn, session, settings, 10).must_equal(first)
+    probe.writes.count(&.includes?("command -v gzip")).must_equal(1)
+
+    # A different session object under another key must not be handed
+    # web1's cached capabilities: it probes again on its own session.
+    other_settings = Krikri::SsmSettings.new("i-9876543210")
+    other_conn = Krikri::ConnectionSettings.new(
+      other_settings.target, "ssm-user", nil, nil, nil,
+      [] of String, [] of String,
+      host_name: "web2", connection_type: "aws_ssm", ssm: other_settings
+    )
+    other = Krikri::SsmRegistry.get_or_open("web2", other_settings)
+    Krikri::SsmTransport.capabilities_locked(other_conn, other, other_settings, 10)
+    probe.writes.count(&.includes?("command -v gzip")).must_equal(2)
+  end
+
+  it "finds the pipe start marker split at every position, newline in a later chunk" do
+    frame = SsmPipeFrame.encode("payload".to_slice)
+
+    sample = "!KRIKRI-SSM-PIPE-START-#{Random::Secure.hex(10)}"
+    (0..sample.bytesize).each do |split|
+      exit_code, payload = chunked_pipe_result(->(marker : String) {
+        [
+          "banner\n".to_slice,
+          marker.to_slice[0, split],
+          marker.to_slice[split..],
+          "\n".to_slice,
+          frame,
+        ].reject(&.empty?)
+      })
+      exit_code.must_equal(0)
+      payload.must_equal("payload".to_slice)
+    end
+  end
+
+  it "retains only a bounded tail when the marker never arrives" do
+    marker = "!KRIKRI-SSM-PIPE-START-deadbeef"
+    scanner = Krikri::SsmTransport::MarkerScanner.new(marker)
+    tail = Krikri::SsmTransport::ByteTail.new(marker: marker.bytesize, cap: 4016, prefix_tail: true)
+
+    2000.times do
+      chunk = ("x" * 1024).to_slice
+      scanner.feed(chunk).must_equal(false)
+      tail.push(chunk)
+    end
+
+    assert scanner.tail_size <= marker.bytesize - 1
+    assert tail.size <= 4016
+  end
+
+  it "collects several megabytes of chunked output exactly" do
+    line = "x" * 1024
+    result = chunked_exec_result(->(start : String, finish : String) {
+      chunks = ["\n#{start}\n".to_slice]
+      3000.times { chunks << line.to_slice }
+      chunks << "\n\n0\n#{finish}\n".to_slice
+      chunks
+    })
+
+    result[:exit_code].must_equal(0)
+    # parse_exec_output keeps the newline preceding the exit-code tail
+    # in stdout, so the collected output ends with one extra newline.
+    expected = (line * 3000) + "\n"
+    result[:stdout].bytesize.must_equal(expected.bytesize)
+    result[:stdout].must_equal(expected)
   end
 end
 
