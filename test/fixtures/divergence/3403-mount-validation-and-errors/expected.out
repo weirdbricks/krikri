@@ -1,0 +1,127 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed a blocking regular file for the mkdir case] *************************
+changed: [localhost]
+
+TASK [Missing path] ************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: path
+Origin: <WORK>/playbook.yml:17:7
+
+15         mode: "0644"
+16
+17     - name: Missing path
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: path"}
+...ignoring
+
+TASK [Show missing path msg] ***************************************************
+ok: [localhost] => {
+    "r_missing_path.msg": "missing required arguments: path"
+}
+
+TASK [Missing state] ***********************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: state
+Origin: <WORK>/playbook.yml:30:7
+
+28         var: r_missing_path.msg
+29
+30     - name: Missing state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: state"}
+...ignoring
+
+TASK [Show missing state msg] **************************************************
+ok: [localhost] => {
+    "r_missing_state.msg": "missing required arguments: state"
+}
+
+TASK [Bogus state choice] ******************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, absent_from_fstab, mounted, present, unmounted, remounted, ephemeral, got: bogus
+Origin: <WORK>/playbook.yml:43:7
+
+41         var: r_missing_state.msg
+42
+43     - name: Bogus state choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, absent_from_fstab, mounted, present, unmounted, remounted, ephemeral, got: bogus"}
+...ignoring
+
+TASK [Show bogus state msg] ****************************************************
+ok: [localhost] => {
+    "r_bogus_state.msg": "value of state must be one of: absent, absent_from_fstab, mounted, present, unmounted, remounted, ephemeral, got: bogus"
+}
+
+TASK [Missing src and fstype for present] **************************************
+[ERROR]: Task failed: Module failed: state is present but all of the following are missing: src, fstype
+Origin: <WORK>/playbook.yml:56:7
+
+54         var: r_bogus_state.msg
+55
+56     - name: Missing src and fstype for present
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "state is present but all of the following are missing: src, fstype"}
+...ignoring
+
+TASK [Show missing src msg] ****************************************************
+ok: [localhost] => {
+    "r_missing_src.msg": "state is present but all of the following are missing: src, fstype"
+}
+
+TASK [Unsupported parameter after required_if passes] **************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.posix.mount) module: boguskey. Supported parameters include: backup, boot, dump, fstab, fstype, opts, opts_no_log, passno, path, src, state (name).
+Origin: <WORK>/playbook.yml:68:7
+
+66         var: r_missing_src.msg
+67
+68     - name: Unsupported parameter after required_if passes
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.posix.mount) module: boguskey. Supported parameters include: backup, boot, dump, fstab, fstype, opts, opts_no_log, passno, path, src, state (name)."}
+...ignoring
+
+TASK [Show unsupported msg] ****************************************************
+ok: [localhost] => {
+    "r_unsupported.msg": "Unsupported parameters for (ansible.posix.mount) module: boguskey. Supported parameters include: backup, boot, dump, fstab, fstype, opts, opts_no_log, passno, path, src, state (name)."
+}
+
+TASK [name alias over a divergent path value] **********************************
+changed: [localhost]
+
+TASK [Show alias winner and fstab] *********************************************
+ok: [localhost] => {
+    "msg": "name=<WORK>/mnt-name"
+}
+
+TASK [Read the fstab back] *****************************************************
+ok: [localhost]
+
+TASK [Show the fstab] **********************************************************
+ok: [localhost] => {
+    "fstab_after.stdout": "tmpfs <WORK>/mnt-name tmpfs defaults 0 0"
+}
+
+TASK [Ephemeral under a regular file] ******************************************
+[ERROR]: Task failed: Module failed: Error making dir <WORK>/blocker/inner: [Errno 20] Not a directory: b'<WORK>/blocker/inner'
+Origin: <WORK>/playbook.yml:106:7
+
+104         var: fstab_after.stdout
+105
+106     - name: Ephemeral under a regular file
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error making dir <WORK>/blocker/inner: [Errno 20] Not a directory: b'<WORK>/blocker/inner'"}
+...ignoring
+
+TASK [Show mkdir msg] **********************************************************
+ok: [localhost] => {
+    "r_mkdir.msg": "Error making dir <WORK>/blocker/inner: [Errno 20] Not a directory: b'<WORK>/blocker/inner'"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

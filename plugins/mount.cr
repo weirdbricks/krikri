@@ -4,169 +4,114 @@ require "json"
 require "../src/krikri/base_plugin"
 
 module Krikri
-  # Mount plugin - manages /etc/fstab entries and (optionally) actually
-  # mounts/unmounts a filesystem. Compatible with Ansible's
-  # ansible.posix.mount module.
+  # ansible.posix.mount: manages fstab entries and (optionally) the
+  # live mount. Linux only (no vfstab/BSD variants).
   #
-  # Supported parameters:
-  # - path: mount point (required)
-  # - src / fstype: device and filesystem type (required when
-  #   state: present or mounted, matching Ansible's own
-  #   required_if - confirmed via its actual argument_spec, not assumed)
-  # - opts: mount options (default "defaults")
-  # - dump / passno: fstab fields (default "0")
-  # - boot: whether the filesystem mounts on boot (default true) - false
-  #   appends "noauto" to opts, matching Ansible's behavior exactly
-  # - fstab: path to the fstab file (default /etc/fstab)
-  # - backup: copy the fstab file to a timestamped backup before writing
-  #   (default false)
-  # - state: present | absent | absent_from_fstab | mounted | unmounted |
-  #   remounted (required)
-  # - check_mode: report what would change without writing anything or
-  #   mounting/unmounting
+  # Parameters: path (required; `name` alias - wins over path when both
+  # are given, as in AnsibleModule), state (required: present, absent,
+  # absent_from_fstab, mounted, unmounted, remounted, ephemeral), src/
+  # fstype (required for present/mounted/ephemeral), opts (default
+  # "defaults"; boot: false appends noauto), dump/passno (default "0"),
+  # boot (default true), fstab (default /etc/fstab), backup (default
+  # false), opts_no_log (accepted; mount.py only adds opts to no_log
+  # values, an engine-level concern).
   #
-  # Fstab line format and idempotency logic (matched by `path`, comparing
-  # src/fstype/opts/dump/passno) verified by reading the
-  # ansible.posix mount.py source directly, not assumed from docs -
-  # updates the matching line in place (preserving every other line
-  # byte-for-byte) rather than removing and re-appending.
+  # fstab editing matches mount.py: lines are matched by (escaped) name
+  # - plus src for swap/none lines - and merged field-by-field in place,
+  # preserving every other line byte-for-byte. Every mount/umount exit
+  # code is propagated as a task failure with the command's output.
   #
-  # Native vs shell-out: the fstab file-editing calls (`cat` -> native
-  # `File.read_lines(chomp: false)`, `cp` backup -> native `File.copy`,
-  # `mkdir -p` -> native `Dir.mkdir_p`) are converted to native Crystal
-  # for local connections, like the other file plugins - but, unlike
-  # those, mount genuinely supports remote hosts (its fstab write path
-  # already branches on `local_connection?`), so each one keeps an
-  # SSH branch back to the shell command for non-local hosts, where a
-  # native `File.*` call would read/write the control node's filesystem
-  # instead of the target's. The actual `mount`/`umount`/`mountpoint`
-  # calls are genuine system operations and stay shelled-out either way.
+  # state: remounted runs `mount -o remount[,opts] [-T fstab] path` and
+  # always reports changed. With custom opts a failure fails outright;
+  # without, mount.py falls back to umount + bare mount.
   #
-  # state: remounted (Linux `mount -o remount[,opts] [-T fstab] path`,
-  # verified against Ansible.posix mount.py's own `remount()`
-  # function source, not assumed - the BSD `-u` variant isn't
-  # implemented, Linux-only like the rest of this plugin) always reports
-  # `changed: true` on success, matching Ansible's own documented
-  # behavior (a remount is inherently "did something," not a state
-  # comparison). If `opts:` is given (and isn't the literal string
-  # `"defaults"`) and the remount command itself fails, this fails with
-  # Ansible's own exact message rather than silently doing nothing -
-  # verified against the source, not paraphrased. When `opts:` is
-  # absent/`"defaults"` and the remount command fails instead (e.g. the
-  # mount point isn't actually in `fstab` yet, which `remounted` expects
-  # is exactly the common case where a fstab entry was just added in the
-  # same task/play), Ansible falls back to a full `umount` + `mount`
-  # cycle using the fstab entry (a bare `mount <path>` with no `-t`/`-o`
-  # consults fstab for the matching line) - implemented here too now, and
-  # only fails for real if BOTH the remount attempt AND that fallback
-  # cycle fail. No path in this plugin is exit-code-blind anymore -
-  # every `mount`/`umount` invocation propagates a real command failure
-  # as a task failure with the command's own stdout/stderr, matching
-  # Ansible.posix.mount's verified `fail_json` behavior.
+  # state: ephemeral ignores fstab entirely (fstab/backup/dump/passno
+  # accepted but inert), mounts with -t/-o/src on the command line, and
+  # fails rather than overriding an already-mounted different source.
   #
-  # state: ephemeral (`path`/`src`/`fstype` required, same as
-  # `present`/`mounted` - verified against Ansible's own
-  # `required_if`) mounts without ever touching `fstab` at all, matching
-  # Ansible's own "The fstab is completely ignored" behavior -
-  # `fstab:`/`backup:`/`dump:`/`passno:` are all accepted but silently
-  # have no effect here, same as Ansible. If the mount point isn't
-  # currently mounted, this creates it (`mkdir -p`) and mounts for real
-  # (`mount -t <fstype> -o <opts> <src> <path>`, `opts:` verified to still
-  # get `boot: false`'s `noauto` treatment even though there's no fstab
-  # entry to append it to - confirmed against observed behavior,
-  # which computes that unconditionally before the ephemeral-specific
-  # fstab skip). If it's *already* mounted, Ansible compares the
-  # mount table's actual current source device against the requested
-  # `src:` (a new `current_mount_source`, reading `/proc/mounts` - no
-  # `findmnt` dependency, matching the same "no new binary requirement"
-  # preference the rest of this codebase already has) - a match triggers
-  # a remount (reusing the exact same `mount -o remount[,opts]` shape
-  # `state: remounted` already implements above); a mismatch fails
-  # clearly with Ansible's own exact message rather than risking an
-  # unwanted unmount/override, matching its own documented behavior:
-  # "the module will fail to avoid unexpected unmount or mount point
-  # override." Always `changed: true` on success either way (both the
-  # fresh-mount and the source-matches-so-remount paths set it), matching
-  # Ansible's own documented behavior exactly - verified against its
-  # source, not just the one-line doc summary.
-  #
-  # Not implemented: Solaris/BSD-specific vfstab handling (Linux fstab
-  # format only), `opts_no_log`, `fstab` `backup`'s exact filename format
-  # (a reasonable equivalent is used instead).
+  # Local connections use native File/Dir calls; remote ones shell out
+  # over SSH. The mount/umount/mountpoint calls stay shelled-out either way.
   class MountPlugin < BasePlugin
     DEFAULT_FSTAB = "/etc/fstab"
 
     def execute : PluginResult
-      # Ansible.posix.mount rejects ANY parameter outside its own
-      # argument_spec at module-arg validation, before any action runs -
-      # this engine silently ignored the unknown key and wrote the fstab
-      # entry anyway (changed=true on a task Ansible fails). Found
-      # via the podman-diff mount_edge_cases M3 harness case; message
-      # live-verified against the Ansible module's own output for this exact
-      # task. check_mode/diff_mode/_module_name/_verbosity/_environment
-      # are engine-internal keys injected by the executor (see
-      # build_plugin_config), not part of Ansible's argument_spec, so none
-      # are rejected. The parenthesized alias list mirrors Ansible's msg (name).
-      # Every engine-internal key carries a leading underscore - including
-      # __krikri_remote_tty, which rides with EVERY remote dispatch (see
-      # executor_run_loop.cr) - so the whole prefix is exempt here, the way
-      # dnf/yum/systemd already do it; without that a remote mount task
-      # failed with "Unsupported parameters ... __krikri_remote_tty" where
-      # real ansible ran it (issue #1771).
-      mount_supported = {"backup", "boot", "dump", "fstab", "fstype", "opts", "opts_no_log", "passno", "path", "src", "state", "name"}
-      mount_internal = {"_ansible_check_mode", "_ansible_diff", "_module_name", "_verbosity", "_environment"}
-      unsupported = @params.keys.reject { |k| mount_supported.includes?(k) || mount_internal.includes?(k) || k.starts_with?("_") }
-      unless unsupported.empty?
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Unsupported parameters for (ansible.posix.mount) module: #{unsupported.sort.join(", ")}. " \
-               "Supported parameters include: backup, boot, dump, fstab, fstype, opts, opts_no_log, " \
-               "passno, path, src, state (name)."
-        )
+      with_validated_path_and_state do |path, state|
+        run(path, state)
       end
+    end
 
-      # `name:` is Ansible's own documented alias for `path:` (the
-      # module's original param name, predating `path:` - still commonly
-      # used in real-world roles, e.g. geerlingguy.swap's own "Manage
-      # swap file entry in fstab." task: `mount: {name: none, src: ...}`).
-      path = @params["path"]? || @params["name"]?
+    # Argument validation mirrors AnsibleModule's order, verified
+    # against real ansible-core 2.21.6 + ansible.posix 2.1.0 (#3403):
+    # required arguments (path, then state) -> state choices ->
+    # required_if (src/fstype) -> unsupported parameters. Engine-internal
+    # keys (leading "_", incl. __krikri_remote_tty and
+    # _ansible_check_mode) are exempt from the last step (#1771).
+    # Yields the (tilde-expanded) path and state, or returns the
+    # argument-failure result without yielding.
+    private def with_validated_path_and_state(&) : PluginResult
+      # `name:` is path's only alias in the 2.1.0 argument_spec (the old
+      # `dest`/`destfile` aliases are gone), and when both are given the
+      # alias wins - AnsibleModule's _validate_argument_types applies
+      # alias values over the canonical name. The engine has already
+      # coalesced name->path upstream when only name is present, so the
+      # alias only needs reading here when path is also present.
+      path = @params["path"]?
+      path = @params["name"]? if @params["name"]?
       state = @params["state"]?
-      unless path && state
-        return PluginResult.new(changed: false, failed: true, msg: "missing required argument: path and state are both required")
-      end
-      path = expand_tilde(path)
+      missing = [] of String
+      missing << "path" unless path
+      missing << "state" unless state
+      return argument_failure("missing required arguments: #{missing.join(", ")}") unless path && state
 
+      if failure = argument_failure_for_state(state.as(String))
+        return failure
+      end
+
+      yield expand_tilde(path.as(String)), state.as(String)
+    end
+
+    # The choices -> required_if -> unsupported steps, in AnsibleModule
+    # order; nil when all pass.
+    private def argument_failure_for_state(state : String) : PluginResult?
       unless %w[present absent absent_from_fstab mounted unmounted remounted ephemeral].includes?(state)
-        return PluginResult.new(changed: false, failed: true, msg: "state must be one of present, absent, absent_from_fstab, mounted, unmounted, remounted, ephemeral")
+        return argument_failure("value of state must be one of: absent, absent_from_fstab, mounted, present, unmounted, remounted, ephemeral, got: #{state}")
       end
 
-      if %w[present mounted ephemeral].includes?(state) && !(@params["src"]? && @params["fstype"]?)
-        return PluginResult.new(changed: false, failed: true, msg: "state is #{state} but all of the following are missing: src, fstype")
+      if %w[present mounted ephemeral].includes?(state)
+        required_missing = [] of String
+        required_missing << "src" unless @params["src"]?
+        required_missing << "fstype" unless @params["fstype"]?
+        unless required_missing.empty?
+          return argument_failure("state is #{state} but all of the following are missing: #{required_missing.join(", ")}")
+        end
       end
 
-      run(path, state)
+      mount_supported = {"backup", "boot", "dump", "fstab", "fstype", "opts", "opts_no_log", "passno", "path", "src", "state", "name"}
+      unsupported = @params.keys.reject { |k| mount_supported.includes?(k) || k.starts_with?("_") }
+      unless unsupported.empty?
+        return argument_failure("Unsupported parameters for (ansible.posix.mount) module: #{unsupported.sort.join(", ")}. " \
+                                "Supported parameters include: backup, boot, dump, fstab, fstype, opts, opts_no_log, " \
+                                "passno, path, src, state (name).")
+      end
+      nil
+    end
+
+    private def argument_failure(msg : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: msg)
     end
 
     private def run(path : String, state : String) : PluginResult
       fstab = @params["fstab"]? || DEFAULT_FSTAB
       check_mode = true?(@params["_ansible_check_mode"]?)
 
-      # Real mount.py creates a missing fstab file BEFORE any state
-      # handling (except ephemeral, which ignores fstab entirely), even
-      # in check mode: `if not os.path.exists(args['fstab'])` - makedirs
-      # the parent when missing, then `open(args['fstab'], 'a')`. A bare
-      # relative filename has os.path.dirname() == '' and
-      # os.makedirs('') raises FileNotFoundError - an UNCAUGHT module
-      # exception Ansible 2.19.11 surfaces as "Task failed: Module failed:
-      # [Errno 2] No such file or directory: ''" (live-verified) -
-      # emulated here the same way apt's python-apt SystemError is.
+      # Real mount.py creates a missing fstab file before any state
+      # handling (except ephemeral), even in check mode. A bare relative
+      # filename makes os.makedirs('') raise an uncaught FileNotFoundError,
+      # rendered as a module crash (see ensure_fstab_file).
       unless state == "ephemeral"
         if failure = ensure_fstab_file(fstab)
-          # Only the missing-parent-directory case is an UNCAUGHT module
-          # exception in mount.py, which never reaches exit_json/fail_json
-          # and so drops module.warn's list; the open failures below it
-          # are real fail_json calls and keep it.
+          # A module crash never reaches exit_json/fail_json, so it drops
+          # module.warn's list; open failures are fail_json calls and keep it.
           return failure if failure.extra.has_key?("_ansible_error_detail")
           return attach_ignored_boot_warning(failure)
         end
@@ -186,18 +131,11 @@ module Krikri
       attach_ignored_boot_warning(result)
     end
 
-    # Real mount.py opens the fstab with a bare `open(...)` - 'w' in
-    # write_fstab(), 'r' in both the present and absent readers - with no
-    # try/except around it, so an fstab the module may not open ends the
-    # module with an UNCAUGHT OSError. The controller reports that under
-    # the generic "Task failed: Module failed: " brief as str(OSError),
-    # e.g. "[Errno 13] Permission denied: '/etc/fstab'" (live-verified vs
-    # 2.21.6 running non-root against /etc/fstab). Crystal's File::Error
-    # text ("Error opening file with mode 'w': ...") is a different
-    # sentence and would otherwise reach the fatal msg under the engine's
-    # "Plugin execution failed: " wrapper, which real never prints, so the
-    # reason travels out to run() as this exception and is rebuilt into
-    # the crash result there.
+    # Real mount.py opens the fstab with bare open() calls and no
+    # try/except, so an unopenable fstab crashes the module with an
+    # uncaught OSError ("[Errno 13] Permission denied: '/etc/fstab'").
+    # Crystal's File::Error text differs, so the reason travels out to
+    # run() as this exception and is rebuilt into the crash result there.
     private class FstabOpenCrash < Exception
       getter detail : String
 
@@ -222,20 +160,23 @@ module Krikri
     private def ensure_fstab_file(fstab : String) : PluginResult?
       return nil if remote_file_exists?(fstab)
 
-      # os.path.dirname('uybxfa') == '' (Crystal's File.dirname would say
-      # "." - not the same contract); os.path.exists('') is False.
+      # os.path.dirname(bare-name) == '' (Crystal's would say "."); Python's
+      # os.path.exists('') is False, so the makedirs('') crash case below.
       dirname = fstab.includes?('/') ? File.dirname(fstab) : ""
-      exists = dirname.empty? ? false : dir_exists?(dirname)
-      unless exists
+      parent_exists = !dirname.empty? && remote_dir_exists?(dirname)
+      unless parent_exists
         if dirname.empty?
-          # os.makedirs('') raises FileNotFoundError: uncaught, the module
-          # crash real renders as "Task failed: Module failed: ..." in both
-          # the [ERROR] block and the fatal msg.
+          # os.makedirs('') raises FileNotFoundError, uncaught.
           detail = "[Errno 2] No such file or directory: ''"
           return PluginResult.module_crash(detail)
         end
         if local_connection?
-          Dir.mkdir_p(dirname)
+          begin
+            Dir.mkdir_p(dirname)
+          rescue error : File::Error
+            # mount.py's os.makedirs failure is likewise uncaught.
+            return PluginResult.module_crash(errno_detail(error, dirname))
+          end
         else
           remote_exec("mkdir -p #{shell_single_quote(dirname)}")
         end
@@ -275,61 +216,32 @@ module Krikri
       end
     end
 
-    private def dir_exists?(path : String) : Bool
-      if local_connection?
-        Dir.exists?(path)
-      else
-        remote_exec("test -d #{shell_single_quote(path)}")[:exit_code] == 0
-      end
-    end
-
     private def run_present(path : String, state : String, fstab : String, check_mode : Bool) : PluginResult
-      pre_lines = read_fstab(fstab)
-      fstab_changed, backup_file = set_fstab_entry(path, fstab, check_mode)
+      # set_fstab_entry reads the file itself; only re-read here via the
+      # lines it returns for the failure rollback.
+      fstab_changed, backup_file, pre_lines = set_fstab_entry(path, fstab, check_mode)
       if state == "mounted"
         mount_result = ensure_mounted(path, fstab_changed, check_mode)
-        # Real mount's failures are all bare fail_json(msg=...) - no
-        # name/fstab/backup_file echo, and NO changed either: fail_json's
-        # default is changed=False, so a mount that fails AFTER the fstab
-        # entry was written still reports changed: false (the fstab edit
-        # is not counted) - live-verified vs 2.19.11 with an unknown
-        # fstype (mount(8) rejects it after the fstab write succeeded).
+        # Bare fail_json(msg=...): no result echo, and changed defaults
+        # false even though the fstab edit already happened.
         if error = mount_result[:error]
-          # Real mount.py restores the pre-edit fstab (write_fstab with
-          # the backup lines) and rmdirs the mountpoint dirs it created
-          # when the mount command fails - "A non-working fstab entry may
-          # break the system at the reboot, so undo all the changes if
-          # possible" (ansible/ansible#59183). Without the restore the
-          # entry lingers and a later state=absent cleanup task reports
-          # changed where Ansible reports ok (round 993003 kop_storage cold
-          # recap: the /var/tmp/kop_mntfail cleanup loop item). Both
-          # undo steps swallow failures, as Ansible's try/except does.
+          # Undo like mount.py: restore the pre-edit fstab (through
+          # write_fstab again, so backup: true leaves a second backup
+          # holding the post-edit fstab - #3112) and rmdir the created
+          # mountpoint components, deepest first. Both steps swallow
+          # failures, as mount.py's try/except does.
           if fstab_changed && !check_mode
             begin
-              # Real's undo goes through write_fstab AGAIN, and that
-              # helper backs the just-written fstab up before restoring
-              # it whenever `backup: true` (write_fstab ->
-              # module.backup_local) - so a failed mount leaves TWO
-              # backup files, the second holding the post-edit fstab.
-              # Krikri's restore used to skip that second backup, which
-              # kpg's host-state oracle reported as a state divergence
-              # (issue #3112).
               backup_fstab(fstab) if true?(@params["backup"]?)
               write_fstab(fstab, pre_lines)
             rescue
-              nil
             end
           end
-          if !check_mode
+          unless check_mode
             mount_result[:created].reverse_each do |dir|
               begin
-                if local_connection?
-                  Dir.delete(dir)
-                else
-                  remote_exec("rmdir #{shell_single_quote(dir)}")
-                end
+                rmdir_created_dir(dir)
               rescue
-                nil
               end
             end
           end
@@ -345,9 +257,6 @@ module Krikri
     private def run_unmounted(path : String, check_mode : Bool) : PluginResult
       changed, error = ensure_unmounted(path, check_mode)
       return PluginResult.new(changed: false, failed: true, msg: error) if error
-      # mount.py's exit_json(**args) echoes src/fstype whenever the task
-      # passed them, for every state - state: unmounted included
-      # (live-verified vs 2.21.6 + ansible.posix 2.1.0, #2645).
       success_result(changed, path, @params["fstab"]? || DEFAULT_FSTAB, "")
     end
 
@@ -363,9 +272,8 @@ module Krikri
       return success_result(fstab_changed, path, fstab, backup_file) unless state == "absent" && fstab_changed
       return success_result(true, path, fstab, backup_file) if check_mode
 
-      _, error = ensure_unmounted(path, check_mode)
-      # Same fail_json shape as run_present: changed defaults to False on
-      # every real failure, even one after an fstab edit.
+      _, error = ensure_unmounted(path, false)
+      # Bare fail_json shape: changed defaults false on every failure.
       return PluginResult.new(changed: false, failed: true, msg: error) if error
 
       if remote_file_exists?(path)
@@ -383,17 +291,25 @@ module Krikri
     # the same errno, so the text is rebuilt from it; a remote one only
     # prints rmdir(1)'s message, so the two failures a mount point can hit
     # are rebuilt from that. nil on success.
+    # Best-effort rmdir of a component this task created; failures
+    # surface as exceptions locally and as ignored exit codes remotely,
+    # both swallowed by callers (mount.py's undo pass).
+    private def rmdir_created_dir(path : String) : Nil
+      if local_connection?
+        Dir.delete(path)
+      else
+        remote_exec("rmdir #{shell_single_quote(path)}")
+      end
+      nil
+    end
+
     private def rmdir_path(path : String) : String?
       if local_connection?
         begin
           Dir.delete(path)
           return nil
         rescue error : File::Error
-          if errno = error.os_error
-            return "[Errno #{errno.value}] #{errno.message}: '#{path}'"
-          end
-
-          return error.message.to_s
+          return errno_detail(error, path)
         end
       end
 
@@ -407,20 +323,11 @@ module Krikri
       stderr
     end
 
-    # Ansible.posix.mount echoes the effective fstab fields back in
-    # every successful result. Verified live against Ansible
-    # (ansible.posix 2.2.2 ad-hoc CLI comparison, privileged podman
-    # container, 2026-09-13): every success carries name (the mount
-    # point), fstab, backup_file ("" when none was created), boot
-    # ("yes"/"no"), opts, dump, and passno - with src and fstype
-    # included whenever the task actually passed those params (real
-    # only copies `module.params[key]` into its args dict when it is
-    # not None, so an absent fstype param means NO fstype key in the
-    # result at all, not an empty string - re-verified 2026-09-29 with
-    # state=absent/unmounted tasks passing src but no fstype). The
-    # values are threaded through the fields the plugin already
-    # computed to build/edit the fstab entry (raw_fields), not
-    # recomputed.
+    # mount.py's exit_json echo: name, fstab, backup_file, boot
+    # ("yes"/"no"), opts, dump, passno - plus src/fstype only when the
+    # task passed them (mount.py copies params into args only when not
+    # None). Values come from raw_fields, the same computation that
+    # builds the fstab entry.
     private def result_fields(path : String, fstab : String, backup_file : String) : Hash(String, String)
       desired = raw_fields(path)
       fields = {
@@ -442,48 +349,27 @@ module Krikri
       result_fields(path, fstab, backup_file).each do |key, value|
         result.extra[key] = JSON::Any.new(value)
       end
-      # Real mount.py's single success exit is
-      # `module.exit_json(changed=changed, **args)` with args ordered
-      # name, opts, dump, passno, fstab, boot, backup_file, then the
-      # user-specified src/fstype overrides appended (live-verified
-      # against Ansible 2.19.11 via a registered {{ r | to_json }} dump in
-      # the podman container: state=absent, changed and unchanged runs
-      # and check mode all identical). ansible.posix 2.1.x's args ALSO
-      # carry `warnings`, and ansible-core's _return_formatted deprecates
-      # that kwarg outright - so every SUCCESS result on that line
-      # carries the entry and prints the [DEPRECATION WARNING] line
-      # (live-verified against 2.21.6 + ansible.posix 2.1.0, issue
-      # #1027), while fail_json (which passes msg only) never does.
-      # ansible.posix 2.2.0 stopped passing `warnings` to exit_json (it
-      # warns through `AnsibleModule.warn` now) and triggers no
-      # deprecation - the 2.1.x-vs-2.2.x split behind issues #906 and
-      # #1027. The release the controller resolves decides which module
-      # line is modeled: the entry rides only when that is the 2.1.x one
-      # (issue #1060 printed it against a 2.2.x tree), the same gate
-      # firewalld_info.cr's identical helper takes.
+      # Key order is mount.py's exit_json: changed, then args (name,
+      # opts, dump, passno, fstab, boot, backup_file), then the
+      # user-specified src/fstype. ansible.posix 2.1.x also passes its
+      # `warnings` list to exit_json, which ansible-core deprecates on
+      # every success (#1027; 2.2.0 warns via AnsibleModule.warn instead,
+      # #906) - modeled only for the resolved 2.1.x line (#1060).
+      # fail_json (msg only) never carries it.
       result.key_order = ["changed", "name", "opts", "dump", "passno", "fstab", "boot", "backup_file", "src", "fstype"]
       add_exit_json_warnings_deprecation(result) if resolved_collection_version_before?(2, 2, 0)
       result
     end
 
-    # The exact stderr text ansible-core renders for mount.py's
-    # `warnings`-in-exit_json deprecation (see firewalld_info.cr's
-    # identical helper - same shape, same reason: the module passes its
-    # `warnings` list to exit_json, which ansible-core's _return_formatted
-    # deprecates outright; the structured entry rides every SUCCESS
-    # result into registered vars, live-verified against 2.21.6). Called
-    # only for the 2.1.x module line, whose args carry that kwarg - see
-    # success_result's own gate.
+    # Same helper as firewalld_info.cr: the structured deprecation entry
+    # for the 2.1.x line's warnings-in-exit_json kwarg (see success_result).
     CORE_WARNINGS_DEPRECATION_TEXT = "Passing `warnings` to `exit_json` or `fail_json` is deprecated. " \
                                      "This feature will be removed from ansible-core version 2.23. " \
                                      "Use `AnsibleModule.warn` instead."
 
     private def add_exit_json_warnings_deprecation(result : PluginResult) : Nil
-      # The entry's key order is the one ansible-core's _return_formatted
-      # builds - msg, collection_name, version, deprecator - and
-      # BasePlugin#attach_module_utils_import_deprecations prepends the
-      # module's own import deprecations ahead of it, the order ansible
-      # records them in.
+      # Key order msg, collection_name, version, deprecator matches
+      # ansible-core's _return_formatted.
       result.extra["deprecations"] = JSON.parse([{
         "msg"             => "Passing `warnings` to `exit_json` or `fail_json` is deprecated.",
         "collection_name" => "ansible.builtin",
@@ -493,11 +379,9 @@ module Krikri
       result.extra["_ansible_core_deprecations"] = JSON.parse([CORE_WARNINGS_DEPRECATION_TEXT].to_json)
     end
 
-    # mount.py appends `noauto` for boot: false UNCONDITIONALLY - it splits
-    # args['opts'], appends and rejoins, with no duplicate check - so
-    # `opts: noauto` + `boot: false` really does produce `noauto,noauto` in
-    # both the fstab line and the returned opts (live-verified vs 2.21.6 +
-    # ansible.posix 2.1.0, issue #2645).
+    # mount.py appends `noauto` for boot: false unconditionally (no
+    # duplicate check), so opts: noauto + boot: false yields noauto,noauto
+    # (#2645).
     private def desired_opts : String
       opts = @params["opts"]? || "defaults"
       return opts if true?(@params["boot"]?, default: true)
@@ -505,14 +389,10 @@ module Krikri
       (opts.split(",") << "noauto").join(",")
     end
 
-    # mount.py's own noauto handling on Linux/BSD: an explicit `noauto` in
-    # `opts` already keeps the mount out of boot, so boot=true is ignored
-    # and the caller is told through module.warn instead. rolehippie.storage
-    # mounts a cifs share whose `opts` defaults start with `noauto` and the
-    # round's check-phase recap carries this line; krikri printed none.
-    # It fires before the state dispatch, so every result that reaches
-    # exit_json or fail_json carries it, and the split is not stripped,
-    # exactly like `'noauto' in args['opts'].split(',')`.
+    # mount.py warns (and ignores boot) when opts already contains
+    # noauto and boot is true (#2504). Fires before the state dispatch,
+    # so every exit_json/fail_json result carries it; the split is not
+    # stripped, exactly like `'noauto' in args['opts'].split(',')`.
     IGNORED_BOOT_WARNING = "Ignore the 'boot' due to 'opts' contains 'noauto'."
 
     private def attach_ignored_boot_warning(result : PluginResult) : PluginResult
@@ -533,12 +413,8 @@ module Krikri
       [src, path, fstype, desired_opts, dump, passno]
     end
 
-    # mount.py's _escape_fstab(): a field written to (or compared with) an
-    # fstab line has backslash, space and ampersand escaped, in that order -
-    # the backslash replacement runs first so it never re-escapes the
-    # backslashes it just introduced. Without it a mount point whose name
-    # contains a space is written raw (`/mnt/a b`) where mount.py writes
-    # `/mnt/a\040b` (live-verified vs 2.21.6 + ansible.posix 2.1.0, #2645).
+    # mount.py's _escape_fstab(): escape backslash, space, ampersand, in
+    # that order so introduced backslashes aren't re-escaped (#2645).
     private def escape_fstab(value : String) : String
       value.gsub('\\', "\\134").gsub(' ', "\\040").gsub('&', "\\046")
     end
@@ -606,12 +482,10 @@ module Krikri
       {merged.join(" "), changed}
     end
 
-    # Reads `fstab`, updates (or appends) the line for `path`, and writes
-    # it back only if something actually changed - matching
-    # Ansible's field-by-field comparison (src/fstype/opts/dump/passno),
-    # not a whole-line string comparison, so unrelated formatting in an
-    # existing line (extra whitespace, a trailing comment) isn't churned.
-    private def set_fstab_entry(path : String, fstab : String, check_mode : Bool) : {Bool, String}
+    # Reads `fstab`, merges/updates (or appends) the line for `path`,
+    # writes back only on a field-by-field change, and returns
+    # {changed, backup_file, pre-edit lines} for the failure rollback.
+    private def set_fstab_entry(path : String, fstab : String, check_mode : Bool) : {Bool, String, Array(String)}
       escaped = escaped_fields(path)
       lines = read_fstab(fstab)
       found = false
@@ -642,7 +516,8 @@ module Krikri
         new_lines = new_lines.map { |line| line.ends_with?('\n') ? line : line + "\n" }
       end
 
-      persist_fstab(fstab, new_lines, changed, check_mode)
+      changed_flag, backup_file = persist_fstab(fstab, new_lines, changed, check_mode)
+      {changed_flag, backup_file, lines}
     end
 
     private def persist_fstab(fstab : String, lines : Array(String), changed : Bool, check_mode : Bool) : {Bool, String}
@@ -673,10 +548,8 @@ module Krikri
     private def read_fstab(fstab : String) : Array(String)
       return [] of String unless remote_file_exists?(fstab)
       if local_connection?
-        # chomp: false so the trailing newline is kept on every line,
-        # letting `lines.join` in write_fstab reproduce the file
-        # byte-for-byte (same contract the old `cat ... | lines(chomp:
-        # false)` satisfied).
+        # chomp: false keeps trailing newlines so write_fstab's join
+        # reproduces the file byte-for-byte.
         begin
           File.read_lines(fstab, chomp: false)
         rescue error : File::Error
@@ -703,9 +576,7 @@ module Krikri
       end
     end
 
-    # Naming matches Ansible's backup_local() helper (used by
-    # mount.py's backup): <fstab>.<file-owner-uid>.<YYYY-MM-DD@HH:MM:SS>~
-    # - live-verified against Ansible 2026-09-13.
+    # Ansible's backup_local() naming: <fstab>.<owner-uid>.<timestamp>~.
     private def backup_fstab(fstab : String) : String
       uid = remote_exec("stat -c %u #{shell_single_quote(fstab)}")[:stdout].strip
       backup_path = "#{fstab}.#{uid}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~"
@@ -721,27 +592,15 @@ module Krikri
       remote_exec("mountpoint -q #{shell_single_quote(path)}")[:exit_code] == 0
     end
 
-    # Returns {changed, error_message_or_nil, created_dirs}. Proactive
-    # audit fix (the same "real command failure silently discarded" shape
-    # found and fixed elsewhere this same pass, in sysctl.cr/unarchive.cr/
-    # apt_repository.cr) - the actual `mount`/`umount` command's exit
-    # code used to be discarded entirely, so a genuinely failed mount
-    # (wrong fstype, busy device, nonexistent src, ...) still reported
-    # `changed: true, failed: false` as if it had succeeded.
-    # ansible.posix.mount fails the task with the mount/umount command's
-    # own stderr when it fails - verified against its actual source
-    # (`module.fail_json(msg="Error mounting %s: %s" % (name, out +
-    # err))`), not assumed. *created* is the mountpoint components this
-    # call conjured (real tracks them as `dirs_created` and undoes them
-    # when the mount fails).
+    # {changed, error, created_dirs}: on failure the error is mount.py's
+    # "Error mounting <path>: <out+err>" and created_dirs are the
+    # mountpoint components this call made (mount.py's dirs_created,
+    # undone on failure). A failed mount command fails the task - its
+    # exit code is never discarded.
     private def ensure_mounted(path : String, fstab_changed : Bool, check_mode : Bool) : {changed: Bool, error: String?, created: Array(String)}
       if currently_mounted?(path)
-        # Ansible's state: mounted branch remounts a mount point whose fstab
-        # line just changed (`if changed: remount()`, mount.py), so the
-        # freshly written options reach the running mount: a role's very next
-        # task reading the live options (this role's `findmnt /dev/shm`)
-        # otherwise sees the old set (issue #2280). `changed` still tracks
-        # the fstab edit, which already happened in run_present.
+        # mount.py remounts when the fstab line just changed, so the new
+        # options reach the running mount (#2280), and marks changed.
         return {changed: false, error: nil, created: [] of String} unless fstab_changed
         return {changed: true, error: nil, created: [] of String} if check_mode
 
@@ -752,15 +611,11 @@ module Krikri
       end
       return {changed: true, error: nil, created: [] of String} if check_mode
 
-      # Real creates the missing mountpoint components one by one
-      # ("Something like mkdir -p but with the possibility to undo",
-      # mount.py's mounted branch) and rmdirs exactly the ones it made
-      # when the mount then fails - deepest first.
+      # mount.py creates the missing components one by one so a failed
+      # mount can rmdir exactly the ones it made.
       created = missing_path_components(path)
-      if local_connection?
-        Dir.mkdir_p(path)
-      else
-        remote_exec("mkdir -p #{shell_single_quote(path)}")
+      if error = make_mountpoint_dirs(path)
+        return {changed: false, error: error, created: created}
       end
       result = remote_exec(fresh_mount_cmd(path))
       if result[:exit_code] != 0
@@ -770,21 +625,70 @@ module Krikri
       {changed: true, error: nil, created: created}
     end
 
-    # Real's mount() mounts BY THE FSTAB ENTRY IT JUST WROTE:
-    # `mount [-T <fstab>] <name>` (mount.py's mount(), the -T only for a
-    # non-default fstab - _set_fstab_args), with the entry supplying
-    # src/fstype/opts. A broken entry therefore surfaces as mount(8)'s own
-    # fstab error text ("parse error at line N -- ignored", "can't find in
-    # /etc/fstab."), which is what real reports for the same task. The
-    # explicit `mount -t <fstype> -o <opts> <src> <path>` form this used to
-    # run bypassed fstab entirely and failed with different text ("unknown
-    # filesystem type 'x'" for the same task, issue #3112 kpg rows).
+    # mount.py's _set_fstab_args: " -T <fstab>" for a non-default fstab.
+    private def fstab_t_arg(fstab : String?) : String
+      fstab && fstab != DEFAULT_FSTAB ? " -T #{shell_single_quote(fstab)}" : ""
+    end
+
+    # Real mounts by the fstab entry it just wrote (`mount [-T <fstab>]
+    # <path>`), so a broken entry surfaces as mount(8)'s fstab text (#3112).
     private def fresh_mount_cmd(path : String) : String
-      String.build do |builder|
-        builder << "mount"
-        fstab = @params["fstab"]?
-        builder << " -T " << shell_single_quote(fstab) if fstab && fstab != DEFAULT_FSTAB
-        builder << " " << shell_single_quote(path)
+      "mount#{fstab_t_arg(@params["fstab"]?)} #{shell_single_quote(path)}"
+    end
+
+    # mkdir -p for the mount point, or mount.py's "Error making dir ..."
+    # fail_json text (errno rebuilt locally, mkdir's stderr remotely).
+    # Nil on success, including when another creator won the race.
+    private def make_mountpoint_dirs(path : String) : String?
+      if local_connection?
+        begin
+          Dir.mkdir_p(path)
+          nil
+        rescue error : File::Error
+          return nil if File.directory?(path)
+
+          # mount.py mkdirs component by component and reports that
+          # component's str(OSError): DirectoryExists on the blocking
+          # file component itself, ENOTDIR on the leaf ("/file/inner")
+          # when it tries to mkdir beneath the file. Dir.mkdir_p reports
+          # File::Error on the leaf instead, so rebuild from the blocking
+          # component. The bytes path gives the b'...' repr either way.
+          if blocking = blocking_file_component(path)
+            if blocking == path
+              "Error making dir #{path}: [Errno 17] File exists: b'#{path}'"
+            else
+              "Error making dir #{path}: [Errno 20] Not a directory: b'#{path}'"
+            end
+          else
+            "Error making dir #{path}: #{errno_detail(error, path).sub(": '#{path}'", ": b'#{path}'")}"
+          end
+        end
+      else
+        result = remote_exec("mkdir -p #{shell_single_quote(path)}")
+        result[:exit_code] == 0 ? nil : "Error making dir #{path}: #{result[:stdout]}#{result[:stderr]}"
+      end
+    end
+
+    # The component of *path* that exists but is not a directory (the
+    # file blocking mkdir -p), or nil when *path* descends wholly
+    # through directories (failure cause is then something else, e.g.
+    # permissions).
+    private def blocking_file_component(path : String) : String?
+      current = path
+      while current.includes?('/')
+        return current if File.exists?(current) && !File.directory?(current)
+
+        current = File.dirname(current)
+      end
+      nil
+    end
+
+    # "[Errno N] <strerror>: '<path>'" rebuild from a local File::Error.
+    private def errno_detail(error : File::Error, path : String) : String
+      if errno = error.os_error
+        "[Errno #{errno.value}] #{errno.message}: '#{path}'"
+      else
+        error.message.to_s
       end
     end
 
@@ -810,29 +714,20 @@ module Krikri
       end
     end
 
-    # mount.py's `remount()` as `state: mounted` reaches it: no options on
-    # the command line (only `state: remounted` passes those - a bare
-    # `mount -o remount` re-reads the fstab entry just written), plus a
-    # `-T fstab` when the task named another fstab. A failed remount falls
-    # back to a plain umount + bare `mount <path>` pair, and only a failure
-    # of that too fails the task, with the fallback's own output as the
-    # message main() wraps in "Error mounting <path>: <msg>". nil on
-    # success.
+    # mount.py's remount() as state: mounted reaches it: bare
+    # `mount -o remount [-T fstab] <path>` (no CLI options - the fstab
+    # entry just written supplies them), falling back to umount + bare
+    # mount. Only a fallback failure fails, with its own output (the
+    # caller wraps it in "Error mounting <path>: ..."). Nil on success.
     private def remount_after_fstab_change(path : String) : String?
-      cmd = String.build do |builder|
-        builder << "mount -o remount"
-        fstab = @params["fstab"]?
-        builder << " -T " << shell_single_quote(fstab) if fstab && fstab != DEFAULT_FSTAB
-        builder << " " << shell_single_quote(path)
-      end
-
-      remount = remote_exec(cmd)
+      fstab_arg = fstab_t_arg(@params["fstab"]?)
+      remount = remote_exec("mount -o remount#{fstab_arg} #{shell_single_quote(path)}")
       return nil if remount[:exit_code] == 0
 
       unmount = remote_exec("umount #{shell_single_quote(path)}")
       return unmount[:stdout] + unmount[:stderr] if unmount[:exit_code] != 0
 
-      mount = remote_exec("mount #{shell_single_quote(path)}")
+      mount = remote_exec("mount#{fstab_arg} #{shell_single_quote(path)}")
       return nil if mount[:exit_code] == 0
 
       mount[:stdout] + mount[:stderr]
@@ -848,12 +743,9 @@ module Krikri
       {true, nil}
     end
 
-    # `mount -o remount[,opts] [-T fstab] path` - always changed: true on
-    # success (a remount is inherently "did something," matching
-    # Ansible's own documented RV(ignore:changed=true) here), verified
-    # command shape and failure message against Ansible.posix
-    # mount.py's own remount() source - see the class doc above for what
-    # isn't replicated (the opts-absent-and-failed umount+mount fallback).
+    # state: remounted always reports changed: true on success. With
+    # custom opts a failed remount fails outright; without, it falls
+    # back to umount + mount (see remount_via_umount_mount).
     private def ensure_remounted(path : String, check_mode : Bool) : PluginResult
       return success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "") if check_mode
 
@@ -861,12 +753,7 @@ module Krikri
       custom_opts = opts && opts != "defaults"
       fstab = @params["fstab"]?
 
-      cmd = String.build do |cmd_builder|
-        cmd_builder << "mount -o "
-        cmd_builder << shell_single_quote(custom_opts ? "remount,#{opts}" : "remount")
-        cmd_builder << " -T #{shell_single_quote(fstab.to_s)}" if fstab && fstab != DEFAULT_FSTAB
-        cmd_builder << " " << shell_single_quote(path)
-      end
+      cmd = "mount -o #{shell_single_quote(custom_opts ? "remount,#{opts}" : "remount")}#{fstab_t_arg(fstab)} #{shell_single_quote(path)}"
 
       result = remote_exec(cmd)
       if result[:exit_code] != 0
@@ -881,18 +768,8 @@ module Krikri
           )
         end
 
-        # `opts:` absent/`"defaults"`: Ansible.posix mount.py's own
-        # `remount()` falls back to a full `umount` + `mount` cycle
-        # (both driven by the existing fstab entry - a bare `mount
-        # <path>` with no `-t`/`-o` consults fstab for the matching
-        # line's fstype/opts) rather than failing outright, since a bare
-        # `mount -o remount` can genuinely fail for a mount point that
-        # isn't actually in fstab yet (exactly the case `remounted` is
-        # commonly used for right after adding the fstab entry in the
-        # same task/play). Previously this whole fallback wasn't
-        # implemented at all - a failed opts-less remount always
-        # reported `changed: true, failed: false` regardless, matching
-        # neither Ansible's fallback NOR a real failure.
+        # Without custom opts mount.py falls back to umount + mount
+        # (a bare remount can fail for a point not yet in fstab).
         return remount_via_umount_mount(path, fstab)
       end
 
@@ -913,13 +790,7 @@ module Krikri
         )
       end
 
-      mount_cmd = String.build do |cmd_builder|
-        cmd_builder << "mount"
-        cmd_builder << " -T #{shell_single_quote(fstab.to_s)}" if fstab && fstab != DEFAULT_FSTAB
-        cmd_builder << " " << shell_single_quote(path)
-      end
-
-      mount_result = remote_exec(mount_cmd)
+      mount_result = remote_exec("mount#{fstab_t_arg(fstab)} #{shell_single_quote(path)}")
       if mount_result[:exit_code] != 0
         return PluginResult.new(
           changed: false, failed: true,
@@ -930,9 +801,10 @@ module Krikri
       success_result(true, path, fstab || DEFAULT_FSTAB, "")
     end
 
-    # Mounts without ever touching fstab - see the class doc above for
-    # the full breakdown. `src`/`fstype` are guaranteed present by
-    # #execute's own validation before this is ever called.
+    # Mounts without ever touching fstab; src/fstype are guaranteed by
+    # #execute's validation. In check mode mount.py still runs the
+    # already-mounted source comparison (and fails on mismatch) but
+    # skips directory creation and mounting, reporting changed: true.
     private def ensure_ephemeral(path : String, check_mode : Bool) : PluginResult
       src = @params["src"]? || ""
       fstype = @params["fstype"]? || ""
@@ -941,12 +813,10 @@ module Krikri
         return ensure_ephemeral_remount(path, src, fstype, check_mode)
       end
 
-      return success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "", msg: "Would mount (check mode)") if check_mode
+      return success_result(true, path, @params["fstab"]? || DEFAULT_FSTAB, "") if check_mode
 
-      if local_connection?
-        Dir.mkdir_p(path)
-      else
-        remote_exec("mkdir -p #{shell_single_quote(path)}")
+      if error = make_mountpoint_dirs(path)
+        return PluginResult.new(changed: false, failed: true, msg: error)
       end
 
       result = remote_exec("mount -t #{shell_single_quote(fstype)} -o #{shell_single_quote(desired_opts)} #{shell_single_quote(src)} #{shell_single_quote(path)}")
@@ -1003,12 +873,11 @@ module Krikri
       end
     end
 
-    # Reads /proc/mounts (no `findmnt` dependency, matching this
-    # codebase's general preference for not requiring extra binaries)
-    # for the source device currently mounted at *path*, or nil if
-    # nothing is.
+    # The source device in /proc/mounts mounted at *path*, or nil.
+    # (mount.py compares via /proc/self/mountinfo + `mount -v`, which
+    # resolves bind-mount sources; see the filed sub-issue.)
     private def current_mount_source(path : String) : String?
-      content = local_connection? ? read_proc_mounts : remote_exec("cat /proc/mounts")[:stdout]
+      content = local_connection? ? File.read("/proc/mounts") : remote_exec("cat /proc/mounts")[:stdout]
 
       content.each_line do |line|
         fields = line.split
@@ -1017,10 +886,8 @@ module Krikri
       end
 
       nil
-    end
-
-    private def read_proc_mounts : String
-      File.exists?("/proc/mounts") ? File.read("/proc/mounts") : ""
+    rescue File::Error
+      nil
     end
   end
 end

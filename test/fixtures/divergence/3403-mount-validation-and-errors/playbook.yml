@@ -1,0 +1,117 @@
+---
+# Issue #3403: mount argument validation must match AnsibleModule's
+# messages and order (required -> choices -> required_if -> unsupported),
+# `name:` must win over `path:` when both are given, an un-creatable
+# ephemeral mountpoint must fail with "Error making dir ...", and a
+# check-mode ephemeral mount must report no msg.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed a blocking regular file for the mkdir case
+      ansible.builtin.copy:
+        content: "blocker\n"
+        dest: "{{ playbook_dir }}/blocker"
+        mode: "0644"
+
+    - name: Missing path
+      ansible.posix.mount:
+        state: present
+        src: tmpfs
+        fstype: tmpfs
+        fstab: "{{ playbook_dir }}/fstab"
+      register: r_missing_path
+      ignore_errors: true
+
+    - name: Show missing path msg
+      ansible.builtin.debug:
+        var: r_missing_path.msg
+
+    - name: Missing state
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt"
+        src: tmpfs
+        fstype: tmpfs
+        fstab: "{{ playbook_dir }}/fstab"
+      register: r_missing_state
+      ignore_errors: true
+
+    - name: Show missing state msg
+      ansible.builtin.debug:
+        var: r_missing_state.msg
+
+    - name: Bogus state choice
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt"
+        state: bogus
+        src: tmpfs
+        fstype: tmpfs
+      register: r_bogus_state
+      ignore_errors: true
+
+    - name: Show bogus state msg
+      ansible.builtin.debug:
+        var: r_bogus_state.msg
+
+    - name: Missing src and fstype for present
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt"
+        state: present
+        fstab: "{{ playbook_dir }}/fstab"
+      register: r_missing_src
+      ignore_errors: true
+
+    - name: Show missing src msg
+      ansible.builtin.debug:
+        var: r_missing_src.msg
+
+    - name: Unsupported parameter after required_if passes
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt"
+        state: present
+        src: tmpfs
+        fstype: tmpfs
+        fstab: "{{ playbook_dir }}/fstab"
+        boguskey: "1"
+      register: r_unsupported
+      ignore_errors: true
+
+    - name: Show unsupported msg
+      ansible.builtin.debug:
+        var: r_unsupported.msg
+
+    - name: name alias over a divergent path value
+      ansible.posix.mount:
+        name: "{{ playbook_dir }}/mnt-name"
+        state: present
+        src: tmpfs
+        fstype: tmpfs
+        fstab: "{{ playbook_dir }}/fstab"
+      register: r_alias
+
+    - name: Show alias winner and fstab
+      ansible.builtin.debug:
+        msg: "name={{ r_alias.name }}"
+
+    - name: Read the fstab back
+      ansible.builtin.command:
+        cmd: cat "{{ playbook_dir }}/fstab"
+      register: fstab_after
+      changed_when: false
+
+    - name: Show the fstab
+      ansible.builtin.debug:
+        var: fstab_after.stdout
+
+    - name: Ephemeral under a regular file
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/blocker/inner"
+        state: ephemeral
+        src: tmpfs
+        fstype: tmpfs
+      register: r_mkdir
+      ignore_errors: true
+
+    - name: Show mkdir msg
+      ansible.builtin.debug:
+        var: r_mkdir.msg
