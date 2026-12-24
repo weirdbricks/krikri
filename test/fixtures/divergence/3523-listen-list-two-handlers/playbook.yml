@@ -1,0 +1,24 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Notify topic b
+      command: echo hi
+      changed_when: true
+      notify: topic b
+    - debug: msg=AFTER
+  handlers:
+    - name: "restart {{ undef_a }}"
+      listen:
+        - topic a
+        - topic b
+      debug:
+        msg: first ran
+    - name: "restart {{ undef_b }}"
+      listen: topic b
+      debug:
+        msg: second ran
+    - name: last good
+      listen: topic b
+      debug:
+        msg: last ran
