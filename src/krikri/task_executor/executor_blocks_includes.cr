@@ -79,26 +79,11 @@ module Krikri
     end
 
     private def execute_block_multi(task : Task, hosts : Array(Host)) : Nil
-      # Propagate role context BEFORE the when: partition - a host whose
+      # Propagate role context BEFORE the when: partition: a host whose
       # block when: is false prints each child's own "TASK [role : name]"
       # banner via print_skipped_tasks below, which needs the child's
-      # role_name set already. Propagation used to sit below the
-      # `return if run_hosts.empty?` bail-out, so a fully-skipped block
-      # never reached it and its children's banners lost their "role : "
-      # prefix (buluma.httpd's "Modify selinux settings" under
-      # buluma.roundcubemail, xanmanning.k3s's "Set the control host").
-      # The single-host execute_block already propagates before its own
-      # skip printing, which is why single-host repros kept passing.
-      # always: children print skipped banners on this path too, and
-      # without propagation their templated names lose the role's
-      # invocation vars (a meta/main.yml dependency's own args, e.g.
-      # andrewrothstein.zookeeper-cluster's openjdk_app: jre): the
-      # role's defaults/vars/main.yml names still resolved through the
-      # play-wide layers, so only dep-arg references collapsed to
-      # "<< error 1 - 'x' is undefined >>" markers in the skipped
-      # banner - warm runs only, since cold ran the block and the
-      # executed path propagates always: right before running it
-      # (round 2300431).
+      # role_name set already. always: children need the same propagation
+      # so their templated names resolve the role's invocation vars.
       propagate_role_context(task, task.block_tasks || [] of Task)
       propagate_role_context(task, task.always_tasks || [] of Task)
       # A block:/import_role: splice: the block's vars:/when: must reach
@@ -173,8 +158,8 @@ module Krikri
         # Same as execute_block's single-host path: the block-body
         # failure moves into "rescued" as soon as rescue: is ENTERED,
         # not only when the rescue then succeeds (live-verified against
-        # ansible-core 2.19.12, round173 - failing block + failing
-        # rescue recaps as `failed=1 rescued=1`).
+        # ansible-core 2.19.12 - failing block + failing rescue recaps as
+        # `failed=1 rescued=1`).
         rescue_hosts.each do |host|
           recovered = @results[host.name]["failed"] - failed_before[host.name] -
                       (@strategy_include_failures[host.name] - include_failures_before[host.name])
@@ -230,10 +215,9 @@ module Krikri
     # Guards runtime include_tasks:/include_role: recursion. ansible-core
     # has no cycle check on dynamic includes: self/mutual recursion runs
     # until Python's recursion limit trips (rc=250, "maximum recursion
-    # depth exceeded"). krikri used to blow the Crystal stack (SIGSEGV for
-    # include_tasks, Stack overflow for include_role); this caps the
-    # nesting at MAX_RUNTIME_INCLUDE_DEPTH per fiber and raises the
-    # same visible [ERROR] line + rc=250 through WholeRunLoadRefusal.
+    # depth exceeded"). Caps nesting at MAX_RUNTIME_INCLUDE_DEPTH per fiber
+    # and raises the same visible [ERROR] line + rc=250 through
+    # WholeRunLoadRefusal.
     MAX_RUNTIME_INCLUDE_DEPTH = 248
     @@runtime_include_depths = {} of Fiber => Hash(String, Int32)
 
@@ -390,16 +374,10 @@ module Krikri
           rescue ex : YAML::ParseException
             raise YamlSyntaxError.new(resolved_path, text, ex)
           end
-          # A comment-only (or entirely blank) tasks file - Ansible
-          # treats this as zero tasks, not an error (ansistrano.deploy's
-          # own tasks/empty.yml, deliberately shipped as a no-op include
-          # target for every before_*/after_* hook point a caller
-          # doesn't override - see #resolve_include_path's own comment
-          # for the sibling fix found in the same round). YAML.parse
-          # returns a bare `nil` document for comment-only content, NOT
-          # an empty array, so this can't just be folded into the
-          # `unless yaml.as_a?` check below without also accepting a
-          # genuinely malformed (e.g. a bare scalar/mapping) tasks file.
+          # A comment-only (or entirely blank) tasks file is zero tasks, not
+          # an error. YAML.parse returns a bare `nil` document for it, NOT
+          # an empty array, so this can't fold into the `unless yaml.as_a?`
+          # check below, which must keep rejecting malformed files.
           if yaml.raw.nil?
             # Zero tasks is a *successful* include: the include task
             # itself still counts `ok` (see the credit after parse_tasks
@@ -477,14 +455,8 @@ module Krikri
           # The include_tasks: task itself counts as one `ok` per host in
           # the recap, matching Ansible and the single-host
           # execute_include_tasks path - but only once the file has
-          # actually parsed. Crediting at group-assembly time (the old
-          # spot) double-counted a load-time failure: an included file
-          # referencing a role that isn't installed (buluma.tomcat's
-          # instance.yml import_role: buluma.service, round 979000) made
-          # fail_include below book failed= on top of the already-credited
-          # ok=, recapping ok=46 failed=1 where Ansible - which
-          # counts the include task as failed only - recaps ok=45 failed=1
-          # (verified live against ansible-core 2.19.11).
+          # actually parsed, so a load-time failure is booked as failed
+          # only, not failed on top of an already-credited ok.
           group_hosts.each { |host| @results[host.name]["ok"] += 1 }
           # Same tally credit as the zero-task branch above: this host
           # completed the include statement's own non-skipped result
@@ -546,42 +518,6 @@ module Krikri
       end
     end
 
-    # Runs *task* against every host in *hosts* concurrently instead of
-    # one at a time, via a bounded pool of fibers (same Channel-gated
-    # shape as gather_facts_for_all_hosts's Stage A parallelism) capped at
-    # @forks. Safe with no locks: only one fiber runs Crystal code at any
-    # instant (cooperative scheduling), and every per-host mutation this
-    # touches (@results[host.name], @registered_vars[host.name],
-    # @facts[host.name], @batch_cache[host.name], @halted_hosts.add) is
-    # either a disjoint pre-seeded hash key or a Set#add with no yield
-    # point mid-operation - never actually racing.
-    #
-    # Shared-Task field writes are safe too, audited for exactly that:
-    # the per-host-looking ones (execute_include_role's/item binding,
-    # run_include_tasks_once's name substitution and vars: injection)
-    # all hit Task objects parsed FRESH inside that same per-host call,
-    # and the writes onto SHARED block children (inherit_when_condition,
-    # propagate_role_context, execute_include_tasks_multi's include_vars
-    # injection) assign host-INDEPENDENT values idempotently (their own
-    # guards converge on one final value no matter how hosts interleave)
-    # with no yield point mid-write - and every one of those sites runs
-    # before this dispatch anyway. render_task_vars deliberately renders
-    # into the per-call vars_context copy, never back into task.vars,
-    # so no host's templated values can ever bake into a shared Task.
-    #
-    # The one real hazard is stdout: each host's fiber redirects its own
-    # output to a private buffer via OutputRouting (so concurrent hosts'
-    # lines never interleave), then every buffer is flushed in *hosts*
-    # order only after every fiber has finished - output stays stable
-    # regardless of which host's SSH round trip actually finished first.
-    # SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #22: dispatch via the
-    # `@host_worker_pool`'s persistent per-host fibers (one spawn per
-    # host for the executor's lifetime) instead of spawning a fresh
-    # fiber per (task, host) pair. The per-call gate is preserved so
-    # `@forks` still bounds concurrency - the gate lives INSIDE the
-    # worker loop now, so workers serialize on it the same way the old
-    # per-call spawn pattern did, but the worker fiber itself survives
-    # across tasks.
     private def task_role_prefix(task : Task) : String
       role_name = task.role_name
       return "" unless role_name
@@ -687,48 +623,17 @@ module Krikri
       end
     end
 
-    # Substitutes each *notify_list* entry against *task*'s own
-    # vars_context before handing it to HandlerRunner - `task.notify` is
-    # set once at parse time from raw YAML strings and was never
-    # substituted anywhere before this, so a templated notify: (the
-    # `prometheus.prometheus` collection's own internal `_common` role
-    # idiom: `notify: "{{ ansible_parent_role_names | first }} : Restart
-    # {{ _common_service_name }}"`) never matched the handler it was
-    # meant to trigger at all - the handler simply never ran. Lazy, same
-    # pattern as #render_task_name_for_display: only builds a
-    # vars_context (not otherwise available at every one of this
-    # method's three call sites, which don't all already have one in
-    # scope) when at least one entry actually needs it. Found live
-    # investigating round 28's prometheus.prometheus.pushgateway.
+    # Renders an include's vars: entries against one scratch context holding
+    # every sibling's raw value, so an entry may reference another entry of
+    # the same vars: block regardless of YAML order (Ansible templates them
+    # lazily).
     private def render_include_role_vars(vars : Hash(String, JSON::Any)?, vars_context : Hash(String, JSON::Any), host_name : String) : Hash(String, JSON::Any)
       return Hash(String, JSON::Any).new unless vars
 
-      # The fix above (rendering each entry via
-      # render_include_role_var_value) still only worked when a vars:
-      # entry referenced something ALREADY in vars_context - a sibling
-      # entry from the SAME vars: block wasn't visible yet, because
-      # each was rendered one at a time straight against the original
-      # (unmodified) vars_context. A Hash has no meaningful evaluation
-      # order to Jinja - Ansible's per-key lazy templating lets a
-      # vars: entry reference another regardless of which is written
-      # first in the YAML - but this did: linux-system-roles.logging's
-      # own `vars:` declares `rsyslog_custom_config_files: "{{
-      # __custom_config_files + logging_custom_config_files }}"`
-      # BEFORE the `__custom_config_files:` entry it depends on, so
-      # `__custom_config_files` looked up as whatever vars_context
-      # already had for that name (nothing) instead of this same
-      # include_role's own sibling definition - `rsyslog_custom_config_files`
-      # ended up "{{ }}" (undefined) concatenated with logging_custom_
-      # config_files, silently mis-rendering to the empty list's own
-      # STRING representation "[]" rather than a real empty array
-      # (surfaced when `| flatten` then split that 2-character string
-      # into two bogus loop items "[" and "]", each fed to `copy: src:`
-      # as a nonexistent file path). Mirrors build_vars_context +
-      # render_task_vars's own pattern for a regular task's vars: -
-      # seed every sibling's raw value into a scratch context FIRST,
-      # then render each key against that (so a forward reference sees
-      # the other's raw text and recursively re-renders it, the same
-      # way render_task_vars's substitutor lookups already do).
+      # Seed every sibling's raw value into a scratch context FIRST, then
+      # render each key against that (so a forward reference sees the
+      # other's raw text and recursively re-renders it, the same way
+      # render_task_vars's substitutor lookups do).
       scratch = vars_context.dup
       vars.each { |key, value| scratch[key] = value }
 
@@ -739,15 +644,8 @@ module Krikri
       rendered_vars
     end
 
-    # Recurses into a vars: value so a list-of-dicts (e.g. `service_
-    # list:` on robertdebock.node_red's `import_role: name: robertdebock.
-    # service`, each entry with its own `{{ node_red_service }}`-style
-    # fields) gets every nested String leaf rendered, not just a
-    # top-level scalar. Previously only checked `value.raw.as?(String)`
-    # directly, so any Array/Hash-shaped var passed through completely
-    # unrendered - every `{{ }}` inside it landed on the included role
-    # literally, showing up downstream as the string "undefined" once
-    # VariableLookup gave up resolving it.
+    # Recurses into a vars: value so every nested String leaf is rendered
+    # (list-of-dicts values included), not just top-level scalars.
     private def render_include_role_var_value(value : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String) : JSON::Any
       case raw = value.raw
       when String
@@ -757,16 +655,10 @@ module Krikri
         end
         substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
         # An invocation var whose render hits an UNDEFINED variable stays
-        # RAW here: real keeps role-entry `vars:` lazy templates (no fail
-        # at include time - live-verified vs 2.19.11, an
-        # `import_role:`/`include_role:` `vars:` entry referencing an
-        # undefined name lets the include succeed and the CHILD task's
-        # own name render produce the error marker with the Origin at
-        # the playbook's vars: entry). The old lenient substitute
-        # collapsed the value to the string "undefined" instead, so the
-        # child banner showed "Q undefined" with no warning block at
-        # all. Other (non-undefined) render failures keep the old
-        # lenient render.
+        # RAW here: real keeps role-entry `vars:` lazy templates and lets
+        # the CHILD task's own render report the error with its Origin at
+        # this entry (live-verified vs 2.19.11). Other render failures
+        # keep the lenient render.
         rendered = begin
           substitutor.substitute(raw, strict: true)
         rescue UndefinedVariableError
@@ -799,11 +691,9 @@ module Krikri
     end
 
     # Ansible registers a RESULT for a successful include_tasks:/include_role:
-    # statement itself (issue #888: krikri used to leave the name undefined,
-    # so any later `when:` referencing it died with "'x' is undefined" where
-    # real proceeded; the register goes down before the included tasks run,
-    # matching real's ordering, and a task inside the included file sees it
-    # too). ansible-core 2.21.6's UnifiedTaskResult exports only `changed`
+    # statement itself (issue #888): the register goes down before the
+    # included tasks run, and a task inside the included file sees it too.
+    # ansible-core 2.21.6's UnifiedTaskResult exports only `changed`
     # and `failed` for this result: its include_file/include_args fields carry
     # no export metadata (ansible/_internal/_task.py), so the 2.19-era
     # `include`/`include_args` keys are gone (live-verified vs 2.21.6 for
@@ -876,9 +766,8 @@ module Krikri
         all_skipped = entries.all? { |entry| entry.as_h["skipped"]?.try(&.as_bool) == true }
         aggregate["results"] = JSON::Any.new(entries)
         # `skipped` exports only when TRUE (UnifiedTaskResult's `result or
-        # None`), so a completed or mixed loop carries no key at all -
-        # 2.21.6 prints none (live-verified vs 2.21.6; the old `false` here
-        # was a 2.19-era shape).
+        # None`), so a completed or mixed loop carries no key at all
+        # (live-verified vs 2.21.6).
         aggregate["skipped"] = JSON::Any.new(true) if all_skipped
         aggregate["msg"] = JSON::Any.new(all_skipped ? "All items skipped" : "All items completed")
         aggregate["changed"] = JSON::Any.new(false)
@@ -950,12 +839,8 @@ module Krikri
       # stays nil, leaving only the process's own irrelevant Dir.current.
       task.role_path.try { |role_dir| roots << File.join(role_dir, "tasks") }
       # The playbook dir itself - a play-level include_vars with a bare
-      # relative path (`file: vars/m4-data.yml` in a play that lives in
-      # testing/perf/) resolves against the playbook's own directory in
-      # Ansible, but this engine's roots had no playbook-dir entry,
-      # so the include failed with "file not found: vars/m4-data.yml"
-      # whenever krikri-playbook ran from a different cwd (found live
-      # via modules_data.yml).
+      # relative path resolves against the playbook's own directory in
+      # Ansible, regardless of the process cwd.
       roots << @playbook_dir
       roots << Dir.current
 
@@ -1160,11 +1045,9 @@ module Krikri
       # os.path.join), which is AFTER the validation loop above but
       # BEFORE the null-file warning/lookup below ever runs (a falsy
       # non-string lands there instead - see
-      # include_vars_value_type_error). The file: crash is in the
-      # dataloader now: since 2.21 `path_dwim_relative_stack` starts
-      # with `source_root = source.split('/')[0]`, ahead of the
-      # `source.startswith(...)` it used to reach (live-verified vs
-      # 2.21.6).
+      # include_vars_value_type_error). Since 2.21 the file: crash is in
+      # the dataloader: `path_dwim_relative_stack` starts with
+      # `source_root = source.split('/')[0]` (live-verified vs 2.21.6).
       if type_name = task.include_vars_dir_type_error
         return {"join() argument must be str, bytes, or os.PathLike object, not '#{type_name}'", true}
       end
@@ -1226,11 +1109,9 @@ module Krikri
     # set_host_variable walk real's strategy runs: a `name:`-scoped load
     # stores the whole file under that one key, so only the name: value can
     # warn (its own task position as Origin) and the file's reserved keys
-    # stay silent (live-verified vs 2.21.6: `name: scoped` over a file with
-    # a reserved `handlers:` key prints 0 warnings - real 0, this engine
-    # used to print 1); an unscoped load warns per reserved file key, and a
-    # truthy non-string `name:` (stored under a native key real's
-    # warn_if_reserved never matches) warns nothing.
+    # stay silent (live-verified vs 2.21.6); an unscoped load warns per
+    # reserved file key, and a truthy non-string `name:` (stored under a
+    # native key real's warn_if_reserved never matches) warns nothing.
     private def warn_reserved_include_vars(task : Task, paths : Array(String), name_key : String?) : Nil
       if name_key
         if store_key = include_vars_store_key(task, name_key)
@@ -1299,46 +1180,20 @@ module Krikri
         return
       end
 
-      # A real `loop:` (as opposed to with_first_found, handled below)
-      # was previously ignored entirely here - include_vars: was
-      # dispatched to this method before the generic loop-handling in
-      # #execute_task ever ran (see the `return
-      # execute_include_vars(task, host) if task.include_vars?` early
-      # return there), so the task ran once with no `item` bound at
-      # all. Any `vars:`/`when:` referencing `{{ item }}` (the
-      # linux-system-roles.* "Set platform/version specific
-      # variables" pattern: `include_vars: "{{ role_path }}/vars/{{
-      # item }}"` looped over os_family/distribution/distribution_
-      # major_version/distribution_version candidate filenames, each
-      # gated by `when: __vars_file is file`) silently resolved `item`
-      # as undefined and skipped every candidate - found live
-      # benchmarking linux-system-roles.storage (round 159).
-      # A TEMPLATED loop: (`loop: "{{ query('first_found', params) }}"` -
-      # buluma.confluence's own style, the modern idiom Ansible
-      # roles increasingly use in place of the with_first_found: keyword
-      # below) isn't a literal YAML list, so task.loop_items is nil for
-      # it - resolve_loop_template (the SAME general-purpose resolver
-      # #execute_task's own loop handling uses) is the fallback. Without
-      # this, a templated loop: fell all the way through to the single-
-      # invocation path below with NO item ever bound, so `include_vars:
-      # "{{ _loop_var }}"` (whatever the role names its loop_control:
-      # loop_var:) always resolved to this engine's own "undefined"
-      # sentinel regardless of what the template actually evaluated to.
-      # Found live benchmarking buluma.confluence (round 165).
+      # A real `loop:` runs here before the single-invocation path below.
+      # A literal YAML list populates task.loop_items; the templated form
+      # (e.g. query('first_found', ...)) needs the general-purpose
+      # resolve_loop_template fallback, otherwise the task falls through
+      # to the single-invocation path with no `item` bound.
       #
-      # resolve_loop_items_or_raise: round174 matrix scenario 12c - a
-      # genuinely undefined loop: source must fail this include_vars:
-      # task itself ("'the_var' is undefined"), not silently try to load
-      # a file literally named "undefined" (the old bug: the engine's
-      # own "undefined" sentinel string leaking through as a filename).
+      # resolve_loop_items_or_raise: a genuinely undefined loop: source
+      # fails this include_vars: task itself, never a literal "undefined"
+      # filename.
       #
-      # The loop-source renders (here and the with_first_found: lookup
-      # below) display at READ time in real: run()'s _get_loop_items
-      # templates them before any _execute opens its own
-      # DeferredWarningContext, so a fact read inside a literal item
-      # prints immediately (issue #1421's placement). Close the task
-      # capture before resolving; only the plain (loopless) task below
-      # reopens one.
+      # The loop-source renders display at READ time in real: run()'s
+      # _get_loop_items templates them before any per-task capture opens
+      # (issue #1421's placement). Close the task capture before resolving;
+      # only the plain (loopless) task below reopens one.
       ResultDisplay.flush_task_deprecation_capture_to_depth(capture_depth)
       begin
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
@@ -1351,7 +1206,7 @@ module Krikri
         # lookup term of the wrong type): real fails the include_vars:
         # task itself at keyword finalization with its own [ERROR] block
         # and a BARE registered msg, before any when: can shield it
-        # (round 5410000, live-verified vs 2.19.11 for the task shape).
+        # (live-verified vs 2.19.11 for the task shape).
         # The ordinary single-task failure pipeline (emit here,
         # display/stats/halt via finish_single_task; the include_vars-
         # specific failure shape above stays for its own classes).
@@ -1387,21 +1242,11 @@ module Krikri
         executed = false
         failed = false
         any_changed = false
-        # `register:` on a looped include_vars: (pacifica.ansible_pacifica's
-        # own `register: vars_result` + `loop: "{{
-        # pacifica_enabled_services }}"`, then `vars_result.results |
-        # items2dict(key_name='item', value_name='ansible_facts')`) was
-        # never populated at all - this whole loop body had no register
-        # handling, so `vars_result` stayed entirely unset and any later
-        # reference raised "'vars_result.results' is undefined". Each
-        # entry is real's own per-item result (see #include_vars_item_entry:
-        # `ansible_facts:` holding the loaded vars, `changed: false` -
-        # include_vars never mutates remote state - the load's
-        # `ansible_included_var_files`, and the loop bindings), stacked
-        # into the field-led order the aggregate's ResultShape
-        # normalization applies. A when:-skipped item still isn't
-        # appended, a narrower gap than the fully generic looped-module
-        # path (real carries it with its skip_reason/false_condition).
+        # `register:` on a looped include_vars: aggregates each item's own
+        # result (see #include_vars_item_entry: ansible_facts holding the
+        # loaded vars, changed: false, ansible_included_var_files, loop
+        # bindings), normalized by ResultShape. A when:-skipped item adds
+        # no entry.
         item_results = [] of JSON::Any
         unsafe_items = loop_items_derive_from_unsafe_data?(task, host.name)
         warn_loop_var_collision(task, vars_context, loop_items)
@@ -1432,10 +1277,7 @@ module Krikri
           # loop_control: { loop_var: some_name } REPLACES "item" -
           # ansible-core binds the item ONLY under the custom name
           # (`item | default('x')` reads unset alongside a loop_var;
-          # live-verified against 2.19.11). buluma.confluence's own
-          # `loop_control: { loop_var: _loop_var }` needs `_loop_var`
-          # bound for its own `include_vars: "{{ _loop_var }}"` to
-          # resolve at all (round165).
+          # live-verified against 2.19.11).
           if lv = task.loop_var
             item_context[lv] = item
           else
@@ -1455,14 +1297,8 @@ module Krikri
           # per-iteration re-render.
           task.vars.each { |key, raw_value| item_context[key] = raw_value unless key == "item" }
           render_task_vars(task, item_context, host.name)
-          # item_display (Ansible's own compact JSON-ish display, e.g.
-          # {"changed":false,"item":"ungrouped",...}), not raw
-          # JSON::Any#to_s - found via ipr-cnrs.nftables's own looped
-          # include_vars: task, whose "skipping: ... => (item=...)"
-          # line leaked Crystal's own JSON::Any(...)-wrapped inspect
-          # text (`{"changed" => JSON::Any(false), ...}`) instead of a
-          # clean value, unlike every other looped-task display in this
-          # codebase (which already goes through this same helper).
+          # item_display (Ansible's compact JSON-ish display), not raw
+          # JSON::Any#to_s.
           item_label = item_display(item)
           begin
             next unless when_passes?(task, item_context, host, item_label: item_label, defer_stats: true, item: item)
@@ -1511,14 +1347,9 @@ module Krikri
           candidate = begin
             render_include_vars_path(substitutor, task, task.include_vars_origin_key, task.include_vars_file || "")
           rescue ex : UndefinedVariableError | FirstFoundLookupError
-            # Ansible templates include_vars's own path strictly
-            # (verified live against 2.19.4: `include_vars: "{{ users }}"`
-            # with no `users` anywhere fails THIS task - "Error while
-            # resolving value for '_raw_params': 'users' is undefined",
-            # rc=2) - it never renders the path to a literal "undefined"
-            # and then reports "file not found: undefined". Same cause-text
-            # convention as every other module's undefined-arg failure
-            # (see prepare_batch_step's own finalization rescue).
+            # Ansible templates include_vars's own path strictly: an
+            # undefined path var fails THIS task rather than looking up
+            # "file not found: undefined".
             delegate_target = delegate_display_target(task, host, item_context)
             failed_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
             puts "failed: [#{failed_host_label}] => (item=#{item_label})".colorize(:red)
@@ -1599,7 +1430,6 @@ module Krikri
           item_layer = include_vars_pending_layer(task, name_key, loaded)
           item_layer.each { |key, value| item_context[key] = value }
           pending_layer.merge!(item_layer)
-          pending_origins << {path, loaded}
           vars_context = item_context
 
           # The item's own changed_when:/failed_when: verdict over its load
@@ -1689,8 +1519,7 @@ module Krikri
           # per-item `skipping: => (item=...)` lines above and then one
           # bare trailing `skipping: [host]` line, booked as one skipped
           # (same shape as the looped-task path's executed_count == 0
-          # branch). linux-system-roles.storage's set_vars.yml hits this
-          # when none of its four candidate vars files exist.
+          # branch).
           puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix_all_skipped(no_log: skipped_no_log?(task, vars_context))).colorize(:cyan)
           @results[host.name]["skipped"] += 1
         end
@@ -1715,7 +1544,7 @@ module Krikri
       # after a when: that survives the conditional, leaving a clean
       # False to skip the itemless way - same precedence rule
       # resolve_loop_items_or_raise already encodes for general loop:
-      # sources (round 701114/821007 cases A/B).
+      # sources.
       deferred_undef_error : UndefinedVariableError? = nil
       items = begin
         # The candidate list IS the loop source, so its renders carry the
@@ -1743,17 +1572,10 @@ module Krikri
 
       if items
         if items.empty?
-          # Ansible's first_found lookup plugin defaults `skip:` to
-          # false - with no candidate found, it raises ("The lookup
-          # plugin 'first_found' failed: No file was found when using
-          # first_found.") and the task FAILS, it does not silently skip.
-          # `skip: true` (parsed into loop_first_found_skip) is the only
-          # thing that makes Ansible tolerate a miss. Found live
-          # benchmarking robertdebock.release on Rocky 9.6: no `CentOS-9.
-          # yml`/`Rocky-9.yml` vars file exists in the role at all -
-          # ansible-playbook correctly fails at "load release_packages";
-          # this previously always skipped instead, silently continuing
-          # past a role whose OS-specific package list was never loaded.
+          # Real's first_found lookup plugin defaults `skip:` to false: with
+          # no candidate found the task FAILS. `skip: true` (parsed into
+          # loop_first_found_skip) is the only thing that makes Ansible
+          # tolerate a miss.
           if task.loop_first_found_skip?
             puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
             @results[host.name]["skipped"] += 1
@@ -1766,14 +1588,7 @@ module Krikri
         vars_context["item"] = items.first unless task.loop_var
         # loop_control: { loop_var: some_name } REPLACES "item" -
         # ansible-core binds the item ONLY under the custom name (live-
-        # verified against 2.19.11). This dedicated with_first_found:
-        # path previously only ever bound "item"; arillso.*'s
-        # own `include_vars: '{{ loop_vars }}'` with `loop_control:
-        # loop_var: loop_vars` needs `loop_vars` bound to resolve at
-        # all - without this it stayed undefined regardless of which
-        # candidate file first_found actually matched, failing
-        # "include_vars: file not found: undefined" on literally every
-        # role sharing this idiom.
+        # verified against 2.19.11).
         if lv = task.loop_var
           vars_context[lv] = items.first
         end
@@ -1866,11 +1681,7 @@ module Krikri
       # necessarily text. _set_args then calls `.rstrip('\n')` on the value
       # when it is truthy and leaves a falsy one untouched, so a non-string
       # reaches the path code and crashes it (see
-      # include_vars_free_form_type_crash). 5u623l20.pgsql hits this on any
-      # distribution it ships no vars/ file for: its
-      # `lookup('first_found', ..., skip=true)` resolves to an empty tagged
-      # list, which real fails in os.path.join (issue #1085); krikri
-      # stringified it and searched for a file literally named "[]".
+      # include_vars_free_form_type_crash, issue #1085).
       if crash = include_vars_free_form_type_crash(substitutor, task)
         finish_include_vars_arg_failure(task, host, crash)
         return
@@ -1880,15 +1691,10 @@ module Krikri
       rescue ex : UndefinedVariableError | FirstFoundLookupError
         # Ansible fails the include_vars task ITSELF when its path
         # template references an undefined variable ("Error while resolving
-        # value for '_raw_params': 'users' is undefined", rc=2 - verified
-        # live against 2.19.4 with a minimal repro), it does not render the
-        # path to the literal text "undefined" and fail with "file not
-        # found: undefined" (the old behavior, gantsign.oh-my-zsh round
-        # 192's cosmetic-differences entry). Cause text only -
-        # Ansible's own "Finalization of task args ... failed: Error while
-        # resolving value for '_raw_params':" wrapper is the same 2.19
-        # presentation layer every other module's undefined-arg failure
-        # already drops (see prepare_batch_step's identical rescue).
+        # value for '_raw_params': 'users' is undefined", rc=2), not
+        # "file not found: undefined". Cause text only - the wrapper is
+        # the same presentation-layer text every module's undefined-arg
+        # failure drops.
         finish_include_vars_failure(task, host, ex.message || "is undefined")
         return
       end
@@ -2290,9 +2096,9 @@ module Krikri
       JSON::Any.new(merged)
     end
 
-    # resolve_include_vars_path's directory counterpart - same search
-    # roots (role vars/, the role root above it, the including file's
-    # directory, the role root, the role's tasks/, the process cwd) but
+    # resolve_include_vars_path's directory counterpart - its own search
+    # roots (role vars/ and the role root above it, the including file's
+    # directory, the role root, the role's tasks/, the process cwd) and it
     # accepts a path that EXISTS at the candidate (the caller then
     # distinguishes "missing" from "exists but not a directory",
     # Ansible's own two distinct error messages).
@@ -2933,13 +2739,10 @@ module Krikri
     # candidate on Rocky 9, issue #850) falls back to the bare "Could
     # not find file", while the "Searched in:" list is built from the
     # value's str() ("[]", "False", ...) so it reads identically either
-    # way. This engine's string substitution flattens a whole-expression
-    # value to that str() form first, which used to make the falsy head
-    # unreachable ("Could not find or access '[]'"). A falsy native
-    # STRING ("") is deliberately not probed here: real's falsy-string
-    # search also hits different candidate paths (the "vars/"-suffixed
-    # joins), a resolution-shape gap of its own, so changing only the
-    # head would half-fix it.
+    # way. A falsy native STRING ("") is deliberately not probed here:
+    # real's falsy-string search also hits different candidate paths (the
+    # "vars/"-suffixed joins), a resolution-shape gap of its own, so
+    # changing only the head would half-fix it.
     # The message ends at " on the Ansible Controller.": 2.21 moved the
     # "If you are using a module ... remote_src option" sentence into
     # AnsibleFileNotFound's _default_help_text, which rides the [ERROR]
@@ -2961,6 +2764,14 @@ module Krikri
       NeedleLookup.not_found_message(file, searched, falsy_native)
     end
 
+    # True when *raw* is exactly one whole-span `{{ ... }}` expression,
+    # returned stripped.
+    private def whole_span_template(raw : String) : String?
+      return nil unless raw.scan("{{").size == 1 && raw.scan("}}").size == 1
+      stripped = raw.strip
+      stripped.starts_with?("{{") && stripped.ends_with?("}}") ? stripped : nil
+    end
+
     # Whether the include_vars file argument resolves to a FALSY
     # non-string native value - the case AnsibleFileNotFound renders
     # with the bare "Could not find file" head (see
@@ -2971,9 +2782,7 @@ module Krikri
     # ordinary quoted-name head rather than inventing a failure the
     # strict substitute did not raise.
     private def include_vars_falsy_native?(substitutor : VarSubstitutor, raw : String) : Bool
-      return false unless (raw.split("{{").size - 1) == 1 && (raw.split("}}").size - 1) == 1
-      stripped = raw.strip
-      return false unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
+      return false unless (stripped = whole_span_template(raw))
       value = begin
         substitutor.evaluate_structured_strict(VarSubstitutor.whole_span_expression(stripped))
       rescue
@@ -3000,9 +2809,7 @@ module Krikri
     private def include_vars_free_form_type_crash(substitutor : VarSubstitutor, task : Task) : String?
       return nil unless task.include_vars_origin_key == "include_vars"
       raw = task.include_vars_file || ""
-      return nil unless (raw.split("{{").size - 1) == 1 && (raw.split("}}").size - 1) == 1
-      stripped = raw.strip
-      return nil unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
+      return nil unless (stripped = whole_span_template(raw))
       # This evaluation STANDS IN for the render real would make of
       # _raw_params, and rendering is what fires a top-level fact read's
       # deprecation - so the probe has to be that site too. The crash path
@@ -3034,28 +2841,15 @@ module Krikri
       end
     end
 
-    # RoleLoader's auto-synthesized "Validating arguments against arg
-    # spec" task (see there) - checks the role's effective vars (already
-    # in vars_context via role_defaults/role_vars, same as any other role
-    # task) against each declared option's `required:`/`type:`, matching
-    # ansible-core's own role argument validation.
+    # Runs one host's block:/rescue:/always: lists (single-host path;
+    # execute_block_multi is the batched counterpart).
     private def execute_block(task : Task, host : Host) : Nil
       # Propagate role context BEFORE the when: check - the when-false
       # early-exit path prints each child's own "TASK [role : name]"
       # banner via print_skipped_tasks, which needs the child's
-      # role_name to be set already (a skipped block's banners used to
-      # lose their "role : " prefix because propagate ran only on the
-      # executed path - 0x0i.systemd's "Broadcast uninstall signal" /
-      # "Flush handlers" skipped-banner shape). always: children need
-      # the same propagation here: they print skipped banners on this
-      # path too, and without it their templated names lose the role's
-      # invocation vars (a meta/main.yml dependency's own args, e.g.
-      # andrewrothstein.zookeeper-cluster's openjdk_app: jre) - the
-      # role's defaults/vars/main.yml names still resolved through the
-      # play-wide layers, so only the dep-arg references collapsed to
-      # "<< error 1 - 'x' is undefined >>" markers in the skipped
-      # banner (round 2300431, warm runs only: cold ran the block, and
-      # the executed path propagates always: right before running it).
+      # role_name set already; always: children print skipped banners on
+      # this path too and need the same propagation for their templated
+      # names to resolve the role's invocation vars.
       propagate_role_context(task, task.block_tasks || [] of Task)
       propagate_role_context(task, task.always_tasks || [] of Task)
       stamp_block_context_onto_static_imports(task, task.block_tasks || [] of Task)
@@ -3074,13 +2868,11 @@ module Krikri
           # failing condition is re-evaluated once per task: the first
           # task of block: fails on it (halting the rest of that list),
           # and then rescue: and always: still run, their own first
-          # tasks failing the same way. Verified live against
-          # ansible-core 2.19.12 (round173, Rocky 9.6): 2 block: + 2
-          # always: tasks => failed=2 (only "block one" and "always
-          # one" ever run); adding a rescue: => failed=2 rescued=1.
-          # Emulated by pushing the condition down onto the children and
-          # falling through to the normal flow below, so the standard
-          # halt/rescue/always/rescued accounting applies unchanged.
+          # tasks failing the same way (verified live against
+          # ansible-core 2.19.12). Emulated by pushing the condition down
+          # onto the children and falling through to the normal flow
+          # below, so the standard halt/rescue/always/rescued accounting
+          # applies unchanged.
           inherit_block_when(task, task.block_tasks)
           inherit_block_when(task, task.rescue_tasks)
           inherit_block_when(task, task.always_tasks)
@@ -3127,11 +2919,7 @@ module Krikri
       # A block:'s own notify: (as opposed to notify: on one of its
       # nested tasks) fires once if ANY task inside the block/rescue/
       # always actually changed - Ansible's own block-level notify
-      # semantics. Previously entirely unhandled: only a regular task's
-      # own notify: was ever forwarded to HandlerRunner. Found via
-      # robertdebock.swap's own "Manage swap files." block (wraps
-      # "Make a swap file"/"Make swap file system"/"Mount swap", none
-      # of which have their own notify:) - "Run swapon" never fired.
+      # semantics.
       changed_before = @results[host.name]["changed"]
       # Same max_fail_percentage: classification rule as
       # execute_block_multi's own body - see the comment there.
@@ -3151,13 +2939,11 @@ module Krikri
         @halted_hosts.delete(host.name)
 
         # The block-body failures move into "rescued" as soon as rescue:
-        # is ENTERED - not only when the rescue then succeeds. Verified
-        # live against ansible-core 2.19.12 (round173): a failing block
-        # task plus a rescue: that ALSO fails recaps as
-        # `failed=1 rescued=1`, not `failed=2` - the original body
-        # failure is still rescued, and only the rescue's own failure
-        # counts. Converting here (before running the rescue) keeps the
-        # rescue's own failures counting normally afterwards.
+        # is ENTERED, not only when the rescue then succeeds (live-verified
+        # vs ansible-core 2.19.12: a failing block task plus a rescue: that
+        # ALSO fails recaps as `failed=1 rescued=1`). Converting here
+        # (before running the rescue) keeps the rescue's own failures
+        # counting normally afterwards.
         recovered = @results[host.name]["failed"] - failed_before -
                     (@strategy_include_failures[host.name] - include_failures_before)
         if recovered > 0
@@ -3359,14 +3145,9 @@ module Krikri
       end
     end
 
-    # Runs a nested task list (block:/rescue:/always:), printing its own
-    # TASK header per task since these live inside a block rather than the
-    # play's top-level task list, so `run` never prints one for them. Stops
-    # early once the host halts (a task failed without ignore_errors).
-    # *deferred*, when given, parks this host's per-iteration load results
-    # (see DeferredInclude) instead of printing their `included:` lines and
-    # running them - the multi-host looped caller drains them together so
-    # every host's include is processed before any included task runs.
+    # Runs a dynamic include_tasks: statement for one host: evaluates its
+    # when:, loads the file (or parks the load result on *deferred* for the
+    # multi-host caller), registers its result and runs the included tasks.
     private def execute_include_tasks(task : Task, host : Host, deferred : Array(DeferredInclude)? = nil) : Nil
       with_runtime_include_depth_guard("tasks") { execute_include_tasks_impl(task, host, deferred) }
     end
@@ -3374,15 +3155,12 @@ module Krikri
     private def execute_include_tasks_impl(task : Task, host : Host, deferred : Array(DeferredInclude)? = nil) : Nil
       begin
         # loop_lenient_vars: a looped include_tasks:'s own vars: render
-        # with `item` unbound here, but Ansible only ever evaluates
-        # them per actual iteration - a zero-iteration loop (stackhpc.luks
-        # round 960004: `with_items: "{{ luks_devices }}"` over the role's
-        # empty `luks_devices: []` default, vars: calling the role-local
-        # `item | luks_key` filter) never evaluates them at all and the
-        # whole include is a plain skip. The included tasks see the raw
+        # with `item` unbound here, but Ansible only ever evaluates them
+        # per actual iteration - a zero-iteration loop never evaluates
+        # them at all (stackhpc.luks: vars: calling a role-local filter
+        # over an empty loop source). The included tasks see the raw
         # include vars: re-rendered with THIS iteration's item bound
-        # (threaded into each included task's own vars below), so the
-        # pre-loop render failing here is never the authoritative verdict.
+        # (threaded into each included task's own vars below).
         # See build_vars_context's loop_lenient_vars comment.
         base_vars_context = build_vars_context(task, host, loop_lenient_vars: task_has_loop?(task))
       rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
@@ -3396,21 +3174,15 @@ module Krikri
         return
       end
       # Must mirror the general task path's fallback chain (see the
-      # equivalent block above execute_looped_task) - a bare `loop: "{{
-      # var }}"` scalar-template loop on an include_tasks: (robertdebock.
-      # users' own "Loop over users_groups"/"Loop over users") only ever
-      # populated task.loop_items when the loop was written as a literal
-      # YAML list. The template form fell through to the single-run
-      # `else` branch below with no item bound at all, so a custom
-      # loop_var like `group`/`user` resolved as "undefined" instead of
-      # looping once per list entry.
+      # equivalent block above execute_looped_task): a bare scalar-template
+      # `loop: "{{ var }}"` on an include_tasks: only populates
+      # task.loop_items in its literal YAML-list form, so the template form
+      # needs resolve_loop_template to avoid falling through to the
+      # single-run `else` branch below with no `item` bound.
       #
-      # resolve_loop_items_or_raise: round174 matrix scenario 12a - a
-      # genuinely undefined loop: source must fail this include_tasks:
-      # task itself, BEFORE the included file is ever entered -
-      # Ansible never reaches the included task at all. swallow_when_error
-      # below is the same task-level (no item_label) failure shape run_
-      # include_tasks_once's own WhenEvaluationError rescue uses.
+      # resolve_loop_items_or_raise: a genuinely undefined loop: source must
+      # fail this include_tasks: task itself, BEFORE the included file is
+      # ever entered.
       begin
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
         loop_vars_context = loop_source_vars_context(task, host, base_vars_context)
@@ -3430,23 +3202,15 @@ module Krikri
       rescue ex : LoopTypeError | LoopLookupError
         # A loop source that IS defined but resolves to a non-list (or a
         # with_<lookup>: refusal) keeps swallow_when_error's own
-        # emit_loop_source_error_block + BARE-msg fatal shape - the same
-        # treatment the ordinary task path's LoopTypeError | LoopLookupError
-        # rescue gives (round 5410000), which swallow_when_error replicates
-        # for this no-result-pipeline include path.
+        # emit_loop_source_error_block + BARE-msg fatal shape.
         swallow_when_error(task, host, ex)
         return
       rescue ex : WhenEvaluationError
         # A genuinely undefined loop-source variable (`loop: "{{ ssls }}"`,
-        # `with_items: "{{ ssls }}"`) must print the same [ERROR] chain
-        # block ("Task failed." + task Origin, "<<< caused by >>>" with the
-        # Origin pinned at the loop VALUE token) and the prefixed
-        # {"changed": false, "msg": "Task failed: ..."} fatal the ordinary
-        # task path's loop-source rescue produces (executor_run_loop.cr,
-        # live-verified vs 2.19.11, issue #62) - the old swallow_when_error
-        # here printed a bare `fatal: [host]: FAILED! => 'ssls' is
-        # undefined` instead, with no chain block and no "Task failed: "
-        # prefix.
+        # `with_items: "{{ ssls }}"`) prints the ordinary task path's
+        # [ERROR] chain block and prefixed {"changed": false, "msg": "Task
+        # failed: ..."} fatal (executor_run_loop.cr, live-verified vs
+        # 2.19.11, issue #62).
         prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
         emit_loop_error_chain(task, prefixed, host, ex.cause_origin, ex.failing_item_index)
         finish_single_task(task, host, loop_error_result(WhenEvaluationError.new(prefixed), task), vars_context: base_vars_context)
@@ -3486,14 +3250,10 @@ module Krikri
         # loop list strictly before iterating (`run()`'s _get_loop_items),
         # so an undefined name inside an item's own `{{ }}` fails this
         # include task instead of baking this engine's literal "undefined"
-        # sentinel into the item - t2d.ansible_role_libvirt_vm's
-        # `with_items: "{{ libvirt_vms }}"`, whose default entry holds
-        # `name: "{{ libvirt_vm_name }}"` with libvirt_vm_name never set
-        # (issue #1743: krikri included volumes.yml with a 'undefined'
-        # item name and ran on to a green recap where real fails here).
-        # A task-level when: that is False without `item` bound still
-        # skips the whole task: real only raises the loop error it
-        # deferred in _get_loop_items once the conditional did not skip.
+        # sentinel into the item (issue #1743). A task-level when: that is
+        # False without `item` bound still skips the whole task: real only
+        # raises the loop error it deferred in _get_loop_items once the
+        # conditional did not skip.
         rendered_items = begin
           with_loop_source_site(task) do
             render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, tagged_item_paths)
@@ -3539,8 +3299,7 @@ module Krikri
         # Ansible's loop-aggregate rule for a looped include_tasks: (same rule
         # finish_looped_task applies to a looped module task): the whole
         # looped task recaps ONCE - skipped=1 only when EVERY iteration's
-        # when: was false (plus the bare trailing "skipping:" line real
-        # prints for that shape, byte-verified vs ansible-core 2.19.11),
+        # when: was false (plus the bare trailing "skipping:" line),
         # ok once any iteration actually ran, failed=1 when any item's
         # conditional raised (booked below from the :failed statuses).
         # The per-item "skipping: => (item=...)" lines above are display
@@ -3571,15 +3330,10 @@ module Krikri
             vars_context["ansible_index_var"] = JSON::Any.new(index_var)
           end
           # A looped include's own vars: may depend on the loop item
-          # (issue #483: a `vars: first_found` keyed on `item` gated the
-          # include's `when:`, and every iteration skipped because `found`
-          # was still the pre-loop render "[]"), but base_vars_context was
-          # built before the loop bound anything - restore the raw vars:
-          # into this iteration's context and re-render with `item` bound,
-          # matching the looped include_vars and ordinary looped-task
-          # paths, so both the include path template and the when: see the
-          # per-item values. The loop's own binding must always win over
-          # an inherited one for the same key.
+          # (issue #483): restore the raw vars: into this iteration's context
+          # and re-render with `item` bound, matching the looped include_vars
+          # and ordinary looped-task paths. The loop's own binding must always
+          # win over an inherited one for the same key.
           task.vars.each do |key, raw_value|
             next if key == "item" || key == loop_var || key == index_var
             vars_context[key] = raw_value
@@ -3617,11 +3371,7 @@ module Krikri
           # every included task per iteration) - but only once the
           # include's own when: (checked inside run_include_tasks_once,
           # since it may reference this iteration's `item`) actually
-          # passes. The increment used to happen unconditionally here,
-          # before that check ran - a when:-gated include_tasks: that
-          # ultimately skipped still got counted as `ok` AND `skipped`
-          # for the same task. See the non-looped branch's comment below
-          # for how this was found.
+          # passes.
           status = run_include_tasks_once(task, host, vars_context, item_label,
             defer_when_stats: true,
             defer_run: deferred.nil?,
@@ -3678,37 +3428,13 @@ module Krikri
         # Ansible runs a looped include in two phases: every
         # iteration's `included: ... => (item=...)` line prints under the
         # include's own banner FIRST, then the iterations' included tasks
-        # run in order (pluggero.upgrade round 601548; byte-verified
-        # against ansible-core 2.19.11 on testing/test-include-tasks-
-        # quick.yml). The old interleave printed each iteration's tasks
-        # before the next iteration's included: line - a different shape
-        # than anything real produces.
+        # run in order (byte-verified against ansible-core 2.19.11).
         deferred_iterations.each do |included_tasks|
           run_task_list(included_tasks, host)
         end
       else
-        # Non-looped include_tasks: itself counts as one `ok` in the
-        # recap too, matching Ansible - the looped branch above
-        # already credits this per iteration, but a plain (unlooped)
-        # include_tasks: never did, undercounting the recap's `ok=`
-        # tally by exactly 1 versus Ansible for every such task.
-        # Found benchmarking robertdebock.openvpn's own "Setup openvpn
-        # server or client" (a single, non-looped include_tasks:) -
-        # functionally harmless (the included tasks all still ran
-        # correctly) but a real, easily reproduced recap-count
-        # divergence.
-        #
-        # The increment itself moved into run_include_tasks_once (after
-        # its own when: check passes) rather than staying here
-        # unconditionally - robertdebock.openssl's own looped `include_
-        # tasks: create.yml` (loop: "{{ openssl_items }}", gated by
-        # `when: openssl_items is defined`) falls into THIS branch when
-        # openssl_items is undefined (the loop can't resolve, so
-        # loop_items above is nil) and was being counted as both `ok`
-        # and `skipped` for the same single skipped include - crediting
-        # `ok` here unconditionally, then run_include_tasks_once's own
-        # when:-false path adding `skipped` on top, with no when: check
-        # in between.
+        # Non-looped include_tasks: - run_include_tasks_once credits the
+        # recap's `ok` itself, after its own when: check passes.
         run_include_tasks_once(task, host, base_vars_context, nil, deferred: deferred)
       end
     end
@@ -3872,17 +3598,13 @@ module Krikri
         rescue ex : WhenEvaluationError
           # A LOOPED include's per-item when: failure must not book stats
           # here: Ansible recaps the whole looped task ONCE no matter
-          # how many items' conditionals raised (round 970558,
-          # arillso.repositories' looped "include subtasks repository": 3
-          # item-failure lines on screen, failed=1 in the recap - krikri
-          # booked failed=3). The looped caller books that single
-          # aggregate from this method's false return; the non-looped
-          # call site has no aggregation around it and keeps
+          # how many items' conditionals raised. The looped caller books
+          # that single aggregate from this method's return value; the
+          # non-looped call site has no aggregation around it and keeps
           # swallow_when_error's own direct booking. The looped caller
           # also opts the item lines into the once-per-task [ERROR]
           # chain (emit_chain_for_item) and Ansible's loop-item dump
-          # shape (loop_item: the loop var's own binding), both of
-          # which real prints for a looped include and neither of
+          # shape (loop_item: the loop var's own binding), neither of
           # which the solo include path shows (issue #627).
           loop_var_name = task.loop_var || "item"
           swallow_when_error(task, host, ex, item_label: item_label, defer_stats: defer_when_stats,
@@ -3934,11 +3656,7 @@ module Krikri
           # bump the recap per iteration - Ansible recaps a looped
           # include task ONCE, and only as skipped when EVERY iteration was
           # when:-skipped (any executed iteration makes the whole task ok).
-          # konstruktoid.hardening's looped "Ensure restrict compilers access
-          # via DNF post-transaction-actions Plugin" (when:-gated on RedHat,
-          # so every item skips on Debian) previously booked one skipped per
-          # item: recap skipped=110 where Ansible says 101 (rounds 999040/
-          # 999050). The looped caller books the single aggregate.
+          # The looped caller books the single aggregate.
           @results[host.name]["skipped"] += 1 unless defer_when_stats
           # The skip registers too (issue #888): a looped caller collects
           # the entry for its aggregate instead of registering here.
@@ -3974,28 +3692,13 @@ module Krikri
         return :failed
       end
 
-      # The include itself counts as one `ok` in the recap - but only
-      # once the included file actually loads. The credit used to sit
-      # right here, before any load attempt, so a load-time failure
-      # booked failed= (fail_include below) ON TOP of the already-credited
-      # ok=: buluma.tomcat (round 979000) has instance.yml pull in
-      # buluma.service via import_role:, and with that dependency role
-      # not installed Ansible recaps the include task as failed
-      # only (ok=45 failed=1) while krikri recapped ok=46 failed=1.
-      # Verified live against ansible-core 2.19.11 with a minimal
-      # include_tasks: -> import_role: missing-role repro.
-      # A host halted by an EARLIER loop iteration's included tasks (the
-      # looped branch in #execute_include_tasks): Ansible registers
-      # every loop iteration's include before any included task executes
-      # (all the "included:" lines print first, then the included tasks run
-      # in order - pluggero.upgrade round 601548), so this iteration's
-      # registration still counts `ok` - but its file must NOT be loaded.
-      # Loading it anyway meant a load-time failure in a LATER iteration's
-      # file (03_reboot.yml's unimplemented ansible.windows.win_reboot
-      # raising UnresolvedModuleError) surfaced as a SECOND failed= entry
-      # after the host had already failed, recapping failed=2 where
-      # Ansible - whose own module resolution never errors there - recaps
-      # failed=1 with only the original task's error.
+      # The include itself counts as one `ok` in the recap, but only
+      # once the included file actually loads: a load-time failure
+      # (fail_include below) is booked as failed only.
+      # A host halted by an EARLIER loop iteration's included tasks must
+      # NOT load this iteration's file - it still counts `ok`, but loading
+      # it would surface a load-time failure in a later iteration's file
+      # as a second failed= entry.
       if @halted_hosts.includes?(host.name)
         @results[host.name]["ok"] += 1
         return :ok
@@ -4110,44 +3813,18 @@ module Krikri
       # scope through the one shared binder - the include statement's own
       # vars:/name still render against vars_context directly.
       propagate_include_loop_binding(task, vars_context, included_tasks, item_tagged_paths)
-      # NOTE: the included tasks' own `name:` strings are deliberately NOT
-      # pre-substituted here anymore. The old eager pass baked every name
-      # once at include-entry time, against a context that had this
-      # iteration's `item` but none of the FACTS the included file's own
-      # earlier tasks go on to set (systemli.apt_repositories' repo.yml:
-      # "Add key by content for {{ _name }}", where `_name` comes from two
-      # set_fact: tasks earlier in the SAME iteration) - every such name
-      # baked to a permanent "... for undefined" banner, while the same
-      # task's params rendered fine. Banners now render lazily at print
-      # time (render_task_name_for_display -> build_vars_context), which
-      # sees both the threaded `item`/loop_var (into task.vars, just above)
-      # and any facts set mid-iteration - matching Ansible, which
-      # templates each task's name at ITS OWN task-start with current
-      # task_vars (verified live against ansible-core 2.19.4).
-
-      # Propagate the *role* context (defaults/vars/dirs) into each included
-      # task. Included files - especially a role's task files like
-      # dev-sec os_hardening's hardening.yml - gate their own imports on
-      # role-default variables (e.g. `when: os_auditd_enabled | bool`).
-      # Without this, an include_tasks: inside a role produced tasks with no
-      # role_defaults, so every one of those gates resolved as undefined
-      # (false) and the whole role silently skipped. Mirror the way `vars:`
-      # and `item` are threaded through above. role_defaults/role_vars here
-      # carry the *role's* own scope (not the include statement's inline
-      # vars:, which is handled above), matching Ansible where an
-      # included file shares the enclosing role's defaults/vars.
-      propagate_role_context(task, included_tasks)
+      # Included tasks' own `name:` strings are deliberately NOT
+      # pre-substituted here: banners render lazily at print time
+      # (render_task_name_for_display -> build_vars_context) so a name sees
+      # facts set mid-iteration too.
 
       # Tag selection over the run-time-loaded tasks - see
       # #filter_runtime_loaded.
       included_tasks = filter_runtime_loaded(included_tasks, task)
 
       # The include itself counts as one `ok` in the recap, matching
-      # Ansible and the non-looped branch's history (robertdebock.
-      # openvpn undercounted by exactly 1) - but only now that parsing
-      # has succeeded, so a load-time failure recaps as failed only
-      # (see the halted-host comment above for the round 979000
-      # buluma.tomcat case that moved this credit here).
+      # Ansible - but only now that parsing has succeeded, so a load-time
+      # failure recaps as failed only.
       @results[host.name]["ok"] += 1
 
       # Ansible's v2_playbook_on_include line: `included: <path> for
@@ -4570,9 +4247,7 @@ module Krikri
     # RoleNotFoundError is the task RESULT's own exception, so the callback
     # writes its single-message "[ERROR]: ..." + Origin block to STDOUT
     # ahead of the fatal line, which carries the message under "msg" - not
-    # the 2.19-era wrapped three-message STDERR block or the
-    # include_tasks two-key dump, and not the "Failed to load included
-    # tasks" degradation the generic rescue used to give it.
+    # the "Failed to load included tasks" degradation.
     private def fail_include_not_found(task : Task, hosts : Array(Host), ex : RoleNotFoundError) : Nil
       replay_include_statement_readings(hosts)
       if render = ex.render
@@ -4676,11 +4351,7 @@ module Krikri
     # (TaskArgsChainTemplar#keys is `sorted(set(...))` in
     # _internal/_templating/_chain_templar.py). So a statement whose
     # `name:` and `defaults_from:` both template from undefined vars
-    # reports `defaults_from` first - not the `name:` this engine used to
-    # render and immediately hand to the role loader, which turned the
-    # same task into "The role 'undefined' was not found in: ..."
-    # (live-verified vs 2.21.6 on ansible-network.cloud_vpn's
-    # load_responder_defaults.yaml, issue #2233).
+    # reports `defaults_from` first (live-verified vs 2.21.6, issue #2233).
     #
     # Only a DYNAMIC include finalizes args at run time: a static
     # import_role: is expanded at parse time (post_validate_attribute's
@@ -4720,20 +4391,6 @@ module Krikri
     # Runs an include_role: task - the dynamic counterpart to a roles:
     # list entry. Task-level keywords (when:/tags:/loop:) apply to the
     # include_role statement itself, same as include_tasks.
-    # meta: clear_facts - drops this host's gathered facts. Under
-    # --gathering smart that's the escape hatch: @facts is the shared
-    # run-scoped store, so emptying this host's entry makes the *next*
-    # play's gather_facts_for_all_hosts see it as ungathered and query it
-    # again. Under the default implicit mode every play re-gathers
-    # anyway, so this just clears facts for the remainder of this play.
-    #
-    # Matches ansible-playbook, verified against ansible-core 2.19.4:
-    # under gathering=smart, a `meta: clear_facts` in play 2 causes play 3
-    # to re-run Gathering Facts.
-    # Produces no per-host output line and does not count toward the
-    # recap, matching ansible-core 2.19.4: its `TASK [clear]` banner
-    # prints with no `ok:` beneath it, and the meta task is absent from
-    # the play recap's ok= total.
     private def execute_include_role(task : Task, host : Host, deferred : Array(DeferredInclude)? = nil) : Nil
       with_runtime_include_depth_guard("role") { execute_include_role_impl(task, host, deferred) }
     end
@@ -4741,11 +4398,9 @@ module Krikri
     private def execute_include_role_impl(task : Task, host : Host, deferred : Array(DeferredInclude)? = nil) : Nil
       begin
         # loop_lenient_vars: same zero-iteration-loop reasoning as
-        # execute_include_tasks's own build above (stackhpc.luks round
-        # 960004) - a looped include_role:'s vars: render here with `item`
-        # unbound, and Ansible never evaluates them at all when the
-        # loop has zero iterations. See build_vars_context's
-        # loop_lenient_vars comment.
+        # execute_include_tasks's own build above - Ansible never
+        # evaluates a looped include_role:'s vars: when the loop has zero
+        # iterations. See build_vars_context's loop_lenient_vars comment.
         base_vars_context = build_vars_context(task, host, loop_lenient_vars: task_has_loop?(task))
       rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
         # Same degrade-to-one-clean-failed-task shape as the include_
@@ -4759,9 +4414,9 @@ module Krikri
       end
       # Same scalar-template loop gap as execute_include_tasks above.
       #
-      # resolve_loop_items_or_raise: round174 matrix scenario 12b - same
-      # class of gap/fix as execute_include_tasks just above (Ansible never enters the role at all on an undefined loop:
-      # source).
+      # resolve_loop_items_or_raise: same class of gap/fix as
+      # execute_include_tasks just above (Ansible never enters the role
+      # at all on an undefined loop: source).
       begin
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
         loop_vars_context = loop_source_vars_context(task, host, base_vars_context)
@@ -4789,9 +4444,6 @@ module Krikri
         # counts skipped=1 in the recap, because the `when:` never gets a
         # chance to say anything per-item; at -v that line carries the
         # module-keyed empty-loop dump.
-        # Running the each below instead would print nothing at all and
-        # undercount skipped, so bail out the same way execute_include_tasks
-        # does for its own empty-loop case.
         if loop_items.empty?
           puts Krikri::Oneline.skip_line(host.name,
             Krikri::ResultDisplay.skip_line_suffix_empty_loop(
@@ -4864,11 +4516,8 @@ module Krikri
         end
         # Same aggregate rule as the looped include_tasks path above: skip
         # it when an iteration's when: raised (swallow_when_error's failed
-        # registration stands), register otherwise. run_include_role_once
-        # runs each role's body inline, so this lands after the last
-        # iteration - real registers the include_role result at the include
-        # task's own completion too, with the per-item entries collected
-        # into the one aggregate (live-verified vs 2.19.11, issue #888).
+        # registration stands), register otherwise (live-verified vs
+        # 2.19.11, issue #888).
         unless role_loop_failed
           register_include_loop_aggregate(task, host, role_loop_entries, false)
         end
@@ -4879,10 +4528,8 @@ module Krikri
           # Every iteration's when: was false: real's loop finisher reports
           # ONE skipped result for the whole task ("All items skipped"
           # at -v) on top of the per-item lines already printed, and the
-          # recap counts the looped task once - never once per item. Same
-          # shape the looped include_tasks path books above (issue #2495:
-          # itnok.install_ros_ubuntu's looped include_role printed two item
-          # skips and no aggregate, and recapped skipped=2 where real says 1).
+          # recap counts the looped task once - never once per item
+          # (issue #2495).
           unless skipped_result_callback_dropped?(task, item_level: false, vars_context: base_vars_context)
             puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix_all_skipped(no_log: skipped_no_log?(task, base_vars_context))).colorize(:cyan)
           end
@@ -4906,12 +4553,10 @@ module Krikri
     # The multi-host include_role:/import_role: counterpart (issues #1240,
     # #1389). Ansible's linear strategy loads the role once per host group
     # and then runs its task list in lockstep - `included: r for host1,
-    # host2`, then "role task one" on both hosts, then "role task two" on
-    # both - where krikri used to run the whole role on host1 before
-    # starting host2. A static import_role: has no `included:` line of its
-    # own (Ansible resolves it at parse time, so nothing is announced), but
-    # its role tasks are spliced into the play and reach the hosts in that
-    # same lockstep.
+    # host2`, then each role task on both hosts. A static import_role: has
+    # no `included:` line of its own (Ansible resolves it at parse time, so
+    # nothing is announced), but its role tasks are spliced into the play
+    # and reach the hosts in that same lockstep.
     private def execute_include_role_multi(task : Task, hosts : Array(Host)) : Nil
       with_runtime_include_depth_guard("role") { execute_include_role_multi_impl(task, hosts) }
     end
@@ -4931,20 +4576,14 @@ module Krikri
       # So a `when: false` import_role: must still load and expand the
       # role's tasks - each shows its own "TASK [...]"/"skipping:"
       # banner under its own real name - rather than being treated as
-      # one atomic no-op with nothing printed at all. Found via
-      # brunobenchimol.certbot_dns (round855): Ansible's recap
-      # showed every one of geerlingguy.certbot's own tasks individually
-      # skipped (`TASK [geerlingguy.certbot : Symlink certbot into
-      # place.]` / `skipping:`, etc.) where this engine printed nothing
-      # for that import at all, undercounting `skipped` by the role's
-      # entire task count.
+      # one atomic no-op with nothing printed at all (Ansible's recap
+      # counts every skipped role task individually).
       #
-      # A DYNAMIC include_role: (not static) keeps the old behavior
-      # unchanged - Ansible's own IncludeRole task DOES produce a
-      # single result of its own when its `when:` is false, so returning
-      # early with one "skipping:" line for the include_role: task
-      # itself is correct there (see the "ok" comment below for the
-      # sibling true-branch rationale).
+      # A DYNAMIC include_role: (not static) behaves differently -
+      # Ansible's own IncludeRole task DOES produce a single result of its
+      # own when its `when:` is false, so returning early with one
+      # "skipping:" line for the include_role: task itself is correct there
+      # (see the "ok" comment below for the sibling true-branch rationale).
       if task.when_condition && !task.is_static_import?
         begin
           when_result = evaluate_include_when_items(task, vars_context, host)
@@ -4990,35 +4629,15 @@ module Krikri
       end
 
       # The include_role: task itself counts as one `ok` in the recap,
-      # matching Ansible (verified against ansible-core 2.19.4's
-      # own strategy/__init__.py: an IncludeRole result still hits the
-      # same `self._tqm._stats.increment('ok', ...)` as a plain task) -
-      # same fix already applied to execute_include_tasks's
-      # run_include_tasks_once (see its own comment) but never mirrored
-      # here. Placed after the when: check, like that one, so a
-      # when:-gated include_role: that skips isn't double-counted as
-      # both `ok` and `skipped`. Found benchmarking andrewrothstein.
-      # terraform (round 154 v3): Ansible's cold-run recap was
-      # `ok=12`, crystal's was `ok=10` - both `include_role:` calls in
-      # the role (andrewrothstein.hashi, andrewrothstein.unarchivedeps)
-      # were silently undercounted despite running correctly.
+      # matching Ansible's own stats increment for a dynamic IncludeRole
+      # result, placed after the when: check so a when:-gated include_role:
+      # that skips isn't double-counted as both `ok` and `skipped`.
       #
       # NOT applied for a static import_role: (Task#is_static_import) -
-      # Ansible's own IncludeRole result/stats increment only fires
-      # for the genuinely dynamic include_role:; import_role: is resolved
-      # at parse time and produces no task result of its own at all (see
-      # is_static_import's own comment - found via round171's
-      # robertdebock.revealmd).
-      #
-      # Incremented AFTER the role actually loads (see the `rescue` below),
-      # not here - counting it eagerly double-counted a role that fails to
-      # load at all (nonexistent role name): both this "ok" AND
-      # fail_include's own "failed" fired for the same task. Found round185
-      # benchmarking andrewrothstein.libvirt (a broken meta dependency on
-      # the since-removed andrewrothstein.qemu): Ansible's recap was
-      # `ok=0 failed=1` (a fatal, unrescued include_role halts the play for
-      # that host immediately, same as any other fatal task), crystal's was
-      # `ok=1 failed=1`.
+      # import_role: is resolved at parse time and produces no task result
+      # of its own at all. Incremented AFTER the role actually loads (see
+      # the `rescue` below), not here: counting it eagerly double-counted a
+      # role that fails to load at all.
 
       # Real post-validates a DYNAMIC include_role:'s ordinary task
       # keywords (run_once:/check_mode:/diff:/any_errors_fatal:) before it
@@ -5098,14 +4717,9 @@ module Krikri
       role_name = substitutor.substitute(task.include_role_name.as(String))
 
       # A templated tasks_from: renders against the import's runtime vars
-      # exactly like the role name above (real resolves it before loading;
-      # passed through raw, the loader hunted for a tasks file literally
-      # named `{{ ... }}`, found none, and the whole role loaded as zero
-      # tasks - the import's registered result then never existed for
-      # later when: checks). Same render the task-listing path applies
-      # (task_lister.cr); a value that does not render stays as written.
-      # Real templates the whole from_files dict, so vars_from:,
-      # defaults_from: and handlers_from: render the same way.
+      # exactly like the role name above (real resolves the whole from_files
+      # dict, so vars_from:, defaults_from: and handlers_from: render the
+      # same way). A value that does not render stays as written.
       runtime_tasks_from = render_role_from_name(task.include_role_tasks_from, substitutor)
       runtime_vars_from = render_role_from_name(task.include_role_vars_from, substitutor)
       runtime_defaults_from = render_role_from_name(task.include_role_defaults_from, substitutor)
@@ -5331,10 +4945,10 @@ module Krikri
             included_task.inherited_when_origin = inherited_origin
           end
           included_task.when_condition = included_task.when_condition ? "(#{import_when}) and (#{included_task.when_condition})" : import_when
-          # Same always-list rule as the parser's import_tasks: path
-          # (round 5210000, clouddrove.ansible_role_common): import-when
-          # and child-when are separate strict conditionals in real, so
-          # the scalar+scalar case must not ride the joined string.
+          # Same always-list rule as the parser's import_tasks: path:
+          # import-when and child-when are separate strict conditionals
+          # in real, so the scalar+scalar case must not ride the joined
+          # string.
           parent_items = import_when_list || [import_when]
           own_items = included_task.when_condition_list || (included_task.when_condition ? [included_task.when_condition.as(String)] : [] of String)
           included_task.when_condition_list = parent_items + own_items
@@ -5396,38 +5010,8 @@ module Krikri
       # the tally, per task like real.
       mark_role_dep_ran(task, host) unless task.is_static_import?
 
-      # Round 26 originally had an eager re-render of each loaded task's
-      # `name:` here (against just the include_role: `vars:` passed in) to
-      # fix a role's tasks/main.yml `name: "Create group {{ _child_group
-      # }}"` staying literal in the "TASK [...]" banner - found via
-      # prometheus.prometheus.alertmanager's own `_common` role include
-      # (`_common_system_group: "{{ alertmanager_system_group }}"` passed
-      # as include_role vars:). That eager pass is now not just redundant
-      # but actively harmful: `render_task_name_for_display` (0.9.353)
-      # already re-renders every task name lazily, right before print,
-      # against the task's own FULL vars_context (role defaults/vars +
-      # magic vars + include_role vars - everything, not just what this
-      # one include_role: call happened to pass). This eager pass's own
-      # context was always a strict subset of that (missing the newly-
-      # loaded role's own vars/main.yml entries and its
-      # ansible_parent_role_names/ansible_collection_name magic vars,
-      # neither available until the task actually executes) - fine for a
-      # name referencing ONLY an explicitly-passed include_role var (round
-      # 26's case), but for a name referencing anything else (round 28's
-      # `_common_service_name`, computed internally by _common's own
-      # vars/main.yml from `ansible_parent_role_names`/
-      # `ansible_collection_name` - never passed as an include_role var at
-      # all) the substitution failed to "undefined" and PERMANENTLY BAKED
-      # THAT WRONG VALUE into `t.name`, since `render_task_name_for_display`
-      # only re-renders a name that still contains `{{` - "undefined" has
-      # none, so the later, correct, full-context render never got a
-      # chance to run. Found live via prometheus.prometheus.pushgateway's
-      # own "Create systemd service unit {{ _common_service_name }}" task
-      # (round 28) - reproduced by inserting a probe task right before it:
-      # the probe's own BODY correctly resolved `_common_service_name` to
-      # "pushgateway" via the exact same vars_context machinery, proving
-      # the value was never actually unavailable - only this eager,
-      # narrower pre-render had gotten there first and gotten it wrong.
+      # Task names render lazily in render_task_name_for_display against the
+      # task's own full vars_context, so no eager name re-render happens here.
 
       # One fresh invocation identity per run_include_role_once call -
       # per host, per loop item - what meta: end_role keys its per-host
@@ -5494,11 +5078,9 @@ module Krikri
       :ok
     end
 
-    # Recursively renders every string field of a loop item that is
-    # itself a template (Hash/Array values are walked; a String
-    # containing "{{" is substituted through *vars_context*, everything
-    # else is returned unchanged) - see execute_include_tasks for why
-    # this matters for bare (non-`{{ }}`) when: conditions.
+    # Rewrites a controller-side module's relative src: (copy:, template:,
+    # assemble:, ansible.posix.synchronize) to the absolute path real's
+    # lookup resolves it to.
     private def resolve_role_relative_src(task : Task, params : Hash(String, String)) : Hash(String, String)
       src = params["src"]?
       # A None src (`src:` with no value - the parser wires literal nulls
@@ -5539,14 +5121,6 @@ module Krikri
                    # <role>/templates/<src> straight to <role>/<src> (the
                    # ROLE ROOT - verified against ansible-core 2.19's
                    # "Searched in:" list; it does NOT search role files/).
-                   # A role that keeps everything under files/templates/
-                   # (alivx.ansible_cis_nginx_hardening's
-                   # src: "files/templates/nodejs.conf") resolves via that
-                   # role-root candidate, so without this the
-                   # role_templates_dir-nil guard below returned params
-                   # unresolved and the task failed with "Template file
-                   # not found on controller" where ansible-playbook
-                   # changed the file.
                    task.role_templates_dir || task.role_path
                  when "ansible.builtin.assemble" then task.role_files_dir
                  end
@@ -5572,19 +5146,11 @@ module Krikri
     end
 
     # The src: value a resolution chain hands its module. Both callers'
-    # candidates are already absolute - which they must be:
-    # #inline_copy_source_content's own "is this a real controller-side
-    # path that needs staging to a remote host" gate is
-    # `src.starts_with?('/')` - a relative candidate (which this always
-    # was whenever krikri-playbook is invoked with a relative playbook
-    # path, the common case) silently skipped that gate entirely,
-    # leaving `src:` as an unresolved relative string in the params sent
-    # to copy.cr's plugin binary - which runs ON THE REMOTE HOST, where
-    # that relative path never existed. Found via robertdebock.dns's
-    # "Place override.conf" (a role-relative copy: src: reached over a
-    # real SSH connection, previously untested - every prior
-    # copy:-with-role-relative-src: round used either remote_src: true
-    # or a local connection).
+    # candidates are already absolute - #inline_copy_source_content's own
+    # "is this a real controller-side path that needs staging to a remote
+    # host" gate is `src.starts_with?('/')`, so a relative candidate would
+    # silently skip that gate and reach the remote-host plugin as a
+    # nonexistent relative path.
     private def rewrite_src_absolute(params : Hash(String, String), src : String, path : String) : Hash(String, String)
       # Real's loader normalizes every path it resolves (unfrackpath ->
       # os.path.normpath), which strips the trailing separator - an EMPTY
@@ -5616,32 +5182,19 @@ module Krikri
 
     # The role-relative src: candidates real finds, in its own order: the
     # role's own files:/templates: dir, then the ROLE ROOT, then the
-    # parent-role chain. Ansible searches a role task's ENTIRE
-    # parent-role chain, not just the currently-executing role's own dir -
-    # a shared/generic role commonly relies on this to let each CALLING
-    # role supply its own asset under the same relative name
-    # (prometheus.prometheus's own `_common` role, invoked by every
-    # exporter role: `src: "{{ _common_service_name }}.service.j2"`
-    # resolves to `node_exporter/templates/node_exporter.service.j2` when
-    # invoked FROM node_exporter, not to any file inside _common's own
-    # templates/ dir at all). Checked nearest-parent-first
-    # (role_parent_paths is root-first, so reversed here).
+    # parent-role chain (a role task's ENTIRE parent-role chain is
+    # searched, checked nearest-parent-first - role_parent_paths is
+    # root-first, so reversed here).
     private def role_chain_src_candidate(task : Task, src : String, subdir : String, role_dir : String) : String?
       candidate = File.join(role_dir, src)
       return candidate if File.exists?(candidate)
-      # Some roles bake the subdir prefix into src: itself (buluma.
-      # confluence's own `src: "./templates/opt/atlassian/confluence/
-      # bin/setenv.sh.j2"` - "templates/" already there, meant to resolve
-      # against the ROLE ROOT, not role_templates_dir/role_files_dir
-      # again) - the same "prefix already baked in" idiom already handled
-      # for first_found's own paths: entries
-      # (ExpressionEvaluator#resolve_first_found_roots). Without this,
-      # File.join(role_dir, src) doubled the subdir
-      # (".../templates/templates/opt/...", never existing), while
-      # ansible-playbook correctly resolves it against the role root.
-      # Tried only as a fallback (role_dir/src checked first, matching
-      # every existing role using the plain "opt/atlassian/..." form
-      # without the prefix) so neither idiom regresses the other.
+      # Some roles bake the subdir prefix into src: itself (e.g.
+      # `src: "./templates/opt/atlassian/..."`, meant to resolve against
+      # the ROLE ROOT, not role_templates_dir/role_files_dir again) - the
+      # same "prefix already baked in" idiom first_found's paths: entries
+      # already handle (ExpressionEvaluator#resolve_first_found_roots).
+      # Tried only as a fallback (role_dir/src checked first, matching the
+      # plain "opt/atlassian/..." form) so neither idiom regresses.
       if role_root_candidate = task.role_path.try { |root| File.join(root, src) }
         return role_root_candidate if File.exists?(role_root_candidate)
       end
@@ -5682,40 +5235,14 @@ module Krikri
 
     # copy.cr runs on the *target* host (uploaded there like every other
     # plugin, unlike template: - an action plugin that runs on the
-    # controller and already handles this correctly by reading its own
-    # src: file locally before dispatch). A copy: task's `src:` names a
-    # file on the *controller*, so copy.cr's own `File.exists?(src)`
-    # check - a plain local filesystem check, from the perspective of
-    # wherever it's actually running - can never find it once the play
-    # targets a genuinely remote host: the file was never transferred
-    # there. Found via konstruktoid-hardening's "Add cracklib password
-    # list" (its only `copy:` task with a real src: file, previously
-    # entirely untested territory) - failed with "Source file not found"
-    # citing the exact real (and really-existing-on-the-controller) path.
-    #
-    # Read here, on the controller, and forwarded as `content:` instead -
-    # copy.cr already has a fully-working content-write path (used by
-    # any `copy: {content: ..., dest: ...}` task), so this reuses it
-    # rather than needing a separate upload mechanism. Left alone for
-    # `remote_src: true` (Ansible's own remote-to-remote copy,
-    # where src: already refers to a path on the target, not the
-    # controller - reading it here would be wrong) and for a local
-    # connection (copy.cr already runs on the same filesystem as the
-    # controller in that case, so src: already resolves correctly as-is -
-    # converting it anyway would only change check-mode's message
-    # ("Would copy SRC to DEST" -> a generic content message) for no
-    # actual correctness gain).
-    # Above this size, embedding the file as a `content` param string
+    # controller). A copy: task's `src:` names a file on the *controller*,
+    # so the controller reads it here and forwards it as `content:`
+    # instead (copy.cr's content-write path), left alone for
+    # `remote_src: true` and local connections.
+    # Above INLINE_COPY_MAX_BYTES, embedding the file as a `content` param
     # would make the JSON config too large to safely round-trip through
-    # #execute_remote_plugin's own base64 encoding of the *whole config*
-    # (see the comment on that call): a real bug found benchmarking
-    # ansible-community.ansible-vault's own "Install Vault" task, which
-    # `copy:`s a ~530MB downloaded Vault release binary - Crystal
-    # stdlib's `Base64.encode_size` computes `str_size * 4` as native
-    # Int32 arithmetic before the final `.to_i`, and a base64'd-then-
-    # JSON-escaped-then-base64'd-again 530MB payload comfortably clears
-    # 2^31, crashing the whole engine with an unhandled OverflowError
-    # partway through a run - not a graceful per-task failure.
+    # base64 encoding without overflowing Int32 (see #execute_remote_plugin;
+    # a ~530MB payload crashed Base64.encode_size).
     INLINE_COPY_MAX_BYTES = 8 * 1024 * 1024
   end
 end
