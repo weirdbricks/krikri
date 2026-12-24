@@ -152,4 +152,19 @@ describe "lookup('config', ...) typed values" do
     out.must_include("These are the configured role paths: [#{expected_roles}]")
     out.must_include("\"msg\": [\n        \"~/.ansible/tmp\"\n    ]")
   end
+
+  # Issue #3524: the baked EDITOR/PAGER defaults came from the generating
+  # shell's own EDITOR=false and PAGER=cat. Real's config/base.yml says vi and
+  # less, and the lookup must give those whenever the environment is unset.
+  it "bakes ansible-core's own EDITOR and PAGER defaults" do
+    Krikri::AnsibleConfigDefinitions::TABLE["EDITOR"]["default"].as_s.must_equal("vi")
+    Krikri::AnsibleConfigDefinitions::TABLE["PAGER"]["default"].as_s.must_equal("less")
+  end
+
+  it "defaults an unset EDITOR and PAGER to ansible's vi and less" do
+    with_env({"EDITOR" => nil, "PAGER" => nil, "ANSIBLE_EDITOR" => nil, "ANSIBLE_PAGER" => nil}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("EDITOR").as_s?.must_equal("vi")
+      Krikri::LookupPlugins.ansible_config_typed_value("PAGER").as_s?.must_equal("less")
+    end
+  end
 end
