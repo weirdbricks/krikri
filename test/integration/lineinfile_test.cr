@@ -629,7 +629,7 @@ describe "lineinfile plugin" do
   end
 end
 
-private def param_path(name : String) : String
+private def tmp_path(name : String) : String
   PluginSpecHelper.tmp_path(name)
 end
 
@@ -641,7 +641,7 @@ end
 # (firstmatch flips both the regexp/search_string replacement target
 # and the insertafter/insertbefore anchor; state=absent ignores
 # firstmatch entirely and removes every matching line) - before being
-# pinned here, mirroring the conventions copy_param_coverage_spec.cr
+# pinned here, mirroring the conventions copy_param_coverage_test.cr
 # established.
 describe "lineinfile plugin - parameter coverage (firstmatch/search_string/validate/attributes/SELinux/unsafe_writes)" do
   describe "firstmatch:" do
@@ -649,7 +649,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     # bug this whole pass started from): without firstmatch the LAST
     # regexp match is replaced; with firstmatch: true the FIRST.
     it "replaces the first regexp match instead of the last" do
-      path = param_path("lineinfile-firstmatch-regexp.txt")
+      path = tmp_path("lineinfile-firstmatch-regexp.txt")
       File.write(path, "foo=1\nbar=2\nfoo=3\nbaz=4\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -667,7 +667,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "keeps replacing the last regexp match when firstmatch is unset" do
-      path = param_path("lineinfile-lastmatch-regexp.txt")
+      path = tmp_path("lineinfile-lastmatch-regexp.txt")
       File.write(path, "foo=1\nbar=2\nfoo=3\nbaz=4\n")
 
       PluginSpecHelper.run("lineinfile", {
@@ -686,7 +686,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     # the insertafter/insertbefore anchor from the last matching line
     # to the first.
     it "inserts after the first insertafter match when firstmatch is set" do
-      path = param_path("lineinfile-firstmatch-insertafter.txt")
+      path = tmp_path("lineinfile-firstmatch-insertafter.txt")
       File.write(path, "marker one\njunk\nmarker two\njunk2\n")
 
       PluginSpecHelper.run("lineinfile", {
@@ -702,7 +702,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "inserts after the last insertafter match when firstmatch is unset" do
-      path = param_path("lineinfile-lastmatch-insertafter.txt")
+      path = tmp_path("lineinfile-lastmatch-insertafter.txt")
       File.write(path, "marker one\njunk\nmarker two\njunk2\n")
 
       PluginSpecHelper.run("lineinfile", {
@@ -719,7 +719,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
 
   describe "search_string:" do
     it "replaces the last line CONTAINING the string (literal, not a regex) and is idempotent" do
-      path = param_path("lineinfile-search-string.txt")
+      path = tmp_path("lineinfile-search-string.txt")
       File.write(path, "port = 22\ncomment\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -743,7 +743,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "replaces the first containing line when combined with firstmatch" do
-      path = param_path("lineinfile-search-string-firstmatch.txt")
+      path = tmp_path("lineinfile-search-string-firstmatch.txt")
       File.write(path, "alpha one\nbeta\nalpha two\n")
 
       PluginSpecHelper.run("lineinfile", {
@@ -759,7 +759,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "removes every line containing the string with state=absent (firstmatch never applies to absent)" do
-      path = param_path("lineinfile-search-string-absent.txt")
+      path = tmp_path("lineinfile-search-string-absent.txt")
       File.write(path, "keep\nalpha one\nkeep2\nalpha two\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -776,7 +776,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "falls through to insertafter when the string matches nothing" do
-      path = param_path("lineinfile-search-string-nomatch.txt")
+      path = tmp_path("lineinfile-search-string-nomatch.txt")
       File.write(path, "header\nfooter\n")
 
       PluginSpecHelper.run("lineinfile", {
@@ -795,7 +795,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     # argument_spec marks the pairs mutually exclusive and fails with
     # exactly these messages.
     it "fails with Ansible's exact message when regexp and search_string are both given" do
-      path = param_path("lineinfile-mutually-exclusive.txt")
+      path = tmp_path("lineinfile-mutually-exclusive.txt")
       File.write(path, "x=1\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -813,7 +813,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "fails when backrefs and search_string are both given" do
-      path = param_path("lineinfile-backrefs-search-string.txt")
+      path = tmp_path("lineinfile-backrefs-search-string.txt")
       File.write(path, "x=1\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -830,7 +830,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "fails when backrefs is given without a regexp" do
-      path = param_path("lineinfile-backrefs-no-regexp.txt")
+      path = tmp_path("lineinfile-backrefs-no-regexp.txt")
       File.write(path, "x=1\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -848,7 +848,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
 
   describe "validate:" do
     it "runs the validate command against the staged content (%s substituted) and writes on success" do
-      path = param_path("lineinfile-validate-ok.txt")
+      path = tmp_path("lineinfile-validate-ok.txt")
       File.write(path, "before\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -870,7 +870,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     # path. Single-quoting it here handed the validator a file name with
     # literal quotes in it, which it reported as missing.
     it "substitutes the staged path unquoted so a validated command can quote it itself" do
-      path = param_path("lineinfile-validate-quoted-percent-s.txt")
+      path = tmp_path("lineinfile-validate-quoted-percent-s.txt")
       File.write(path, "before\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -890,7 +890,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     # fails the task with "failed to validate: rc:<n> error:<stderr>"
     # and the destination is left untouched.
     it "fails the task and leaves the file untouched when the validator exits nonzero" do
-      path = param_path("lineinfile-validate-fail.txt")
+      path = tmp_path("lineinfile-validate-fail.txt")
       File.write(path, "original\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -934,7 +934,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     # runs on the actual write path - an already-present line with a
     # /bin/false validator still reports ok/changed: false.
     it "does not run the validator when nothing would change" do
-      path = param_path("lineinfile-validate-nochange.txt")
+      path = tmp_path("lineinfile-validate-nochange.txt")
       File.write(path, "already here\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -950,7 +950,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "fails with Ansible's exact message when validate lacks %s" do
-      path = param_path("lineinfile-validate-no-percent-s.txt")
+      path = tmp_path("lineinfile-validate-no-percent-s.txt")
       File.write(path, "before\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -968,10 +968,10 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
   end
 
   describe "atomic write / unsafe_writes:" do
-    # The write path is now a same-directory temp file + rename (Ansible's atomic_move), so an existing file's mode must survive
-    # the edit.
+    # The write path is a same-directory temp file + rename (Ansible's
+    # atomic_move), so an existing file's mode must survive the edit.
     it "preserves the file's mode through the atomic rename" do
-      path = param_path("lineinfile-atomic-mode.txt")
+      path = tmp_path("lineinfile-atomic-mode.txt")
       File.write(path, "a\n")
       File.chmod(path, 0o600)
 
@@ -989,8 +989,8 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     # file it points at and the symlink survives (the previous in-place
     # File.write followed it too).
     it "follows a symlink dest and edits the target, keeping the link" do
-      target = param_path("lineinfile-symlink-target.txt")
-      link = param_path("lineinfile-symlink-link.txt")
+      target = tmp_path("lineinfile-symlink-target.txt")
+      link = tmp_path("lineinfile-symlink-link.txt")
       File.write(target, "target content\n")
       File.delete(link) if File.symlink?(link) || File.exists?(link)
       File.symlink(target, link)
@@ -1006,7 +1006,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
     end
 
     it "accepts unsafe_writes and still writes when the rename succeeds" do
-      path = param_path("lineinfile-unsafe-writes.txt")
+      path = tmp_path("lineinfile-unsafe-writes.txt")
       File.write(path, "a\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -1081,13 +1081,13 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
   end
 
   describe "seuser:/serole:/setype:/selevel: (SELinux context)" do
-    # Same convention as copy_param_coverage_spec.cr's own SELinux
+    # Same convention as copy_param_coverage_test.cr's own SELinux
     # spec: Ansible skips the whole chcon step when SELinux isn't
     # enabled on the target (set_context_if_different opens with `if
     # not self.selinux_enabled(): return changed`) - all four parts are
     # silently accepted and the task succeeds as a true no-op.
     it "does not fail the task when SELinux isn't enabled on the target (a true no-op, matching Ansible)" do
-      path = param_path("lineinfile-selinux-noop.txt")
+      path = tmp_path("lineinfile-selinux-noop.txt")
       File.write(path, "before\n")
 
       result = PluginSpecHelper.run("lineinfile", {
@@ -1108,7 +1108,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
   end
 
   describe "attributes:/attr: (chattr flags)" do
-    # Mirrors copy_param_coverage_spec.cr's own attr: spec -
+    # Mirrors copy_param_coverage_test.cr's own attr: spec -
     # Ansible's set_attributes_if_different reports changed
     # unconditionally for '-'-prefixed requests
     # (ansible/ansible#33745).
@@ -1117,7 +1117,7 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
       # (rootless fuse-overlayfs containers) - Ansible fails the
       # task there identically, so this success-path pin can't hold.
       skip "filesystem rejects chattr flag operations" unless PluginSpecHelper.chattr_clear_supported?
-      path = param_path("lineinfile-attr-clear.txt")
+      path = tmp_path("lineinfile-attr-clear.txt")
       File.write(path, "x\n")
 
       result = PluginSpecHelper.run("lineinfile", {"path" => path, "line" => "x", "attributes" => "-i"})
@@ -1257,7 +1257,9 @@ describe "lineinfile plugin - explicit null line" do
     output.must_include("changed: [localhost]")
     File.read(path).must_equal("\n")
   end
+end
 
+describe "lineinfile plugin - regexp compilation and warnings" do
   it "fails the task like a module crash when regexp: is not a valid Python regex (real lineinfile.py compiles it with a bare re.compile no except clause catches - RedHatGov.director's `regexp: \"^{{ director_public_ip }}\"` with its list-typed default `director_public_ip: []` renders to \"^[]\" and crashed there while this engine silently matched nothing and reported changed)" do
     path = PluginSpecHelper.tmp_path("lineinfile-bad-regexp.txt")
     File.write(path, "existing\n")
@@ -1299,7 +1301,7 @@ describe "lineinfile plugin - explicit null line" do
   # The absent() side of issue #869: real compiles the regexp there too,
   # right after its own file-not-present exit, so a bad pattern crashes
   # state=absent exactly like state=present.
-  it "compiles the regexp in state=absent too, right after the file-not-present exit" do
+  it "compiles the regexp in state=absent too (issue #869)" do
     path = PluginSpecHelper.tmp_path("lineinfile-bad-regexp-absent.txt")
     File.write(path, "127.0.0.1 localhost\n")
 
