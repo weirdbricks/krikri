@@ -42,38 +42,30 @@ module Krikri
   #   (default false)
   # - mode / owner / group: applied RECURSIVELY to every extracted path
   #   under dest (`chown -R`/`chgrp -R`/`chmod -R` reaching everything
-  #   dest CONTAINS) - matches ansible-playbook's actual behavior
-  #   (verified against unarchive.py's own post-extraction
-  #   `set_fs_attributes_if_different` walk over files_in_archive plus
-  #   the top-level archive folders, ansible#35426), even though its
-  #   OWN return value shape (`mode`/`owner`/`group`/`uid`/`gid`) only
-  #   ever describes dest itself, not each member. dest ITSELF is
-  #   never touched: Ansible requires it to already exist and
-  #   leaves its attributes alone.
+  #   dest CONTAINS) - matches Ansible's behaviour
+  #   (set_fs_attributes_if_different over files_in_archive plus the
+  #   top-level folders, ansible#35426), even though its own return
+  #   value (`mode`/`owner`/`group`/`uid`/`gid`) only ever describes
+  #   dest itself. dest is never targeted as a directory; a member
+  #   that resolves onto dest itself is ordinary (see
+  #   apply_dest_attributes).
   #
   # Archive contents are attacker-controlled whenever src: is (a
   # remote_src archive, a downloaded URL, a release artifact from a
   # compromised build), so every path derived from a member name is
   # containment-checked against dest (see contained_member_path) and
   # never dereferenced through a symlink member:
-  # - chown/chgrp run with -h (Ansible's set_owner_if_different /
-  #   set_group_if_different always use os.lchown, never following a
-  #   link), so an archive can't redirect an owner:/group: change onto
-  #   an arbitrary file outside dest via a symlink member;
-  # - chmod never runs against a symlink member (Ansible's
-  #   set_mode_if_different chmods through the link and then RESTORES
-  #   the underlying mode; net effect on the target is unchanged, so
-  #   never touching it at all reaches the same end state without the
-  #   transient write);
-  # - members whose normalized path lands outside dest (or on dest
-  #   itself with stripping active) are dropped from BOTH the
-  #   attribute pass and the zip idempotency comparison - GNU tar
-  #   refuses `..` members at extraction anyway and Info-ZIP unzip
-  #   strips them (with a warning, and exit code 1 that Ansible
-  #   fails the task on - which is why extract_zip doesn't use -q:
-  #   `-q` suppresses that very warning and unzip then exits 0,
-  #   letting a hostile zip "succeed" into the attribute pass), but
-  #   the member LISTING still carries the raw names.
+  # - chown/chgrp run with -h (Ansible uses os.lchown), so a symlink
+  #   member cannot redirect an owner:/group: change outside dest;
+  # - chmod never runs against a symlink member (Ansible chmods
+  #   through the link then restores the mode - net effect on the
+  #   target is unchanged, so skipping reaches the same end state);
+  # - members landing outside dest are dropped from BOTH the
+  #   attribute pass and the zip idempotency comparison (the member
+  #   LISTING still carries the raw names). extract_zip deliberately
+  #   avoids -q: it would suppress the warning and nonzero exit
+  #   Info-ZIP gives for `..` members, letting a hostile zip
+  #   "succeed" into the attribute pass where Ansible fails the task.
   #
   # Archive type is auto-detected by attempting to read it (`tar tf`, then
   # `unzip -l`), not by file extension - matches Ansible's own
@@ -90,38 +82,27 @@ module Krikri
   # symlink TARGET check are the remaining approximations).
   #
   # - extra_opts: raw flags passed straight through to `tar` (e.g.
-  #   `--strip-components=1`) AND to `unzip` for zip archives, exactly as
-  #   Ansible does (unarchive.py's ZipArchive#unarchive extends
-  #   `[unzip, '-o']` with extra_opts). Not forwarding them to unzip left
-  #   mullholland.rclone's `extra_opts: [-j, -o]` extraction nested under
-  #   the archive's own top-level directory instead of junked to basenames
-  #   (issue #1200): the role's later `copy: src=/tmp/rclone` then failed
-  #   with "Source /tmp/rclone not found" where Ansible succeeded.
+  #   `--strip-components=1`) AND to `unzip` for zip archives, exactly
+  #   as Ansible does (unarchive.py's ZipArchive#unarchive extends
+  #   `[unzip, '-o']` with extra_opts) (issue #1200).
   #
-  # remote_src (default false, Ansible's own default too) - a
+  # remote_src (default false, Ansible's own default too): a
   # controller-side src: path is transparently SCP'd to a remote scratch
-  # path before this plugin ever runs (see TaskExecutor#stage_unarchive_
-  # remote_src, the same mechanism copy: uses); this plugin itself always
-  # just reads src: from wherever it's actually executing, same as
-  # Ansible's module does once the action-plugin layer has already
-  # staged the file.
+  # path before this plugin ever runs (TaskExecutor#stage_unarchive_
+  # remote_src, the same mechanism copy: uses); this plugin itself
+  # always just reads src: from wherever it is actually executing.
   #
   # Accepted without effect (all read via the same unknown-key-tolerant
   # @params Hash every plugin already uses, so a real playbook passing
   # any of these no longer needs param-rejection tolerance from this
   # engine):
   # - `copy` - unarchive's OLDER, mutually-exclusive-with-remote_src:
-  #   param spelling (confirmed via `ansible-doc unarchive`): `copy:
-  #   true` (the default) means the same as `remote_src: false` (src:
-  #   is a controller path, copied to the target first); `copy: false`
-  #   means the same as `remote_src: true` (src: is already on the
-  #   target). Read straight through by executor_task_exec.cr's
-  #   `stage_unarchive_remote_src` for that controller-vs-target
-  #   staging decision (round 812047, CVi.thanos - `copy: no` treated
-  #   as remote_src: false there failed a task Ansible succeeds);
-  #   this plugin itself never reads it, since staging already resolved
-  #   src: to wherever it actually needs to be read from by the time
-  #   this process runs.
+  #   param spelling: `copy: true` (the default) means the same as
+  #   `remote_src: false`; `copy: false` means the same as
+  #   `remote_src: true`. ExecutorTaskExec#stage_unarchive_remote_src
+  #   reads it for the controller-vs-target staging decision; this
+  #   plugin itself never reads it (staging already resolved src: to
+  #   wherever it must be read from by the time this process runs).
   # - `io_buffer_size` - sizes a manual byte-copy loop Ansible's own
   #   module uses for zip extraction; this plugin shells out to
   #   `tar`/`unzip` entirely, so there's no Crystal-side read loop for
@@ -164,31 +145,15 @@ module Krikri
         return result
       end
 
-      # Real bug found benchmarking geerlingguy.node_exporter's own
-      # "Download and unarchive node_exporter into temporary location."
-      # task: `src: "{{ node_exporter_download_url }}"` (a real HTTPS
-      # URL) with `remote_src: true`. Ansible's own unarchive
-      # module explicitly documents this combination - "If remote_src
-      # is yes and src contains ://, the remote machine will download
-      # the file from the url first" - previously entirely
-      # unimplemented here (the class doc above's own claim that
-      # remote_src "has no effect" was simply wrong for this case):
-      # `src` went straight to `remote_file_exists?`, which checks for
-      # a local FILE PATH on the target, always false for a URL,
-      # failing every such task outright with "Source ... failed to
-      # transfer" even though the URL itself was perfectly reachable.
-      #
-      # Ansible's unarchive ACTION plugin stats dest before the module ever
-      # runs; a URL src: is only fetched later, INSIDE the module. A role
-      # unarchiving a 522-dead download into a missing dest therefore
-      # reports the dest error, not "Failure downloading ..." (issue #1255).
+      # A URL src: with remote_src: true is fetched here, inside the
+      # module (Ansible documents the combination) - but only after
+      # the action plugin's dest gate below passes, so a missing dest
+      # reports the dest error, not a download failure (issue #1255).
       #
       # This gate is ActionBase._remote_expand_user's (`echo ~<user>`,
-      # the remote user's passwd home, never $HOME), while the module
-      # below re-expands the RAW dest with os.path.expanduser ($HOME) -
-      # the #3106 matrix saw real report "dest '<passwd home>/x' must be
-      # an existing dir" here and "Destination '<HOME>/x' is not a
-      # directory" from the module on the same task.
+      # the passwd home, never $HOME); the module below re-expands the
+      # RAW dest with expanduser ($HOME), and the two can disagree
+      # (issue #3106).
       gate_dest = remote_expand_tilde(dest_param)
       unless remote_dir_exists?(gate_dest)
         # real: AnsibleActionFail in the controller-side action plugin - a bare
@@ -256,17 +221,10 @@ module Krikri
       end
     end
 
-    # Ansible's unarchive module main() itself warns on every result the
-    # MODULE produces (success, changed, or any module-level failure -
-    # missing src, failed URL fetch, handler lookup, dest not a dir) when
-    # dest is relative. The module only runs after the action-plugin gates,
-    # so a gated failure (controller src lookup miss, dest not an existing
-    # dir) never carries the warning, and the creates:-skip and
-    # bool-validation failures don't either (they short-circuit before
-    # main()'s warning site).
-    # The resolved path is os.path.abspath(dest) - normpath's, so `dest:
-    # files/packs/` reports ".../files/packs" without the trailing slash -
-    # which is command_dest (same comment below applies here too).
+    # Ansible's module warns on every result IT produces (success or
+    # module-level failure) when dest is relative; gated failures
+    # (action-plugin level, creates:-skip, bool validation) never
+    # carry it. The resolved path is command_dest(dest).
     private def relative_dest_warning(dest : String) : String?
       return nil if dest.starts_with?("/")
       "Relative destination path '#{dest}' was resolved to absolute path '#{command_dest(dest)}'."
@@ -288,8 +246,7 @@ module Krikri
     # never resolves symlinks), which is exactly File.expand_path plus
     # Path#normalize (Crystal's expand_path keeps a trailing slash, which
     # abspath drops), and it also anchors a relative dest absolutely.
-    # Found via opsta.etcd (issue #993), whose extract_results.cmd
-    # differed from real's by that one trailing slash.
+    # Found via opsta.etcd (issue #993).
     private def command_dest(dest : String) : String
       Path[File.expand_path(dest)].normalize.to_s
     end
@@ -303,25 +260,15 @@ module Krikri
       expanded_creates = remote_expand_tilde(creates)
       return nil unless remote_file_exists?(expanded_creates) || remote_dir_exists?(expanded_creates)
 
-      # skipped: true - finish_single_task turns this into
-      # ansible's "skipping: [host]" display + skipped= accounting.
-      # Without it the skip displayed as `ok:` with the message as
-      # body and counted ok=1, off-by-one vs Ansible's recap on
-      # every creates:-guarded unarchive (cloudalchemy.node_exporter /
-      # mysqld_exporter, round 195 re-verification: crystal ok=14/17
-      # skipped=2/15 where Ansible ok=13/16 skipped=3/16 - same
-      # skip, different counter).
+      # skipped: true - finish_single_task turns this into Ansible's
+      # "skipping: [host]" display + skipped= accounting.
       PluginResult.new(changed: false, failed: false, msg: "skipped, since #{expanded_creates} exists", skipped: true)
     end
 
-    # The action plugin refuses a URI src when remote_src is falsy
-    # (action/unarchive.py: "Unsupported option, an URI src (%s) is only
-    # supported when remote_src is True"), BEFORE its dest gate and
-    # after its creates: short-circuit - which is why execute runs this
-    # between those two rather than in the module body. mask_url covers
-    # any credentials (verified vs 2.21.6 in the #3106 matrix: a
-    # `src: http://...` without remote_src failed with exactly this text
-    # while this engine downloaded the URL and reported changed).
+    # The action plugin refuses a URI src when remote_src is falsy,
+    # BEFORE its dest gate and after its creates: short-circuit -
+    # hence this placement in execute. mask_url covers any
+    # credentials (issue #3106).
     private def uri_src_refusal_result : PluginResult?
       raw_src = @params["src"]?
       return nil if remote_src_param? || raw_src.nil? || !raw_src.includes?("://")
@@ -335,15 +282,11 @@ module Krikri
         key_order: ["failed", "exception", "msg", "changed"])
     end
 
-    # The module body's own dest check (unarchive.py main(): `if not
-    # os.path.isdir(b_dest)` over the abspath of the os.path.expanduser
-    # dest) - reachable only after the action gate passed, i.e. when the
-    # two expansions disagree (#3106 matrix's q1 shape: the passwd home
-    # HAS the dir, $HOME does not - real reports this module failure
-    # where the action message would have named the other home). nil
-    # when the dest is a directory. main() warns on a relative dest at
-    # its very top, before this check - so the failure result carries
-    # the warning like every other module-body result.
+    # The module body's own dest check (os.path.isdir over the
+    # expanduser-expanded abspath) - reachable only when the action
+    # gate's passwd-home expansion and this $HOME expansion disagree
+    # (issue #3106). main() warns on a relative dest before this
+    # check, so the failure carries that warning too.
     private def dest_not_a_directory_result(dest : String) : PluginResult?
       return nil if remote_dir_exists?(command_dest(dest))
 
@@ -354,34 +297,23 @@ module Krikri
     # Returns {src, tmp_download_path} on success, or a failed
     # PluginResult when a URL src: failed to download.
     private def resolve_src(src : String) : PluginResult | {String, String?}
-      # fetch_file's dispatch is `'://' in src` - any scheme, not just
-      # http(s): a `file://` src is served by urllib's FileHandler and
-      # lands in the module's tmpdir like any other download (the #3106
-      # matrix: real extracted `src: file://<abs>.tar` with remote_src:
-      # true where this engine reported "Source 'file://...' does not
-      # exist").
+      # fetch_file dispatches on '://' in src (any scheme): a `file://`
+      # src is served by urllib's FileHandler into the module tmpdir
+      # like any other download (issue #3106).
       return {src, nil} unless src.includes?("://")
 
-      # Ansible's unarchive downloads URL srcs into its own module
-      # tmpdir and echoes that staged path back as `src` - including
-      # inside 'Failed to find handler for "<src>"' - so stage in the
-      # same shape (see copy.cr's staged_src_echo for the tmpdir
-      # shape; remote_tmp defaults to ~/.ansible/tmp of the user this
-      # plugin process runs as). The file itself is still pre-created
-      # O_EXCL + 0600 rather than written through a bare open: a
-      # symlink planted at the download path would otherwise be
-      # followed, so a planted path fails loudly instead of being
-      # written through.
+      # Ansible downloads URL srcs into its module tmpdir and echoes
+      # that staged path back as `src`, so stage in the same shape
+      # (copy.cr's staged_src_echo). The file is pre-created
+      # O_EXCL + 0600 so a planted symlink at the path fails loudly
+      # instead of being written through.
       tmpdir = expand_tilde("~/.ansible/tmp/ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{Random.rand(100_000_000_000_000..999_999_999_999_999)}")
       Dir.mkdir_p(tmpdir, mode: 0o700)
 
-      # fetch_file (ansible/module_utils/urls.py) names the staged
-      # tempfile after the URL basename's last two suffix components
-      # (_split_multiext, count=2), NOT os.path.splitext - the splitext
-      # form would keep ".tar" in the prefix and read
-      # ...tar<rand8>.gz, and since this staged path comes back as
-      # `src` in unarchive's output (see the block comment above),
-      # getting it wrong is visible to the byte-comparison rounds.
+      # fetch_file names the staged tempfile after the URL basename's
+      # last two suffix components (_split_multiext, count=2), not
+      # os.path.splitext; the staged path is echoed as `src`, so the
+      # shape is visible output.
       basename = File.basename(URI.parse(src).path || src)
       stem, ext = UnarchivePlugin.split_multiext(basename)
 
@@ -459,18 +391,12 @@ module Krikri
       nil
     end
 
-    # The MODULE's own source check, run only after the action plugin's dest
-    # gate above has passed. Its failure is an ordinary module failure -
-    # which Ansible's executor DOES retry (live-verified vs 2.19.11).
-    #
-    # A missing src is worded by unarchive.py's own main(), which picks
-    # between two messages on remote_src: a falsy one (src: was supposed to
-    # be copied over from the controller, so it never made it) is "failed to
-    # transfer", a truthy one is "does not exist". smsilva.ansible_oracle_xe
-    # hit the second with `remote_src: yes` on an archive its earlier copy:
-    # never placed on the target (issue #997, live-verified vs 2.19.11). The
-    # wording itself lives in Krikri.unarchive_source_failure_message, the
-    # one place this module's missing-source outcome is described.
+    # The MODULE's own source check, run only after the action
+    # plugin's dest gate passed; its failure is an ordinary module
+    # failure (which Ansible's executor retries). A missing src is
+    # worded by unarchive.py's main() on remote_src ('failed to
+    # transfer' when falsy, 'does not exist' when truthy) via
+    # Krikri.unarchive_source_failure_message (issue #997).
     private def validate_src(src : String) : String?
       unless remote_file_exists?(src)
         return Krikri.unarchive_source_failure_message(src, remote_src_param?)
@@ -487,14 +413,13 @@ module Krikri
       "Source '#{src}' not readable, #{ex.message}"
     end
 
-    # remote_src as the MODULE sees it, i.e. after Ansible's unarchive action
-    # plugin has rewritten a `copy:` argument into it. copy: is unarchive's
-    # older, mutually-exclusive spelling and inverted (`copy: no` means
-    # remote_src: true, live-verified vs 2.19.11), and the action plugin
-    # reads it through boolean(strict=False), so any spelling that is not
-    # explicitly true counts as falsy. krikri has no action layer left to do
-    # that rewrite (stage_unarchive_remote_src only consults copy: to decide
-    # whether to stage at all), so it happens here.
+    # remote_src as the MODULE sees it, after the action plugin
+    # rewrites the older `copy:` spelling into it (inverted:
+    # `copy: no` means remote_src: true), read through
+    # boolean(strict=False) - anything not explicitly true is falsy.
+    # krikri has no action layer to do that rewrite
+    # (stage_unarchive_remote_src only decides whether to stage), so
+    # it happens here.
     private def remote_src_param? : Bool
       if copy = @params["copy"]?
         return !true?(copy)
@@ -517,11 +442,8 @@ module Krikri
           end
         end
       end
-      # __cleanup_after_unarchive - set by TaskExecutor#stage_unarchive_
-      # remote_src when src: named a controller-side path (unarchive's
-      # own Ansible default, remote_src: false) that had to be
-      # SCP'd to a remote scratch path first, same reasoning as copy:'s
-      # own __cleanup_after_copy. Best-effort.
+      # __cleanup_after_unarchive - set by TaskExecutor when src:
+      # named a controller-side path that was SCP'd here. Best-effort.
       if @params["__cleanup_after_unarchive"]? == "true"
         File.delete(original_src) rescue nil
       end
@@ -538,21 +460,17 @@ module Krikri
       true?(@params["_ansible_check_mode"]?)
     end
 
-    # Whether real's pick_handler zip half would claim the archive:
-    # ZipArchive needs unzip AND zipinfo on PATH plus a clean `unzip -l
-    # <src>` (its can_handle_archive binaries tuple), ZipZArchive needs
-    # only unzip (its tuple names it twice) plus `unzip -Zl` announcing
-    # zipinfo support (unarchive.py: ZipZArchive#can_handle_archive).
-    # The check-mode gtar skip fires only when NEITHER handler claims
-    # the archive.
     @zip_handler_class_cache = {} of String => String
     @tar_handler_class_cache = {} of String => String
     @tar_gnu_cache : {Bool, String?}? = nil
 
+    @bin_path_cache = {} of String => String?
+
     private def find_bin_path(name : String) : String?
+      return @bin_path_cache[name] if @bin_path_cache.has_key?(name)
       out = remote_exec("command -v #{shell_single_quote(name)} 2> /dev/null")
       path = out[:stdout].strip
-      out[:exit_code] == 0 && !path.empty? ? path : nil
+      @bin_path_cache[name] = out[:exit_code] == 0 && !path.empty? ? path : nil
     end
 
     # The class name real's pick_handler would land on for a zip, or nil
@@ -566,10 +484,6 @@ module Krikri
       return nil unless listing_ok
       zl = remote_exec("#{shell_single_quote(unzip)} -Zl")
       zl[:stdout].downcase.includes?("zipinfo") ? "ZipZArchive" : nil
-    end
-
-    private def zip_handlers_can_handle?(src : String) : Bool
-      !zip_handler_available(src).nil?
     end
 
     private def gnu_tar_check(tar : String) : {Bool, String?}
@@ -637,72 +551,47 @@ module Krikri
       nil
     end
 
-    # The CLASS NAME real's pick_handler hands back as res_args['handler']
-    # - the winning entry of its fixed handler list, not a generic
-    # archive kind. This engine models the whole tar family as one :tar
-    # handler (whose compression flag comes from tar_zipflag's own
-    # forced-gzip trial), so the class name follows that same trial:
-    # TgzArchive is exactly the handler whose `tar --list -z` probe
-    # succeeds, and every other readable tar is TarArchive, whose probe
-    # carries no flag at all (GNU tar auto-detects compression on read,
-    # so a .tar.bz2 lands on TarArchive, never TarBzipArchive). Reporting
-    # "TgzArchive" for every tar made a printed or registered result
-    # differ from real's on a plain .tar (issue #2650).
+    # The CLASS NAME real's pick_handler hands back as
+    # res_args['handler']. This engine models the tar family as one
+    # :tar handler, and the class name follows its forced-gzip trial
+    # (tar_zipflag): TgzArchive exactly when a forced-gzip listing
+    # succeeds, TarArchive otherwise - a plain .tar is never
+    # TgzArchive (issue #2650). GNU tar auto-detects compression on
+    # read, so .tar.bz2/.tar.xz also land on TarArchive.
     private def handler_class_name(src : String, handler : Symbol) : String
       if handler == :zip
-        return @zip_handler_class_cache[src]? || zip_handler_class
+        return @zip_handler_class_cache[src]? || zip_handler_available(src) || "ZipArchive"
       end
       @tar_handler_class_cache[src]? || (tar_zipflag(src) ? "TgzArchive" : "TarArchive")
     end
 
-    # ZipArchive needs BOTH the unzip and the zipinfo binaries; ZipZArchive
-    # needs only unzip, plus `unzip -Zl` announcing zipinfo support
-    # (unarchive.py's zip handler can_handle_archive pair, tried in that
-    # order). A host without the standalone zipinfo binary therefore
-    # reports ZipZArchive where this engine always said ZipArchive
-    # (issue #2650); detect_handler only reaches :zip once `unzip -l` has
-    # succeeded, which is the shared part of both probes.
-    private def zip_handler_class : String
-      zipinfo = remote_exec("command -v zipinfo 2> /dev/null")
-      return "ZipArchive" if zipinfo[:exit_code] == 0 && !zipinfo[:stdout].strip.empty?
-      remote_exec("unzip -Zl")[:stdout].downcase.includes?("zipinfo") ? "ZipZArchive" : "ZipArchive"
-    end
-
-    # pick_handler (unarchive.py) tries the handlers in the fixed order
-    # [ZipArchive, ZipZArchive, TgzArchive, TarArchive, TarBzip, TarXz,
-    # TarZstd] and collects one reason per failed handler, de-duplicated
-    # (live-verified against 2.19.11's unarchive.py ~782-800/951-974/
-    # 1022-1033). Two reason shapes:
-    # - a handler whose binaries are missing entirely reports
-    #   "Unable to find required '<a>' or '<b>' binary in the path."
-    #   with ONLY the actually-missing names joined by "' or '" - the
-    #   tar-family handlers' fixed spelling carries no trailing period;
-    # - a handler whose binaries exist but whose listing probe fails
-    #   reports 'Command "<binary path>" could not handle archive:
-    #   <stderr>' (unzip -l for the zip handlers; for the tar family
-    #   each handler's own `tar --list <flag>` probe, prefixed with
-    #   'Unable to list files in the archive: '). Identical reasons
-    #   dedup, as in real.
+    # pick_handler tries [ZipArchive, ZipZArchive, TgzArchive,
+    # TarArchive, TarBzip, TarXz, TarZstd] and collects one reason
+    # per failed handler, de-duplicated (real collects into a Python
+    # set, so even real-vs-real ordering shuffles; handler order
+    # with duplicates dropped is the stable replica). Two shapes:
+    # missing binaries report ONLY the actually-missing names joined
+    # by "' or '" (the tar-family spelling has no trailing period);
+    # a failed listing probe reports 'Command "<path>" could not
+    # handle archive: <stderr>' (tar probes prefixed 'Unable to list
+    # files in the archive: ').
     private def handler_failure_reasons(src : String, dest : String) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
       reasons = [] of String
       unzip = find_bin_path("unzip")
       zipinfo = find_bin_path("zipinfo")
+      # One `unzip -l` probe serves both zip handlers' reasons.
+      listing = unzip ? remote_exec("#{shell_single_quote(unzip)} -l #{shell_single_quote(src)}") : nil
 
-      if unzip && zipinfo
-        if reason = could_not_handle_reason("#{shell_single_quote(unzip)} -l", unzip, src)
-          reasons << reason
-        end
-      else
+      unless unzip && zipinfo
         missing = [] of String
         missing << "unzip" unless unzip
         missing << "zipinfo" unless zipinfo
         reasons << "Unable to find required '#{missing.join("' or '")}' binary in the path."
       end
 
-      if unzip
-        listing = remote_exec("#{shell_single_quote(unzip)} -l #{shell_single_quote(src)}")
-        if listing[:exit_code] != 0
-          reasons << %(Command "#{unzip}" could not handle archive: #{listing[:stderr]})
+      if unzip && (probe = listing)
+        if probe[:exit_code] != 0
+          reasons << %(Command "#{unzip}" could not handle archive: #{probe[:stderr]})
         else
           zl = remote_exec("#{shell_single_quote(unzip)} -Zl")
           unless zl[:stdout].downcase.includes?("zipinfo")
@@ -738,21 +627,14 @@ module Krikri
       reasons
     end
 
-    # Ansible's unarchive action plugin copies a controller-side src: into
-    # `join_path(shell.tmpdir, 'source')` and hands the MODULE that path, so
-    # every byte the module prints - `src`, extract_results.cmd, the
-    # "failed to unpack %s to %s" head, 'Failed to find handler for "%s"'
-    # (issue #112) - names the staged copy, never the path the play wrote.
-    # It stages on a LOCAL connection too, where the "transfer" is just a
-    # controller-side copy (issue #2314: cloudalchemy.systemd_exporter's
-    # `delegate_to: localhost` unpack into /tmp reports "failed to unpack
-    # ~/.ansible/tmp/ansible-tmp-<...>/source to /tmp" where krikri used to
-    # name the role's own /tmp/systemd_exporter-0.4.0.linux-amd64.tar.gz).
-    # By the time this runs the executor has made the bytes readable here,
-    # either as its own uploaded scratch copy (__cleanup_after_unarchive,
-    # safe to consume) or as the role's controller file itself on a local
-    # connection (must survive, so it is copied) - the flag
-    # __original_src_basename marks both.
+    # Ansible's action plugin copies a controller-side src: into
+    # `join_path(shell.tmpdir, 'source')` and hands the MODULE that
+    # path, so everything the module prints (src, extract_results.cmd,
+    # failure heads) names the staged copy (issues #112, #2314). By
+    # now the bytes are either krikri's uploaded scratch copy
+    # (__cleanup_after_unarchive, safe to consume) or the role's
+    # controller file on a local connection (must survive, so it is
+    # copied); __original_src_basename marks both.
     private def stage_controller_src(src : String) : String
       return src unless @params["__original_src_basename"]?
       tmpdir = expand_tilde("~/.ansible/tmp/#{PluginHelpers::ScriptRemoteStaging.tmp_dir_name}")
@@ -778,49 +660,23 @@ module Krikri
       false
     end
 
-    private def could_not_handle_reason(command : String, binary_path : String, src : String) : String?
-      out = remote_exec("#{command} #{shell_single_quote(src)}")
-      return nil if out[:exit_code] == 0
-      %(Command "#{binary_path}" could not handle archive: #{out[:stderr]})
-    end
-
-    # A list-typed param arrives in one of two shapes depending on how
-    # the task wrote it: a LITERAL YAML list (`extra_opts:
-    # ['--strip-components=1']`) is comma-joined by playbook_parser.cr's
-    # own #stringify_value at parse time (the convention every plugin's
-    # list params already expected) - but a `{{ }}`-TEMPLATED expression
-    # that resolves to an array at runtime (`extra_opts: "{{
-    # _common_binary_unarchive_opts | default(omit, true) }}"`,
-    # prometheus.prometheus._common's own real-world shape) instead goes
-    # through VariableLookup#format_value, which renders an Array as
-    # `value.to_json` - a JSON-array STRING (`["--strip-components=1"]`),
-    # a completely different, unrelated text convention. Splitting THAT
-    # on "," produced one garbage element still wrapped in `["..."]`,
-    # which `tar_flags` then appended verbatim to the `tar --compare`/
-    # `--extract` command lines - a syntactically broken command whose
-    # stderr didn't match any of tar_changed?'s known warning patterns,
-    # so extraction was silently treated as already up to date and never
-    # ran at all. Real bug found live-verifying prometheus.prometheus.
-    # node_exporter: the archive downloaded and passed its checksum
-    # check, but nothing was ever actually unpacked.
+    # A list param arrives comma-joined (a literal YAML list, via
+    # playbook_parser's #stringify_value) or as a JSON-array string
+    # (a whole-value `{{ list_var }}` template resolved to an Array
+    # and rendered by VariableLookup#format_value). Splitting the
+    # JSON form on "," produced garbage elements that broke the tar
+    # command lines and silently skipped extraction (prometheus.
+    # prometheus.node_exporter).
     private def parse_list_param(raw : String?) : Array(String)
       return [] of String unless raw
       if raw.starts_with?('[')
         (Array(String).from_json(raw) rescue nil).try { |parsed| return parsed }
-        # ONLY valid JSON - never a Python-repr repair pass. A value that
-        # merely LOOKS like a container (a literal `exclude: "['x']"`
-        # string, or a `{% if %}...{% else %}['x']{% endif %}` block's
-        # rendered output) is a plain STRING in ansible-core -
-        # native typing requires the template's whole AST to be one
-        # output node wrapping one expression, so block-tag output is
-        # never re-parsed (live-verified vs ansible-playbook 2.19.11,
-        # see apt.cr's parse_package_names). A whole-value `{{ list_var }}`
-        # container arg arrives as the double-quoted JSON the wire
-        # serialized it to (see substitute_task_params's
-        # whole-single-span comment), which the plain JSON parse above
-        # already handles; anything else falls through to the comma
-        # split, matching Ansible's own comma-split of a plain
-        # string list param.
+        # ONLY valid JSON - never a Python-repr repair: a value that
+        # merely looks like a container is a plain STRING in
+        # ansible-core (native typing needs the template's whole AST
+        # to be one output node; cf. apt.cr's parse_package_names).
+        # Anything else falls through to the comma split, matching
+        # Ansible's comma-split of a plain string list param.
       end
       raw.split(",").map(&.strip).reject(&.empty?)
     end
@@ -834,18 +690,14 @@ module Krikri
       extract_and_report(src, dest, handler)
     end
 
-    # Check mode never reaches extraction, and for the tar family it
-    # never even reads the archive: pick_handler (unarchive.py) probes
-    # [ZipArchive, ZipZArchive] first, and the moment it instantiates
-    # TgzArchive (or any Tar* subclass) TgzArchive.__init__ exits
-    # skipped=True ("remote module (...) does not support check mode
-    # when using gtar"). That exit sits BEFORE the "Failed to find
-    # handler" failure, so under --check ANY archive the zip handlers
-    # cannot claim is a plain skip (nabello.install_pecl_php_extension
-    # round 29903295, issue #1054: ansible showed `skipping:` where
-    # this engine reported ok on the .tgz extract task).
+    # Check mode never reaches extraction, and for the tar family
+    # never reads the archive: pick_handler instantiates TgzArchive
+    # (or any Tar* subclass) before the "Failed to find handler"
+    # failure, and its __init__ exits skipped=True under --check.
+    # So ANY archive the zip handlers cannot claim is a plain skip
+    # under --check (issue #1054).
     private def check_mode_skip_result(src : String) : PluginResult?
-      return nil unless check_mode? && !zip_handlers_can_handle?(src)
+      return nil unless check_mode? && zip_handler_available(src).nil?
       PluginResult.new(changed: false, failed: false, skipped: true,
         msg: "remote module (ansible.legacy.unarchive) does not support check mode when using gtar")
     end
@@ -855,15 +707,8 @@ module Krikri
       include_files = parse_list_param(@params["include"]?)
       keep_newer = true?(@params["keep_newer"]?, default: false)
       list_files = true?(@params["list_files"]?, default: false)
-      # extra_opts - passed straight through to `tar`, Ansible's own
-      # documented behavior (raw flags like `--strip-components=1`, the
-      # standard way to unpack a GitHub-release-style tarball whose
-      # single top-level directory shouldn't be preserved). Previously
-      # entirely unimplemented (silently dropped) - a role using it
-      # unpacked WITH the top-level directory still present, so every
-      # path the role expected directly under dest/ (robertdebock.
-      # phpmyadmin's own dest/index.php) was actually one level deeper
-      # and missing.
+      # extra_opts: raw flags passed straight through to `tar`
+      # (e.g. `--strip-components=1`), as Ansible documents.
       extra_opts = parse_list_param(@params["extra_opts"]?)
 
       outcome = extract_if_changed(src, dest, handler, exclude, include_files, keep_newer, extra_opts)
@@ -894,36 +739,17 @@ module Krikri
       end
       stat_fields = dest_stat_fields(dest)
 
-      # Real's res_args['files'] IS handler.files_in_archive - the very
-      # list its attribute pass then walks - so it carries that list's
-      # include:/exclude: filtering, its --show-transformed-names
-      # (--strip-components) names and tar's unanchored --exclude
-      # matching. Listing the raw archive instead made a
-      # `list_files: true` task report the members its own exclude: had
-      # just kept out of the extraction (issue #2650).
+      # res_args['files'] IS handler.files_in_archive - the filtered,
+      # --show-transformed-names list the attribute pass walks - so
+      # list_files reports that same list, not the raw archive
+      # (issue #2650).
       files = list_files ? attribute_member_names(handler, src) : nil
 
-      # Ansible's registered unarchive result runs handler, dest, src, then
-      # extract_results (only on the changed path - res_args gets it
-      # inserted before changed), changed, files (only with list_files),
-      # then add_path_info's uid/gid/owner/group/mode/state/size -
-      # live-verified vs 2.19.11 via `{{ r | to_json }}` for both the
-      # extract and the already-extracted rerun.
-      #
-      # extract_results carries the extraction command's
-      # {cmd, rc, out, err} on the changed path only (unarchive.py's
-      # `res_args['extract_results'] = handler.unarchive()`) - the
-      # unchanged path keeps it absent, matching real. Leaving it out
-      # used to make `changed_when: result.extract_results.rc != 0`
-      # fatal with "object of type 'dict' has no attribute
-      # 'extract_results'" (marverix.chromium's tasks/download.yml).
-      #
-      # `files` is likewise ONLY present with list_files: true
-      # (`if module.params['list_files']: res_args['files'] = ...`) - real
-      # omits the key entirely otherwise, where this engine used to carry
-      # `files: []` into every registered dump (#3106 kpg row: the same
-      # `{{ r | to_json }}` shape showed krikri's empty list three dumps
-      # deep and real showed no key at all).
+      # Result key order is real's res_args order: handler, dest,
+      # src, extract_results (changed path only), changed, diff,
+      # files (only with list_files - real omits the key entirely
+      # otherwise, issue #3106), then add_path_info's
+      # uid/gid/owner/group/mode/state/secontext/size block.
       plugin_result = PluginResult.new(
         changed: changed,
         failed: false,
@@ -947,18 +773,12 @@ module Krikri
     end
 
     private def handler_missing_result(src : String, dest : String) : PluginResult
-      # Real unarchive's pick_handler composes its failure as
-      # 'Failed to find handler for "<src>". Make sure the required
-      # command to extract the file is installed.\n<reasons>' - the
-      # head is deterministic; the reason list after it is NOT ordered
-      # (2.14 collects the per-handler probe reasons into a Python
-      # set, so even real-vs-real ordering shuffles run to run), so
-      # the reasons are appended in handler order with duplicates
-      # dropped - the only stable replica. Found via the podman-diff
-      # unarchive_edge_cases E6 harness case, where this engine said
-      # "Unsupported archive format for <src>" instead.
-      # *src* is already the staged copy for a controller-side src: (see
-      # stage_controller_src), which is the path real's module reports.
+      # Real composes 'Failed to find handler for "<src>". Make sure
+      # the required command to extract the file is installed.' plus
+      # one reason per failed handler, duplicates dropped (real's
+      # Python-set ordering shuffles run to run). *src* is already
+      # the staged copy for a controller-side src: (see
+      # stage_controller_src).
       head = %(Failed to find handler for "#{src}". Make sure the required command to extract the file is installed.)
       reasons = handler_failure_reasons(src, dest)
       msg = reasons.empty? ? head : "#{head}\n#{reasons.join("\n")}"
@@ -989,12 +809,9 @@ module Krikri
       return {changed: changed, extract_results: nil, failure: nil, diff: diff} if check_mode?
 
       extraction = handler == :tar ? extract_tar(src, dest, exclude, include_files, keep_newer, extra_opts) : extract_zip(src, dest, effective_exclude, include_files, keep_newer, extra_opts)
-      # Real unarchive.py collects the handler's {cmd, rc, out, err}
-      # return into res_args BEFORE deciding how to report it, so the
-      # same dict rides both the success result and the failure
-      # fail_json(msg="failed to unpack %s to %s" % (src, dest),
-      # **res_args) - a failing extraction still reports the exact
-      # command, rc and output that produced it.
+      # Real collects the handler's {cmd, rc, out, err} into res_args
+      # BEFORE reporting, so the same dict rides the success result
+      # and the fail_json failure.
       extract_results = JSON.parse({
         cmd: extraction[:cmd],
         rc:  extraction[:exit_code],
@@ -1013,17 +830,11 @@ module Krikri
     end
 
     private def extraction_failure_result(src : String, dest : String, handler : Symbol, extract_results : JSON::Any) : PluginResult
-      # Real's fail_json (unarchive.py:1134) runs add_path_info over the
-      # result, so the fatal output also carries the DEST's stat fields
-      # - the captured real output for igor_nikiforov.etcd's failed
-      # extraction (issue #528) reads {"changed": false, "dest": ...,
-      # "extract_results": {...}, "gid": 0, "group": "root", "handler":
-      # "TgzArchive", "mode": "0755", "msg": "failed to unpack ... to
-      # /usr/bin", "owner": "root", "size": 4096, "src": ...,
-      # "state": "directory", "uid": 0}, i.e. the same add_path_info
-      # block the success path carries (dest is guaranteed an existing
-      # directory by the earlier gate - or a symlink to one, which that
-      # block states as the link it lstats).
+      # Real's fail_json runs add_path_info over the result, so the
+      # fatal output also carries dest's stat fields (issue #528) -
+      # the same block the success path carries (dest is guaranteed
+      # an existing directory by the earlier gate, or a symlink to
+      # one, which that block states as the link it lstats).
       stat_fields = dest_stat_fields(dest)
       PluginResult.new(
         changed: false,
@@ -1044,36 +855,39 @@ module Krikri
       )
     end
 
+    # Memoized per src: one module run lists the same archive via
+    # stripped_member_paths, top_folder_paths and (with list_files)
+    # the result, and the archive cannot change between those.
+    @members_cache = {} of String => Array(String)
+
     private def members(handler : Symbol, src : String) : Array(String)
+      cached = @members_cache[src]?
+      return cached if cached
       cmd = handler == :tar ? "tar tf #{shell_single_quote(src)}" : "unzip -Z1 #{shell_single_quote(src)}"
-      remote_exec(cmd)[:stdout].split("\n").map(&.strip).reject(&.empty?)
+      @members_cache[src] = remote_exec(cmd)[:stdout].split("\n").map(&.strip).reject(&.empty?)
     end
 
-    # Real resolves the tar binary through get_bin_path('gtar') with a
-    # 'tar' fallback - always an ABSOLUTE path - and then runs every tar
-    # command with that resolved path as argv[0] (unarchive.py's
-    # TgzArchive#can_handle_archive/unarchive/is_unarchived). Two
-    # observable consequences: every reported cmd carries the absolute
-    # path ("/usr/bin/tar"), and tar's own stderr is prefixed with that
-    # same path ("/usr/bin/tar: ..."), because tar echoes argv[0] -
-    # found via igor_nikiforov.etcd's failed extraction (issue #528),
-    # whose extract_results.err reads "/usr/bin/tar: etcdctl: Cannot
-    # change ownership ..." where this engine used to report "tar: ...".
+    # Real resolves tar via get_bin_path('gtar') with a 'tar' fallback
+    # (always ABSOLUTE) and runs every tar command with that argv[0],
+    # so reported cmds and tar's own stderr carry "/usr/bin/tar"
+    # (issue #528).
+    @tar_bin_resolved = false
+    @tar_bin_value : String? = nil
+
     private def tar_bin : String?
+      return @tar_bin_value if @tar_bin_resolved
+      @tar_bin_resolved = true
       out = remote_exec("command -v gtar 2>/dev/null || command -v tar 2>/dev/null")
       path = out[:stdout].strip
-      out[:exit_code] == 0 && !path.empty? ? path : nil
+      @tar_bin_value = out[:exit_code] == 0 && !path.empty? ? path : nil
     end
 
-    # Real picks the tar flavour by TRIAL, not by filename (pick_handler
-    # tries TgzArchive before TarArchive, and each can_handle_archive
-    # probes with its own zipflag): -z rides the --diff/--extract
-    # commands exactly when a forced-gzip listing (`tar tzf`) succeeds,
-    # never otherwise - a plain .tar must NOT get -z (`gzip: stdin: not
-    # in gzip format`, rc=2) or is_unarchived reads the failure as
-    # "nothing differs", extraction is skipped and the attribute pass
-    # find-globs over paths that were never extracted. Memoized per src:
-    # one probe result is shared by the --diff and --extract commands.
+    # Real picks the tar flavour by TRIAL (TgzArchive before
+    # TarArchive, each probing with its own zipflag): -z rides the
+    # --diff/--extract commands exactly when a forced-gzip listing
+    # (`tar tzf`) succeeds - a plain .tar must NOT get -z, or
+    # is_unarchived reads the failure as "nothing differs" and
+    # extraction is skipped. Memoized per src.
     @tar_zipflag_cache = {} of String => String?
     @system_umask : Int32?
 
@@ -1085,38 +899,25 @@ module Krikri
       flag
     end
 
-    # Real's TgzArchive builds its tar commands as ONE argv list shared
-    # between is_unarchived (--diff) and unarchive (--extract):
-    # [tar, <op>, -C, dest, <zipflag>] (the zipflag only when the
-    # handler's forced-gzip listing trial succeeded - see tar_zipflag)
-    # then, in this order,
-    # --show-transformed-names + extra_opts (only when extra_opts is
-    # non-empty), --owner=/--group= (independently of extra_opts),
-    # --keep-newer-files, the --exclude= patterns, -f src and the
-    # include_files operands. That same list is what the result reports
-    # as extract_results.cmd - a JSON ARRAY, not a shell-quoted string
-    # (issue #528) - so it is built once here and shell-quoted only at
-    # the remote_exec boundary.
+    # Real's TgzArchive builds ONE argv list shared by is_unarchived
+    # (--diff) and unarchive (--extract): [tar, <op>, -C, dest,
+    # <zipflag>] then --show-transformed-names + extra_opts (only
+    # when non-empty), --owner=/--group=, --keep-newer-files, the
+    # --exclude= patterns, -f src and the include_files operands.
+    # extract_results.cmd IS that list (a JSON array, issue #528),
+    # so it is built once here and shell-quoted only at the
+    # remote_exec boundary.
     #
-    # A task-given owner:/group: goes straight to tar itself
-    # (--owner=/--group= on the --extract command), so ownership is
-    # applied AT EXTRACTION - to every path tar creates, including
-    # intermediate directories the archive's own listing never mentions
-    # as entries (a tarball built without explicit directory members,
-    # e.g. apache-zookeeper-*.tar.gz: only its FILES are listed, yet
-    # real's extraction still owner-adjusts the directories tar
-    # synthesizes around them). The post-extraction pass
-    # (apply_dest_attributes) only ever walks LISTED members plus the
-    # top-level folders, so without these flags an unlisted intermediate
-    # dir kept the archive's own embedded uid/gid (round 5420000,
-    # bilalcaliskan.zookeeper: the extracted top dir stayed root-owned -
-    # uid 1000 embedded in the tarball - and the role's later `file:
-    # state=directory owner:` task reported changed where real reported
-    # ok). GNU tar ignores --owner/--group it cannot apply (a non-root
-    # run silently extracts as the invoking user, rc=0), so this is safe
-    # to pass whenever the task names them - the post pass still
-    # surfaces a real chown failure as a task failure, exactly like
-    # real's set_fs_attributes_if_different does.
+    # A task-given owner:/group: goes straight to tar
+    # (--owner=/--group=) so ownership is applied AT EXTRACTION -
+    # including intermediate directories tar synthesizes that the
+    # archive listing never mentions (the post-extraction pass only
+    # walks listed members plus top folders; without these flags an
+    # unlisted intermediate dir kept the archive's embedded uid/gid -
+    # round 5420000, bilalcaliskan.zookeeper). GNU tar ignores
+    # --owner/--group it cannot apply (non-root: rc=0), so passing
+    # them whenever named is safe; the post pass still surfaces a
+    # real chown failure.
     private def tar_argv(op : String, src : String, dest : String, exclude : Array(String), include_files : Array(String), keep_newer : Bool, extra_opts : Array(String)) : Array(String)?
       tar = tar_bin || return nil
       argv = [tar, op, "-C", command_dest(dest)]
@@ -1144,19 +945,11 @@ module Krikri
       argv.map { |arg| shell_single_quote(arg) }.join(" ")
     end
 
-    # A meaningful-difference line from `tar --compare`'s own output -
-    # matches Ansible's TgzArchive#is_unarchived exactly (down to
-    # the regex set), NOT a raw exit-code check. GNU tar's own exit code
-    # from --compare is nonzero for CATEGORIES of output krikri-playbook
-    # must NOT treat as "changed": most notably the bogus "Cannot stat:
-    # No such file or directory" warning `--strip-components` itself
-    # always emits for the now-empty top-level path it stripped away -
-    # real bug found benchmarking robertdebock.phpmyadmin's own
-    # extra_opts: ['--strip-components=1'] unpack, previously always
-    # non-idempotent (every rerun re-extracted and reported changed:
-    # true) purely because of that one benign warning line, verified via
-    # ansible-playbook staying changed: false on the identical
-    # rerun.
+    # A meaningful-difference line from `tar --compare` - matches
+    # Ansible's TgzArchive#is_unarchived regex set, NOT a raw exit
+    # code: GNU tar exits nonzero for output real must NOT treat as
+    # changed, most notably the benign "Cannot stat" warning
+    # --strip-components itself emits for the stripped top-level path.
     UID_DIFF_PATTERN                = /: Uid differs$/
     GID_DIFF_PATTERN                = /: Gid differs$/
     MODE_DIFF_PATTERN               = /: Mode differs$/
@@ -1172,39 +965,15 @@ module Krikri
       result = remote_exec(tar_shell(argv))
       lines = (result[:stdout].split("\n") + result[:stderr].split("\n"))
 
-      # Ansible's own TgzArchive#is_unarchived (unarchive.py) only
-      # treats a Uid/Gid/Mode-differs line as a real change when the
-      # matching owner:/group:/mode: param was NOT itself given on the
-      # task - when it WAS given, `set_fs_attributes_if_different()` is
-      # trusted to already have applied it, and re-flagging the same diff
-      # every run (since the archive's OWN embedded mode/ownership never
-      # matches an explicit override) would make the task permanently
-      # non-idempotent. Real bug found benchmarking prometheus.prometheus.
-      # alertmanager round 134: its own `mode: 0755` unarchive task
-      # re-extracted (changed: true) on every single rerun purely because
-      # LICENSE/NOTICE/alertmanager.yml's archived mode (0644) differed
-      # from the 0755 krikri-playbook (correctly) chmod'd them to.
-      #
-      # A Uid/Gid-differs line is furthermore only meaningful at ALL when
-      # `is_unarchived` itself is running as root (`if run_uid == 0 and
-      # not self.file_args['owner'] and OWNER_DIFF_RE...` in unarchive.py -
-      # note the `run_uid == 0` half, not just the owner/group check).
-      # Extracting as a non-root user can never set arbitrary file
-      # ownership anyway (every extracted file ends up owned by the
-      # extracting user regardless of what the archive itself records),
-      # so a Uid/Gid mismatch against the archive's OWN embedded owner is
-      # neither a real change nor fixable - Ansible ignores it
-      # entirely in that case. Found via `juju4.polarproxy` (RHEL-family
-      # round 60152), whose `unarchive: {mode: '0755', remote_src: true}`
-      # (no owner:/group: given) runs under `become_user:` (a non-root
-      # system user): this engine reported `changed: true` on every warm
-      # rerun purely from "Uid differs"/"Gid differs" lines against the
-      # archive's embedded (irrelevant, unreachable-as-non-root) owner,
-      # while ansible-playbook, running as that same non-root user,
-      # never even looks at them. Verified live: extracting the real
-      # PolarProxy tarball as a non-root become_user and running `tar
-      # --compare` reproduces exactly these two line kinds alongside
-      # `Mode differs`, on every single file.
+      # TgzArchive#is_unarchived only treats a Uid/Gid/Mode-differs
+      # line as a change when the matching owner:/group:/mode: param
+      # was NOT given (the attribute pass is trusted to apply it;
+      # re-flagging would make the task permanently non-idempotent),
+      # and Uid/Gid lines count at all only when running as root -
+      # a non-root extraction can never set arbitrary ownership, so
+      # a mismatch against the archive's embedded owner is neither
+      # a real change nor fixable (round 134 alertmanager for the
+      # mode half, round 60152 juju4.polarproxy for uid/gid).
       owner_set = !@params["owner"]?.nil?
       group_set = !@params["group"]?.nil?
       mode_set = !@params["mode"]?.nil?
@@ -1247,9 +1016,7 @@ module Krikri
       if cached = @zipinfo_prefix
         return cached
       end
-      out = remote_exec("command -v zipinfo 2>/dev/null")
-      path = out[:stdout].strip
-      @zipinfo_prefix = if out[:exit_code] == 0 && !path.empty?
+      @zipinfo_prefix = if path = find_bin_path("zipinfo")
                           {path, ""}
                         else
                           {unzip_bin, "-Zl"}
@@ -1511,21 +1278,11 @@ module Krikri
     end
 
     # Ansible's ZipArchive#_valid_time_stamp: regex-parse
-    # "YYYYMMDD.HHMMSS", clamp years before 1980 (the DOS timestamp
-    # format's own floor) to 1980-01-01 and years past 2107 to
-    # 2107-12-31 23:59:59, then time.mktime over a struct_time whose
-    # tm_isdst is -1 ("match.groups() + (0, 0, -1)"). The -1 is what
-    # lets libc resolve the zip's DST-less wall clock with the host's
-    # own DST rules, so a warm rerun reports ok whenever the archive's
-    # wall clock reads the way the host's zone renders the UT extra
-    # field's epoch unzip restored (issue #2367: darkwizard242.vagrant's
-    # EL extract, where forcing standard time put krikri's computed
-    # epoch an hour off on a DST-zone host and re-extracted a file real
-    # ansible left alone). A wall clock recorded in another zone still
-    # mismatches, and real re-extracts then, by design.
-    # (The 2038 clamp only fires on 32-bit time_t systems - ansible's
-    # _y2038_impacted - and krikri targets 64-bit Linux, where it never
-    # does.)
+    # "YYYYMMDD.HHMMSS", clamp pre-1980 to 1980-01-01 and post-2107
+    # to 2107-12-31 23:59:59, then time.mktime with tm_isdst=-1 so
+    # libc resolves the DST-less wall clock with the host's DST
+    # rules (issue #2367). (The 2038 clamp never fires on 64-bit
+    # time_t.)
     private def ansible_zip_epoch(timestamp : String) : Int64
       match = timestamp.match(/^(\d{4})(\d{2})(\d{2})\.(\d{2})(\d{2})(\d{2})$/)
       unless match
@@ -1557,12 +1314,10 @@ module Krikri
       end
     end
 
-    # time.mktime's equivalent: local-TZ conversion with tm_isdst=-1, so
-    # libc resolves the DST-less wall clock the same way ansible's
-    # struct_time does (see #ansible_zip_epoch).
-    # Runs in the plugin process's own local TZ - identical to the module
-    # process's TZ for ansible_connection=local (the only case where the
-    # archive and the compared files live on this machine anyway).
+    # time.mktime's equivalent: local-TZ conversion with
+    # tm_isdst=-1 (see #ansible_zip_epoch). Runs in this process's
+    # local TZ - identical to the module's for
+    # ansible_connection=local.
     private def ansible_mktime(year : Int32, month : Int32, day : Int32, hour : Int32, minute : Int32, second : Int32) : Int64
       tm = LibC::Tm.new
       tm.tm_year = year - 1900
@@ -1582,31 +1337,18 @@ module Krikri
     @unzip_bin_cache : String?
 
     private def unzip_bin : String
-      if cached = @unzip_bin_cache
-        return cached
-      end
-      out = remote_exec("command -v unzip 2>/dev/null")
-      path = out[:stdout].strip
-      @unzip_bin_cache = out[:exit_code] == 0 && !path.empty? ? path : "unzip"
+      @unzip_bin_cache ||= find_bin_path("unzip") || "unzip"
     end
 
     private def extract_zip(src : String, dest : String, exclude : Array(String), include_files : Array(String), _keep_newer : Bool, extra_opts : Array(String) = [] of String) : NamedTuple(cmd: Array(String), exit_code: Int32, stdout: String, stderr: String)
       # No -q: Ansible invokes plain `unzip -o src -d dest`, and
-      # Info-ZIP unzip exits 1 (warning) when it has to sanitize a
-      # member - e.g. "skipped \"../\" path component(s)". -q suppresses
-      # the warning AND the nonzero exit, so a zip-slip-shaped archive
-      # extracted "successfully" here while Ansible failed the task
-      # outright - and krikri's post-extraction attribute pass then ran
-      # over the raw (unsanitized) member names. Matching Ansible's
-      # exact invocation means matching its exact failure.
-      #
-      # The argv is real's own, in its own order (ZipArchive#unarchive):
-      # the resolved binary, the overwrite flag, extra_opts, the archive,
-      # the -x exclude list, the include operands, then -d <b_dest>.
-      # extra_opts sit right after the overwrite flag, so `-j` really
-      # does junk member paths down to basenames here. Reported verbatim
-      # as extract_results.cmd, which is why it must be this list and not
-      # a shell string.
+      # Info-ZIP unzip exits 1 (warning) when it sanitizes a member;
+      # -q suppresses both, letting a zip-slip-shaped archive
+      # "succeed" here while Ansible fails outright. The argv is
+      # real's own order (binary, -o, extra_opts, archive, -x list,
+      # include operands, -d <b_dest>) - extra_opts right after -o,
+      # so `-j` junks paths to basenames. Reported verbatim as
+      # extract_results.cmd.
       argv = [unzip_bin, "-o"]
       argv.concat(extra_opts)
       argv << src
@@ -1621,77 +1363,30 @@ module Krikri
       {cmd: argv, exit_code: result[:exit_code], stdout: result[:stdout], stderr: result[:stderr]}
     end
 
-    # Returns a failed PluginResult if any of owner:/group:/mode: fails
-    # to apply, nil otherwise. Proactive-audit fix (same "real command
-    # failure silently discarded" shape as apt_repository.cr's own
-    # update_cache bug and sysctl.cr's own apply_kernel_value bug found
-    # this round): applied to every extracted path, not just to dest
-    # itself - Ansible's unarchive module does a final pass over
-    # every extracted path when owner:/group:/mode: is given. Verified
-    # live: robertdebock.nextcloud's `Install nextcloud` task (`owner:
-    # www-data, group: www-data`) left the ENTIRE extracted tree
-    # www-data:www-data on ansible-playbook (dest itself, every
-    # subdirectory, every file down to AUTHORS) - krikri-playbook's own
-    # previous `chown #{owner} #{dest}` (no `-R`) left everything but
-    # dest itself still root:root, which then broke the role's own
-    # downstream `occ` commands ("Cannot write into 'apps' directory")
-    # since the role's own permissions pass only explicitly re-chowns
-    # config.php/config/data, relying on unarchive's owner: for
-    # everything else (apps/, 3rdparty/, etc).
-    #
-    # Ansible's own unarchive module applies owner:/group:/mode: to
-    # every EXTRACTED path (dest/<member> for each archive member,
-    # ansible#35426) on every run - including an already-extracted
-    # rerun - and NEVER to dest itself, which it requires to already
-    # exist and leaves at whatever attributes it had. This used to be
-    # approximated with a blanket `find dest -mindepth 1 -exec ...` -
-    # which reaches every extracted member correctly, but ALSO reaches
-    # any pre-existing, unrelated file that already happened to live
-    # under dest, which Ansible never touches. Found live via
-    # buluma.daemonize (a 400-role regression sweep): its own
-    # `get_url: {dest: /root/daemonize-X.tar.gz, mode: "0644"}` followed
-    # by `unarchive: {dest: /root, mode: "0755"}` shares /root as BOTH
-    # tasks' target directory - the blanket find chmod'd the just-
-    # downloaded tarball (an unrelated sibling, not a member of the
-    # archive being extracted) from 0644 to 0755, so get_url's own
-    # idempotency check saw a corrupted mode on the next run and
-    # reported changed: true where Ansible (which never touches
-    # anything outside the archive's own member list) stayed unchanged.
-    #
-    # Fixed by applying attributes to each archive member's own
-    # `dest/<member>` path explicitly (the same list `members` already
-    # produces for `list_files:`, real tar/zip listings enumerate every
-    # directory entry as well as every file, so no separate intermediate-
-    # directory pass is needed) instead of walking dest itself. `find`
-    # accepts multiple starting paths, so passing every member path as
-    # its own start argument (plus `-maxdepth 0`, since each is already
-    # a leaf as far as this find invocation is concerned - `members`
-    # already recurses through the archive's own listing) keeps the
-    # same `-exec ... +` batching the old blanket version relied on to
-    # survive archives with many members, applied to an explicit
-    # allowlist instead of an implicit "everything here" scan. The
-    # member-path list itself is also chunked (MEMBER_CHUNK_SIZE) across
-    # multiple `find` invocations - unlike the old single `dest` start
-    # argument, a huge member count could otherwise itself blow past a
-    # single command line's own length limit.
+    # owner:/group:/mode: apply to every EXTRACTED path
+    # (dest/<member> per archive member, ansible#35426) on every
+    # run - including an already-extracted rerun - and never to dest
+    # as a directory target (a member resolving onto dest itself is
+    # ordinary; see apply_dest_attributes). A blanket `find dest`
+    # (the old shape) also reached pre-existing unrelated files
+    # under dest, which Ansible never touches (buluma.daemonize: a
+    # sibling get_url tarball in dest got chmod'd). So attributes
+    # apply to each member's own path explicitly: `find` takes every
+    # member path as a start argument (plus `-maxdepth 0`), batched
+    # with `-exec ... +` and chunked at MEMBER_CHUNK_SIZE so a huge
+    # member count cannot blow past one command line's length limit.
     MEMBER_CHUNK_SIZE = 200
 
     # GNU tar's own long option, and the name every accepted spelling
     # of it prefixes.
     STRIP_COMPONENTS_OPTION = "--strip-components"
 
-    # Whether an extra_opts element names tar's strip option. Besides
-    # the documented `--strip-components`, tar accepts the synonymous
-    # `--strip` (`--strip=1`, jobscore.postgresql's own unpack) and any
-    # unambiguous ABBREVIATION of the long name (`--strip-c=1`,
-    # `--stri=1`) - each in the `=`-joined or the separate-value form.
-    # Real tar applies the strip while LISTING too (unarchive.py's
-    # files_in_archive passes `--show-transformed-names` the task's own
-    # extra_opts), so Ansible's exploded-attribute pass sees the
-    # flattened paths, where this engine - recognizing only
-    # `--strip-components` - kept the wrapper dir and failed the whole
-    # task with "Unexpected error when accessing exploded file."
-    # (issue #2297).
+    # Whether an extra_opts element names tar's strip option.
+    # Besides `--strip-components`, tar accepts `--strip` and any
+    # unambiguous abbreviation (`--strip-c=1`, `--stri=1`), in
+    # `=`-joined or separate-value form. Real tar applies the strip
+    # while LISTING too (extra_opts via --show-transformed-names),
+    # so the attribute pass sees flattened paths (issue #2297).
     private def strip_option?(opt : String) : Bool
       name = opt.split("=", 2)[0]
       return false unless name.starts_with?("--strip")
@@ -1714,30 +1409,15 @@ module Krikri
       0
     end
 
-    # extra_opts entries that AREN'T a tar flag (don't start with "-") are
-    # positional MEMBER NAMES to tar itself - `tar --extract -f archive.tar
-    # hugo` extracts only the "hugo" member (and, for a directory member,
-    # everything nested under it), the exact mechanism darkwizard242.hugo's
-    # own `extra_opts: [hugo]` uses to pull just one binary out of a
-    # tarball that also ships README.md/LICENSE at the top level. tar_flags
-    # already passes these through to the real extraction command
-    # unchanged; apply_dest_attributes' own member list must respect the
-    # same filter or it walks archive members that were never actually
-    # extracted, failing every find with "No such file or directory"
-    # (round 811222/811266: --strip-components=1's own fix at 0.9.1049
-    # covered the OTHER extra_opts shape, path-prefix stripping, but not
-    # this one - a real, separate use of the same param). Empty when
-    # every extra_opts entry is a flag (the overwhelmingly common case),
-    # meaning "no member filter, everything tar actually extracted counts".
-    # The SPLIT flag-with-value form is not a member name either:
-    # 0x0I.elasticsearch's own
-    # `extra_opts: [--strip-components, '1']` put the VALUE "1" (a
-    # non-flag element) into this filter, which no member matches
-    # ("1" or "1/" appears in no archive), so the whole attribute pass
-    # saw an empty member list and silently skipped chown/chgrp/chmod -
-    # the extracted tree kept the archive's own uid/gid (round 1300009:
-    # a later `file: state: directory` task had to fix the config dir's
-    # ownership, reporting changed: true where Ansible reported ok).
+    # extra_opts entries that AREN'T a tar flag (don't start with "-")
+    # are positional MEMBER NAMES to tar - `tar --extract -f a.tar
+    # hugo` extracts only that member (darkwizard242.hugo). The
+    # attribute pass's member list must respect the same filter or
+    # it walks members never extracted. The split flag-value form
+    # (`--strip-components 1`) is not a member name either: its
+    # value ("1") matched no member and silently emptied the whole
+    # attribute pass (round 1300009). Empty when every entry is a
+    # flag, meaning "no member filter".
     private def extra_opts_member_filter : Array(String)
       opts = parse_list_param(@params["extra_opts"]?)
       member_names = [] of String
@@ -1754,16 +1434,10 @@ module Krikri
       member_names
     end
 
-    # Whether a member survives the extra_opts positional operands. tar
-    # matches those exactly (or pulls in a named directory's contents) by
-    # default, and as GLOB PATTERNS once --wildcards is given - the shape
-    # igor_nikiforov.etcd's `--wildcards` + "*/etcd" operands use. Treating
-    # those patterns literally matched no member at all, so real's
-    # owner:/group:/mode: pass (which walks handler.files_in_archive, built
-    # by tar's own listing WITH those operands) ran over the two extracted
-    # binaries while this engine's ran over nothing: a warm rerun kept the
-    # extraction's root-owned files and reported ok where real chown'd them
-    # and reported changed (issue #2001).
+    # Whether a member survives the extra_opts positional operands:
+    # exact match (or a named directory's contents) by default, GLOB
+    # patterns once --wildcards is given (igor_nikiforov.etcd's
+    # `--wildcards` + "*/etcd" shape, issue #2001).
     private def extra_opts_member_filter_matches?(member : String, member_filter : Array(String)) : Bool
       return true if member_filter.empty?
       return member_matches_any_pattern?(member_filter, member) if extra_opts_wildcards?
@@ -1806,14 +1480,12 @@ module Krikri
       end
     end
 
-    # tar's own --exclude is UNANCHORED: a pattern matches the member
-    # itself, anything nested under a matching directory, and any
-    # component-boundary suffix of the member (`exclude: [LICENSE]`
-    # excludes `sing-box-1.14.3-linux-amd64-musl/LICENSE` without naming
-    # the wrapper dir). Mirrored here for the tar handler's attribute
-    # walk because the walk's member list comes from a plain `tar tf`,
-    # not from tar's own --exclude-filtered listing - see
-    # attribute_member_names for the round 5460257 failure this closes.
+    # tar's --exclude is UNANCHORED: it matches the member itself,
+    # anything under a matching directory, and any component-
+    # boundary suffix (`exclude: [LICENSE]` excludes
+    # `wrapper/LICENSE`). Mirrored here for the tar handler's
+    # attribute walk, whose list comes from a plain `tar tf` rather
+    # than tar's own --exclude-filtered listing (round 5460257).
     private def member_matches_unanchored_exclude?(pattern : String, member : String) : Bool
       components = member.split("/")
       components.each_index do |index|
@@ -1836,28 +1508,20 @@ module Krikri
       stripped.reject(&.empty?).join("/")
     end
 
-    # The on-disk path an archive member maps to under dest, or nil when
-    # the member must NOT be touched on disk at all. Archive member names
-    # are attacker-controlled (remote_src archives, downloaded URLs,
-    # release artifacts), so:
-    # - a leading '/' is stripped exactly the way GNU tar (--no-absolute-
-    #   names), Info-ZIP unzip and Ansible's own TgzArchive#
-    #   files_in_archive (`if filename.startswith('/'): filename =
-    #   filename[1:]`) all treat absolute member names;
+    # The on-disk path a member maps to under dest, or nil when it
+    # must NOT be touched. Member names are attacker-controlled:
+    # - a leading '/' is stripped exactly as GNU tar (--no-absolute-
+    #   names), unzip and Ansible's files_in_archive treat it;
     # - a member whose normalized path is not dest or under dest is
-    #   dropped outright - real tar refuses such members at extraction
-    #   ("Member name contains '..'") and unzip strips them, but the
-    #   member LISTING still carries the raw name, and feeding that raw
-    #   name to find/chown/chmod used to let an archive direct attribute
-    #   changes (as root, under become:) at arbitrary paths outside
-    #   dest. The check is lexical (Path#normalize resolves '..' without
-    #   touching the filesystem), matching how the extraction tools
-    #   themselves sanitize; a dest reached THROUGH a symlinked parent
-    #   is out of scope the same way it is for the extraction tools.
-    # dest itself is a legitimate result (the self-referential "./"
-    # member of a `tar czf x.tar.gz .` archive normalizes onto dest and
-    # Ansible applies requested attributes to it - see the "./"
-    # comment in apply_dest_attributes).
+    #   dropped outright (tar refuses such members at extraction and
+    #   unzip strips them, but the LISTING still carries the raw
+    #   name - feeding it to find/chown/chmod let an archive direct
+    #   attribute changes at arbitrary paths outside dest). The
+    #   check is lexical (Path#normalize), matching the extraction
+    #   tools' own sanitize; dest reached through a symlinked parent
+    #   is out of scope the same way.
+    # dest itself is a legitimate result (the "./" member of a
+    # `tar czf x.tar.gz .` archive - see apply_dest_attributes).
     private def contained_member_path(dest : String, member : String) : String?
       cleaned = member.lstrip('/')
       return nil if cleaned.empty?
@@ -1867,24 +1531,15 @@ module Krikri
       path
     end
 
-    # The filtered, --strip-components-transformed member names real's
-    # attribute pass walks (unarchive.py's files_in_archive: the archive
-    # listing after extra_opts' --show-transformed-names transforms, the
-    # include:/exclude: filters and real's own excludes prep). Split out
-    # so both the per-member on-disk paths and the top-folder pass below
-    # walk the exact same filtered set. A member that collapses onto dest
-    # itself under stripping (the wrapper dir of a GitHub-release tarball,
-    # or the leading "./" of a `-C src .` archive) comes back as "" - the
-    # per-member pass maps that onto dest itself: tar extracts NOTHING
-    # there, but the attribute list must still include dest - Ansible
-    # lists the archive with `--show-transformed-names` + extra_opts, and
-    # a fully-stripped member comes out as "" (file member) or "/"
-    # (directory member), both of which its leading-'/' strip turns
-    # into "" and `os.path.join(dest, "")` puts dest itself on the
-    # attribute list (live-verified against ansible-core 2.19.11:
-    # mode: "0750" over --strip-components=1 ends with dest itself
-    # at 0750, exactly like every extracted member). Only the
-    # EXtraction skips it - tar refuses a member left with no name.
+    # The filtered, --strip-components-transformed member names
+    # real's attribute pass walks (files_in_archive: the listing
+    # after extra_opts transforms, the include:/exclude: filters).
+    # A member collapsing onto dest itself under stripping comes
+    # back as "" - tar extracts nothing there, but Ansible's
+    # join(dest, "") puts dest itself on the attribute list, so the
+    # per-member pass maps "" onto dest (live-verified: mode
+    # "0750" over --strip-components=1 ends with dest itself at
+    # 0750, like every extracted member).
     private def attribute_member_names(handler : Symbol, src : String) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
       include_files = parse_list_param(@params["include"]?)
       if handler == :zip
@@ -1908,40 +1563,18 @@ module Krikri
           member = member.size > 1 ? member[1..] : ""
         end
         next nil if handler == :tar && !extra_opts_member_filter_matches?(member, member_filter)
-        # include:/exclude: filter the EXTRACTION (tar member args / unzip
-        # patterns) and real's attribute pass walks handler.
-        # files_in_archive, which carries the SAME filter: tar --list
-        # with member args lists only the matching members (plus the
-        # contents of a matched directory), zip's files_in_archive
-        # fnmatch-filters per member (unarchive.py). Without the filter
-        # here the attribute pass walks members that were never
-        # extracted, failing every find with "No such file or directory"
-        # (round 2100210: alecunsolo.chezmoi's `unarchive: {include:
-        # [chezmoi], owner: root, mode: "0755"}` into /usr/local/bin -
-        # the tarball's untouched LICENSE/README.md/completions members
-        # are not on disk). exclude: entries lose a trailing '/' like
-        # real's own excludes prep.
+        # include:/exclude: filter the EXTRACTION and real's
+        # attribute walk carries the same filter; without it this
+        # pass walks members never extracted, failing every find
+        # (round 2100210). exclude: entries lose a trailing '/'
+        # like real's excludes prep.
         next nil if !include_files.empty? && !member_matches_any_pattern?(include_files, member, handler == :tar)
-        # exclude: on the tar handler must mirror tar's own --exclude
-        # semantics, which are UNANCHORED: a pattern matches the member
-        # itself, anything nested under a matching directory, and any
-        # component-boundary suffix of the member - `exclude: [LICENSE]`
-        # excludes `sing-box-1.14.3-linux-amd64-musl/LICENSE` without
-        # naming the wrapper dir. tar applies that to both --extract and
-        # real's own files_in_archive listing (which reuses the same
-        # --exclude flags), so an excluded member never reaches real's
-        # attribute walk even when --strip-components would map it onto
-        # an on-disk path. This member list comes from a plain `tar tf`
-        # instead, so the exclusion is re-implemented here with the same
-        # unanchored matching - the previous anchored name-only match let
-        # stripped, excluded members survive onto the walk list and fail
-        # every find with "No such file or directory" (round 5460257:
-        # foi.sing_box's `exclude: [LICENSE]` + `--strip-components=1` +
-        # mode: 0755 into /usr/local/bin; the wrapper-dir-relative
-        # LICENSE was never extracted but became
-        # find /usr/local/bin/LICENSE anyway). The zip handler keeps the
-        # anchored per-name match: unzip's -x patterns match full member
-        # paths, and real's ZipArchive fnmatches them the same way.
+        # exclude: on tar mirrors tar's UNANCHORED --exclude (see
+        # member_matches_unanchored_exclude?); this list comes from
+        # a plain `tar tf`, so anchored matching let excluded,
+        # stripped members survive and fail every find (round
+        # 5460257). Zip keeps the anchored per-name match, like
+        # unzip's -x and real's ZipArchive fnmatch.
         if handler == :tar
           next nil if exclude_files.any? { |pattern| member_matches_unanchored_exclude?(pattern, member) }
         else
@@ -1960,10 +1593,7 @@ module Krikri
     alias AttributePath = NamedTuple(raw: String, quoted: String, real: String)
 
     # Shell-quoted on-disk paths for every archive member, after
-    # --strip-components stripping - split out of #apply_dest_attributes
-    # purely to keep that method's own branching (owner:/group:/mode:
-    # each independently optional) readable rather than tangled with
-    # this stripping logic's own branches.
+    # --strip-components stripping.
     private def stripped_member_paths(dest : String, handler : Symbol, src : String) : Array(AttributePath)
       attribute_member_names(handler, src).compact_map do |name|
         # Containment FIRST: a member like `../../etc` (or an absolute
@@ -1990,22 +1620,13 @@ module Krikri
     end
 
     # The extracted TOP-LEVEL folders real's attribute pass applies
-    # owner:/group:/mode: to over and above the member list itself
-    # (unarchive.py's `top_folders` walk, ansible#35426): for every
-    # transformed member containing a '/', the member's first path
-    # component under dest. This is what makes an archive whose listing
-    # carries only FILES (no explicit directory entries at all - e.g.
-    # apache-zookeeper-*.tar.gz) still get its extracted top directory
-    # owned/chmod'd like real: the directory itself is no member, but
-    # every member under it names it as component zero, and a later
-    # `file: state=directory owner:` over the top dir must find it
-    # already right (round 5420000, bilalcaliskan.zookeeper - the top
-    # dir stayed root-owned here while real's top-folder pass had
-    # chown'd it, so real's file: task reported ok and krikri's
-    # changed). Real joins these onto dest verbatim; the containment
-    # check is kept anyway because a member that escapes dest (dropped
-    # from the per-member pass for exactly that reason) must not
-    # resurrect its first component as a find start argument here
+    # owner:/group:/mode: to over and above the member list
+    # (unarchive.py's top_folders, ansible#35426): for every
+    # transformed member containing '/', its first path component
+    # under dest. This gives archives listing only FILES (no dir
+    # entries - apache-zookeeper-*.tar.gz) the top-dir ownership
+    # real applies (round 5420000). Containment is still checked so
+    # an escaped member cannot resurrect its first component here
     # either.
     private def top_folder_paths(dest : String, handler : Symbol, src : String) : Array(AttributePath)
       attribute_member_names(handler, src).compact_map do |name|
@@ -2021,51 +1642,26 @@ module Krikri
       end.uniq! { |path| path[:raw] }
     end
 
-    # Real's attribute pass (unarchive.py's main(): set_fs_attributes_
-    # if_different over every listed member plus the top folders) ORs
-    # each per-path fixup into res_args['changed'] - so a member whose
-    # ownership/mode still differs from the task's request flips the
-    # WHOLE task to changed: true even when is_unarchived's tar --diff
-    # already said "up to date". That combination is exactly the warm
-    # rerun of a FAILED extraction (issue #528, igor_nikiforov.etcd):
-    # the failed cold run left the files extracted with ownership
-    # unapplied, the warm --diff comes back clean because its
-    # Uid/Gid-differs lines are deliberately exempted whenever the task
-    # itself gives owner:/group: (trusting THIS pass to apply them), and
-    # real then reports changed purely from the ownership fixup - with
-    # no re-extraction, since unarchive.py only extracts when
-    # is_unarchived reported False. This engine used to apply the same
-    # chowns/chmods blindly and always return nil, reporting ok where
-    # real reported changed.
+    # Real ORs each per-path attribute fixup into
+    # res_args['changed'], so a member still differing from the
+    # task's request flips the task to changed: true even on a
+    # clean tar --diff - the warm rerun of a FAILED extraction
+    # (issue #528), where --diff is clean because Uid/Gid lines are
+    # exempted whenever the task gives owner:/group:, trusting THIS
+    # pass, and real reports changed purely from the fixup, with no
+    # re-extraction.
     private def apply_dest_attributes(dest : String, handler : Symbol, src : String) : NamedTuple(error: PluginResult?, changed: Bool, exploded: {String, Int32}?)
       return {error: nil, changed: false, exploded: nil} unless @params["owner"]? || @params["group"]? || @params["mode"]?
 
-      # A tar built via `tar czf archive.tar.gz -C src .` (archiving the
-      # CURRENT directory) lists a leading self-referential "./" member
-      # for the archived directory itself - `Path[dest, "./"]` normalizes
-      # right back to dest. This is deliberately NOT filtered out:
-      # Ansible (live-verified against ansible-core 2.19.11) DOES apply
-      # a requested mode:/owner: to dest itself in this shape - dest at
-      # 700, an archive whose own "./" entry records 775, and a task
-      # requesting mode: "0644" all converge to dest ending up 644 (the
-      # TASK's own requested mode - neither the pre-existing 700 nor the
-      # archive's embedded 775). Ansible treats "./" as an ordinary
-      # member like any other; it just happens to resolve to dest's own
-      # path. Only a member that ISN'T dest (the overwhelmingly common
-      # shape - an archive listing individual named files/dirs rather
-      # than ".") skips dest, because dest was simply never one of its
-      # members to begin with - see the mongodb_exporter case below,
-      # whose archive has no "./" entry at all.
-      # The listing paths are ARCHIVE paths; with extra_opts:
-      # --strip-components=N (robertdebock.phpmyadmin's own unpack) the
-      # on-disk layout is dest/<stripped path>, so the member list must
-      # go through the same stripping before becoming find start
-      # arguments - verbatim archive paths point at directories that
-      # don't exist on disk, failing every find with "No such file or
-      # directory" (found live: the 0.9.1044 member-scoping fix kept
-      # using raw archive paths and made phpmyadmin's unarchive task
-      # fail outright where the pre-fix blanket walk had merely been
-      # over-broad).
+      # A tar built with `tar czf x.tar.gz -C src .` lists a "./"
+      # member for the archived directory itself, which normalizes
+      # right back to dest. Deliberately NOT filtered out: Ansible
+      # applies a requested mode:/owner: to dest itself in this
+      # shape (live-verified: dest at 700, archive "./" at 775, task
+      # mode "0644" -> dest ends 644). Archives without a "./" member
+      # simply never name dest. Member paths also go through
+      # --strip-components stripping first (above), or verbatim
+      # archive paths point at directories that don't exist on disk.
       member_paths = stripped_member_paths(dest, handler, src)
       # Real's own pass order: every LISTED member first, then the
       # top-level folders (unarchive.py's top_folders loop) - merged into
@@ -2121,35 +1717,25 @@ module Krikri
       {error: nil, changed: attrs_changed, exploded: nil}
     end
 
-    # basic.py's set_owner_if_different/set_group_if_different resolve a
-    # requested NAME before comparing it against the path's current
-    # identity, and an unresolvable one is a plain fail_json(path=...,
-    # msg='chown failed: failed to look up user <name>' / 'chgrp failed:
-    # failed to look up group <name>') - note basic.py's own wording says
-    # "user"/"group", never "owner"/"group". unarchive.py's main() walks
-    # files_in_archive in listing order, so the path reported is the FIRST
-    # member the pass reaches. That fail_json never receives res_args, so
-    # the failure carries none of handler/dest/src/extract_results and no
-    # changed of its own: the executor's default false is what a run
-    # displays, even when the extraction before it did change the tree
-    # (issue #2061, kpg 000015's chaos `group: '{{ ''{{ kpg_group }}'' }}'`,
-    # whose doubly-templated value never resolves to a name).
-    #
-    # Each setter lstats its member first (user_and_group) and only then
-    # resolves the name, so a listed member that is not on disk cannot die
-    # in this lookup - real's own listing filtered it out, or the batched
-    # pass below reports the stat as "Unexpected error when accessing
-    # exploded file." the way real's OSError arm does.
+    # basic.py resolves a requested owner/group NAME before
+    # comparing and fails plainly on an unresolvable one ('chown
+    # failed: failed to look up user <name>' - "user"/"group",
+    # never "owner"). The walk is in listing order, so the reported
+    # path is the FIRST member the pass reaches; that fail_json
+    # never receives res_args (issue #2061). Each setter lstats its
+    # member first, so a member not on disk cannot die here - the
+    # batched pass reports it as "Unexpected error when accessing
+    # exploded file." instead.
     private def identity_lookup_failure(paths : Array(AttributePath)) : PluginResult?
       path = paths.find { |entry| File.info?(entry[:real], follow_symlinks: false) }
       return nil unless path
 
       message = nil
       if owner = file_attr_param("owner")
-        message = owner_lookup_failure(owner)
+        message = lookup_failure_message(owner) { resolve_owner_uid(owner) }
       end
       if message.nil? && (group = file_attr_param("group"))
-        message = group_lookup_failure(group)
+        message = lookup_failure_message(group) { resolve_group_gid(group) }
       end
       return nil unless message
 
@@ -2163,51 +1749,34 @@ module Krikri
       failure
     end
 
-    private def owner_lookup_failure(owner : String) : String?
-      resolve_owner_uid(owner)
+    private def lookup_failure_message(name : String, &resolve : String -> Int32) : String?
+      resolve.call(name)
       nil
     rescue ex : OwnerLookupFailure
       ex.message
     end
 
-    private def group_lookup_failure(group : String) : String?
-      resolve_group_gid(group)
-      nil
-    rescue ex : OwnerLookupFailure
-      ex.message
-    end
-
-    # The member real's attribute pass would die on, when the batched
-    # chown/chgrp/chmod has already died the same way. unarchive.py's
-    # main() walks handler.files_in_archive in order, passing each
-    # `os.path.join(b_dest, filename)` to set_fs_attributes_if_different,
-    # whose os.lstat raises straight into main()'s
-    # "Unexpected error when accessing exploded file." fail_json - so the
-    # reported path is the FIRST member, in archive order, that cannot be
-    # stat'ed, never the first of whichever attribute was probed.
-    #
-    # That failure is self-inflicted in the ordinary case: real chmods
-    # each directory member as it reaches it, so a task mode without the
-    # search bit (`mode: u=rw,g=r,o=r`, wso2db's wso2am pack) makes that
-    # member's own children unreachable for every later member - the
-    # batch here fails on exactly the same members, because chmod visits
-    # `find`'s start arguments in the same order and hits the same
-    # unreachable ones. Each tool it drives reports an unreachable path
-    # as "chmod: cannot access '<path>': <strerror>" / "find: '<path>':
-    # <strerror>" (its own lstat failing - distinct from
-    # "changing permissions of", the apply itself failing, which keeps
-    # the per-attribute failure text), and the strerror in words maps
-    # back to the errno basic.py prints, the same problem chcon's
-    # selinux_tool_error solves. The lowest member index any such line
-    # names is therefore real's failing member. Anything unparseable
-    # returns nil and keeps the previous per-attribute failure handling.
-    private def exploded_from_stderr(stderr : String, chunk : Array(AttributePath)) : {String, Int32}?
+    # The member real's attribute pass would die on, when the
+    # batched chown/chgrp/chmod died the same way: unarchive.py
+    # walks files_in_archive in order and its os.lstat raises into
+    # main()'s "Unexpected error when accessing exploded file." -
+    # the FIRST member (archive order) that cannot be stat'ed. Each
+    # tool here reports an unreachable path as "cannot access
+    # '<path>': <strerror>" / "find: '<path>': <strerror>" (distinct
+    # from "changing permissions of", which keeps the per-attribute
+    # failure text), and the strerror maps back to basic.py's
+    # errno. The lowest member index any such line names is real's
+    # failing member; anything unparseable returns nil.
+    # The lowest-index chunk entry a tool's stderr blames, with the
+    # errno its message maps back to - the shared scan behind
+    # exploded_from_stderr and identity_apply_failure, whose line
+    # predicates differ but nothing else.
+    private def stderr_blamed_entry(stderr : String, chunk : Array(AttributePath), &blame : String -> Bool) : {String, Errno}?
       index : Int32? = nil
-      path : String? = nil
-      errno : Errno? = nil
+      best : {String, Errno}? = nil
       stderr.each_line do |line|
         core = line.rpartition(": ")[0]
-        next unless core.includes?("cannot access") || core.starts_with?("find: ")
+        next unless blame.call(core)
         entry_index = chunk.index do |entry|
           core.ends_with?("'#{entry[:raw]}'") || core.ends_with?("‘#{entry[:raw]}’")
         end
@@ -2216,10 +1785,15 @@ module Krikri
         text = line.rpartition(": ")[2]
         candidate = Errno.values.find { |candidate_errno| candidate_errno.message == text } || next
         index = entry_index
-        path = chunk[entry_index][:real]
-        errno = candidate
+        best = {chunk[entry_index][:real], candidate}
       end
-      return nil unless path && errno
+      best
+    end
+
+    private def exploded_from_stderr(stderr : String, chunk : Array(AttributePath)) : {String, Int32}?
+      blamed = stderr_blamed_entry(stderr, chunk) { |core| core.includes?("cannot access") || core.starts_with?("find: ") }
+      return nil unless blamed
+      path, errno = blamed
       {path, errno.value}
     end
 
@@ -2263,35 +1837,20 @@ module Krikri
     private def apply_identity_on_chunk(member_args : String, find_prefix : String, dest : String, attribute : String,
                                         verb : String, probe_flag : String, chunk : Array(AttributePath)) : NamedTuple(error: PluginResult?, changed: Bool, exploded: {String, Int32}?)
       value = @params[attribute]? || return {error: nil, changed: false, exploded: nil}
-      # -h: chown/chgrp default to dereferencing symlinks, which would
-      # let an archive's symlink member redirect the ownership change
-      # onto any file it points at (outside dest) - Ansible's
-      # set_owner_if_different / set_group_if_different always use
-      # os.lchown, never the dereferencing form.
+      # -h: chown/chgrp must not dereference symlink members onto
+      # their targets outside dest (Ansible uses os.lchown).
       #
-      # The probe first tests each path's lstat uid/gid - the exact
-      # comparison set_owner/group_if_different makes - so `changed`
-      # is only flagged for paths that genuinely differ and the
-      # chown/chgrp is skipped entirely on an already-conforming tree.
+      # The probe tests each path's lstat uid/gid first (the exact
+      # set_owner/group_if_different comparison), so `changed`
+      # flags only genuine differences and the apply is skipped
+      # entirely on a conforming tree.
       probe = remote_exec("#{find_prefix} #{member_args} #{probe_flag} #{shell_single_quote(value)}")
       apply_cmd = "#{find_prefix} #{member_args} -exec #{verb} -h #{shell_single_quote(value)} {} +"
-      if probe[:exit_code] != 0
-        # find itself failed (e.g. an owner name that resolves to
-        # no user errors the probe before any path is visited) -
-        # fall through to the blind apply, whose failure surfaces
-        # exactly as it always did.
-        result = remote_exec(apply_cmd)
-        if result[:exit_code] != 0
-          if exploded = exploded_from_stderr(result[:stderr], chunk)
-            return {error: nil, changed: true, exploded: exploded}
-          end
-          if failure = identity_apply_failure(attribute, result[:stderr], chunk)
-            return {error: failure, changed: true, exploded: nil}
-          end
-          return {error: attribute_failure(dest, attribute, result), changed: true, exploded: nil}
-        end
-        {error: nil, changed: true, exploded: nil}
-      elsif !probe[:stdout].strip.empty?
+      # Apply when the probe found differing paths, and also when
+      # the probe itself failed (e.g. an unresolvable name errors
+      # find before any path is visited) - the blind apply's failure
+      # then surfaces exactly as it always did.
+      if probe[:exit_code] != 0 || !probe[:stdout].strip.empty?
         result = remote_exec(apply_cmd)
         if result[:exit_code] != 0
           if exploded = exploded_from_stderr(result[:stderr], chunk)
@@ -2309,24 +1868,9 @@ module Krikri
     end
 
     private def identity_apply_failure(attribute : String, stderr : String, chunk : Array(AttributePath)) : PluginResult?
-      index : Int32? = nil
-      path : String? = nil
-      errno : Errno? = nil
-      stderr.each_line do |line|
-        core = line.rpartition(": ")[0]
-        next unless core.includes?("changing ownership of") || core.includes?("changing group of")
-        entry_index = chunk.index do |entry|
-          core.ends_with?("'#{entry[:raw]}'") || core.ends_with?("‘#{entry[:raw]}’")
-        end
-        next unless entry_index
-        next if index && index <= entry_index
-        text = line.rpartition(": ")[2]
-        candidate = Errno.values.find { |candidate_errno| candidate_errno.message == text } || next
-        index = entry_index
-        path = chunk[entry_index][:real]
-        errno = candidate
-      end
-      return nil unless path && errno
+      blamed = stderr_blamed_entry(stderr, chunk) { |core| core.includes?("changing ownership of") || core.includes?("changing group of") }
+      return nil unless blamed
+      path, errno = blamed
       failure = if attribute == "owner"
                   PluginResult.new(changed: false, failed: true, msg: "chown failed", path: path,
                     exception: "[Errno #{errno.value}] #{errno.message}: b'#{path}'")
@@ -2338,7 +1882,7 @@ module Krikri
       failure
     end
 
-    private def apply_mode_on_chunk(member_args : String, find_prefix : String, dest : String, chunk : Array(AttributePath)) : NamedTuple(error: PluginResult?, changed: Bool, exploded: {String, Int32}?) # ameba:disable Metrics/CyclomaticComplexity
+    private def apply_mode_on_chunk(member_args : String, find_prefix : String, dest : String, chunk : Array(AttributePath)) : NamedTuple(error: PluginResult?, changed: Bool, exploded: {String, Int32}?)
       mode = @params["mode"]? || return {error: nil, changed: false, exploded: nil}
       unless mode.matches?(/\A[0-7]+\z/)
         if clause = invalid_symbolic_clause(mode)
@@ -2351,39 +1895,24 @@ module Krikri
         end
       end
       # ! -type l: chmod has no no-dereference form on Linux, so a
-      # symlink member must be SKIPPED entirely - chmodding through
-      # it would change the mode of whatever file the archive points
-      # the link at, anywhere on the filesystem. Ansible's
-      # set_mode_if_different on a symlink chmods through the link
-      # and then restores the underlying mode (net effect: the
-      # target's mode is unchanged); never touching it reaches the
-      # same end state without the transient write - and the
-      # re-lstat after that restore also means a symlink member can
-      # never flip `changed` in real, which the probe's own
-      # ! -type l mirrors.
+      # symlink member is SKIPPED entirely - chmodding through it
+      # would change the target's mode anywhere on the filesystem.
+      # Ansible chmods through then restores (net: unchanged), and
+      # its re-lstat means a symlink can never flip `changed` - the
+      # probe's ! -type l mirrors both.
       #
-      # The ! -perm probe only runs for a pure-octal mode, where it
-      # is exactly set_mode_if_different's prev_mode != requested
-      # comparison. A symbolic mode string resolves against EACH
-      # path's own current mode in real
-      # (_symbolic_mode_to_octal(path_stat, mode)), which no single
-      # find probe can express - those keep the blind apply with no
-      # change detection (tar sets modes itself at extraction, so a
-      # failed run leaves modes applied and only ownership ever
-      # needs this flip in practice).
+      # The ! -perm probe only runs for a pure-octal mode (the exact
+      # set_mode_if_different comparison). A symbolic mode resolves
+      # against EACH path's own current mode in real, which no
+      # single find probe can express - those keep the blind apply
+      # with no change detection.
       if mode.matches?(/\A[0-7]+\z/)
         probe = remote_exec("#{find_prefix} #{member_args} ! -type l ! -perm #{shell_single_quote(mode)}")
         apply_cmd = "#{find_prefix} #{member_args} ! -type l -exec chmod #{shell_single_quote(mode)} {} +"
-        if probe[:exit_code] != 0
-          result = remote_exec(apply_cmd)
-          if result[:exit_code] != 0
-            if exploded = exploded_from_stderr(result[:stderr], chunk)
-              return {error: nil, changed: true, exploded: exploded}
-            end
-            return {error: attribute_failure(dest, "mode", result), changed: true, exploded: nil}
-          end
-          {error: nil, changed: true, exploded: nil}
-        elsif !probe[:stdout].strip.empty?
+        # Apply when the probe found differing paths, and also when
+        # the probe itself failed - the blind apply's failure then
+        # surfaces exactly as it always did.
+        if probe[:exit_code] != 0 || !probe[:stdout].strip.empty?
           result = remote_exec(apply_cmd)
           if result[:exit_code] != 0
             if exploded = exploded_from_stderr(result[:stderr], chunk)
