@@ -12,10 +12,11 @@ require "uri"
 # compiler's default.
 #
 # Selection:
-#   - stock compiler              -> OpenSSL
-#   - Crimson Knight fork         -> Beryl (HTTP::Client::TLSClientContext exists)
-#   - -Duse_openssl on the fork   -> force OpenSSL
-#   - -Duse_beryl                 -> require Beryl (fails clearly on stock)
+#   - stock compiler                     -> OpenSSL
+#   - OpenSSL-built fork                 -> OpenSSL
+#   - Beryl-enabled fork (no flag)       -> Beryl (only case Beryl is default)
+#   - -Duse_openssl on the fork          -> force OpenSSL
+#   - -Duse_beryl                        -> require Beryl (fails clearly otherwise)
 module Krikri
   module TLSBackend
     {% if flag?(:use_beryl) && !HTTP::Client.has_constant?("TLSClientContext") %}

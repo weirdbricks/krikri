@@ -96,8 +96,8 @@ jobs:
             # shipped binary links it), but the release tarball has always
             # carried it and the static-link assertion below checks it too.
             # --openssl: official releases are OpenSSL TLS builds even if the
-            # compiler here ever becomes the Crimson Knight fork (whose default
-            # TLS backend, Beryl, is what local fork builds use instead).
+            # compiler here ever becomes a Beryl-default Crimson Knight fork
+            # (local builds also use OpenSSL; Beryl is opt-in only).
             ./build.sh --release --static --openssl --differential-fuzz
             # The build must be fully static: these binaries are shipped to
             # targets that only guarantee libc, and a dependency that quietly

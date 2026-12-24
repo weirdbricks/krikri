@@ -275,20 +275,21 @@ helpers. The rules:
 "still broken" result against a real host - plugin binaries compile separately from the main
 executable and a manual build of just one leaves the other stale.
 
-**TLS backend (OpenSSL vs the Crimson Knight fork's Beryl).** Every
+**TLS backend (OpenSSL; Beryl is opt-in only).** Every
 `HTTP::Client` call (and HTTPDownload's raw TLS socket) goes through
 `src/krikri/plugin_helpers/tls_backend.cr`; never rely on the compiler's
 HTTP::Client default. Direct OpenSSL sockets (mail, redis, the SSM data
 channel) and URLPreflight's libssl validation stay OpenSSL and compile on
-both compilers. Stock Crystal 1.22 uses OpenSSL; the Crimson Knight fork
-`v1.22.3-incremental-11` can be built with either Beryl (upstream default) or
-OpenSSL (our local Alpha rebuild). Selection is compile-time: `-Duse_openssl`
-forces OpenSSL (including on a Beryl-default fork), `-Duse_beryl` requires a
-Beryl-enabled fork (a clear compile error otherwise), and an OpenSSL-built fork
-defaults to OpenSSL. `./build.sh --openssl|--beryl` passes the flags; the fork
-also needs `CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"`.
-Official GitHub releases are OpenSSL builds and pin it with `--openssl` in
-`release.yml`; local fork builds follow the compiler's default TLS library.
+both compilers. Stock Crystal 1.22 uses OpenSSL, and so does the Crimson
+Knight fork `v1.22.3-incremental-11` as built locally (the OpenSSL build);
+official GitHub releases also pin it with `--openssl` in `release.yml`. That
+fork can alternatively be built with its Beryl TLS backend; krikri only picks
+Beryl if the compiler is a Beryl-default fork built without `-Duse_openssl`.
+Normally you opt in explicitly with `-Duse_beryl` (requires a Beryl-enabled
+fork; a clear compile error otherwise), while `-Duse_openssl` forces OpenSSL
+(including on a Beryl-default fork). `./build.sh --openssl|--beryl` passes the
+flags; the fork also needs
+`CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"`.
 `build.sh` keys both `.build-stamp` and the per-target caches on
 `CRYSTAL_COMPILER_TAG` (resolved compiler path, full `--version`, exec/library
 paths), so swapping stock/Beryl/OpenSSL builds forces a rebuild instead of
