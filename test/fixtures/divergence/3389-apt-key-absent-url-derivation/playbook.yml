@@ -1,0 +1,40 @@
+---
+# issue #3389: apt_key state: absent with url: and no id: must derive the
+# key id from the downloaded material - real apt_key.py's derivation block
+# runs before the state branches, so the url: body feeds
+# get_key_id_from_data for both states alike. Krikri used to skip the
+# derivation on the absent path and fail "Invalid key_id" with id: null
+# where ansible resolves the id and reports the key absent.
+#
+# The url is served by this case's own stand-in on loopback (same pattern
+# as 2151); the key is a real OpenPGP public key so gpg's derivation
+# succeeds. A stub apt-key (playbook_dir/bin, first on PATH) lists an
+# empty keyring, so the derived id is not present and the task is
+# ok/changed=false on both engines. The stub only has to exist: nothing
+# is ever added or deleted here.
+- hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+  tasks:
+    - name: serve the key on loopback
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/serve_key.py 18501 {{ playbook_dir }}/serve_key.pid"
+      changed_when: false
+
+    - name: remove the key the url points at, without any id
+      ansible.builtin.apt_key:
+        url: "http://127.0.0.1:18501/key.gpg"
+        state: absent
+      register: r_absent_url
+      ignore_errors: true
+
+    - name: show the absent-url result
+      ansible.builtin.debug:
+        var: r_absent_url
+
+    - name: stop the key server
+      ansible.builtin.shell:
+        cmd: "kill $(cat {{ playbook_dir }}/serve_key.pid)"
+      changed_when: false
+      ignore_errors: true
