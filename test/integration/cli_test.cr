@@ -1,16 +1,13 @@
 require "../minitest_helper"
 require "file_utils"
-require "socket"
 require "../../src/krikri/plugin_manager"
 
 # These specs drive the compiled `bin/krikri-playbook` binary against the
-# example playbooks in testing/*.yml, in --check mode, using an inventory
-# that defines no hosts. Fixtures targeting the "testservers" group therefore
-# have their play skipped (no hosts match) rather than actually connecting
-# anywhere; the "localhost" fixture runs for real, but every plugin it uses
-# (shell/debug) refuses to act in check mode, so nothing on disk changes.
-# This turns the manual fixtures into a regression net for free, without
-# requiring SSH access or a target host.
+# example playbooks in testing/*.yml. The "`--check` mode" describe below
+# runs them with an inventory that defines no hosts, so only the implicit
+# localhost plays execute and check-mode-skipped modules change nothing on
+# disk; the later describes run the same fixtures for real against local
+# inventories. Either way no SSH target is needed.
 
 private PROJECT_ROOT                 = File.expand_path("../..", __DIR__)
 private BINARY                       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
@@ -18,14 +15,10 @@ private INVENTORY                    = File.join(__DIR__, "..", "fixtures", "inv
 private EXPLICIT_LOCALHOST_INVENTORY = File.join(__DIR__, "..", "fixtures", "inventory-explicit-localhost.ini")
 private LOCALHOST_LOCAL_INVENTORY    = File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini")
 private TWO_LOCAL_HOSTS_INVENTORY    = File.join(__DIR__, "..", "fixtures", "inventory-two-local-hosts.ini")
+private MULTI_LOCAL_INVENTORY        = File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+private THREE_LOCAL_HOSTS_INVENTORY  = File.join(__DIR__, "..", "fixtures", "inventory-three-local-hosts.ini")
+private TESTSERVERS_LOCAL_INVENTORY  = File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
 private FIXTURES_DIR                 = File.join(PROJECT_ROOT, "testing")
-
-# The classic suite assigned these to describe-body locals (visible to the
-# nested closure its); minitest's describe bodies are class bodies, so they
-# become methods.
-private def testservers_inventory : String
-  File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
-end
 
 private def magicvars_inventory : String
   File.join(__DIR__, "..", "fixtures", "inventory-ansible-host.ini")
@@ -73,6 +66,26 @@ end
 # concurrently.
 CLI_TEST_FIXTURE_LOCKS = Hash(String, Mutex).new { |hash, key| hash[key] = Mutex.new }
 
+# The fixture bakes a /tmp path into the playbook; the suite runs tests
+# concurrently, so each run rewrites it with its own tmp_path subtree
+# instead of the shared fixed path.
+private def write_loop_counting_playbook : String
+  body = File.read(File.join(FIXTURES_DIR, "test-loop-counting.yml"))
+    .gsub("/tmp/krikri-playbook-loop-count", PluginSpecHelper.tmp_path("loop-count"))
+  path = PluginSpecHelper.tmp_path("test-loop-counting.yml")
+  File.write(path, body)
+  path
+end
+
+# Shared assertions for the --check smoke describe: the fixture parsed,
+# loaded, and reached a PLAY RECAP.
+private def assert_check_smoke(status : Process::Status, output : String) : Nil
+  status.success?.must_equal(true)
+  output.must_include("PLAY RECAP")
+  output.wont_include("Error parsing playbook")
+  output.wont_include("Error loading inventory")
+end
+
 private def run_playbook(
   fixture : String,
   mode_args : Array(String) = ["--check"],
@@ -95,9 +108,16 @@ private def run_playbook(
   {status, output.to_s}
 end
 
+# Runs a scratch playbook written to a temp file (the meta: tests below)
+# and returns {status, output}; thin wrapper over run_playbook, which
+# also keys its per-fixture lock on the path.
+private def run_tmp_playbook(path : String, inventory : String) : {Process::Status, String}
+  run_playbook(path, [] of String, inventory: inventory)
+end
+
 # The daemon-dependent smoke tests need real daemons the dev box may or
 # may not have running; where they're absent the spec can't exercise
-# anything, so it pendings instead of failing (matches the
+# anything, so it skips instead of failing (matches the
 # "requires a real ..." in the titles). The DB ones probe the wire
 # protocol through PluginSpecHelper.mysql_server_at?/postgres_server_at?.
 private def docker_daemon_ready? : Bool
@@ -161,7 +181,7 @@ private PG_QUICK_TOOLS = %w[psql pg_dump pg_restore gzip zcat]
 # ansible-playbook fails the fixture's dump task with exactly that
 # message when the throwaway server is newer than the only client
 # installed (#2659 - postgres:17 server, 16.14 client). Nothing an engine
-# can do about it, so the spec pendings instead of asserting a round trip
+# can do about it, so the spec skips instead of asserting a round trip
 # the host cannot run.
 private def postgres_client_major : Int32?
   return nil unless Process.find_executable("pg_dump")
@@ -197,10 +217,7 @@ describe "krikri-playbook CLI (--check mode)" do
   it "runs test-apt.yml to completion" do
     status, output = run_playbook("test-apt.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-async-quick.yml to completion" do
@@ -210,712 +227,475 @@ describe "krikri-playbook CLI (--check mode)" do
     Dir.mkdir_p(home)
     status, output = run_playbook("test-async-quick.yml", env: {"HOME" => home})
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-become-quick.yml to completion" do
     status, output = run_playbook("test-become-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-block-notify-quick.yml to completion" do
     status, output = run_playbook("test-block-notify-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-block-skip-prefix-role.yml to completion" do
     status, output = run_playbook("test-block-skip-prefix-role.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-block-skip-prefix.yml to completion" do
     status, output = run_playbook("test-block-skip-prefix.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-changed-when-quick.yml to completion" do
     status, output = run_playbook("test-changed-when-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-command-argv.yml to completion" do
     status, output = run_playbook("test-command-argv.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-command.yml to completion" do
     status, output = run_playbook("test-command.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-connection-local-quick.yml to completion" do
     status, output = run_playbook("test-connection-local-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-copy-quick.yml to completion" do
     status, output = run_playbook("test-copy-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-copy.yml to completion" do
     status, output = run_playbook("test-copy.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-cron-authorized-key-quick.yml to completion" do
     status, output = run_playbook("test-cron-authorized-key-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-debug-quick.yml to completion" do
     status, output = run_playbook("test-debug-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-delegate-loop-item-quick.yml to completion" do
     status, output = run_playbook("test-delegate-loop-item-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-delegate-run-once-quick.yml to completion" do
     status, output = run_playbook("test-delegate-run-once-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-docker-quick.yml to completion" do
     status, output = run_playbook("test-docker-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-dynamic-inventory-quick.yml to completion" do
     status, output = run_playbook("test-dynamic-inventory-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-error-handling-quick.yml to completion" do
     status, output = run_playbook("test-error-handling-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-error-handling-unrescued.yml to completion" do
     status, output = run_playbook("test-error-handling-unrescued.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-explicit-localhost-hostvars-quick.yml to completion" do
     status, output = run_playbook("test-explicit-localhost-hostvars-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-fact-precedence-quick.yml to completion" do
     status, output = run_playbook("test-fact-precedence-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-facts-simple.yml to completion" do
     status, output = run_playbook("test-facts-simple.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-facts.yml to completion" do
     status, output = run_playbook("test-facts.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-forks-quick.yml to completion" do
     status, output = run_playbook("test-forks-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-gather-facts-false-quick.yml to completion" do
     status, output = run_playbook("test-gather-facts-false-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-gather-facts-true-quick.yml to completion" do
     status, output = run_playbook("test-gather-facts-true-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-gathering-smart-quick.yml to completion" do
     status, output = run_playbook("test-gathering-smart-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-group-host-vars-quick.yml to completion" do
     status, output = run_playbook("test-group-host-vars-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-groups-quick.yml to completion" do
     status, output = run_playbook("test-groups-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-hostvars-cache-invalidation-quick.yml to completion" do
     status, output = run_playbook("test-hostvars-cache-invalidation-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-hostvars-quick.yml to completion" do
     status, output = run_playbook("test-hostvars-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-idempotent.yml to completion" do
     status, output = run_playbook("test-idempotent.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-implicit-localhost-hostvars-quick.yml to completion" do
     status, output = run_playbook("test-implicit-localhost-hostvars-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-include-role-okcount-quick.yml to completion" do
     status, output = run_playbook("test-include-role-okcount-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-include-role-quick.yml to completion" do
     status, output = run_playbook("test-include-role-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-include-tasks-quick.yml to completion" do
     status, output = run_playbook("test-include-tasks-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-include-vars-noskip-fail.yml to completion" do
     status, output = run_playbook("test-include-vars-noskip-fail.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-include-vars-quick.yml to completion" do
     status, output = run_playbook("test-include-vars-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-include-vars-register.yml to completion" do
     status, output = run_playbook("test-include-vars-register.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-include-vars-relative-path.yml to completion" do
     status, output = run_playbook("test-include-vars-relative-path.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-limit-hosts.yml to completion" do
     status, output = run_playbook("test-limit-hosts.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-lineinfile-quick.yml to completion" do
     status, output = run_playbook("test-lineinfile-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-loop-counting.yml to completion" do
     status, output = run_playbook("test-loop-counting.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-loop-quick.yml to completion" do
     status, output = run_playbook("test-loop-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-loop-unknown-filter.yml to completion" do
     status, output = run_playbook("test-loop-unknown-filter.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-magic-vars-quick.yml to completion" do
     status, output = run_playbook("test-magic-vars-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-meta-clear-facts-quick.yml to completion" do
     status, output = run_playbook("test-meta-clear-facts-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-meta-clear-host-errors-quick.yml to completion" do
     status, output = run_playbook("test-meta-clear-host-errors-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-meta-end-host-quick.yml to completion" do
     status, output = run_playbook("test-meta-end-host-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-meta-end-play-quick.yml to completion" do
     status, output = run_playbook("test-meta-end-play-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-meta-end-role-quick.yml to completion" do
     status, output = run_playbook("test-meta-end-role-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-meta-flush-handlers-quick.yml to completion" do
     status, output = run_playbook("test-meta-flush-handlers-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-meta-noop-quick.yml to completion" do
     status, output = run_playbook("test-meta-noop-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-multihost-block-quick.yml to completion" do
     status, output = run_playbook("test-multihost-block-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-multihost-include-tasks-quick.yml to completion" do
     status, output = run_playbook("test-multihost-include-tasks-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-multihost-looped-include-tasks-quick.yml to completion" do
     status, output = run_playbook("test-multihost-looped-include-tasks-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-mysql-quick.yml to completion" do
     status, output = run_playbook("test-mysql-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-nested-loop-in-include-quick.yml to completion" do
     status, output = run_playbook("test-nested-loop-in-include-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-nested-role-parent-chain-quick.yml to completion" do
     status, output = run_playbook("test-nested-role-parent-chain-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-package.yml to completion" do
     status, output = run_playbook("test-package.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-postgresql-quick.yml to completion" do
     status, output = run_playbook("test-postgresql-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-query-first-found-loop.yml to completion" do
     status, output = run_playbook("test-query-first-found-loop.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-remote.yml to completion" do
     status, output = run_playbook("test-remote.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-roles-quick.yml to completion" do
     status, output = run_playbook("test-roles-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-run-once-fail-quick.yml to completion" do
     status, output = run_playbook("test-run-once-fail-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-service.yml to completion" do
     status, output = run_playbook("test-service.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-set-fact-quick.yml to completion" do
     status, output = run_playbook("test-set-fact-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-strict-undefined-module-arg.yml to completion" do
     status, output = run_playbook("test-strict-undefined-module-arg.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-task-vars-lazy-quick.yml to completion" do
     status, output = run_playbook("test-task-vars-lazy-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-template-debug.yml to completion" do
     status, output = run_playbook("test-template-debug.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-template-idempotent.yml to completion" do
     status, output = run_playbook("test-template-idempotent.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-template-simple.yml to completion" do
     status, output = run_playbook("test-template-simple.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-template-src-baked-in-prefix.yml to completion" do
     status, output = run_playbook("test-template-src-baked-in-prefix.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-template-src-no-templates-dir.yml to completion" do
     status, output = run_playbook("test-template-src-no-templates-dir.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-template.yml to completion" do
     status, output = run_playbook("test-template.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-unarchive-role-files.yml to completion" do
     status, output = run_playbook("test-unarchive-role-files.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-vars-context-cache-quick.yml to completion" do
     status, output = run_playbook("test-vars-context-cache-quick.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-with-first-found-custom-loop-var.yml to completion" do
     status, output = run_playbook("test-with-first-found-custom-loop-var.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs test-with-first-found-custom-paths.yml to completion" do
     status, output = run_playbook("test-with-first-found-custom-paths.yml")
 
-    status.success?.must_equal(true)
-    output.must_include("PLAY RECAP")
-    output.wont_include("Error parsing playbook")
-    output.wont_include("Error loading inventory")
+    assert_check_smoke(status, output)
   end
 
   it "runs the localhost fixture in check mode without making changes" do
@@ -927,17 +707,10 @@ describe "krikri-playbook CLI (--check mode)" do
     # "skipping: [localhost]" line (command: never runs under --check).
     output.must_include("skipping: [localhost]")
     output.must_include("ok: [localhost]")
-    # shell.cr's check-mode skip now sets skipped: true (matching
-    # Ansible's own recap - `skipped=1`, verified against ansible-core
-    # 2.19.4's own `--check` output for this exact fixture) and populates
-    # the full normal result shape (cmd/rc/stdout/stdout_lines/stderr/
-    # stderr_lines/start/end/delta), so it displays as a genuine
-    # "skipping:" line rather than a disguised "ok:" with the message
-    # text inline - see VarSubstitutor::UndefinedVariableError's own
-    # comment for why the result-shape fix mattered once module-arg
-    # templating became strict (`test_result.stdout` must resolve to a
-    # real empty string, not a missing key).
-    output.must_include("skipping: [localhost]")
+    # The check-mode skip must display as a genuine "skipping:" line
+    # (full result shape, skipped: true), not a disguised "ok:" - see
+    # the strict-undefined templating describe below for why the
+    # result shape matters.
   end
 
   it "iterates loop:, with_items:, with_dict:, with_nested:, with_sequence: and with_indexed_items:" do
@@ -1004,7 +777,7 @@ describe "krikri-playbook CLI (--check mode)" do
       YAML
     begin
       captured = IO::Memory.new
-      status = Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), tmp], output: captured, error: captured)
+      status = Process.run(BINARY, ["-i", LOCALHOST_LOCAL_INVENTORY, tmp], output: captured, error: captured)
       status.success?.must_equal(true)
       out1 = captured.to_s
       out1.must_include("=> (item=#{dirs[0]})")
@@ -1012,24 +785,13 @@ describe "krikri-playbook CLI (--check mode)" do
       out1.must_include("changed=1")
 
       captured2 = IO::Memory.new
-      status2 = Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), tmp], output: captured2, error: captured2)
+      status2 = Process.run(BINARY, ["-i", LOCALHOST_LOCAL_INVENTORY, tmp], output: captured2, error: captured2)
       status2.success?.must_equal(true)
       captured2.to_s.must_include("changed=0")
     ensure
       dirs.each { |dir| FileUtils.rm_rf(dir) }
       File.delete(tmp) rescue nil
     end
-  end
-
-  # The fixture bakes a /tmp path into the playbook; the minitest suite
-  # runs tests concurrently, so each run rewrites it with its own
-  # tmp_path subtree instead of the shared fixed path.
-  private def write_loop_counting_playbook : String
-    body = File.read(File.join(FIXTURES_DIR, "test-loop-counting.yml"))
-      .gsub("/tmp/krikri-playbook-loop-count", PluginSpecHelper.tmp_path("loop-count"))
-    path = PluginSpecHelper.tmp_path("test-loop-counting.yml")
-    File.write(path, body)
-    path
   end
 
   it "counts a looped task once in the recap (not once per item), matching Ansible" do
@@ -1045,11 +807,8 @@ describe "krikri-playbook CLI (--check mode)" do
   it "always prints all 7 PLAY RECAP counters, even when 0, matching ansible-playbook" do
     # ansible-playbook's recap always prints ok=/changed=/
     # unreachable=/failed=/skipped=/rescued=/ignored= in that exact
-    # order, never conditionally omitting a 0-valued counter - verified
-    # directly against a ansible-playbook run. This used to omit
-    # skipped=/rescued=/ignored= whenever they were 0, and never printed
-    # unreachable= at all - a purely cosmetic recap-line divergence from
-    # Ansible found repeatedly across benchmark rounds.
+    # order, never conditionally omitting a 0-valued counter (verified
+    # directly against an ansible-playbook run).
     status, output = run_playbook(write_loop_counting_playbook, [] of String)
 
     status.success?.must_equal(true)
@@ -1066,7 +825,7 @@ describe "krikri-playbook CLI (--check mode)" do
     # fires the notified handler (verified byte-identical against
     # ansible-playbook 2.19.11 for both the missing-dest and existing-dest
     # shapes).
-    File.delete("/tmp/krikri-playbook-role-greeting.txt") if File.exists?("/tmp/krikri-playbook-role-greeting.txt")
+    File.delete?("/tmp/krikri-playbook-role-greeting.txt")
     status, output = run_playbook("test-roles-quick.yml")
 
     status.success?.must_equal(true)
@@ -1075,7 +834,7 @@ describe "krikri-playbook CLI (--check mode)" do
     default_index = task_order.index(&.includes?("show the default var"))
     base_index.wont_be_nil
     default_index.wont_be_nil
-    expect((base_index.as(Int32)) < (default_index.as(Int32))).must_equal(true)
+    (base_index.as(Int32) < default_index.as(Int32)).must_equal(true)
 
     output.must_include("greeting target: krikri-playbook") # role invocation var overrides defaults/main.yml
     output.must_include("greeting style: friendly")         # from vars/main.yml
@@ -1146,7 +905,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-multihost-include-tasks-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -1162,7 +921,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-multihost-block-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -1186,7 +945,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-multihost-looped-include-tasks-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -1297,7 +1056,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-delegate-run-once-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -1318,7 +1077,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-run-once-fail-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-three-local-hosts.ini")
+      inventory: THREE_LOCAL_HOSTS_INVENTORY
     )
 
     # ansible-playbook 2.19.11 behavior: the failed run_once result
@@ -1342,7 +1101,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-delegate-loop-item-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -1417,7 +1176,7 @@ describe "krikri-playbook CLI (--check mode)" do
   describe "include_vars: / with_first_found:" do
     it "loads a file chosen by with_first_found into a named dict, and merges without name:" do
       status, output = run_playbook(
-        "test-include-vars-quick.yml", [] of String, inventory: testservers_inventory
+        "test-include-vars-quick.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1429,7 +1188,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "keeps set_fact: winning over include_vars:" do
       status, output = run_playbook(
-        "test-include-vars-quick.yml", [] of String, inventory: testservers_inventory
+        "test-include-vars-quick.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1440,7 +1199,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "skips rather than fails when no with_first_found candidate exists and skip: true" do
       status, output = run_playbook(
-        "test-include-vars-quick.yml", [] of String, inventory: testservers_inventory
+        "test-include-vars-quick.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1456,7 +1215,7 @@ describe "krikri-playbook CLI (--check mode)" do
       # nonexistent doubled "vars/vars/Linux.yml" - so this always
       # silently resolved to zero candidates via skip: true.
       status, output = run_playbook(
-        "test-include-vars-quick.yml", [] of String, inventory: testservers_inventory
+        "test-include-vars-quick.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1470,7 +1229,7 @@ describe "krikri-playbook CLI (--check mode)" do
       # task FAILS, it does not silently skip. Only explicit `skip: true`
       # (already covered by the specs above) tolerates a miss.
       status, output = run_playbook(
-        "test-include-vars-noskip-fail.yml", [] of String, inventory: testservers_inventory
+        "test-include-vars-noskip-fail.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(false)
@@ -1492,7 +1251,7 @@ describe "krikri-playbook CLI (--check mode)" do
       #     including task file's own directory (tasks/), not just
       #     role_path itself.
       status, output = run_playbook(
-        "test-query-first-found-loop.yml", [] of String, inventory: testservers_inventory
+        "test-query-first-found-loop.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1514,7 +1273,7 @@ describe "krikri-playbook CLI (--check mode)" do
       # matched, failing "include_vars: file not found: undefined" on
       # every single one of these roles.
       status, output = run_playbook(
-        "test-with-first-found-custom-loop-var.yml", [] of String, inventory: testservers_inventory
+        "test-with-first-found-custom-loop-var.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1532,7 +1291,7 @@ describe "krikri-playbook CLI (--check mode)" do
       # here) was never searched and the loop always silently skipped,
       # matching neither Ansible's success nor a real failure.
       status, output = run_playbook(
-        "test-with-first-found-custom-paths.yml", [] of String, inventory: testservers_inventory
+        "test-with-first-found-custom-paths.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1552,7 +1311,7 @@ describe "krikri-playbook CLI (--check mode)" do
       # process's own irrelevant Dir.current - so the file was never
       # found even though it genuinely exists.
       status, output = run_playbook(
-        "test-include-vars-relative-path.yml", [] of String, inventory: testservers_inventory
+        "test-include-vars-relative-path.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1571,7 +1330,7 @@ describe "krikri-playbook CLI (--check mode)" do
       # continuing. Verified live against ansible-core 2.19.4: both
       # engines now fail at the same task with the same message.
       status, output = run_playbook(
-        "test-strict-undefined-module-arg.yml", [] of String, inventory: testservers_inventory
+        "test-strict-undefined-module-arg.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(false)
@@ -1589,14 +1348,14 @@ describe "krikri-playbook CLI (--check mode)" do
       # (".../templates/templates/nested/...", never existing) - "Template
       # file not found on controller" for every role using this idiom.
       status, output = run_playbook(
-        "test-template-src-baked-in-prefix.yml", [] of String, inventory: testservers_inventory
+        "test-template-src-baked-in-prefix.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
       output.wont_include("Template file not found")
       File.read("/tmp/template_src_prefix_test_output.txt").must_include("value=baked-in-prefix-works")
     ensure
-      File.delete("/tmp/template_src_prefix_test_output.txt") if File.exists?("/tmp/template_src_prefix_test_output.txt")
+      File.delete?("/tmp/template_src_prefix_test_output.txt")
     end
   end
 
@@ -1612,14 +1371,14 @@ describe "krikri-playbook CLI (--check mode)" do
       # controller" where ansible-playbook changed the file (its
       # search list goes <role>/templates/<src> then <role>/<src>).
       status, output = run_playbook(
-        "test-template-src-no-templates-dir.yml", [] of String, inventory: testservers_inventory
+        "test-template-src-no-templates-dir.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
       output.wont_include("Template file not found")
       File.read("/tmp/template_src_no_templates_dir_output.txt").must_include("value=no-templates-dir-works")
     ensure
-      File.delete("/tmp/template_src_no_templates_dir_output.txt") if File.exists?("/tmp/template_src_no_templates_dir_output.txt")
+      File.delete?("/tmp/template_src_no_templates_dir_output.txt")
     end
   end
 
@@ -1658,14 +1417,12 @@ describe "krikri-playbook CLI (--check mode)" do
       )
 
       status.success?.must_equal(true)
-      # ansible_hostname is a fact - the target's own hostname, which is
-      # usually not the inventory name. Only used as a fallback when no
-      # facts were gathered.
-      real_hostname = System.hostname
+      # ansible_hostname is a fact - the target's own hostname, usually
+      # not the inventory name; it is only a fallback when no facts were
+      # gathered. Sanity first: if the real hostname happened to be
+      # "web1", the wont_include below would prove nothing.
+      System.hostname.wont_equal("web1")
       output.wont_include("ahostname=web1")
-      # sanity: the fixture's inventory name and the real hostname differ,
-      # otherwise this assertion proves nothing.
-      real_hostname.wont_equal("web1")
     end
   end
 
@@ -1679,7 +1436,7 @@ describe "krikri-playbook CLI (--check mode)" do
       output = IO::Memory.new
       status = Process.run(
         BINARY,
-        ["-i", testservers_inventory, File.join(FIXTURES_DIR, "test-gathering-smart-quick.yml")],
+        ["-i", TESTSERVERS_LOCAL_INVENTORY, File.join(FIXTURES_DIR, "test-gathering-smart-quick.yml")],
         output: output,
         error: output,
         env: {"ANSIBLE_GATHERING" => nil}
@@ -1691,7 +1448,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "smart: gathers each host at most once per run" do
       status, output = run_playbook(
-        "test-gathering-smart-quick.yml", ["--gathering", "smart"], inventory: testservers_inventory
+        "test-gathering-smart-quick.yml", ["--gathering", "smart"], inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1700,7 +1457,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "smart: later plays still see the facts gathered by the first" do
       status, output = run_playbook(
-        "test-gathering-smart-quick.yml", ["--gathering", "smart"], inventory: testservers_inventory
+        "test-gathering-smart-quick.yml", ["--gathering", "smart"], inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1715,10 +1472,10 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "smart and implicit produce the same task results, differing only in gathering" do
       _, implicit_output = run_playbook(
-        "test-gathering-smart-quick.yml", [] of String, inventory: testservers_inventory
+        "test-gathering-smart-quick.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
       _, smart_output = run_playbook(
-        "test-gathering-smart-quick.yml", ["--gathering", "smart"], inventory: testservers_inventory
+        "test-gathering-smart-quick.yml", ["--gathering", "smart"], inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       %w[play1 play2 play3].each do |play|
@@ -1730,7 +1487,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "explicit: gathers only for plays that actually wrote gather_facts: true" do
       status, output = run_playbook(
-        "test-gathering-smart-quick.yml", ["--gathering", "explicit"], inventory: testservers_inventory
+        "test-gathering-smart-quick.yml", ["--gathering", "explicit"], inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1742,7 +1499,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "explicit: does not gather for a play that leaves gather_facts unset" do
       status, output = run_playbook(
-        "test-meta-clear-facts-quick.yml", ["--gathering", "explicit"], inventory: testservers_inventory
+        "test-meta-clear-facts-quick.yml", ["--gathering", "explicit"], inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1752,7 +1509,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "meta: clear_facts forces a re-gather in the next play under smart" do
       status, output = run_playbook(
-        "test-meta-clear-facts-quick.yml", ["--gathering", "smart"], inventory: testservers_inventory
+        "test-meta-clear-facts-quick.yml", ["--gathering", "smart"], inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1764,7 +1521,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "meta: produces no per-host output line and no recap credit" do
       status, output = run_playbook(
-        "test-meta-clear-facts-quick.yml", ["--gathering", "smart"], inventory: testservers_inventory
+        "test-meta-clear-facts-quick.yml", ["--gathering", "smart"], inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -1798,7 +1555,7 @@ describe "krikri-playbook CLI (--check mode)" do
       after_index = task_order.index(&.includes?("TASK [after the flush]"))
       handler_index.wont_be_nil
       after_index.wont_be_nil
-      expect((handler_index.as(Int32)) < (after_index.as(Int32))).must_equal(true)
+      (handler_index.as(Int32) < after_index.as(Int32)).must_equal(true)
 
       # The handler fired exactly once - the mid-play flush picked it up,
       # and the implicit end-of-play flush must not re-run it a second
@@ -1884,7 +1641,6 @@ describe "krikri-playbook CLI (--check mode)" do
       output.must_include("role task one ran")
       # The post-end_role role task: silently consumed - no banner, no
       # result, no recap counter.
-      output.wont_include("role task three should be skipped")
       output.wont_include("role task three")
       # The play's own task after the role still runs.
       output.must_include("play task after role")
@@ -1906,10 +1662,9 @@ describe "krikri-playbook CLI (--check mode)" do
               ansible.builtin.meta: end_role
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), tmp], output: captured, error: captured)
+        status, output = run_tmp_playbook(tmp, LOCALHOST_LOCAL_INVENTORY)
         status.exit_code.must_equal(4)
-        captured.to_s.must_include("Cannot execute 'end_role' from outside of a role")
+        output.must_include("Cannot execute 'end_role' from outside of a role")
       ensure
         File.delete(tmp) rescue nil
       end
@@ -1935,11 +1690,10 @@ describe "krikri-playbook CLI (--check mode)" do
                 msg: "reached after reset_connection"
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), tmp], output: captured, error: captured)
+        status, output = run_tmp_playbook(tmp, LOCALHOST_LOCAL_INVENTORY)
         status.success?.must_equal(true)
-        captured.to_s.must_include("reached after reset_connection")
-        captured.to_s.must_include("ok=1")
+        output.must_include("reached after reset_connection")
+        output.must_include("ok=1")
       ensure
         File.delete(tmp) rescue nil
       end
@@ -1965,15 +1719,14 @@ describe "krikri-playbook CLI (--check mode)" do
               ansible.builtin.meta: frobnicate
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", testservers_inventory, tmp], output: captured, error: captured)
-        captured.to_s.must_include("TASK [frobnicate]")
-        captured.to_s.must_include("[ERROR]: invalid meta action requested: frobnicate")
-        captured.to_s.must_include("Origin: ")
+        status, output = run_tmp_playbook(tmp, TESTSERVERS_LOCAL_INVENTORY)
+        output.must_include("TASK [frobnicate]")
+        output.must_include("[ERROR]: invalid meta action requested: frobnicate")
+        output.must_include("Origin: ")
         # and the task genuinely did not run
-        captured.to_s.wont_include("frobnicate the florb")
+        output.wont_include("frobnicate the florb")
         # no recap - the run aborted before it could be printed
-        captured.to_s.wont_include("PLAY RECAP")
+        output.wont_include("PLAY RECAP")
         status.success?.must_equal(false)
       ensure
         File.delete(tmp) rescue nil
@@ -1999,13 +1752,12 @@ describe "krikri-playbook CLI (--check mode)" do
                 free_form: noop
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", testservers_inventory, tmp], output: captured, error: captured)
-        captured.to_s.must_include("PLAY [null meta]")
-        captured.to_s.must_include("TASK [frobnicate]")
-        captured.to_s.must_include("[ERROR]: invalid meta action requested: None")
-        captured.to_s.wont_include("Warning: Skipping")
-        captured.to_s.wont_include("PLAY RECAP")
+        status, output = run_tmp_playbook(tmp, TESTSERVERS_LOCAL_INVENTORY)
+        output.must_include("PLAY [null meta]")
+        output.must_include("TASK [frobnicate]")
+        output.must_include("[ERROR]: invalid meta action requested: None")
+        output.wont_include("Warning: Skipping")
+        output.wont_include("PLAY RECAP")
         status.success?.must_equal(false)
       ensure
         File.delete(tmp) rescue nil
@@ -2032,13 +1784,12 @@ describe "krikri-playbook CLI (--check mode)" do
               when: false
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", testservers_inventory, tmp], output: captured, error: captured)
-        captured.to_s.must_include("TASK [frobnicate]")
-        captured.to_s.must_include("[ERROR]: invalid meta action requested: frobnicate")
-        captured.to_s.must_include("Origin: ")
-        captured.to_s.wont_include("skipping:")
-        captured.to_s.wont_include("PLAY RECAP")
+        status, output = run_tmp_playbook(tmp, TESTSERVERS_LOCAL_INVENTORY)
+        output.must_include("TASK [frobnicate]")
+        output.must_include("[ERROR]: invalid meta action requested: frobnicate")
+        output.must_include("Origin: ")
+        output.wont_include("skipping:")
+        output.wont_include("PLAY RECAP")
         status.success?.must_equal(false)
       ensure
         File.delete(tmp) rescue nil
@@ -2064,13 +1815,12 @@ describe "krikri-playbook CLI (--check mode)" do
                   ansible.builtin.meta: frobnicate
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", testservers_inventory, tmp], output: captured, error: captured)
-        captured.to_s.must_include("TASK [frobnicate]")
-        captured.to_s.must_include("[ERROR]: invalid meta action requested: frobnicate")
-        captured.to_s.must_include("Origin: ")
-        captured.to_s.wont_include("skipping:")
-        captured.to_s.wont_include("PLAY RECAP")
+        status, output = run_tmp_playbook(tmp, TESTSERVERS_LOCAL_INVENTORY)
+        output.must_include("TASK [frobnicate]")
+        output.must_include("[ERROR]: invalid meta action requested: frobnicate")
+        output.must_include("Origin: ")
+        output.wont_include("skipping:")
+        output.wont_include("PLAY RECAP")
         status.success?.must_equal(false)
       ensure
         File.delete(tmp) rescue nil
@@ -2094,11 +1844,10 @@ describe "krikri-playbook CLI (--check mode)" do
               ansible.builtin.pause: {}
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), tmp], output: captured, error: captured)
-        captured.to_s.must_include(
+        status, output = run_tmp_playbook(tmp, LOCALHOST_LOCAL_INVENTORY)
+        output.must_include(
           "[WARNING]: Not waiting for response to prompt as stdin is not interactive")
-        captured.to_s.must_include("ok: [localhost]")
+        output.must_include("ok: [localhost]")
         status.success?.must_equal(true)
       ensure
         File.delete(tmp) rescue nil
@@ -2120,12 +1869,11 @@ describe "krikri-playbook CLI (--check mode)" do
               ansible.builtin.meta: 5
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", testservers_inventory, tmp], output: captured, error: captured)
-        captured.to_s.must_include("[ERROR]: unexpected parameter type in action: " \
-                                   "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'>")
-        captured.to_s.must_include("Origin: ")
-        captured.to_s.wont_include("PLAY [")
+        status, output = run_tmp_playbook(tmp, TESTSERVERS_LOCAL_INVENTORY)
+        output.must_include("[ERROR]: unexpected parameter type in action: " \
+                            "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'>")
+        output.must_include("Origin: ")
+        output.wont_include("PLAY [")
         status.exit_code.must_equal(4)
       ensure
         File.delete(tmp) rescue nil
@@ -2176,9 +1924,7 @@ describe "krikri-playbook CLI (--check mode)" do
                 msg: "play2 saw {{ inventory_hostname }}"
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", script, tmp], output: captured, error: captured)
-        output = captured.to_s
+        status, output = run_tmp_playbook(tmp, script)
 
         status.success?.must_equal(true)
         output.must_include("play1 saw hostone")
@@ -2247,9 +1993,7 @@ describe "krikri-playbook CLI (--check mode)" do
                 msg: "play2 saw {{ inventory_hostname }}"
         YAML
       begin
-        captured = IO::Memory.new
-        status = Process.run(BINARY, ["-i", script, tmp], output: captured, error: captured)
-        output = captured.to_s
+        status, output = run_tmp_playbook(tmp, script)
 
         status.success?.must_equal(true)
         output.must_include("[WARNING]: noop task does not support when conditional")
@@ -2270,7 +2014,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     it "rejects an unknown gathering mode" do
       status, output = run_playbook(
-        "test-gathering-smart-quick.yml", ["--gathering", "bogus"], inventory: testservers_inventory
+        "test-gathering-smart-quick.yml", ["--gathering", "bogus"], inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(false)
@@ -2282,12 +2026,12 @@ describe "krikri-playbook CLI (--check mode)" do
     default_status, default_output = run_playbook(
       "test-forks-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
     forks1_status, forks1_output = run_playbook(
       "test-forks-quick.yml",
       ["--forks", "1"],
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
 
     default_status.success?.must_equal(true)
@@ -2305,7 +2049,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-forks-quick.yml",
       ["--forks", "5"],
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -2363,7 +2107,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-async-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini"),
+      inventory: TESTSERVERS_LOCAL_INVENTORY,
       env: {"HOME" => home}
     )
 
@@ -2406,7 +2150,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
   # These three smoke tests need real daemons the dev box may or may not
   # have running; where they're absent the spec can't exercise anything,
-  # so it pendings instead of failing (matches the "requires a real ..."
+  # so it skips instead of failing (matches the "requires a real ..."
   # in the titles).
   it "manages a Docker image/network/container end to end with correct idempotency (requires a real Docker/Podman daemon)" do
     # Two preconditions: a reachable daemon (docker_daemon_ready?) AND the
@@ -2419,7 +2163,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-docker-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
+      inventory: TESTSERVERS_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -2436,7 +2180,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-mysql-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
+      inventory: TESTSERVERS_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -2467,7 +2211,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
     run_adhoc = ->(module_name : String, module_args : String) {
       output = IO::Memory.new
-      Process.run(adhoc, ["localhost", "-c", "local", "-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), "-m", "community.mysql." + module_name, "-a", module_args],
+      Process.run(adhoc, ["localhost", "-c", "local", "-i", LOCALHOST_LOCAL_INVENTORY, "-m", "community.mysql." + module_name, "-a", module_args],
         output: output, error: output, chdir: PROJECT_ROOT)
       output.to_s
     }
@@ -2516,7 +2260,7 @@ describe "krikri-playbook CLI (--check mode)" do
       status, output = run_playbook(
         "test-postgresql-quick.yml",
         [] of String,
-        inventory: File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
+        inventory: TESTSERVERS_LOCAL_INVENTORY
       )
 
       status.success?.must_equal(true)
@@ -2541,7 +2285,7 @@ describe "krikri-playbook CLI (--check mode)" do
     # parallel load (issue #2681). This describe is not exclusive!, so a
     # process-local tag could not help - the wiper runs in a sibling shard.
     PluginSpecHelper.with_ssm_staging_lock do
-      inventory = File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
+      inventory = TESTSERVERS_LOCAL_INVENTORY
       status, output = run_playbook("test-become-quick.yml", [] of String, inventory: inventory)
 
       status.success?.must_equal(true, output)
@@ -2575,7 +2319,8 @@ describe "krikri-playbook CLI (--check mode)" do
       status.success?.must_equal(true, forced)
       match = forced.match(/current_user=(\S+) became_sudo_user=([^\s"]+)/)
       match.wont_be_nil
-      (match || raise "unexpected nil")[1].must_equal((match || raise "unexpected nil")[2])
+      captures = (match || raise "unexpected nil")
+      captures[1].must_equal(captures[2])
 
       # Real bug found benchmarking geerlingguy.solr's own "Ensure core
       # configuration directories exist." task (become_user: solr,
@@ -2594,29 +2339,22 @@ describe "krikri-playbook CLI (--check mode)" do
       # /var/tmp/.krikri-playbook path this used to assert only existed as
       # a stale leftover from a pre-hardening engine on dev machines, so
       # this passed locally and failed on any fresh CI container.
-      current_user = (match || raise "unexpected nil")[1]
+      current_user = captures[1]
       staged_command_plugin = File.join(Krikri::PluginManager.remote_plugin_dir(current_user), "command")
       File.exists?(staged_command_plugin).must_equal(true)
       (File.info(staged_command_plugin).permissions.value & 0o777).must_equal(0o755)
     end
   end
 
-  it "keeps register:/set_fact:/include_vars: visible across tasks, and role_defaults from leaking past their own role, through build_vars_context's per-host caching (SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #1)" do
-    # build_vars_context now caches its per-host-invariant inputs (baseA:
+  it "keeps register:/set_fact:/include_vars: visible across tasks, and role_defaults from leaking past their own role, through build_vars_context's per-host caching" do
+    # build_vars_context caches its per-host-invariant inputs (baseA:
     # play_vars/host.vars/registered_vars; baseB: included_vars/facts/
-    # host-magic) behind a shared generation counter instead of
-    # rebuilding them from scratch on every task - real risk here is
-    # exactly this project's most-repeated bug class (stale/wrong
-    # variable visibility), so this exercises every real invalidation
-    # path in one sequence on one host: register: visible on the very
-    # next task (baseA), set_fact: visible on the very next task (baseB,
-    # via @facts), include_vars: visible on the very next task (baseB,
-    # via @included_vars), a role's own role_defaults visible during
-    # that role but gone again immediately afterward (role_defaults is
-    # per-TASK, deliberately NOT part of either cached base), and all 3
-    # of the earlier register/fact/include_vars values still correct
-    # after the role ran (proving the role's own cache generation bumps
-    # - if any - didn't leave a stale base_context_a/b for THIS host).
+    # host-magic) behind a shared generation counter. This exercises
+    # every invalidation path on one host: register:/set_fact:/
+    # include_vars: visible on the very next task, a role's
+    # role_defaults visible during that role but gone immediately
+    # afterward (per-TASK, not part of either cached base), and all
+    # earlier values still correct after the role ran.
     status, output = run_playbook(
       "test-vars-context-cache-quick.yml",
       [] of String,
@@ -2711,14 +2449,11 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "reflects a register:/set_fact:/meta: clear_facts done by one host in another host's hostvars[...] on the very next task" do
-    # Regression for SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #16:
-    # build_hostvars/build_groups got memoized per-TaskExecutor (a
-    # generation counter bumped on every @facts/@registered_vars
-    # mutation) since the unmemoized version was quadratic in host count.
-    # This is the invalidation contract's own regression spec, not just a
-    # feature test - a naive "cache once, never invalidate" version would
-    # pass every OTHER hostvars spec (single-shot reads) but silently
-    # serve a stale hostvars['h1'] snapshot here, missing h1's own
+    # build_hostvars/build_groups are memoized per-TaskExecutor behind
+    # a generation counter bumped on every @facts/@registered_vars
+    # mutation. A naive "cache once, never invalidate" version would
+    # pass every other hostvars spec (single-shot reads) but serve a
+    # stale hostvars['h1'] snapshot here, missing h1's own
     # register:/set_fact:/clear_facts from earlier in the SAME play.
     status, output = run_playbook(
       "test-hostvars-cache-invalidation-quick.yml",
@@ -2745,7 +2480,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(
       "test-groups-quick.yml",
       [] of String,
-      inventory: File.join(__DIR__, "..", "fixtures", "inventory-multi-local.ini")
+      inventory: MULTI_LOCAL_INVENTORY
     )
 
     status.success?.must_equal(true)
@@ -2912,7 +2647,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_missing_changed.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -2943,7 +2678,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_missing_unchanged.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -2973,7 +2708,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_missing_skipped.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -3011,7 +2746,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_looped_templated.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -3045,7 +2780,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_looped_when_skipped.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -3078,7 +2813,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_looped_missing.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -3118,7 +2853,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_missing_include.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -3146,7 +2881,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_listen_topic.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -3173,7 +2908,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_templated_handler.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -3198,7 +2933,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status, output = run_playbook(
         spec_tmp_path("notify_role_qualified.yml"),
-        mode_args: [] of String,
+        [] of String,
         inventory: EXPLICIT_LOCALHOST_INVENTORY,
       )
 
@@ -3226,10 +2961,6 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 end
 
-# Found via a real-host geerlingguy.raspberry-pi round: once a host fails a
-# task and gets halted, ansible-playbook ends the play right there -
-# it does not keep printing "TASK [...]" banners for the tasks that follow,
-# since there is no host left to run them against.
 describe "a notified handler with an empty loop: source" do
   it "is counted as skipped, not ok, matching ansible-playbook" do
     # Real bug found benchmarking cloudalchemy.cortex's own "reload
@@ -3258,7 +2989,7 @@ describe "a notified handler with an empty loop: source" do
 
     status, output = run_playbook(
       spec_tmp_path("empty_loop_handler_skipped.yml"),
-      mode_args: [] of String,
+      [] of String,
       inventory: EXPLICIT_LOCALHOST_INVENTORY,
     )
 
@@ -3300,7 +3031,7 @@ describe "a task combining a module with a pre-2.0 legacy directive" do
 
     status, output = run_playbook(
       spec_tmp_path("conflicting_action_statements.yml"),
-      mode_args: [] of String,
+      [] of String,
       inventory: EXPLICIT_LOCALHOST_INVENTORY,
     )
 
@@ -3344,7 +3075,7 @@ describe "a loop_control: loop_var: name in a registered result's own results li
 
     status, output = run_playbook(
       spec_tmp_path("loop_var_in_registered_results.yml"),
-      mode_args: [] of String,
+      [] of String,
       inventory: EXPLICIT_LOCALHOST_INVENTORY,
     )
 
@@ -3353,6 +3084,9 @@ describe "a loop_control: loop_var: name in a registered result's own results li
   end
 end
 
+# Once a host fails a task and is halted, ansible-playbook ends the play
+# there: it does not keep printing "TASK [...]" banners for later tasks,
+# since no host is left to run them against.
 describe "a halted host after a task failure" do
   it "stops printing TASK banners for tasks after the failure, matching ansible-playbook" do
     write_notify_playbook("halted_host_no_more_banners.yml", <<-YAML)
@@ -3370,7 +3104,7 @@ describe "a halted host after a task failure" do
 
     status, output = run_playbook(
       spec_tmp_path("halted_host_no_more_banners.yml"),
-      mode_args: [] of String,
+      [] of String,
       inventory: EXPLICIT_LOCALHOST_INVENTORY,
     )
 
