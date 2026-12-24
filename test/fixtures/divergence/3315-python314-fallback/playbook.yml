@@ -1,0 +1,15 @@
+---
+# The play var replaces ansible's baked INTERPRETER_PYTHON_FALLBACK list
+# for interpreter discovery (config type list, resolved through task
+# vars), so discovery probes only these two absent paths, warns "No
+# python interpreters found ... (tried ['/krikri/no/python3.14',
+# '/krikri/no/python3'])" and falls back to /usr/bin/python3 for the
+# gather itself.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    ansible_interpreter_python_fallback:
+      - /krikri/no/python3.14
+      - /krikri/no/python3
+  tasks: []

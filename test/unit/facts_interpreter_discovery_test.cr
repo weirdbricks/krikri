@@ -41,6 +41,35 @@ describe "Krikri::FactsGatherer interpreter discovery (facts_interpreter_discove
       # controller python3, so treat that as an environment failure.
       found.must_equal(true)
     end
+
+    it "probes a configured fallback list and warns with its enumeration" do
+      fallback = ["/krikri/no/python3.14", "/krikri/no/python3"]
+      interpreter, found = Krikri::FactsGatherer.discover_python_interpreter(fallback)
+      interpreter.must_equal("/usr/bin/python3")
+      found.must_equal(false)
+      msgs, displays = Krikri::FactsGatherer.discovery_warning_messages("h", interpreter, found, false, fallback)
+      msgs.must_equal(["No python interpreters found for host 'h' (tried ['/krikri/no/python3.14', '/krikri/no/python3'])."])
+      displays.must_equal(msgs)
+    end
+  end
+
+  describe ".interpreter_fallback_from_vars" do
+    it "takes a JSON array of strings as-is" do
+      vars = JSON.parse(%({"ansible_interpreter_python_fallback": ["/a/py3.14", "/b/python3"]})).as_h
+      Krikri::FactsGatherer.interpreter_fallback_from_vars(vars).must_equal(["/a/py3.14", "/b/python3"])
+    end
+
+    it "comma-splits a string var, stripping whitespace (config's list type)" do
+      vars = JSON.parse(%({"ansible_interpreter_python_fallback": " /a/py3.14, /b/python3 "})).as_h
+      Krikri::FactsGatherer.interpreter_fallback_from_vars(vars).must_equal(["/a/py3.14", "/b/python3"])
+    end
+
+    it "leaves the baked list in place for other shapes" do
+      Krikri::FactsGatherer.interpreter_fallback_from_vars(nil).must_be_nil
+      Krikri::FactsGatherer.interpreter_fallback_from_vars(Hash(String, JSON::Any).new).must_be_nil
+      Krikri::FactsGatherer.interpreter_fallback_from_vars(JSON.parse(%({"ansible_interpreter_python_fallback": 42})).as_h).must_be_nil
+      Krikri::FactsGatherer.interpreter_fallback_from_vars(JSON.parse(%({"ansible_interpreter_python_fallback": ["/a", 2]})).as_h).must_be_nil
+    end
   end
 
   describe "discovered_interpreter_python stamp" do

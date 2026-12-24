@@ -1,4 +1,5 @@
 require "json"
+require "./interpreter_fallback"
 
 module Krikri
   # Ansible's missing_required_lib(<library>) message, verbatim, for a target that cannot import <library>.
@@ -29,18 +30,6 @@ module Krikri
     "If the required library is installed, but Ansible is using the wrong Python interpreter, " \
     "please consult the documentation on ansible_python_interpreter"
   end
-
-  # Ansible's INTERPRETER_PYTHON_FALLBACK default (ansible-core 2.19.11's
-  # config/base.yml), in its own order. Ansible's discovery runs
-  # `command -v <name>` over this list on the target and hands the module
-  # the FIRST hit, so the sys.executable basic.py reports is that
-  # interpreter's - `python3.13` before `/usr/bin/python3`, which on a
-  # Debian box resolves to /usr/bin/python3.13 rather than the
-  # /usr/bin/python3 symlink a bare `python3` probe would find.
-  INTERPRETER_FALLBACK = [
-    "python3.13", "python3.12", "python3.11", "python3.10",
-    "python3.9", "python3.8", "/usr/bin/python3", "python3",
-  ]
 
   # The target's Python interpreter, the way Ansible's interpreter
   # discovery picks it: the first INTERPRETER_FALLBACK entry `command -v`

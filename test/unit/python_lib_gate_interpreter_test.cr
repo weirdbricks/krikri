@@ -4,7 +4,7 @@ require "file_utils"
 # plugin_helpers/python_lib_gate.cr picks the interpreter Ansible's
 # missing_required_lib() names, and it has to match Ansible's interpreter
 # DISCOVERY: Ansible runs `command -v` over INTERPRETER_PYTHON_FALLBACK
-# (python3.13 ... python3.8, /usr/bin/python3, python3) and hands the
+# (python3.14 ... python3.9, /usr/bin/python3, python3) and hands the
 # module the first hit, so the sys.executable basic.py prints is that
 # interpreter's. This gate probed a bare `python3` instead, which on a
 # Debian box resolves to the /usr/bin/python3 SYMLINK and reported
@@ -42,8 +42,8 @@ describe "python library gate interpreter discovery" do
 
   it "falls back to the interpreters Ansible's INTERPRETER_PYTHON_FALLBACK would try" do
     Krikri::INTERPRETER_FALLBACK.must_equal([
-      "python3.13", "python3.12", "python3.11", "python3.10",
-      "python3.9", "python3.8", "/usr/bin/python3", "python3",
+      "python3.14", "python3.13", "python3.12", "python3.11", "python3.10",
+      "python3.9", "/usr/bin/python3", "python3",
     ])
   end
 

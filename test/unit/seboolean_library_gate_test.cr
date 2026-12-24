@@ -105,7 +105,7 @@ describe "seboolean plugin python library gate" do
       File.write(path, body)
       File.chmod(path, 0o755)
     end
-    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+    %w[python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
       File.symlink("python3", File.join(bin_dir, alias_name))
     end
     yield bin_dir
@@ -171,7 +171,7 @@ describe "seboolean plugin persistent policy check" do
       exit 42
       SH
     File.chmod(python3, 0o755)
-    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+    %w[python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
       File.symlink("python3", File.join(fake_bin, alias_name))
     end
 
@@ -207,7 +207,7 @@ describe "seboolean plugin persistent policy check" do
       File.write(path, body)
       File.chmod(path, 0o755)
     end
-    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+    %w[python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
       File.symlink("python3", File.join(fake_bin, alias_name))
     end
 
@@ -249,7 +249,7 @@ describe "seboolean plugin issue 2536 parity" do
       exit 42
       SH
     File.chmod(python3, 0o755)
-    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+    %w[python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
       File.symlink("python3", File.join(dir, alias_name))
     end
     getenforce = File.join(dir, "getenforce")
