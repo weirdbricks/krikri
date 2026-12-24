@@ -1136,8 +1136,9 @@ module Krikri
       end
       return nil if configured && !configured.empty? && !configured.starts_with?("auto")
       silent = configured.try(&.ends_with?("auto_silent")) == true
-      interpreter, found_any = FactsGatherer.discover_python_interpreter
-      warnings, display_warnings = FactsGatherer.discovery_warning_messages(host.name, interpreter, found_any, silent)
+      fallback = FactsGatherer.interpreter_fallback_from_vars(vars_context)
+      interpreter, found_any = FactsGatherer.discover_python_interpreter(fallback)
+      warnings, display_warnings = FactsGatherer.discovery_warning_messages(host.name, interpreter, found_any, silent, fallback)
       @interpreter_discovery_done << key if stamp_fact && persist
       record_discovery_in_loop_task_vars(task, interpreter) if stamp_fact
       {interpreter, warnings, display_warnings}

@@ -32,7 +32,7 @@ describe "seboolean plugin persistent unknown boolean (issue 1301)" do
       exit 42
       SH
     write_shim(dir, "python3", body)
-    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+    %w[python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
       File.symlink("python3", File.join(dir, alias_name))
     end
     write_shim(dir, "getenforce", %(echo Enforcing))

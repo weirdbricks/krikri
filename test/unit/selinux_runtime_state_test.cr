@@ -37,7 +37,7 @@ private def selinux_bindings_importable? : Bool
   # Same first-hit order as the plugin's own interpreter discovery
   # (python_lib_gate's INTERPRETER_FALLBACK), trimmed to the entries
   # that differ on common dev machines.
-  ["python3.13", "python3", "/usr/bin/python3"].each do |name|
+  ["python3.14", "python3.13", "python3", "/usr/bin/python3"].each do |name|
     next unless resolved = Process.find_executable(name)
     status = Process.run(resolved, {"-c", "import selinux"},
       output: Process::Redirect::Close, error: Process::Redirect::Close)

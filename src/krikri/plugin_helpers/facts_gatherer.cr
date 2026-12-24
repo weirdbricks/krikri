@@ -4,6 +4,7 @@ require "../in_process_module_dispatch"
 require "../param_sentinels"
 require "../version"
 require "./distribution_facts"
+require "./interpreter_fallback"
 require "./pkg_mgr_fact"
 require "./service_mgr_fact"
 require "./getfqdn"
@@ -219,7 +220,7 @@ module Krikri
                    end
       message = "Unsupported parameters for (#{print_name}) module: #{unsupported.join(", ")}. " \
                 "Supported parameters include: #{SETUP_OPTIONS.join(", ")}."
-      module_failure_result(message, invoked_as, async: async, jid: jid, discovered: discovered,
+      module_failure_result(message, async: async, jid: jid, discovered: discovered,
         warnings: warnings, discovery_warnings: discovery_warnings, wrapper_key: wrapper_key)
     end
 
@@ -243,7 +244,6 @@ module Krikri
     # changed/failed/msg, and none of the async or action-level keys.
     private def module_failure_result(
       message : String,
-      invoked_as : String,
       async : Bool,
       jid : String?,
       discovered : String?,
@@ -404,15 +404,6 @@ module Krikri
       ""
     end
 
-    # Ansible's INTERPRETER_PYTHON_FALLBACK default
-    # (ansible/config/base.yml) - the ordered candidate list its
-    # interpreter discovery probes. Discovery is deliberately dumb: one
-    # `command -v` per candidate through the connection's /bin/sh, and
-    # the first absolute path in the output wins, /usr/bin/python3 when
-    # nothing does - so a Ubuntu 22.04 target discovers the VERSIONED
-    # /usr/bin/python3.10, not whatever its `python3` resolves to.
-    INTERPRETER_PYTHON_FALLBACK = ["python3.13", "python3.12", "python3.11", "python3.10", "python3.9", "python3.8", "/usr/bin/python3", "python3"]
-
     # Runs ansible's discovery bootstrap on THIS machine (the plugin
     # executes on the target for a remote gather, so "this machine" is
     # the target there, exactly like real's `_low_level_execute_command`
@@ -421,18 +412,20 @@ module Krikri
     # interpreters found" (warning, early return, no second warning)
     # from "unexpected bootstrap output" (which real treats as the
     # fallback with the ordinary discovered-interpreter warning).
-    def discover_python_interpreter : {String, Bool}
-      bootstrap = "echo FOUND; #{INTERPRETER_PYTHON_FALLBACK.map { |python| "command -v '#{python}'" }.join("; ")}; echo ENDFOUND"
+    def discover_python_interpreter(fallback : Array(String)? = nil) : {String, Bool}
+      fallback ||= Krikri::INTERPRETER_FALLBACK
+      bootstrap = "echo FOUND; #{fallback.map { |python| "command -v '#{python}'" }.join("; ")}; echo ENDFOUND"
       parse_discovery_output(capture_merged("/bin/sh", ["-c", bootstrap]))
     end
 
     # The {result-warnings, display-warnings} pair for one discovery run:
     # the result copy is the bare message, the display copy carries the
     # doclink help text, and an `auto_silent` run warns in neither shape.
-    def discovery_warning_messages(host_name : String, interpreter : String, found_any : Bool, silent : Bool) : {Array(String), Array(String)}
+    def discovery_warning_messages(host_name : String, interpreter : String, found_any : Bool, silent : Bool,
+                                   fallback : Array(String)? = nil) : {Array(String), Array(String)}
       return {[] of String, [] of String} if silent
       unless found_any
-        message = "No python interpreters found for host '#{host_name}' (tried #{interpreter_fallback_repr})."
+        message = "No python interpreters found for host '#{host_name}' (tried #{interpreter_fallback_repr(fallback)})."
         return {[message], [message]}
       end
       message = "Host '#{host_name}' is using the discovered Python interpreter at '#{interpreter}', but future installation of another Python interpreter could cause a different interpreter to be discovered."
@@ -453,10 +446,31 @@ module Krikri
       {"/usr/bin/python3", true}
     end
 
-    # Python repr() of the fallback list, for ansible's "No python
-    # interpreters found for host 'x' (tried [...])." warning text.
-    def interpreter_fallback_repr : String
-      "[" + INTERPRETER_PYTHON_FALLBACK.map { |python| "'#{python}'" }.join(", ") + "]"
+    # Python repr() of a fallback list, for ansible's "No python
+    # interpreters found for host 'x' (tried [...])." warning text -
+    # the list real warns with is the one discovery PROBED, the
+    # configured one when ansible_interpreter_python_fallback
+    # resolved, the baked default otherwise.
+    def interpreter_fallback_repr(fallback : Array(String)? = nil) : String
+      "[" + (fallback || Krikri::INTERPRETER_FALLBACK).map { |python| "'#{python}'" }.join(", ") + "]"
+    end
+
+    # Real resolves INTERPRETER_PYTHON_FALLBACK through config with the
+    # task vars as its variable layer (interpreter_discovery.py), so the
+    # `ansible_interpreter_python_fallback` var replaces the baked list
+    # for both the probe and the warning's "tried [...]" enumeration.
+    # The var is used raw - real's call passes no templar, so a
+    # template-valued var is probed literally. Config's list type: a
+    # JSON array is taken as-is, a string is comma-split with whitespace
+    # stripped; any other shape leaves the baked list in place.
+    def interpreter_fallback_from_vars(vars : Hash(String, JSON::Any)?) : Array(String)?
+      raw = vars.try(&.["ansible_interpreter_python_fallback"]?) || return nil
+      if list = raw.as_a?
+        entries = list.map(&.as_s?)
+        entries.all? { |entry| entry } ? entries.map(&.not_nil!) : nil
+      elsif string = raw.as_s?
+        string.split(',').map(&.strip)
+      end
     end
 
     # Direct read(2) for /proc and /sys files - no fork for a plain
@@ -522,8 +536,8 @@ module Krikri
     end
 
     # The element union of the fact hash, aliased so the timed-family
-    # scratch hash (gather_family_timed) can be the same shape without
-    # repeating the nine-member union inline.
+    # scratch hash (a FactJob's private scratch) can be the same shape
+    # without repeating the nine-member union inline.
     alias FactValue = String | Int64 | Bool | Hash(String, String) | Array(String) | Array(Hash(String, String)) | Hash(String, JSON::Any) | Hash(String, Int64 | String) | Array(Hash(String, Int64 | String))
     alias FactSet = Hash(String, FactValue)
 
@@ -739,7 +753,6 @@ module Krikri
         end
       end
 
-      additional += all_families if additional.empty?
       additional -= (exclude - explicit)
       additional
     end
@@ -757,9 +770,6 @@ module Krikri
     # Subsetting exists to skip the EXPENSIVE families: `!hardware` avoids
     # reading every block device, `!mounts` avoids statting every mount.
     def gather_facts(subset : Array(String) = [] of String, gather_timeout : Int64? = nil, fact_path : String? = DEFAULT_FACT_PATH, python_interpreter : String? = nil, ssh_session : SshSession? = nil) : FactSet
-      # No tokens at all means Ansible's argument-spec default
-      # gather_subset=["all"], not a bare "min" resolution.
-      subset = ["all"] if subset.empty?
       families = resolve_enabled_families(subset)
 
       facts = FactSet.new
@@ -1069,6 +1079,11 @@ module Krikri
     end
 
     # Gather OS facts
+    # The canary directories Ansible's service_mgr and systemd
+    # collectors treat as "systemd is running here" (sd_booted's
+    # /run/systemd/system plus the two chrooted variants).
+    SYSTEMD_CANARY_DIRS = ["/run/systemd/system/", "/dev/.run/systemd/", "/dev/.systemd/"]
+
     def gather_os_facts(facts)
       _, kernel_release, kernel_version, machine = uname_values
 
@@ -1268,7 +1283,7 @@ module Krikri
       if service_mgr.empty?
         systemctl = find_fact_binary("systemctl")
         if systemctl
-          {"/run/systemd/system/", "/dev/.run/systemd/", "/dev/.systemd/"}.each do |canary|
+          SYSTEMD_CANARY_DIRS.each do |canary|
             if File.exists?(canary)
               service_mgr = "systemd"
               break
@@ -1441,10 +1456,6 @@ module Krikri
       ]).present?
     end
 
-    # Detect whether we're running inside a container/VM, following the same
-    # heuristics Ansible's fact gathering uses. Returns the virtualization
-    # type name (e.g. "docker", "lxc", "kvm", "xen"), or "None" (the exact
-    # string Ansible uses) when running on bare metal / a plain host.
     # ansible_pkg_mgr / ansible_facts.pkg_mgr - which package manager
     # Ansible's own pkg_mgr.py fact module reports. The collector logic
     # lives once in PluginHelpers::PkgMgrFact, shared with the package:
@@ -1865,33 +1876,26 @@ module Krikri
       # container.
       return unless find_fact_binary("ip")
 
-      # `ip -4 route get 8.8.8.8` prints one line shaped like
+      # `ip -4 route get <DEFAULT_IPV4_PROBE>` prints one line shaped like
       # "8.8.8.8 via 192.168.1.1 dev eth0 src 192.168.1.50 uid 0" - $3 is the
       # gateway (only present when the route actually has a "via" hop), $7
       # the source address (this host's own IP on the default route), $5 the
       # outbound interface name. Ansible's `ansible_default_ipv4` fact
-      # includes all three (plus more fields this doesn't bother gathering) -
-      # `interface` specifically is what konstruktoid-hardening's
-      # sysctl.ipv6.conf.j2 template reads (`ansible_facts.default_ipv4.
-      # interface`) to scope an IPv6 sysctl key to the default route's own
-      # interface. Omitting it left that lookup undefined, which the
-      # `regex_replace` filter downstream can't operate on - failing the
-      # whole template render. `gateway` was missing entirely (not just
-      # incomplete) until found benchmarking buluma.checkmk_agent's own
-      # `when: ansible_facts['default_ipv4'].gateway is defined` -
-      # Ansible's `is defined` check was true (every routable host has a
-      # default gateway), crystal's was always false since the key never
-      # existed, so the gated debug task was silently skipped instead of
-      # run. The destination is 8.8.8.8 because that is the exact command
-      # Ansible's own get_default_interfaces runs (LinuxNetwork in
-      # module_utils/facts/network/linux.py) - the gateway fact must come
-      # from the same kernel route lookup real runs, since the kernel's
-      # choice can depend on the DESTINATION (e.g. an ECMP multi-nexthop
-      # default route hashes the destination to pick the nexthop):
+      # includes all three (plus more fields this doesn't bother gathering):
+      # a missing `interface` left konstruktoid-hardening's sysctl.ipv6.conf.j2
+      # template's `regex_replace` on an undefined value failing the whole
+      # render, and a missing `gateway` silently skipped
+      # buluma.checkmk_agent's `when: ansible_facts['default_ipv4'].gateway
+      # is defined` gate. The destination is DEFAULT_IPV4_PROBE because
+      # that is the exact command Ansible's own get_default_interfaces
+      # runs (LinuxNetwork in module_utils/facts/network/linux.py) - the
+      # kernel's route choice can depend on the DESTINATION (e.g. an ECMP
+      # multi-nexthop default route hashes the destination to pick the
+      # nexthop):
       # buluma.multi round 29883644 saw ansible print 216.98.9.1 where
       # krikri printed 45.58.46.1 from `route get 1`, identically in the
       # cold and warm phases.
-      default_route = capture("ip", ["-4", "route", "get", "8.8.8.8"]).split("\n").first?.to_s.strip
+      default_route = capture("ip", ["-4", "route", "get", DEFAULT_IPV4_PROBE]).split("\n").first?.to_s.strip
       route_fields = default_route.split(/\s+/)
       ipv4 = route_fields[6]?.to_s
       interface = route_fields[4]?.to_s
@@ -1950,7 +1954,7 @@ module Krikri
           if inet_line && (inet_match = inet_line.match(/inet\s+(\d+\.\d+\.\d+\.\d+)\/(\d+)/))
             prefix = inet_match[2].to_i
             octets = inet_match[1].split('.').map(&.to_u8)
-            mask_octets = prefix == 0 ? [0, 0, 0, 0] : (0...4).map { |i| prefix >= (i + 1) * 8 ? 255_u8 : (prefix > i * 8 ? (256 - (1 << (8 * (i + 1) - prefix))).to_u8 : 0_u8) }
+            mask_octets = ipv4_mask_octets(prefix)
             default_ipv4["netmask"] = mask_octets.join('.')
             default_ipv4["network"] = octets.zip(mask_octets).map { |octet, mask| octet & mask }.join('.')
             # Ansible keeps prefix as the STRING from the inet line's
@@ -2127,7 +2131,7 @@ module Krikri
       end
       if (raw_flags = read_trimmed("/sys/class/net/#{iface}/flags")) &&
          (flags = raw_flags.lchop("0x").to_i64?(16))
-        iface_facts["promisc"] = JSON::Any.new((flags & 0x0100_i64) > 0)
+        iface_facts["promisc"] = JSON::Any.new((flags & IFF_PROMISC) > 0)
       end
       if speed = read_trimmed("/sys/class/net/#{iface}/speed").try(&.to_i64?)
         iface_facts["speed"] = JSON::Any.new(speed)
@@ -2215,6 +2219,16 @@ module Krikri
     # Network is unreachable` on stderr with no stdout, which LinuxNetwork
     # drops before parsing (its `if not out: continue`).
     DEFAULT_IPV6_PROBE = "2404:6800:400a:800::1012"
+
+    # net_device_flags.h's IFF_PROMISC bit, which /sys/class/net/<iface>/
+    # flags exposes hex-encoded; ansible_<iface>.promisc tests it.
+    IFF_PROMISC = 0x0100_i64
+
+    # The IPv4 half of the same pair - the destination `ip -4 route get`
+    # resolves for ansible_default_ipv4. Any public address routes the
+    # default; this one mirrors the IPv6 probe's choice of a stable
+    # anycast-looking destination.
+    DEFAULT_IPV4_PROBE = "8.8.8.8"
 
     # ansible_default_ipv6 built from that probe's output plus the host's
     # inet6 lines: the route fills gateway/interface/address as the words
@@ -3540,22 +3554,12 @@ module Krikri
     # Ansible also reports (as sets, serialized as lists) were missing
     # entirely.
     #
-    # virtualization_role ("guest"/"host"/"NA") - entirely missing
-    # before this, found benchmarking Ansible-Security-Compliance's
-    # rhel7-role-hipaa (round823): its own audit-rule tasks gate on
-    # `ansible_virtualization_role != "guest" or ansible_virtualization_
-    # type != "docker"` (skip certain host-only audit rules on a
-    # container/VM guest) - Ansible resolves this fine on a real
-    # cloud VM (role: "guest"), this engine raised "Error while
-    # evaluating conditional: 'ansible_virtualization_role' is
-    # undefined" and crashed the whole run outright instead of just
-    # this one task's when:. This engine's own #detect_virtualization
-    # never distinguishes hypervisor-host detection from guest
-    # detection (Ansible's own host-side checks - a populated
-    # /etc/xen/, a running libvirtd, etc - are rare in practice and not
-    # implemented here), so "host" is never reported; every detected
-    # type maps to "guest", matching the overwhelming common case (a
-    # real role's target is virtualized, not the hypervisor itself).
+    # virtualization_role ("guest"/"host"/"NA") rides the same signal
+    # walk: host-side checks (a loaded kvm module, /dev/kvm, /proc/xen
+    # with control_d) claim "host" exactly like real's linux.py, so
+    # a bare-metal host with kvm loaded reports kvm/host rather than
+    # the guest-everywhere mapping the old probe answered
+    # (round823, Ansible-Security-Compliance/rhel7-role-hipaa).
     def gather_virtualization_facts(facts)
       virtual = detect_virtualization_facts
       facts["ansible_virtualization_type"] = virtual.type
@@ -3647,7 +3651,7 @@ module Krikri
     # both do (live-verified vs 2.21.6, issue #2379).
     def gather_systemd_facts(facts)
       return unless find_fact_binary("systemctl")
-      return unless {"/run/systemd/system/", "/dev/.run/systemd/", "/dev/.systemd/"}.any? { |canary| File.exists?(canary) }
+      return unless SYSTEMD_CANARY_DIRS.any? { |canary| File.exists?(canary) }
 
       version_output = capture("systemctl", ["--version"])
       return if version_output.empty?
@@ -4057,14 +4061,15 @@ module Krikri
       # here that can carry that list (see its own comment).
       discovery_warning_msgs = [] of String
       if python_bin.nil?
-        python_bin, found_any = discover_python_interpreter
+        fallback = interpreter_fallback_from_vars(config.try(&.["vars"]?).try(&.as_h?))
+        python_bin, found_any = discover_python_interpreter(fallback)
         discovered_interpreter = python_bin
         if !found_any
-          messages, displays = discovery_warning_messages(host_name, python_bin, false, false)
+          messages, displays = discovery_warning_messages(host_name, python_bin, false, false, fallback)
           discovery_warning_msgs.concat(messages)
           discovery_warnings.concat(displays)
         elsif first_gather
-          messages, displays = discovery_warning_messages(host_name, python_bin, true, false)
+          messages, displays = discovery_warning_messages(host_name, python_bin, true, false, fallback)
           discovery_warning_msgs.concat(messages)
           discovery_warnings.concat(displays)
         end
@@ -4196,7 +4201,7 @@ module Krikri
         facts = gather_facts(requested_subset, gather_timeout, fact_path, python_interpreter: python_bin,
           ssh_session: ssh_session(params, python_bin))
       rescue ex : BadSubsetError
-        return module_failure_result(ex.message || "", invoked_as, async: async, jid: async_jid,
+        return module_failure_result(ex.message || "", async: async, jid: async_jid,
           discovered: stamp_discovery ? discovered_interpreter : nil,
           warnings: discovery_warning_msgs, discovery_warnings: discovery_warnings,
           wrapper_key: wrapper_key)
