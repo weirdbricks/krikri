@@ -3,8 +3,8 @@ require "file_utils"
 require "http/server"
 require "../../src/krikri/python_module_runner"
 # Single-file mode needs the runner's own dependencies spelled out
-# (PythonFilterRunner, commit 1803a3e9; Krikri.non_string_scalar in
-# param_sentinels.cr); the full-suite entrypoint has them all.
+# (PythonFilterRunner; Krikri.non_string_scalar in param_sentinels.cr);
+# the full-suite entrypoint has them all.
 require "../../src/krikri/python_filter_runner"
 require "../../src/krikri/param_sentinels"
 
@@ -1027,7 +1027,6 @@ describe Krikri::PythonModuleRunner do
     FileUtils.rm_r(work_dir)
     status.success?.must_equal(true)
     parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
-    parsed.wont_be_nil
     parsed["changed"].as_bool.must_equal(true)
     parsed["merged"].as_h["a"].as_i.must_equal(1)
     parsed["create"].as_bool.must_equal(false)
@@ -1106,7 +1105,6 @@ describe Krikri::PythonModuleRunner do
     FileUtils.rm_r(work_dir)
     status.success?.must_equal(false)
     parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
-    parsed.wont_be_nil
     parsed["failed"].as_bool.must_equal(true)
     parsed["msg"].as_s.must_include("missing required arguments")
   end
@@ -1288,7 +1286,6 @@ describe Krikri::PythonModuleRunner do
     status.success?.must_equal(true)
     err.to_s.wont_include("AttributeError")
     parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
-    parsed.wont_be_nil
     parsed.as_h.has_key?("failed").must_equal(false)
     parsed["logged"].as_bool.must_equal(true)
   end
@@ -1309,7 +1306,6 @@ describe Krikri::PythonModuleRunner do
                             "module = AnsibleModule(argument_spec={'user': {'type': 'str', 'default': 'root'}})\n" \
                             "bin = module.get_bin_path('python3', opt_dirs=['/nowhere'])\n" \
                             "found = bool(bin)\n" \
-                            "opt = module.get_bin_path('definitely-missing-bin-xyz', opt_dirs=['/nowhere']) if False else None\n" \
                             "try:\n" \
                             "    module.get_bin_path('definitely-missing-bin-xyz', opt_dirs=['/nowhere'])\n" \
                             "    raised = False\n" \
@@ -1325,7 +1321,6 @@ describe Krikri::PythonModuleRunner do
     status.success?.must_equal(true)
     err.to_s.wont_include("AttributeError")
     parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
-    parsed.wont_be_nil
     parsed["found"].as_bool.must_equal(true)
     parsed["missing_raises_valueerror"].as_bool.must_equal(true)
   end
@@ -1355,7 +1350,6 @@ describe Krikri::PythonModuleRunner do
     FileUtils.rm_r(work_dir)
     status.success?.must_equal(false)
     parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
-    parsed.wont_be_nil
     parsed["failed"].as_bool.must_equal(true)
     parsed["msg"].as_s.must_equal("Error executing command.")
     parsed["rc"].as_i.must_equal(2)
@@ -1398,7 +1392,6 @@ describe Krikri::PythonModuleRunner do
     status.success?.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
     parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
-    parsed.wont_be_nil
     parsed["native"].as_s.must_include("boom")
     parsed["roundtrip"].as_s.must_equal("café")
   end
@@ -1564,7 +1557,6 @@ describe Krikri::PythonModuleRunner do
     status.success?.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
     parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
-    parsed.wont_be_nil
     parsed["native"].as_s.must_include("boom")
     parsed["roundtrip"].as_s.must_equal("café")
   end
@@ -1832,7 +1824,6 @@ describe Krikri::PythonModuleRunner do
     parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["recorded"].as_a.map { |v| v.as_s }.must_equal(["hello"])
     parsed["warnings"].as_a.map { |v| v.as_s }.must_equal(["hello"])
-    parsed["warnings"].as_a[0].as_s.must_equal("hello")
   end
 
   # ---- collection imports on the module's PYTHONPATH (issue #692) ----
