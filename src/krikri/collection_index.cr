@@ -613,19 +613,10 @@ module Krikri
       return {resolves: nil} if leaf.empty? || leaf.includes?('.')
       return {resolves: true} if builtin_module?(leaf) || builtin_action_plugin?(leaf)
 
-      if target = baked_redirects("modules")[leaf]?
-        return {resolves: false} if redirect_target_collection_unknown?(target)
-        result = chain_resolves?(target, Set(String).new)
-        return result unless result[:resolves].nil?
-      end
-
-      if target = baked_redirects("action")[leaf]?
-        return {resolves: false} if redirect_target_collection_unknown?(target)
-        action = action_chain_resolves?(target, Set(String).new)
-        return {resolves: action} unless action.nil?
-      end
-
-      {resolves: false}
+      # The redirect hops are the same tables a bare name takes; a leaf
+      # neither half covers is a definite miss.
+      decided, _uncertain = bare_redirect_resolution(leaf)
+      decided || {resolves: false}
     end
 
     # The bare-name branch: ansible-core module file, builtin-runtime
@@ -772,8 +763,8 @@ module Krikri
       Dir.glob(File.join(root, "*", "*", "plugins", "{modules,action}", "**", "#{leaf}.py")).present?
     end
 
-    # The redirect-chain resolution for an FQCN module name. The action and
-    # lookup chains have their own walkers.
+    # The redirect-chain resolution for an FQCN, walking the MODULE routing
+    # tables (the action and lookup chains have their own walkers).
     private def self.chain_resolves?(fqcn : String, seen : Set(String)) : Resolution # ameba:disable Metrics/CyclomaticComplexity
       return {resolves: nil} if seen.includes?(fqcn) || seen.size > MAX_REDIRECT_HOPS
       seen << fqcn
