@@ -975,6 +975,9 @@ module Krikri
     ) : Hash(Int32, JSON::Any)
       init
       key = {host, user, port, become_user, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable)}
+      # Set by the inner rescues below when they have already stamped
+      # this failure; the outer rescue must not count it again (#3448).
+      failure_stamped = false
       process = @@daemon_processes[key]? ||
                 spawn_daemon(host, user, port, remote_binary_path, identity_file, become_user, become_password, extra_args, key[4], ssh_executable, term, connection, shell_executable)
 
@@ -992,6 +995,7 @@ module Krikri
           run_io_with_timeout(timeout) { write_daemon_frame(process.input, request) }
         rescue ex
           @@daemon_failures[key] += 1
+          failure_stamped = true
           kill_daemon(host, user, port, become_user, key[4])
           raise ex
         end
@@ -1000,6 +1004,7 @@ module Krikri
           run_io_with_timeout(timeout) { read_daemon_frame(process.output) }
         rescue ex
           @@daemon_failures[key] += 1
+          failure_stamped = true
           kill_daemon(host, user, port, become_user, key[4])
           raise DaemonDispatchUnknownError.new("daemon batch request (#{steps.size} step(s)) was sent but its response was lost (#{ex.class.name}: #{ex.message})", ex,
             transport_lost: daemon_response_loss_is_transport?(ex))
@@ -1012,6 +1017,7 @@ module Krikri
         BigJson.parse(response)
       rescue ex
         @@daemon_failures[key] += 1
+        failure_stamped = true
         kill_daemon(host, user, port, become_user, key[4])
         raise DaemonDispatchUnknownError.new("daemon batch response was not valid JSON (#{ex.message})", ex)
       end
@@ -1030,8 +1036,9 @@ module Krikri
     rescue ex : DaemonEnvStaleError
       raise ex
     rescue ex
-      @@daemon_failures[{host, user, port, become_user, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable)}] += 1
-      kill_daemon(host, user, port, become_user, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable))
+      outer_key = {host, user, port, become_user, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable)}
+      @@daemon_failures[outer_key] += 1 unless failure_stamped
+      kill_daemon(host, user, port, become_user, outer_key[4])
       raise ex
     end
 
@@ -1508,19 +1515,22 @@ module Krikri
     end
 
     # Whether the `rsync` binary is available locally. Resolved once per
-    # process (a `which rsync` spawn per call was pure overhead - rsync
-    # availability doesn't change mid-run).
+    # process, since rsync availability does not change mid-run.
     @@rsync_available : Bool? = nil
 
     private def self.rsync_available? : Bool
       cached = @@rsync_available
       return cached unless cached.nil?
 
-      result = Process.run("which", ["rsync"],
-        output: Process::Redirect::Close,
-        error: Process::Redirect::Close
-      )
-      @@rsync_available = result.exit_code? == 0
+      # A PATH search, not a spawned `which`: a minimal PATH without
+      # `which` would raise File::NotFoundError here and crash the
+      # playbook instead of falling back to scp (issue #1643's shape).
+      @@rsync_available = !Process.find_executable("rsync").nil?
+    end
+
+    # Spec seam, mirroring sshpass_available_for_spec=.
+    def self.rsync_available_for_spec=(available : Bool?) : Nil
+      @@rsync_available = available
     end
 
     # Upload file using rsync (more efficient for incremental updates)
@@ -1758,7 +1768,7 @@ module Krikri
     @@host_key_checkings = Hash({String, String, Int32?}, Bool?).new
 
     def self.register_host_key_checking(host : String, user : String, port : Int32?, value : Bool?) : Nil
-      return unless value
+      return if value.nil?
       @@host_key_checkings[{host, user, port}] = value
     end
 

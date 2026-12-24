@@ -206,4 +206,33 @@ describe "host key checking resolution" do
       strict_value(argv).must_equal("StrictHostKeyChecking=no")
     end
   end
+
+  it "keeps a registered false var for connection-less later calls (issue #3448)" do
+    with_clean_host_key_state do
+      dir = PluginSpecHelper.tmp_path("host-key-registry-#{Random::Secure.hex(4)}")
+      FileUtils.mkdir_p(dir)
+      stub = File.join(dir, "ssh")
+      log = File.join(dir, "ssh.argv")
+      File.write(stub, "#!/bin/sh\nprintf '%s\\n' \"$@\" > #{log}\n")
+      File.chmod(stub, 0o755)
+
+      vars = {"ansible_host" => JSON::Any.new("192.0.2.1"), "ansible_host_key_checking" => JSON::Any.new(false)}
+      host = host_key_host(vars)
+      conn = Krikri::ConnectionSettings.resolve(host, vars)
+
+      # First call carries the resolved connection (registers false);
+      # the daemon spawner's connection-less exec must reuse it, so its
+      # argv still carries StrictHostKeyChecking=no rather than falling
+      # through to env/ini/default (which would be strict here).
+      Krikri::SSHManager.exec("192.0.2.1", "root", "true", 2222,
+        timeout: 5, fresh_connection: true, ssh_executable: stub, connection: conn)
+      File.read(log).includes?("StrictHostKeyChecking=no").must_equal(true)
+
+      File.delete(log)
+      Krikri::SSHManager.exec("192.0.2.1", "root", "true", 2222,
+        timeout: 5, fresh_connection: true, ssh_executable: stub)
+      File.read(log).includes?("StrictHostKeyChecking=no").must_equal(true,
+        "a connection-less call must reuse the registered false var, argv: #{File.read(log)}")
+    end
+  end
 end
