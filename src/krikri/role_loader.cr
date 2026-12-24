@@ -14,38 +14,20 @@ module Krikri
   #   tasks/main.yml, handlers/main.yml, defaults/main.yml, vars/main.yml,
   #   meta/main.yml, files/, templates/
   #
-  # Role search path mirrors Ansible's common case: <playbook_dir>/roles/<name>,
-  # then ./roles/<name> relative to the working directory. Ansible also
-  # searches ANSIBLE_ROLES_PATH and a few other locations; not implemented.
+  # Search order mirrors Ansible's _load_role_path: collection role dirs,
+  # then <playbook_dir>/roles/<name>, the configured roles_path
+  # (ANSIBLE_ROLES_PATH / ansible.cfg, else the Galaxy defaults - issue
+  # #1478), <playbook_dir>/<name> itself, and finally the name as a
+  # path relative to the working directory (see #resolve_role_dir).
   module RoleLoader
-    # Whether *name* resolves to a real role directory, from the same
-    # search path #resolve_role_dir already uses (collection role dirs,
-    # playbook_dir/roles/name, ./roles/name relative to CWD, and
-    # ANSIBLE_ROLES_PATH/Galaxy-default roles_paths) - exposed publicly
-    # (resolve_role_dir itself is private) so PlaybookParser can do the
-    # same existence check for a task-level `import_role:`, which
-    # Ansible resolves STATICALLY (before any task runs) exactly like a
-    # play-level `roles:` entry or a meta/main.yml dependency already
-    # does via #load_role's own RoleNotFoundError raise - previously
-    # only those two call sites checked existence at all; a task-level
-    # import_role: referencing a role never installed (buluma.revealmd's
-    # own `import_role: name: buluma.service`, round 180) instead ran 5
-    # of the role's OWN tasks first and only failed later at the runtime
-    # `_include_role` dispatch, instead of refusing the whole playbook
-    # up front the way Ansible does (rc=1, zero tasks run).
-    # Process-wide parsed-YAML memo for role files. include_role: re-reads
-    # and re-parses the SAME tasks/main.yml, handlers/main.yml, defaults/,
-    # vars/ and meta/main.yml on EVERY invocation - once per loop item,
-    # once per serial batch, once per repeated include - and YAML parsing
-    # dominates that cost by far. The cache stores the parsed YAML::Any
-    # tree; the per-invocation Task objects are still built FRESH by
-    # parse_tasks on every call (the executor mutates tasks per
-    # invocation - tags merge, role-context stamping, item binding - so
-    # sharing Task objects would be the cross-invocation mutation hazard
-    # the parallel-dispatch safety argument depends on NOT having).
-    # Role files are static for the lifetime of a run, so there is no
-    # invalidation; the cache is safe under cooperative scheduling (plain
-    # hash insert, no yield point).
+    # Process-wide parsed-YAML memo for role files: include_role: re-reads
+    # the same tasks/handlers/defaults/vars/meta files on every invocation
+    # (once per loop item, serial batch or repeated include) and YAML
+    # parsing dominates that cost. Only the parsed YAML::Any tree is cached;
+    # Task objects are still built fresh per invocation (the executor mutates
+    # them - tags merge, role-context stamping, item binding). Role files are
+    # static for the lifetime of a run, so there is no invalidation; the cache
+    # is safe under cooperative scheduling (plain hash insert, no yield point).
     @@parsed_yaml_cache = Hash(String, YAML::Any).new
 
     private def self.role_file_text(path : String) : String
@@ -120,6 +102,12 @@ module Krikri
       @@role_occurrence_seq.add(1)
     end
 
+    # Whether *name* resolves to a real role directory on the same search
+    # path #resolve_role_dir uses. Public so PlaybookParser can refuse a
+    # task-level `import_role:` naming an uninstalled role up front (rc=1,
+    # zero tasks run), the way Ansible resolves it statically - round 180:
+    # buluma.revealmd's `import_role: name: buluma.service`.
+    #
     # *collections*/*default_collection* are the loading play's collection
     # scope (see Play#collections/#default_collection): a bare name one of
     # them ships resolves inside that collection, exactly as it does for
@@ -153,7 +141,8 @@ module Krikri
     # surfacing at all when a false `when:` skips the branch (issue #598,
     # ovirt.infra). This pre-loads the role's entry tasks (and handlers,
     # which real loads with the role's data) purely to surface that
-    # refusal: only RemovedActionError propagates, every other parse
+    # refusal: only the named load-time refusals propagate (see the rescue
+    # list below), every other parse
     # failure keeps today's behaviour (the runtime load still owns it),
     # and the parsed tasks are discarded, so runtime behaviour is
     # unchanged. A role not found on disk pre-loads nothing - the runtime
@@ -358,8 +347,8 @@ module Krikri
 
     # Loads every entry in a play's `roles:` list (plus their meta/main.yml
     # dependencies, recursively), in order. Returns {tasks, handlers} to
-    # prepend to the play - Ansible runs role tasks before the play's own
-    # tasks: (pre_tasks:/post_tasks: aren't implemented).
+    # prepend to the play (Ansible runs role tasks before the play's own
+    # tasks:; pre_tasks:/post_tasks: are implemented by PlaybookParser).
     def self.load_roles(roles_yaml : Array(YAML::Any), play : Play, playbook_dir : String, source_map : YamlSourceMap? = nil, roles_prefix : String = "roles") : {Array(Task), Array(Task)}
       seen = Set(String).new
       tasks = [] of Task
@@ -389,8 +378,8 @@ module Krikri
     # allow_duplicates: true default - repeated include_role calls for the
     # same role name each load it again rather than being silently
     # deduplicated the way a role listed twice under roles: would be.
-    # allow_duplicates: false on the include itself isn't honored (dedup
-    # only happens within a single call's own meta dependency chain).
+    # The include's own allow_duplicates: is honored by the executor (see
+    # #role_dedup_tags); it only arms the per-host tally when written false.
     def self.load_single_role(name : String, invocation_vars : Hash(String, JSON::Any), invocation_tags : Array(String), play : Play, playbook_dir : String, tasks_from : String? = nil, parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, invocation_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, vars_from : String? = nil, defaults_from : String? = nil, handlers_from : String? = nil, public : Bool? = nil, allow_duplicates : Bool? = nil, dedup_via_play : Bool = false) : {Array(Task), Array(Task)}
       seen = Set(String).new
       tasks = [] of Task
@@ -657,7 +646,8 @@ module Krikri
     end
 
     # The vars a load's dedup identity is formed from - see load_role's
-    # `dedup_vars` comment.
+    # `dedup_vars` comment. Extracted to keep load_role within ameba's
+    # cyclomatic-complexity limit.
     private def self.dedup_identity_vars(dedup_vars : Hash(String, JSON::Any)?, invocation_vars : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
       dedup_vars || invocation_vars
     end
@@ -807,7 +797,7 @@ module Krikri
       # decision (issue #320) - the seen-set bookkeeping and the
       # per-occurrence tagging that decision needs live in
       # #role_dedup_tags.
-      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, dedup_identity_vars(dedup_vars, invocation_vars), dedup_identity_params(dedup_params), invocation_tags, role_when, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
+      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, dedup_identity_vars(dedup_vars, invocation_vars), dedup_identity_params(dedup_params), role_when, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
       # A play-level `roles:` entry that is a straight duplicate of an
       # earlier identical load is the ONE place real still collapses at
       # load time: nothing in such a play would ever re-enter the role's
@@ -1252,12 +1242,6 @@ module Krikri
       resolve_role_from_path(role_dir, "tasks", tasks_from)
     end
 
-    # vars_from: resolves exactly like tasks_from (same extension rules,
-    # issue #128) but against the role's vars/ directory.
-    private def self.resolve_role_vars_path(role_dir : String, vars_from : String?) : String
-      resolve_role_from_path(role_dir, "vars", vars_from)
-    end
-
     # A *_from: name against the role's own <subdir>/ directory. Real's
     # Role._load_role_yaml tries the name AS WRITTEN first and only then
     # appends .yml/.yaml/.json (`extensions.insert(0, '')` for an
@@ -1373,12 +1357,11 @@ module Krikri
             # on a LATER line (its first child), so the key can sit on an
             # earlier line: Ansible points the Origin at the key itself,
             # so search upward for the nearest line that opens with it.
-            src_line = File.read_lines(meta_path)[line - 1]?
-            key_idx = src_line.try(&.index("#{key_str}:"))
+            lines = File.read_lines(meta_path)
+            key_idx = lines[line - 1]?.try(&.index("#{key_str}:"))
             if key_idx
               pos = {line, key_idx + 1}
             else
-              lines = File.read_lines(meta_path)
               key_line = line.downto(1).find { |line_no| lines[line_no - 1].lstrip.starts_with?("#{key_str}:") }
               if key_line
                 indent = lines[key_line - 1].size - lines[key_line - 1].lstrip.size
@@ -1555,7 +1538,7 @@ module Krikri
     # both run, no matter how many times the role is reachable in one
     # dependency graph - while a genuinely identical pair still collapses
     # to a single run.
-    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), params : Hash(String, JSON::Any), tags : Array(String), role_when : String?, from_files : Hash(String, String)? = nil) : String
+    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), params : Hash(String, JSON::Any), role_when : String?, from_files : Hash(String, String)? = nil) : String
       String.build do |io|
         io << name << "|version=" << (version || "")
         io << "|source=" << (source || "")
@@ -1606,7 +1589,6 @@ module Krikri
       role_source : String?,
       invocation_vars : Hash(String, JSON::Any),
       invocation_params : Hash(String, JSON::Any),
-      invocation_tags : Array(String),
       role_when : String?,
       role_dir : String,
       seen : Set(String),
@@ -1625,7 +1607,7 @@ module Krikri
       from_files_key["vars"] = vars_from if vars_from
       from_files_key["defaults"] = defaults_from if defaults_from
       from_files_key["handlers"] = handlers_from if handlers_from
-      dedup_key = role_dedup_key(name, role_version, role_source, invocation_vars, invocation_params, invocation_tags, role_when, from_files_key.empty? ? nil : from_files_key)
+      dedup_key = role_dedup_key(name, role_version, role_source, invocation_vars, invocation_params, role_when, from_files_key.empty? ? nil : from_files_key)
       gated = false
       allow_duplicates = meta_allows_duplicates?(role_dir)
       statically_deduped = !allow_duplicates && seen.includes?(dedup_key)
