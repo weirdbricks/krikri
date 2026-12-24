@@ -32,14 +32,12 @@ private def explicit_localhost_plus_h1_inventory : String
   File.join(__DIR__, "..", "fixtures", "inventory-explicit-localhost-plus-h1.ini")
 end
 
-# minitest.cr has no before_suite hook; the classic suite built the
-# binaries lazily here, the minitest suite expects ./build.sh to have run
-# already, so this only fails fast when that precondition is missing.
+# The suite expects ./build.sh to have run; fail fast when its binaries
+# are missing.
 raise "bin/krikri-playbook and bin/plugins/ missing - run ./build.sh first" unless File.exists?(BINARY) && Dir.exists?(File.join(PROJECT_ROOT, "bin", "plugins"))
 
-# The classic suite wrote scratch playbooks under the shared spec/tmp;
-# minitest runs tests concurrently, so they live in the per-test
-# tmp_path subtree instead.
+# Scratch playbooks live in the per-test tmp_path subtree so concurrent
+# tests do not collide.
 private def spec_tmp_path(name : String = "") : String
   PluginSpecHelper.tmp_path(name)
 end
@@ -211,9 +209,8 @@ end
 
 describe "krikri-playbook CLI (--check mode)" do
   # minitest's describe/it macros cannot expand inside a runtime block,
-  # and `it` names cannot interpolate, so the classic suite's Dir.glob
-  # loop over testing/*.yml is unrolled into one static it per fixture
-  # (same tests, same order).
+  # and `it` names cannot interpolate, so testing/*.yml fixtures are
+  # unrolled into one static it each.
   it "runs test-apt.yml to completion" do
     status, output = run_playbook("test-apt.yml")
 
@@ -743,20 +740,9 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "flattens each with_items: source through a filter chain, not just a bare list, one level" do
-    # geerlingguy.php's own `with_items: ["{{ php_conf_paths | flatten
-    # }}", "{{ php_extension_conf_paths | flatten }}"]` (RHEL-family
-    # round 60100): each source is a single `{{ }}` span but carries a
-    # filter (`| flatten`), so #deep_render_item's own "whole input is
-    # one bare expression, preserve native type" fast path (which only
-    # recognized a bare/dotted VARIABLE reference, not one with a
-    # filter chain) fell through to the generic substitute path and
-    # STRINGIFIED each already-list-valued source instead of keeping it
-    # a real Array - with_items's own one-level flatten only ever
-    # unwraps an actual Array, so it silently no-op'd, and each `item`
-    # ended up being the whole stringified one-element list instead of
-    # its single scalar path. Verified idempotent too: a `file:
-    # state: directory` on an existing directory must report `ok`, not
-    # `changed`, which only happens if `item` is the real scalar path.
+    # A with_items: source that is a single `{{ }}` span carrying a filter
+    # chain keeps its native Array type, so each `item` is the real scalar
+    # path (idempotent: an existing directory reports ok, not changed).
     dirs = [spec_tmp_path("flatten-a"), spec_tmp_path("flatten-b")]
     dirs.each { |dir| FileUtils.rm_rf(dir) }
     tmp = write_notify_playbook("with_items_filter_chain.yml", <<-YAML)
@@ -884,24 +870,15 @@ describe "krikri-playbook CLI (--check mode)" do
     output.scan("skipping: [localhost]").size.must_equal(1) # one skip for the whole `when: false` include, not one per nested task
     output.must_include("include_tasks smoke test complete!")
 
-    # Regression: the when:-false include_tasks: used to increment
-    # recap "ok" unconditionally BEFORE checking its own when:, then
-    # "skipped" again once the check failed - double-counted as both
-    # ok=8 and skipped=1 instead of the correct ok=7 skipped=1 (3 loop
-    # iterations x (include + nested task) = 6, plus the final debug = 7).
+    # A when:-false include_tasks: counts its skipped include once in
+    # skipped= and does not increment ok=.
     output.must_include("ok=7")
     output.must_include("skipped=1")
   end
 
   it "batches a top-level include_tasks: across every host sharing the same resolved file, instead of running it one whole host at a time" do
-    # Real bug found benchmarking a real 2-node geerlingguy.kubernetes
-    # cluster bring-up (round 37, 0.9.383): every task reached through a
-    # top-level include_tasks: used to run against host 1 to completion,
-    # then host 2 to completion - fully serial, bypassing --forks
-    # parallelism for everything inside (which is most of a typical
-    # role: geerlingguy.containerd/geerlingguy.kubernetes both gate
-    # their OS-family setup this way). Measured as a consistent ~1.8x
-    # cold-run wall-time regression on a real 2-host cluster playbook.
+    # A top-level include_tasks: whose hosts resolve to the same file is
+    # batched across them, so --forks applies to its tasks.
     status, output = run_playbook(
       "test-multihost-include-tasks-quick.yml",
       [] of String,
@@ -932,16 +909,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "forks a LOOPED top-level include_tasks: across hosts too, still threading each iteration's loop_var correctly per host" do
-    # Round 37 (0.9.383) fixed the non-looped include_tasks: case above
-    # but deliberately left a looped one (loop:/with_items: on the
-    # include statement itself - rare, e.g. robertdebock.users' "Loop
-    # over users_groups") on the original single-host path, since it
-    # doesn't share execute_include_tasks_multi's per-file host grouping.
-    # This exercises that looped case now being forkable via
-    # task_forkable? too - each host still runs its own full loop
-    # independently (not batched per-item across hosts like the
-    # non-looped case), just concurrently with other hosts instead of
-    # one host's whole loop finishing before the next host starts.
+    # A looped top-level include_tasks: also forks across hosts; each host
+    # runs its own full loop concurrently, not batched per item.
     status, output = run_playbook(
       "test-multihost-looped-include-tasks-quick.yml",
       [] of String,
@@ -957,15 +926,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "keeps a nested loop's own item bound inside a looped include_tasks:, not the outer include's item" do
-    # Real bug found benchmarking robertdebock.diskspace: execute_looped_
-    # task's per-iteration re-application of task.vars (needed so a task-
-    # level vars: block recomputes against each item) blindly re-applied
-    # EVERY task.vars key, including "item"/loop_var - which
-    # execute_include_tasks had already propagated from the OUTER
-    # iteration into task.vars for a NON-looped included task's benefit.
-    # For an included task that ALSO loops, this silently clobbered the
-    # correct inner-loop item with the stale outer one on every single
-    # inner iteration.
+    # A looped include_tasks: whose included task also loops keeps the
+    # inner item bound, not the outer include's item.
     status, output = run_playbook("test-nested-loop-in-include-quick.yml")
 
     status.success?.must_equal(true)
@@ -989,15 +951,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "counts a non-looped include_role: task itself as one `ok` in the PLAY RECAP, matching Ansible" do
-    # Real bug found benchmarking andrewrothstein.terraform (round 154
-    # v3): execute_include_tasks's run_include_tasks_once already
-    # credited a non-looped include_tasks: with its own `ok`, but the
-    # equivalent fix was never mirrored onto include_role:'s
-    # run_include_role_once - every include_role: call silently
-    # undercounted the recap's ok= tally by 1, verified against
-    # ansible-playbook (both give ok=5 changed=1 for this fixture: the
-    # include_role: itself, its 2 tasks, the SUCCESS task, and the
-    # notified handler).
+    # A non-looped include_role: counts itself as one ok in the recap
+    # (ok=5 changed=1 for this fixture).
     status, output = run_playbook("test-include-role-okcount-quick.yml")
 
     status.success?.must_equal(true)
@@ -1005,16 +960,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "propagates ansible_parent_role_names through a role's own include_tasks: -> include_role: chain" do
-    # Real bug found benchmarking prometheus.prometheus.node_exporter (a
-    # Ansible Collection): its own tasks/main.yml reaches a nested
-    # include_role: (with tasks_from:) via an intermediate include_tasks:
-    # call, not directly. ansible_parent_role_names previously only got
-    # set on tasks loaded straight from RoleLoader - propagate_role_context
-    # (which threads role context through include_tasks:) never carried
-    # role_name/role_parent_names at all, so the nested include_role:
-    # call had no enclosing-role context to extend, and the target role's
-    # own "don't invoke me directly" guard assert failed regardless of
-    # the real (indirect) invocation path.
+    # ansible_parent_role_names propagates through an intermediate
+    # include_tasks: into a nested include_role: (with tasks_from:).
     status, output = run_playbook("test-nested-role-parent-chain-quick.yml")
 
     status.success?.must_equal(true)
@@ -1105,12 +1052,8 @@ describe "krikri-playbook CLI (--check mode)" do
     )
 
     status.success?.must_equal(true)
-    # run_once: true picks web1 as the sole executor; its delegated loop
-    # (delegate_to: "{{ item }}") sets loop_delegate_marker="web1" onto
-    # BOTH web1 and web2 via delegate_facts - if delegate_to resolved
-    # against an unbound "item" (the bug), the task would have crashed
-    # trying to SSH to a host literally named "undefined" instead of
-    # ever reaching here.
+    # run_once: true runs on web1 only; its delegate_to: "{{ item }}" loop
+    # resolves per item and delegates facts to both hosts.
     output.must_include("host=web1 marker=web1")
     output.must_include("host=web2 marker=web1")
     output.wont_include("marker=undefined")
@@ -1118,13 +1061,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "keeps a play var winning over an ordinary fact-gathering module's same-name fact, while set_fact still overrides it" do
-    # Found live testing itigoag.packages (round 301's json_query fix):
-    # a play-level `vars: packages: {...}` was being silently clobbered
-    # by `package_facts:`'s own `ansible_facts.packages` (registered
-    # under the bare name "packages" too) - ansible-playbook's
-    # "host facts" precedence tier sits BELOW play vars, so the play
-    # var must win; only set_fact's own much higher tier is allowed to
-    # override it unconditionally.
+    # A play-level var wins over an ordinary fact-gathering module's
+    # same-name host fact; only set_fact overrides it.
     status, output = run_playbook("test-fact-precedence-quick.yml")
 
     status.success?.must_equal(true)
@@ -1135,11 +1073,7 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "keeps a set_fact using json_query with a dot-multiselect-hash query defined for later tasks" do
-    # Issue #9, from the hax0rbana_adam.firefox_geckodriver round: the
-    # query `assets[?ends_with(name, '...')].{name: name, url: ...}`
-    # failed to parse (the post-dot `{...}` multiselect hash was not in
-    # the JMESPath grammar), json_query raised, and `download_url` ended
-    # up undefined for the next task - ansible resolves it fine.
+    # Issue #9: json_query supports the post-dot `{...}` multiselect hash.
     playbook = write_notify_playbook("test-json-query-multiselect-hash-quick.yml", <<-YML)
       - hosts: localhost
         connection: local
@@ -1208,12 +1142,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "resolves a with_first_found candidate that bakes vars/ into the filename against the role root" do
-      # Real bug found benchmarking geerlingguy.mysql: a candidate like
-      # "vars/Linux.yml" (the vars/ prefix baked into the filename itself,
-      # rather than relying on a separate paths:) previously only ever
-      # got joined against the role's vars/ dir directly - producing a
-      # nonexistent doubled "vars/vars/Linux.yml" - so this always
-      # silently resolved to zero candidates via skip: true.
+      # A with_first_found candidate that bakes in vars/ resolves from the
+      # role root, not role_vars_dir/vars/.
       status, output = run_playbook(
         "test-include-vars-quick.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1223,11 +1153,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "fails (not skips) when no with_first_found candidate exists and skip: true is NOT given" do
-      # Real bug found benchmarking robertdebock.release on Rocky 9.6:
-      # Ansible's first_found lookup plugin defaults `skip:` to
-      # false - with no candidate found it raises and the include_vars:
-      # task FAILS, it does not silently skip. Only explicit `skip: true`
-      # (already covered by the specs above) tolerates a miss.
+      # first_found defaults skip: to false, so no candidate fails the
+      # include_vars: task unless skip: true is given.
       status, output = run_playbook(
         "test-include-vars-noskip-fail.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1237,19 +1164,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "resolves query('first_found', ...) as a real include_vars: loop source, with a custom loop_var and a tasks/-relative paths: entry" do
-      # Real bug found benchmarking buluma.confluence (round 165) -
-      # three independent gaps in one common modern idiom:
-      #  1. query(...) (Ansible's lookup(..., wantlist=True)
-      #     shorthand) was entirely unrecognized as a function call.
-      #  2. parse_include_vars_task (a dedicated parser, not the
-      #     general task-parsing path) never called #find_loop_template
-      #     at all, so a TEMPLATED loop: (as opposed to a literal list
-      #     or with_first_found:) left task.loop_template nil.
-      #  3. The same dedicated parser never read loop_control: either,
-      #     so a custom loop_var (`_loop_var` here) never got bound -
-      #     Also: a `paths: ['../vars']` entry resolves against the
-      #     including task file's own directory (tasks/), not just
-      #     role_path itself.
+      # query('first_found', ...) is an include_vars: loop source: query()
+      # is parsed as a lookup call, a templated loop: is found, loop_control
+      # loop_var is bound, and a paths: entry resolves relative to tasks/.
       status, output = run_playbook(
         "test-query-first-found-loop.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1259,19 +1176,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "resolves with_first_found: as an include_vars: loop source, with a custom loop_var" do
-      # Real bug found benchmarking 13 different arillso.* roles
-      # (docker, motd, ntp, openvpn, sshd, sudoers, ...), all sharing
-      # this exact idiom: with_first_found: (the dedicated keyword, not
-      # lookup()/query()) combined with loop_control: { loop_var:
-      # loop_vars }. Unlike the loop:/query() path above (fixed for
-      # buluma.confluence, round165), the DEDICATED with_first_found:
-      # branch in TaskExecutor#execute_include_vars is a separate code
-      # path that only ever bound the found candidate to the literal
-      # name "item", ignoring loop_control entirely - `include_vars:
-      # "{{ loop_vars }}"` always resolved to the literal text
-      # "undefined" regardless of which candidate file actually
-      # matched, failing "include_vars: file not found: undefined" on
-      # every single one of these roles.
+      # with_first_found: as an include_vars: loop source binds a custom
+      # loop_control loop_var, not just the literal "item".
       status, output = run_playbook(
         "test-with-first-found-custom-loop-var.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1281,15 +1187,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "honors with_first_found:'s own custom paths: sub-key, not just the hardcoded search roots" do
-      # Real bug found benchmarking arillso.authorized_key's own
-      # "include distribution tasks": with_first_found:'s dict form
-      # (`- files: [...] paths: [...]`) silently discarded its own
-      # paths: sub-key at parse time (PlaybookParser#parse_first_found
-      # only ever extracted files:) - resolution always fell back to the
-      # hardcoded files/templates/vars/role-root search roots regardless
-      # of what paths: actually named, so a custom directory ("distribution"
-      # here) was never searched and the loop always silently skipped,
-      # matching neither Ansible's success nor a real failure.
+      # with_first_found:'s dict form honors its own paths: sub-key, not
+      # just the default files/templates/vars/role-root search roots.
       status, output = run_playbook(
         "test-with-first-found-custom-paths.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1299,17 +1198,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "resolves a relative include_vars: path against the role's own tasks/ dir, not just role_vars_dir/Dir.current" do
-      # Real bug found benchmarking jnv.debian-backports's own "add
-      # distribution-specific variables" task: `include_vars:
-      # "../defaults/{{ ansible_distribution }}.yml"` - a plain relative
-      # path (not with_first_found:), meant to resolve against the
-      # CURRENT task file's own directory. A role with no vars/ dir at
-      # all (only defaults/, like this one) had no matching search root
-      # here whatsoever - role_vars_dir stays nil, include_file_dir
-      # stays nil (only set for an actually include_tasks:'d file, not
-      # a role's own top-level tasks/main.yml), leaving only the
-      # process's own irrelevant Dir.current - so the file was never
-      # found even though it genuinely exists.
+      # A relative include_vars: path resolves against the current task
+      # file's directory even in a role with no vars/ dir (only defaults/).
       status, output = run_playbook(
         "test-include-vars-relative-path.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1321,14 +1211,9 @@ describe "krikri-playbook CLI (--check mode)" do
 
   describe "strict-undefined module-arg templating" do
     it "fails (not silently continues) when a bare module-arg reference is genuinely undefined" do
-      # Real bug found benchmarking robertdebock.bios_update on Rocky 9.6
-      # (round 161): Ansible's module-arg templating is
-      # strict-undefined by default - a debug: msg: inside a rescue:
-      # block referencing a variable that's genuinely never set anywhere
-      # fails the task ("Finalization of task args ... failed") rather
-      # than silently rendering the literal text "undefined" and
-      # continuing. Verified live against ansible-core 2.19.4: both
-      # engines now fail at the same task with the same message.
+      # Module-arg templating is strict-undefined by default: a genuinely
+      # undefined reference fails the task with "'x' is undefined" rather
+      # than rendering the literal text "undefined".
       status, output = run_playbook(
         "test-strict-undefined-module-arg.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1340,13 +1225,8 @@ describe "krikri-playbook CLI (--check mode)" do
 
   describe "template:/copy: src: with the subdir prefix already baked in" do
     it "resolves src: against the role ROOT, not role_templates_dir again, when src: already bakes in the subdir prefix" do
-      # Real bug found benchmarking buluma.confluence (round 165):
-      # `src: "./templates/nested/dir/file.j2"` (the "templates/" subdir
-      # prefix already baked into src: itself - Ansible resolves
-      # this against the role ROOT) previously always joined against
-      # role_templates_dir directly, doubling the subdir
-      # (".../templates/templates/nested/...", never existing) - "Template
-      # file not found on controller" for every role using this idiom.
+      # A template: src: that already bakes in templates/ resolves against
+      # the role root, not role_templates_dir again (no doubled templates/).
       status, output = run_playbook(
         "test-template-src-baked-in-prefix.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1361,15 +1241,8 @@ describe "krikri-playbook CLI (--check mode)" do
 
   describe "template:/copy: src: in a role with no top-level templates dir" do
     it "resolves template: src: via the ROLE ROOT when role_templates_dir is nil" do
-      # Real bug found benchmarking alivx.ansible_cis_nginx_hardening
-      # (round 90192): the role has no templates/ dir at all - its
-      # templates live under files/templates/ and its tasks pass
-      # src: "files/templates/nodejs.conf". resolve_role_relative_src
-      # bailed out on the nil role_templates_dir guard (role_loader only
-      # sets role_templates_dir when that dir exists), so src: was never
-      # resolved and the task failed with "Template file not found on
-      # controller" where ansible-playbook changed the file (its
-      # search list goes <role>/templates/<src> then <role>/<src>).
+      # template: src: also resolves via the role root when the role has no
+      # top-level templates/ dir (role_templates_dir is nil).
       status, output = run_playbook(
         "test-template-src-no-templates-dir.yml", [] of String, inventory: TESTSERVERS_LOCAL_INVENTORY
       )
@@ -1389,10 +1262,8 @@ describe "krikri-playbook CLI (--check mode)" do
       )
 
       status.success?.must_equal(true)
-      # Each of these used to fail: a bare condition was evaluated
-      # against vars_context, which never had the magic variables added -
-      # only the {{ }} substitution path did. `when:` therefore skipped
-      # silently, which is the worst shape for this bug.
+      # Bare when:/assert:/changed_when:/failed_when: conditions see the
+      # magic variables, just like {{ }} substitution.
       output.must_include("BARE-WHEN-RAN")
       output.must_include("CHANGED-WHEN=False")
       output.must_include("FAILED-WHEN-SURVIVED")
@@ -1406,8 +1277,6 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status.success?.must_equal(true)
       # ansible_host is the connection address, not the inventory name.
-      # Overwriting it also mislead PluginManager#get_connection_host.
-      # ansible-core 2.19.4 reports the inventory's value here.
       output.must_include("inv=web1 ahost=127.0.0.1")
     end
 
@@ -1535,18 +1404,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: flush_handlers runs pending handlers immediately, not just at end-of-play" do
-      # Real bug found benchmarking robertdebock's own roles (round 18):
-      # `ansible.builtin.meta: flush_handlers` was rejected at parse time
-      # entirely (a documented scope cut) - several real roles
-      # (mysql, selinux, zabbix_repository, zabbix_server,
-      # core_dependencies) use it deliberately mid-role so a later task
-      # can rely on a handler's side effect (e.g. an apt cache refresh)
-      # having already happened - skipping it silently deferred every
-      # notified handler to the very end of the play instead, which for
-      # zabbix_server caused a genuine functional divergence from
-      # ansible-playbook: a package install task failed "Unable to
-      # locate package" because the repo-add handler's own cache refresh
-      # hadn't run yet.
+      # meta: flush_handlers runs pending handlers immediately mid-play so
+      # later tasks see their side effects; only newly notified handlers
+      # are pending at the end-of-play flush.
       status, output = run_playbook("test-meta-flush-handlers-quick.yml", [] of String)
 
       status.success?.must_equal(true)
@@ -1565,14 +1425,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: end_host stops only the current host, not others" do
-      # Ansible's own doc: "per-host variation of end_play... causes
-      # the play to end for the current host without failing it." Was
-      # rejected at parse time entirely before this - see git log.
-      # Verified live against ansible-playbook for both assertions
-      # below (a 2nd host whose own when: skips this exact task keeps
-      # running afterward; the ended host's own pending notified handler
-      # is suppressed, matching a real failure's handler-skip behavior
-      # exactly even though this is NOT a failure).
+      # end_host ends the play for the current host without failing it;
+      # other hosts keep running, and the ended host's pending notified
+      # handler is suppressed.
       status, output = run_playbook(
         "test-meta-end-host-quick.yml", [] of String, inventory: TWO_LOCAL_HOSTS_INVENTORY
       )
@@ -2037,10 +1892,8 @@ describe "krikri-playbook CLI (--check mode)" do
     default_status.success?.must_equal(true)
     forks1_status.success?.must_equal(true)
 
-    # Compared as a multiset of lines, not byte-for-byte: since 0.9.579
-    # the parallel path prints each host's block as that host FINISHES
-    # (ansible-playbook's completion order), so the two runs can
-    # legitimately order two adjacent host lines differently. What must
+    # Compared as a multiset of lines, not byte-for-byte: each host's block
+    # prints when that host finishes, so line order can differ. What must
     # not change with --forks is WHAT happened - every line, once.
     forks1_output.lines.sort!.must_equal(default_output.lines.sort!)
   end
@@ -2068,12 +1921,10 @@ describe "krikri-playbook CLI (--check mode)" do
     # one for whichever host happened to run first (issue #2699).
     output.scan("is using the discovered Python interpreter").size.must_equal(2)
     # Each host's own lines stay together, never interleaved mid-task by
-    # the concurrent fan-out. The ORDER of the two is completion order
-    # since 0.9.579 (matching ansible-playbook, which reports the
-    # host that finished first), so either arrangement is correct - what
-    # must hold is that the two lines are adjacent, not split apart.
-    # The per-host discovery warning is stderr output that real also emits
-    # around those same results, so it is not part of either host's block.
+    # the concurrent fan-out; either completion order is correct, so the
+    # two host result lines must be adjacent. The per-host discovery
+    # warning is stderr output that real also emits around those results,
+    # so it is not part of either host's block.
     result_output = output.lines
       .reject(&.includes?("is using the discovered Python interpreter"))
       .join("\n")
@@ -2122,10 +1973,8 @@ describe "krikri-playbook CLI (--check mode)" do
     # of each (how many POLL ticks it gets depends on scheduling).
     output.must_match(/ASYNC POLL on localhost: jid=\S+ started=True finished=False/)
     output.must_match(/ASYNC OK on localhost: jid=\S+/)
-    # poll: 0 returns immediately with a job id, not the real result yet:
-    # Ansible prints no "Job started" console line at all (the old
-    # krikri-only msg key is gone), so the registered fire-and-forget
-    # shape itself is the assertion - Ansible 2.19.11's bg_result is
+    # poll: 0 returns immediately with a job id and no "Job started"
+    # console line; the registered fire-and-forget result is
     # {ansible_job_id, changed: true, failed: false, finished: false,
     # results_file, started: true}.
     output.must_include("\"finished\": false")
@@ -2222,8 +2071,7 @@ describe "krikri-playbook CLI (--check mode)" do
     output = run_adhoc.call("mysql_query", "#{login} query='CREATE TABLE IF NOT EXISTS krikri_mysql_spec.t (id INT PRIMARY KEY, name VARCHAR(50))'")
     output.must_match(/SUCCESS|CHANGED/)
 
-    # login_db must actually be selected on connect - previously dropped
-    # entirely, so every unqualified query failed "No database selected".
+    # login_db is selected on connect, so an unqualified query works.
     output = run_adhoc.call("mysql_query", "#{login} login_db=krikri_mysql_spec query='SELECT * FROM t'")
     output.must_match(/SUCCESS|CHANGED/)
 
@@ -2291,17 +2139,10 @@ describe "krikri-playbook CLI (--check mode)" do
       status.success?.must_equal(true, output)
       output.must_include("bad_user_failed=True")
 
-      # become_user: "{{ current_user.stdout }}" is an escalation to the
-      # user already running this process - Ansible does NOT wrap that
-      # in sudo at all (`_low_level_execute_command`'s BECOME_ALLOW_SAME_
-      # USER gate), so SUDO_USER is never set in the child. This engine
-      # used to wrap it unconditionally, which meant every `become: true`
-      # task failed outright on a host with no sudo installed - a minimal
-      # container or slimmed cloud image - where Ansible succeeds.
-      # ansible-core 2.19.11's debug callback JSON-escapes the msg
-      # value, so the empty trailing var ends at the closing quote of the
-      # "msg": "..." line (the old $-anchored regex predates the escaped
-      # display and can never match real output).
+      # become_user: the user already running this process is not wrapped
+      # in sudo (Ansible's BECOME_ALLOW_SAME_USER gate), so SUDO_USER is
+      # never set in the child. Its debug callback JSON-escapes the msg
+      # value, so the empty trailing var ends at the closing quote.
       output.must_match(/current_user=\S+ became_sudo_user="/m)
       output.must_include("become smoke test complete!")
 
@@ -2322,23 +2163,9 @@ describe "krikri-playbook CLI (--check mode)" do
       captures = (match || raise "unexpected nil")
       captures[1].must_equal(captures[2])
 
-      # Real bug found benchmarking geerlingguy.solr's own "Ensure core
-      # configuration directories exist." task (become_user: solr,
-      # krikri-playbook installed under /root/...): execute_local_plugin
-      # always ran the compiled plugin binary straight from wherever
-      # krikri-playbook itself lives, which broke the moment that install
-      # directory wasn't traversable by become_user (a root-owned
-      # /root/... install is a common real-world case) - `sudo: Sorry,
-      # user root is not allowed to execute '/root/.../plugins/command'
-      # as solr`, really a plain EACCES on /root's own 0700 mode, not an
-      # actual sudoers policy denial. A become: task must stage a
-      # world-traversable copy of the plugin binary at the staging dir
-      # before sudo-ing to it, which the forced run above exercises. The
-      # staging dir is the per-user /var/tmp/.krikri-playbook-<user>-<hash>
-      # one (PluginManager.remote_plugin_dir) - the old fixed
-      # /var/tmp/.krikri-playbook path this used to assert only existed as
-      # a stale leftover from a pre-hardening engine on dev machines, so
-      # this passed locally and failed on any fresh CI container.
+      # A become: task stages a world-traversable copy of the plugin binary
+      # in PluginManager.remote_plugin_dir (per-user, mode 0755) so sudo can
+      # execute it even when the install tree is not traversable.
       current_user = captures[1]
       staged_command_plugin = File.join(Krikri::PluginManager.remote_plugin_dir(current_user), "command")
       File.exists?(staged_command_plugin).must_equal(true)
@@ -2371,17 +2198,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "resolves hostvars['other_host'] to that OTHER host's own inventory vars, both bracket and dot syntax" do
-    # Real bug found benchmarking a real geerlingguy.glusterfs 3-node
-    # cluster: hostvars wasn't populated in the vars_context at all, so
-    # `gluster peer probe {{ hostvars['node2'].ansible_host }}` ran as
-    # `gluster peer probe undefined` - silently probing a bogus hostname
-    # instead of the real peer's IP. hostvars is also Ansible's
-    # standard way to reference ANY inventory host's own vars from a
-    # play that doesn't even target it, not just the current one - a
-    # naive fix that only populated hostvars from the current play's
-    # own @hosts (rather than the whole inventory) would still miss
-    # this exact case, since only node1 runs the peer-probe play in the
-    # real playbook that found this bug.
+    # hostvars resolves every inventory host's own vars, not just hosts the
+    # current play targets, via both bracket and dot syntax.
     status, output = run_playbook(
       "test-hostvars-quick.yml",
       [] of String,
@@ -2396,15 +2214,9 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "exposes an implicit hostvars['localhost'] even when the play targets another host" do
-    # Regression for round900712 gzm55.require_implicity_localhost:
-    # ansible-core's InventoryManager ALWAYS synthesizes an implicit
-    # localhost pseudo-host when no inventory defines one, and any play -
-    # even one targeting entirely different machines - can read
-    # hostvars['localhost'] (this engine failed with "object of type 'dict'
-    # has no attribute 'localhost'"). The inventory fixture here defines no
-    # localhost at all; the playbook mirrors the real role's own assert
-    # (no inventory_file on the implicit entry) plus the minimal magic var
-    # set verified live against ansible-core 2.19.11.
+    # ansible-core always synthesizes an implicit localhost pseudo-host;
+    # any play can read hostvars['localhost'] even when targeting other
+    # hosts, and the implicit entry has no inventory_file.
     status, output = run_playbook(
       "test-implicit-localhost-hostvars-quick.yml",
       [] of String,
@@ -2416,12 +2228,9 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "serves a delegate_to: localhost delegate_facts: fact through the implicit hostvars['localhost'] entry" do
-    # Issue #755: the implicit-localhost entry was synthesized with only
-    # its static magic vars, so a fact written onto it via
-    # delegate_to: localhost + delegate_facts: true + run_once (the
-    # "compute once, stash on localhost" idiom) was invisible through
-    # hostvars['localhost'] on the very next task - real Ansible
-    # (2.20.1, live-verified) prints the stashed value.
+    # Issue #755: a fact written to the implicit localhost via
+    # delegate_to: localhost + delegate_facts: true is visible through
+    # hostvars['localhost'] on the next task.
     status, output = run_playbook(
       "test-implicit-localhost-delegate-facts-quick.yml",
       [] of String,
@@ -2449,12 +2258,9 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "reflects a register:/set_fact:/meta: clear_facts done by one host in another host's hostvars[...] on the very next task" do
-    # build_hostvars/build_groups are memoized per-TaskExecutor behind
-    # a generation counter bumped on every @facts/@registered_vars
-    # mutation. A naive "cache once, never invalidate" version would
-    # pass every other hostvars spec (single-shot reads) but serve a
-    # stale hostvars['h1'] snapshot here, missing h1's own
-    # register:/set_fact:/clear_facts from earlier in the SAME play.
+    # build_hostvars/build_groups are memoized behind a generation counter
+    # bumped on @facts/@registered_vars mutations, so cross-host reads
+    # reflect earlier register:/set_fact:/clear_facts in the same play.
     status, output = run_playbook(
       "test-hostvars-cache-invalidation-quick.yml",
       [] of String,
@@ -2469,14 +2275,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "resolves groups['group_name'] to that group's member host names, incl. the synthesized 'all'" do
-    # Real bug found benchmarking geerlingguy.kubernetes (round 35):
-    # `groups` was entirely unpopulated in the vars_context, so ANY
-    # `groups[...]` access resolved "undefined" - the role's own "Set
-    # the kubeadm join command globally." task (`loop: "{{ groups['all']
-    # }}", delegate_to: "{{ item }}"`) turned into a single-item loop
-    # whose one item was the literal string "undefined", and the
-    # templated delegate_to then tried to SSH to a host literally named
-    # "undefined" instead of broadcasting to every real inventory host.
+    # groups is populated from the inventory, including the synthesized 'all'
+    # group, with member host names.
     status, output = run_playbook(
       "test-groups-quick.yml",
       [] of String,
@@ -2513,12 +2313,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "finds its plugins when invoked from a directory other than its own checkout" do
-    # Regression test: PluginManager used to resolve plugins via the
-    # cwd-relative path "./bin/plugins/<name>", which only worked if you
-    # first `cd`'d into the krikri-playbook checkout - unlike
-    # ansible-playbook, which can be run from anywhere. Running with an
-    # unrelated chdir (using absolute paths for everything else) is exactly
-    # the scenario that broke.
+    # Plugins are located relative to the binary, not the cwd, so running
+    # from any other directory works.
     status, output = run_playbook("test-debug-quick.yml", ["--check"], chdir: spec_tmp_path)
 
     status.success?.must_equal(true)
@@ -2544,18 +2340,13 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook("test-command.yml")
 
     status.success?.must_equal(true)
-    # ansible-playbook 2.19.11's own no-match wording (live-verified
-    # against the same empty fixture inventory): a bare "skipping: no
-    # hosts matched" line under the PLAY banner, not the old krikri-only
-    # "Skipping play - no hosts match pattern: ..." sentence.
+    # ansible-playbook prints a bare "skipping: no hosts matched" line
+    # under the PLAY banner.
     output.must_include("skipping: no hosts matched")
   end
 
   it "--limit restricts a hosts: all play to just the named host, not every matching host" do
-    # Regression: --limit's value was parsed into a variable that was
-    # never actually read anywhere else - krikri-playbook ran hosts: all
-    # against the WHOLE inventory regardless of --limit, silently
-    # ignoring the flag entirely.
+    # --limit restricts a hosts: all play to the named host.
     status, output = run_playbook(
       "test-limit-hosts.yml",
       ["--limit", "hosttwo"],
@@ -2568,9 +2359,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "fires a handler notified by a block: itself when a nested task (with no notify: of its own) changes" do
-    # Regression: execute_block/execute_block_multi never checked the
-    # enclosing block: task's own notify: at all - only an individual
-    # nested task's own notify: was ever forwarded to HandlerRunner.
+    # A handler notified by the enclosing block: task fires when a nested
+    # task without its own notify: changes.
     status, output = run_playbook("test-block-notify-quick.yml", [] of String)
 
     status.success?.must_equal(true)
@@ -2579,22 +2369,11 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "parses connection: on a task separately from delegate_to:, and exposes it as ansible_connection for that task" do
-    # Regression: `connection:` (distinct from delegate_to: - it changes
-    # HOW the task's module runs, not WHICH host's vars/facts apply) was
-    # never parsed at all, so it had no effect - robertdebock.backup's
-    # own "Create backup_directory" (writes to the controller's
-    # filesystem via connection: local, no delegate_to:) silently ran
-    # against the real remote target instead, live-reverified fixed on
-    # a real Atlantic.net host pair (round 136). Both hosts here are
-    # already local-connection either way, so this only proves
-    # connection: local is parsed and threaded into the task's own
-    # ansible_connection - not that it overrides an otherwise-remote
-    # host, which would need a real second SSH-reachable target this
-    # spec suite doesn't have (PluginManager's own eager per-play
-    # plugin pre-upload pass - see its comment in plugin_manager.cr -
-    # is scoped to hosts:, not individual tasks:, so a synthetic
-    # unreachable host hangs there before ever reaching this task,
-    # regardless of the override).
+    # connection: (distinct from delegate_to: - it changes HOW the task's
+    # module runs, not WHICH host's vars/facts apply) is parsed and exposed
+    # as ansible_connection for that task. Both hosts here are already
+    # local-connection, so this proves parsing/threading, not overriding an
+    # otherwise-remote host.
     status, output = run_playbook(
       "test-connection-local-quick.yml",
       [] of String,
@@ -2606,13 +2385,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "doesn't crash a task whose when: skips it, even when its own task-level vars: would raise if evaluated (render_task_vars laziness)" do
-    # Real bug found benchmarking devsec.hardening.os_hardening: task-
-    # level vars: were rendered unconditionally, before when: was even
-    # checked, so a vars: expression that legitimately raises (`| first`
-    # on a genuinely empty sequence, even with `| default(None)` right
-    # after it) crashed the whole task even though when: would have
-    # skipped it before Ansible's own lazy per-key Jinja templating
-    # ever touched that expression.
+    # Task-level vars: are rendered lazily, only if when: does not skip the
+    # task, so a raising vars: expression does not crash a skipped task.
     status, output = run_playbook("test-task-vars-lazy-quick.yml", [] of String)
 
     status.success?.must_equal(true)
@@ -2717,12 +2491,8 @@ describe "krikri-playbook CLI (--check mode)" do
       output.wont_include("was not found in either")
     end
 
-    # A looped task's templated notify resolves PER ITEM (ansible-core
-    # post_validates notify once per loop iteration with the loop var
-    # bound). Rendering it once against the task-level context left
-    # `item` undefined there ("Restart undefined") and aborted the whole
-    # run - buluma.beats, round 5460338 - where real 2.19.11 notified
-    # both per-item handlers fine (cold run: ok=10 changed=8).
+    # A looped task's templated notify resolves per item with the loop var
+    # bound, not once against the task-level context.
     it "resolves a looped task's templated notify per item" do
       write_notify_playbook("notify_looped_templated.yml", <<-YAML)
         - hosts: localhost
@@ -2824,11 +2594,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "catches a bad notify inside an include_tasks:-loaded file, which no parse-time sweep can see" do
-      # The buluma.phpmyadmin shape (round 181): setup-Debian.yml is
-      # pulled in via include_tasks: and notifies `restart apache`, a
-      # handler nothing in the role's dependency chain defines. Must not
-      # be swallowed into a per-task "Failed to load included tasks"
-      # failure either - Ansible aborts the whole run.
+      # A bad notify inside an include_tasks:-loaded file aborts the whole
+      # run, not a per-task "Failed to load included tasks" failure.
       write_notify_playbook("notify_missing_inner.yml", <<-YAML)
         - name: inner changes and notifies a missing handler
           ansible.builtin.command: echo hi
@@ -2949,10 +2716,8 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook(spec_tmp_path("invalid.yml"))
 
     status.success?.must_equal(false)
-    # Since 0.9.562 a YAML syntax error is reported in
-    # ansible-playbook's own shape rather than this engine's old
-    # "Error parsing playbook:" wording - see YamlSyntaxError#render and
-    # yaml_syntax_error_spec.cr, which byte-compares the whole block.
+    # YAML syntax errors use ansible-playbook's "[ERROR]: YAML parsing
+    # failed:" shape, see YamlSyntaxError#render.
     output.must_include("[ERROR]: YAML parsing failed:")
     output.must_include("Origin: ")
     status.exit_code.must_equal(4)
@@ -2963,15 +2728,8 @@ end
 
 describe "a notified handler with an empty loop: source" do
   it "is counted as skipped, not ok, matching ansible-playbook" do
-    # Real bug found benchmarking cloudalchemy.cortex's own "reload
-    # cortex services" handler (`loop: "{{ cortex_services | dict2items
-    # }}"`, empty when cortex_all_in_one: is set): Ansible skips
-    # the whole handler ("All items skipped") and counts it in the
-    # recap's skipped= tally. execute_handler_loop previously fell
-    # through its own empty loop silently - no "skipping:" line, and
-    # record_handler_result's already_displayed branch counted the
-    # no-op changed=false/failed=false result as ok instead, inflating
-    # ok= by one and undercounting skipped= by one.
+    # A handler with an empty loop: source is skipped ("skipping:") and
+    # counted as skipped= rather than ok=.
     write_notify_playbook("empty_loop_handler_skipped.yml", <<-YAML)
       - hosts: localhost
         connection: local
@@ -3003,22 +2761,9 @@ end
 
 describe "a task combining a module with a pre-2.0 legacy directive" do
   it "aborts the whole run with 'conflicting action statements', matching ansible-playbook" do
-    # Real bug found benchmarking nickjj.mariadb/.postgres/.phpfpm, all
-    # three independently: an old task carrying both a real module key
-    # and a pre-2.0 Ansible top-level attribute (always_run:, sudo_user:,
-    # etc.) that was removed a long time ago. ansible-core's
-    # ModuleArgsParser refuses to even START the run for this
-    # ("[ERROR]: conflicting action statements: shell, always_run") -
-    # this engine previously just silently ignored the legacy key (or,
-    # if it happened to appear first in the YAML, mistook it for the
-    # module name outright) and ran the task normally instead. rc=4 (a
-    # genuine PARSER error), not rc=1 - verified live against
-    # ansible-core 2.19.4 via jdauphant.ssh-config's own equivalent
-    # task (RHEL-family round 60105); this spec's own exit_code
-    # assertion was wrong (never itself verified live) until then, since
-    # this engine's ConflictingActionStatementsError was misclassified
-    # as RemovedActionError's rc=1 (the removed-action-PLUGIN case,
-    # `include:`, a different Ansible error class entirely).
+    # A task combining a module with a pre-2.0 legacy directive fails as a
+    # parser error (rc=4, "conflicting action statements: ...") before any
+    # task runs.
     write_notify_playbook("conflicting_action_statements.yml", <<-YAML)
       - hosts: localhost
         connection: local
@@ -3043,16 +2788,8 @@ end
 
 describe "a loop_control: loop_var: name in a registered result's own results list" do
   it "is exposed under the custom name too, not just the default 'item'" do
-    # Real bug found benchmarking githubixx.containerd's own "Set
-    # modprobe_location": `loop_control: { loop_var: path }` on a
-    # stat: loop, registered, then `modprobe_locations.results | ... |
-    # map(attribute='path')` over the registered results. Each per-
-    # iteration result dict only ever got the literal "item" key set
-    # (finish_looped_task's own result_hash["item"] = item), regardless
-    # of loop_control - a later map(attribute: <custom_name>)/
-    # selectattr(<custom_name>, ...) over registered.results always saw
-    # that key as missing (null), even though the live execution
-    # context correctly bound both names during the loop itself.
+    # A loop_control: loop_var: name is present in each registered result
+    # dict under that custom name, not only "item".
     write_notify_playbook("loop_var_in_registered_results.yml", <<-YAML)
       - hosts: localhost
         connection: local
@@ -3114,12 +2851,8 @@ describe "a halted host after a task failure" do
     output.wont_include("should never be reached")
   end
 
-  # Regression (0x0i.systemd / kyl191.openvpn, 120-author kata round):
-  # tasks inside a when:-false BLOCK of an include_tasks'd role file
-  # used to lose their "role : " banner prefix (the skip path printed
-  # before role context reached the block's children), and a skipped
-  # NAMED meta: task was counted into the PLAY RECAP's skipped where
-  # ansible-core ignores meta tasks in stats entirely.
+  # Skipped block children keep their "role : " banner prefix, and a skipped
+  # named meta: task is excluded from the recap skipped=.
   it "keeps the role prefix on skipped block children and keeps skipped meta out of the recap" do
     status, output = run_playbook("test-block-skip-prefix.yml")
 
@@ -3130,15 +2863,8 @@ describe "a halted host after a task failure" do
     output.must_match(/skipped=1/)
   end
 
-  # Regression (buluma.httpd under buluma.roundcubemail / xanmanning.k3s,
-  # atlantic round 979000): the multi-host block path printed a
-  # when:-false block's children skipping banners before role context
-  # reached those children, so banners printed as
-  # "TASK [Modify selinux settings]" where ansible-playbook shows
-  # "TASK [buluma.httpd : Modify selinux settings]". The earlier
-  # block_skip_prefix fixture only covered the include_tasks: route
-  # (which propagates before its own skip printing), never the
-  # direct-from-role-tasks route the real roles hit.
+  # Skipped block children reached straight from a role's tasks keep the
+  # role prefix on their TASK banners too.
   it "keeps the role prefix on skipped block children reached straight from a role's tasks" do
     status, output = run_playbook("test-block-skip-prefix-role.yml")
 
@@ -3151,17 +2877,9 @@ describe "a halted host after a task failure" do
 end
 
 describe "an unarchive with a bare relative src" do
-  # Regression (wezhai.minio, 120-author kata round): a bare relative
-  # `unarchive: src:` (no remote_src, no files/ prefix) must resolve
-  # against the role's own files/ dir - Ansible's unarchive action
-  # plugin searches there via _find_needle - and be transferred to the
-  # target. Only an ABSOLUTE controller path was staged before, so the
-  # plugin got the bare name and failed "Source 'minio.tar.gz' failed
-  # to transfer". Runs WITHOUT --check (unarchive can't run in check
-  # mode) and needs local tar; the unpacked payload proves the transfer
-  # carried the right file. The role's own dest is a unique-per-run
-  # mktemp'd scratch dir (self-created and self-cleaning), so a fresh run
-  # always reports changed=True here.
+  # A bare relative unarchive: src: resolves against the role's files/ dir
+  # and is transferred; runs without --check and needs local tar. The role
+  # uses a fresh self-cleaning scratch dest, so a run reports changed=True.
   it "resolves a bare relative unarchive src against the role's files/ dir" do
     status, output = run_playbook("test-unarchive-role-files.yml", [] of String)
 
@@ -3171,19 +2889,9 @@ describe "an unarchive with a bare relative src" do
 end
 
 describe "a role-relative copy: src: with a trailing slash" do
-  # Regression (bertvv.mailserver, round round29893353, issue #739): the
-  # trailing "/" on `src: files/` is Ansible's directory-copy signal -
-  # the directory's CONTENTS land directly in dest (verified against
-  # ansible-playbook on a real Rocky target: warm run ok, files directly
-  # in dest). The role-relative src resolver used to strip that slash
-  # with its unfrackpath normalization, so the staged scratch path lost
-  # the signal too and the copy module laid the tree out under
-  # dest/<scratch-basename> - a FRESH random-named subdir on every run,
-  # which made the task report changed forever on the warm run where
-  # ansible-playbook reported ok, and left dest littered with hidden
-  # .krikri-* subdirs. Runs WITHOUT --check (a real copy), twice, and
-  # asserts both the verdict flip (changed then ok) and the dest layout
-  # ansible produces.
+  # Issue #739: a trailing "/" on copy: src: copies the directory's contents
+  # directly into dest, never into a nested subdir; runs without --check
+  # twice and asserts changed then ok.
   it "copies the contents into dest itself and reports ok on the warm run" do
     tmp = spec_tmp_path("copy-dir-trailing-slash")
     FileUtils.rm_rf(tmp)
@@ -3240,14 +2948,8 @@ describe "a role-relative copy: src: with a trailing slash" do
 end
 
 describe "command: with argv: instead of cmd:/free-form" do
-  # Regression (kyl191.openvpn, 120-author kata round): `argv:` (command's
-  # list form, Ansible's own way to avoid shell quoting) fell all
-  # the way through to "Missing required parameter: cmd" - the plugin
-  # never recognized it as an alternative to cmd:/_raw_params at all, and
-  # even once it did, playbook_parser.cr's generic Array param handling
-  # comma-joins list values, which would have merged this fixture's own
-  # multi-word argv element back into several arguments. Runs WITHOUT
-  # --check (command doesn't support check mode).
+  # command: argv: passes the exact argument list, preserving a space
+  # inside one element as a single arg; runs without --check.
   it "runs argv:'s exact argument list, preserving a space inside one element as a single arg" do
     status, output = run_playbook("test-command-argv.yml", [] of String)
 
@@ -3257,17 +2959,9 @@ describe "command: with argv: instead of cmd:/free-form" do
 end
 
 describe "a loop: source referencing an unimplemented filter" do
-  # Real crash found in a 150-role overnight round
-  # (oasis_roles.system_repositories, which ships its own role-local
-  # filter_plugins/exclude.py - a real, understood scope limit, krikri
-  # can't execute arbitrary Python filter plugins). The task's `loop:`
-  # value referenced that filter; resolve_loop_items_or_raise only
-  # rescued UndefinedVariableError, so the FilterEngine's
-  # UnknownFilterError propagated all the way out of Executor#run
-  # unrescued and crashed the ENTIRE krikri-playbook process -
-  # "Unhandled exception: No filter named '...'." - losing every other
-  # host/task the run would otherwise have completed, not just failing
-  # this one task the way Ansible's own AnsibleFilterError would.
+  # A loop: source referencing an unimplemented filter (e.g. a role-local
+  # Python filter plugin, which krikri cannot execute) fails only the task,
+  # not the whole process (no "Unhandled exception").
   it "fails only the task, not the whole process" do
     status, output = run_playbook("test-loop-unknown-filter.yml", [] of String)
 
@@ -3279,20 +2973,9 @@ describe "a loop: source referencing an unimplemented filter" do
 end
 
 describe "include_vars: with register:" do
-  # Real bug found in a 150-role overnight round (pacifica.
-  # ansible_pacifica): `include_vars: "defaults/{{ item }}.yml"
-  # register: vars_result loop: "{{ pacifica_enabled_services }}"`,
-  # then a later task reads `vars_result.results |
-  # items2dict(key_name='item', value_name='ansible_facts')`.
-  # parse_include_vars_task - a dedicated parser separate from the
-  # generic #parse_task every other module goes through - never called
-  # the line that sets task.register at all, so include_vars: silently
-  # dropped `register:` regardless of whether the task was looped;
-  # `vars_result` stayed entirely unbound and any later reference
-  # raised "'vars_result.results' is undefined". Fixed for both the
-  # looped (`.results` array, matching the generic looped-task register
-  # shape) and non-looped (`ansible_facts:`, matching Ansible's own
-  # include_vars module result) cases.
+  # include_vars: preserves register: for both looped (.results, matching
+  # the generic looped-task register shape) and non-looped (ansible_facts:,
+  # matching Ansible's include_vars result) cases.
   it "populates register: for both a looped and a non-looped include_vars:" do
     status, output = run_playbook("test-include-vars-register.yml", [] of String)
 
@@ -3303,9 +2986,8 @@ describe "include_vars: with register:" do
 end
 
 describe "krikri-playbook --help connection documentation" do
-  # Issue #1748: -c never listed the accepted connection types, so aws_ssm
-  # was discoverable only through the README, and -T read as ssh-only
-  # without saying where the SSM timeout comes from instead.
+  # Issue #1748: --help documents the accepted connection types and where
+  # the SSM timeout comes from.
   it "names the connection types and where the SSM timeout comes from" do
     output = IO::Memory.new
     status = Process.run(BINARY, ["--help"], output: output, error: output)
