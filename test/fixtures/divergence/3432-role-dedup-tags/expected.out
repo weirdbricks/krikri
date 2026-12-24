@@ -1,0 +1,52 @@
+
+PLAY [meta dependencies differing only in tags] ********************************
+
+TASK [shared : shared task] ****************************************************
+ok: [localhost] => {
+    "msg": "shared ran"
+}
+
+TASK [shared : shared task] ****************************************************
+ok: [localhost] => {
+    "msg": "shared ran"
+}
+
+TASK [pair_meta : pair_meta task] **********************************************
+ok: [localhost] => {
+    "msg": "pair_meta ran"
+}
+
+PLAY [roles list entries differing only in tags] *******************************
+
+TASK [shared : shared task] ****************************************************
+ok: [localhost] => {
+    "msg": "shared ran"
+}
+
+TASK [shared : shared task] ****************************************************
+ok: [localhost] => {
+    "msg": "shared ran"
+}
+
+PLAY [meta dependency with tags never before an untagged one] ******************
+
+TASK [shared : shared task] ****************************************************
+ok: [localhost] => {
+    "msg": "shared ran"
+}
+
+TASK [never_meta : never_meta task] ********************************************
+ok: [localhost] => {
+    "msg": "never_meta ran"
+}
+
+PLAY [roles list entry with tags never before an untagged one] *****************
+
+TASK [shared : shared task] ****************************************************
+ok: [localhost] => {
+    "msg": "shared ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

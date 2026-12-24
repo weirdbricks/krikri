@@ -1,0 +1,5 @@
+---
+dependencies:
+  - role: shared
+    tags: [never]
+  - role: shared

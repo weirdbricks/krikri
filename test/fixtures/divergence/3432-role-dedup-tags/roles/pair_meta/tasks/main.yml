@@ -1,0 +1,3 @@
+- name: pair_meta task
+  ansible.builtin.debug:
+    msg: "pair_meta ran"

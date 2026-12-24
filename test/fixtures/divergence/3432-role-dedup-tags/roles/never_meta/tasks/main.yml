@@ -1,0 +1,3 @@
+- name: never_meta task
+  ansible.builtin.debug:
+    msg: "never_meta ran"
