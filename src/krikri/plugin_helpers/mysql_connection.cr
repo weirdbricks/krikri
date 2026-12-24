@@ -10,10 +10,10 @@ require "./db_errors"
 
 module Krikri
   module PluginHelpers
-    # MysqlConnection - building a mysql:// connection URI from
-    # Ansible-style login_* params, with the same implicit `~/.my.cnf`
-    # option-file fallback Ansible's own mysql_* modules rely on.
-    # mysql_db/mysql_user/mysql_info/mysql_query do the actual DB.open.
+    # MysqlConnection - shared helpers for the mysql_* plugins: the mysql://
+    # connection URI (with Ansible's implicit `~/.my.cnf` option-file
+    # fallback), connector/MariaDB warnings, driver gate, TLS material and
+    # connection-failure wording.
     module MysqlConnection
       # The default option file every one of community.mysql's mysql_*
       # modules threads through as `config_file:` (its argument_spec
@@ -114,12 +114,11 @@ module Krikri
         exists : String -> Bool = ->(path : String) { File.exists?(path) },
       ) : Bool
         has_mysqldb = false
-        has_pymysql = false
         package_dirs.each do |dir|
-          has_pymysql = true if exists.call(File.join(dir, "pymysql"))
+          return false if exists.call(File.join(dir, "pymysql"))
           has_mysqldb = true if exists.call(File.join(dir, "MySQLdb"))
         end
-        has_mysqldb && !has_pymysql
+        has_mysqldb
       end
 
       # Appends MYSQLDB_CONNECTOR_WARNING to result.extra["warnings"] when
@@ -136,11 +135,7 @@ module Krikri
       ) : PluginResult
         return result unless mysqldb_connector_on_host?(package_dirs, exists)
 
-        existing = result.extra["warnings"]?.try(&.as_a?)
-        texts = existing ? existing.map(&.as_s) : [] of String
-        texts << MYSQLDB_CONNECTOR_WARNING unless texts.includes?(MYSQLDB_CONNECTOR_WARNING)
-        result.extra["warnings"] = JSON::Any.new(texts.map { |text| JSON::Any.new(text) })
-        result
+        append_warning(result, MYSQLDB_CONNECTOR_WARNING)
       end
 
       # Upstream's module-level import gate (ansible.mysql/community.mysql
@@ -294,7 +289,7 @@ module Krikri
       private def self.driver_import_ok?(python : String, import_stmt : String) : Bool
         status = Process.run(python, {"-c", import_stmt}, output: Process::Redirect::Close, error: Process::Redirect::Close)
         status.success?
-      rescue
+      rescue IO::Error
         # An interpreter that cannot execute at all is not evidence a
         # driver is missing - real ansible fails the module run itself in
         # that shape, a different failure this gate does not invent.
@@ -347,7 +342,7 @@ module Krikri
         return FALLBACK_CONNECTOR unless separator == " " && !name.empty? && !version.empty?
 
         ConnectorIdentity.new(name, version)
-      rescue
+      rescue IO::Error
         FALLBACK_CONNECTOR
       end
 
@@ -361,33 +356,28 @@ module Krikri
       #   user/password (upstream: "If login_user or login_password are
       #   given, they should override the config file").
       # - login_host/login_port are NOT taken from the option file (upstream
-      #   keeps host=localhhost:3306 unless config_overrides_defaults:) -
-      #   only user/password, plus socket as a fallback when no login_host
-      #   was given, reach the URI.
-      # login_host/login_port never come from the config file. A
-      # config-file [client] socket is used when no login_unix_socket was
-      # given and the login host is the implicit/explicit 'localhost'
-      # (libmariadb's read_default_file [client] socket overrides its
-      # compiled-in default in exactly that situation).
+      #   keeps host=localhost:3306 unless config_overrides_defaults:) -
+      #   only user/password reach the URI, plus a [client] socket when no
+      #   login_unix_socket was given and the login host is the
+      #   implicit/explicit 'localhost' (libmariadb's read_default_file
+      #   [client] socket overrides its compiled-in default in exactly that
+      #   situation).
       #
-      # Default-socket fallback (round 2300215, fiaasco.mariadb): when no
-      # login_unix_socket is given, community.mysql hands its default
-      # login_host of 'localhost' plus the port to the Python driver. On
-      # the Debian-family target stacks these roles actually run on, that
-      # driver is MySQLdb/libmariadb (the role installs python3-mysqldb;
+      # Default-socket fallback for a localhost login with no socket given:
+      # community.mysql hands host='localhost' to the Python driver, which on
+      # the Debian-family target stacks these roles run on is
+      # MySQLdb/libmariadb (the role installs python3-mysqldb;
       # community.mysql prefers PyMySQL but it isn't present), and
-      # libmariadb maps a host of 'localhost' to its compiled-in
-      # unix-socket path, NOT to TCP. That is how real ansible
-      # bootstraps Debian's dual-auth root@localhost (native-password
+      # libmariadb maps localhost to its compiled-in unix socket path, NOT to
+      # TCP. That bootstraps Debian's dual-auth root@localhost (native-password
       # 'invalid' OR unix_socket) through the socket as the OS root user
       # (SO_PEERCRED): live-verified on Ubuntu 24.04 + MariaDB 10.11,
       # MySQLdb root/'' host='localhost' connects over the socket while
       # host='127.0.0.1' is denied with errno 1698. Going TCP like PyMySQL
-      # would get 'Access denied' there, which is exactly what this engine
-      # did (all four mysql_user items of the role failed). The fallback
-      # only picks a candidate path that actually exists - if none does
-      # (no local server socket at a known location), we keep the TCP
-      # behavior so a pure-TCP server still connects.
+      # gets 'Access denied' there (all four mysql_user items of
+      # fiaasco.mariadb failed). The fallback only picks a candidate path
+      # that actually exists - if none does (no local server socket at a
+      # known location), keep TCP so a pure-TCP server still connects.
       def self.resolve_socket(unix_socket : String?, host : String?, defs : NamedTuple(user: String?, password: String?, socket: String?), exists : String -> Bool = ->(path : String) { File.exists?(path) }) : String?
         # mysql_connect tests `if module.params['login_unix_socket']:` -
         # Python truthiness, so an empty string is no socket at all and
@@ -541,9 +531,9 @@ module Krikri
       # What the probe connect established about a dial that already failed:
       # `errno` is the kernel's answer (Python's OSError text follows), and
       # `timed_out` is a connect that outlived the driver's own deadline,
-      # which PyMySQL words as str(TimeoutError('timed out')). Neither one
-      # means the probe learned nothing - the port came back up between the
-      # failed dial and this one - and only then does the tail stay empty.
+      # which PyMySQL words as str(TimeoutError('timed out')). When it learned
+      # neither (the port came back up between the failed dial and this one),
+      # the tail stays empty.
       record ConnectProbe, errno : Int32? = nil, timed_out : Bool = false
 
       # Upper bound on the connect-failure probe. Real's driver waits its own
@@ -683,10 +673,16 @@ module Krikri
 
       # The task's connect_timeout as the driver would use it, defaulting to
       # the argument spec's 30. An out-of-range value never reaches a connect
-      # (see CONNECT_TIMEOUT_RANGE_MSG), so it falls back to the same cap.
-      private def self.connect_timeout_span(raw : String?) : Time::Span?
+      # (see CONNECT_TIMEOUT_RANGE_MSG), so it falls back to the probe cap.
+      private def self.connect_timeout_seconds(raw : String?) : Int64?
         seconds = python_int(raw || DEFAULT_CONNECT_TIMEOUT)
-        seconds && seconds > 0 ? seconds.seconds : nil
+        seconds && seconds > 0 ? seconds : nil
+      end
+
+      private def self.connect_timeout_span(raw : String?) : Time::Span?
+        if seconds = connect_timeout_seconds(raw)
+          seconds.seconds
+        end
       end
 
       # The connection-failure wrapper mysql_db.py, mysql_query.py,
@@ -755,17 +751,16 @@ module Krikri
       # this check's scope: the module's own argument spec (type='int') fails
       # it before the plugin runs, which the baked argspec validator
       # reproduces for every module that carries one (issue #1975).
-      CONNECT_TIMEOUT_RANGE_MSG = "connect_timeout should be >0 and <=31536000"
+      CONNECT_TIMEOUT_RANGE_MSG   = "connect_timeout should be >0 and <=31536000"
+      CONNECT_TIMEOUT_MAX_SECONDS = 31536000_i64
 
       # AnsibleModule's type='int' conversion is decimal.Decimal-based
       # (ansible-core's check_type_int parses the text with Decimal and
       # requires it to equal its own integer truncation), not Python's int():
       # "1_000" is 1000, and so are the looser "_1"/"1__0"/"1.0"/"1e3"
-      # spellings, while Crystal's #to_i reads none of them. A login_port or
-      # connect_timeout spelled that way used to crash the plugin (Invalid
-      # URI/Int32) or drop the timeout silently (issue #1977). Real's
-      # conversion has no width, so an integral value past Int64 is still
-      # accepted; this returns nil only for text Decimal cannot read
+      # spellings, while Crystal's #to_i reads none of them (issue #1977).
+      # Real's conversion has no width, so an integral value past Int64 is
+      # still accepted; this returns nil only for text Decimal cannot read
       # (`inf` included - real dies with an unhandled OverflowError there,
       # which is not worth reproducing).
       private def self.integer_value(raw : String) : BigInt?
@@ -778,7 +773,7 @@ module Krikri
         bd = BigDecimal.new(raw.strip)
         value = bd.to_big_i
         bd == BigDecimal.new(value) ? value : nil
-      rescue
+      rescue InvalidBigDecimalException
         nil
       end
 
@@ -837,7 +832,7 @@ module Krikri
       def self.connect_timeout_out_of_range?(params : Hash(String, String)) : Bool
         raw = params["connect_timeout"]? || return false
         seconds = python_int(raw) || return false
-        seconds < 1 || seconds > 31536000
+        seconds < 1 || seconds > CONNECT_TIMEOUT_MAX_SECONDS
       end
 
       private def self.build_base_uri(socket : String?, host : String?, port : String?) : URI
@@ -940,17 +935,15 @@ module Krikri
         # Real MySQL client libraries (what Ansible's own mysql_*
         # modules run on, via PyMySQL/mysqlclient), when no login_user:
         # is given at all, default the connection username to the
-        # current OS user rather than leaving it empty - relevant here
-        # specifically for login_unix_socket: connections (unix_socket
-        # auth matches the connecting OS user against a MySQL account of
-        # the same name; dev-sec mysql_hardening's own tasks all use
+        # current OS user rather than leaving it empty. This matters for
+        # login_unix_socket: connections (unix_socket auth matches the
+        # connecting OS user against a MySQL account of the same name;
+        # dev-sec mysql_hardening's own tasks all use
         # `login_unix_socket: ... | default(omit)` with no login_user:,
-        # relying on exactly this to connect as the OS root user
-        # krikri-playbook's own plugin process runs as). Previously left
-        # uri.user completely unset when login_user: was omitted, which
-        # authenticates as an empty-string username instead ("Access
-        # denied for user ''@'localhost'") - not "no username", a
-        # *different*, wrong username.
+        # relying on this to connect as the OS root user krikri-playbook's
+        # own plugin process runs as). An unset uri.user authenticates as
+        # an empty-string username instead ("Access denied for user
+        # ''@'localhost'") - a different, wrong username.
         uri.user, uri.password = credentials(user, password, defs)
 
         # The shard's own default (ssl-mode=preferred) is not used: its
@@ -968,9 +961,8 @@ module Krikri
         # shard reads the socket path FROM uri.path, so a `/dbname` path
         # component is only usable for TCP. The shard itself accepts a
         # `database` query param for both transports (Options.from_uri).
-        # Found via an ad-hoc CLI comparison sweep against Ansible
-        # (2026-09-13): mysql_query silently dropped login_db, so every
-        # unqualified query failed with "No database selected".
+        # Without it mysql_query silently drops login_db and every
+        # unqualified query fails with "No database selected".
         query_params = URI::Params.new
         query_params["ssl-mode"] = tls.mode
         if ca = tls.ca_cert
@@ -1014,8 +1006,7 @@ module Krikri
       # mysql.py), applied here because the plugin call sites pass the
       # task's raw param and real defaults it inside the module.
       private def self.append_connect_timeout(query_params : URI::Params, connect_timeout : String?)
-        raw = connect_timeout || DEFAULT_CONNECT_TIMEOUT
-        if (seconds = python_int(raw)) && seconds > 0
+        if seconds = connect_timeout_seconds(connect_timeout)
           query_params["connect_timeout"] = seconds.to_s
         end
       end
@@ -1049,7 +1040,7 @@ module Krikri
           next unless equals
           key = line[0...equals].strip.downcase
           value = line[(equals + 1)..].strip
-          client[key] = MysqlConnection.strip_quotes(value) unless key.empty?
+          client[key] = strip_quotes(value) unless key.empty?
         end
         client
       end
@@ -1072,12 +1063,11 @@ module Krikri
         {user: client["user"]?, password: client["password"]?, socket: client["socket"]?}
       end
 
-      # Resolves a config_file path to an absolute path, expanding a leading
-      # `$VAR` and `~` the way Python's
-      # os.path.expanduser(os.path.expandvars(...)) does (Ansible's
-      # path-type params pass through that before any existence check).
-      # Crystal's own File.expand_path expands neither, which is why this
-      # hand-rolls both.
+      # Resolves a config_file path the way Python's
+      # os.path.expanduser(os.path.expandvars(...)) does: expands `$VAR`/
+      # `${VAR}` anywhere and a leading `~` (Ansible's path-type params pass
+      # through that before any existence check). Crystal's own
+      # File.expand_path expands neither, which is why this hand-rolls both.
       def self.resolve_option_file_path(config_file : String) : String
         expand_path(config_file)
       end
