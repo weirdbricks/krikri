@@ -32,14 +32,11 @@ module Krikri
   end
 
   # Real's getattr on a lazy container hands back a genuine Python bound
-  # method. ansible refuses to store one: rendering or storing it fails the
-  # task with "Type 'method' is unsupported for variable storage." and the
-  # chain's innermost record prints the method's repr, while `| string`
-  # prints that same repr. The repr is stable only for the methods the lazy
-  # subclass defines in Python (`items`, `values`, `get`, `pop`, `popitem`,
+  # method. ansible refuses to store or render one, and `| string` prints
+  # its repr. The repr is stable only for the methods the lazy subclass
+  # defines in Python (`items`, `values`, `get`, `pop`, `popitem`,
   # `setdefault`); the inherited C methods report an address instead, so
-  # only the Python ones become this type (live-verified vs 2.21.6, issue
-  # #2806).
+  # only the Python ones become this type (issue #2806).
   class BoundMethodValue < KrikriJinja::Callable
     getter name : String
     getter owner_repr : String
@@ -93,12 +90,9 @@ module Krikri
     end
   end
 
-  # Real's `undef` global is the Python function `_undef` itself, so using
-  # the NAME without calling it hands the function object on: the render
-  # finalization refuses to store it, and `| string` prints Python's own
-  # `<function _undef at 0x...>` repr. A plain registered block would be an
-  # anonymous SimpleCallable with neither shape (issue #2815, live-verified
-  # vs 2.21.6).
+  # Real's `undef` global is the Python function `_undef`: using the NAME
+  # without calling it hands the function object on, so finalization refuses
+  # it and `| string` prints its Python repr (issue #2815).
   class UndefFunction < KrikriJinja::Callable
     # Python's address is allocated per process; two real runs already
     # disagree on it, so the transcript normalizer masks it (see
@@ -167,12 +161,10 @@ module KrikriJinja
 
   class Evaluator
     # A macro body is rendered by an evaluator the engine builds WITHOUT its
-    # host engine (MacroCallable#call, which passes neither engine nor the
-    # caller's finalize), so a None coming back from a macro call reached
-    # `{{ }}` unfinalized there and printed as Python's repr: the "None" line
-    # jonaspammer.apache2 wrote into its vhosts.conf, where real ansible wrote
-    # an empty line and `apache2ctl -t` passed (#2205). Real ansible carries
-    # the finalize on the environment itself, so every output node has it.
+    # host engine (MacroCallable#call passes neither engine nor finalize), so
+    # a None from a macro call must still finalize as empty rather than
+    # printing Python's "None" (issue #2205). Real carries the finalize on
+    # the environment itself, so every output node has it.
     def initialize(@ctx, engine : Engine? = nil, buf : ::IO? = nil)
       previous_def
       @engine.finalize = ANSIBLE_OUTPUT_FINALIZE if @engine.finalize.nil?
@@ -184,15 +176,13 @@ module Krikri
   # Ansible's own filters, registered directly on the krikri-jinja engine
   # shared by the module-level `render` / `evaluate_expression` helpers, so
   # expression evaluation and template rendering resolve the same names with
-  # the same semantics. This is the first batch: the filters whose behavior is
-  # pure value shaping and is already implemented against JSON::Any in
-  # FilterCore, with no Ansible-lookup or register-result dependencies.
+  # the same semantics.
   module KrikriJinjaFilters
     # A deferred container member reaches the engine as DeferredUndefined
     # (see JinjaRenderer.engine_value_from_json); JSON-level filters and
-    # tests see the raw template text the lazy container used to expose, so
-    # an untouched member stays lazy and any real consumption is caught by
-    # the existing deferred-leaf leak guards (issue #3075).
+    # tests treat it as the raw template text the lazy container holds, so an
+    # untouched member stays lazy and real consumption is caught by the
+    # deferred-leaf leak guards (issue #3075).
     private def self.jsonify_deferred(value : KrikriJinja::AnyValue) : JSON::Any
       KrikriJinja.to_json_any(VariableSubstitutor::JinjaRenderer.restore_deferred_members(value))
     end
@@ -238,8 +228,7 @@ module Krikri
     end
 
     # uri.py's is_uri/is_urn/is_url verdicts over Python's own urlparse
-    # semantics (see the register_tests comment for the live-verified
-    # shape matrix). *want* is the test name asked: "uri" accepts any
+    # semantics. *name* is the test name asked: "uri" accepts any
     # parseable string, "urn" additionally filters the lowercased `urn`
     # scheme, and "url" requires a non-empty netloc or a `file` scheme.
     # *schemes* is the optional first argument (Python's `in` check).
@@ -269,7 +258,7 @@ module Krikri
 
     # The scheme/netloc urlparse would read out of *text*, or nil where
     # urlparse raises (the two shapes that actually do: an unbracketed
-    # IPv6 netloc and an NFKC-invalid character in one). ASIIC tab/CR/LF
+    # IPv6 netloc and an NFKC-invalid character in one). ASCII tab/CR/LF
     # are stripped throughout first, like urllib does since its CVE fix.
     def self.uri_test_parse(text : String) : {String, String}?
       text = text.gsub(/[\t\r\n]/, "")
@@ -321,8 +310,7 @@ module Krikri
     # Role-local `test_plugins/*.py` define tests on the controller at run
     # time, so they are resolved per render (the rendering scope decides
     # which role's plugin directory applies) and registered on that render's
-    # own engine - the test-side twin of Krikri::UnknownFilter (Aisbergg.
-    # networkmanager's `value is list`, round 2300110).
+    # own engine - the test-side twin of Krikri::UnknownFilter.
     # *scope_source* is the same lazy whole-scope supplier as
     # UnknownFilter.ensure_python_filter's.
     def self.ensure_python_test(name : String, vars : Hash(String, JSON::Any),
@@ -445,15 +433,11 @@ module Krikri
 
     # Ansible's `bool` filter (ansible/plugins/filter/core.py's to_bool):
     # strings are lowercased and ints stringified before matching the fixed
-    # true/false keyword sets - bools are ints in Python, so `str(True)`
-    # lands on "true" - and anything else is matched as the raw object in
-    # `v in {set}` / `v == 1`, where only a float equal to 1 satisfies the
-    # fallback (1.0 -> True) and a list raises TypeError in the set
-    # membership check (caught as False). Every value that reaches the
-    # fallback instead of an early keyword return ALSO emits core's
-    # deprecation (removed in ansible-core 2.23), observed against real
-    # ansible-playbook 2.19: `{{ 1 | bool }}` -> True, `{{ 1.0 | bool }}`
-    # -> True with "coerced invalid value 1.0 (float)".
+    # true/false keyword sets; anything else is matched as the raw object in
+    # `v in {set}` / `v == 1`, where only a float equal to 1 is truthy and a
+    # list raises TypeError in the set membership check (caught as False).
+    # Every fallback value emits core's deprecation (removed in ansible-core
+    # 2.23).
     TRUE_KEYWORDS  = {"yes", "on", "true", "1"}
     FALSE_KEYWORDS = {"no", "off", "false", "0"}
 
@@ -575,12 +559,9 @@ module Krikri
 
     # PyYAML's dumper has no representer for markupsafe's Markup, and
     # ansible's to_yaml/to_nice_yaml hand the value straight to yaml.dump:
-    # the task fails inside the filter with the RepresenterError's own
-    # two-argument repr, so `{{ '<b>' | safe | to_nice_yaml }}` never
-    # renders. A Markup nested anywhere in the structure fails the same way
-    # (live-verified vs 2.21.6, issue #2890), which is why the whole boxed
-    # value is walked - the JSON-level registration could only ever see the
-    # demoted plain str.
+    # a Markup nested anywhere in the structure fails the task inside the
+    # filter with the RepresenterError's own two-argument repr, so the whole
+    # boxed value is walked (issue #2890).
     private def self.reject_markup_for_yaml(value : KrikriJinja::AnyValue, name : String) : Nil
       markup = first_markup(value) || return
       raise KrikriJinja::TemplateError.new(
@@ -612,10 +593,10 @@ module Krikri
       end
     end
 
-    # Jinja2's do_filesizeformat body: `float(value)` is done by the caller
-    # (string operands), and ints keep the operand's own text there. The
-    # byte count is compared as a float, so `1.5` reports "1 Bytes" while a
-    # literal `1` reports "1 Byte" - the exact split real has.
+    # Jinja2's do_filesizeformat over a float byte count (the caller
+    # converts numeric strings). The byte count is compared as a float, so
+    # `1.5` reports "1 Bytes" while a literal `1` reports "1 Byte" - the
+    # exact split real has.
     private def self.filesizeformat_text(bytes : Float64, binary : Bool) : String
       base = binary ? 1024.0 : 1000.0
       prefixes = binary ? ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"] : ["kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
@@ -825,19 +806,6 @@ module Krikri
       0
     end
 
-    def self.version_test(target : String, compare_to : String, operator : String) : Bool
-      cmp = compare_versions(target, compare_to)
-      case operator
-      when "==", "=", "eq"  then cmp == 0
-      when "!=", "<>", "ne" then cmp != 0
-      when "<", "lt"        then cmp < 0
-      when "<=", "le"       then cmp <= 0
-      when ">", "gt"        then cmp > 0
-      when ">=", "ge"       then cmp >= 0
-      else                       false
-      end
-    end
-
     # A registered async/connection result's integer-or-bool flag.
     def self.async_field_truthy?(value : JSON::Any, field : String) : Bool
       case raw = value.as_h?.try(&.[field]?).try(&.raw)
@@ -852,9 +820,6 @@ module Krikri
     rescue
       false
     end
-
-    URN_PATTERN = /^urn:[a-zA-Z0-9][a-zA-Z0-9-]{0,31}:[a-zA-Z0-9()+,\-.:=@;$_!*'%\/?#]+$/i
-    URL_PATTERN = /\A[a-zA-Z][a-zA-Z0-9+.\-]*:\/\/\S+\z/
 
     # Python's `value % num == 0` for the divisibleby test (IT-005/IT-006).
     # A string operand goes through Python's %-formatting, so a plain
@@ -941,7 +906,7 @@ module Krikri
         # Raw-value registration instead of register_default_json_test: the
         # JSON wrapper coerces a lenient Undefined operand to null, so the test
         # could only report it as "Input version value cannot be empty". Real
-        # ansible-playbook 2.19 names the missing variable instead: for
+        # ansible names the missing variable instead: for
         # "{{ dirsrv_package_version is version('1.4.0', '<') }}" with the
         # variable never set it fails with "'dirsrv_package_version' is
         # undefined". Returning false here lets the lenient evaluation finish so
@@ -956,7 +921,7 @@ module Krikri
           begin
             # The same kwargs semantics as the `when:`-side evaluator
             # (conditional_evaluator.cr's evaluate_version_test, which owns
-            # the full validation-order pinning against 2.19.11): trailing
+            # the full validation-order pinning): trailing
             # strict=/version_type= kwargs select the comparison scheme,
             # positionals past the operator bind to strict/version_type in
             # signature order, and the same error wordings apply - kept in
@@ -1285,11 +1250,9 @@ module Krikri
     end
 
     # The ipaddr family's query/count argument in the core's text form:
-    # real netaddr accepts an int query (`| ansible.utils.ipaddr(1)` =
-    # "the first usable address of the network", live-verified), so the
-    # integer must reach IpAddrCore as "1" text - `&.as_s` on it was the
-    # "Cast from Int64 to String failed" crash of the bersace.dockerdns
-    # round (issue #335).
+    # real netaddr accepts an int query (`| ansible.utils.ipaddr(1)` is the
+    # first usable address), so the integer must reach IpAddrCore as text,
+    # not be cast with `&.as_s` (issue #335).
     private def self.ipaddr_query_text(arg : JSON::Any?) : String
       case raw = arg.try(&.raw)
       when String  then raw
@@ -1317,17 +1280,12 @@ module Krikri
     end
 
     # ansible-core 2.21's Jinja2Loader re-runs PluginLoader#__init__ with the
-    # loader's own (empty) alias mapping whenever the templating engine is
-    # deep-copied, so Display deprecates the instantiation of BOTH the filter
-    # and test loaders. The ansible.utils filters reach that copy by handing
-    # their parameters to AnsibleArgSpecValidator, whose ValidationResult
-    # deep-copies them: a list/dict argument is ansible's lazy container
-    # wrapper, and its __deepcopy__ copies the templar it carries - with both
-    # Jinja2Loaders hanging off it. Live-verified against ansible-core 2.21.6
-    # with the pinned ansible.utils 6.0.0: a list argument (from a variable or
-    # a template literal) warns, a str/int one never does, and repeated calls
-    # still print the pair once per run because Display dedupes identical
-    # deprecation text.
+    # loader's own empty alias mapping when the templating engine is
+    # deep-copied, which Display deprecates for both the filter and test
+    # loaders. The ansible.utils filters deep-copy a list/dict argument
+    # through AnsibleArgSpecValidator; a str/int argument never warns, and
+    # Display dedupes repeated deprecation text (live-verified vs 2.21.6 and
+    # ansible.utils 6.0.0).
     LOADER_ALIASES_HELP_TEXT = "Aliases should be defined in the collection's meta/runtime.yml file, " \
                                "by using symlinks, or the caller should query the plugin loader for " \
                                "each identifier. Set the DISPLAY_TRACEBACK configuration to 'deprecated' " \
@@ -1462,7 +1420,7 @@ module Krikri
     end
 
     def self.register : Nil
-      KrikriJinja.default_engine.finalize = ->(value : KrikriJinja::AnyValue) { ansible_finalize(value) }
+      KrikriJinja.default_engine.finalize = KrikriJinja::ANSIBLE_OUTPUT_FINALIZE
       # The engine's own random filter only recognises Int64/Bool as ints,
       # so a Python int wider than Int64 is treated as a sequence and fails
       # with "'int' object is not iterable"; ansible's rand() also reports
@@ -1482,37 +1440,17 @@ module Krikri
         KrikriJinja.default_engine.filters.delete("strip")
       end
       # ansible-core exposes `omit` as a Jinja GLOBAL in every templating
-      # context (_jinja_bits.py passes `omit=Omit` into the Jinja globals),
-      # so a `.j2` template file's `val != omit` / `x | default(omit)`
-      # resolves - live-verified against 2.19.11. The expression and
-      # task-param paths already resolve the name themselves
-      # (JinjaVarResolver, ExpressionEvaluator, JinjaHostContext), but the
-      # template ACTION plugin renders through `Engine#render_string` with
-      # no resolver, so the name was simply undefined there:
-      # "Failed to render template: line 0: 'omit' is undefined"
-      # (Turgon37.sudoers' templates/_macros.j2, galaxyproject.slurm's
-      # slurm.conf.j2/generic.conf.j2). Registered as the same sentinel
-      # every other path compares against, so `val != omit` behaves the
-      # same everywhere; derive_engine copies it into the template
-      # plugin's own derived engine.
+      # context, so a `.j2` template file's `val != omit` / `x | default(omit)`
+      # resolves. Registered as the same sentinel every other path compares
+      # against, and derive_engine copies it into derived engines.
       KrikriJinja.default_engine.register_global("omit", Krikri::OMIT_SENTINEL)
-      # `undef(hint=...)` is a Jinja GLOBAL in every templating context
-      # (ansible/template/__init__.py passes it into the globals), NOT a
-      # variable: roles use it as a deliberately-failing default
-      # (`cert_checker_email: "{{ undef(hint='You must specify an email
-      # to receive reports.') }}"`, deekayen.cert_checker, round 5460361).
-      # It RETURNS a strict undefined carrying the hint as its failure
-      # message - `| default('x')` still catches it ("x" renders) and
-      # `is defined` is false (live-verified against 2.19.11); only a
-      # bare use fails, with the hint verbatim ("Error while resolving
-      # value for 'msg': You must specify an email..."), and the no-hint
-      # form fails with "Mandatory variable has not been overridden".
-      # Without this registration the name fell through to a missing
-      # VARIABLE ("'undef' is undefined") and the role's real hint text
-      # never surfaced anywhere. The value is UndefFunction (not a plain
-      # registered block) because `{% set x = undef %}` stores the FUNCTION
-      # itself on real - the render then refuses to finalize it - and
-      # `| string` of it prints Python's function repr (issue #2815).
+      # `undef(hint=...)` is a Jinja GLOBAL in every templating context, not
+      # a variable: it RETURNS a strict undefined carrying the hint as its
+      # failure message - `| default('x')` catches it and `is defined` is
+      # false; a bare use fails with the hint, or "Mandatory variable has not
+      # been overridden" without one. The value is UndefFunction, not a plain
+      # registered block, so `{% set x = undef %}` stores the FUNCTION itself
+      # and `| string` prints its Python repr (issue #2815).
       KrikriJinja.default_engine.register_global("undef", KrikriJinja::AnyValue.new(UndefFunction.new))
       # Python's str() of that function is its repr, which the engine's own
       # `string` filter could not produce (it renders every Callable as
@@ -1546,16 +1484,10 @@ module Krikri
       end
 
       # Jinja2's make_attrgetter feeds every attribute segment through
-      # Environment.getitem, which retries an all-digit segment as an
-      # INTEGER INDEX after the string lookup fails. krikri-jinja's
-      # engine-side get_attr only knows dict keys and method names, so
-      # map(attribute='1') over groupby's [grouper, list] pairs yielded
-      # undefined for every item - and Xenion1987.user_management's
-      # vars/main.yml merges its layered user lists through exactly that
-      # chain, so its strict loop-source templating failed with
-      # "'missing' is undefined" while ansible ran the USER task ok
-      # (issue #389). Resolve segments here: engine get_attr first (dict
-      # key "1", method names), then int indexing on lists and strings.
+      # Environment.getitem, which retries an all-digit segment as an INTEGER
+      # INDEX after the string lookup fails. Resolve segments here: engine
+      # get_attr first (dict key, method names), then int indexing on lists
+      # and strings (issue #389).
       map_attr_segment = ->(current : KrikriJinja::AnyValue, part : String) : KrikriJinja::AnyValue? do
         found = KrikriJinja.get_attr(current, part)
         if found.nil? || found.raw.is_a?(KrikriJinja::Undefined)
@@ -1573,21 +1505,10 @@ module Krikri
         found
       end
 
-      # A missing path segment is Jinja2's undefined MARKER, and
-      # ansible-core 2.19+ makes that marker STRICT: any consumer needing
-      # the value (a test such as eq, bare truthiness, `| list`) fails the
-      # task with the marker's own hint, "object of type '<type>' has no
-      # attribute '<part>'", while `defined`/`undefined` and map's
-      # `default=` still answer without touching it (live-verified vs
-      # 2.21.6 for selectattr with and without a test, rejectattr,
-      # map(attribute=), and dotted paths). Handing krikri-jinja's bare
-      # context.undefined here instead loses both the hint and the
-      # strictness, so a `selectattr('status', 'eq', 200)` over a
-      # check-mode loop result - whose entries have no `status` at all,
-      # uri being a module that does not support check mode - silently
-      # matched nothing and the following `first` failed with "No first
-      # item, sequence was empty." where real names the missing attribute
-      # (issue #2380, sig-ansible.tomcat).
+      # A missing path segment is Jinja2's strict undefined marker: consuming
+      # it fails with the marker's hint "object of type '<type>' has no
+      # attribute '<part>'", while `defined`/`undefined` and map's `default=`
+      # still answer without touching it (issue #2380).
       attr_path_lookup = ->(item : KrikriJinja::AnyValue, attr : String, context : KrikriJinja::Context) do
         current = item
         missing_on : KrikriJinja::AnyValue? = nil
@@ -1617,13 +1538,11 @@ module Krikri
         end
       end
 
-      # map(attribute='a.b') resolves the dotted path through nested dicts:
-      # Ansible gives the nested value, where krikri-jinja's map looked up
-      # the literal key "a.b" and yielded undefined for every item
-      # (ansible_facts.q through a registered result list, triplepoint's
-      # secure_device ufw policies). The attribute forms are intercepted
-      # (see attr_path_lookup for why the miss carries the marker); a
-      # filter/test/none form keeps krikri-jinja's own implementation.
+      # map(attribute='a.b') resolves the dotted path through nested dicts
+      # (ansible_facts.q through a registered result list). The attribute
+      # form is intercepted (see attr_path_lookup for why the miss carries
+      # the marker); a filter/test/none form keeps krikri-jinja's own
+      # implementation.
       original_map = KrikriJinja::BUILTIN_FILTERS["map"]
       KrikriJinja.default_engine.register_filter("map") do |value, args, kwargs, context|
         attr = kwargs["attribute"]?
@@ -1647,19 +1566,10 @@ module Krikri
         end
       end
 
-      # selectattr/rejectattr resolve a dotted attribute path through
-      # nested dicts and list indices, exactly like map's attribute form:
-      # krikri-jinja's builtins looked up the literal key "a.b" and never
-      # matched, so a following `first` failed with "No first item,
-      # sequence was empty." (issue #127, zabbix-agent2's
-      # zip-then-selectattr shape). Jinja2's make_attrgetter turns an
-      # all-digit segment into an integer list index, so '1.rc' reads the
-      # second list element's "rc" rather than a dict key "1". An
-      # all-digit attribute on its own is just as much an index, and
-      # krikri-jinja's engine-side get_attr only knows dict keys and
-      # method names: `zip | selectattr('0', 'match', '^pub:')` never
-      # matched, leaving buluma.zabbix_repository's verified key list
-      # empty and its assertion failing (issue #2087).
+      # selectattr/rejectattr resolve a dotted attribute path through nested
+      # dicts and list indices, exactly like map's attribute form. Jinja2's
+      # make_attrgetter turns an all-digit segment into an integer list index
+      # (issues #127 and #2087).
       attr_path_select = ->(value : KrikriJinja::AnyValue, args : Array(KrikriJinja::AnyValue), kwargs : Hash(String, KrikriJinja::AnyValue), context : KrikriJinja::Context, keep : Bool) do
         attr = args[0]?.try(&.raw.as?(String)) ||
                raise KrikriJinja::TemplateError.new("selectattr/rejectattr requires an attribute", 0)
@@ -1709,21 +1619,11 @@ module Krikri
       end
 
       # sum(attribute=) resolves each item's attribute through Jinja2's
-      # make_attrgetter and CONSUMES it in the reduction, so a miss fails
-      # with ansible-core's marker hint rather than an operand error: real
-      # 2.21.6 reports "object of type 'dict' has no attribute 'n'" for
-      # `[{'n': 1}, {'m': 2}] | sum(attribute='n')` where the engine
-      # reduced a bare undefined and answered "unsupported operand
-      # type(s) for +" (issue #2772).
-      #
-      # The reduction itself is CPython's builtin sum(), i.e. operator.add
-      # from the start value, so a LIST start concatenates (the shape
-      # openstack.ansible-hardening's `sum(attribute='packages',
-      # start=[])` relies on), a STRING start is refused by sum() itself,
-      # and a DICT start has no + at all. The engine's implementation only
-      # adds numbers, so a container start fell through to the hand-rolled
-      # fallback and reached the task argument as JSON text where real keeps
-      # the list (issue #2803).
+      # make_attrgetter and consumes it in the reduction, so a miss fails with
+      # ansible-core's marker hint. The reduction itself is CPython's builtin
+      # sum() from the start value: a LIST start concatenates, a STRING start
+      # is refused by sum() itself, and a DICT start has no + at all (issues
+      # #2772 and #2803).
       builtin_sum = KrikriJinja.default_engine.filters["sum"]
       KrikriJinja.register_default_filter("sum") do |value, args, kwargs, context|
         attr = kwargs["attribute"]?
@@ -1775,24 +1675,13 @@ module Krikri
       end
 
       # Jinja2's do_join is `sep.join(map(str, value))`, so a non-iterable
-      # operand raises Python's TypeError, which ansible reports as the
-      # filter plugin's own failure: real 2.21.6 fails `{{ 5 | join(',') }}`
-      # with "The filter plugin 'ansible.builtin.join' failed: 'int' object
-      # is not iterable". The engine words it with Crystal's class name and
-      # no wrapper, so a template FILE render reported "Failed to render
-      # template: line 0: Int64 object is not iterable" instead (issue
-      # #2772). Iterables keep the engine's own implementation.
+      # operand raises Python's TypeError wrapped as the filter plugin's own
+      # failure (issues #2771 and #2772). Iterables keep the engine's
+      # implementation.
       builtin_join = KrikriJinja.default_engine.filters["join"]
       KrikriJinja.register_default_filter("join") do |value, args, kwargs, context|
-        case value.raw
-        when Array, KrikriJinja::GeneratorValue, String, KrikriJinja::Markup,
-             KrikriJinja::TupleValue, Hash, KrikriJinja::Undefined
-          builtin_join.call(value, args, kwargs, context)
-        else
-          raise KrikriJinja::TemplateError.new(
-            "The filter plugin 'ansible.builtin.join' failed: " \
-            "'#{KrikriJinja.type_label(value)}' object is not iterable", 0)
-        end
+        raise iterable_filter_failure("join", value) unless iterable_filter_operand?(value)
+        builtin_join.call(value, args, kwargs, context)
       end
 
       # Ansible's reverse filter wraps the TypeError of a non-iterable operand
@@ -1812,14 +1701,10 @@ module Krikri
         end
       end
 
-      # Jinja2's do_groupby (ansible.builtin.groupby is sync_do_groupby) is
-      # do_groupby(environment, value, attribute, default=None,
-      # case_sensitive=False): the pairs are _GroupTuple namedtuples and the
-      # attribute is a make_attrgetter path whose dot-separated segments each
-      # go through Environment.getitem. krikri-jinja's builtin emitted plain
-      # [grouper, list] lists and looked the attribute up literally, so a
-      # rendered pair read "[['a', ...]]" instead of "[('a', ...)]" and
-      # `groupby('n.x')` failed "'missing' is undefined" (issue #2730).
+      # Jinja2's do_groupby (ansible.builtin.groupby is sync_do_groupby)
+      # yields _GroupTuple namedtuples and resolves the attribute path through
+      # Environment.getitem. krikri-jinja's builtin emitted plain lists and
+      # looked attributes up literally (issue #2730).
       KrikriJinja.default_engine.register_filter("groupby") do |value, args, kwargs, context|
         if unknown = kwargs.keys.find { |key| !{"attribute", "default", "case_sensitive"}.includes?(key) }
           raise KrikriJinja::TemplateError.new(
@@ -1896,11 +1781,7 @@ module Krikri
         # MARKER - escapes unwrapped (live-verified vs 2.21.6, issue
         # #2730). Iteration is where Python's own TypeError surfaces.
         raw_items = value.raw
-        iterable = raw_items.is_a?(Array) || raw_items.is_a?(KrikriJinja::GeneratorValue) ||
-                   raw_items.is_a?(String) || raw_items.is_a?(KrikriJinja::Markup) ||
-                   raw_items.is_a?(KrikriJinja::TupleValue) || raw_items.is_a?(Hash) ||
-                   raw_items.is_a?(KrikriJinja::Undefined)
-        unless iterable
+        unless iterable_filter_operand?(value)
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.groupby",
               "'#{py_raw_type_name(raw_items)}' object is not iterable"), 0)
@@ -1945,34 +1826,17 @@ module Krikri
         KrikriJinja::AnyValue.new(ansible_bool_value(value))
       end
 
-      # ansible validates default()'s `boolean` flag (jinja2's third parameter)
-      # as a real bool before it does anything else
-      # (`validate_arg_type('boolean', boolean, bool)` in ansible_default), so
-      # a role that puts its intended fallback in that slot -
-      # michaelsjp.ansible_role_bootstrap's
-      # `bootstrap_hc_utils_version|default('', '0.0.3-1_all')` in its
-      # hc-utils URL - fails the task with the argument's own type name
-      # instead of quietly rendering the empty-string fallback (issue #2487).
-      # The engine's builtin still answers every other call, so the
-      # undefined/falsy rules stay the engine's own.
+      # ansible validates default()'s `boolean` flag as a real bool before
+      # anything else; override_default_filter adds that check while the
+      # engine builtin keeps the undefined/falsy semantics (issue #2487).
       override_default_filter("default")
       override_default_filter("d")
 
-      # ternary is a PASS-THROUGH filter in real Jinja2/Ansible: the filter
-      # receives its arguments as Python objects and returns one of them
-      # verbatim, so an argument that is a strict Undefined (a registered
-      # skipped task's missing `.stdout`, say) flows through UNCONSUMED and
-      # only raises if the selection actually lands on it - verified against
-      # ansible-core 2.19.11: `{{ false | ternary(skipped.stdout, 'hello') }}`
-      # renders "hello", `{{ true | ternary(skipped.stdout, 'hi') }}` fails
-      # with "object of type 'dict' has no attribute 'stdout'" (the same
-      # laziness the `X if COND else Y` expression already has). The JSON
-      # wrapper raised the moment the undefined argument crossed into the
-      # filter, failing the taken-branch case (adfinis-sygroup.motd's own
-      # `{{ motd_cowsay | ternary(motd_cowsay_message.stdout, motd_message) }}`
-      # with motd_cowsay false). Registered as a NATIVE filter so the
-      # AnyValue arguments (undefined ones included) pass through untouched;
-      # only the CONDITION is consumed, exactly like real's bool(value).
+      # ternary is a PASS-THROUGH filter: arguments arrive as Python objects
+      # and one is returned verbatim, so a strict Undefined flows through
+      # UNCONSUMED and only raises if selected. Registered natively so the
+      # AnyValue arguments pass through untouched; only the condition is
+      # consumed, like real's bool(value) (issue #2771).
       KrikriJinja.register_default_filter("ternary") do |value, args, kwargs, _ctx|
         # CPython's own signature check, with the argument names and the
         # plugin wrapper real prints: a filter that never ran is still a
@@ -1993,9 +1857,8 @@ module Krikri
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
         end
-        # A LENIENT undefined condition keeps the old JSON-wrapper behavior
-        # (it crossed into the filter as JSON null: the none_val branch won
-        # when one was given); a STRICT one raises right here, matching
+        # A LENIENT undefined condition acts like JSON null: the none_val
+        # branch wins when one was given. A STRICT one raises here, matching
         # real's bool(undefined) inside the filter.
         lenient_undefined = value.raw.is_a?(KrikriJinja::Undefined) &&
                             !value.raw.as(KrikriJinja::Undefined).strict?
@@ -2050,7 +1913,7 @@ module Krikri
       # xmlattr is Jinja2's do_xmlattr (ansible.builtin.xmlattr): every value
       # that is neither None nor undefined becomes ` key="escaped"`, joined
       # by spaces and prefixed with one space unless autospace is false.
-      # Never registered before, so the engine's own builtin leaked AnyValue
+      # Registered natively because the engine's own builtin leaked AnyValue
       # reprs as the attribute values (issue #2871).
       KrikriJinja.register_default_filter("xmlattr") do |value, args, kwargs, _ctx|
         autospace_arg = args[0]? || kwargs["autospace"]?
@@ -2081,13 +1944,12 @@ module Krikri
       end
 
       # lower/upper/trim/replace are krikri-jinja builtins; re-register them
-      # with a strict-undefined pass-through (same interception shape as
-      # selectattr/rejectattr above): Ansible passes an undefined value
-      # through string filters unconsumed (verified live against 2.19 - a
-      # discarded ternary branch never fails, the error only surfaces if the
-      # value is actually rendered), while register_default_json_filter's
-      # own to_json_any conversion would raise on the spot. A `default`
-      # further down the same chain still consumes the passing undefined.
+      # with a strict-undefined pass-through: Ansible passes an undefined
+      # value through string filters unconsumed (a discarded ternary branch
+      # never fails; the error only surfaces if the value is rendered), while
+      # register_default_json_filter's own to_json_any conversion would raise
+      # on the spot. A `default` further down the same chain still consumes
+      # the passing undefined.
       {
         "lower" => KrikriJinja::BUILTIN_FILTERS["lower"],
         "upper" => KrikriJinja::BUILTIN_FILTERS["upper"],
@@ -2101,10 +1963,8 @@ module Krikri
       end
 
       # jinja2's do_replace needs both `old` and `new`; the shard's builtin
-      # defaults a missing new to "", so `'abc' | replace('b')` silently
-      # deleted the character, where real raises Python's own TypeError
-      # (issue #2732). The strict-undefined pass-through above still
-      # applies.
+      # defaults a missing new to "", while real raises Python's own TypeError
+      # (issue #2732). The strict-undefined pass-through above still applies.
       replace_builtin = KrikriJinja::BUILTIN_FILTERS["replace"]
       KrikriJinja.default_engine.register_filter("replace") do |value, args, kwargs, context|
         raw = value.raw
@@ -2122,8 +1982,8 @@ module Krikri
         replace_builtin.call(value, args, kwargs, context)
       end
 
-      # Second batch: pure string/collection shaping filters whose JSON-level
-      # implementations already live in FilterCore.
+      # String/collection shaping filters whose JSON-level implementations
+      # live in FilterCore.
       #
       # These filters read their operand through Python's str() (to_text /
       # to_bytes with nonstring='simplerepr'), so a bool has to arrive as
@@ -2131,12 +1991,9 @@ module Krikri
       # to a different digest and encodes to different base64 (issue #2745).
       #
       # Ansible passes an undefined value through these string filters
-      # unconsumed (verified live against 2.19 with an undefined input
-      # inside an unselected ternary branch), so the strict-undefined error
-      # only surfaces if the value is actually rendered or consumed by a
-      # later `default`. register_default_json_filter's own to_json_any
-      # conversion raises for a strict Undefined before the filter body
-      # runs, so the guard has to sit at the AnyValue level.
+      # unconsumed, so the strict-undefined error only surfaces if the value
+      # is rendered or consumed by a later `default`; the guard sits at the
+      # AnyValue level because to_json_any raises for a strict Undefined.
       undefined_passthrough_string_filters = Set{
         "b64encode", "basename", "dirname", "md5", "normpath", "quote",
       }
@@ -2148,7 +2005,6 @@ module Krikri
         "dirname"      => ->(s : String) { VariableSubstitutor::FilterCore.dirname(s) },
         "win_basename" => ->(s : String) { VariableSubstitutor::FilterCore.win_basename(s) },
         "win_dirname"  => ->(s : String) { VariableSubstitutor::FilterCore.win_dirname(s) },
-        "to_uuid"      => ->(s : String) { VariableSubstitutor::FilterCore.to_uuid(s) },
         "md5"          => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
         "sha1"         => ->(s : String) { VariableSubstitutor::FilterCore.sha1(s) },
         "quote"        => ->(s : String) { Process.quote(s) },
@@ -2168,14 +2024,12 @@ module Krikri
         end
       end
 
-      # filesizeformat/dictsort/round are Jinja2 builtins registered for
-      # their natural operand type only: a string filesizeformat or a
-      # wrong-type dictsort/round made the engine raise, and the hand-rolled
-      # fallback then reported "No filter named 'X'" instead of real's value
-      # or plugin failure (issue #2869). Each is wrapped: filesizeformat
-      # accepts a float-convertible string (Jinja's `float(value)`), while
-      # dictsort/round keep the builtin for valid operands and raise real's
-      # own plugin error for the rest.
+      # filesizeformat/dictsort/round are Jinja2 builtins for their natural
+      # operand type only; each is wrapped so a string filesizeformat or a
+      # wrong-type dictsort/round gets real's value or plugin error instead of
+      # the hand-rolled fallback's "No filter named 'X'" (issue #2869).
+      # filesizeformat accepts a float-convertible string (Jinja's
+      # `float(value)`); dictsort/round keep the builtin for valid operands.
       filesizeformat_builtin = KrikriJinja::BUILTIN_FILTERS["filesizeformat"]
       KrikriJinja.register_default_filter("filesizeformat") do |value, args, kwargs, context|
         if (text = value.raw.as?(String))
@@ -2218,10 +2072,9 @@ module Krikri
       end
 
       # checksum's second parameter is a CALLABLE (secure_hash_s' hash_func,
-      # default sha1), so `'hello' | checksum('sha256')` calls a str and
-      # fails with Python's "'str' object is not callable" where this
-      # handler map silently ignored the argument (issue #2732). Every
-      # extra argument is non-callable in template space.
+      # default sha1), so `'hello' | checksum('sha256')` fails with Python's
+      # "'str' object is not callable" (issue #2732). Every extra argument is
+      # non-callable in template space.
       KrikriJinjaFilters.register_json_filter("checksum") do |value, args, kwargs|
         unless args.empty? && kwargs.empty?
           offending = args[0]? || kwargs.values.first?
@@ -2257,8 +2110,7 @@ module Krikri
 
       # to_uuid's namespace: positional or keyword (`to_uuid(x, ns)` /
       # `to_uuid(x, namespace=ns)` - real filter_plugin's plain second
-      # parameter). Registered AFTER the batch above so this kwargs-aware
-      # handler is the one the engine sees.
+      # parameter).
       KrikriJinjaFilters.register_json_filter("to_uuid") do |value, args, kwargs|
         namespace = kwargs["namespace"]? || args[0]? || JSON::Any.new("361E6D51-FAEC-444A-9079-341386DA8E2E")
         JSON::Any.new(VariableSubstitutor::FilterCore.to_uuid(py_str(value), py_str(namespace)))
@@ -2304,7 +2156,6 @@ module Krikri
         ]))
       end
 
-      # Third batch: collection filters plus Ansible's omit/mandatory/type_debug.
       KrikriJinjaFilters.register_json_filter("omit") do |value, args, _kwargs|
         drop = args.map(&.to_s)
         case raw = value.raw
@@ -2315,22 +2166,14 @@ module Krikri
         end
       end
 
-      # A pass-through that only ever fails on a genuinely UNDEFINED value,
-      # and native rather than JSON-level because a JSON filter can never see
-      # that value: the conversion finalizes the undefined ("'x' is
-      # undefined") before the body runs. Real hands the AnsibleUndefined to
-      # the filter, whose AnsibleFilterError gets the engine's plugin wrapper
-      # - a .j2 `{{ x | mandatory }}` (clutterbox.dehydrated's config.j2,
-      # issue #2226) fails with "The filter plugin
+      # Native rather than JSON-level because a JSON filter cannot see a
+      # strict undefined: conversion would finalize it before the body runs.
+      # A .j2 `{{ x | mandatory }}` fails with "The filter plugin
       # 'ansible.builtin.mandatory' failed: Mandatory variable 'x' not
-      # defined." as both the task error and its cause, never the bare
-      # undefined.
-      #
-      # A DEFINED null still passes through and renders as an empty string
-      # (issue #132): only an undefined value fails. Acceptance is limited to
-      # a STRICT undefined - the lenient engine renders (variable
-      # re-templating) rely on an unresolvable value staying unresolvable,
-      # and their callers word the failure themselves.
+      # defined." as both task error and cause (issues #2226 and #132); a
+      # defined null passes through and renders empty. Only a strict undefined
+      # fails - lenient re-templating paths rely on unresolvable values
+      # staying unresolvable.
       KrikriJinja.register_default_filter("mandatory") do |value, args, kwargs, _ctx|
         if (undefined = value.raw.as?(KrikriJinja::Undefined)) && undefined.strict?
           detail = mandatory_message(undefined, args[0]? || kwargs["msg"]?)
@@ -2372,16 +2215,11 @@ module Krikri
       end
 
       # path_join takes a list of components; an absolute one resets. Native
-      # (not JSON-wrapped) because ansible's own path_join hands a TUPLE
-      # operand straight to os.path.join: a strict undefined inside one
-      # crosses the filter unconsumed and fails THERE, TypeError included in
-      # the plugin wrapper ("The filter plugin 'ansible.builtin.path_join'
-      # failed: expected str, bytes or os.PathLike object, not
-      # UndefinedMarker", live-verified vs 2.21.6, issue #1853). The JSON
-      # wrapper finalized the undefined on the way in, so the task reported
-      # the attribute miss instead. A LIST literal keeps the old behavior on
-      # purpose: real consumes a list literal's elements before the filter
-      # runs, so there the attribute miss IS the message (also live-verified).
+      # because ansible hands a TUPLE operand straight to os.path.join: a
+      # strict undefined inside one crosses unconsumed and fails with the
+      # TypeError in the plugin wrapper (issue #1853). A LIST literal keeps
+      # the JSON-path behavior because real consumes its elements before the
+      # filter runs.
       KrikriJinja.register_default_filter("path_join") do |value, args, _kwargs, _ctx|
         # 2.21's path_join(paths) takes only the piped value; the removed
         # variadic form is Python's own arity TypeError (issue #2867).
@@ -2424,10 +2262,6 @@ module Krikri
           raise_split_error(ex.message || "empty separator")
         end
       end
-
-      # Fourth batch: the ansible.utils ipaddr family, jmespath, and the
-      # YAML/JSON conversion filters, all of which already have JSON-level
-      # implementations shared with the hand-rolled FilterEngine.
 
       # The remaining Ansible filters keep Krikri's own JSON-level
       # implementations (FilterEngine) as the single source of truth, reached
@@ -2507,15 +2341,11 @@ module Krikri
       end
 
       # Jinja2's `first`/`last`/`min`/`max` on an empty sequence produce a
-      # STRICT undefined that fails only when it is USED, not when it is
-      # produced - so `([] | first).name | default('NONE')` yields the
-      # default instead of failing (philnewm.blender, issue #726). A
-      # chainable strict undefined keeps both halves of that: `{{ [] |
-      # first }}` still raises at render time, while a `.name` chain and a
-      # consuming `default(...)` stay lazy. min/max carry Jinja's own
-      # aggregated-item wording (krikri#2697); the engine returns the same
-      # hint, but krikri's task-arg render is lenient, so only a strict
-      # undefined here surfaces as the `Task failed: ...` real reports.
+      # STRICT chainable undefined that fails only when USED, so
+      # `([] | first).name | default('NONE')` yields the default while
+      # `{{ [] | first }}` raises at render time (issue #726). min/max carry
+      # Jinja's own aggregated-item wording; krikri's task-arg render is
+      # lenient, so only a strict undefined here surfaces as the task failure.
       {"first" => "No first item, sequence was empty.",
        "last"  => "No last item, sequence was empty.",
        "min"   => "No aggregated item, sequence was empty.",
@@ -2539,13 +2369,9 @@ module Krikri
       end
 
       # Python's list()/set() raise TypeError for a NON-ITERABLE operand, so
-      # real 2.21.6 fails `{{ none | list }}` and `{{ none | unique }}` with
-      # "The filter plugin 'ansible.builtin.<name>' failed: 'NoneType'
-      # object is not iterable". The engine's list raised a bare
-      # Crystal-classed error and its unique answered an EMPTY sequence
-      # (lazily, through a failing generator), both of which the task-arg
-      # render's lenient retry turned into a value where real fails the
-      # task (issue #2892, live-verified).
+      # `{{ none | list }}` and `{{ none | unique }}` fail with
+      # "The filter plugin 'ansible.builtin.<name>' failed: '<type>' object
+      # is not iterable" (issue #2892).
       {"list", "unique"}.each do |filter_name|
         iterable_builtin = KrikriJinja.default_engine.filters[filter_name]
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
@@ -2556,45 +2382,11 @@ module Krikri
         end
       end
 
-      # Jinja2's join, but with the TypeError wording ansible's filter plugin
-      # reports and the plugin wrapper around it. The engine's iteration
-      # guard names Crystal's class ("Nil object is not iterable") where
-      # CPython says "'NoneType' object is not iterable", and a .j2 render
-      # turned that into the generic "Failed to render template" instead of
-      # real's crash shape (issue #2771, live-verified vs 2.21.6). Only that
-      # guard is re-worded; attribute=/d= keep the engine builtin's handling.
-      join_builtin = KrikriJinja.default_engine.filters["join"]
-      KrikriJinja.register_default_filter("join") do |value, args, kwargs, ctx|
-        begin
-          join_builtin.call(value, args, kwargs, ctx)
-        rescue ex : KrikriJinja::TemplateError
-          unless (m = ex.raw_message.match(/\A'?([A-Za-z0-9]+)'? object is not iterable\z/))
-            raise ex
-          end
-          python_name = case m[1]
-                        when "Nil"     then "NoneType"
-                        when "Bool"    then "bool"
-                        when "Float64" then "float"
-                        when "Int64"   then "int"
-                        else                m[1]
-                        end
-          raise KrikriJinja::TemplateError.new(
-            PluginFailure.message("filter", "ansible.builtin.join",
-              "'#{python_name}' object is not iterable"), 0)
-        end
-      end
-
       # Jinja2's sort is do_sort(value, reverse=False, case_sensitive=False,
-      # attribute=None), and ansible.builtin.sort exposes that signature
-      # verbatim: the positional slots are real, and an unknown keyword is
-      # refused by CPython before do_sort's body runs (issue #2729,
-      # live-verified vs 2.21.6: `sort(by='value')` fails "do_sort() got an
-      # unexpected keyword argument 'by'"). The engine builtin reads only the
-      # keyword forms. The ordering is Python's sorted() too: equal keys keep
-      # their original order even when reversed, and a mixed-type list is
-      # refused with Python's TypeError instead of being ordered by Crystal's
-      # class names (issue #2729: `[3,'a',1,'B'] | sort` fails "'<' not
-      # supported between instances of 'str' and 'int'").
+      # attribute=None): positional slots are real, unknown keywords are
+      # refused by CPython, and ordering is Python's sorted() - equal keys
+      # keep their original order even when reversed, and a mixed-type list
+      # names the two Python types (issue #2729).
       KrikriJinja.register_default_filter("sort") do |value, args, kwargs, ctx|
         if unknown = kwargs.keys.find { |key| !{"reverse", "case_sensitive", "attribute"}.includes?(key) }
           raise KrikriJinja::TemplateError.new(
@@ -2604,15 +2396,8 @@ module Krikri
         reverse = sort_flag(args[0]?, kwargs["reverse"]?)
         case_sensitive = sort_flag(args[1]?, kwargs["case_sensitive"]?)
         attribute = (args[2]? || kwargs["attribute"]?).try(&.raw.as?(String))
-        items = case value.raw
-                when Array, KrikriJinja::GeneratorValue, String, KrikriJinja::Markup,
-                     KrikriJinja::TupleValue, Hash, KrikriJinja::Undefined
-                  KrikriJinja.to_iterable(value)
-                else
-                  raise KrikriJinja::TemplateError.new(
-                    PluginFailure.message("filter", "ansible.builtin.sort",
-                      "'#{KrikriJinja.type_label(value)}' object is not iterable"), 0)
-                end
+        raise iterable_filter_failure("sort", value) unless iterable_filter_operand?(value)
+        items = KrikriJinja.to_iterable(value)
         keys = items.map do |item|
           key = attribute ? (KrikriJinja.get_attr(item, attribute) || KrikriJinja::AnyValue.new(ctx.undefined)) : item
           if !case_sensitive && (text = key.raw.as?(String))
@@ -2795,16 +2580,10 @@ module Krikri
         rescue ex : KrikriJinja::TemplateError
           raise ex
         rescue ex
-          # Ansible's extract is a bare `container[item]`: Jinja's own
-          # Environment.getitem swallows the LookupError and answers the
-          # undefined MARKER, so a miss only fails the task where the value
-          # is CONSUMED (`| join(',')` reports the getitem wording, issue
-          # #1966) while a consumer that tolerates undefined drops it -
-          # `map('extract', hostvars, 'expiring_certs') | select('defined')
-          # | flatten | list` is `[]` and `ok` in ansible-core 2.21.6
-          # (chrisvanmeer.certmonitor, issue #2340). The miss therefore
-          # becomes a strict undefined carrying that wording as its hint,
-          # the same shape the `undef()` global returns.
+          # Ansible's extract is a bare `container[item]`: Jinja's getitem
+          # answers the undefined MARKER on a miss, so the miss becomes a
+          # strict undefined carrying that wording as its hint (issues
+          # #1966 and #2340).
           undefined = KrikriJinja::StrictUndefined.new
           undefined.hint = ex.message.to_s
           KrikriJinja::AnyValue.new(undefined)
@@ -2935,13 +2714,10 @@ module Krikri
         JSON::Any.new(result)
       end
 
-      # jinja2 3.1's own `items` filter (do_items) is registered on the
-      # engine but words a non-mapping operand its own way, so the failure
-      # never carried Ansible's plugin wrapper and the task-argument
-      # evaluator fell back to the hand-rolled chain, which does not know
-      # the name and reported "No filter named 'items'." instead (issue
-      # #2731). Re-registered natively over the engine's own block so the
-      # mapping path (tuple pairs, decoded integer keys) stays untouched.
+      # jinja2 3.1's `items` filter (do_items) words a non-mapping operand
+      # without Ansible's plugin wrapper, so re-register natively over the
+      # engine's own block to keep the mapping path (tuple pairs, decoded
+      # integer keys) untouched (issue #2731).
       items_builtin = KrikriJinja.default_engine.filters["items"]
       KrikriJinja.register_default_filter("items") do |value, args, kwargs, ctx|
         raw = value.raw
@@ -3006,15 +2782,11 @@ module Krikri
       end
 
       # The ansible.utils ipaddr family is registered under its FQCN
-      # spelling only. The engine resolves a dotted filter name both by
-      # exact key and (2+ dots) by its trailing segment, but the BARE
-      # spelling must NOT resolve: bare `ipaddr` is not a core filter, and
-      # real ansible-core fails it ("Syntax error in template: No filter
-      # named 'ipaddr'.") even with ansible.utils installed - bersace.dockerdns
-      # round, issue #335. Same treatment ipwrap's bare spelling gets
-      # (issue #134). The engine's own unknown-filter error flows into
-      # JinjaRenderer/template_action_plugin's "No filter named" wording,
-      # so no krikri-side gate is needed here.
+      # spelling only: the engine resolves a dotted name by exact key or
+      # trailing segment, but the BARE spelling must NOT resolve - bare
+      # `ipaddr`/`ipwrap` are not core filters (issues #335 and #134).
+      # The engine's unknown-filter error flows into the renderers'
+      # "No filter named" wording.
       KrikriJinjaFilters.register_json_filter("ansible.utils.ipaddr") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?))
@@ -3031,14 +2803,10 @@ module Krikri
       end
 
       # The ansible.netcommon spellings of this family are deliberately NOT
-      # registered: the release krikri pins (8.1.0) ships no ipaddr plugin
-      # and no onward redirect to ansible.utils, so real ansible-core fails
-      # every one of them - including a name its compiler resolves inside a
-      # never-executed for loop, which is how udienz.bind's
-      # etc_named.conf.j2 failed where krikri rendered (issues #2064 and
-      # #2499). A controller carrying a newer netcommon resolves the FQCN
-      # through that release's own redirect; that is a controller-version
-      # difference krikri's baked tables cannot follow either way.
+      # registered: the pinned 8.1.0 ships no ipaddr plugin and no onward
+      # redirect, so real ansible-core fails every one of them (issues #2064
+      # and #2499). A newer netcommon would resolve the FQCN through its own
+      # redirect; krikri's baked tables cannot follow that either way.
       KrikriJinjaFilters.register_json_filter("ansible.utils.ipsubnet") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         IpAddrCore.ipsubnet(value, ipaddr_query_text(args[0]?), ipaddr_query_text?(args[1]?))
@@ -3098,19 +2866,10 @@ module Krikri
       end
 
       # community.crypto's content-only filters (issue #2240). They run on
-      # the CONTROLLER over PEM text, so unlike the collection's modules
-      # there is nothing to upload - the values come from the same
-      # X509CertInfo helper the info modules use (see crypto_filter_core).
-      # Only the FQCN spellings resolve, exactly like the ansible.utils
-      # family above: real 2.21.6 with community.crypto 3.1.1 installed
-      # refuses a bare `split_pem` with "No filter named 'split_pem'.".
+      # the CONTROLLER over PEM text; only the FQCN spellings resolve, like
+      # the ansible.utils family above.
       KrikriJinjaFilters.register_json_filter("community.crypto.split_pem") do |value, _args, _kwargs|
-        unless text = value.as_s?
-          raise KrikriJinja::TemplateError.new(
-            PluginFailure.message("filter", "community.crypto.split_pem",
-              "The community.crypto.split_pem input must be a text type"), 0
-          )
-        end
+        text = crypto_filter_text(value, "community.crypto.split_pem")
         JSON::Any.new(Krikri::CryptoFilterCore.split_pem(text).map { |item| JSON::Any.new(item) })
       end
 
@@ -3161,13 +2920,9 @@ module Krikri
       KrikriJinjaFilters.register_json_filter("from_json") do |value, _args, _kwargs|
         text = value.to_s
         begin
-          # BigJson, not plain JSON.parse: Python's json.loads accepts
-          # the bare `NaN`/`Infinity`/`-Infinity` constants and integers
-          # wider than Int64, and the hand-rolled FilterCore.from_json
-          # already parses both - a strict parse here made the STRUCTURED
-          # evaluation bail to the text fallback mid-template (issue
-          # #3111: `{{ '{"a": Infinity}' | from_json }}` ended up as
-          # sentinel text instead of a dict of floats).
+          # BigJson, not plain JSON.parse: Python's json.loads accepts bare
+          # `NaN`/`Infinity`/`-Infinity` and ints wider than Int64 (issue
+          # #3111).
           Krikri::BigJson.parse(text)
         rescue JSON::ParseException
           # json.loads' own wording, so the failure reads the same as
@@ -3197,14 +2952,11 @@ module Krikri
         end
       end
 
-      # Re-registering over the engine's own `batch`: its Array#each_slice
-      # grouping cannot reproduce Jinja's do_batch, which compares
-      # len(tmp) to the argument on every item. A zero linecount therefore
-      # yields the leading empty batch and then the whole input, while a
-      # negative or non-integer one never matches and leaves a single
-      # batch - and an empty input yields nothing at all (live-verified
-      # against ansible-core 2.21.6 + Jinja 3.1.6, where the issue's
-      # negative-size expectation does not hold either).
+      # Re-registering over the engine's own `batch`: Jinja's do_batch
+      # compares len(tmp) to the argument on every item, so a zero linecount
+      # yields the leading empty batch then the whole input, a negative or
+      # non-integer one leaves a single batch, and an empty input yields
+      # nothing (live-verified vs ansible-core 2.21.6 + Jinja 3.1.6).
       KrikriJinja.register_default_filter("batch") do |value, args, kwargs, _c|
         linecount = args[0]? || kwargs["linecount"]?
         unless linecount
@@ -3240,23 +2992,15 @@ module Krikri
         fill_with ? KrikriJinja::AnyValue.new(batches) : KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(batches))
       end
 
-      # Re-registering over the engine's own `indent` (whose non-string guard
-      # hardcodes 'int' as the failing operand type) because real ansible-core
-      # 2.19 names the INPUT's actual Python type in the failure: `{{ none |
+      # Re-registering over the engine's own `indent` because real ansible-core
+      # names the INPUT's actual Python type in the failure (`{{ none |
       # indent(2) }}` fails "unsupported operand type(s) for +=: 'NoneType'
-      # and 'str'", a number fails 'int'/'float', a container 'list'/'dict'
-      # (live-verified against 2.19.11). The success path below stays
-      # identical to the engine's own filter; only the failure's type name
-      # changes (issue #115).
+      # and 'str'"), while the engine's guard hardcodes 'int' (issue #115).
       KrikriJinja.register_default_filter("indent") do |v, args, kwargs, _c|
-        # Jinja 3 (the release ansible-core 2.21 ships) renamed do_indent's
-        # `indentfirst` keyword to `first` without keeping the old name, so
-        # `indent(width=2, indentfirst=False)` never reaches do_indent's
-        # body: CPython rejects the call itself and real fails the task
-        # with that TypeError (round 29936591,
-        # Rheinwerk.update_consul_config's services.json.j2). The keyword
-        # check has to come before the operand check for the same reason -
-        # the call is refused before any of its body runs.
+        # Jinja 3 renamed do_indent's `indentfirst` keyword to `first` without
+        # keeping the old name, so `indentfirst=False` is rejected by CPython
+        # before do_indent's body runs. The keyword check has to precede the
+        # operand check for the same reason.
         if unknown = kwargs.keys.find { |key| !{"width", "first", "blank"}.includes?(key) }
           raise KrikriJinja::TemplateError.new("do_indent() got an unexpected keyword argument '#{unknown}'", 0)
         end
@@ -3284,18 +3028,12 @@ module Krikri
         end
       end
 
-      # Jinja's `attr` IS Python's getattr: it reads the object's
-      # ATTRIBUTES and never falls back to its items. The engine's own
-      # registration resolves a mapping operand like `map(attribute=)`, so
-      # `{{ {'a': {'b': 1}} | attr('a') | attr('b') }}` answered undefined
-      # where real 2.21.6 fails the task with "object of type 'dict' has no
-      # attribute 'a'" (issue #2768). Re-registered with Python's own
-      # per-type attribute tables: a dict/list attribute is one of its
-      # METHODS (so a mapping key is a miss, and `attr('items')` yields the
-      # bound method real hands back), int's real/imag/numerator/
-      # denominator are plain values, and a miss is the STRICT marker
-      # carrying getattr's message, so `| default(...)` and `is defined`
-      # still answer without consuming it (live-verified vs 2.21.6).
+      # Jinja's `attr` IS Python's getattr: it reads ATTRIBUTES and never
+      # falls back to items. krikri-jinja resolves a mapping operand like
+      # map(attribute=), so re-register with Python's per-type attribute
+      # tables: dict/list attributes are METHODS (a mapping key is a miss),
+      # int's real/imag/numerator/denominator are values, and a miss is the
+      # STRICT marker carrying getattr's message (issue #2768).
       KrikriJinja.register_default_filter("attr") do |v, args, kwargs, _c|
         # do_attr(environment, obj, name) is a plain Python function, so
         # CPython's call binding runs before its body: an unexpected
