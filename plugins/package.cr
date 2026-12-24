@@ -243,7 +243,7 @@ module Krikri
           if (@params["state"]? || "present") != "present"
             return PluginResult.new(changed: false, failed: true, msg: "deb only supports state=present")
           end
-          return handle_deb(deb_param, [] of String, false, @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT)
+          return handle_deb(deb_param, [] of String, @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT)
         end
         # Ansible's dnf module fill_sack()s every enabled repo before it
         # resolves anything, so even a nameless `package:` on a dnf
@@ -2668,7 +2668,7 @@ module Krikri
         end
         messages = [] of String
         lock_timeout = @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT
-        return handle_deb(deb_param, messages, false, lock_timeout)
+        return handle_deb(deb_param, messages, lock_timeout)
       end
 
       # apt.py's main() runs the cache refresh BEFORE install() whenever
