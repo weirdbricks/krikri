@@ -9674,8 +9674,8 @@ module Krikri
     # `clause_key`/`clause_raw` name the conditional clause whose strict
     # result is being decorated ("when" by default): the RUNTIME-sourced
     # and compound-expression branches below locate the ORIGINATING
-    # clause's value token, so changed_when:/failed_when: callers pass
-    # their own clause key and raw text, not the when: shape.
+    # clause's value token, so changed_when:/failed_when: and until:
+    # callers pass their own clause key and raw text, not the when: shape.
     private def decorate_conditional_value_origin(task : Task, msg : String, host : Host? = nil, operand : String? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil) : String
       return msg unless msg.includes?("Conditionals must have a boolean result")
       return msg if msg.includes?(" at '") || msg.includes?(" at \"")
@@ -10843,7 +10843,7 @@ module Krikri
     end
 
     private def emit_when_error_chain(task : Task, msg : String, host : Host? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil, cause_text : String? = nil) : Nil
-      msg = decorate_conditional_value_origin(task, msg, host, loop_item: loop_item, loop_index: loop_index)
+      msg = decorate_conditional_value_origin(task, msg, host, clause_key: clause_key, clause_raw: clause_raw, loop_item: loop_item, loop_index: loop_index)
       inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
       # 2.21's clause label ("A 'when' expression failed: " / "An 'until'
       # expression failed: ") prefixes every stanza of the block, but the

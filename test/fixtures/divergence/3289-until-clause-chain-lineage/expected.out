@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [probe] *******************************************************************
+[ERROR]: Task failed: An 'until' expression failed: Conditional result (True) was derived from value of type 'str' at '<WORK>/playbook.yml:10:14'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: probe
+        ^ column 7
+
+<<< caused by >>>
+
+An 'until' expression failed.
+Origin: <WORK>/playbook.yml:10:14
+
+ 8         cmd: echo hi
+ 9       register: r
+10       until: inventory_hostname
+                ^ column 14
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'str' at '<WORK>/playbook.yml:10:14'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:10:14
+
+ 8         cmd: echo hi
+ 9       register: r
+10       until: inventory_hostname
+                ^ column 14
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: An 'until' expression failed: Conditional result (True) was derived from value of type 'str' at '<WORK>/playbook.yml:10:14'. Conditionals must have a boolean result."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
