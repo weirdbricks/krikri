@@ -1,0 +1,8 @@
+[web]
+children = [42]
+
+[web.vars]
+color = "blue"
+
+[web.hosts]
+w1 = { ansible_connection = "local" }
