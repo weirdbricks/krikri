@@ -9,12 +9,6 @@ module Krikri
   # Pip plugin - manages Python packages via pip. Compatible with (a
   # subset of) Ansible's ansible.builtin.pip module.
   #
-  # Real gap found benchmarking geerlingguy.pip's own "Ensure
-  # pip_install_packages are installed." task - entirely unimplemented
-  # before (no plugins/pip.cr at all, not in AVAILABLE_PLUGINS), so
-  # every real playbook's pip: task was skipped outright ("Plugin not
-  # available"), silently never installing anything.
-  #
   # Supported parameters:
   # - name (required unless requirements:): a package name, optionally
   #   with a version specifier (`requests==2.31.0`, `flask>=3.0`) -
@@ -85,10 +79,8 @@ module Krikri
   # identical and flipping its `changed_when: before != after` comparison
   # task from Ansible's changed to ok (issue #380).
   #
-  # - editable: adds `-e` to extra_args (deduplicated if extra_args
-  #   already includes it) - verified against the Ansible module
-  #   the Ansible module's observed behavior, `-e` is applied there too rather than as a
-  #   separate standalone flag
+  # - editable: one `-e` per package on the install command itself,
+  #   matching Ansible 2.21 (see #install) - not folded into extra_args
   # - umask: an octal string, applied via a `umask <value>;` command
   #   prefix (this codebase shells out per-command rather than forking
   #   like Ansible's own `os.umask()` around the whole run, so a
@@ -369,14 +361,7 @@ module Krikri
     # looks at name:/requirements: at all - a target with no pip/pip3
     # binary installed anywhere fails immediately with "Unable to find
     # any of pip3 to use.  pip needs to be installed.", REGARDLESS of
-    # whether there's actually anything to install. Previously this
-    # engine only resolved pip_bin (a bare string, e.g. "pip3") and never
-    # checked it actually exists on the target - combined with the
-    # empty-name branch, a role whose package list happens to
-    # be empty ON THIS OS (buluma.vagrant's own
-    # `vagrant_pip_packages: []` on Debian-family, round 180) never even
-    # tried to invoke pip at all, silently reporting `ok:` instead of
-    # Ansible's hard failure for a genuinely pip-less host. Skipped
+    # whether there's actually anything to install. Skipped
     # for a virtualenv: target - #resolve_pip_binary already creates the
     # venv (and fails there if that itself doesn't work), so its own pip
     # is guaranteed to exist by the time this runs.
@@ -445,13 +430,7 @@ module Krikri
       end
 
       list_cmd, probe_out, probe_err = list_packages(pip_bin)
-      unless list_cmd
-        # _get_packages fails with the fallback `pip freeze` command, not
-        # the first probe it tried (issue #3062).
-        argv = pip_bin.split(' ').reject(&.empty?) + ["freeze"]
-        return PluginResult.new(changed: false, failed: true,
-          msg: pip_failure_msg(probe_out, probe_err), include_empty_msg: true, cmd: argv)
-      end
+      return freeze_failure_result(pip_bin, probe_out, probe_err) unless list_cmd
 
       # Only the refs that fail to parse as a PEP 508 requirement (VCS
       # urls, file paths, archives) get resolved to the concrete
@@ -639,6 +618,11 @@ module Krikri
       DirectReference.new(parsed[1], parsed[2]?, parsed[3], parsed[4]?)
     end
 
+    # PEP 508's name rule: alphanumerics at both ends, `-_.` inside,
+    # optionally followed by `[extras]`; capture 1 is what follows the
+    # name+extras (the versionspec and any marker).
+    PEP508_NAME_REST = /\A[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[^\]]*\])?(.*)\z/
+
     # pip.py's Package.has_requirement is literally `self._requirement is
     # not None`, i.e. "the packaging grammar accepted this string" - true
     # for a bare `six` too, whose specifier is simply empty. So the refs
@@ -658,9 +642,8 @@ module Krikri
       return true if direct_reference(piece)
       return false if reference_like?(piece)
 
-      # PEP 508's name rule: alphanumerics at both ends, `-_.` inside,
-      # optionally followed by `[extras]`.
-      parsed = piece.match(/\A[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[^\]]*\])?(.*)\z/)
+      # PEP 508's name rule - see PEP508_NAME_REST.
+      parsed = piece.match(PEP508_NAME_REST)
       return false unless parsed
       rest = parsed[1].strip
       return true if rest.empty?
@@ -688,7 +671,7 @@ module Krikri
     private def has_version_specifier?(package : String) : Bool
       return false if direct_reference(package.strip)
       return false unless parsable_requirement?(package)
-      match = /\A[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[^\]]*\])?(.*)\z/.match(package.strip)
+      match = PEP508_NAME_REST.match(package.strip)
       return false unless match
       rest = match[1]
       rest = rest.split(';', 2)[0] if rest.includes?(';')
@@ -708,45 +691,13 @@ module Krikri
       when "==="
         !wanted.matches?(/[\s;)]/)
       when "==", "!="
-        wanted.matches?(CHECK_REQ_WILDCARD_VERSION)
+        wanted.matches?(PEP440_WILDCARD_VERSION)
       when "~="
-        wanted.matches?(CHECK_REQ_COMPATIBLE_VERSION)
+        wanted.matches?(PEP440_COMPATIBLE_VERSION)
       else
-        wanted.matches?(CHECK_REQ_ORDERED_VERSION)
+        wanted.matches?(PEP440_ORDERED_VERSION)
       end
     end
-
-    # packaging's VERSION_PATTERN with the optional `.*` wildcard and
-    # `+local` suffix (`==`/`!=` only).
-    CHECK_REQ_WILDCARD_VERSION = /\A
-      v?(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*
-      (?:
-        \.\*
-        |
-        (?:[-_.]?(?:alpha|beta|preview|pre|a|b|c|rc)[-_.]?[0-9]*)?
-        (?:(?:-[0-9]+)|(?:[-_.]?(?:post|rev|r)[-_.]?[0-9]*))?
-        (?:[-_.]?dev[-_.]?[0-9]*)?
-        (?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?
-      )?
-    \z/ix
-
-    # packaging's VERSION_PATTERN without a local suffix, with the
-    # release segment required to have two or more components (`~=`).
-    CHECK_REQ_COMPATIBLE_VERSION = /\A
-      v?(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)+
-      (?:[-_.]?(?:alpha|beta|preview|pre|a|b|c|rc)[-_.]?[0-9]*)?
-      (?:(?:-[0-9]+)|(?:[-_.]?(?:post|rev|r)[-_.]?[0-9]*))?
-      (?:[-_.]?dev[-_.]?[0-9]*)?
-    \z/ix
-
-    # packaging's VERSION_PATTERN without a local suffix or wildcard
-    # (`<`, `<=`, `>`, `>=`).
-    CHECK_REQ_ORDERED_VERSION = /\A
-      v?(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*
-      (?:[-_.]?(?:alpha|beta|preview|pre|a|b|c|rc)[-_.]?[0-9]*)?
-      (?:(?:-[0-9]+)|(?:[-_.]?(?:post|rev|r)[-_.]?[0-9]*))?
-      (?:[-_.]?dev[-_.]?[0-9]*)?
-    \z/ix
 
     # One `name:` entry as pip.py hands it to pip: real appends
     # `to_native(Package(pkg))`, i.e. `str(packaging's Requirement)`,
@@ -822,12 +773,7 @@ module Krikri
 
     # `pip show pip`'s Version line (real's _get_package_info on itself).
     private def installed_pip_version(pip_bin : String) : String?
-      result = remote_exec("#{quoted_command(pip_bin)} show pip")
-      return nil unless result[:exit_code] == 0
-      result[:stdout].each_line do |line|
-        return line.split(":", 2)[1].strip if line.starts_with?("Version:")
-      end
-      nil
+      installed_version(pip_bin, "pip")
     end
 
     # pip.py's _get_packages: `pip list --format=freeze` first, `pip freeze`
@@ -1135,7 +1081,7 @@ module Krikri
 
     # Ansible's required_one_of counts a parameter as given when
     # its KEY is present (even with an empty value) - the empty-value
-    # no-op is a separate, later truthiness check (#missing_name_result).
+    # no-op is a separate, later truthiness check (#empty_name_result).
     private def required_one_of_error : PluginResult?
       return nil if @params["name"]? || @params["requirements"]?
 
@@ -1208,12 +1154,9 @@ module Krikri
     # `name:` that resolves to a real list renders to its own bracketed
     # text form (e.g. `[]`, `['pkg']`) since this codebase's plugin
     # params are always plain strings. An empty list becomes `nil`
-    # (matching Ansible's `if name:` falsy-empty-list no-op); a
-    # single-element list unwraps to that one package name (the common
-    # real-world shape). A genuine multi-package list (`['a', 'b']`)
-    # is a pre-existing, separately-scoped gap - this plugin has never
-    # supported installing several distinct packages in one task - so
-    # it's passed through as-is rather than silently dropped.
+    # (matching Ansible's `if name:` falsy-empty-list no-op); any
+    # non-empty list is comma-joined the way a literal YAML `name:` list
+    # already arrives at #install.
     private def normalize_name(raw : String?) : String?
       return nil unless raw
       stripped = raw.strip
@@ -1229,23 +1172,16 @@ module Krikri
       list = (Array(String).from_json(stripped) rescue nil)
       return raw unless list
 
-      # Real bug found benchmarking claranet.postgresql's own `name:
-      # "{{ _postgresql_dependencies_pip_packages }}"` (a full-value
-      # Jinja substitution of a >1-item list variable, as opposed to a
-      # LITERAL YAML `name:` list - which the parser upstream already
-      # comma-joins into a plain string before this plugin ever sees
-      # it, per #install's own comment). A bare `{{ list_var }}`
-      # indirection instead renders the array as bracketed text
-      # (`['psycopg2', 'ipaddress']`), and the `else raw` branch here
-      # returned that whole bracketed string UNCHANGED for any list
-      # with more than one entry - #install then comma-split it
-      # naively, truncating everything after the first item's own
-      # internal comma into garbage ("['psycopg2'" as one bogus
-      # "package", pip erroring "Invalid requirement"). Ansible's
-      # pip.py takes the parsed list directly, regardless of whether it
-      # arrived as a literal YAML list or a templated variable - so
-      # every item here gets joined the same comma-separated way
-      # #install already expects for the literal-list path.
+      # A whole-value `{{ list_var }}` indirection instead renders the
+      # array as bracketed text (`['psycopg2', 'ipaddress']`); leaving
+      # that whole string for #install to comma-split truncated
+      # everything after the first item's own internal comma into
+      # garbage ("['psycopg2'" as one bogus "package", pip erroring
+      # "Invalid requirement"). Ansible's pip.py takes the parsed list
+      # directly, regardless of whether it arrived as a literal YAML
+      # list or a templated variable - so every item here gets joined
+      # the same comma-separated way #install already expects for the
+      # literal-list path.
       case list.size
       when 0 then nil
       when 1 then list[0]
@@ -1694,24 +1630,18 @@ module Krikri
       editable = true?(@params["editable"]?)
 
       # `target` reaches here already comma-joined by the parser for a
-      # literal YAML `name:` list (Ansible's pip module takes a
-      # LIST and installs every element in one invocation, unlike this
-      # plugin's own pre-existing single-package-name assumption
-      # elsewhere - see #normalize_name's comment). Left as one
-      # unescaped word, a version-constrained spec containing a shell
-      # metacharacter (`urllib3<2`, `foo>1.0`) gets misparsed by the
-      # `bash -c` this plugin shells out through - `<2` becomes a
-      # stdin REDIRECT from a file literally named "2" instead of part
-      # of the pip argument, and pip never runs at all. Ansible
-      # never has this problem because it execs pip with a real argv
-      # list, no shell in between. Splitting on the comma the parser
-      # joined with and re-quoting each element via `Process.quote`
-      # both makes a genuine multi-package `name:` list actually work
-      # (was previously passed as one bogus comma-glued "package") and
-      # makes each element shell-safe again. `-r <file>` and a bare
-      # `-U`/`extra_args` are never comma-joined so they pass
-      # through the `elsif spec` branch above and are handled directly
-      # below, one per name.
+      # literal YAML `name:` list (Ansible's pip module takes a LIST and
+      # installs every element in one invocation). Left as one unescaped
+      # word, a version-constrained spec containing a shell metacharacter
+      # (`urllib3<2`, `foo>1.0`) gets misparsed by the `bash -c` this
+      # plugin shells out through - `<2` becomes a stdin REDIRECT from a
+      # file literally named "2" instead of part of the pip argument, and
+      # pip never runs at all. Ansible never has this problem because it
+      # execs pip with a real argv list, no shell in between. Splitting
+      # on the comma the parser joined with and re-quoting each element
+      # via `Process.quote` makes each element shell-safe again. A
+      # `-r <file>` requirements target passes through #install_target
+      # verbatim instead.
       quoted_target = quoted_install_target(target, requirements, editable)
       argv = install_argv(pip_bin, upgrade, force_reinstall, extra, requirements, target, editable)
       cmd = with_umask(with_chdir("#{break_system_packages_env}#{quoted_command(pip_bin)} install #{upgrade ? "-U " : ""}#{force_reinstall ? "--force-reinstall " : ""}#{extra_tokens(extra)} #{quoted_target}".strip))
@@ -1771,6 +1701,15 @@ module Krikri
       before != after
     end
 
+    # The task failure pip.py's _get_packages produces when both of its
+    # probes fail: the fallback `pip freeze` command's argv and combined
+    # output, not the first probe it tried (issue #3062).
+    private def freeze_failure_result(pip_bin : String, probe_out : String, probe_err : String) : PluginResult
+      PluginResult.new(changed: false, failed: true,
+        msg: pip_failure_msg(probe_out, probe_err), include_empty_msg: true,
+        cmd: pip_bin.split(' ').reject(&.empty?) + ["freeze"])
+    end
+
     # One half of pip.py's freeze-comparison: the installed set as
     # _get_packages reports it, or - when neither `list --format=freeze`
     # nor the `freeze` fallback works - the PluginResult pip.py's _fail
@@ -1778,11 +1717,7 @@ module Krikri
     # output.
     private def installed_set(pip_bin : String) : String | PluginResult
       list_cmd, probe_out, probe_err = list_packages(pip_bin)
-      unless list_cmd
-        return PluginResult.new(changed: false, failed: true,
-          msg: pip_failure_msg(probe_out, probe_err), include_empty_msg: true,
-          cmd: pip_bin.split(' ').reject(&.empty?) + ["freeze"])
-      end
+      return freeze_failure_result(pip_bin, probe_out, probe_err) unless list_cmd
       probe_out
     end
 
@@ -1905,9 +1840,8 @@ module Krikri
     # non-VCS spec the install always runs (see #install), and pip's own
     # output - which DOES reinstall these names every time - decides
     # changed, exactly like Ansible.
-    private def all_packages_satisfied?(pip_bin : String, spec : String?) : Bool
-      sp = spec || raise "pip: spec is required"
-      packages = split_requirements(sp)
+    private def all_packages_satisfied?(pip_bin : String, spec : String) : Bool
+      packages = split_requirements(spec)
       packages.all? do |package|
         if package.includes?("==")
           bare, _, wanted_version = package.partition("==")
