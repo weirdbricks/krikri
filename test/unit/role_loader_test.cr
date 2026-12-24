@@ -648,6 +648,38 @@ describe Krikri::RoleLoader do
     shared_streams[0].role_dedup_key.wont_equal(shared_streams[1].role_dedup_key)
   end
 
+  # Ansible's Role#_get_hash_dict carries the entry's own `tags:` list, so
+  # two declarations of one role that differ only in tags are two
+  # invocations that both run (live-verified vs 2.21.6, issue #3432).
+  it "runs a shared dependency twice when its two declarations differ only in tags" do
+    build_role("shared_tags") { |role| role.tasks(<<-YAML) }
+      - name: shared task
+        ansible.builtin.debug:
+          msg: shared
+      YAML
+
+    build_role("mid_tags1") do |role|
+      role.tasks("- name: mid1 task\n  ansible.builtin.debug:\n    msg: mid1\n")
+      role.meta("dependencies:\n  - role: shared_tags\n    tags: [alpha]\n")
+    end
+
+    build_role("mid_tags2") do |role|
+      role.tasks("- name: mid2 task\n  ansible.builtin.debug:\n    msg: mid2\n")
+      role.meta("dependencies:\n  - role: shared_tags\n    tags: [beta]\n")
+    end
+
+    build_role("top_tags") do |role|
+      role.tasks("- name: top task\n  ansible.builtin.debug:\n    msg: top\n")
+      role.meta("dependencies:\n  - mid_tags1\n  - mid_tags2\n")
+    end
+
+    tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- top_tags"), fresh_play, roles_root)
+
+    shared_streams = tasks.select(&.name.==("shared task"))
+    shared_streams.size.must_equal(2)
+    shared_streams[0].role_dedup_key.wont_equal(shared_streams[1].role_dedup_key)
+  end
+
   # Issue #2446: every non-keyword key of a role entry is a role param
   # (including src: vs role:), and dedup is on the params, so `- src:
   # shared` and `- role: shared` are two distinct invocations.

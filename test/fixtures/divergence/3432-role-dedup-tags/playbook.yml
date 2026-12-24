@@ -1,0 +1,29 @@
+---
+- name: meta dependencies differing only in tags
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - pair_meta
+
+- name: roles list entries differing only in tags
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: shared
+      tags: [alpha]
+    - role: shared
+      tags: [beta]
+
+- name: meta dependency with tags never before an untagged one
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - never_meta
+
+- name: roles list entry with tags never before an untagged one
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: shared
+      tags: [never]
+    - role: shared
