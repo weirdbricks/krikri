@@ -33,13 +33,6 @@ module Krikri
       Service
     end
 
-    private enum GenericManager
-      Systemd
-      Upstart
-      OpenRC
-      SysV
-    end
-
     # ansible.builtin.service's systemd action plugin UNUSED_PARAMS, in
     # the real list order (action/service.py): each present param is
     # stripped with an `Ignoring "<param>" as it is not used in "systemd"`
@@ -76,8 +69,6 @@ module Krikri
     @generic_alias_warnings = [] of String
     @generic_name = ""
     @generic_unit = ""
-    @generic_manager = GenericManager::SysV
-    @generic_bins = Hash(String, String).new
     @gen_svc_cmd : String? = nil
     @gen_enable_cmd : String? = nil
     @gen_svc_initscript : String? = nil
@@ -91,6 +82,7 @@ module Krikri
     @gen_rc_kill_links = 0
     @gen_sysv_enabled = false
     @gen_initscript_exec = false
+    @gen_check_failure : PluginResult? = nil
 
     def initialize(config : JSON::Any)
       super(config)
@@ -251,28 +243,14 @@ module Krikri
       result_state : String? = nil
 
       if daemon_reload && !@check_mode
-        if failure = systemd_run("#{systemctl_cmd} daemon-reload")
+        if failure = systemd_daemon_op(systemctl_cmd, "daemon-reload")
           return failure
-        end
-        if @rc != 0
-          if chroot? || ENV["SYSTEMD_OFFLINE"]? == "1"
-            @systemd_action_warnings << "daemon-reload failed, but target is a chroot or systemd is offline. Continuing. Error was: #{@rc} / #{@err}"
-          else
-            return systemd_failure("failure #{@rc} during daemon-reload: #{@err}")
-          end
         end
       end
 
       if daemon_reexec && !@check_mode
-        if failure = systemd_run("#{systemctl_cmd} daemon-reexec")
+        if failure = systemd_daemon_op(systemctl_cmd, "daemon-reexec")
           return failure
-        end
-        if @rc != 0
-          if chroot? || ENV["SYSTEMD_OFFLINE"]? == "1"
-            @systemd_action_warnings << "daemon-reexec failed, but target is a chroot or systemd is offline. Continuing. Error was: #{@rc} / #{@err}"
-          else
-            return systemd_failure("failure #{@rc} during daemon-reexec: #{@err}")
-          end
         end
       end
 
@@ -426,7 +404,7 @@ module Krikri
                 end
               end
             end
-          elsif chroot? || ENV["SYSTEMD_OFFLINE"]? == "1"
+          elsif systemd_offline_or_chroot?
             @systemd_action_warnings << "Target is a chroot or systemd is offline. This can lead to false positives or prevent the init system tools from working."
           else
             return systemd_failure("Service is in unknown state", @systemd_status)
@@ -451,6 +429,21 @@ module Krikri
         return attach_systemd_warnings(failure)
       end
       nil
+    end
+
+    # daemon-reload / daemon-reexec share the failure shape: a chroot or
+    # offline-systemd target only warns, anything else fails the module.
+    private def systemd_daemon_op(systemctl_cmd : String, op : String) : PluginResult?
+      if failure = systemd_run("#{systemctl_cmd} #{op}")
+        return failure
+      end
+      return nil if @rc == 0
+      if systemd_offline_or_chroot?
+        @systemd_action_warnings << "#{op} failed, but target is a chroot or systemd is offline. Continuing. Error was: #{@rc} / #{@err}"
+        nil
+      else
+        systemd_failure("failure #{@rc} during #{op}: #{@err}")
+      end
     end
 
     private def systemd_failure(msg : String, status : Hash(String, String)? = nil) : PluginResult
@@ -530,6 +523,10 @@ module Krikri
       parsed
     end
 
+    private def systemd_offline_or_chroot? : Bool
+      chroot? || ENV["SYSTEMD_OFFLINE"]? == "1"
+    end
+
     private def chroot? : Bool
       if dc = ENV["debian_chroot"]?
         return true unless dc.empty?
@@ -552,11 +549,12 @@ module Krikri
       if (cached = @probe) && @probe_name == name
         return cached
       end
-      # `_service_bins_from_path` / `_service_no_systemd` are spec seams
-      # only (never set by a real playbook): unit specs run on a systemd
-      # host where the generic module's opt_dirs would otherwise shadow
-      # their PATH shims and hide is_systemd_managed, so they pin the
-      # probe to PATH order and can model a non-systemd host.
+      # `_service_bins_from_path`, `_service_no_systemd` and
+      # `_service_force_systemd` are spec seams only (never set by a real
+      # playbook): unit specs run on a systemd host where the generic
+      # module's opt_dirs would otherwise shadow their PATH shims and hide
+      # is_systemd_managed, so they pin the probe to PATH order and can
+      # model a non-systemd (or forced-systemd) host.
       path_bins = @params["_service_bins_from_path"]? == "true"
       no_systemd = @params["_service_no_systemd"]? == "true"
       force_systemd = @params["_service_force_systemd"]? == "true"
@@ -706,7 +704,6 @@ module Krikri
                    "default"
                  end
 
-      @generic_bins = probe.bins
       @gen_svc_cmd = nil
       @gen_enable_cmd = nil
       @gen_svc_initscript = nil
@@ -812,8 +809,6 @@ module Krikri
       generic_attach_warnings(result)
     end
 
-    @gen_check_failure : PluginResult? = nil
-
     private def generic_attach_warnings(result : PluginResult) : PluginResult
       warnings = @generic_alias_warnings
       return result if warnings.empty?
@@ -840,27 +835,21 @@ module Krikri
       initctl = bins["initctl"]?
       rc_service = bins["rc-service"]?
 
-      if !systemctl.nil? && !systemctl.empty?
-        if probe.systemd_managed
-          @generic_manager = GenericManager::Systemd
-          @gen_svc_cmd = systemctl
-          @gen_enable_cmd = systemctl
-        end
+      if !systemctl.nil? && !systemctl.empty? && probe.systemd_managed
+        @gen_svc_cmd = systemctl
+        @gen_enable_cmd = systemctl
       end
 
       if @gen_svc_cmd.nil?
         if !initctl.nil? && !initctl.empty? && probe.upstart_conf
-          @generic_manager = GenericManager::Upstart
           @gen_enable_cmd = initctl
           @gen_svc_cmd = initctl
           @gen_upstart_version = detect_upstart_version(initctl)
         elsif !rc_service.nil? && !rc_service.empty?
-          @generic_manager = GenericManager::OpenRC
           @gen_svc_cmd = rc_service
           @gen_enable_cmd = bins["rc-update"]?.presence
           return nil
         elsif probe.initscript_generic_file
-          @generic_manager = GenericManager::SysV
           @gen_svc_initscript = "/etc/init.d/#{@generic_name}"
           if v = bins["update-rc.d"]?.presence
             @gen_enable_cmd = v
@@ -1154,7 +1143,6 @@ module Krikri
         return generic_get_systemd_service_status
       end
 
-      @gen_action = "status"
       control = generic_service_control("status", arguments, nil)
       return control if control.is_a?(PluginResult)
       rc = control[:exit_code]
@@ -1282,8 +1270,6 @@ module Krikri
       status
     end
 
-    @gen_action = ""
-
     # LinuxService.service_control.
     private def generic_service_control(action : String, arguments : String, sleep_for : Int32?) : NamedTuple(exit_code: Int32, stdout: String, stderr: String) | PluginResult
       svc_cmd = ""
@@ -1300,7 +1286,7 @@ module Krikri
           svc_cmd = sc
           args = "#{@generic_unit} #{args}"
         end
-      elsif @gen_svc_cmd.nil? && (script = @gen_svc_initscript)
+      elsif script = @gen_svc_initscript
         svc_cmd = script
       end
 
