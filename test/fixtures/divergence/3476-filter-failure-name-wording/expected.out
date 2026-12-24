@@ -1,0 +1,152 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [from_json alone << error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0) >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [from_json in the middle pre << error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0) >> post << error 2 - 'nope' is undefined >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [lookup in the middle pre << error 1 - The lookup plugin 'file' failed: Unable to access the file '/nonexistent/krikri-3476.txt': File not found. Use -vvvvv to see paths searched. >> post << error 2 - 'nope' is undefined >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [first of an empty list << error 1 - No first item, sequence was empty. >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [filter then filter << error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0) >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [filter then filter with a span after pre << error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0) >> post << error 2 - 'nope' is undefined >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [comparison combines operands << error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0) >><< error 2 - template potentially truncated >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [default does not catch it pre << error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0) >> post << error 2 - 'nope' is undefined >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [b64 pre << error 1 - The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding >> post] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [regex pre << error 1 - The filter plugin 'ansible.builtin.regex_replace' failed: missing ), unterminated subpattern at position 0 >> post << error 2 - 'nope' is undefined >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:4:13
+
+2   gather_facts: false
+3   tasks:
+4     - name: "from_json alone {{ 'x' | from_json }}"
+              ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+error 2 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:7:13
+
+5       ansible.builtin.debug:
+6         msg: ok
+7     - name: "from_json in the middle pre {{ 'x' | from_json }} post {{ nope }}"
+              ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - The lookup plugin 'file' failed: Unable to access the file '/nonexistent/krikri-3476.txt': File not found. Use -vvvvv to see paths searched.
+error 2 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:10:13
+
+ 8       ansible.builtin.debug:
+ 9         msg: ok
+10     - name: "lookup in the middle pre {{ lookup('file', '/nonexistent/krikri-3476.txt') }} post {{ nope }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - No first item, sequence was empty.
+Origin: <WORK>/playbook.yml:13:13
+
+11       ansible.builtin.debug:
+12         msg: ok
+13     - name: "first of an empty list {{ [] | first }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:16:13
+
+14       ansible.builtin.debug:
+15         msg: ok
+16     - name: "filter then filter {{ 'x' | from_json | upper }}"
+               ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+error 2 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:19:13
+
+17       ansible.builtin.debug:
+18         msg: ok
+19     - name: "filter then filter with a span after pre {{ 'x' | from_json | upper }} post {{ nope }}"
+               ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+error 2 - template potentially truncated
+Origin: <WORK>/playbook.yml:22:13
+
+20       ansible.builtin.debug:
+21         msg: ok
+22     - name: "comparison combines operands {{ 'x' | from_json == 1 }} post {{ nope }}"
+               ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+error 2 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:25:13
+
+23       ansible.builtin.debug:
+24         msg: ok
+25     - name: "default does not catch it pre {{ 'x' | from_json | default('q') }} post {{ nope }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+Origin: <WORK>/playbook.yml:28:13
+
+26       ansible.builtin.debug:
+27         msg: ok
+28     - name: "b64 pre {{ 'abc' | b64decode }} post"
+               ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - The filter plugin 'ansible.builtin.regex_replace' failed: missing ), unterminated subpattern at position 0
+error 2 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:31:13
+
+29       ansible.builtin.debug:
+30         msg: ok
+31     - name: "regex pre {{ 'x' | regex_replace('(', 'y') }} post {{ nope }}"
+               ^ column 13
+

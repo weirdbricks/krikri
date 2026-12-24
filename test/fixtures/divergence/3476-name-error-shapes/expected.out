@@ -1,0 +1,274 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [undef << error 1 - 'nope' is undefined >>] *******************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [attr << error 1 - object of type 'dict' has no attribute 'missing' >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [cond << error 1 - 'nope' is undefined >><< error 2 - template potentially truncated >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [type error << error 1 - Error rendering template: unsupported operand type(s) for +: 'int' and 'str' >><< error 2 - template potentially truncated >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [loop << error 1 - 'item' is undefined >> of [1]] *************************
+ok: [localhost] => (item=1) => {
+    "msg": "ok"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "ok"
+}
+
+TASK [loop attr << error 1 - 'item' is undefined >>] ***************************
+ok: [localhost] => (item={'a': 1}) => {
+    "msg": "ok"
+}
+
+TASK [mixed good good bad << error 1 - 'nope' is undefined >>] *****************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [nested << error 1 - 'nope' is undefined >>] ******************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [dotted << error 1 - 'nope' is undefined >>] ******************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [multi a << error 1 - 'nope' is undefined >> b] ***************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [lookup-vars << error 1 - No variable named 'nope' was found. >>] *********
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [index-oob << error 1 - object of type 'list' has no attribute 5 >>] ******
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [key-missing << error 1 - object of type 'dict' has no attribute 'nokey' >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [int 0] *******************************************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [int-base 0] **************************************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [default-ok x] ************************************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [bare-filter << error 1 - 'nope' is undefined >>] *************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [div << error 1 - Error rendering template: division by zero >><< error 2 - template potentially truncated >>] ***
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [plain name] **************************************************************
+changed: [localhost]
+
+TASK [inc << error 1 - 'nope' is undefined >>] *********************************
+included: r3476 for localhost
+
+TASK [r3476 : role body task] **************************************************
+ok: [localhost] => {
+    "msg": "role-body"
+}
+
+TASK [inc2 << error 1 - object of type 'dict' has no attribute 'missing' >>] ***
+included: r3476 for localhost
+
+TASK [r3476 : role body task] **************************************************
+ok: [localhost] => {
+    "msg": "role-body"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=23   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:11:13
+
+ 9       a: "{{ nope }}"
+10   tasks:
+11     - name: "undef {{ nope }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'missing'
+Origin: <WORK>/playbook.yml:14:13
+
+12       ansible.builtin.debug:
+13         msg: ok
+14     - name: "attr {{ d.missing }}"
+               ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - 'nope' is undefined
+error 2 - template potentially truncated
+Origin: <WORK>/playbook.yml:17:13
+
+15       ansible.builtin.debug:
+16         msg: ok
+17     - name: "cond {{ 'a' if nope else 'b' }}"
+               ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - Error rendering template: unsupported operand type(s) for +: 'int' and 'str'
+error 2 - template potentially truncated
+Origin: <WORK>/playbook.yml:20:13
+
+18       ansible.builtin.debug:
+19         msg: ok
+20     - name: "type error {{ 1 + 'a' }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'item' is undefined
+Origin: <WORK>/playbook.yml:23:13
+
+21       ansible.builtin.debug:
+22         msg: ok
+23     - name: "loop {{ item }} of {{ lst }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'item' is undefined
+Origin: <WORK>/playbook.yml:27:13
+
+25         msg: ok
+26       loop: [1, 2]
+27     - name: "loop attr {{ item.nokey }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:32:13
+
+30       loop:
+31         - {a: 1}
+32     - name: "mixed good {{ 'good' }} bad {{ nope }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:6:14
+
+4     lst: [1]
+5     d: {}
+6     bad_val: "{{ nope }}"
+               ^ column 14
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:9:10
+
+7     tag_val: "a {{ nope }} b"
+8     dicty:
+9       a: "{{ nope }}"
+           ^ column 10
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:7:14
+
+5     d: {}
+6     bad_val: "{{ nope }}"
+7     tag_val: "a {{ nope }} b"
+               ^ column 14
+
+[WARNING]: Encountered 1 template error.
+error 1 - No variable named 'nope' was found.
+Origin: <WORK>/playbook.yml:44:13
+
+42       ansible.builtin.debug:
+43         msg: ok
+44     - name: "lookup-vars {{ lookup('vars', 'nope') }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'list' has no attribute 5
+Origin: <WORK>/playbook.yml:47:13
+
+45       ansible.builtin.debug:
+46         msg: ok
+47     - name: "index-oob {{ lst[5] }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'nokey'
+Origin: <WORK>/playbook.yml:50:13
+
+48       ansible.builtin.debug:
+49         msg: ok
+50     - name: "key-missing {{ d['nokey'] }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:62:13
+
+60       ansible.builtin.debug:
+61         msg: ok
+62     - name: "bare-filter {{ nope | upper }}"
+               ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - Error rendering template: division by zero
+error 2 - template potentially truncated
+Origin: <WORK>/playbook.yml:65:13
+
+63       ansible.builtin.debug:
+64         msg: ok
+65     - name: "div {{ 1 / 0 }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:71:13
+
+69       ansible.builtin.command: /bin/true
+70       changed_when: true
+71     - name: "inc {{ nope }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'missing'
+Origin: <WORK>/playbook.yml:74:13
+
+72       ansible.builtin.include_role:
+73         name: r3476
+74     - name: "inc2 {{ d.missing }}"
+               ^ column 13
+

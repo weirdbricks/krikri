@@ -1,0 +1,3 @@
+- name: role body task
+  ansible.builtin.debug:
+    msg: role-body

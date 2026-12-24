@@ -296,6 +296,7 @@ module Krikri
       end
       complete_name_context(top, state, rendered)
     rescue
+      # Bare by design: real never fails a task over its name, and the raise set of the evaluator behind this render is open (#3476).
       task.name
     end
 
@@ -397,6 +398,7 @@ module Krikri
       rescue
         # A non-undefined span failure (bad filter, syntax) is not a
         # Marker in real either - keep the old lenient render for it.
+        # Bare by design: any evaluator class can reach here (#3476).
         return (substitutor.substitute(span, output: true) rescue span)
       end
     end
@@ -532,7 +534,21 @@ module Krikri
           else
             ctx.push(display, error_origin || ctx.origin)
           end
+        rescue e : Krikri::VariableSubstitutor::FilterEngine::FilterFailureError | Krikri::LookupPluginError
+          # A filter plugin's or a lookup's own failure is shown as its bare
+          # message, and truncates the run only when the span combines
+          # operands (live-verified vs 2.21.6 on the #3476 probes). A
+          # conditional span's failure may sit in its condition, which the
+          # message alone does not tell apart, so it keeps the prefixed shape.
+          if !e.is_a?(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError) && conditional_condition_segments(span).empty?
+            ctx.push(e.message.to_s, error_origin || ctx.origin)
+            abort = true if name_span_combines_operands?(span)
+          else
+            ctx.push("Error rendering template: #{e.message}", error_origin || ctx.origin)
+            abort = true
+          end
         rescue e
+          # Bare by design: unknown-filter, syntax and other evaluator classes land here; the per-class wording is not modelled yet (#3476).
           ctx.push("Error rendering template: #{e.message}", error_origin || ctx.origin)
           abort = true
         end
@@ -607,6 +623,7 @@ module Krikri
     # in the NOT-TAKEN else branch becomes the template's value marker
     # without truncation (`{{ 'A' if false else u }}`), and `u is defined`
     # conditions fail nothing at all.
+    # Message-based until UndefinedVariableError carries the blamed name itself (#3476).
     private def conditional_condition_failure?(span : String, msg : String) : Bool
       blamed = msg.scan(/'([^']*)'/).map(&.[1])
       return false if blamed.empty?
@@ -652,6 +669,7 @@ module Krikri
           next unless err.message == msg
           return dotted_leaf_origin(task, host, parts)
         rescue
+          # Bare by design: any other failure means this leaf does not raise the blamed name (#3476).
           next
         end
       end
@@ -892,6 +910,7 @@ module Krikri
       begin
         ConditionalEvaluator.evaluate(cond, vars_context) ? BlockTagVerdict::Taken : BlockTagVerdict::NotTaken
       rescue
+        # Bare by design: any evaluator gap leaves the collapsed marker, never a guessed branch (#3476).
         BlockTagVerdict::Undecidable
       end
     end
@@ -915,6 +934,7 @@ module Krikri
       # Python repr, matching Ansible.
       VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(task.name, output: true)
     rescue
+      # Bare by design: a name never fails its task, and any evaluator class can reach here (#3476).
       task.name
     end
 
@@ -1630,7 +1650,12 @@ module Krikri
     private def set_stats_boolean(raw : String?, default : Bool) : Bool
       return default if raw.nil? || raw == Krikri::NONE_SENTINEL
       native = if raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-                 (Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
+                 begin
+                   Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..])
+                 rescue JSON::ParseException
+                   # A malformed typed payload reads as not-a-boolean (false below).
+                   nil
+                 end
                else
                  Krikri.non_string_scalar(raw) || JSON::Any.new(raw)
                end

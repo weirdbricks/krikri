@@ -1,0 +1,76 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    lst: [1]
+    d: {}
+    bad_val: "{{ nope }}"
+    tag_val: "a {{ nope }} b"
+    dicty:
+      a: "{{ nope }}"
+  tasks:
+    - name: "undef {{ nope }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "attr {{ d.missing }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "cond {{ 'a' if nope else 'b' }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "type error {{ 1 + 'a' }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "loop {{ item }} of {{ lst }}"
+      ansible.builtin.debug:
+        msg: ok
+      loop: [1, 2]
+    - name: "loop attr {{ item.nokey }}"
+      ansible.builtin.debug:
+        msg: ok
+      loop:
+        - {a: 1}
+    - name: "mixed good {{ 'good' }} bad {{ nope }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "nested {{ bad_val }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "dotted {{ dicty.a }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "multi {{ tag_val }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "lookup-vars {{ lookup('vars', 'nope') }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "index-oob {{ lst[5] }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "key-missing {{ d['nokey'] }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "int {{ 'abc' | int }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "int-base {{ 'x' | int(base=99) }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "default-ok {{ nope | default('x') }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "bare-filter {{ nope | upper }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "div {{ 1 / 0 }}"
+      ansible.builtin.debug:
+        msg: ok
+    - name: "plain name"
+      ansible.builtin.command: /bin/true
+      changed_when: true
+    - name: "inc {{ nope }}"
+      ansible.builtin.include_role:
+        name: r3476
+    - name: "inc2 {{ d.missing }}"
+      ansible.builtin.include_role:
+        name: r3476
