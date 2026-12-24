@@ -143,7 +143,7 @@ module Krikri
 
         # The common type GVariant's parser infers for two element types:
         # numeric types promote to double or to the wider integer type,
-        # and aggregate types promote their components recursively.
+        # and arrays, tuples and dicts promote their components recursively.
         def self.common(a : Type, b : Type) : Type? # ameba:disable Metrics/CyclomaticComplexity
           return a if a.same?(b)
           if a.numeric? && b.numeric?
@@ -213,7 +213,7 @@ module Krikri
           Maybe
         end
 
-        property kind : Kind
+        getter kind : Kind
         property? bool_value : Bool = false
         property int_value : Int128 = 0_i128
         property float_value : Float64 = 0.0
@@ -394,28 +394,18 @@ module Krikri
           return nil if after >= chars.size || !chars[after].whitespace?
           body_index = skip_ws(chars, after)
           return nil if body_index >= chars.size
-          if expected
-            body = parse_body(chars, body_index, expected)
-            body ? Match.new(body.value, expected, body.index) : nil
-          else
-            body = parse_body(chars, body_index, type)
-            body ? Match.new(body.value, type, body.index) : nil
-          end
+          value_type = expected || type
+          body = parse_body(chars, body_index, value_type)
+          body ? Match.new(body.value, value_type, body.index) : nil
         elsif (word = read_identifier(chars, index))
           if keyword = KEYWORDS[word]?
-            keyword_type = Type.basic(keyword)
             after = skip_ws(chars, index + word.size)
             return nil if after >= chars.size
-            if expected
-              body = parse_body(chars, after, expected)
-              body ? Match.new(body.value, expected, body.index) : nil
-            else
-              body = parse_body(chars, after, keyword_type)
-              body ? Match.new(body.value, keyword_type, body.index) : nil
-            end
+            value_type = expected || Type.basic(keyword)
+            body = parse_body(chars, after, value_type)
+            body ? Match.new(body.value, value_type, body.index) : nil
           else
-            body = parse_body(chars, index, expected)
-            body
+            parse_body(chars, index, expected)
           end
         else
           parse_body(chars, index, expected)
@@ -482,11 +472,9 @@ module Krikri
               return Match.new(Value.bool(word == "true"), expected, index + word.size)
             end
             return nil
-          when Type::Basic::Double
-            return parse_number(chars, index, expected)
-          when Type::Basic::Byte, Type::Basic::Int16, Type::Basic::UInt16,
-               Type::Basic::Int32, Type::Basic::UInt32, Type::Basic::Int64,
-               Type::Basic::UInt64, Type::Basic::Handle
+          when Type::Basic::Double, Type::Basic::Byte, Type::Basic::Int16,
+               Type::Basic::UInt16, Type::Basic::Int32, Type::Basic::UInt32,
+               Type::Basic::Int64, Type::Basic::UInt64, Type::Basic::Handle
             return parse_number(chars, index, expected)
           when Type::Basic::String, Type::Basic::ObjectPath, Type::Basic::Signature
             parsed = parse_quoted(chars, index)
@@ -702,13 +690,8 @@ module Krikri
       private def parse_int_digits(chars : Array(Char), base : Int32) : Int128?
         value = 0_i128
         chars.each do |char|
-          digit = case char
-                  when '0'..'9' then char.ord - '0'.ord
-                  when 'a'..'f' then char.ord - 'a'.ord + 10
-                  when 'A'..'F' then char.ord - 'A'.ord + 10
-                  else
-                    return nil
-                  end
+          digit = hex_digit(char)
+          return nil unless digit
           return nil if digit >= base
           value = value * base + digit
         end
@@ -774,7 +757,7 @@ module Krikri
           return Match.new(Value.array(values), expected, index + 1)
         end
         loop do
-          parsed = parse_maybe_annotated(chars, index, element)
+          parsed = parse_value(chars, index, element)
           return nil unless parsed
           values << parsed.value
           index = skip_ws(chars, parsed.index)
@@ -801,7 +784,7 @@ module Krikri
           return Match.new(Value.tuple(values), expected, index + 1)
         end
         members.each_with_index do |member, member_index|
-          parsed = parse_maybe_annotated(chars, index, member)
+          parsed = parse_value(chars, index, member)
           return nil unless parsed
           values << parsed.value
           index = skip_ws(chars, parsed.index)
@@ -837,12 +820,12 @@ module Krikri
           return Match.new(Value.dict(pairs), expected, index + 1)
         end
         loop do
-          key = parse_maybe_annotated(chars, index, key_type)
+          key = parse_value(chars, index, key_type)
           return nil unless key
           index = skip_ws(chars, key.index)
           return nil if index >= chars.size || chars[index] != ':'
           index = skip_ws(chars, index + 1)
-          value = parse_maybe_annotated(chars, index, value_type)
+          value = parse_value(chars, index, value_type)
           return nil unless value
           pairs << {key.value, value.value}
           index = skip_ws(chars, value.index)
@@ -856,14 +839,6 @@ module Krikri
             return nil
           end
         end
-      end
-
-      # In canonical inference, each value may carry its own annotation
-      # (e.g. `[uint32 1, 2]`), which parse_value handles.
-      private def parse_maybe_annotated(chars : Array(Char), index : Int32, expected : Type) : Match?
-        index = skip_ws(chars, index)
-        parsed = parse_value(chars, index, expected)
-        parsed
       end
 
       private def parse_variant(chars : Array(Char), index : Int32) : Match?
@@ -882,7 +857,7 @@ module Krikri
         index = skip_ws(chars, index + 1)
         return nil if index < chars.size && chars[index] == ']' # unable to infer type
 
-        elements = [] of {Match, String}
+        raws = [] of String
         common : Type? = nil
         loop do
           start = skip_ws(chars, index)
@@ -896,7 +871,7 @@ module Krikri
           else
             common = parsed.type
           end
-          elements << {parsed, raw}
+          raws << raw
           index = skip_ws(chars, parsed.index)
           return nil if index >= chars.size
           if chars[index] == ','
@@ -911,7 +886,7 @@ module Krikri
         element_type = common
         return nil unless element_type
         values = [] of Value
-        elements.each do |(_, raw)|
+        raws.each do |raw|
           reparsed = parse(raw, element_type)
           return nil unless reparsed
           values << reparsed.value
