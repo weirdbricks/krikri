@@ -38,20 +38,17 @@ module Krikri
   #   "on_create", or "on_new_username" (reuses the plugin/auth string of
   #   the only existing account row with that username, warning when they
   #   differ - user_add's own branch). "always" compares the account's
-  #   current password hash
-  #   (mysql.user.authentication_string) against the mysql_native_password
-  #   hash of the given password (computed by the server, the way real
-  #   does) before deciding whether an ALTER is even needed - matching
-  #   Ansible's own idempotent behavior (round 18; was previously an
-  #   unconditional ALTER + changed: true on every run).
+  #   current password hash (mysql.user.authentication_string) against
+  #   the mysql_native_password hash of the given password (computed by
+  #   the server, the way real does) before deciding whether an ALTER
+  #   is even needed - matching Ansible's own idempotent behavior.
   # - plugin/plugin_hash_string/plugin_auth_string: non-password
-  #   authentication, matching Ansible's own mysql_user module
-  #   (verified against community.mysql's the Ansible module). Auth
+  #   authentication, matching Ansible's own mysql_user module. Auth
   #   clause precedence (highest first): password, then
   #   plugin+plugin_hash_string (`IDENTIFIED WITH <p> AS <hash>`), then
   #   plugin+plugin_auth_string (`IDENTIFIED WITH <p> BY <auth>`, with
   #   MariaDB's pam->USING and ed25519->USING PASSWORD() special cases),
-  #   then bare plugin (`IDENTIFIED WITH <p>`). weaponized for creating
+  #   then bare plugin (`IDENTIFIED WITH <p>`) - the form used for
   #   unix_socket/auth_socket accounts (the common MariaDB/Debian root
   #   pattern): `plugin: unix_socket` -> `CREATE USER ... IDENTIFIED WITH
   #   unix_socket`. The update path diffs current plugin+authentication_
@@ -139,11 +136,10 @@ module Krikri
       # mysql_user.py main()'s own pre-connection order, after the module
       # body's host/priv handling: the priv type check, then the driver
       # import gate, then the password_expire_interval bound, then salt.
-      # The three checks this engine used to run here instead (password vs
-      # plugin, hash vs auth string, plugin required with either) exist in
-      # no version of ansible.mysql/community.mysql 5.2.0 - real connects
-      # and lets user_add/user_mod's own precedence decide, so they were
-      # rejecting task shapes real accepts (issue #2575).
+      # There is deliberately no password-vs-plugin / hash-vs-auth-string
+      # check here: no ansible.mysql/community.mysql 5.2.0 version has one -
+      # real connects and lets user_add/user_mod's own precedence decide
+      # (issue #2575).
       if err = priv_type_error
         return err
       end
@@ -219,11 +215,8 @@ module Krikri
       priv : String?, append_privs : Bool, update_password : String, check_mode : Bool,
       host_all : Bool, plugin : String?, plugin_hash_string : String?, plugin_auth_string : String?
 
-    # AnsibleModule's own required-arguments failure is plural
-    # "arguments" even for a single missing param (same wording the
-    # dpkg_selections fix aligned to) - live-verified against
-    # community.mysql.mysql_user via the podman-diff
-    # mysql_user_edge_cases W8 harness case.
+    # AnsibleModule's required-arguments failure is plural "arguments"
+    # even for a single missing param.
     private def missing_required_arguments_error : PluginResult?
       return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: name") unless @params["name"]?
       nil
@@ -313,12 +306,8 @@ module Krikri
         msg: "priv parameter must be str or dict but <class '#{type_name}'> was passed")
     end
 
-    # Real community.mysql's argument-spec choices check fails the
-    # task BEFORE any connection attempt; this engine accepted any
-    # unknown state as if it were present and CREATED the account
-    # (W7: state: present-nowhere reported changed=true "User added")
-    # where Ansible fails with the standard choices message
-    # (live-verified, same harness case).
+    # community.mysql's argument-spec choices check fails the task
+    # BEFORE any connection attempt, with the standard choices message.
     private def argument_spec_error(params : ParsedParams) : PluginResult?
       unless ["present", "absent"].includes?(params.state)
         return PluginResult.new(changed: false, failed: true,
@@ -401,12 +390,8 @@ module Krikri
     # ansible.mysql 5.2.0's salt validation, in its own order (module
     # main(), before any connection attempt): salt is a 20-character
     # prefix that makes the generated caching_sha2/sha256 storage hash
-    # DETERMINISTIC - the whole reason an idempotent warm run reports
-    # ok: instead of re-issuing the ALTER on every run (found via
-    # wiggels.snipeit's own "Create snipeit user" task, round 1500042:
-    # without salt support the auth comparison never matched the
-    # server's random-salt hash, so every warm run said changed where
-    # ansible-playbook said ok).
+    # deterministic, which is what makes a warm run's auth comparison
+    # match (issue #3382).
     private def validate_salt : PluginResult?
       salt = @salt
       # Python's `if salt:` - an EMPTY string is not a salt (real skips all
@@ -589,20 +574,10 @@ module Krikri
     private def plugin_or_password_update(
       db : DB::Database, name : String, host : String, password : String, check_mode : Bool,
     ) : {PluginResult?, Bool, Bool, String?}
-      # Real bug found benchmarking robertdebock.mysql's own "Create
-      # users" task (round 18): update_password: always (the default,
-      # matching Ansible - the role leaves it unset) previously
-      # reissued ALTER USER ... IDENTIFIED BY unconditionally on every
-      # run, reporting changed: true even when the password was already
-      # exactly what was requested - a genuine idempotency divergence
-      # from ansible-playbook, which compares the account's current
-      # password hash (mysql.user.authentication_string, the
-      # mysql_native_password/MariaDB format) against what the given
-      # password WOULD hash to (`SELECT CONCAT('*', UCASE(SHA1(UNHEX(
-      # SHA1(...)))))) - the same hash Ansible then hands to
-      # `ALTER USER ... IDENTIFIED WITH mysql_native_password AS ...`
-      # on the update path - before deciding whether an ALTER is even
-      # needed.
+      # Compute-then-compare idempotency: real hashes the password
+      # server-side (SELECT CONCAT('*', UCASE(SHA1(UNHEX(SHA1(...))))))
+      # and ALTERs only when it differs from the stored hash - an
+      # unconditional ALTER would report changed on every warm run.
       # mysql_user.py user_mod's password branch. On a server without
       # mysql_native_password (MySQL 9.7+) the hash cannot be compared, so
       # real always re-issues ALTER USER ... IDENTIFIED BY <plaintext> - and
@@ -683,7 +658,7 @@ module Krikri
     # NOT let the server pick its default - real hashes the password
     # itself (`SELECT CONCAT('*', UCASE(SHA1(UNHEX(SHA1(...)))))`) and
     # issues `IDENTIFIED WITH mysql_native_password AS '<hash>'`
-    # (the Ansible module's user_add/user_mod), so the account lands on
+    # (user_add/user_mod), so the account lands on
     # mysql_native_password even where the server default is
     # caching_sha2_password, and a server where that plugin is not loaded
     # (MySQL 8.4+ disabled it by default; it is gone from 9.7 on) rejects
@@ -848,17 +823,15 @@ module Krikri
       db : DB::Database, name : String, host : String, plugin : String,
       plugin_hash_string : String?, plugin_auth_string : String?,
     ) : Bool
-      # Does the comparison entirely server-side (a boolean 0/1), rather
-      # than pulling the raw column back through the driver as a value -
-      # mysql.user's plugin/authentication_string columns are types this
-      # vendored driver has no `read` for (the same "not supported read"
-      # limitation password_already_matches? documents for the LONGTEXT
-      # authentication_string). The comparison result itself must be read
-      # as Int64, though: MySQL reports a LONGLONG column type for any
-      # `=` expression, the vendored driver has no read(Int32) at all, and
-      # an `as: Int32` cast raises ColumnTypeMismatchError - which the
-      # rescue below used to swallow as "doesn't match", making every
-      # warm run re-issue the ALTER (wiggels.snipeit, round 1700000).
+      # Compare server-side (a boolean 0/1): mysql.user's
+      # plugin/authentication_string columns are LONGTEXT, which the
+      # driver can only read as Bytes - pulling the raw column back
+      # through the driver is not an option (issue #3382). The result
+      # must be read as Int64: this driver's read(Int64) requires a
+      # LONGLONG (0x08) column, and a bare `=` expression is LONGLONG
+      # on MySQL (MariaDB reports it as LONG, 0x03 - readable only as
+      # Int32, which read(Int64) rejects); the COUNT(*) shape in
+      # #password_already_matches? is LONGLONG on both servers.
       matches = db.query_all(
         "SELECT plugin = ? FROM mysql.user WHERE User = ? AND Host = ?",
         plugin, name, host, as: Int64
@@ -869,13 +842,12 @@ module Krikri
       # column is sufficient - no auth string to verify.
       return true unless plugin_hash_string || plugin_auth_string
 
-      # With a hash/auth string, verify the account's authentication_string
-      # matches server-side as well. With a salt, the stored value is the
-      # pre-computed deterministic hash (user.py's own order:
-      # plugin_hash_string, then salt, then the raw auth string), not the
-      # plaintext the task asked for - comparing the plaintext against a
-      # server-hashed authentication_string never matched, so every warm
-      # run re-issued the ALTER (wiggels.snipeit, round 1500042).
+      # With a hash/auth string, verify the account's
+      # authentication_string server-side too. With a salt, the stored
+      # value is the pre-computed deterministic hash (user.py's own
+      # order: plugin_hash_string, then salt, then the raw auth
+      # string), not the plaintext - comparing plaintext never
+      # matches a server-hashed authentication_string (issue #3382).
       want = if plugin_hash_string
                plugin_hash_string
              elsif (salt_val = @salt) && plugin_auth_string
@@ -895,7 +867,7 @@ module Krikri
     # What the given plaintext password hashes to under
     # mysql_native_password, computed by the server itself the way real
     # computes it before every password-based CREATE/ALTER USER
-    # (the Ansible module: `SELECT CONCAT('*',
+    # (mysql_user.py: `SELECT CONCAT('*',
     # UCASE(SHA1(UNHEX(SHA1(...)))))`).
     private def native_password_hash(db : DB::Database, password : String) : String
       db.query_one("SELECT CONCAT('*', UCASE(SHA1(UNHEX(SHA1(?)))))", password, as: String)
@@ -947,23 +919,15 @@ module Krikri
     # True when the account's current authentication_string already
     # equals the given mysql_native_password hash, so no ALTER is needed.
     private def password_already_matches?(db : DB::Database, name : String, host : String, hash : String) : Bool
-      # Does the comparison entirely server-side rather than pulling
-      # mysql.user.authentication_string back through the driver as a
-      # value - that column is LONGTEXT on the wire, a MySQL protocol
-      # type this vendored driver's type table has no `read` for at all
-      # (`MySql::Type::LongBlob` has no override, only the base
-      # `raise "not supported read"`). The comparison is wrapped in
-      # COUNT(*) so the result's wire type doesn't depend on the
-      # server: MySQL reports a bare `authentication_string = ?`
-      # boolean as LONGLONG (readable as Int64) but MariaDB reports
-      # the very same expression as Int32, and the driver has no
-      # read(Int32) - the `as: Int64` cast raised
-      # ColumnTypeMismatchError that the rescue below swallowed as
-      # "doesn't match", so on MariaDB every warm run re-issued the
-      # ALTER (fiaasco.mariadb's warm idempotency, round 2400001;
-      # COUNT(*) is LONGLONG on both servers). A NULL authentication
-      # string simply matches no row (count 0), matching Ansible's
-      # current_pass_hash != encrypted_password on an unset password.
+      # Compare server-side rather than pulling
+      # mysql.user.authentication_string back through the driver: that
+      # column is LONGTEXT, which the driver can only read as Bytes.
+      # COUNT(*) makes the result LONGLONG on both MySQL and MariaDB
+      # (a bare `=` boolean is LONGLONG on MySQL, LONG on MariaDB, and
+      # this driver's read(Int64) rejects LONG) - see
+      # #plugin_matches? (issue #3382). A NULL authentication_string
+      # matches no row (count 0), matching Ansible's comparison on an
+      # unset password.
       matches = db.query_one(
         "SELECT COUNT(*) FROM mysql.user WHERE User = ? AND Host = ? AND authentication_string = ?",
         name, host, hash, as: Int64
@@ -1003,20 +967,15 @@ module Krikri
 
       execute_grant_plan(db, name, host, ops)
       # Real books the privilege branch of an update by comparing the
-      # account's grants from before the privilege loop against a fresh
-      # SHOW GRANTS after it (its own `changed = changed or (curr_priv !=
-      # after_priv)` tail in user_mod), NOT by whether statements were
-      # planned: a planned GRANT the server treats as a no-op still
-      # executes and still books changed=false, keeping the "Privileges
-      # updated: granted [...]" msg the intersect loop set before
-      # executing. Round 4310000's residual leaf: append_privs: true
-      # re-adding *.*:USAGE on an account that already holds other global
-      # privileges - MySQL only surfaces the baseline USAGE row when
-      # nothing else is granted on *.*, so the spec's desired USAGE is
-      # always "missing" from such an account's parsed grants and the
-      # GRANT is planned every time, yet grants it nothing. Mirrors real
-      # by re-reading and comparing (the create path never runs this
-      # comparison - real's user_add unconditionally reports changed).
+      # account's grants before the privilege loop against a fresh
+      # SHOW GRANTS after it (`changed or (curr_priv != after_priv)` in
+      # user_mod), NOT by whether statements were planned: a planned
+      # GRANT the server treats as a no-op (e.g. re-adding the baseline
+      # *.*:USAGE on an account holding other global privileges, where
+      # MySQL hides the USAGE row) executes and still books
+      # changed=false, keeping the msg the intersect loop set. The
+      # create path never runs this comparison - user_add reports
+      # changed unconditionally (issue #3382).
       if exists
         after = current_grants(db, name, host)
         changed = true unless after == current
@@ -1128,10 +1087,8 @@ db : DB::Database, name : String, existing_hosts : Array(String),
 
       # Diff the existing hash (or plugin column, for non-password auth)
       # per host before deciding to ALTER, matching the per-host path's
-      # idempotency (see the long comment in ensure_present_all_hosts's
-      # original loop for the round-24 devsec.mysql_hardening bug). Without
-      # mysql_native_password (MySQL 9.7+) real never compares - its branch
-      # always re-issues the ALTER.
+      # idempotency. Without mysql_native_password (MySQL 9.7+) real
+      # never compares - its branch always re-issues the ALTER.
       if password
         return true unless server_supports_mysql_native_password?
         return false unless hash
