@@ -58,12 +58,6 @@ module Krikri
     include AptPackageName
     include PluginHelpers::AnsibleArgValidation
 
-    # See AptDebInstall#deb_suppress_cache_backfill! - the apt plugin owns
-    # the cache-key backfill, so the deb: path suppresses it here.
-    private def deb_suppress_cache_backfill! : Nil
-      @omit_cache_updated = true
-    end
-
     # Real apt.py's own argument_spec - names mapped to their alias
     # lists. Drives
     # the unsupported-param/choices/bool-type validation below the same

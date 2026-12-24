@@ -1,15 +1,14 @@
 require "./ansible_splitlines"
+require "./fetch_tempfile"
 require "./http_download"
+require "./multiext_split"
 
 module Krikri
   # The `deb:` install machinery of the `apt` module, shared by the
-  # `package` module's apt backend (whose `deb:` tasks previously fell
-  # through to the empty-name path and silently reported ok without
-  # installing anything - rchouinard.mysql-community-repo round 5210000:
-  # real installed the mysql-apt-config deb (changed=1), krikri reported
-  # ok and the .deb never landed). Extracted verbatim from apt.cr so the
-  # two plugins can't drift; requires the including plugin to provide
-  # BasePlugin's remote_exec/params/check_mode surface.
+  # `package` module's apt backend so the two can't drift (package's
+  # `deb:` tasks once fell through to a silent no-op; see #3401).
+  # Requires the including plugin to provide BasePlugin's
+  # remote_exec/params/check_mode surface.
   module AptDebInstall
     # One `dpkg-query` round trip for the WHOLE package list instead of
     # one `dpkg -l <pkg>` per package (N+1 remote commands on every
@@ -27,33 +26,19 @@ module Krikri
       name_list = packages.map { |pkg| shell_single_quote(split_name_version(pkg)[0]) }.join(" ")
       # `${binary:Package}`, not `${Package}`: only the arch-qualified
       # spelling tells `libc6:i386` apart from `libc6:amd64`, and that is
-      # exactly the key real apt.py's python-apt lookup resolves a
-      # requested name against. Keyed on the bare name alone, a task's
-      # `name: libc6:i386` (delphix.target-host's "Install required
-      # packages") never found its own entry and fell through to apt-get,
-      # which apt.py reports as changed=True on every reached install - so
-      # a --check run real ansible called ok came out changed (issue
-      # #2473).
+      # the key real apt.py's python-apt lookup resolves a requested
+      # name against (#2473).
       result = remote_exec("dpkg-query -W -f='${db:Status-Abbrev} ${Version} ${binary:Package}\n' #{name_list} 2>/dev/null")
       result[:stdout].each_line do |line|
         parts = line.split(/\s+/, 3)
         next unless parts.size == 3
         name = parts[2].strip
         bare = name.split(":").first
-        next if statuses.has_key?(name) && statuses.has_key?(bare)
         # dpkg's Status-Abbrev is the one-letter DESIRED action followed
         # by the one-letter current STATE, and "installed" is what both
-        # python-apt (whose `Package.installed` the Ansible modules ask)
-        # and apt-get's own no-op check key on - the desired action is
-        # irrelevant. Matching the whole "ii" pair instead meant a package
-        # pinned with `apt-mark hold`/dpkg_selections - abbrev "hi", whose
-        # STATE is still installed - was read as absent, so every rerun
-        # reinstalled it and reported changed (issue #413,
-        # andrewmackett.splunk_common: the cold run's "pin splunk version"
-        # holds splunk, so the warm run's "install splunk from deb"
-        # re-ran dpkg -i, which also silently un-pinned it for the next
-        # task, satisfied a `when: splunk_installed.changed` touch and
-        # fired the failing "restart splunk" handler).
+        # python-apt and apt-get's no-op check key on - the desired
+        # action is irrelevant. Keying on the whole "ii" pair misreads
+        # held packages (abbrev "hi") as absent (#413).
         installed = parts[0].ends_with?("i")
         status = {installed, installed ? parts[1] : nil, parts[0]}
         # A plain name (sudo) prints as itself; a co-installable multi-arch
@@ -75,10 +60,8 @@ module Krikri
       downloaded_tmp : String? = nil
 
       if deb_source.starts_with?("http://") || deb_source.starts_with?("https://") || deb_source.starts_with?("file://")
-        tmp = File.tempfile(*fetch_tempfile_parts(deb_source))
-        path = tmp.path
-        downloaded_tmp = tmp.path
-        tmp.close
+        path = staged_download_path(deb_source)
+        downloaded_tmp = path
         begin
           PluginHelpers::HTTPDownload.download(deb_source, path, download_options)
         rescue ex
@@ -98,44 +81,19 @@ module Krikri
       end
     end
 
-    # ansible.module_utils.urls.fetch_file names its temp file with
-    # _split_multiext(basename(urlparse(url).path), count=2)'s prefix and
-    # suffix plus tempfile's random characters; the basename appears in
-    # dpkg's "Preparing to unpack .../<name> ..." output.
-    private def fetch_tempfile_parts(source : String) : {String, String}
+    # ansible.module_utils.urls.fetch_file stages downloads in a
+    # tempfile named _split_multiext(basename(urlpath), count=2) plus
+    # 8 random chars; the basename appears in dpkg's "Preparing to
+    # unpack .../<name> ..." output. The shared MultiextSplit and
+    # FetchTempfile helpers own that shape (see unarchive's staging).
+    private def staged_download_path(source : String) : String
       uri_path = source
       begin
-        uri_path = URI.parse(source).path
-      rescue
+        uri_path = URI.parse(source).path || source
+      rescue URI::Error
       end
-      basename = File.basename(uri_path)
-      split_multiext(basename, 2)
-    end
-
-    private def split_multiext(name : String, count : Int32) : {String, String}
-      return {name, ""} if name.ends_with?('.')
-      stripped = name.lstrip('.')
-      parts = stripped.split('.')
-      suffixes = parts.size > 1 ? parts[1..].map { |part| ".#{part}" } : [] of String
-      extension = ""
-      suffixes.reverse.each_with_index do |sfx, i|
-        break if i >= count
-        if sfx.size >= 3 && sfx.size <= 4
-          extension = "#{sfx}#{extension}"
-          name = rstrip_chars(name, sfx)
-        else
-          break
-        end
-      end
-      {name, extension}
-    end
-
-    private def rstrip_chars(value : String, chars : String) : String
-      idx = value.size
-      while idx > 0 && chars.includes?(value[idx - 1])
-        idx -= 1
-      end
-      value[0...idx]
+      stem, ext = PluginHelpers::MultiextSplit.split(File.basename(uri_path))
+      PluginHelpers::FetchTempfile.create(stem, ext)
     end
 
     # The same fetch_file-shaped download unarchive uses: ansible's own
@@ -179,6 +137,7 @@ module Krikri
       deps_to_install = [] of String
       pkgs_to_install = [] of String
 
+      archs : {String, Array(String)}? = nil
       debs.split(',').each do |deb_file|
         metadata = read_deb_metadata(deb_file)
         return metadata if metadata.is_a?(PluginResult)
@@ -204,25 +163,25 @@ module Krikri
           return PluginResult.new(changed: false, failed: true,
             msg: "No Architecture field in the package")
         end
-        native_arch, foreign_archs = deb_architectures
+        native_arch, foreign_archs = archs ||= deb_architectures
         if arch != "all" && arch != native_arch && !foreign_archs.includes?(arch)
           return PluginResult.new(changed: false, failed: true,
             msg: "Wrong architecture '#{arch}' -- Run dpkg --add-architecture to add it and update afterwards")
         end
 
-        check_short_circuit = false
+        skip_checks = false
         if (installed_ver = installed_deb_ver) && (deb_ver = pkg_version) &&
            installed_ver != deb_ver &&
            dpkg_version_compares([{installed_ver, ">", deb_ver}])[0]
           if true?(@params["force"]?) || true?(@params["allow_downgrade"]?)
-            check_short_circuit = true
+            skip_checks = true
           else
             return PluginResult.new(changed: false, failed: true,
               msg: "A later version is already installed")
           end
         end
 
-        unless check_short_circuit
+        unless skip_checks
           # DebPackage.check() stops at its first failing stage - the
           # deb's own Conflicts, then the existing-package breaks guard,
           # then dependency resolution - and install_deb()'s force: pass
@@ -295,7 +254,9 @@ module Krikri
       dpkg_flags = dpkg_options_raw.split(',').map { |opt| "--#{opt}" }.join(" ")
       dpkg_flags += " --simulate" if @check_mode
       dpkg_flags += " --force-all" if true?(@params["force"]?)
-      dpkg_cmd = "dpkg #{dpkg_flags} -i #{pkgs_to_install.join(" ")}"
+      # The plain spelling is what the failure message below prints;
+      # exec_cmd (env-prefixed, shell-quoted) is what actually runs.
+      plain_dpkg_cmd = "dpkg #{dpkg_flags} -i #{pkgs_to_install.join(" ")}"
 
       exec_cmd = "#{apt_environment_prefix} dpkg #{dpkg_flags} -i #{pkgs_to_install.map { |pkg| shell_single_quote(pkg) }.join(" ")}"
       deb_result = with_policy_rc_d { remote_exec(exec_cmd) }
@@ -322,7 +283,7 @@ module Krikri
       PluginResult.new(
         changed: false,
         failed: true,
-        msg: "#{dpkg_cmd} failed",
+        msg: "#{plain_dpkg_cmd} failed",
         stdout: deps_stdout + deb_result[:stdout],
         stderr: deps_stderr + deb_result[:stderr],
         stdout_lines: PluginHelpers::AnsibleSplitlines.split(deps_stdout + deb_result[:stdout]),
@@ -353,34 +314,44 @@ module Krikri
       parse_deb_control_fields(info_result[:stdout])
     end
 
+    # ar archive layout (a .deb is an ar archive): an 8-byte global
+    # header, then members with 60-byte headers - 16-byte name, size
+    # in a 10-byte field at offset 48, "`\n" trailer - followed by
+    # their data, padded to an even byte boundary.
+    AR_GLOBAL_HEADER_SIZE =  8
+    AR_MEMBER_HEADER_SIZE = 60
+    AR_MEMBER_NAME_SIZE   = 16
+    AR_MEMBER_SIZE_OFFSET = 48
+    AR_MEMBER_SIZE_FIELD  = 10
+
     private def deb_archive_error(path : String) : String?
       size = File.size(path)
-      if size < 8
-        return "E:read, still have #{8 - size} to read but none left"
+      if size < AR_GLOBAL_HEADER_SIZE
+        return "E:read, still have #{AR_GLOBAL_HEADER_SIZE - size} to read but none left"
       end
-      magic = Bytes.new(8)
+      magic = Bytes.new(AR_GLOBAL_HEADER_SIZE)
       File.open(path, "r") { |io| io.read_fully(magic) }
       return "E:Invalid archive signature" unless magic == "!<arch>\n".to_slice
 
-      offset = 8_i64
+      offset = AR_GLOBAL_HEADER_SIZE.to_i64
       control_found = false
       while offset < size
-        if size - offset < 60
+        if size - offset < AR_MEMBER_HEADER_SIZE
           return "E:Invalid archive member header"
         end
-        header = Bytes.new(60)
+        header = Bytes.new(AR_MEMBER_HEADER_SIZE)
         File.open(path, "r") do |io|
           io.seek(offset)
           io.read_fully(header)
         end
-        unless header[58] == '`'.ord && header[59] == '\n'.ord
+        unless header[AR_MEMBER_HEADER_SIZE - 2] == '`'.ord && header[AR_MEMBER_HEADER_SIZE - 1] == '\n'.ord
           return "E:Invalid archive member header"
         end
-        member_size = String.new(header[48, 10]).strip.to_i64?
+        member_size = String.new(header[AR_MEMBER_SIZE_OFFSET, AR_MEMBER_SIZE_FIELD]).strip.to_i64?
         return "E:Invalid archive member header" unless member_size && member_size >= 0
-        member_name = String.new(header[0, 16]).strip.chomp('/')
+        member_name = String.new(header[0, AR_MEMBER_NAME_SIZE]).strip.chomp('/')
         control_found = true if member_name.starts_with?("control.tar")
-        member_end = offset + 60 + member_size
+        member_end = offset + AR_MEMBER_HEADER_SIZE + member_size
         if member_end > size
           return "E:read, still have #{member_end - size} to read but none left"
         end
@@ -434,43 +405,28 @@ module Krikri
       failure.empty? ? nil : failure
     end
 
-    # DebPackage.check_breaks_existing_packages(): the guard install_deb()
-    # runs after the deb's own Conflicts check and before dependency
-    # resolution - a deb whose version leaves an installed package's
-    # versioned Depends on the deb's own name unsatisfied, an installed
-    # package whose Conflicts targets the deb, or an installed package
-    # whose Conflicts names a virtual the deb Provides:, fails the task
-    # before dpkg -i runs. Wording verified against Debian 13's python3-apt
-    # driven over a synthetic dpkg status database: relations print apt's
-    # normalized single-character spellings (a status file's "<<" becomes
-    # "<"), an unversioned Conflicts entry prints a bare "( )", and the
-    # deb's own Breaks: field is deliberately NOT consulted (python-apt
-    # never reads it; dpkg itself enforces it at -i time, so that
-    # failure surfaces as the "dpkg ... failed" shape instead).
+    # DebPackage.check_breaks_existing_packages(): after the deb's own
+    # Conflicts check and before dependency resolution, fail if the deb
+    # leaves an installed package's versioned Depends on the deb's own
+    # name unsatisfied, if an installed package's Conflicts targets the
+    # deb, or if an installed package's Conflicts names a virtual the
+    # deb Provides:. Relations print apt's normalized single-character
+    # spellings (a status file's "<<" becomes "<"), and the deb's own
+    # Breaks: field is not consulted here (dpkg enforces it at -i time,
+    # surfacing as the "dpkg ... failed" shape instead).
     #
     # One dpkg-query round trip over the whole status database mirrors
-    # python-apt's whole-cache walk: dpkg-query sorts its output by name
-    # (verified against an unsorted status database), matching the cache's
-    # alphabetical iteration, and the first installed package that trips
-    # any of the three checks decides, each package checked depends-first
-    # (Pre-Depends before Depends, like get_dependencies("PreDepends",
-    # "Depends")), then its Conflicts against the deb's name, then against
-    # the deb's Provides names. The Conflicts-against-the-deb direction
-    # additionally requires the deb to be built for the native architecture
-    # AND the conflict target to be a plain name: python-apt matches the
-    # conflict target's per-arch cache instance, which for a plain name is
-    # the native arch, so an Architecture: all deb can never trip it, and
-    # an arch-qualified target never trips either (live-verified:
-    # Conflicts: name:amd64 with a native-arch deb stays ok).
+    # python-apt's whole-cache walk: dpkg-query sorts by name, matching
+    # the cache's alphabetical iteration; the first installed package
+    # that trips any of the three checks decides, each package checked
+    # depends-first (Pre-Depends before Depends), then its Conflicts
+    # against the deb's name, then against the deb's Provides names.
+    # The Conflicts-against-the-deb direction additionally requires a
+    # native-arch deb and a plain (unqualified) conflict target.
     #
-    # check()'s multiarch rewrite is mirrored too: python-apt qualifies
-    # pkgname with the deb's arch when it is a registered foreign
-    # architecture ("name:i386"), and the dependency direction compares
-    # against that spelling - a plain "name" Depends never matches a
-    # foreign-arch deb, an arch-qualified one only matches that arch
-    # (live-verified: Depends: name (<< 2.0) with a name_3.0_i386.deb stays
-    # ok, Depends: name:i386 (<< 2.0) breaks with the qualified name in
-    # the message).
+    # check()'s multiarch rewrite is mirrored: python-apt qualifies
+    # pkgname with a registered foreign-arch deb's arch ("name:i386"),
+    # and the dependency direction compares against that spelling.
     private def deb_breaks_failure(fields : Hash(String, String), pkg_name : String, deb_version : String?, deb_arch : String, native_arch : String, foreign_archs : Array(String), deb_path : String) : String? # ameba:disable Metrics/CyclomaticComplexity
       return nil if deb_version.nil?
       match_name = pkg_name
@@ -877,6 +833,14 @@ module Krikri
       header == name || header == name.split(':').first
     end
 
+    # One marker-echo + probe round trip per name, joined into a
+    # single remote_exec; the marker lines delimit each probe's output.
+    private def apt_cache_probe_cmds(marker : String, names : Array(String), cmd : String) : String
+      names.map do |name|
+        "echo #{shell_single_quote("#{marker} #{name}")}; #{cmd} #{shell_single_quote(name)} 2>/dev/null"
+      end.join("; ")
+    end
+
     # Batched form of #apt_candidate for the deb: dependency resolution:
     # one apt-cache policy round trip for a whole list of names, with a
     # marker line between probes. Same per-name semantics as its
@@ -891,9 +855,7 @@ module Krikri
     private def apt_candidates_batch(names : Array(String)) : Hash(String, {Bool, String?})
       result = {} of String => {Bool, String?}
       return result if names.empty?
-      probes = names.map do |name|
-        "echo #{shell_single_quote("==KRIKRI-POLICY== #{name}")}; apt-cache policy #{shell_single_quote(name)} 2>/dev/null"
-      end.join("; ")
+      probes = apt_cache_probe_cmds("==KRIKRI-POLICY==", names, "apt-cache policy")
       probe = remote_exec(probes)
       current : String? = nil
       exact = false
@@ -928,9 +890,7 @@ module Krikri
     private def apt_reverse_provides_batch(names : Array(String)) : Hash(String, Array(String))
       result = {} of String => Array(String)
       return result if names.empty?
-      probes = names.map do |name|
-        "echo #{shell_single_quote("==KRIKRI-PROVIDES== #{name}")}; apt-cache showpkg #{shell_single_quote(name)} 2>/dev/null"
-      end.join("; ")
+      probes = apt_cache_probe_cmds("==KRIKRI-PROVIDES==", names, "apt-cache showpkg")
       probe = remote_exec(probes)
       current : String? = nil
       exact = false
@@ -969,13 +929,9 @@ module Krikri
     end
 
     # The policy-rc.d guard around dpkg/apt runs (prevents service
-    # restarts mid-install): param-driven so both including plugins get
-    # it - apt.cr's own instance-variable form is equivalent.
+    # restarts mid-install), param-driven so both including plugins
+    # (apt.cr, package.cr) share it.
     @policy_rc_d_lifecycle_error : String? = nil
-
-    def policy_rc_d_lifecycle_error : String?
-      @policy_rc_d_lifecycle_error
-    end
 
     private def with_policy_rc_d(& : -> NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       return yield if (desired_rc = @params["policy_rc_d"]?.try(&.to_i?)).nil?
@@ -1032,14 +988,6 @@ module Krikri
           next
         end
       end
-    end
-
-    # apt.cr's engine-wide cache-key backfill suppression: a deb: result
-    # carries no cache keys on any exit (install_deb exits through its
-    # own fail_json/exit_json before main() ever assigns
-    # cache_updated/cache_update_time). No-op for backends without the
-    # cache-key backfill (package.cr).
-    private def deb_suppress_cache_backfill! : Nil
     end
   end
 end
