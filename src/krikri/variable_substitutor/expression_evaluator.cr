@@ -205,7 +205,10 @@ module Krikri
       private def parse_rendered(text : String) : JSON::Any
         begin
           BigJson.parse(text)
-        rescue ex : JSON::ParseException
+        rescue ex : JSON::ParseException | ArgumentError
+          # ArgumentError is invalid UTF-8 (BigJson's hint regexes and
+          # JSON.parse both reject it that way); arbitrary rendered text
+          # must fall back to a string rather than raise.
           JSON::Any.new(text)
         end
       end
@@ -244,13 +247,15 @@ module Krikri
         # Python repr like Ansible's `[1, 2]` in mixed text. A plain
         # lookup('file', ...) whose content merely looks like JSON is NOT
         # converted: only the list-forcing forms are.
-        parsed_rendered = begin
-          BigJson.parse(rendered)
-        rescue ex : JSON::ParseException
-          nil
-        end
-        if list_forcing_lookup?(expr) && parsed_rendered && parsed_rendered.as_a?
-          return @lookup.format_value_output(parsed_rendered)
+        if list_forcing_lookup?(expr)
+          parsed_rendered = begin
+            BigJson.parse(rendered)
+          rescue ex : JSON::ParseException | ArgumentError
+            nil
+          end
+          if parsed_rendered && parsed_rendered.as_a?
+            return @lookup.format_value_output(parsed_rendered)
+          end
         end
         rendered
       end
@@ -802,7 +807,7 @@ module Krikri
           @lookup_list_form = false
           lookup_parsed = begin
             BigJson.parse(lookup_rendered)
-          rescue ex : JSON::ParseException
+          rescue ex : JSON::ParseException | ArgumentError
             nil
           end
           if result = lookup_parsed
@@ -918,7 +923,16 @@ module Krikri
         rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
           raise ex
         rescue ex : KrikriJinja::TemplateError
-          @lookup.format_value(evaluate_range(expr[6..-2]))
+          # The fallback's `.as_i` cast leaks a Crystal TypeCastError
+          # for a non-integer argument on both the old blanket-rescue
+          # path and this narrowed one (origin/main identical); word
+          # it the way real does instead of surfacing the cast site.
+          begin
+            @lookup.format_value(evaluate_range(expr[6..-2]))
+          rescue ex : TypeCastError
+            raise Krikri::UndefinedVariableError.new(
+              "Error rendering template: 'str' object cannot be interpreted as an integer")
+          end
         end
       end
 

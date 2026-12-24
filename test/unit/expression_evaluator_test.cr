@@ -2126,17 +2126,31 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
-  it "does not swallow a non-template programming error into the fallback" do
-    # Issue #3460: only TemplateError (and the already-carved-out plugin
-    # errors) may engage the hand-rolled fallback. A pattern that is not
-    # valid UTF-8 makes Regex.new raise ArgumentError in the engine path;
-    # that programming error must propagate, not be answered as if the
-    # engine merely could not handle the construct.
+  it "reports a filter failure on non-UTF-8 input instead of answering from the fallback" do
+    # Issue #3460: a filter that ran and failed on the input (here the
+    # regex engine's ArgumentError on invalid UTF-8, wrapped as a
+    # FilterFailureError) is a real task failure real ansible reports,
+    # not an engine-capability gap to answer leniently from the
+    # hand-rolled fallback.
     v = Hash(String, JSON::Any).new
     v["bad"] = JSON::Any.new("\xff".dup)
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     assert_raises(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError) do
       evaluator.evaluate("bad | regex_replace('\\xff', 'x')")
+    end
+  end
+
+  it "reports a non-integer range argument as a template error, not a cast leak" do
+    # Issue #3460 follow-up: `range('x')` reaches the hand-rolled
+    # fallback on both origin/main and this branch, where `.as_i`
+    # leaks a Crystal TypeCastError naming the cast site. Real
+    # ansible-core 2.21.6 fails the task with "'str' object cannot be
+    # interpreted as an integer", so the narrowed rescue words it.
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'str' object cannot be interpreted as an integer/) do
+      evaluator.evaluate("range('x')")
     end
   end
 
