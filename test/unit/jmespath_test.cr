@@ -311,18 +311,23 @@ describe Krikri::JMESPath do
     end
 
     it "types sort/sort_by/min_by/max_by errors like jmespath.py" do
-      error = assert_raises(Krikri::JMESPath::QueryError) do
-        Krikri::JMESPath.evaluate_json_query("sort_by(val, &@)", j(%({"val": [1, 2]})))
-      end
-      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function sort_by(), invalid type for value: 1, expected one of: ['string', 'number'], received: "unknown"))
+      # A tag never fails a query (krikri cannot tell vars data from
+      # from_json data), so sorting tagged ints succeeds even though real
+      # ansible rejects it for vars data. Plain data still fails as before.
+      Krikri::JMESPath.evaluate_json_query("sort_by(val, &@)", j(%({"val": [2, 1]}))).as_a.map(&.as_i).must_equal([1, 2])
+      Krikri::JMESPath.evaluate_json_query("sort(val)", j(%({"val": [2, 1]}))).as_a.map(&.as_i).must_equal([1, 2])
+      Krikri::JMESPath.evaluate_json_query("max(val)", j(%({"val": [2, 1]}))).as_i.must_equal(2)
+      Krikri::JMESPath.evaluate_json_query("max_by(val, &a).a", j(%({"val": [{"a": 1}, {"a": 3}]}))).as_i.must_equal(3)
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("sort_by(`[[1], [2]]`, &@)", j(%({})))
       end
       error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function sort_by(), invalid type for value: [1], expected one of: ['string', 'number'], received: "array"))
+      # The key is a dict, which fails on plain data too; real ansible words
+      # a tagged dict "unknown" here, krikri words it by its plain type.
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("max_by(val, &@)", j(%({"val": [{"a": 1}]})))
       end
-      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function max_by(), invalid type for value: {'a': 1}, expected one of: ['number', 'string'], received: "unknown"))
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function max_by(), invalid type for value: {'a': 1}, expected one of: ['number', 'string'], received: "object"))
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("min_by(val, &zz)", j(%({"val": [{"a": 1}]})))
       end
@@ -330,7 +335,9 @@ describe Krikri::JMESPath do
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("sort(val)", j(%({"val": ["a", 1]})))
       end
-      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "_AnsibleTaggedInt"))
+      # A mixed list fails on plain data too; the reported class is the
+      # plain one here (real ansible names a vars element _AnsibleTaggedInt).
+      error.message.must_equal(%(JMESPathError in json_query filter plugin:\nIn function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "int"))
       error = assert_raises(Krikri::JMESPath::QueryError) do
         Krikri::JMESPath.evaluate_json_query("sort(`[\"a\", 1]`)", j(%({})))
       end

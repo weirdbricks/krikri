@@ -54,9 +54,9 @@ module Krikri
     NULL = JSON::Any.new(nil)
 
     # Applies a JMESPath expression to *data*, returning the result.
-    # *root_tagged* says whether *data* is ansible-tagged input (playbook or
-    # vars data); it only changes the wording of type errors, see
-    # Evaluator#tagged_chain?.
+    # *root_tagged* says whether *data* is ansible-tagged input. It only
+    # changes the wording of some type errors (see Evaluator#tagged_chain?),
+    # never whether a query fails.
     def self.evaluate(expression : String, data : JSON::Any, root_tagged : Bool = false) : JSON::Any
       tokens = Tokenizer.new(expression).tokenize
       parser = Parser.new(tokens, expression)
@@ -67,7 +67,16 @@ module Krikri
 
     # Applies a JMESPath expression to *data* with the `json_query`
     # filter's task-failure semantics: any engine error (parse or
-    # evaluation) is re-raised wrapped in the filter-style message. This
+    # evaluation) is re-raised wrapped in the filter-style message.
+    #
+    # Tag rule: krikri cannot tell at this call whether *data* came from
+    # ansible vars (tagged) or from from_json, a Jinja literal or a
+    # filter (untagged), so tags never decide whether a query fails. A
+    # query that succeeds on plain data always succeeds here. The tag only
+    # picks the wording of values()/keys()/length()/contains() type errors
+    # and of contains()'s non-string needle, which plain data fails too.
+    # Wording for the tagged input is the default because vars are the
+    # common source; a literal in the expression is still plain. This
     # is the single shared wrapper both dispatch paths go through - the
     # hand-rolled FilterEngine calls it directly on its own JSON::Any
     # values (zero conversion), and the native `Crinja.filter(:json_query)`
@@ -720,15 +729,16 @@ module Krikri
         "type" => {1, false}, "values" => {1, false},
       }
 
-      # Whether the value a node yields is ansible-tagged. json_query's input
-      # is playbook or vars data, which ansible tags, so a value reached from
-      # it by navigation (fields, indexes, slices, projections, @) is tagged.
-      # A literal, a function result or a multi-select list is not. Python
-      # then reports tagged values as "unknown" (or as the _Ansible* class
-      # name inside a subtype or `in` error) and passes or fails the same
-      # type checks krikri already makes on JSON kinds. Elements inherit the
-      # tag of their container; a multi-select list cannot mix the two, which
-      # is the one place this model is approximate.
+      # Whether the value a node yields is ansible-tagged, for WORDING only.
+      # The json_query input is usually playbook or vars data, which ansible
+      # tags, so a value reached from it by navigation (fields, indexes,
+      # slices, projections, @) is tagged; a literal, a function result or a
+      # multi-select list is not. A tagged value reads "unknown" in a
+      # values()/keys()/length()/contains() type error, and a non-string
+      # contains() needle names its _Ansible* class. Tags never decide a
+      # failure: real ansible fails some plain-looking queries on tagged
+      # data (sort of vars ints), but krikri cannot tell those apart from
+      # from_json data, which real ansible runs fine, so it always runs them.
       private def tagged_chain?(node : Node) : Bool
         case node
         when Current, Field
@@ -1129,7 +1139,7 @@ module Krikri
                   end
                   JSON::Any.new(total.to_i64 == total ? total.to_i64 : total)
                 when "min", "max"
-                  sorted_min_max(name, args[0]?, first_tagged)
+                  sorted_min_max(name, args[0]?)
                 when "join"
                   array = args[1]?.try(&.as_a?)
                   raise Error.new("Invalid jmespath expression: join() requires a separator and an array") unless array
@@ -1142,8 +1152,8 @@ module Krikri
                   end
                 when "sort"
                   array = args[0]?.try(&.as_a?)
-                  raise type_error("sort", args[0]?, first_tagged, ["array-string", "array-number"]) unless array
-                  check_subtypes("sort", array, first_tagged, ["array-string", "array-number"])
+                  raise type_error("sort", args[0]?, false, ["array-string", "array-number"]) unless array
+                  check_subtypes("sort", array, ["array-string", "array-number"])
                   JSON::Any.new(sort_array(array))
                 when "contains"
                   subject = args[0]?
@@ -1197,35 +1207,34 @@ module Krikri
         list_node = node.args[0]
         list_value = eval_node(list_node, data, false).value
         list_tagged = tagged_chain?(list_node)
-        array = list_value.as_a? || raise type_error(name, list_value, list_tagged, ["array"])
+        array = list_value.as_a? || raise type_error(name, list_value, false, ["array"])
 
-        # A key is tagged when its expression only navigates the tagged
-        # elements of the list.
-        key_tagged = with_untagged_ctx(!list_tagged) { tagged_chain?(ref.expr) }
+        # The key expression keeps the list's tag, so a values()/length()
+        # inside it words its own error the way the element would.
         key = ->(element : JSON::Any) do
           with_untagged_ctx(!list_tagged) { eval_node(ref.expr, element, false).value }
         end
 
         case name
         when "sort_by"
-          JSON::Any.new(sort_by_keys(array, key, key_tagged))
+          JSON::Any.new(sort_by_keys(array, key))
         else # min_by, max_by
-          by_extreme(name, array, key, key_tagged)
+          by_extreme(name, array, key)
         end
       end
 
       # jmespath.py's sort_by: the first key fixes the type every later key
       # must have, and a key that is neither a number nor a string fails on
       # the first element (reported with that element as the value).
-      private def sort_by_keys(array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any), key_tagged : Bool) : Array(JSON::Any)
+      private def sort_by_keys(array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any)) : Array(JSON::Any)
         return array if array.empty?
         keys = array.map { |element| key.call(element) }
-        required = received_type(keys[0].raw, key_tagged)
+        required = describe(keys[0].raw)
         unless required == "number" || required == "string"
           raise PlainError.new("In function sort_by(), invalid type for value: #{python_str(array[0].raw)}, expected one of: ['string', 'number'], received: \"#{required}\"")
         end
         keys.each do |k|
-          found = received_type(k.raw, key_tagged)
+          found = describe(k.raw)
           next if found == required
           raise PlainError.new("In function sort_by(), invalid type for value: #{python_str(k.raw)}, expected one of: ['#{required}'], received: \"#{found}\"")
         end
@@ -1234,10 +1243,10 @@ module Krikri
 
       # jmespath.py's min_by/max_by: every key must be a number or a string,
       # and the first extreme element wins a tie, as Python's max()/min() do.
-      private def by_extreme(name : String, array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any), key_tagged : Bool) : JSON::Any
+      private def by_extreme(name : String, array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any)) : JSON::Any
         keys = array.map do |element|
           value = key.call(element)
-          found = received_type(value.raw, key_tagged)
+          found = describe(value.raw)
           unless found == "number" || found == "string"
             raise PlainError.new("In function #{name}(), invalid type for value: #{python_str(value.raw)}, expected one of: ['number', 'string'], received: \"#{found}\"")
           end
@@ -1267,10 +1276,10 @@ module Krikri
 
       # jmespath.py's max/min: the argument is type-checked as an array of
       # numbers or of strings, then the first extreme element is returned.
-      private def sorted_min_max(name : String, value : JSON::Any?, tagged : Bool) : JSON::Any
+      private def sorted_min_max(name : String, value : JSON::Any?) : JSON::Any
         array = value.try(&.as_a?)
-        raise type_error(name, value, tagged, ["array-number", "array-string"]) unless array
-        check_subtypes(name, array, tagged, ["array-number", "array-string"])
+        raise type_error(name, value, false, ["array-number", "array-string"]) unless array
+        check_subtypes(name, array, ["array-number", "array-string"])
         return NULL if array.empty?
         best = array[0]
         array[1..].each do |item|
@@ -1284,13 +1293,13 @@ module Krikri
       # element picks the group (strings or numbers), and every element must
       # be in it. The reported type is the Python class name, not the
       # jmespath type, so a tagged element names its _Ansible class.
-      private def check_subtypes(name : String, array : Array(JSON::Any), tagged : Bool, expected : Array(String))
+      private def check_subtypes(name : String, array : Array(JSON::Any), expected : Array(String))
         return if array.empty?
-        first = python_type_name(array[0].raw, tagged)
+        first = python_type_name(array[0].raw, false)
         group = STRING_TYPE_NAMES.includes?(first) ? STRING_TYPE_NAMES : (NUMBER_TYPE_NAMES.includes?(first) ? NUMBER_TYPE_NAMES : nil)
         raise subtype_error(name, array[0], first, expected) unless group
         array.each do |element|
-          actual = python_type_name(element.raw, tagged)
+          actual = python_type_name(element.raw, false)
           raise subtype_error(name, element, actual, expected) unless group.includes?(actual)
         end
       end

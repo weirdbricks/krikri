@@ -40,6 +40,16 @@ failure that `ignore_errors` keeps going past, plus the to_number cases that
 already matched, so the transcript shows every message. `expected.out` was
 captured from real ansible-core 2.21.6 with `bin/krikri-capture-case`.
 
+## Tag rule
+
+krikri cannot tell at the json_query call whether the input came from ansible
+vars (tagged) or from from_json, a Jinja literal or a register (untagged), so a
+tag never decides whether a query fails: a query that runs on plain data runs
+here too. A tag only picks the wording of values()/keys()/length()/contains()
+type errors and of contains()'s non-string needle, which plain data fails too.
+The sort and by-function cases on vars data are therefore not in this case:
+real fails some of them on tagged ints, and krikri runs them.
+
 ## Not covered here
 
 - Parser syntax errors (`foo..`) still print krikri's own wording; jmespath.py
@@ -50,7 +60,10 @@ captured from real ansible-core 2.21.6 with `bin/krikri-capture-case`.
   Origin stanza. The chain rendering that decides this is outside the
   jmespath evaluator, so the case leaves that task out; the unit tests pin
   the message itself.
-- A value that real ansible leaves plain after a filter (a `from_json`
-  scalar) is treated as tagged, because json_query's input is treated as
-  playbook data. A multi-select list whose elements are a mix of literal and
-  tagged values is treated as all tagged.
+- Sort and by-function failures on vars data (real: `sort(l)`, `max(l)`,
+  `sort_by`, `max_by`, `min_by` on tagged ints or dicts) are not matched; krikri
+  runs them. See the from-json case for the queries that must succeed.
+- A values()/keys()/length()/contains() error on a value that real ansible
+  leaves plain (a from_json, register or literal scalar) is worded "unknown"
+  because the input is treated as vars data; real says "number" or "string"
+  for those. The pass/fail is the same.

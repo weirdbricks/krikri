@@ -1,0 +1,46 @@
+---
+# Issue #3511: json_query sorts and max/min over data that came from
+# from_json. Real ansible runs every query below to completion, so the
+# plugin never fails on a value's tag. Krikri must succeed here too.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      people:
+        - {name: b, age: 2}
+        - {name: a, age: 1}
+      l: [2, 1]
+      names: [b, a]
+  tasks:
+    - name: sort() of a list from from_json
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('sort(l)') }}"
+
+    - name: max() of a list from from_json
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('max(l)') }}"
+
+    - name: sort() of a list of strings from from_json
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('sort(names)') }}"
+
+    - name: sort_by() on a list of dicts from from_json
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('sort_by(people, &age)') }}"
+
+    - name: sort_by() on a string key from from_json
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('sort_by(people, &name)') }}"
+
+    - name: max_by() on a number key from from_json
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('max_by(people, &age)') }}"
+
+    - name: min_by() on a string key from from_json
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('min_by(people, &name)') }}"
+
+    - name: sort_by() on a filtered list from from_json
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('sort_by(people[?age > `0`], &age)[0].name') }}"
