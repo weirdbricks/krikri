@@ -1,0 +1,71 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [make the controller-side sources unreadable] *****************************
+changed: [localhost] => (item=secret.txt)
+changed: [localhost] => (item=payload.txt)
+changed: [localhost] => (item=run.sh)
+
+TASK [copy from an unreadable controller source] *******************************
+[ERROR]: Task failed: an error occurred while trying to read the file '<WORK>/secret.txt': [Errno 13] Permission denied: '<WORK>/secret.txt'
+Origin: <WORK>/playbook.yml:21:7
+
+19         - run.sh
+20
+21     - name: copy from an unreadable controller source
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: an error occurred while trying to read the file '<WORK>/secret.txt': [Errno 13] Permission denied: '<WORK>/secret.txt'"}
+...ignoring
+
+TASK [unarchive from an unreadable controller source] **************************
+[ERROR]: Task failed: an error occurred while trying to read the file '<WORK>/payload.txt': [Errno 13] Permission denied: '<WORK>/payload.txt'
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26
+27     - name: unarchive from an unreadable controller source
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: an error occurred while trying to read the file '<WORK>/payload.txt': [Errno 13] Permission denied: '<WORK>/payload.txt'"}
+...ignoring
+
+TASK [script from an unreadable controller source] *****************************
+[ERROR]: Task failed: an error occurred while trying to read the file '<WORK>/run.sh': [Errno 13] Permission denied: '<WORK>/run.sh'
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32
+33     - name: script from an unreadable controller source
+         ^ column 7
+
+<<< caused by >>>
+
+an error occurred while trying to read the file '<WORK>/run.sh': [Errno 13] Permission denied: '<WORK>/run.sh'
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "an error occurred while trying to read the file '<WORK>/run.sh': [Errno 13] Permission denied: '<WORK>/run.sh'"}
+...ignoring
+
+TASK [script from a directory on the controller] *******************************
+[ERROR]: Task failed: Could not find or access '<WORK>/scriptdir' on the Ansible Controller.
+
+Task failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       ignore_errors: true
+36
+37     - name: script from a directory on the controller
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '<WORK>/scriptdir' on the Ansible Controller.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find or access '<WORK>/scriptdir' on the Ansible Controller."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

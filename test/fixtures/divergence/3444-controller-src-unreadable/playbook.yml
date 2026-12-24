@@ -1,0 +1,39 @@
+---
+# Issue #3444: a controller-side src: that the loader cannot READ (EACCES)
+# fails the task with ansible's read error - copy:, unarchive: and script:
+# alike. krikri used to fall back past the read error: copy: then handed the
+# module the controller path, and script: ran the file in place and reported
+# a shell error. The first task sets the modes, so the case runs from a plain
+# checkout (git keeps no 000 modes); it needs a non-root user, as CI has.
+# The last task names a directory: the script lookup must not run it in place.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: make the controller-side sources unreadable
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/{{ item }}"
+        mode: "0000"
+      loop:
+        - secret.txt
+        - payload.txt
+        - run.sh
+
+    - name: copy from an unreadable controller source
+      ansible.builtin.copy:
+        src: secret.txt
+        dest: "{{ playbook_dir }}/copied.txt"
+      ignore_errors: true
+
+    - name: unarchive from an unreadable controller source
+      ansible.builtin.unarchive:
+        src: payload.txt
+        dest: "{{ playbook_dir }}"
+      ignore_errors: true
+
+    - name: script from an unreadable controller source
+      ansible.builtin.script: run.sh
+      ignore_errors: true
+
+    - name: script from a directory on the controller
+      ansible.builtin.script: scriptdir
+      ignore_errors: true
