@@ -2942,16 +2942,86 @@ module Krikri
     # nested imports. The parser records one notice per successful static
     # import; the CLI drains and prints them at -vv alongside the rest of
     # Ansible's startup banner output.
-    @@static_import_notices = [] of String
+    # One parse run's load-time warning state (issue #3288): the buffered
+    # reserved-name text stack, the statically-imported notices, and the
+    # dedup sets. One collector lives per fiber while a parse/collecting
+    # scope is active (keyed by Fiber.current, like the executor's other
+    # per-fiber stacks), so concurrent parses in different fibers never
+    # share a buffer and a stopped parse drops its collector instead of
+    # leaking notices into the next parse. The dedup sets belong to the
+    # RUN, not to one parse: a playbook parsed twice in one process (the
+    # CLI parse, then runtime include_tasks/role loads in possibly other
+    # fibers) still dedupes Display-style, so the sets live in a shared
+    # process-wide holder under one mutex and are bounded (FIFO-trimmed)
+    # so many parses in one process cannot grow them without bound.
+    class WarningCollector
+      RESERVED_DEDUP_LIMIT = 4096
+
+      property buffers = [] of String
+      property notices = [] of String
+
+      def initialize
+        @buffers = [] of String
+        @notices = [] of String
+      end
+
+      # Dedup insertion under the shared mutex: true when *text* was new.
+      # The sets stay bounded by evicting the oldest entries (insertion
+      # order) past the limit; a re-printed warning long after eviction
+      # is the accepted trade against unbounded growth.
+      def self.dedup_add?(store : Array(String), mutex : Mutex, text : String) : Bool
+        mutex.synchronize do
+          return false if store.includes?(text)
+          store << text
+          while store.size > RESERVED_DEDUP_LIMIT
+            store.shift
+          end
+          true
+        end
+      end
+    end
+
+    @@warning_dedup_mutex = Mutex.new
+    @@warning_dedup_immediate = [] of String
+    @@warning_dedup_tags = [] of String
+    @@warning_dedup_toplevel = [] of String
+    @@warning_collectors = {} of Fiber => WarningCollector
+
+    # The current fiber's collector, created on first use. Callers that
+    # only ever run inside a collecting scope reuse that scope's frame;
+    # runtime includes (parse_tasks outside any outer parse) create a
+    # fresh one for their own scope.
+    def self.warning_collector : WarningCollector
+      @@warning_collectors[Fiber.current] ||= WarningCollector.new
+    end
+
+    # Drops the current fiber's collector once its parse stack and
+    # notices are empty, so a finished parse leaves nothing behind for
+    # the next parse on this fiber (and the fiber-keyed map does not
+    # itself grow one entry per fiber forever).
+    private def self.release_warning_collector_if_idle : Nil
+      collector = @@warning_collectors[Fiber.current]?
+      return unless collector
+      return unless collector.buffers.empty? && collector.notices.empty?
+      @@warning_collectors.delete(Fiber.current)
+    end
 
     def self.record_static_import(path : String) : Nil
-      @@static_import_notices << "statically imported: #{path}"
+      warning_collector.notices << "statically imported: #{path}"
     end
 
     def self.drain_static_import_notices : Array(String)
-      notices = @@static_import_notices.dup
-      @@static_import_notices.clear
+      notices = warning_collector.notices.dup
+      warning_collector.notices.clear
+      release_warning_collector_if_idle
       notices
+    end
+
+    # Bound check for the tests (issue #3288): total dedup entries kept.
+    def self.reserved_dedup_size : Int32
+      @@warning_dedup_mutex.synchronize do
+        @@warning_dedup_immediate.size + @@warning_dedup_tags.size + @@warning_dedup_toplevel.size
+      end
     end
 
     # Task-level special (non-module) keywords parse_task must skip when
@@ -8188,22 +8258,39 @@ module Krikri
     # #634). While a load is in flight its warnings are buffered per
     # scope: a successful load flushes them (nested loads append into the
     # enclosing scope), a refused load discards them.
-    @@reserved_warning_buffers = [] of String
+    # The single output path for every reserved-name / reserved-tagname
+    # warning printed at load or at a run-time vars-apply point: one
+    # STDERR.print of the fully rendered block, outside every collector
+    # and dedup lock. Task deferral is NOT an output path: a task's
+    # parked text is handed to the executor untouched and the executor
+    # prints it (see Task#pending_reserved_warning) - this method is
+    # only for text that is printed now.
+    def self.print_reserved_warning(text : String) : Nil
+      STDERR.print text
+    end
 
     def self.collecting_reserved_warnings(&)
-      @@reserved_warning_buffers.push("")
+      collector = warning_collector
+      collector.buffers.push("")
       begin
         result = yield
       rescue ex
-        @@reserved_warning_buffers.pop
+        collector.buffers.pop
+        # A refused outermost parse never reaches the CLI drain, so its
+        # notices would leak into the next parse on this fiber: discard
+        # them with the scope. A refused NESTED parse keeps the outer
+        # scope's notices (its caller may yet succeed and drain them).
+        collector.notices.clear if collector.buffers.empty?
+        release_warning_collector_if_idle
         raise ex
       end
-      text = @@reserved_warning_buffers.pop
-      if @@reserved_warning_buffers.empty?
-        STDERR.print text
+      text = collector.buffers.pop
+      if collector.buffers.empty?
+        print_reserved_warning(text) unless text.empty?
       else
-        @@reserved_warning_buffers[-1] += text
+        collector.buffers[-1] += text
       end
+      release_warning_collector_if_idle
       result
     end
 
@@ -8217,9 +8304,6 @@ module Krikri
     # block, like Display's own warning dedupe, for a role the loader parses
     # more than once. include_role: is absent on purpose - real only calls
     # get_vars for it when the statement runs, not at load.
-    @@reserved_immediate_warnings = Set(String).new
-    RESERVED_IMMEDIATE_WARN_MUTEX = Mutex.new
-
     private def self.warn_reserved_vars(keys : Array(String), source_file : String?, from_line : Int32, task : Task? = nil, immediate : Bool = false) : Nil
       return unless sf = source_file
       # Runs once per parsed task: the key check comes before any
@@ -8250,17 +8334,15 @@ module Krikri
         return
       end
       if immediate
-        RESERVED_IMMEDIATE_WARN_MUTEX.synchronize do
-          return if @@reserved_immediate_warnings.includes?(text)
-          @@reserved_immediate_warnings << text
-        end
-        STDERR.print text
+        return unless WarningCollector.dedup_add?(@@warning_dedup_immediate, @@warning_dedup_mutex, text)
+        print_reserved_warning(text)
         return
       end
-      if @@reserved_warning_buffers.empty?
-        STDERR.print text
+      buffers = warning_collector.buffers
+      if buffers.empty?
+        print_reserved_warning(text)
       else
-        @@reserved_warning_buffers[-1] += text
+        buffers[-1] += text
       end
     end
 
@@ -8278,9 +8360,6 @@ module Krikri
     # a Python set (process-randomized order), so document order is used
     # here instead - the only order that stays reproducible.
     # *prefix* is the tags VALUE node's source-map path.
-    @@reserved_tag_warnings = Set(String).new
-    RESERVED_TAG_WARN_MUTEX = Mutex.new
-
     def self.warn_reserved_tagnames(tags_yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
       return unless sf = source_file
       return unless source_map && File.file?(sf)
@@ -8310,10 +8389,8 @@ module Krikri
       # Display's own warning dedupe keys on the whole formatted block, so
       # the same tags position parsed twice (a role loaded again at run
       # time by an include_role:) prints once.
-      RESERVED_TAG_WARN_MUTEX.synchronize do
-        return unless @@reserved_tag_warnings.add?(text)
-      end
-      STDERR.print text
+      return unless WarningCollector.dedup_add?(@@warning_dedup_tags, @@warning_dedup_mutex, text)
+      print_reserved_warning(text)
     end
 
     # ansible-core 2.19 warns for a task's `register:` name too (issue
@@ -8395,27 +8472,30 @@ module Krikri
     # and vars/ warns only from defaults/ (issue #397 - real warned once
     # with the defaults Origin and never for the vars/ copy). Public:
     # RoleLoader owns the cached parse of role vars files.
-    @@reserved_toplevel_var_warnings = Set(String).new
-    RESERVED_TOPLEVEL_WARN_MUTEX = Mutex.new
-
     def self.warn_reserved_toplevel_vars(path : String, keys : Array(String), role_warned : Set(String)? = nil) : Nil
       return unless keys.any? { |key| RESERVED_VAR_NAMES.includes?(key) }
       return unless File.file?(path)
       lines = source_lines(path) || return
       keys.each do |key|
         next unless RESERVED_VAR_NAMES.includes?(key)
-        next if role_warned.try(&.includes?(key))
         found = locate_reserved_toplevel_key(lines, key)
         next unless found
         dedup_key = File.expand_path(path) + ":" + key
-        RESERVED_TOPLEVEL_WARN_MUTEX.synchronize do
-          next if @@reserved_toplevel_var_warnings.includes?(dedup_key)
-          @@reserved_toplevel_var_warnings << dedup_key
-          role_warned.try(&.<< key)
-          STDERR.puts "[WARNING]: Found variable using reserved name '#{key}'."
-          STDERR.puts reserved_origin_block(path, lines, found[0], found[1])
-          STDERR.puts
+        added = @@warning_dedup_mutex.synchronize do
+          if role_warned.try(&.includes?(key)) || @@warning_dedup_toplevel.includes?(dedup_key)
+            false
+          else
+            @@warning_dedup_toplevel << dedup_key
+            while @@warning_dedup_toplevel.size > WarningCollector::RESERVED_DEDUP_LIMIT
+              @@warning_dedup_toplevel.shift
+            end
+            role_warned.try(&.<< key)
+            true
+          end
         end
+        next unless added
+        print_reserved_warning("[WARNING]: Found variable using reserved name '#{key}'.\n" \
+                               "#{reserved_origin_block(path, lines, found[0], found[1])}\n")
       end
     end
 
@@ -8557,11 +8637,13 @@ module Krikri
     # cannot use either.
     def self.warn_reserved_toplevel_vars_file(path : String) : Nil
       return unless File.file?(path)
-      keys = YAML.parse(File.read(path)).as_h?.try(&.keys.map(&.to_s))
+      begin
+        keys = YAML.parse(File.read(path)).as_h?.try(&.keys.map(&.to_s))
+      rescue IO::Error | YAML::ParseException
+        return nil
+      end
       return unless keys
       warn_reserved_toplevel_vars(path, keys)
-    rescue
-      nil
     end
 
     # The reserved-name warning for an include_vars: load's own `name:`
