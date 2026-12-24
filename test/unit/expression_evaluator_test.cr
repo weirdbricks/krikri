@@ -258,9 +258,9 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
   end
 
   it "defaults lookup('first_found', ...) with no paths: to the role's ROOT dir, not vars/" do
-    # Probed live against ansible-core 2.19.4 (this project's benchmark
-    # baseline): the lookup form's no-paths: search stack is the role's
-    # ROOT directory first, then role root/tasks, then the play basedir -
+    # Probed live against ansible-core 2.19.4: the lookup form's no-paths:
+    # search stack is the role's ROOT directory first, then role
+    # root/tasks, then the play basedir -
     # vars/, files/, and templates/ are NOT searched at all (that
     # per-subdir behavior belongs to the with_first_found: KEYWORD form,
     # which picks its subdir from the task's action name). The role's
@@ -269,7 +269,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # engine's default roots included "vars" and returned the vars file,
     # which Frzk.chrony's include_tasks then tried to run as a task list.
     role_dir = PluginSpecHelper.tmp_path("first_found_role_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
 
@@ -280,7 +279,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate("lookup('first_found', params)").wont_equal(File.join(role_dir, "vars", "Debian.yml"))
   end
 
-  it "defaults lookup('first_found', ...) with no paths: to the role's tasks/ dir before vars/" do
+  it "defaults lookup('first_found', ...) with no paths: to the role's tasks/ dir" do
     # Probed live against ansible-core 2.19.4: role root first, then the
     # role's own tasks/ dir; vars/ is never part of the no-paths: search.
     # ipr-cnrs.glpi_agent's own idiom (`include_tasks: "{{ lookup('
@@ -289,7 +288,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # own tasks/main.yml) relies on the tasks/ entry - Ansible
     # resolves its own tasks/Debian.yml there.
     role_dir = PluginSpecHelper.tmp_path("first_found_tasks_default_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "tasks"))
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "tasks", "Debian.yml"), "- debug: {msg: correct}\n")
@@ -307,7 +305,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # BOTH the role root and role root/tasks, the lookup form returned
     # the ROLE ROOT copy.
     role_dir = PluginSpecHelper.tmp_path("first_found_root_priority_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "tasks"))
     File.write(File.join(role_dir, "Debian.yml"), "root copy\n")
     File.write(File.join(role_dir, "tasks", "Debian.yml"), "tasks copy\n")
@@ -326,7 +323,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # The old "files has priority" default root found it here -
     # contradicting Ansible.
     role_dir = PluginSpecHelper.tmp_path("first_found_files_priority_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "tasks"))
     Dir.mkdir_p(File.join(role_dir, "files"))
     Dir.mkdir_p(File.join(role_dir, "templates"))
@@ -349,7 +345,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # play-dir file was missed.
     role_dir = PluginSpecHelper.tmp_path("first_found_playdir_spec", "roles", "fallback_role")
     play_dir = PluginSpecHelper.tmp_path("first_found_playdir_spec")
-    `rm -rf #{play_dir}`
     Dir.mkdir_p(File.join(role_dir, "tasks"))
     File.write(File.join(play_dir, "Debian.yml"), "play dir copy\n")
 
@@ -372,7 +367,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # candidate file actually existed - failing "file not found:
     # undefined" for every one of these roles.
     role_dir = PluginSpecHelper.tmp_path("first_found_fqcn_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "Debian.yml"), "greeting: hello\n")
 
@@ -398,7 +392,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # Ansible (verified live against 2.19.4) templates the whole term
     # and finds vars/ubuntu_22.yml.
     role_dir = PluginSpecHelper.tmp_path("first_found_templated_scalar_files_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "ubuntu_22.yml"), "greeting: hello\n")
 
@@ -419,7 +412,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # sentinel return leaked that string into the consumer instead
     # (include_vars:'s "file not found: undefined").
     role_dir = PluginSpecHelper.tmp_path("first_found_no_match_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(role_dir)
 
     v = Hash(String, JSON::Any).new
@@ -437,7 +429,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # }}Y` renders "X[]Y" - the old code returned the "undefined" sentinel
     # for the skip case too, so a chained default(...) never fired.
     role_dir = PluginSpecHelper.tmp_path("first_found_skip_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(role_dir)
 
     v = Hash(String, JSON::Any).new
@@ -453,7 +444,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # the calling task - the strict per-entry rendering the literal-list
     # form already had must apply to the scalar form too.
     role_dir = PluginSpecHelper.tmp_path("first_found_scalar_undefined_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(role_dir)
 
     v = Hash(String, JSON::Any).new
@@ -477,7 +467,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # ran `include_vars:` even for files that don't exist, failing with
     # "file not found" where Ansible just skips the loop iteration.
     role_dir = PluginSpecHelper.tmp_path("fileglob_lookup_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
 
@@ -509,7 +498,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # unmatched relative name falls through to the play dir (here:
     # role first, then the playbook's own directory).
     role_dir = PluginSpecHelper.tmp_path("fileglob_relative_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "tasks"))
     File.write(File.join(role_dir, "tasks", "01_install.yml"), "- debug: msg=hi\n")
     File.write(File.join(role_dir, "tasks", "02_remove.yml"), "- debug: msg=hi\n")
@@ -524,7 +512,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
 
   it "still honors an explicit absolute paths: entry, unaffected by role-relative resolution" do
     role_dir = PluginSpecHelper.tmp_path("first_found_explicit_paths_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "otherdir"))
     File.write(File.join(role_dir, "otherdir", "x.yml"), "greeting: hello\n")
 
@@ -543,7 +530,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # must match (the with_first_found: keyword form is covered by an
     # integration test over the same rule).
     role_dir = PluginSpecHelper.tmp_path("first_found_normalized_paths_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     Dir.mkdir_p(File.join(role_dir, "otherdir"))
     File.write(File.join(role_dir, "vars", "x.yml"), "greeting: hello\n")
@@ -567,7 +553,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # DIRECTORY and failed with "YAML parsing failed: read <role>/vars: Is a
     # directory".
     role_dir = PluginSpecHelper.tmp_path("first_found_absolute_candidate_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "main.yml"), "_nagios_packages: {}\n")
 
@@ -592,7 +577,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # absolute candidate is its own path, exactly as ansible's
     # path_dwim_relative_stack treats it.
     role_dir = PluginSpecHelper.tmp_path("first_found_absolute_list_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "main.yml"), "_nagios_packages: {}\n")
 
@@ -625,7 +609,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # trying the individual candidates, where vars/Debian.yml exists
     # (Ansible: Ubuntu.yml misses, Debian.yml is found).
     role_dir = PluginSpecHelper.tmp_path("first_found_inline_dict_var_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
 
@@ -641,7 +624,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
 
   it "parses an inline first_found DICT literal with a fully inline files: list, nested templates included" do
     role_dir = PluginSpecHelper.tmp_path("first_found_inline_dict_literal_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
 
@@ -661,7 +643,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # strict per-entry rendering in evaluate_first_found must still see
     # them, same as the params-variable dict form.
     role_dir = PluginSpecHelper.tmp_path("first_found_inline_dict_strict_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "default.yml"), "greeting: hello\n")
 
@@ -693,7 +674,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # ("vars/Debian.yml"), essentially never the role's own vars/ dir a
     # ansible-playbook run resolves it against.
     role_dir = PluginSpecHelper.tmp_path("first_found_relative_paths_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
 
@@ -712,7 +692,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # so `query(...)` fell through to a plain variable-name lookup on
     # the literal call text, always "undefined".
     role_dir = PluginSpecHelper.tmp_path("query_first_found_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
 
@@ -761,7 +740,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # ever tried role_path itself as the base (role_dir/../vars, one
     # level too far up), never finding the real file.
     role_dir = PluginSpecHelper.tmp_path("first_found_tasks_relative_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     Dir.mkdir_p(File.join(role_dir, "tasks"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
@@ -782,9 +760,12 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    ENV["CRYSTAL_ANSIBLE_SPEC_ENV_LOOKUP_TEST"] = "hello"
-    evaluator.evaluate("lookup('env', 'CRYSTAL_ANSIBLE_SPEC_ENV_LOOKUP_TEST')").must_equal("hello")
-    ENV.delete("CRYSTAL_ANSIBLE_SPEC_ENV_LOOKUP_TEST")
+    begin
+      ENV["CRYSTAL_ANSIBLE_SPEC_ENV_LOOKUP_TEST"] = "hello"
+      evaluator.evaluate("lookup('env', 'CRYSTAL_ANSIBLE_SPEC_ENV_LOOKUP_TEST')").must_equal("hello")
+    ensure
+      ENV.delete("CRYSTAL_ANSIBLE_SPEC_ENV_LOOKUP_TEST")
+    end
 
     evaluator.evaluate("lookup('env', 'CRYSTAL_ANSIBLE_SPEC_ENV_LOOKUP_TEST')").must_equal("")
   end
@@ -940,7 +921,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
   it "raises (does not silently return 'undefined') for lookup('file', ...) on a missing file" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    assert_raises_message(Exception, /lookup plugin 'file' failed.*File not found/) do
+    assert_raises_message(Krikri::LookupPluginError, /lookup plugin 'file' failed.*File not found/) do
       evaluator.evaluate(%(lookup('file', '/no/such/file/at/all')))
     end
   end
@@ -1261,7 +1242,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # `q('first_found', include_files, errors='ignore')` fell through to
     # a plain variable-name lookup on the literal call text, "undefined".
     role_dir = PluginSpecHelper.tmp_path("q_first_found_alias_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
 
@@ -1289,7 +1269,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # "found nothing" no matter what actually existed, so the loop was
     # empty and include_vars loaded nothing.
     role_dir = PluginSpecHelper.tmp_path("q_first_found_list_term_spec")
-    `rm -rf #{role_dir}`
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "greeting: hello\n")
 
@@ -1369,7 +1348,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     JSON.parse(evaluator.evaluate(%(query('sequence', 'start=1 end=3')))).as_a.map(&.as_s).must_equal(["1", "2", "3"])
   end
 
-  it "evaluates query('sequence', ...) honoring the shorthand start-end form and format=" do
+  it "evaluates query('sequence', ...) honoring the shorthand :format slot and rejecting space-separated format=" do
     # A space-separated `format=` after the shortcut is NOT the plugin's
     # shortcut form: real's SHORTCUT regex needs the whole term, so the mix
     # reaches parse_kv as a free-form argument and is refused (live-verified
@@ -1485,7 +1464,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # that rather than papering over it.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    assert_raises_message(Exception, "Available characters cannot be None, please change constraints") do
+    assert_raises_message(Krikri::LookupPluginError, "Available characters cannot be None, please change constraints") do
       evaluator.evaluate(%(lookup('community.general.random_string', length=3, upper=false, lower=false, numbers=false, special=false)))
     end
   end
@@ -1717,7 +1696,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     result = evaluator.evaluate(%(lookup('file', '#{path}').splitlines()))
-    (JSON.parse(result) rescue JSON::Any.new(result)).as_a.map(&.as_s).must_equal(["line one", "line two"])
+    JSON.parse(result).as_a.map(&.as_s).must_equal(["line one", "line two"])
     File.delete(path)
   end
 
@@ -1824,10 +1803,13 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     evaluator.evaluate("vault_tls_gossip | bool").must_equal("False")
 
-    ENV["CRYSTAL_ANSIBLE_SPEC_FILTER_ENV_TEST"] = "true"
-    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    evaluator.evaluate("vault_tls_gossip | bool").must_equal("True")
-    ENV.delete("CRYSTAL_ANSIBLE_SPEC_FILTER_ENV_TEST")
+    begin
+      ENV["CRYSTAL_ANSIBLE_SPEC_FILTER_ENV_TEST"] = "true"
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      evaluator.evaluate("vault_tls_gossip | bool").must_equal("True")
+    ensure
+      ENV.delete("CRYSTAL_ANSIBLE_SPEC_FILTER_ENV_TEST")
+    end
   end
 
   it "concatenates operands with Jinja2's `~` string-concat operator" do
@@ -2089,10 +2071,9 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     Krikri::ConditionalEvaluator.evaluate("galaxy_manage_clone - galaxy_manage_download == 1", v).must_equal(true)
   end
 
-  it "leaves non-arithmetic Bool handling (and/or/not, truthiness, equality) unchanged" do
-    # The bool-is-int fix is scoped to arithmetic operators - truthiness,
-    # boolean logic and Bool-vs-Bool equality keep their existing
-    # (already-correct) behavior.
+  it "keeps non-arithmetic Bool behavior (and/or/not, truthiness, equality)" do
+    # Bool-as-int arithmetic is scoped to arithmetic operators; truthiness,
+    # boolean logic and Bool-vs-Bool equality keep their own behavior.
     v = Hash(String, JSON::Any).new
     v["a"] = JSON::Any.new(true)
     v["b"] = JSON::Any.new(false)
@@ -2191,26 +2172,19 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate(%({'x86_64': 'amd64'}.get(ansible_facts['architecture'], ansible_facts['architecture']))).must_equal("amd64")
   end
 
-  it "converges dict(iterable) positional form (0.9.340)" do
-    # prometheus.prometheus.node_exporter's `dict(raw.splitlines() |
-    # map(...) | map('flatten') | map('reverse'))` builds a checksum
-    # lookup from a positional iterable of [key,value] pairs. Previously
-    # this routed through hand-rolled evaluate_dict_call. Now try-Crinja
-    # first (fork crystal-play-0.9.4 fixed dict()'s kernel-args-only
-    # empty-dict bug); the fallback is identical if anything raises.
+  it "evaluates dict(iterable) positional form" do
+    # dict(raw.splitlines() | ... ) builds a dict from a positional
+    # iterable of [key, value] pairs, matching ansible.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     evaluator.evaluate(%(dict([['a', 1], ['b', 2]]))).must_equal(%({"a":1,"b":2}))
     evaluator.evaluate(%(dict({'x': 'y'}))).must_equal(%({"x":"y"}))
   end
 
-  it "renders to_datetime(...) - to_datetime(...) .days through Crinja (0.9.341)" do
-    # dev-sec os_hardening's password-ageing assert: `( a | to_datetime -
-    # b | to_datetime ).days`. The leading-paren construct routes the WHOLE
-    # expression to Crinja first; fork Time arithmetic (crystal-play-0.9.5)
-    # + jinja_filters.cr's to_datetime (Ansible-specific) make it succeed
-    # in one pass instead of falling back to the hand-rolled tagged-JSON
-    # path. Either way the answer is the same - this pins it.
+  it "renders to_datetime(...) subtraction's .days attribute through Crinja" do
+    # A leading-paren expression routes to Crinja first, where Time
+    # arithmetic plus the Ansible-specific to_datetime filter yields
+    # .days, matching `(a | to_datetime - b | to_datetime).days`.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     evaluator.evaluate(
@@ -2337,17 +2311,10 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate("outer_var.name").must_equal("spamassassin")
   end
 
-  describe "process-wide dispatch-shape cache (SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #4)" do
-    # #split_ternary/#split_ternary_no_else/#boolean_logic? are now
-    # memoized by literal expr text in a process-wide (not per-instance)
-    # Hash, since which of the 4 dispatch shapes a `{{ }}` body's TEXT
-    # has is a pure function of that text. These specs are the "does the
-    # shared cache generalize correctly" net: the SAME literal expr
-    # string, evaluated by DIFFERENT ExpressionEvaluator instances (each
-    # with its own @vars), must still produce each instance's own
-    # correct result - a broken cache (e.g. one that accidentally
-    # memoized a RESULT instead of just the shape) would show the first
-    # instance's answer leaking into the second.
+  describe "process-wide dispatch-shape cache" do
+    # The dispatch shape of a literal expression is cached process-wide
+    # by expr text; the same text evaluated on different evaluator
+    # instances with different vars must still give each its own result.
     it "evaluates the same literal ternary text correctly across different ExpressionEvaluator instances/values" do
       first = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any){"flag" => JSON::Any.new(true)})
       second = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any){"flag" => JSON::Any.new(false)})
@@ -2391,17 +2358,10 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
-  describe "native-typing indirection comparisons (KNOWN_MISSING.md's narrow one-off fix)" do
-    # robertdebock.java/buluma.java's real shape: vars/main.yml maps
-    # ansible_distribution to a YAML-int Java version table, indirects
-    # it twice, and gates a task on `java_version == 8` - on
-    # ansible-core 2.19 the indirected value stays a native int and the
-    # comparison is True; this engine's `{{ }}` substitution preserves
-    # the SOURCE type as a string through a bare indirection (see
-    # jinja_renderer.cr's own comment on why - protecting a DIFFERENT,
-    # already-fixed idiom, buluma.bind's own quoted-string case just
-    # below), so `{{ java_version == 8 }}` used to render "False" -
-    # wrong, and silently so (no error, no failed task).
+  describe "native-typing indirection comparisons" do
+    # A bare `{{ other_var }}` indirection keeps other_var's native YAML
+    # type (int stays int, quoted string stays string) in comparisons,
+    # matching ansible (see jinja_renderer.cr).
     it "treats a bare-indirected variable's underlying YAML int as a real int in ==" do
       v = Hash(String, JSON::Any).new
       v["java_default_version"] = JSON::Any.new(8_i64)
@@ -2508,13 +2468,8 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
-  # Strict +/- operand classes - Ansible hard-fails the task on
-  # every one of these (live-verified against ansible-core 2.19.11 with
-  # a minimal `debug: msg: "{{ ... }}"` playbook; exact texts in
-  # CRINJA_PHASE2_REPORT.md's strictness section). Before this change
-  # both engines silently produced lenient text (the Crinja-first path
-  # rendered `Undefined` as "" and None as its "None" repr; the
-  # hand-rolled fallback string-concatenated or collapsed to "").
+  # Strict +/- operand classes: Ansible hard-fails the task on every one
+  # of these (live-verified against ansible-core 2.19.11).
   describe "strict +/- operand classes (raise like Ansible)" do
     private def evaluator
       v = Hash(String, JSON::Any).new
@@ -2527,7 +2482,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     end
 
-    it "raises on a genuinely MISSING left operand of `+` (corrects the phase-2 report's match claim)" do
+    it "raises on a genuinely missing left operand of `+`" do
       assert_raises_message(Krikri::PlusMinusOperandError, "'missing_var' is undefined") do
         evaluator.evaluate("missing_var + host")
       end
@@ -2951,7 +2906,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
-  describe "unknown fully-qualified lookup collections fail like Ansible (issue #511)" do
+  describe "unknown lookups fail like Ansible (issues #511, #751)" do
     private def evaluator
       Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
     end
@@ -2988,7 +2943,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       # "undefined" sentinel the dispatch used to fall back to let
       # query() collapse it to an empty list and a typo'd lookup name
       # silently emptied its consumer.
-      return unless Krikri::CollectionIndex.bare_lookup_resolves?("nonexistent_lookup") == false
       ex = assert_raises(Krikri::PythonLookupRunner::LookupError) do
         evaluator.evaluate("lookup('nonexistent_lookup', moodle_version='4.5')")
       end
@@ -2999,7 +2953,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       # Real (live-verified vs 2.19.11) words the same failure for the
       # fully-qualified spelling with the FQCN the task wrote, not the
       # stripped bare form the dispatch normalized to.
-      return unless Krikri::CollectionIndex.bare_lookup_resolves?("nonexistent_lookup") == false
       ex = assert_raises(Krikri::PythonLookupRunner::LookupError) do
         evaluator.evaluate("lookup('ansible.builtin.nonexistent_lookup', moodle_version='4.5')")
       end
@@ -3013,7 +2966,6 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       # scan resolves must keep the pre-#751 "undefined" degradation,
       # since real would run that collection's own plugin where krikri
       # has no implementation.
-      return unless Krikri::CollectionIndex.bare_lookup_resolves?("dig") == true
       evaluator.evaluate("lookup('dig', 'localhost')").must_equal("undefined")
     end
 
@@ -3094,7 +3046,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       })
     end
 
-    private def write_ints_lookup(dir : String, name : String, content : String) : Nil
+    private def write_lookup_plugin(dir : String, name : String, content : String) : Nil
       Dir.mkdir_p(File.join(dir, "lookup_plugins"))
       File.write(File.join(dir, "lookup_plugins", name), content)
     end
@@ -3111,7 +3063,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       dir = File.join(Dir.tempdir, "krikri-lookup-join-#{Random.rand(1_000_000)}")
       Dir.mkdir_p(dir)
       wide = (BigInt.new(2) ** 150).to_s
-      write_ints_lookup(dir, "bigintl.py", <<-PYTHON)
+      write_lookup_plugin(dir, "bigintl.py", <<-PYTHON)
         from ansible.plugins.lookup import LookupBase
 
         class LookupModule(LookupBase):
@@ -3132,7 +3084,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       return unless ansible_importable
       dir = File.join(Dir.tempdir, "krikri-lookup-join-#{Random.rand(1_000_000)}")
       Dir.mkdir_p(dir)
-      write_ints_lookup(dir, "smalll.py", <<-PYTHON)
+      write_lookup_plugin(dir, "smalll.py", <<-PYTHON)
         from ansible.plugins.lookup import LookupBase
 
         class LookupModule(LookupBase):
@@ -3152,7 +3104,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       return unless ansible_importable
       dir = File.join(Dir.tempdir, "krikri-lookup-join-#{Random.rand(1_000_000)}")
       Dir.mkdir_p(dir)
-      write_ints_lookup(dir, "strl.py", <<-PYTHON)
+      write_lookup_plugin(dir, "strl.py", <<-PYTHON)
         from ansible.plugins.lookup import LookupBase
 
         class LookupModule(LookupBase):
@@ -3170,7 +3122,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       return unless ansible_importable
       dir = File.join(Dir.tempdir, "krikri-lookup-join-#{Random.rand(1_000_000)}")
       Dir.mkdir_p(dir)
-      write_ints_lookup(dir, "singlel.py", <<-PYTHON)
+      write_lookup_plugin(dir, "singlel.py", <<-PYTHON)
         from ansible.plugins.lookup import LookupBase
 
         class LookupModule(LookupBase):
@@ -3193,7 +3145,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       dir = File.join(Dir.tempdir, "krikri-lookup-join-#{Random.rand(1_000_000)}")
       Dir.mkdir_p(dir)
       wide = (BigInt.new(2) ** 150).to_s
-      write_ints_lookup(dir, "bigintl.py", <<-PYTHON)
+      write_lookup_plugin(dir, "bigintl.py", <<-PYTHON)
         from ansible.plugins.lookup import LookupBase
 
         class LookupModule(LookupBase):
