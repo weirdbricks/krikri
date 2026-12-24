@@ -14,9 +14,9 @@ module Krikri
   #   tasks/main.yml, handlers/main.yml, defaults/main.yml, vars/main.yml,
   #   meta/main.yml, files/, templates/
   #
-  # Role search path mirrors Ansible's common case: <playbook_dir>/roles/<name>,
-  # then ./roles/<name> relative to the working directory. Ansible also
-  # searches ANSIBLE_ROLES_PATH and a few other locations; not implemented.
+  # Role search path mirrors Ansible's common cases: collection role dirs,
+  # <playbook_dir>/roles/<name>, the configured/ANSIBLE_ROLES_PATH
+  # roles_path, then ./roles/<name> relative to the working directory.
   module RoleLoader
     # Whether *name* resolves to a real role directory, from the same
     # search path #resolve_role_dir already uses (collection role dirs,
@@ -24,15 +24,9 @@ module Krikri
     # ANSIBLE_ROLES_PATH/Galaxy-default roles_paths) - exposed publicly
     # (resolve_role_dir itself is private) so PlaybookParser can do the
     # same existence check for a task-level `import_role:`, which
-    # Ansible resolves STATICALLY (before any task runs) exactly like a
-    # play-level `roles:` entry or a meta/main.yml dependency already
-    # does via #load_role's own RoleNotFoundError raise - previously
-    # only those two call sites checked existence at all; a task-level
-    # import_role: referencing a role never installed (buluma.revealmd's
-    # own `import_role: name: buluma.service`, round 180) instead ran 5
-    # of the role's OWN tasks first and only failed later at the runtime
-    # `_include_role` dispatch, instead of refusing the whole playbook
-    # up front the way Ansible does (rc=1, zero tasks run).
+    # Ansible resolves STATICALLY (before any task runs), refusing the
+    # whole playbook up front (rc=1, zero tasks run) when the role is
+    # missing.
     # Process-wide parsed-YAML memo for role files. include_role: re-reads
     # and re-parses the SAME tasks/main.yml, handlers/main.yml, defaults/,
     # vars/ and meta/main.yml on EVERY invocation - once per loop item,
@@ -359,7 +353,7 @@ module Krikri
     # Loads every entry in a play's `roles:` list (plus their meta/main.yml
     # dependencies, recursively), in order. Returns {tasks, handlers} to
     # prepend to the play - Ansible runs role tasks before the play's own
-    # tasks: (pre_tasks:/post_tasks: aren't implemented).
+    # tasks:.
     def self.load_roles(roles_yaml : Array(YAML::Any), play : Play, playbook_dir : String, source_map : YamlSourceMap? = nil, roles_prefix : String = "roles") : {Array(Task), Array(Task)}
       seen = Set(String).new
       tasks = [] of Task
@@ -401,7 +395,6 @@ module Krikri
       {tasks, handlers}
     end
 
-    # A roles: entry is either a bare string ("common") or a mapping with
     # A `roles:` / meta dependency entry's own `no_log:` is the parent value
     # for everything that entry pulls in.
     private def self.with_entry_no_log(play : Play, entry : YAML::Any, source_file : String?, source_map : YamlSourceMap?, path_prefix : String, &)
@@ -863,10 +856,10 @@ module Krikri
       # library//lookup_plugins//action_plugins/ to the controller's
       # plugin search path for the rest of the run - which is how a meta
       # dependency's custom filters serve the depending role's own
-      # templates (nephelaiio.plugins' sorted_get used by nephelaiio.i3,
-      # round 5250000) and its lookup plugins the depending role's own
-      # lookups (gzm55.local_id_plugin's `id` serving
-      # gzm55.local_ssh_known_hosts, issue #519). Collection-hosted roles
+      # templates (nephelaiio.plugins' sorted_get used by nephelaiio.i3)
+      # and its lookup plugins the depending role's own lookups
+      # (gzm55.local_id_plugin's `id` serving gzm55.local_ssh_known_hosts,
+      # issue #519). Collection-hosted roles
       # are excluded, matching Ansible's own gate (the nil check lives
       # in the registrar to keep this loader's cyclomatic complexity
       # where it was).
@@ -1213,17 +1206,11 @@ module Krikri
     # CHILD's result, so the block children are what marks/reads the
     # tally), while nil when the load tagged nothing.
     private def self.stamp_role_into_blocks(task : Task, name : String, role_dir : String, parent_names : Array(String), parent_paths : Array(String), collection_name : String?, run_dedup_key : String? = nil, run_occurrence : Int64? = nil, gated : Bool = false) : Nil
-      task.block_tasks.try &.each do |nested|
-        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
-        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
-      end
-      task.rescue_tasks.try &.each do |nested|
-        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
-        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
-      end
-      task.always_tasks.try &.each do |nested|
-        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
-        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
+      {task.block_tasks, task.rescue_tasks, task.always_tasks}.each do |group|
+        group.try &.each do |nested|
+          stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
+          stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
+        end
       end
     end
 
@@ -1250,12 +1237,6 @@ module Krikri
     private def self.resolve_role_tasks_path(role_dir : String, tasks_from : String?) : String
       return find_main_file(File.join(role_dir, "tasks")) || File.join(role_dir, "tasks", "main.yml") unless tasks_from
       resolve_role_from_path(role_dir, "tasks", tasks_from)
-    end
-
-    # vars_from: resolves exactly like tasks_from (same extension rules,
-    # issue #128) but against the role's vars/ directory.
-    private def self.resolve_role_vars_path(role_dir : String, vars_from : String?) : String
-      resolve_role_from_path(role_dir, "vars", vars_from)
     end
 
     # A *_from: name against the role's own <subdir>/ directory. Real's
@@ -1301,7 +1282,7 @@ module Krikri
     # existing <subdir>/, and a role with no usable <subdir>/ at all.
     private def self.role_from_missing_reason(role_dir : String, subdir : String, from : String) : String?
       dir = File.join(role_dir, subdir)
-      unless Dir.exists?(dir) && File.directory?(dir)
+      unless File.directory?(dir)
         return "Could not find specified file in role, its '#{subdir}/' is not usable."
       end
       allow_dir = subdir == "vars" || subdir == "defaults"
@@ -1373,12 +1354,12 @@ module Krikri
             # on a LATER line (its first child), so the key can sit on an
             # earlier line: Ansible points the Origin at the key itself,
             # so search upward for the nearest line that opens with it.
-            src_line = File.read_lines(meta_path)[line - 1]?
+            lines = File.read_lines(meta_path)
+            src_line = lines[line - 1]?
             key_idx = src_line.try(&.index("#{key_str}:"))
             if key_idx
               pos = {line, key_idx + 1}
             else
-              lines = File.read_lines(meta_path)
               key_line = line.downto(1).find { |line_no| lines[line_no - 1].lstrip.starts_with?("#{key_str}:") }
               if key_line
                 indent = lines[key_line - 1].size - lines[key_line - 1].lstrip.size
@@ -1745,7 +1726,7 @@ module Krikri
         # made), and it hid the block real DOES print for a compiling first
         # clause (issue #1251) - a per-clause compile gate needs the boundary
         # to survive. Exactly the model playbook_parser's import_tasks: merge
-        # builds (round 5210000, clouddrove.ansible_role_common).
+        # builds.
         task.when_condition_list = role_clauses + own_items
         task.add_non_string_when_clauses(non_string_clauses)
         # The entry's clause belongs to the task's PARENT CHAIN in real, so
@@ -1869,15 +1850,12 @@ module Krikri
     # paths, ANSIBLE_ROLES_PATH, collection role dirs), and the remaining
     # segments are walked as SUBDIRECTORIES inside that role checkout -
     # each requiring the role marker file the loader itself checks
-    # (tasks/main.yml, find_main_file) at the final directory. Found via
-    # CiscoUcs.ucs (round 5410000), whose nested `include_role: name:
-    # CiscoUcs.ucs/admin/timezone` chain all lives inside the ONE installed
-    # CiscoUcs.ucs checkout; the full-string join above is tried FIRST
-    # everywhere (that is what real resolves), so this walk only ever fires
-    # for the shapes real's own join would miss but a prefix resolves
-    # through a non-plain search root - e.g. a collection-shipped role's
-    # own sub-roles (`ns.coll.role/sub`), whose checkout lives under a
-    # collections path, not under roles/.
+    # (tasks/main.yml, find_main_file) at the final directory. The
+    # full-string join above is tried FIRST everywhere (that is what real
+    # resolves); this walk only fires for the shapes real's own join would
+    # miss but a prefix resolves through a non-plain search root - e.g. a
+    # collection-shipped role's own sub-roles (`ns.coll.role/sub`), whose
+    # checkout lives under a collections path, not under roles/.
     private def self.resolve_subdir_role_name(name : String, playbook_dir : String) : String?
       segments = name.split('/')
       roots = [File.join(File.expand_path(playbook_dir), "roles")]
@@ -1909,18 +1887,10 @@ module Krikri
     # <namespace>.<name>` (the standard way to fetch a plain,
     # non-collection Galaxy role) puts things by default:
     # `~/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles`.
-    # `resolve_role_dir` previously only ever checked playbook-relative
-    # `roles/<name>` dirs, so any Galaxy-installed role referenced by its
-    # bare name (`robertdebock.httpd`, not a 3-part collection FQCN) failed
-    # outright with "Role not found" the moment the working directory
-    # wasn't also where the role happened to be vendored locally - the
-    # collection-role lookup right above already got this treatment for
-    # collection-shipped roles; bare Galaxy roles never did.
     #
     # `ANSIBLE_ROLES_PATH` and ansible.cfg's `[defaults] roles_path` both
     # REPLACE that default list rather than extending it, so when either
-    # names paths they are the whole search path (issue #1478: a role
-    # installed under `roles_path = ./myroles` was "not found").
+    # names paths they are the whole search path (issue #1478).
     private def self.roles_paths : Array(String)
       if configured = AnsibleConfig.roles_paths
         return configured
@@ -1937,17 +1907,14 @@ module Krikri
     # A `namespace.collection.role_name` FQCN roles: entry (e.g.
     # `prometheus.prometheus.node_exporter`, `ansible-galaxy collection
     # install`'s own way of shipping roles, distinct from a plain Galaxy
-    # role install) - entirely unimplemented before: resolve_role_dir only
-    # ever looked under a playbook's own roles:/ directory, so any
-    # collection-shipped role failed outright ("Role not found").
-    # Ansible resolves this by searching each configured collections path
-    # for `ansible_collections/<namespace>/<collection>/roles/<role>` -
-    # mirrored here against the same locations Ansible checks, in its
-    # order: the playbook-adjacent collections/ dir, then
-    # COLLECTIONS_PATHS (see collections_paths below and
-    # AnsibleConfig.collections_paths).
+    # role install). Ansible resolves this by searching each configured
+    # collections path for
+    # `ansible_collections/<namespace>/<collection>/roles/<role>` - here
+    # those are the same locations Ansible checks, in its order: the
+    # playbook-adjacent collections/ dir, then COLLECTIONS_PATHS (see
+    # collections_paths below and AnsibleConfig.collections_paths).
     #
-    # A bare 2-dot name is required (namespace.collection.role) - fewer
+    # A 3+-segment name is required (namespace.collection.role) - fewer
     # dots is an ordinary bare/short role name, which must fall through to
     # the plain roles:/ search below unchanged.
     private def self.resolve_collection_role_dir(name : String, playbook_dir : String) : String?
@@ -1986,19 +1953,13 @@ module Krikri
 
     # Same logic as `BasePlugin#expand_tilde` and
     # `plugin_helpers/mysql_connection.cr#resolve_option_file_path` -
-    # a leading `~` resolves to the current user's home directory
-    # (via `ENV["HOME"]` first, falling back to the `System::User`
-    # passwd entry), otherwise the path is returned unchanged. Used for
-    # the `~/.ansible/roles` default above.
+    # a leading `~` resolves to the current user's home directory,
+    # otherwise the path is returned unchanged. Used for the
+    # `~/.ansible/roles` default above.
     #
     # `ENV["HOME"]` MUST come first: Ansible resolves `~` with
     # `os.path.expanduser`, which consults `$HOME` before the passwd
-    # entry, and the two disagree whenever they are out of sync. This
-    # order was the reverse of the other two copies, so the role-search-
-    # path error message named the passwd entry's home (e.g. /root) while
-    # the plugin's own tilde expansion named `$HOME` - visible as a CI
-    # failure where the runner's `HOME=/github/home` disagrees with the
-    # `root` passwd entry.
+    # entry; the two disagree whenever they are out of sync.
     private def self.expand_home_path(path : String) : String
       return path unless path.starts_with?('~')
 
@@ -2064,29 +2025,14 @@ module Krikri
       load_vars_file(path)
     end
 
-    # Loads a role's defaults/ or vars/ - Ansible supports EITHER a
-    # single `main.yml` file OR a `main/` directory of multiple `*.yml`
-    # files (same convention `tasks/main/` uses), merged together in
-    # alphabetical filename order (later files win on a key collision -
-    # matching Ansible's own `main/` directory loading, which reads
-    # files in sorted order and merges each into the accumulated dict).
+    # A role's defaults/ or vars/ may be a single `main.<ext>` file OR a
+    # `main/` directory of multiple vars-style files (same convention
+    # `tasks/main/` uses), merged in sorted filename order (later files
+    # win on a key collision, matching Ansible's `main/` directory load).
     # Only ONE of the two forms is ever present for a given role.
-    # Real bug found benchmarking kyl191.openvpn (round 160): its own
-    # `defaults/main/openvpn.yml` (no `defaults/main.yml` at all) was
-    # never read - `load_vars_file` alone always looked for exactly
-    # `defaults/main.yml`, silently returning an empty hash for a role
-    # using the directory form - every one of its own defaults
-    # (`openvpn_server_network`, `openvpn_server_ipv6_network`, ...)
-    # came back undefined, tripping the role's own "fail if both
-    # tunnel networks are disabled" validation check that Ansible
-    # never reaches (both are non-empty by default).
     def self.find_main_file(dir : String) : String?
       # Ansible's loader accepts .yml/.yaml/.json interchangeably for
-      # every main-file lookup. Only main.yml was checked before, so a
-      # role shipping defaults/main.YAML (buluma.ara_api does exactly
-      # that - every defaults var then undefined, first observed as
-      # `'ara_api_root_dir' is undefined` while Ansible resolved it
-      # fine, round 190) silently loaded an EMPTY defaults hash.
+      # every main-file lookup.
       %w[yml yaml json].each do |ext|
         candidate = File.join(dir, "main.#{ext}")
         return candidate if File.exists?(candidate)
