@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Ternary else-arm env lookup keeps its origin] ****************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Conditional result (False) was derived from value of type 'str' at "<environment variable 'I3310_DIVERGENCE_PROBE'>". Conditionals must have a boolean result.
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: Ternary else-arm env lookup keeps its origin
+        ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed.
+Origin: <WORK>/playbook.yml:9:21
+
+7       ansible.builtin.debug:
+8         msg: "ran"
+9       changed_when: "false if false else lookup('env', 'I3310_DIVERGENCE_PROBE')"
+                      ^ column 21
+
+<<< caused by >>>
+
+Conditional result (False) was derived from value of type 'str' at "<environment variable 'I3310_DIVERGENCE_PROBE'>". Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:9:21
+
+7       ansible.builtin.debug:
+8         msg: "ran"
+9       changed_when: "false if false else lookup('env', 'I3310_DIVERGENCE_PROBE')"
+                      ^ column 21
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {
+    "msg": "ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

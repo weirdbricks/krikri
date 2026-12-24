@@ -2182,6 +2182,16 @@ describe Krikri::ConditionalEvaluator do
       end
     end
 
+    it "names the tracked env origin when the chosen ternary branch is the else-arm env lookup" do
+      env = Hash(String, JSON::Any).new
+      assert_raises_message(Krikri::ConditionalEvaluator::ConditionalBooleanError,
+        /derived from value of type 'str' at "<environment variable 'CRYSTAL_ANSIBLE_SPEC_COND_STR_CALL_TEST'>"/) do
+        Krikri::ConditionalEvaluator.evaluate(
+          "false if false else lookup('env', 'CRYSTAL_ANSIBLE_SPEC_COND_STR_CALL_TEST')", env, strict: true
+        )
+      end
+    end
+
     it "passes a ternary whose deciding branch value is a real boolean unchanged" do
       v = Hash(String, JSON::Any).new
       v["kaos_install_java"] = JSON::Any.new(true)
@@ -2540,12 +2550,14 @@ describe Krikri::ConditionalEvaluator do
 
     it "relaxes to the literal's Python truthiness under ANSIBLE_ALLOW_BROKEN_CONDITIONALS" do
       ENV["ANSIBLE_ALLOW_BROKEN_CONDITIONALS"] = "true"
+      Krikri::ConditionalEvaluator.reset_broken_conditionals_cache_for_test
       v = Hash(String, JSON::Any).new
       v["group_names"] = JSON.parse(%(["web"]))
       begin
         Krikri::ConditionalEvaluator.evaluate(crazik_condition, v, strict: true).must_equal(true)
       ensure
         ENV.delete("ANSIBLE_ALLOW_BROKEN_CONDITIONALS")
+        Krikri::ConditionalEvaluator.reset_broken_conditionals_cache_for_test
       end
     end
 
@@ -2652,11 +2664,13 @@ describe Krikri::ConditionalEvaluator do
 
     it "relaxes to the literal's truthiness under ANSIBLE_ALLOW_BROKEN_CONDITIONALS" do
       ENV["ANSIBLE_ALLOW_BROKEN_CONDITIONALS"] = "true"
+      Krikri::ConditionalEvaluator.reset_broken_conditionals_cache_for_test
       begin
         Krikri::ConditionalEvaluator.evaluate(%q('a'), EMPTY_VARS, strict: true).must_equal(true)
         Krikri::ConditionalEvaluator.evaluate(%q(''), EMPTY_VARS, strict: true).must_equal(false)
       ensure
         ENV.delete("ANSIBLE_ALLOW_BROKEN_CONDITIONALS")
+        Krikri::ConditionalEvaluator.reset_broken_conditionals_cache_for_test
       end
     end
   end
