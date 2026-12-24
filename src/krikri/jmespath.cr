@@ -66,7 +66,7 @@ module Krikri
         raise QueryError.new("JMESPathError in json_query filter plugin:\nInvalid JMESPath expression: cannot be empty.")
       end
       evaluate(expression, data)
-    rescue ex : IncompleteExpressionError
+    rescue IncompleteExpressionError
       raise QueryError.new("JMESPathError in json_query filter plugin:\n#{incomplete_expression_detail(expression)}")
     rescue ex : Error
       raise QueryError.new("JMESPathError in json_query filter plugin:\n#{ansible_error_detail(ex.message || "")}")
@@ -635,7 +635,7 @@ module Krikri
         end
 
         if accept(TokenKind::Colon)
-          stop = accept(TokenKind::Number).try { |token| parse_number(token) }
+          stop = accept(TokenKind::Number).try { |number_token| parse_number(number_token) }
           if accept(TokenKind::Colon)
             step_token = accept(TokenKind::Number)
             raise Error.new("Invalid jmespath expression: slice step is required after second ':'") unless step_token
