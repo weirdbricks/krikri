@@ -1,6 +1,7 @@
 require "../minitest_helper"
 require "file_utils"
 require "system/user"
+require "system/group"
 require "socket"
 
 # The classic suite pre-created a shared spec/tmp/file in before_suite;
@@ -12,9 +13,22 @@ end
 # File::Info (and File) expose modification_time but not access time -
 # read it via the same raw stat the plugin itself uses.
 private def file_atime(path : String) : Time
-  s = uninitialized LibC::Stat
-  LibC.stat(path, pointerof(s))
-  Time.unix(s.st_atim.tv_sec)
+  stat = uninitialized LibC::Stat
+  rc = LibC.stat(path, pointerof(stat))
+  raise "stat(#{path}) failed: #{Errno.new(Errno.value).message}" if rc != 0
+  Time.unix(stat.st_atim.tv_sec)
+end
+
+# 2001-09-09: unambiguously in the past, so a touch/update must move it forward.
+private BACKDATED_EPOCH = Time.unix(1_000_000_000)
+
+private def current_username : String
+  (System::User.find_by?(id: LibC.getuid.to_s) || raise "no passwd entry for uid #{LibC.getuid}").username
+end
+
+# Permission bits incl. setuid/setgid/sticky, as the plugin reports them.
+private def mode_bits(path : String) : Int32
+  (File.info(path, follow_symlinks: false).permissions.value & 0o7777).to_i
 end
 
 private NSS_SHIM_USER  = "nssonly2461"
@@ -49,6 +63,14 @@ private def nss_getent_shim_env(uid : String = NSS_SHIM_UID, gid : String = NSS_
   {"PATH" => "#{shim_dir}:/usr/bin:/bin"}
 end
 
+# Fake `python3 --version` shims for the rmtree-entry test below.
+private def fake_python(minor : String) : String
+  path = PluginSpecHelper.tmp_path("python3-#{minor}-fake")
+  File.write(path, "#!/bin/sh\nprintf '3 #{minor}\\n'\n")
+  File.chmod(path, 0o755)
+  path
+end
+
 describe "file plugin" do
   describe "state=directory" do
     it "creates a directory that doesn't exist yet" do
@@ -58,7 +80,7 @@ describe "file plugin" do
       result["changed"].as_bool.must_equal(true)
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       Dir.exists?(path).must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o750)
+      mode_bits(path).must_equal(0o750)
     end
 
     it "is idempotent when the directory already exists with correct mode" do
@@ -77,10 +99,8 @@ describe "file plugin" do
       Dir.exists?(path).must_equal(false)
     end
 
-    # file.py's ensure_directory returns straight after initial_diff() in
-    # check mode, so a directory that would be created diffs ONLY the
-    # absent -> directory transition - no mode: entry even though the
-    # task requests one (live-verified vs ansible-core 2.21.5).
+    # ensure_directory returns after initial_diff() in check mode: an
+    # absent directory diffs only absent -> directory, never its mode (#1482).
     it "diffs an absent directory's state transition in check mode (issue #1482)" do
       path = tmp_path("checkmodedir-diff")
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0700", "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
@@ -156,10 +176,7 @@ describe "file plugin" do
     end
 
     it "carries no msg when the directory's attributes already match (round900902 juju4.adduser)" do
-      # Ansible's file module result on an unchanged directory has
-      # NO msg key at all - just the stat fields; this engine used to
-      # report "Directory attributes updated" alongside changed: false
-      # on every converged re-run.
+      # No msg key on an unchanged directory: just the stat fields.
       path = tmp_path("unchanged_msg_dir")
       Dir.mkdir_p(path)
       File.chmod(path, 0o755)
@@ -183,10 +200,7 @@ describe "file plugin" do
   end
 
   describe "a path whose parent is a file (issue #2398)" do
-    # Primexz.sp_utm_node_exporter leaves its own `tar --strip-components=1`
-    # output at /root/node_exporter, so the task that follows
-    # (`file: path=/root/node_exporter/node_exporter mode=0755`) has a
-    # regular file as a parent component.
+    # The path's parent component is a regular file, not a directory (#2398).
     it "crashes as ansible's uncaught get_state lstat, not as an absent file" do
       parent = tmp_path("node_exporter")
       File.write(parent, "binary")
@@ -254,7 +268,7 @@ describe "file plugin" do
       result["changed"].as_bool.must_equal(true)
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       Dir.exists?(target).must_equal(true)
-      (File.info(target, follow_symlinks: false).permissions.value & 0o777).must_equal(0o750)
+      mode_bits(target).must_equal(0o750)
       File.symlink?(link).must_equal(true)
     end
 
@@ -264,12 +278,13 @@ describe "file plugin" do
       link = tmp_path("unfollowed_dir_link")
       File.symlink(target, link)
 
+      before = mode_bits(target)
       result = PluginSpecHelper.run("file", {"path" => link, "state" => "directory", "follow" => "false", "mode" => "0700"})
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("#{link} already exists as a link")
-      # The target's own mode is untouched - real never gets that far.
-      (File.info(target, follow_symlinks: false).permissions.value & 0o777).wont_equal(0o700)
+      # The target's mode is untouched: real never gets that far.
+      mode_bits(target).must_equal(before)
     end
   end
 
@@ -318,11 +333,8 @@ describe "file plugin" do
       result["msg"].as_s.must_equal("There was an issue creating  as requested: [Errno 2] No such file or directory: b''")
     end
 
-    # Ansible's ensure_directory answers an absent path with changed:true
-    # BEFORE it splits the path and mkdirs each component, so --check
-    # never reaches the empty-path os.mkdir abort (issue #1798:
-    # milad.ansible_role_create_dot_env_file leaves its directory ""
-    # and real ansible's check run reports changed, not a failure).
+    # ensure_directory reports changed for an absent path before any
+    # mkdir, so --check never reaches the empty-path abort (#1798).
     it "reports changed instead of failing for state=directory in check mode (issue #1798)" do
       result = PluginSpecHelper.run("file", {"path" => "", "state" => "directory", "mode" => "0755", "_ansible_check_mode" => "true"})
 
@@ -364,39 +376,33 @@ describe "file plugin" do
 
       result["changed"].as_bool.must_equal(true)
       File.exists?(path).must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o640)
+      mode_bits(path).must_equal(0o640)
     end
 
     it "updates mtime on an existing file" do
       path = tmp_path("retouch.txt")
       File.write(path, "x")
-      # Backdate the mtime instead of sleeping out a whole second: the
-      # assertion only needs the touch to move mtime FORWARD, and utimes
-      # gives the old stamp an unambiguous past value without the wait.
-      old_mtime = Time.unix(1_000_000_000)
+      # Backdate mtime so the assertion needs no sleep and only checks
+      # that touch moved it forward.
+      old_mtime = BACKDATED_EPOCH
       File.utime(old_mtime, old_mtime, path)
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch"})
 
       result["changed"].as_bool.must_equal(true)
-      expect((File.info(path).modification_time) > (old_mtime)).must_equal(true)
+      (File.info(path).modification_time > old_mtime).must_equal(true)
     end
 
     it "expands a leading ~ in path using $HOME (Ansible's file module is type: path)" do
-      home = File.join(Dir.tempdir, "crystal_ansible_spec_home_#{Random.rand(100_000)}")
+      # HOME goes to the plugin child only: this process's HOME is
+      # process-global (issue #1191).
+      home = tmp_path("tilde-home")
       Dir.mkdir_p(home)
-      begin
-        # The override goes to the plugin CHILD: this process's HOME is
-        # process-global, and a non-serial test keeps reading it concurrently
-        # (issue #1191).
-        result = PluginSpecHelper.run("file", {"path" => "~/tilde_touched.txt", "state" => "touch"},
-          env: {"HOME" => home})
+      result = PluginSpecHelper.run("file", {"path" => "~/tilde_touched.txt", "state" => "touch"},
+        env: {"HOME" => home})
 
-        result["changed"].as_bool.must_equal(true)
-        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-        File.exists?(File.join(home, "tilde_touched.txt")).must_equal(true)
-      ensure
-        FileUtils.rm_rf(home)
-      end
+      result["changed"].as_bool.must_equal(true)
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      File.exists?(File.join(home, "tilde_touched.txt")).must_equal(true)
     end
   end
 
@@ -408,12 +414,8 @@ describe "file plugin" do
     end
 
     it "updates a directory's attributes under the state it resolves to" do
-      # Ansible's file module applies owner/group/mode to whatever type
-      # the path already is, because an ABSENT state: defaults to that type
-      # (additional_parameter_handling's get_state) - dev-sec os_hardening
-      # loops such a task over /etc/crontab plus the /etc/cron.*
-      # directories. An EXPLICIT state: file on a directory is a conflict
-      # instead (see the next test).
+      # No state: defaults to the path's current type; an explicit
+      # state=file on a directory fails instead (next test).
       path = tmp_path("adir")
       Dir.mkdir_p(path)
       File.chmod(path, 0o755)
@@ -422,7 +424,7 @@ describe "file plugin" do
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
+      mode_bits(path).must_equal(0o700)
     end
 
     it "fails an explicit state: file on a directory like ensure_file_attributes" do
@@ -436,7 +438,7 @@ describe "file plugin" do
       result["msg"].as_s.must_equal("file (#{path}) is directory, cannot continue")
       result["state"].as_s.must_equal("directory")
       result["path"].as_s.must_equal(path)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o755)
+      mode_bits(path).must_equal(0o755)
     end
 
     it "fails an explicit state: file on a symlink with follow: false" do
@@ -485,14 +487,14 @@ describe "file plugin" do
       path = tmp_path("converged-times.txt")
       File.write(path, "x")
       File.chmod(path, 0o644)
-      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), path)
+      File.utime(BACKDATED_EPOCH, BACKDATED_EPOCH, path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "modification_time" => "now"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      expect(File.info(path).modification_time > Time.unix(1_000_000_000)).must_equal(true)
-      file_atime(path).must_equal(Time.unix(1_000_000_000))
+      (File.info(path).modification_time > BACKDATED_EPOCH).must_equal(true)
+      file_atime(path).must_equal(BACKDATED_EPOCH)
     end
 
     it "is idempotent for a literal timestamp it already applied" do
@@ -510,12 +512,12 @@ describe "file plugin" do
     it "reports a timestamp-only change in check mode without touching the file" do
       path = tmp_path("check-times.txt")
       File.write(path, "x")
-      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), path)
+      File.utime(BACKDATED_EPOCH, BACKDATED_EPOCH, path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "modification_time" => "now", "_ansible_check_mode" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      File.info(path).modification_time.must_equal(Time.unix(1_000_000_000))
+      File.info(path).modification_time.must_equal(BACKDATED_EPOCH)
     end
 
     it "fails a malformed timestamp before the prev_state conflict, with no path key" do
@@ -541,8 +543,7 @@ describe "file plugin" do
     end
 
     it "updates group ownership on a Unix socket (Ansible's own default-to-file behavior for any non-directory path)" do
-      # robertdebock.docker's own "Change group for docker socket" handler
-      # does exactly this against a real dockerd-created /var/run/docker.sock.
+      # A Unix socket is a non-directory path: default state is file.
       path = tmp_path("real.sock")
       File.delete(path) if File.exists?(path)
       server = UNIXServer.new(path)
@@ -564,7 +565,7 @@ describe "file plugin" do
 
       changed = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "0600"})
       changed["changed"].as_bool.must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o600)
+      mode_bits(path).must_equal(0o600)
 
       unchanged = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "0600"})
       unchanged["changed"].as_bool.must_equal(false)
@@ -608,7 +609,7 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "u=rwX,g=rX,o="})
 
       result["changed"].as_bool.must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o7777).must_equal(0o750)
+      mode_bits(path).must_equal(0o750)
     end
 
     it "a '=' symbolic mode converges on a setgid file (second run reports no change)" do
@@ -636,12 +637,8 @@ describe "file plugin" do
 
   describe "default state resolution (no state:)" do
     it "creates the directory tree when the path is absent and recurse: yes (Ansible's absent-path + recurse defaulting)" do
-      # Ansible's file module defaults state to the path's *current*
-      # state; when the path doesn't exist at all and recurse: yes is set,
-      # that default resolves to state=directory and the module creates
-      # the tree. dev-sec nginx-hardening's `file: {path: /etc/nginx,
-      # mode: o-rw, recurse: yes}` against a host without nginx relies
-      # on this instead of failing.
+      # Absent path + recurse: yes: the default state resolves to
+      # directory, so the tree is created.
       path = tmp_path("missing/recurse-default-dir")
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0750", "recurse" => "yes"})
 
@@ -689,14 +686,11 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0600"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o600)
+      mode_bits(path).must_equal(0o600)
     end
 
     it "fails an existing FILE with recurse: yes and no state (Ansible: 'recurse option requires state to be directory')" do
-      # Live-verified against ansible-core 2.19.4: `recurse` is checked
-      # UNCONDITIONALLY after state resolution - an existing file (state
-      # defaults to "file", its own current type) with recurse: yes
-      # fails outright, it does not silently apply attributes.
+      # recurse: is checked after state resolution, even for a file.
       path = tmp_path("exists-recurse-file.txt")
       File.write(path, "x")
 
@@ -729,16 +723,7 @@ describe "file plugin" do
     end
 
     it "reports changed and fixes a nested file's attributes even when the directory itself already matches (recurse: true)" do
-      # Real bug found benchmarking bitintheskud.ansible-role-ecs-agent's
-      # own "Create ecs directory (volume)" (owner/group/mode: 0755,
-      # recurse: yes on /etc/ecs) - a LATER task in the same role writes
-      # /etc/ecs/ecs.env with a different mode, so on the next run the
-      # directory's OWN attributes already matched but the file inside
-      # didn't. `changed` was decided from the top-level path alone, so
-      # the recursive fix-up (gated on `changed`) never even ran -
-      # `recurse: true` was effectively a no-op whenever the directory
-      # itself happened to already be correct, silently leaving a stale
-      # nested file wrong forever while still reporting `changed: false`.
+      # changed must reflect recursed children, not only the top path.
       path = tmp_path("recurse-nested-dir")
       Dir.mkdir_p(path)
       File.chmod(path, 0o755)
@@ -750,21 +735,12 @@ describe "file plugin" do
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      (File.info(nested).permissions.value & 0o777).must_equal(0o755)
+      mode_bits(nested).must_equal(0o755)
     end
 
     it "reports changed for a symlink inside an otherwise converged recursed directory in check mode only (issues #1152, #2883)" do
-      # kurron.php-developer: the JDK tarballs leave ~200 symlinks (lstat
-      # 0777) inside /usr/lib/jvm, so on the check phase against the
-      # converged host ansible's "Create privileged folders" (mode: 0755,
-      # recurse: yes) reports changed - the walk hands the link's own path
-      # to set_fs_attributes_if_different, whose set_mode_if_different
-      # compares the link's own lstat bits and returns changed BEFORE any
-      # chmod. The real run says ok instead: basic.py:928-933 reports
-      # changed only when the lstat mode AFTER its chmod attempt differs
-      # from the one before it, and the chmod dance (basic.py:899-912)
-      # restores the target while the link's own 0777 bits never move.
-      # Verified against ansible-playbook 2.21.6 before being encoded here.
+      # Check mode compares a walked symlink's own lstat mode (changed);
+      # the real run's chmod leaves it at 0777, so it reports ok (#1152, #2883).
       path = tmp_path("recurse-link-mode-dir")
       Dir.mkdir_p(path)
       File.chmod(path, 0o755)
@@ -781,7 +757,7 @@ describe "file plugin" do
       real = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0755", "recurse" => "yes"})
       falsey?(real["failed"]?.try(&.as_bool)).must_equal(true)
       real["changed"].as_bool.must_equal(false)
-      (File.info(link, follow_symlinks: false).permissions.value & 0o777).must_equal(0o777)
+      mode_bits(link).must_equal(0o777)
     end
   end
 
@@ -866,12 +842,8 @@ describe "file plugin" do
       File.readlink(link).must_equal(target)
     end
 
-    # Ansible's ensure_symlink only needs src: to CREATE a link: over a dest
-    # that is already a symlink it takes the link's own target as src when
-    # follow: is on (its default) and just runs the attribute setters.
-    # rhel9_stig's `file: path={{ item }} owner: root` loop over /lib and
-    # /lib64 is `ok` for real; krikri failed it "src parameter required for
-    # state=link" and aborted the play (round29939660).
+    # src: is only required to CREATE a link; over an existing link the
+    # attribute setters run with the link's own target as src.
     it "updates an existing symlink's attributes when the task gives no src" do
       target = tmp_path("nosrc-target.txt")
       link = tmp_path("nosrc-link")
@@ -940,7 +912,7 @@ describe "file plugin" do
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o640)
+      mode_bits(path).must_equal(0o640)
 
       again = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard", "mode" => "0640"})
       again["changed"].as_bool.must_equal(false)
@@ -951,12 +923,12 @@ describe "file plugin" do
       path = tmp_path("hard-time-link")
       File.write(target, "hi")
       PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard"})
-      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), path)
+      File.utime(BACKDATED_EPOCH, BACKDATED_EPOCH, path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard", "modification_time" => "now"})
 
       result["changed"].as_bool.must_equal(true)
-      expect(File.info(path).modification_time > Time.unix(1_000_000_000)).must_equal(true)
+      (File.info(path).modification_time > BACKDATED_EPOCH).must_equal(true)
     end
 
     it "needs no src: for an already-linked dest and echoes a null src" do
@@ -1000,13 +972,13 @@ describe "file plugin" do
     it "applies modification_time: to a converged directory" do
       path = tmp_path("dir-times")
       Dir.mkdir_p(path)
-      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), path)
+      File.utime(BACKDATED_EPOCH, BACKDATED_EPOCH, path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "modification_time" => "now"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      expect(File.info(path).modification_time > Time.unix(1_000_000_000)).must_equal(true)
+      (File.info(path).modification_time > BACKDATED_EPOCH).must_equal(true)
     end
 
     it "stays idempotent with both timestamps preserved" do
@@ -1134,13 +1106,13 @@ describe "file plugin" do
       path = tmp_path("link-time")
       File.write(target, "x")
       File.symlink(target, path)
-      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), target)
+      File.utime(BACKDATED_EPOCH, BACKDATED_EPOCH, target)
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "link", "modification_time" => "now"})
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      expect(File.info(target).modification_time > Time.unix(1_000_000_000)).must_equal(true)
+      (File.info(target).modification_time > BACKDATED_EPOCH).must_equal(true)
     end
   end
 
@@ -1200,7 +1172,7 @@ describe "file plugin" do
       result["changed"].as_bool.must_equal(true)
       result["state"].as_s.must_equal("hard")
       result["src"].raw.must_be_nil
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o600)
+      mode_bits(path).must_equal(0o600)
 
       again = PluginSpecHelper.run("file", {"path" => path, "mode" => "0600"})
       again["changed"].as_bool.must_equal(false)
@@ -1295,8 +1267,7 @@ describe "file plugin" do
       end
     end
 
-    # shutil.rmtree's failure text (and its lack of a path: kwarg, hence
-    # no stat block) differs from os.unlink's.
+    # rmtree failures have no path: stat block, unlike unlink failures.
     it "fails with rmtree failed: when the directory cannot be removed" do
       skip "root removes inside a 0555 parent" if PluginSpecHelper.running_as_root?
 
@@ -1352,35 +1323,21 @@ describe "file plugin" do
         File.chmod(path, 0o755)
       end
     end
-
-    private def fake_python(minor : String) : String
-      path = tmp_path("python3-#{minor}-fake")
-      File.write(path, "#!/bin/sh\nprintf '3 #{minor}\\n'\n")
-      File.chmod(path, 0o755)
-      path
-    end
   end
 
   describe "owner/group" do
     it "is a no-op when owner/group already match" do
       path = tmp_path("ownerfile.txt")
       File.write(path, "x")
-      me = (System::User.find_by?(id: LibC.getuid.to_s) || raise "unexpected nil").username
+      me = current_username
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "owner" => me})
       result["changed"].as_bool.must_equal(false)
     end
 
     it "accepts a raw numeric uid/gid string for owner:/group: (not just a name)" do
-      # Real bug found benchmarking buluma.maven (round 165): `group:
-      # "0"` (a real, common numeric-ID idiom - Ansible resolves it
-      # directly rather than treating it as a name lookup) always raised
-      # "chown failed: failed to look up group 0" - round162's 0.9.519
-      # owner:/group: strict-lookup fix only ever tried a NAME lookup.
-      # Uses our own real uid/gid (no root needed) so both the "already
-      # correct, changed: false" idempotency-comparison path AND the
-      # "would attempt a real chown" path are exercised without failing
-      # for lack of privilege.
+      # Numeric ids resolve directly, not as names. Our own uid/gid
+      # need no privilege and already match, so changed is false.
       path = tmp_path("numeric-owner-group-file.txt")
       File.write(path, "x")
       my_uid = LibC.getuid.to_s
@@ -1392,14 +1349,8 @@ describe "file plugin" do
     end
 
     it "fails (matching Ansible's own 'chown failed: failed to look up user') when owner: names a nonexistent user" do
-      # Real bug found benchmarking robertdebock.openbao_agent on Rocky
-      # 9.6 (round 162): a directory-creation task with `owner: openbao`
-      # BEFORE any earlier task creates that system user -
-      # ansible-playbook correctly fails ("chown failed: failed to look
-      # up user openbao"); this previously left the chown uid at its -1
-      # sentinel (never set, never checked) and simply never attempted
-      # the chown at all, silently creating the directory as root:root
-      # and reporting success.
+      # An unknown owner name fails the lookup; it must not silently
+      # create the directory as the current user.
       path = tmp_path("nonexistent-owner-dir")
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "nonexistent_user_xyz_abc"})
 
@@ -1439,24 +1390,13 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "group" => "nonexistent_group_xyz_abc"})
 
       result["failed"].as_bool.must_equal(true)
-      # "chgrp failed", not "chown failed" - Ansible's basic.py
-      # set_group_if_different (basic.py:830) fails with exactly this
-      # string, verified live against ansible-core 2.19.11 (both a
-      # nonexistent name and an explicit group: "" produce "chgrp
-      # failed: failed to look up group <name>"; the owner: analogue is
-      # "chown failed: failed to look up user <name>", basic.py:789).
+      # Group lookup failures say "chgrp failed", owner failures "chown failed".
       result["msg"].as_s.must_include("chgrp failed: failed to look up group nonexistent_group_xyz_abc")
     end
 
     it "skips a chown whose owner/group already match and fails in the mode step like Ansible (issue #2237)" do
-      # thomaslorentsen.ssh-client's "set permissions for authorised keys"
-      # set mode: 0640 on an already root-owned file on a read-only
-      # filesystem. basic.py's set_owner_if_different/set_group_if_different
-      # compare before calling os.lchown, so real skipped both and died in
-      # set_mode_if_different, whose re-raised OSError is an UNCAUGHT module
-      # exception ("Task failed: Module failed: <errno text>", no path/stat
-      # block). /proc/version is the cheapest path every kernel refuses to
-      # chmod (EPERM) while staying root-owned.
+      # Matching owner/group skip their setters, so the failure is the
+      # mode chmod's uncaught OSError on /proc/version (#2237).
       result = PluginSpecHelper.run("file", {"path" => "/proc/version", "state" => "file", "mode" => "0640", "owner" => "root", "group" => "root"})
 
       result["failed"].as_bool.must_equal(true)
@@ -1466,17 +1406,8 @@ describe "file plugin" do
     end
 
     it "reports a recurse chgrp failure as the bare 'chgrp failed', naming the walked entry (issue #2343)" do
-      # elan.monitoring_promtail's "make adm group own /var/log on RedHat"
-      # (`file: path=/var/log group=adm recurse: true`) died in the round's
-      # container on a walked symlink's TARGET rather than on /var/log
-      # itself. basic.py's set_group_if_different fails
-      # `fail_json(path=path, msg='chgrp failed')` - no exception at all -
-      # and file.py's recursive_set_attributes has already swapped the
-      # entry's own path into the module's file_args, so real's block text
-      # is the bare msg and its dumped stat block is the ENTRY's.
-      # /proc/version is the cheapest target every kernel refuses to chgrp
-      # for an unprivileged caller; the walk's own entry is a symlink to it,
-      # the shape the round's /var/log held.
+      # The recurse walk reports the walked entry (/proc/version, via
+      # its symlink), not the task's path (#2343).
       skip "must run unprivileged: root's chgrp of the target is not refused" if PluginSpecHelper.running_as_root?
       group = `id -Gn`.split.find { |name| `getent group #{name} | cut -d: -f3`.strip != "0" }
       skip "needs a group this user may chgrp into whose gid is not 0" unless group
@@ -1506,7 +1437,7 @@ describe "file plugin" do
       # handed it. The top-level dest is already owned by this user, so the
       # only refused change is the walk's own entry.
       skip "must run unprivileged: root's chown of the target is not refused" if PluginSpecHelper.running_as_root?
-      me = (System::User.find_by?(id: LibC.getuid.to_s) || raise "unexpected nil").username
+      me = current_username
       tree = tmp_path("recurse-chown-entry")
       Dir.mkdir_p(tree)
       File.symlink("/proc/version", File.join(tree, "version"))
@@ -1542,14 +1473,7 @@ describe "file plugin" do
     end
 
     it "fails the owner lookup in check mode when the path already exists (issue #1041)" do
-      # Ansible's check mode only skips set_owner_if_different's lookup
-      # for paths that don't exist yet (basic.py
-      # check_file_absent_if_check_mode); on an existing path the lookup
-      # runs and fails "chown failed: failed to look up user <name>" just
-      # like the real run. cogini.elixir-release's "Create deploy dirs"
-      # (issue #1041) must fail its check-mode run this way - the old
-      # changed verdict let the play run on through 27 tasks ansible
-      # never reaches.
+      # Check mode skips the owner lookup only for absent paths (#1041).
       path = tmp_path("checkmode-existing-unknown-owner")
       Dir.mkdir_p(path)
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "nosuchuser734", "group" => "nosuchgroup734", "_ansible_check_mode" => "true"})
@@ -1567,7 +1491,7 @@ describe "file plugin" do
     it "fails the group lookup with Ansible's 'chgrp failed' wording in check mode on an existing path" do
       path = tmp_path("checkmode-existing-unknown-group")
       Dir.mkdir_p(path)
-      me = (System::User.find_by?(id: LibC.getuid.to_s) || raise "unexpected nil").username
+      me = current_username
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => me, "group" => "nosuchgroup734", "_ansible_check_mode" => "true"})
 
       result["failed"].as_bool.must_equal(true)
@@ -1586,13 +1510,7 @@ describe "file plugin" do
     end
 
     it "removes the file it created when a real state=touch then fails on an unknown owner" do
-      # fNxONE.baseline (issue #1870): Ansible's execute_touch unwinds a
-      # failed attribute apply by removing the file it just created (`if
-      # prev_state == 'absent': os.remove(b_path)`, its SystemExit handler),
-      # so a failed touch of a nonexistent path leaves nothing behind. The
-      # role's next --check run then sees the path absent and reports changed
-      # instead of failing the owner lookup a check-mode touch of an
-      # EXISTING path performs.
+      # A failed touch of a just-created file removes it again (#1870).
       path = tmp_path("touch-failed-owner-cleanup")
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "owner" => "nosuchuser734"})
 
@@ -1669,16 +1587,8 @@ describe "file plugin" do
   end
 
   describe "an owner/group only NSS can resolve (issue 2461)" do
-    # SSSD/LDAP-only names (`passwd: sss files` in nsswitch.conf, nothing
-    # in /etc/passwd) resolve for real ansible's module - Python's
-    # pwd.getpwnam consults NSS - but not for a STATICALLY linked plugin
-    # binary's libc lookup: musl's getpwnam/getgrnam read /etc/passwd and
-    # /etc/group directly, and static binaries are exactly how krikri's
-    # Linux plugins ship for a foreign-OS controller (issue 2461's macOS
-    # controller managing an Amazon Linux SSSD target). The plugin must
-    # therefore fall back to the target's own `getent` on a libc-lookup
-    # miss; the shimmed getent here is the only thing that can answer
-    # these names, so every case below exercises that fallback.
+    # NSS-only names (nothing in /etc/passwd) resolve via the target's
+    # getent fallback, which the shim below provides (#2461).
     it "resolves an NSS-only owner/group on an existing path in check mode instead of failing the lookup" do
       path = tmp_path("nss-only-owner-existing")
       Dir.mkdir_p(path)
@@ -1737,34 +1647,26 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => root, "state" => "directory", "mode" => "0700", "recurse" => "yes"})
       result["changed"].as_bool.must_equal(true)
 
-      (File.info(root, follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
-      (File.info(File.join(root, "a.txt"), follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
-      (File.info(File.join(root, "sub"), follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
-      (File.info(File.join(root, "sub", "b.txt"), follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
+      mode_bits(root).must_equal(0o700)
+      mode_bits(File.join(root, "a.txt")).must_equal(0o700)
+      mode_bits(File.join(root, "sub")).must_equal(0o700)
+      mode_bits(File.join(root, "sub", "b.txt")).must_equal(0o700)
     end
   end
 
   describe "creating a nested directory path" do
     it "applies mode to every newly-created intermediate component, not just the leaf" do
-      # Real bug found benchmarking geerlingguy.solr: "Ensure Solr conf
-      # directories exist." (path: .../data/collection1/conf, owner:
-      # solr_user, recurse: true) needed a LATER become_user: solr task
-      # to delete/recreate that same conf/ subdirectory - which needs
-      # WRITE permission on its PARENT (collection1). Dir.mkdir_p
-      # created the whole missing chain in one shot with no
-      # per-component hook, so #apply_file_attributes only ever ran on
-      # the leaf afterward - every newly-created ANCESTOR directory
-      # (collection1 itself) kept the default mode/owner from whoever
-      # ran this process (root), not the requested one.
+      # Every newly-created ancestor gets the requested attributes,
+      # not just the leaf.
       root = tmp_path("nesteddir")
       leaf = File.join(root, "middle", "conf")
 
       result = PluginSpecHelper.run("file", {"path" => leaf, "state" => "directory", "mode" => "0700"})
       result["changed"].as_bool.must_equal(true)
 
-      (File.info(root, follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
-      (File.info(File.join(root, "middle"), follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
-      (File.info(leaf, follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
+      mode_bits(root).must_equal(0o700)
+      mode_bits(File.join(root, "middle")).must_equal(0o700)
+      mode_bits(leaf).must_equal(0o700)
     end
 
     it "reports a newly-created leaf without the path's trailing slash when the group lookup fails" do
@@ -1784,15 +1686,8 @@ describe "file plugin" do
   end
 
   describe "attr:/attributes: (chattr flags)" do
-    # Real bug found benchmarking l3d.resolvconf (warm idempotency):
-    # Ansible's "Resolv.conf is ino longer immutable." task
-    # (file: {path: /etc/resolv.conf, attr: '-i'}) reports changed on
-    # EVERY run - Ansible's set_attributes_if_different
-    # re-runs chattr and reports changed
-    # unconditionally for '-'-prefixed requests, whether or not the flag
-    # is actually set (ansible/ansible#33745). Krikri previously ignored
-    # the attr: param entirely, so the warm rerun under-reported
-    # changed=0 where Ansible reports changed=1.
+    # '-'-prefixed attr: re-runs chattr and reports changed on every
+    # run, flag set or not (ansible/ansible#33745).
     it "reports changed on every run for '-'-prefixed attr, flag set or not (Ansible's quirk)" do
       # Skip on filesystems that reject chattr flag ops entirely
       # (rootless fuse-overlayfs containers) - Ansible fails the
@@ -1834,11 +1729,7 @@ describe "file plugin" do
     end
 
     it "reports ok, not a failure, when chattr is not installed" do
-      # Issue #2174 (l3d.resolvconf, cold and warm): a host without
-      # e2fsprogs. basic.py's set_attributes_if_different resolves chattr
-      # with get_bin_path and, finding nothing, changes nothing and leaves
-      # the task ok; krikri ran the bare name anyway and failed the task
-      # with "chattr failed - ... No such file or directory".
+      # No chattr on PATH: the task is ok and unchanged (#2174).
       path = tmp_path("attr_no_chattr.txt")
       File.write(path, "x")
 
@@ -1866,10 +1757,7 @@ describe "file plugin" do
   end
 
   describe "access_time_format:/modification_time_format:" do
-    # Ansible's file module defaults both format params to
-    # %Y%m%d%H%M.%S - the shape this plugin hard-coded before the
-    # format params existed. Live-verified against ansible-core 2.19.4
-    # (including the custom-format case below).
+    # Both format params default to %Y%m%d%H%M.%S.
     it "applies the default %Y%m%d%H%M.%S format to literal timestamps" do
       path = tmp_path("fmt_default.txt")
       result = PluginSpecHelper.run("file", {
@@ -1885,10 +1773,7 @@ describe "file plugin" do
     end
 
     it "applies a custom strptime format when one is given" do
-      # Mirrors the Ansible module's own EXAMPLES entry:
-      # access_time: '{{ "%Y%m%d%H%M.%S" | strftime(stat.atime) }}' - but
-      # with a differently-shaped format to prove the format param is
-      # actually consulted, not just the default shape parsed.
+      # A non-default shape proves the format param is consulted.
       path = tmp_path("fmt_custom.txt")
       result = PluginSpecHelper.run("file", {
         "path"               => path,
@@ -1967,13 +1852,8 @@ describe "file plugin" do
   end
 
   describe "seuser:/serole:/setype:/selevel: (SELinux context params)" do
-    # Real behavior live-verified against ansible-core 2.19.4 on this
-    # non-SELinux machine: all four params are silently ACCEPTED, the
-    # task reports plain ok/changed per the stat result, no error, and
-    # the result carries no SELinux-context keys at all - Ansible's
-    # set_context_if_different opens with `if not self.selinux_enabled():
-    # return changed`, a graceful no-op, and its add_path_info only adds
-    # a `secontext` result key when SELinux is enabled.
+    # Without SELinux all four params are accepted no-ops and no
+    # secontext key is emitted.
     it "accepts all four params as a graceful no-op on a non-SELinux host" do
       path = tmp_path("se_nop.txt")
       File.write(path, "x")
@@ -2005,20 +1885,13 @@ describe "file plugin" do
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o600)
+      mode_bits(path).must_equal(0o600)
     end
   end
 
   describe "unsafe_writes:" do
-    # Ansible's file module accepts unsafe_writes: via the file-common
-    # args (the Ansible module adds it with default False), but for
-    # file: specifically it has no observable effect - file.py never calls
-    # atomic_move (the only place unsafe_writes actually changes behavior,
-    # a fallback when the atomic temp-file+rename fails). Live-verified
-    # against ansible-core 2.19.4: the param is accepted silently and the
-    # task behaves identically to without it. So: accept-and-track, no
-    # real write-path logic - matching Ansible's own behavior for
-    # this module.
+    # unsafe_writes: is accepted but has no effect for file: (it never
+    # calls atomic_move).
     it "is accepted and has no observable effect (matching Ansible's file module)" do
       path = tmp_path("unsafe_writes.txt")
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "unsafe_writes" => "true"})
@@ -2039,11 +1912,7 @@ describe "file plugin" do
   end
 
   describe "diff-mode attribute diff payload (issue #687)" do
-    # Ansible's file.py initial_diff() seeds before/after with {"path": ...}
-    # and basic.py's set_mode_if_different formats both sides with Python's
-    # '0%03o' (a literal "0" over a >=3-digit octal) - so a 0664 file diffs
-    # as "0664", not GNU-stat's "664". Live-verified vs 2.19.11 --check
-    # --diff.
+    # Modes diff as 4-digit octal ('0%03o'): 0664, not GNU-stat's 664.
     it "diffs the mode as 4-digit octal with the path present in both sides" do
       path = tmp_path("diff-mode-0664.txt")
       File.write(path, "x")
@@ -2074,17 +1943,15 @@ describe "file plugin" do
       result["diff"]["after"]["mode"].as_s.must_equal("0640")
     end
 
-    # basic.py's set_owner_if_different/set_group_if_different only add
-    # their diff entries when the uid/gid ACTUALLY differs, and as the
-    # raw numeric id (diff['before']['owner'] = orig_uid), never the
-    # resolved name - a requested-but-already-correct owner:/group:
-    # contributes no diff lines at all.
+    # Owner/group diff entries appear only on an actual change, as raw
+    # numeric ids, never names.
     it "omits owner/group entries when the requested values already match" do
       path = tmp_path("diff-mode-owner-match.txt")
       File.write(path, "x")
       File.chmod(path, 0o664)
-      own_uid = File.info(path, follow_symlinks: false).owner_id
-      own_gid = File.info(path, follow_symlinks: false).group_id
+      info = File.info(path, follow_symlinks: false)
+      own_uid = info.owner_id
+      own_gid = info.group_id
 
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0640", "owner" => own_uid.to_s, "group" => own_gid.to_s, "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
@@ -2115,18 +1982,9 @@ describe "file plugin" do
   end
 end
 
-# ansible-core 2.19.11's registered file result key order -
-# live-verified via `{{ r | to_json }}` on registered file: tasks (the
-# -v dump sorts alphabetically, so the order is only observable
-# programmatically). The module's ensure_* helpers build their dict as
-# path|dest, changed (, diff - only under --diff), then add_path_info
-# merges uid/gid/owner/group/mode/state/size and _return_formatted
-# appends failed: false. krikri emits no `failed` key on success
-# results, so the pins below stop at the last stat field. The two
-# order shapes that differ live: state=absent's module dict echoes
-# state before add_path_info runs (a Python dict assignment keeps the
-# existing key's position, so state lands BEFORE uid there), while
-# every other state gets state appended after mode.
+# Registered-result key order: path|dest, changed, then the stat block
+# (uid/gid/owner/group/mode/state/size). Except state=absent on an
+# existing path, where state precedes uid. No failed key on success.
 describe "file plugin result key order" do
   it "serializes a mode change on an existing file with no msg key" do
     path = tmp_path("file-order-mode-change")
@@ -2135,17 +1993,11 @@ describe "file plugin result key order" do
     result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0600"})
 
     result["changed"].as_bool.must_equal(true)
-    # Ansible's file module carries NO msg key on any success path -
-    # attribute updates included (live-verified vs 2.19.11: a mode
-    # change on an existing file serializes as path, changed, the stat
-    # block, failed). The old "File attributes updated" msg must stay
-    # gone.
+    # No msg key on any success path.
     result.as_h.has_key?("msg").must_equal(false)
     result.as_h.keys.must_equal([
       "path", "changed", "uid", "gid", "owner", "group", "mode", "state", "size",
     ])
-  ensure
-    File.delete(path) if path && File.exists?(path)
   end
 
   it "serializes a created directory in real file's key order" do
@@ -2157,8 +2009,6 @@ describe "file plugin result key order" do
     result.as_h.keys.must_equal([
       "path", "changed", "uid", "gid", "owner", "group", "mode", "state", "size",
     ])
-  ensure
-    FileUtils.rm_rf(path) if path && Dir.exists?(path)
   end
 
   it "serializes a touched file under dest in real file's key order" do
@@ -2170,8 +2020,6 @@ describe "file plugin result key order" do
     result.as_h.keys.must_equal([
       "dest", "changed", "uid", "gid", "owner", "group", "mode", "state", "size",
     ])
-  ensure
-    File.delete(path) if path && File.exists?(path)
   end
 
   it "serializes a created symbolic link in real file's key order" do
@@ -2185,9 +2033,6 @@ describe "file plugin result key order" do
     result.as_h.keys.must_equal([
       "dest", "src", "changed", "uid", "gid", "owner", "group", "mode", "state", "size",
     ])
-  ensure
-    File.delete(link) if link && File.exists?(link)
-    File.delete(target) if target && File.exists?(target)
   end
 
   it "serializes a removed path in real file's key order" do
@@ -2198,8 +2043,6 @@ describe "file plugin result key order" do
 
     result["changed"].as_bool.must_equal(true)
     result.as_h.keys.must_equal(["path", "changed", "state"])
-  ensure
-    File.delete(path) if path && File.exists?(path)
   end
 
   it "serializes a state=absent check-mode run on an existing path with state BEFORE uid" do
@@ -2212,7 +2055,5 @@ describe "file plugin result key order" do
     result.as_h.keys.must_equal([
       "path", "changed", "state", "uid", "gid", "owner", "group", "mode", "size",
     ])
-  ensure
-    File.delete(path) if path && File.exists?(path)
   end
 end
