@@ -8,7 +8,8 @@ module Krikri
     # The empty key/index path: the loop item ITSELF is the tagged value (a
     # scalar item rendered from a bare fact reference), so any read of the
     # loop variable reaches it (see
-    # VarSubstitutor#emit_loop_item_fact_deprecation).
+    # VarSubstitutor#emit_loop_item_fact_deprecation). Shared and frozen:
+    # callers must not mutate it (paths are only ever appended to a copy).
     WHOLE_ITEM_PATH = [] of String
 
     # with_file: (its contents are the items) and a deferred with_dict:
@@ -247,43 +248,13 @@ module Krikri
 
     # Runs *tasks* against *hosts* as one shared batch: one "TASK [...]"
     # banner per task, fanned out across every currently-active host via
-    # the same forkable/parallel path #run always used at the top level -
-    # not resolved and re-run host-by-host in full serial passes. This is
-    # the single engine behind both the play's own top-level task list
-    # AND any nested list reached via include_tasks:/block:/rescue:/
-    # always: (previously two different code paths: the top-level loop
-    # here, and the single-host-only run_task_list/execute_include_tasks/
-    # execute_block trio below, still kept as-is and still used for the
-    # narrower cases this method defers to them for - a looped
-    # include_tasks:, or any task reached via some other single-host
-    # call site).
+    # the same forkable/parallel path #run uses at the top level - not
+    # resolved and re-run host-by-host in full serial passes. This is the
+    # single engine behind both the play's own top-level task list AND
+    # any nested list reached via include_tasks:/block:/rescue:/always:.
     #
-    # Real bug found benchmarking a real 2-node geerlingguy.kubernetes
-    # cluster bring-up (round 37, 0.9.383): geerlingguy.containerd/
-    # geerlingguy.kubernetes both gate their OS-family setup via
-    # `include_tasks: setup-Debian.yml` - an extremely common Ansible
-    # idiom, not specific to these two roles. Every task previously
-    # reached through execute_include_tasks's single-host run_task_list
-    # ran against host 1 *to completion*, then host 2 *to completion*,
-    # serially - never overlapping their SSH round trips or remote
-    # command time despite `--forks` otherwise being available, because
-    # include_tasks: itself was excluded from task_forkable? and the
-    # tasks reached through it were dispatched one whole host at a time
-    # regardless. Measured as a consistent ~1.8x cold-run wall-time
-    # regression on a real 2-host cluster playbook (apt installs,
-    # kubeadm image pulls) across two independent host pairs
-    # (247.4s/252.1s vs a stable ~137s/135s for ansible-playbook on
-    # the same playbook) - not host-to-host jitter, since both engines'
-    # own repeated measurements were reproducible within ~2%.
-    # --step: ask before each task. ansible-playbook prompts
-    # "Perform task: TASK: <name> (N)o/(y)es/(c)ontinue: " and treats
-    # anything other than y/c as No (the capital N is the default), with
-    # `c` disabling every later prompt for the rest of the run. Answering
-    # No skips the task outright - it does not run and is not counted.
-    #
-    # Not reproduced: Ansible prints the prompt line TWICE, once
-    # plain and once padded out with asterisks, which is an artifact of
-    # routing it through its display banner rather than intended output.
+    # --step gate state (see step_allows? in executor_run_loop.cr): once
+    # the user answers "continue", no later task is asked about again.
     @step_continue = false
 
     private def resolve_with_file(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil) : Array(JSON::Any)?
@@ -320,16 +291,12 @@ module Krikri
         resolved = expanded.starts_with?('/') || !role_path ? expanded : File.join(role_path, "files", expanded)
         begin
           JSON::Any.new(File.read(resolved).chomp)
-        rescue
+        rescue File::Error
           raise WhenEvaluationError.new("Unable to access the file '#{resolved}': not found")
         end
       end
     end
 
-    # Resolve a loop:/with_items:/with_dict:/with_nested:/with_indexed_items:
-    # given as "{{ some_var }}" against the runtime variable context, then
-    # feed it through the same conversion each keyword uses for a literal
-    # value at parse time (see PlaybookParser#parse_task).
     # The STRUCTURED value of a complex loop source, for the type names
     # the loop/with_dict error messages report - the rendered text loses
     # Python's None (renders ""), which misreported `d.get('missing')` as
@@ -338,7 +305,7 @@ module Krikri
     # fails (the caller falls back to parsing the rendered text).
     private def structured_loop_source_value(bare : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
       expression_evaluator_for(vars_context).evaluate_structured(bare)
-    rescue
+    rescue Exception
       nil
     end
 
@@ -1281,8 +1248,19 @@ module Krikri
       sources = task.loop_nested_sources
       return nil unless sources
 
+      LoopResolver.with_nested(nested_together_source_lists(sources, vars_context, host_name))
+    end
+
+    # Resolve each raw with_nested:/with_together: source string to its
+    # element list: a bare `{{ var }}`/filter-chain source through
+    # resolve_template_value + the expression evaluator, a literal source
+    # through substitution (a JSON-array rendering expands; a string term
+    # iterates per character; the whole-string "undefined" sentinel stays
+    # one item). Shared by resolve_loop_nested and resolve_loop_together,
+    # which differ only in the combinator applied to the lists.
+    private def nested_together_source_lists(sources : Array(String), vars_context : Hash(String, JSON::Any), host_name : String) : Array(Array(JSON::Any))
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
-      lists = sources.map do |raw|
+      sources.map do |raw|
         value = resolve_template_value(raw, vars_context)
 
         unless value
@@ -1335,7 +1313,6 @@ module Krikri
           end
         end
       end
-      LoopResolver.with_nested(lists)
     end
 
     # The dict lookup plugin's own type refusal, the ONE place that builds
@@ -1413,88 +1390,18 @@ module Krikri
       end
     end
 
-    # with_together: resolve each raw source string exactly as
-    # resolve_loop_nested does (same undefined-handling, same
-    # resolve_template_value/expression_evaluator/parse_list_result calls),
-    # then zip the resulting lists elementwise via LoopResolver.with_together
-    # instead of taking their cartesian product (round 700096/820006,
-    # manala.accounts).
+    # with_together: zip the per-source lists elementwise via
+    # LoopResolver.with_together instead of the cartesian product
+    # resolve_loop_nested takes.
     private def resolve_loop_together(task : Task, vars_context : Hash(String, JSON::Any), host_name : String = "localhost") : Array(JSON::Any)?
       sources = task.loop_together_sources
       return nil unless sources
 
-      substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
-      lists = sources.map do |raw|
-        value = resolve_template_value(raw, vars_context)
-
-        unless value
-          bare = raw.strip
-          if bare.starts_with?("{{") && bare.ends_with?("}}")
-            bare = VarSubstitutor.whole_span_expression(bare)
-            # Ansible fails a nested/together source whose filter chain
-            # pipes a genuinely undefined variable through a strict filter
-            # (issue #242: `{{ groups.x | union(cert) }}` with no such
-            # group), so with when: false the task prints a single
-            # skipping line - not one per item of the defined sides. The
-            # lenient evaluator below instead reads the missing side as
-            # empty and iterates the others; intercept before it runs so
-            # the raise routes through resolve_loop_items_or_raise's
-            # skip-vs-fail handling.
-            if undefined_name = Krikri.undefined_filter_chain_source(bare, vars_context)
-              raise UndefinedVariableError.new(Krikri.strict_undefined_message(undefined_name, vars_context))
-            end
-            result = expression_evaluator_for(vars_context).evaluate(bare)
-            if result == "undefined"
-              raise UndefinedVariableError.new(Krikri.strict_undefined_message(bare, vars_context))
-            end
-            parsed = parse_list_result(result, vars_context)
-            value = JSON::Any.new(parsed) if parsed
-          end
-        end
-
-        if value
-          loop_source_terms(value)
-        else
-          substituted = substitutor.substitute(raw).strip
-          if substituted.starts_with?('[') && (parsed = (JSON.parse(substituted).as_a? rescue nil))
-            parsed
-          else
-            # Same string-term-per-character semantics as the nested branch
-            # above; the whole-string "undefined" sentinel stays one item.
-            if substituted == "undefined"
-              [JSON::Any.new(substituted)]
-            else
-              LoopResolver.source_term_elements(JSON::Any.new(substituted))
-            end
-          end
-        end
-      end
-      LoopResolver.with_together(lists)
+      LoopResolver.with_together(nested_together_source_lists(sources, vars_context, host_name))
     end
 
-    # Resolve a bare "{{ expr }}" template (optionally with leading/trailing
-    # whitespace) to the underlying JSON value from the variable context,
-    # preserving arrays/hashes rather than flattening to a string the way
-    # VarSubstitutor#substitute does. Supports simple and dotted variable
-    # references (e.g. "some_var" or "some_dict.key"); anything more complex
-    # (filters, expressions) isn't a variable reference and returns nil.
-    #
-    # The only 3 callers of this method are all loop-source resolvers
-    # (resolve_loop_template, resolve_loop_subelements, resolve_loop_
-    # flattened - verified by grep before making this raise unconditional).
-    # A bare/dotted reference (REGEX_BARE_VAR_REF's exact shape) that
-    # resolves to nothing now RAISES rather than silently returning nil -
-    # round174 differential matrix: Ansible fails a genuinely
-    # undefined loop:/with_items:/with_dict:/with_community.general.
-    # flattened: source with "'the_var' is undefined" at loop-resolution
-    # time, before the task ever runs (not "runs once with an unbound
-    # item"). A filter/default()/lookup() chain never reaches this method
-    # at all (the leading regex requires the WHOLE `{{ }}` span to be a
-    # plain reference) - that's resolve_loop_template/resolve_loop_
-    # flattened's own separate ExpressionEvaluator fallback branch, left
-    # untouched, so `{{ undefined_var | default([]) }}` stays lenient.
-    # Every caller now needs (and, per this commit, has) a rescue around
-    # its own loop-resolution call - see resolve_loop_items_or_raise.
+    # The one-level splice `with_items:` applies to a resolved list: a
+    # nested-list element contributes its own elements as items.
     private def flatten_with_items_one_level(items : Array(JSON::Any)) : Array(JSON::Any)
       items.flat_map { |item| item.as_a? || [item] }
     end
@@ -1868,11 +1775,16 @@ module Krikri
       msg = ex.message || ""
       return if msg.empty?
 
+      # The origin-known branches below both pin the loop keyword in the
+      # task's source file; read it once.
+      source_file = begin
+        path = task.source_file || @playbook_file
+        path && File.file?(path) ? {path, File.read_lines(path)} : nil
+      end
+
       text = if ex.is_a?(LoopLookupError) && ex.origin_known?
-               path = task.source_file || @playbook_file
-               return unless path && File.file?(path)
-               lines = File.read_lines(path)
-               return unless (pos = locate_loop_source_line(lines, task))
+               return unless source_file && (pos = locate_loop_source_line(source_file[1], task))
+               path, lines = source_file
 
                String.build do |io|
                  io << "[ERROR]: " << msg << "\n"
@@ -1901,10 +1813,8 @@ module Krikri
                  end
                end
              elsif ex.is_a?(LoopTypeError)
-               path = task.source_file || @playbook_file
-               return unless path && File.file?(path)
-               lines = File.read_lines(path)
-               return unless (pos = locate_loop_source_line(lines, task))
+               return unless source_file && (pos = locate_loop_source_line(source_file[1], task))
+               path, lines = source_file
 
                String.build do |io|
                  io << "[ERROR]: " << msg << "\n"
@@ -2307,19 +2217,26 @@ module Krikri
       return unless source
       items.each_with_index do |item, index|
         next unless index < tagged_item_paths.size
-        seeded = [] of Array(String)
-        paths.each do |path|
-          value = VarSubstitutor.access_subtree(source, path) || next
-          if item == value
-            seeded << ([] of String)
-          elsif found = VarSubstitutor.unique_nested_value_path(item, value)
-            seeded << found
-          end
-        end
-        next if seeded.empty?
-        existing = tagged_item_paths[index]
-        tagged_item_paths[index] = existing + seeded.reject { |path| existing.includes?(path) }
+        values = paths.compact_map { |path| VarSubstitutor.access_subtree(source, path) }
+        seed_tagged_paths_for_item(item, index, values, tagged_item_paths)
       end
+    end
+
+    # Append, to item *index*'s tagged paths, where each of *values* landed
+    # inside the item (the item itself for a whole-item match, else the
+    # unique nested path), skipping paths already recorded.
+    private def seed_tagged_paths_for_item(item : JSON::Any, index : Int32, values : Array(JSON::Any), tagged_item_paths : Array(Array(Array(String)))) : Nil
+      seeded = [] of Array(String)
+      values.each do |value|
+        if item == value
+          seeded << WHOLE_ITEM_PATH
+        elsif found = VarSubstitutor.unique_nested_value_path(item, value)
+          seeded << found
+        end
+      end
+      return if seeded.empty?
+      existing = tagged_item_paths[index]
+      tagged_item_paths[index] = existing + seeded.reject { |path| existing.includes?(path) }
     end
 
     # A filtered loop source (`users | flatten(1)`) resolves its items before
@@ -2332,17 +2249,7 @@ module Krikri
       return if tagged_values.empty?
       items.each_with_index do |item, index|
         next unless index < tagged_item_paths.size
-        seeded = [] of Array(String)
-        tagged_values.each do |value|
-          if item == value
-            seeded << ([] of String)
-          elsif found = VarSubstitutor.unique_nested_value_path(item, value)
-            seeded << found
-          end
-        end
-        next if seeded.empty?
-        existing = tagged_item_paths[index]
-        tagged_item_paths[index] = existing + seeded.reject { |path| existing.includes?(path) }
+        seed_tagged_paths_for_item(item, index, tagged_values, tagged_item_paths)
       end
     end
 
@@ -4835,7 +4742,7 @@ module Krikri
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
       rescue e : UndefinedVariableError
         raise TaskKeywordError.new("delay", e.message)
-      rescue
+      rescue Exception
         return fallback
       end
       stripped = rendered.strip
@@ -4847,7 +4754,7 @@ module Krikri
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
       rescue e : UndefinedVariableError
         raise TaskKeywordError.new(keyword, e.message)
-      rescue
+      rescue Exception
         return fallback
       end
       stripped = rendered.strip
@@ -4956,18 +4863,5 @@ module Krikri
       mark_role_dep_ran(task, host)
       halt_if_failed(task, host, failed, result)
     end
-
-    # Prints and counts each of *tasks* as individually skipped - used
-    # when a block:'s own when: is false, since Ansible expands a
-    # block into its member tasks rather than reporting one aggregate
-    # skip for the block itself. Recurses into a nested block so its own
-    # members are reported individually too, matching how a nested
-    # block's when: (false or not) would otherwise be evaluated.
-    # AND a block's own when: onto each of its children, so a condition
-    # that raised at the block level is re-evaluated (and re-raised) once
-    # per child task the way Ansible's own when: inheritance does.
-    # Idempotent: the Task objects are shared across hosts in a
-    # multi-host play, so a second host reaching the same failing block
-    # must not wrap the condition twice.
   end
 end
